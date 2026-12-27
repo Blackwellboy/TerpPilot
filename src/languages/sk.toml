@@ -302,6 +302,10 @@ snooze = ["(odlož|odložte|odložiť|posuň|posuňte) [ten ]budík [na neskôr|
 "leave the call" = ["opusti hovor", "opusti stretnutie", "ukonči stretnutie", "zlož hovor"]
 
 [sk.says]
+"I asked Hermes to stop. Work already done may remain." = "Agentovi Hermes odišla žiadosť o zastavenie. Hotová práca môže zostať zachovaná."
+"Hermes is still working." = "Hermes ešte pracuje."
+"Hermes had already finished." = "Hermes už mal hotovo."
+"There is no active Hermes turn here to stop." = "Hermes tu teraz nemá žiadnu úlohu, ktorú by sa dalo zastaviť."
 "You have a reminder." = "Máš pripomienku."
 "While others saw your screen: {}" = "Kým ostatní videli tvoju obrazovku: {}"
 "This comes from your phone." = "Toto prišlo z tvojho telefónu."
@@ -660,6 +664,11 @@ blank = "medzera"
 "Your plan's live voice is used up for now, so this call uses this PC's own voice." = "Živý hlas tvojho plánu je zatiaľ vyčerpaný, takže tento hovor používa vlastný hlas tohto počítača."
 
 [sk.cards]
+"Send to Hermes in T3 Code" = "Poslať agentovi Hermes v T3 Code"
+"Send to Hermes Agent" = "Poslať do aplikácie Hermes Agent"
+"Start a Hermes thread in T3 Code" = "Začať nové vlákno s agentom Hermes v T3 Code"
+"Start a chat in Hermes Agent" = "Začať čet v aplikácii Hermes Agent"
+"Stop Hermes in {}" = "Zastaviť agenta Hermes v {}"
 "Send excerpts from {} to your model for a summary" = "Poslať tvojmu modelu úryvky z {} na zhrnutie"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "Poslať tvojmu modelu úryvky z {} od tvojej poslednej správy v každom čete na zhrnutie"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "Poslať tvojmu modelu úryvky zo všetkých četov tvojich agentov {} na zhrnutie"
@@ -887,6 +896,8 @@ blank = "medzera"
 "Copy a table with the formula \"{}\" in it" = "Skopírovať tabuľku so vzorcom \"{}\""
 
 [sk.about]
+"Hermes can use its own tools in this folder." = "Hermes môže v tomto priečinku používať vlastné nástroje."
+"Work already done will remain" = "Hotová práca zostane zachovaná"
 "Corrections: {}" = "Opravy: {}"
 "Quick ways: {}" = "Rýchle postupy: {}"
 "What you told me to remember stays" = "Čo si mám pamätať na tvoje želanie, zostane"

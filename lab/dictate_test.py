@@ -449,6 +449,27 @@ def go():
     talk = lambda: [d.feed((r.normal(0, .05 if i % 6 < 4 else .0005, 512) * 32767).astype(np.int16).tobytes()) for i in range(25)]; d.start(True, {}, object()); talk(); time.sleep(.15); talk(); d.end(); end = time.time() + 5
     while d.on and time.time() < end: time.sleep(.01)
     dictate.hear = hear; check("he lets go while a slow reading is on: what waited meanwhile is heard as well", heard[-1] > 45)
+    def paused(first, second, frames=70, **field):
+        s, d, _ = pad()
+        d.show = lambda *a, **kw: None
+        d.box = Fake(**(dict(page=False, reads=True, many=True, at_once=True, style="plain") | field))
+        d.heard = lambda x: first if len(x) == 10 else second if len(x) == 20 else first + " " + second
+        try:
+            for gap, size in [(0, 10), (frames, 20)]:
+                d.cur.append([gap, np.zeros(size, np.float32)])
+                d.breath(25)
+            return d.text
+        finally:
+            d.box = None
+            d.drop()
+    pair = ("I love Miami.", "I hate traffic.")
+    check("a long pause between thoughts", paused(*pair), "\n".join(pair))
+    check("a breath between sentences", paused(*pair, frames=40), " ".join(pair))
+    for field in [dict(page=True), dict(many=False), dict(reads=False), dict(style="code"), dict(at_once=False)]:
+        check("only plain multiline edits " + str(field), paused(*pair, **field), " ".join(pair))
+    for first, second in [("I want to", "Go to the beach."), ("I had a meeting.", "With my boss."), ("I called Dr.", "Smith this morning.")]:
+        check("a pause mid-thought " + first, "\n" in paused(first, second), False)
+
     # how often the model reads: every reading takes a quarter of a second without a graphics card, and he waits for it
     def reads(pieces, now=None, key=True):
         """The text and the readings when he takes a breath behind the last of these pieces, each so many seconds long. now: the last look was at just this sound."""
@@ -692,6 +713,10 @@ def boxes():
             d.show("I think we"); d.show("I think we should"); d.add("I think we should go."); d.add("New line. Call Ada on Tuesday."); d.add("No, make that Friday."); took = time.perf_counter() - t
             check(f"window, {name}: lines and a correction", later(box, "I think we should go.\nCall Ada on Friday." if many else "I think we should go. Call Ada on Friday."), "I think we should go.\nCall Ada on Friday." if many else "I think we should go. Call Ada on Friday.")
             want = "I think we should go." + ("\n" if many else " "); d.add("Scratch that."); check(f"window, {name}: scratch that, and the new line stays", later(box, want), want); print(f"      {name}: four changes in {1000 * took:.0f} ms")
+            if not many:
+                d.add("Meet Sam at noon.")
+                want = "I think we should go. Meet Sam at noon."
+                check("window, one: exactly one space before the next sentence", later(box, want), want)
         into("secret"); s, d = fresh(window); d.add("Open sesame."); check("window: never into a password box", (later(lambda: k.state()["secret"], ""), d.wrong), ("", "Not into a password box"))
         d.drop()
         s, d = fresh(window)

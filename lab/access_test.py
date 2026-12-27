@@ -33,6 +33,7 @@ class Call(app.Session):
         self.asking, self.pending, self.state, self.mode, self.sent, self.terppilot = threading.Lock(), None, "live", "", [], types.SimpleNamespace(card=None, window=None, roll=types.SimpleNamespace(on=False), halted=False)
         self.data, self.answered, self.outside, self.host = OUT, 0.0, types.SimpleNamespace(now=None), types.SimpleNamespace(heard=lambda t: None, addons={}, busy=lambda: False)
         self.last, self.speaking, self.saying, self.spoke, self.stilled, self.recent, self.over, self.active, self.alone, self.said, self.knows = None, False, "", 0, 0, [], 0, None, True, [], []
+        self.ears = types.SimpleNamespace(sound=object(), since=now(), hung_up=-1.)
         self.news, self.his = [], 0.0; self.turns, self.agreed = 0, (-9.0, -1); self.voice = types.SimpleNamespace(say=self.said.append, know=self.knows.append, sure=False, kind="chatgpt")
     def push(self, **m): self.sent.append(m)
     def log(self, *_, **__): pass

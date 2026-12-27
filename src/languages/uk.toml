@@ -460,6 +460,10 @@ snooze = ["(відклади|відкласти|перенеси) (будиль�
 "leave the call" = ["(покинь|заверши) (дзвінок|зустріч)", "вийди (з дзвінка|із дзвінка|з зустрічі|із зустрічі)"]
 
 [uk.says]
+"I asked Hermes to stop. Work already done may remain." = "Запит на зупинку надіслано агенту Hermes. Уже зроблене може зберегтися."
+"Hermes is still working." = "Hermes ще працює."
+"Hermes had already finished." = "Hermes уже закінчив роботу."
+"There is no active Hermes turn here to stop." = "Тут немає активного завдання Hermes, яке можна зупинити."
 "You have a reminder." = "У тебе є нагадування."
 "While others saw your screen: {}" = "Поки інші бачили твій екран: {}"
 "This comes from your phone." = "Це прийшло з твого телефона."
@@ -818,6 +822,11 @@ blank = "пропуск"
 "Your plan's live voice is used up for now, so this call uses this PC's own voice." = "Живий голос твого тарифу поки вичерпано, тому ця розмова йде власним голосом цього комп'ютера."
 
 [uk.cards]
+"Send to Hermes in T3 Code" = "Надіслати агенту Hermes у T3 Code"
+"Send to Hermes Agent" = "Надіслати в Hermes Agent"
+"Start a Hermes thread in T3 Code" = "Почати гілку обговорення з Hermes у T3 Code"
+"Start a chat in Hermes Agent" = "Почати чат у Hermes Agent"
+"Stop Hermes in {}" = "Зупинити Hermes у {}"
 "Send excerpts from {} to your model for a summary" = "Надіслати твоїй моделі уривки з {}, щоб вона їх підсумувала"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "Надіслати твоїй моделі уривки з {} від часу твого останнього повідомлення в кожному чаті, щоб вона їх підсумувала"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "Надіслати твоїй моделі уривки з усіх чатів твоїх агентів {}, щоб вона їх підсумувала"
@@ -1045,6 +1054,8 @@ blank = "пропуск"
 "Copy a table with the formula \"{}\" in it" = "Скопіювати таблицю з формулою \"{}\""
 
 [uk.about]
+"Hermes can use its own tools in this folder." = "У цій папці Hermes може використовувати власні інструменти."
+"Work already done will remain" = "Уже зроблене збережеться"
 "Corrections: {}" = "Виправлення: {}"
 "Quick ways: {}" = "Швидкі способи: {}"
 "What you told me to remember stays" = "Те, що треба пам'ятати на твоє прохання, лишається"

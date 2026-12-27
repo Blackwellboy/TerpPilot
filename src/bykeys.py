@@ -85,6 +85,7 @@ def called(r):
 
 class ByKeys(guide.Lesson):
     rules = RULES
+    pictures = False
 
     def __init__(self, *a, **more):
         self.stood, self.passing, self.came, self.went = None, None, 0.0, []       # stood: the control he was last told he is on; went: where Tab has been in this step

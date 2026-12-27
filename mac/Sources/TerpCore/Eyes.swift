@@ -32,20 +32,49 @@ public struct Sight: Sendable {
 }
 
 public enum Eyes {
+    static func simplifiedChinese(in supported: [String]) -> [String]? {
+        guard supported.contains("zh-Hans") else { return nil }
+        return ["zh-Hans", "en-US"].filter { supported.contains($0) }
+    }
+
+    static func reader(_ language: Tongue, photo: Bool = false) -> VNRecognizeTextRequest {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = photo
+        if language == .zh, let supported = try? request.supportedRecognitionLanguages(), let preferred = simplifiedChinese(in: supported) {
+            // Keep the English names of controls on a mixed-language screen.
+            request.recognitionLanguages = preferred
+        } else if photo {
+            request.automaticallyDetectsLanguage = true
+        }
+        return request
+    }
+
+    static func recognized(_ image: CGImage, language: Tongue, photo: Bool = false, minimum: Float? = nil) throws -> [VNRecognizedTextObservation] {
+        let request = reader(language, photo: photo)
+        if let minimum { request.minimumTextHeight = minimum }
+        do { try VNImageRequestHandler(cgImage: image).perform([request]) }
+        catch {
+            // An advertised language may fail to load. Retry the same local
+            // image once with the original Vision defaults.
+            guard language == .zh, request.recognitionLanguages.first == "zh-Hans" else { throw error }
+            return try recognized(image, language: .en, photo: photo, minimum: minimum)
+        }
+        return request.results ?? []
+    }
+
     /// `frame`: what of the screen the picture shows. `keep`: the picture itself is wanted, not only its words.
-    public static func read(_ i: CGImage, frame: CGRect, keep: Bool) -> Sight {
-        let ask = VNRecognizeTextRequest()
-        ask.recognitionLevel = .accurate; ask.usesLanguageCorrection = false; ask.minimumTextHeight = 0.008
-        try? VNImageRequestHandler(cgImage: i).perform([ask])
-        let lines = (ask.results ?? []).compactMap { r -> Sight.Line? in
+    public static func read(_ i: CGImage, frame: CGRect, keep: Bool, language: Tongue = .en) -> Sight {
+        let found = (try? recognized(i, language: language, minimum: 0.008)) ?? []
+        let lines = found.compactMap { r -> Sight.Line? in
             guard let t = r.topCandidates(1).first, t.confidence > 0.25, !t.string.flat.isEmpty else { return nil }
             let b = r.boundingBox                           // from the bottom left, 0 to 1
             return Sight.Line(t.string.flat, CGRect(x: frame.minX + b.minX * frame.width, y: frame.minY + (1 - b.maxY) * frame.height, width: b.width * frame.width, height: b.height * frame.height))
         }
-        return Sight(image: keep ? jpeg(i) : nil, lines: lines + tiles(i, frame, lines), frame: frame, small: small(i))
+        return Sight(image: keep ? jpeg(i) : nil, lines: lines + tiles(i, frame, lines, language), frame: frame, small: small(i))
     }
     /// The first look after an update can take half a minute, because macOS prepares its text reader then. Better before anybody waits for it.
-    public static func warm() { if let i = plate(400, 120)?.makeImage() { let r = VNRecognizeTextRequest(); r.recognitionLevel = .accurate; r.usesLanguageCorrection = false; try? VNImageRequestHandler(cgImage: i).perform([r]) } }
+    public static func warm(language: Tongue = .en) { if let i = plate(400, 120)?.makeImage() { _ = try? recognized(i, language: language) } }
 
     private static func plate(_ w: Int, _ h: Int) -> CGContext? {
         guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
@@ -53,7 +82,7 @@ public enum Eyes {
         return c
     }
     /// macOS overlooks a single digit or letter on a tile, which is most of what a board game shows. Written three times in a row it is read: "777" is a 7.
-    private static func tiles(_ i: CGImage, _ frame: CGRect, _ known: [Sight.Line]) -> [Sight.Line] {
+    private static func tiles(_ i: CGImage, _ frame: CGRect, _ known: [Sight.Line], _ language: Tongue) -> [Sight.Line] {
         let W = CGFloat(i.width), H = CGFloat(i.height), q = VNDetectRectanglesRequest()
         q.maximumObservations = 160; q.minimumSize = 0.03; q.minimumAspectRatio = 0.3; q.minimumConfidence = 0.3
         try? VNImageRequestHandler(cgImage: i).perform([q])
@@ -73,11 +102,9 @@ public enum Eyes {
             let w = min(120, Double(f.ink.width) * high / Double(f.ink.height))
             for k in 0..<3 { sheet.draw(f.ink, in: CGRect(x: Double(n / down * wide) + 20 + Double(k) * (w + 6), y: Double(sheet.height) - Double(n % down + 1) * Double(row), width: w, height: high)) }
         }
-        let ask = VNRecognizeTextRequest(); ask.recognitionLevel = .accurate; ask.usesLanguageCorrection = false
-        guard let all = sheet.makeImage() else { return [] }
-        try? VNImageRequestHandler(cgImage: all).perform([ask])
+        guard let all = sheet.makeImage(), let labels = try? recognized(all, language: language) else { return [] }
         var out: [Int: String] = [:]
-        for r in ask.results ?? [] {
+        for r in labels {
             let b = r.boundingBox, n = Int((1 - b.midY) * Double(sheet.height) / Double(row)) + Int(b.minX * Double(sheet.width)) / wide * down
             guard found.indices.contains(n), let t = r.topCandidates(1).first?.string, let one = third(t) else { continue }
             out[n] = one

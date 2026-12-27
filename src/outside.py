@@ -36,8 +36,11 @@ VERBS = {"look", "act", "check", "task"}
 FRAMES = {"back", "forward", "reload", "maximize", "minimize", "restore", "move"}       # of what "pc" can do: only the window's own things
 PRIVATE = re.compile(r"1password|bitwarden|keepass|lastpass|dashlane|proton ?pass|nordpass|enpass|authenticator|credential", re.I)
 # Where another agent asks its own user for permission. An agent must not press that button for itself.
-AGENTS = re.compile(r"claude|codex|cursor|antigravity|chatgpt|copilot|windsurf|grok|devin|terp ?code|^code\.exe|gemini", re.I)
+AGENTS = re.compile(r"claude|codex|cursor|antigravity|chatgpt|copilot|windsurf|grok|devin|terp ?code|^code\.exe|^(?:omp|tern)(?:\.exe)?$|gemini", re.I)
 AGENT_SITES = re.compile(r"//(?:[\w-]+\.)*(?:claude\.ai|claude\.com|chatgpt\.com|grok\.com|devin\.ai|gemini\.google\.com|github\.com/settings)\b", re.I)
+# A name or local port can only add a question. Neither identifies the caller at the door.
+HERMES_T3 = re.compile(r"\b(?:hermes(?:[ _-]?(?:agent|desktop))?|t3[ _-]?code)\b|^t3\.exe$", re.I)
+HERMES_T3_SITES = re.compile(r"^(?:t3code[\w-]*://app|https?://(?:app\.t3\.codes\.?(?::\d+)?|(?:localhost\.?|127\.0\.0\.1|\[::1\]):(?:3773|9119|9120)))(?=[/?#]|$)", re.I)
 FIRM = effects.GIVES
 GUEST = """
 
@@ -551,7 +554,10 @@ class Outside:
         do, row = step["do"], window.rows.get(step.get("id")) or {}
         self.shown(window)
         label = " ".join(x for x in (pilot.called(row), row.get("seen") and words.plain(row.get("value")), words.plain(step.get("target"))) if x) or words.plain(step.get("keys"))
-        if do != "scroll" and (AGENTS.search(window.app or "") or AGENT_SITES.search(getattr(window, "url", "") or "")):
+        app, url = window.app or "", getattr(window, "url", "") or ""
+        terminal = getattr(window, "term", None) or pilot.SHELL_APP.search(app)
+        if do != "scroll" and (AGENTS.search(app) or AGENT_SITES.search(url) or HERMES_T3.search(app) or HERMES_T3_SITES.search(url)
+                               or terminal and HERMES_T3.search(getattr(window, "title", "") or "")):
             return f'{dict(click="Press", key="Press", point="Press").get(do, "Type")} "{pilot.whole(step.get("value") or step.get("text") or label)}" in {window.app or "another agent"}'
         few = 4 if row.get("role") == "Text" and not row.get("seen") else 80        # in a picture of a window its buttons are text as well
         names = {label, str(row.get("label") or step.get("target") or "")}

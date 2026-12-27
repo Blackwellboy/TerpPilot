@@ -426,10 +426,25 @@ def redirected(m):
     return (name, address) if web(re.sub(r"(?<=//)[^/@]*@", "", address)) and urlsplit(address).hostname != usual else ("", "")
 
 
+ROUTED, ROUTE = "TRUSTEDROUTER_API_KEY", "trustedrouter/verified"        # the one name at TrustedRouter that the settings offer: it picks a model for each question there, only at companies it has verified, and says no when none of them can take it
+
+
+def theirs(m):
+    """Does this go to TrustedRouter itself, by the setup or by Windows' variable?"""
+    host = urlsplit(m.get("address") or redirected(m)[1]).hostname or ""          # a dot from a Chinese or Japanese keyboard leads there as well
+    return m.get("use") == "api" and m.get("maker") == "openai" and re.sub(r"[\u3002\uff0e\uff61]", ".", host).rstrip(".") == "api.trustedrouter.com"
+
+
+def routed(m):
+    """Is this that route, at TrustedRouter itself? Whatever stands in `extra` is sent instead of the model."""
+    return (m.get("extra") or {}).get("model", m.get("model")) == ROUTE and theirs(m)
+
+
 def destination(host):
     """The same recipients whether the address was given in setup or in Windows."""
     return {"api.openai.com": "OpenAI", "openrouter.ai": "OpenRouter (openrouter.ai), and through it to whoever runs the model",
             "api.aimlapi.com": "AI/ML API (aimlapi.com), and through it to whoever runs the model",
+            "api.trustedrouter.com": "TrustedRouter (trustedrouter.com), and through it to whoever runs the model",
             "api.martllm.com": "MartLLM (martllm.com), and through it to an independent seller who may be able to read it"}.get(host, host)
 
 

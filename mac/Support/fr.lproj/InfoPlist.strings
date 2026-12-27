@@ -1,0 +1,6 @@
+"NSMicrophoneUsageDescription" = "Terp écoute pendant les appels et, si vous l’activez, attend « Hey Terp » sur ce Mac. Apple transcrit localement, sauf si vous choisissez un serveur de transcription pour les appels.";
+"NSSpeechRecognitionUsageDescription" = "Votre voix est transcrite sur ce Mac.";
+"NSAppleEventsUsageDescription" = "Permet les actions demandées, comme mettre la musique en pause ou activer le mode sombre.";
+"NSCalendarsFullAccessUsageDescription" = "Permet de consulter votre calendrier à votre demande et d’ajouter des événements après votre accord.";
+"NSRemindersFullAccessUsageDescription" = "Permet d’ajouter, de lire et de cocher des rappels à votre demande.";
+"NSLocalNetworkUsageDescription" = "Uniquement si vous choisissez un modèle qui fonctionne sur une autre machine de votre réseau.";

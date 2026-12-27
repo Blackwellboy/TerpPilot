@@ -3,6 +3,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -64,6 +65,11 @@ class Brains:
 
 class Settings(dict):
     def set(self, **new): self.update(new)
+
+    def set_if(self, expected, **new):
+        if any(self.get(k, 100 if k == "voice_level" else "") != v for k, v in expected.items()):
+            raise Trouble("Settings changed")
+        self.set(**new)
 
 
 def until(fn, seconds=4):
@@ -587,6 +593,28 @@ def test_yes_by_voice(terp):
     assert idle(terp) and terp.state()["line"] == "Sent"
 
 
+@pytest.mark.parametrize("broken", [True, False])
+def test_detector_failure_uses_this_questions_buttons(broken):
+    from types import SimpleNamespace
+    from terp.app import CLICK, Next
+    from terp.voice.talk import Talk
+
+    spoken, replies = [], []
+    voice = Talk.__new__(Talk)  # use its real reply capability without starting the voice
+    voice.capture_done, voice.ears = False, SimpleNamespace(detector_failed=broken)
+    voice.say, voice.hush = spoken.append, lambda: None
+    app = Assistant(SimpleNamespace(settings={"speaks": True}, voice=voice, services=None))
+    app.open, app.job = True, Next("send it")
+    app._ask("Send the draft?", replies.append)
+    app._said("yes", app.asked_at + 1)
+    if broken:
+        assert "Click Yes" in app.sub and "Click Yes" in spoken[-1] and not replies
+        app._answer(True, app.asked_at, app.asked_at + CLICK + 1)
+    else:
+        assert spoken[-1].endswith("Should I?")
+    assert replies == [True] and not app.settings.get("manual_approval")
+
+
 def test_manual_approval_only_the_current_button(terp, face, monkeypatch):
     monkeypatch.setattr("terp.app.CLICK", 0)                                # exercise the gate after the click delay
     terp.settings.set(manual_approval=True)
@@ -1038,6 +1066,44 @@ def test_thinking_pauses_keep_only_this_request(monkeypatch, change):
     assert sent == [(expected if change in ("none", "slow final") else rest, False)] and not a.begun
 
 
+@pytest.mark.parametrize("lead,rest,joined", [
+    ("Find a specific", "GPU", "Find a specific GPU"),
+    ("Play music by", "Adele", "Play music by Adele"),
+    ("Remind me tomorrow", "send the invoice", "Remind me tomorrow to send the invoice"),
+    ("Remind me tomorrow", "send it", "Remind me tomorrow to send it"),
+    ("Remind me tomorrow", "Open Files", "Remind me tomorrow to Open Files"),
+    ("Type", "Open Files", "Type Open Files"),
+])
+@pytest.mark.parametrize("onset", [110., 111.9, 112., 112.1])
+def test_reply_deadline_uses_first_speech_window(monkeypatch, lead, rest, joined, onset):
+    from types import SimpleNamespace
+    from terp import app
+
+    now = 100.
+    monkeypatch.setattr(app, "time", SimpleNamespace(time=lambda: now, monotonic=lambda: now))
+    a = Assistant(SimpleNamespace(settings={}, voice=Voice(), services=None, pilot=Pilot(), routine=lambda _: None))
+    a.open, a.phase = True, "listening"
+    sent = []
+    a._begin = lambda n, quick=False: sent.append((n.goal, quick, bool(n.typing)))
+    a._captured(lead, True, 99.)
+    assert a.begun and not sent
+    if onset > 111.8:
+        # The assistant ticks before seven loud 32 ms windows confirm the reply.
+        now = 112.05
+        a._tick()
+    now = onset + .224
+    a._voice_is("hearing", now)
+    now = 115.
+    a._tick()
+    a._captured(rest, False, onset)
+    if onset < 112.:
+        assert not sent
+    now += 1
+    a._captured(rest, True, onset)
+    expected = (joined, False, lead == "Type") if onset < 112. else (rest, rest == "Open Files", False)
+    assert sent == [expected] and not a.begun
+
+
 @pytest.fixture
 def paused_call(monkeypatch):
     from types import SimpleNamespace
@@ -1052,6 +1118,53 @@ def paused_call(monkeypatch):
     sent = []
     a._begin = lambda n, quick=False: sent.append(n.goal)
     return a, clock, sent
+
+
+def warm_release(a, clock, preview):
+    """A warm recognizer has a preview on key-up and is still reading the final."""
+    a.parts.voice.cold_hold = a.parts.voice.capture_done = False
+    a.parts.voice.can_hear_reply = True
+    a.pressed, a.pushing, a.is_down = clock.now, True, True
+    onset = clock.now + .1
+    a.parts.voice.current_reply = lambda began: began == onset
+    clock.now += 1
+    a.captured(preview, False, onset)
+    assert a.partial == preview
+    a._key_up(None)
+    a.voice_is("reading")
+    assert a.settling and a.end_after
+    return onset
+
+
+@pytest.mark.parametrize("answer", ["No.", "Stop.", "Yes."])
+def test_release_timeout_cannot_answer_from_a_preview(paused_call, answer):
+    from terp.app import Next
+
+    a, clock, sent = paused_call
+    a.job = Next("send the draft")
+    replies = []
+    a._ask("Send the draft?", replies.append)
+    onset = warm_release(a, clock, "Yes.")
+    clock.now += 6.1
+    a._tick()
+    assert not replies and not sent and a.phase == "holding" and a.open
+    assert not a.settling and not a.partial
+    a.captured(answer, answer != "Stop.", onset)  # even a preview of Stop is enough
+    assert replies == [answer == "Yes."] and not sent
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_release_timeout_cannot_send_an_unfinished_command(paused_call, late):
+    a, clock, sent = paused_call
+    onset = warm_release(a, clock, "Send the draft to Ada")
+    assert not sent
+    clock.now += 6.1 if late else .5
+    a._tick()
+    assert not sent
+    if late:
+        assert not a.open and not a.partial and a.failed and "try again" in a.line.lower()
+    a.captured("Send the draft to Ada tomorrow", True, onset)
+    assert sent == ([] if late else ["Send the draft to Ada tomorrow"])
 
 
 @pytest.mark.parametrize("tail, expected", [
@@ -1100,6 +1213,69 @@ def test_reminder_spoken_in_three_parts(paused_call):
     assert sent == ["Remind me tomorrow to stop talking"] and not a.quiet
 
 
+@pytest.mark.parametrize("tail", ["delete the text", "stop the timer"])
+@pytest.mark.parametrize("case", ["soft", "continuous", "guest", "timeout"])
+def test_reminder_through_delayed_hearing(paused_call, monkeypatch, tail, case):
+    from types import SimpleNamespace
+    from terp.voice import ears
+
+    np = pytest.importorskip("numpy")
+    a, clock, sent = paused_call
+    monkeypatch.setattr(ears.models, "have", lambda name: False)
+    monkeypatch.setattr(ears, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    a.captured("Remind me tomorrow", True, 99.)
+    assert a.begun and not sent
+    hearing, heard = [], []
+
+    def begins():
+        hearing.append(clock.now)
+        a.voice_is("hearing")
+
+    def capture(text, final):
+        heard.append((final, e.began))
+        a.captured(text, final, e.began)
+
+    e = ears.Ears(capture, begins=begins, reading=lambda: a.voice_is("reading"))
+    a.parts.voice.ears = e
+    # Establish the noise floor before the first retained 32 ms speech window.
+    voice = [1, 0, 1, 0, 1, 1] + [0, 1] * 5 + [1] * 19 if case == "soft" else [1] * 35
+    frames = iter(enumerate([0] * 20 + voice + [0] * 65, start=-19))
+
+    def get():
+        if not e.sound.empty():
+            return e.sound.get_nowait()
+        i, loud = next(frames, (None, None))
+        if i is None:
+            return clock.now, None
+        if i == 33 and case == "guest":
+            clock.now = 113.
+            a.request("read the time", source="codex")
+        at = 111.96 + i * ears.WINDOW / ears.RATE
+        clock.now = max(clock.now, at)
+        if i == 14:  # 112.408, before the soft phrase reaches seven loud windows
+            a._tick()
+        return at, np.full(ears.WINDOW, loud * 5000, dtype="<i2").tobytes()
+
+    def read(job, final):
+        _, done = job
+        if case == "timeout":
+            clock.now = 142.01
+            a._tick()
+        done(tail)
+
+    e._listen(SimpleNamespace(get=get), SimpleNamespace(idle=False, put=read))
+    assert not getattr(e, "failed_to_tell", "")
+    assert hearing == pytest.approx([112.472 if case == "soft" else 112.184])
+    assert [final for final, _ in heard] == [False, True]
+    assert all(start == pytest.approx(111.96) for _, start in heard)
+    expected = {"guest": ["read the time"], "timeout": []}.get(case, ["Remind me tomorrow to " + tail])
+    assert sent == expected and not a.begun
+    a.voice_is("listening")
+    clock.now += 1
+    a.captured("What time is it?", True, clock.now)
+    assert sent == expected + ["What time is it?"]
+
+
 @pytest.mark.parametrize("onset, change", [(11.8, ""), (12., ""), (12.01, ""), (11.8, "clear"),
                                              (11.8, "cancel"), (11.8, "timeout"), (11.8, "silent")])
 def test_short_reply_uses_capture_time_even_without_hearing(paused_call, onset, change):
@@ -1115,7 +1291,10 @@ def test_short_reply_uses_capture_time_even_without_hearing(paused_call, onset, 
     clock.now += 1
     a._tick()
     if change == "silent":
-        assert not a.begun
+        assert not sent
+        clock.now = 100 + CONTINUE + COLD_PUSH
+        a._tick()
+        assert not a.begun and not sent
         return
     if change == "clear":
         a.clear_history()
@@ -1126,8 +1305,171 @@ def test_short_reply_uses_capture_time_even_without_hearing(paused_call, onset, 
         a._tick()
         assert not a.begun
     a.captured("RAM", True, 100 + onset)
+    if change:
+        assert not sent and not a.begun
+        clock.now += 1
+        a.captured("RAM", True, clock.now)
     expected = "Find a specific RAM" if onset < CONTINUE and not change else "RAM"
-    assert sent == ([] if change == "cancel" else [expected]) and not a.begun
+    assert sent == [expected] and not a.begun
+
+
+@pytest.mark.parametrize("final", [False, True], ids=["preview", "final"])
+@pytest.mark.parametrize("entry,after", [(141.995, 141.995), (141.995, 142.005), (142.005, 142.005)])
+def test_reminder_expiring_during_capture_never_runs_its_tail(paused_call, monkeypatch, final, entry, after):
+    from terp import app
+
+    a, clock, sent = paused_call
+    a.captured("Remind me tomorrow", True, 99.)
+    assert a.begun and not sent
+    tail, onset = "delete the text", 111.96
+    if final:
+        clock.now = 113.
+        a.captured(tail, False, onset)
+        assert not sent
+
+    def monotonic():
+        # A scheduling delay immediately after the callback samples its clock.
+        now = clock.now
+        clock.now = after
+        return now
+
+    clock.now = entry
+    monkeypatch.setattr(app.time, "monotonic", monotonic)
+    a.captured(tail, final, onset)
+    if not final:
+        assert not sent  # the quick path must never erase anything
+        a.captured(tail, True, onset)
+    joined = ["Remind me tomorrow to delete the text"]
+    if after < 142.:
+        assert sent == joined
+    elif final and entry < 142.:
+        assert sent in ([], joined)  # either expire it or honor the on-time final
+    else:
+        assert not sent
+
+
+@pytest.mark.parametrize("change", ["deadline", "type", "guest"])
+def test_reply_starting_at_the_exact_cutoff(paused_call, change):
+    from terp.app import CONTINUE
+
+    a, clock, sent = paused_call
+    a.captured("Remind me tomorrow", True, 99.)
+    assert a.begun and not sent
+    clock.now += CONTINUE if change == "deadline" else 3
+    onset = clock.now
+    a.captured("Open", False, onset)
+    assert not sent
+    # The preview and the interrupt can share a clock reading. Only the
+    # natural deadline lets a new phrase start at that exact instant.
+    if change == "type":
+        a._said("What time is it?", typed=True)
+        assert sent.pop() == "What time is it?"
+    elif change == "guest":
+        a.request("read the time", source="codex")
+        assert sent.pop() == "read the time"
+    clock.now += .25
+    a.captured("Open Files", True, onset)
+    assert sent == (["Open Files"] if change == "deadline" else [])
+    assert not a.partial and not a.begun
+
+
+@pytest.mark.parametrize("tail", ["Stop.", "stop the timer"])
+def test_stop_preview_during_playback_never_releases_a_reminder_tail(paused_call, tail):
+    a, clock, sent = paused_call
+    a.captured("Remind me tomorrow", True, 99.)
+    assert a.begun and not sent
+    clock.now = 105.
+    a.voice_is("speaking")
+    a.captured("Stop.", False, 104.)
+    assert "hush" in a.parts.voice.did and not sent
+    a.voice_is("listening")
+    clock.now += .25
+    a.captured(tail, True, 104.)
+    # A corrected read can complete the reminder or be discarded with Stop.
+    # It must never cancel the timer now.
+    assert not sent or tail != "Stop." and sent == ["Remind me tomorrow to stop the timer"]
+    assert not a.begun and not a.partial
+    clock.now += 1
+    a.captured("What time is it?", True, clock.now)
+    assert sent[-1] == "What time is it?"
+
+
+@pytest.mark.parametrize("change", ["clear", "type", "brain", "recognizer"])
+def test_a_late_reminder_tail_cannot_turn_into_a_fresh_command(paused_call, change):
+    a, clock, sent = paused_call
+    a.captured("Remind me tomorrow", True, 99.)
+    clock.now = 111.99
+    a.captured("delete the text", False, 111.95)
+    assert not sent
+    if change == "clear":
+        a.clear_history()
+    elif change == "type":
+        a._said("What time is it?", typed=True)
+        assert sent.pop() == "What time is it?"
+    elif change == "brain":
+        a.changed({"brain"})
+    else:
+        clock.now = 142.0  # the recognizer wins the race with _tick
+    a.captured("delete the text", True, 111.95)
+    assert not sent and not a.partial and not a.begun
+    clock.now += 1
+    a.captured("What time is it?", True, clock.now)
+    assert sent == ["What time is it?"]
+
+
+@pytest.fixture
+def search_call(terp):
+    from fake import FakeBrain, FakeServices
+    from terp.pilot import Pilot as RealPilot
+
+    terp.d.apps.add("Source Editor")
+    terp.d.s.selected = "Selected text"
+    brain = FakeBrain(dict(do="ask", say="Which one?"))
+    terp.parts.pilot = RealPilot(terp.d, FakeServices(), lambda: brain, lambda web: brain)
+    call(terp)
+    return terp, brain
+
+
+@pytest.mark.parametrize("parts", [("copy shops near me",), ("copy", "shops near me"), ("print shops near me",),
+                                   ("open source editor",), ("download speeds",)])
+def test_search_terms_do_not_run_as_commands(search_call, parts):
+    terp, brain = search_call
+    lead = "Are you able to find"
+    say(terp, lead)
+    assert until(lambda: terp.begun)
+    for part in parts:
+        terp.half(part.split()[0])
+        terp.half(part)
+        say(terp, part)
+    assert until(lambda: terp.talk_) and idle(terp)
+    assert terp.talk_[::2] == ["user: " + " ".join((lead, *parts))]
+    assert not terp.begun and not terp.d.did and not terp.d.s.did and len(brain.asked) == 1
+
+
+@pytest.mark.parametrize("order", ["Copy", "Actually, copy the selection", "Stop."])
+def test_copy_or_stop_instead_of_searching(search_call, order):
+    terp, brain = search_call
+    if order != "Copy":
+        say(terp, "Are you able to find")
+        assert until(lambda: terp.begun)
+        terp.half("copy")
+    say(terp, order)
+    assert until(lambda: not terp.begun and (order == "Stop." or terp.talk_)) and idle(terp)
+    assert terp.d.s.did == ([] if order == "Stop." else ["key ctrl+c"])
+    assert not brain.asked and not terp.d.did
+
+
+def test_quick_open_consumes_the_pending_search(terp):
+    terp.pilot.does["Open Files"] = Outcome("done", "Opened")
+    call(terp)
+    say(terp, "Are you able to find")
+    assert until(lambda: terp.begun)
+    terp.half("Open Files")
+    assert until(lambda: terp.pilot.quick == [True]) and idle(terp)
+    say(terp, "Open Files")
+    say(terp, "GPU")
+    assert until(lambda: len(terp.pilot.ran) == 2) and idle(terp)
+    assert terp.pilot.ran == ["Open Files", "GPU"]
 
 
 def test_two_pauses_before_the_app_name(terp):
@@ -1902,6 +2244,161 @@ def test_what_the_window_can_do(terp, face):
     assert face.do("nonsense") and face.do("routine_remove", name="no such").endswith(".")
     assert any(r["name"] == "The key that works now" for r in face.look("health")) and len(face.look("brains")) == 4
     assert {"parakeet", "off"} <= {e["id"].removeprefix("download:") for e in face.look("ears")}
+
+
+def test_sound_check_from_the_window(terp, face, monkeypatch):
+    from terp.voice import check
+    did, level, voice = [], [60], [100]
+
+    class Source:
+        def __init__(self, name): self.name, self.changed = name or "mic", False
+        def back(self): did.append("back")
+
+    def run(engine, source, spoke, stopped):
+        did.append((engine, source.name))
+        assert not stopped()
+        if level[0] is None:
+            raise Halt()
+        return check.Result(100, level[0], True, voice[0], spoke)
+    monkeypatch.setattr(check, "Source", Source)
+    monkeypatch.setattr(check, "run", run)
+    terp.v.tongue, terp.v.speaking, terp.v.pending = SimpleNamespace(up=threading.Event(), engine="voice"), False, False
+    terp.v.tongue.up.set()
+    assert face.do("sound_check") == dict(say="The microphone was too loud. I turned it down from 100% to 60%.", back=True, voice=100) and face.look("sound_before") is True and did == [("voice", "mic")]
+    assert face.do("sound_back") == dict(voice=100) and face.do("sound_back") == "" and face.look("sound_before") is False and did.count("back") == 1
+    level[0] = 100
+    assert face.do("sound_check")["back"] is False
+    level[0], voice[0] = 20, 80
+    assert "softer, 80%" in face.do("sound_check")["say"] and terp.settings.get("voice_level") == 80
+    assert face.do("sound_back") == dict(voice=100) and terp.settings.get("voice_level") == 100
+    level[0] = None
+    assert "kept no changes" in face.do("sound_check")
+    terp.open = True
+    assert face.do("sound_check").startswith("Hang up first") and len(did) == 6
+
+
+@pytest.mark.parametrize("action", ["stop", "escape", "lock", "brief call", "quit", "level", "mic"])
+def test_sound_check_cancellation_survives_a_short_interruption(terp, face, monkeypatch, action):
+    from terp.voice import check
+    waiting, resume, result, written = threading.Event(), threading.Event(), [], []
+    terp.v.tongue = SimpleNamespace(up=threading.Event(), engine="voice")
+    terp.v.tongue.up.set()
+    terp.v.speaking = terp.v.pending = False
+
+    class Source:
+        def __init__(self, name): self.changed = False
+
+        def back(self):
+            assert self.changed
+            self.changed = False
+            written.append("restored")
+
+    def run(engine, source, spoke, stopped):
+        assert not stopped()
+        source.changed = True
+        written.append("lowered")
+        waiting.set()
+        assert resume.wait(3)
+        # A completed result can arrive after Stop and before the settings write.
+        return check.Result(100, 60, True, 80, spoke)
+
+    monkeypatch.setattr(check, "Source", Source)
+    monkeypatch.setattr(check, "run", run)
+    t = threading.Thread(target=lambda: result.append(face.do("sound_check")))
+    t.start()
+    try:
+        assert waiting.wait(3)
+        assert "already" in face.do("sound_check") and "wait" in face.do("sound_back")
+        if action == "stop":
+            terp.stop()
+        elif action == "escape":
+            terp.escape()
+            terp.escape()
+        elif action == "lock":
+            terp.away(True)
+            assert until(lambda: terp.locked)
+            terp.away(False)
+            assert until(lambda: not terp.locked)
+        elif action == "brief call":
+            call(terp)
+            terp.hang_up()
+            assert until(lambda: not terp.open)
+        elif action == "quit":
+            terp.quit()
+            assert terp.over.wait(2)
+        elif action == "level":
+            terp.settings.set(voice_level=40)
+        else:
+            terp.settings.set(mic="another microphone")
+        if action not in ("mic", "level"):
+            assert until(lambda: terp._sound_check.is_set())
+    finally:
+        resume.set()
+        t.join(3)
+    assert not t.is_alive() and "stopped" in result[0]
+    assert written == ["lowered", "restored"] and not face.look("sound_before")
+    assert terp.settings.get("voice_level", 100) == (40 if action == "level" else 100)
+    assert terp._sound_check is None and terp._sound_idle.is_set()
+
+
+def test_sound_check_stop_while_voice_is_starting(terp, face, monkeypatch):
+    from terp.voice import check
+    got = []
+    terp.v.speaking = terp.v.pending = False
+    terp.v.tongue = SimpleNamespace(up=threading.Event(), engine="voice")
+    monkeypatch.setattr(check, "Source", lambda name: pytest.fail("touched a device after Stop"))
+    t = threading.Thread(target=lambda: got.append(face.do("sound_check")))
+    t.start()
+    try:
+        assert until(lambda: terp._sound_check is not None)
+        terp.stop()
+        t.join(1)
+        assert not t.is_alive() and "stopped" in got[0]
+    finally:
+        terp.v.tongue.up.set()
+        t.join(1)
+
+
+def test_sound_check_cannot_lose_undo_or_commit_a_cancelled_change(terp, face, monkeypatch):
+    from terp.voice import check
+    from terp.core import Down
+    terp.v.speaking = terp.v.pending = False
+    terp.v.tongue = SimpleNamespace(up=threading.Event(), engine="voice")
+    terp.v.tongue.up.set()
+    changes, denied = [], [True]
+
+    class Source:
+        def __init__(self, name): self.changed = False
+
+        def back(self):
+            if denied[0]:
+                raise Down("The server denied the change.")
+            if self.changed:
+                changes.append(100)
+            self.changed = False
+
+    def run(engine, source, spoke, stopped):
+        source.changed = True
+        changes.append(60)
+        return check.Result(100, 60, True, 80, spoke)
+
+    monkeypatch.setattr(check, "Source", Source)
+    monkeypatch.setattr(check, "run", run)
+    put = terp.settings.set_if
+
+    def interrupt(when, **values):
+        put(when, **values)
+        if values["voice_level"] == 80:
+            terp.stop()
+    monkeypatch.setattr(terp.settings, "set_if", interrupt)
+    got = face.do("sound_check")
+    assert got["back"] and "couldn’t put" in got["say"] and changes == [60]
+    assert terp.settings["voice_level"] == 100 and face.look("sound_before")
+    assert "denied" in face.do("sound_back") and face.look("sound_before")
+    denied[0] = False
+    terp.settings.set(voice_level=40)
+    assert face.do("sound_back") == dict(voice=40)
+    assert changes == [60, 100] and terp.settings["voice_level"] == 40 and not face.look("sound_before")
 
 
 # ---- two things at once ----

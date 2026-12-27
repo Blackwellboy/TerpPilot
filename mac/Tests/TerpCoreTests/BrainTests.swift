@@ -23,6 +23,136 @@ import Testing
         #expect(Set(ClaudeBrain.drop(["CLAUDECODE", "CLAUDE_CODE_MESSAGING_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "HOME", "PATH"])) == ["CLAUDECODE", "CLAUDE_CODE_MESSAGING_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"])
         #expect("\(ClaudeBrain.down("Not logged in · Please run /login"))".contains("signed out"))
     }
+    @Test func codexNeedsAPlanAndAnOfferedModel() throws {
+        #expect(CodexBrain.missing.contains("Codex CLI") && CodexBrain.missing.contains("codex login"))
+        #expect(Set(CodexBrain.keys) == ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"])
+        try CodexBrain.requirePlan(["type": "chatgpt"])
+        #expect(throws: Down.self) { try CodexBrain.requirePlan(nil) }
+        for type in ["apiKey", "", "other"] {
+            #expect(throws: Down.self) { try CodexBrain.requirePlan(["type": type]) }
+        }
+        #expect(try CodexBrain.availableModel([["model": "first"], ["model": "default", "isDefault": true]]) == "default")
+        #expect(try CodexBrain.availableModel([["model": "first"], ["model": "gpt-6.2-sol"]]) == "gpt-6.2-sol")
+        #expect(try CodexBrain.availableModel([["model": " ", "isDefault": true], ["model": "first"]]) == "first")
+        #expect(throws: Down.self) { try CodexBrain.availableModel([["model": "  "], ["model": 7]]) }
+        #expect(throws: Down.self) { try CodexBrain.availableModel([]) }
+        #expect(CodexBrain(model: " explicit \n", rules: "").name == "explicit")
+        #expect(CodexBrain(model: " \n", rules: "").name.isEmpty)
+    }
+    @Test func claudeChecksOnlyTheStepsModel() {
+        func answers(_ role: ClaudeBrain.Role, _ steps: String, _ questions: String) -> Bool {
+            role.model(steps: steps, questions: questions) == "available"
+        }
+        #expect(answers(.check, "available", "denied"))
+        #expect(answers(.steps, "available", "denied"))
+        #expect(!answers(.questions, "available", "denied"))
+        #expect(!answers(.check, "denied", "available"))
+        #expect(!answers(.steps, "denied", "available"))
+        #expect(answers(.questions, "denied", "available"))
+    }
+    @Test func modelFailuresAreActionableAndPrivate() {
+        for problem in ["The 'm' model is not supported when using Codex with a ChatGPT account", "model_not_found", "Invalid model", "The model may not exist or you may not have access to it"] {
+            let reason = problem + " secret@example.com"
+            let chat = CodexBrain.down(reason).description, claude = ClaudeBrain.down(reason).description
+            #expect(chat.contains("Best available") && !chat.contains("secret"))
+            #expect(claude.contains("Settings") && !claude.contains("secret"))
+        }
+        for reason in ["401 model_not_found", "usage limit reached", "unknown option", "unexpected message"] {
+            let message = reason + " secret@example.com"
+            #expect(!CodexBrain.down(message).description.contains("secret"))
+            #expect(!ClaudeBrain.down(message).description.contains("secret"))
+        }
+        #expect(CodexBrain.down("401 model_not_found").description.contains("codex login"))
+        #expect(ClaudeBrain.down("401 model_not_found").description.contains("Sign in"))
+        #expect(CodexBrain.down("unknown feature").description.contains("Update"))
+        #expect(ClaudeBrain.down("unknown option").description.contains("Update"))
+    }
+    @Test func cliRecoveryDependsOnTheFailureAndNeverEchoesIt() throws {
+        let detail = " private@example.invalid https://example.invalid/login-token"
+        for (reason, hint) in [("context_length_exceeded", "shorter request"), ("prompt is too long", "shorter request"),
+                               ("rate_limit_error", "Wait a moment"), ("HTTP 429", "Wait a moment"),
+                               ("usageLimitExceeded", "Check usage"), ("ECONNREFUSED", "connection problem")] {
+            for error in [CodexBrain.down(reason + detail), ClaudeBrain.down(reason + detail)] {
+                #expect(error.description.contains(hint) && !error.description.contains("example.invalid"))
+            }
+        }
+        #expect(CodexBrain.down("refresh_token_reused").description.contains("codex login"))
+        #expect(ClaudeBrain.down("invalid_grant").description.contains("Sign in"))
+        #expect(ClaudeBrain.down("You've hit your limit").description.contains("usage limit"))
+        // A successful answer can discuss the same errors.
+        let answer = "HTTP 429 means too many requests."
+        #expect(try CodexBrain.completed(["status": "completed"], answer: answer) == answer)
+        #expect(try ClaudeBrain.result(["is_error": false, "result": answer]) == answer)
+        #expect(throws: Down.self) { try CodexBrain.completed(["status": "completed"], answer: "\n") }
+        #expect(throws: Down.self) { try ClaudeBrain.result(["result": 42]) }
+        do {
+            _ = try CodexBrain.completed(["status": "failed", "error": ["codexErrorInfo": "contextWindowExceeded", "message": detail]], answer: "partial")
+            Issue.record("A failed Codex turn returned partial text")
+        } catch let error as Down { #expect(error.description.contains("shorter request") && !error.description.contains("example.invalid")) }
+        do {
+            _ = try ClaudeBrain.result(["is_error": true, "result": detail, "errors": ["overloaded_error"]])
+            Issue.record("A Claude error became an answer")
+        } catch let error as Down { #expect(error.description.contains("temporarily unavailable") && !error.description.contains("example.invalid")) }
+    }
+
+    @Test func serverErrorsStayOutOfHistory() {
+        let line = #"data: {"error":{"code":"insufficient_quota","message":"private@example.invalid https://example.invalid/key"}}"#
+        guard case .failed(let reason) = WebBrain.read(line, .openai) else { Issue.record("Expected a stream error"); return }
+        let quota = WebBrain.failure(.openai, reason).description
+        #expect(quota.contains("usage limit") && !quota.contains("example.invalid"))
+        #expect(WebBrain.failure(.openai, reason, status: 429).description == quota)
+        #expect(WebBrain.failure(.openai, "https://example.invalid/key").description.contains("example.invalid") == false)
+        #expect(WebBrain.failure(.openai, "missing", status: 404).description.contains("Find models"))
+        #expect(WebBrain.failure(.anthropic, "missing", status: 401).description.contains("key"))
+        #expect(WebBrain.why(URLError(.notConnectedToInternet), "api.anthropic.com", "m").contains("internet connection"))
+        #expect(WebBrain.why(URLError(.cannotConnectToHost), "localhost", "m").contains("port"))
+        let blocked = URLError(.appTransportSecurityRequiresSecureConnection)
+        let tip = WebBrain.why(blocked, "model.example.TS.NET", "m")
+        #expect(tip.contains("App Transport Security") && tip.contains("Tailscale Serve"))
+        #expect(!WebBrain.why(blocked, "model.ts.net.example.org", "m").contains("Tailscale"))
+        #expect(!WebBrain.why(URLError(.timedOut), "model.example.ts.net", "m").contains("Tailscale"))
+        #expect(WebBrain.read(#"data: {"choices":[{"delta":{"content":"insufficient_quota"}}]}"#, .openai) == .text("insufficient_quota"))
+    }
+    @Test func claudeStatusIsNotJustAnExitCode() async throws {
+        let f = folder(), exe = f.appendingPathComponent("tool"); defer { try? FileManager.default.removeItem(at: f) }
+        let login = Login(find: { exe }, check: ["status"], start: ["in"], drop: { [] }, interpret: { ClaudeBrain.status($0, $1) })
+        try program(exe, "#!/bin/sh\nprintf '%s' '{\"loggedIn\":true,\"authMethod\":\"api_key\"}'\n")
+        #expect(await login.status() == .key)
+        #expect(await !login.signedIn())
+        #expect(ClaudeBrain.status(true, #"{"loggedIn":true,"authMethod":"claude.ai"}"#) == .yes)
+        #expect(ClaudeBrain.status(true, #"{"loggedIn":false}"#) == .no)
+        #expect(ClaudeBrain.status(false, #"{"loggedIn":true,"authMethod":"claude.ai"}"#) == .unknown)
+        #expect(ClaudeBrain.status(true, #"{"loggedIn":true,"authMethod":"other"}"#) == .unknown)
+        #expect(ClaudeBrain.status(false, "command failed") == .unknown)
+    }
+    @Test func codexAccountRequiresACompleteStatus() async throws {
+        let f = folder(), exe = f.appendingPathComponent("status-fixture")
+        defer { try? FileManager.default.removeItem(at: f) }
+        func status(_ script: String, seconds: Double = 5) async throws -> Doctor.Sign {
+            try program(exe, "#!/bin/sh\n[ \"$*\" = 'login status' ] || exit 2\n" + script + "\n")
+            return await DoctorMac.codex(exe, seconds: seconds)
+        }
+        let yes = "printf '%s' 'Logged in using ChatGPT'"
+        #expect(try await status(yes) == .yes)
+        #expect(try await status("printf 'WARNING: PATH unavailable\\n'; " + yes) == .yes)
+        #expect(try await status("exec 1>&-; " + yes + " >&2") == .yes)
+        #expect(try await status("printf '%s' 'Logged in using an API key - synthetic' >&2") == .key)
+        let configured = "printf '%s' 'API key configured - ***' >&2"
+        let note = "printf '\\nAuthentication is checked when you send a request.' >&2"
+        #expect(try await status(configured) == .key)
+        #expect(try await status(configured + "; " + note) == .key)
+        #expect(try await status(note) == .unknown)
+        #expect(try await status(configured + "; " + note + "; exit 1") == .unknown)
+        #expect(try await status(yes + "; " + configured + "; " + note) == .unknown)
+        #expect(try await status(configured + "; printf '\\nNot logged in' >&2") == .unknown)
+        #expect(try await status("printf 'Not logged in' >&2; exit 1") == .no)
+        #expect(try await status(yes + "; exit 1") == .unknown)
+        #expect(try await status(yes + "; printf 'Not logged in' >&2") == .unknown)
+        #expect(try await status(yes + "; printf 'Logged in with an API key' >&2") == .unknown)
+        #expect(try await status(yes + "; printf '%20001s' '' >&2") == .unknown)
+        #expect(try await status(yes + "; exec sleep 30", seconds: 0.3) == .unknown)
+    }
+
     @Test func signingIn() async throws {
         let f = folder(), exe = f.appendingPathComponent("tool"); defer { try? FileManager.default.removeItem(at: f) }
         try program(exe, "#!/bin/sh\nif [ \"$1\" = in ]; then touch \"$(dirname \"$0\")/yes\"; else [ -e \"$(dirname \"$0\")/yes\" ]; fi\n")

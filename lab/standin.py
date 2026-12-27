@@ -5,9 +5,16 @@
     claude   ok | offline (keeps trying, as the real one does) | drops (answers with a connection error) | limit | out (signed out) | dies | dies once | half (writes one step, then goes offline)
     driver   ok | dies | hangs | click (dies of that one)     codex   ok | drops (the open call ends) | dies
 """
-import json, msvcrt, os, sys, time
-KIND, FILE = sys.argv[1], sys.argv[2]
+import json, msvcrt, os, sys, threading, time
+KIND, FILE = sys.argv[-2:]
 FAILS = dict(drops="API Error: Unable to connect to API (ConnectionRefused)", limit="You've hit your limit · resets 3pm (Europe/Berlin)", out="Not logged in · Please run /login")
+
+
+def follow(owner):
+    # Even a hung driver or a reader whose mode file was removed must leave with its test.
+    import _winapi as win
+    win.WaitForSingleObject(owner, win.INFINITE)
+    os._exit(0)
 
 
 def now():
@@ -55,7 +62,6 @@ def driver():
 
 
 def codex():
-    import threading
     calls = set()
     def watch():
         while True:
@@ -75,4 +81,6 @@ def codex():
 
 
 sys.stdout.reconfigure(encoding="utf-8"); sys.stdin.reconfigure(encoding="utf-8")
+if len(sys.argv) == 4:
+    threading.Thread(target=follow, args=(int(sys.argv[1]),), daemon=True).start()
 dict(claude=claude, driver=driver, codex=codex)[KIND]()

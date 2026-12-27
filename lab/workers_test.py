@@ -375,8 +375,77 @@ def begun(t, **step):
     return job
 
 
+def revoked():
+    """A queued worker may only copy and send a skill while the approval still holds."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    import skills
+
+    for when in ("allowed", "queued", "staged", "restarted", "approved again", "edited", "legacy"):
+        h, jobs, claude = Host(), [], Fake()
+        h.data, h.said, h.terppilot = W.WORK / when, "Write the lamp note", SimpleNamespace(guest=None)
+        folder = h.data / "lamp-note"
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text("Use the title Lamp.", encoding="utf-8")
+        x = skills.Skill(folder)
+        h.approve = lambda *a, **k: h.asked.append(a) or len(h.asked) == 1
+        h.skills = skills.Skills(h)
+        h.skills.there = lambda: [x]
+        # Hold the queue and hand the worker a recorder instead of starting Claude.
+        t = W.Workers.__new__(W.Workers)
+        t.host, t.all, t.lock, t.home, t.me = h, [], threading.RLock(), str(h.data), [1, 1]
+        t.todo, t.push, t.log = SimpleNamespace(put=jobs.append), h.push, h.log
+        t.book = t.finished = lambda job: None
+        t.take, t.let_go = lambda n: claude, lambda c: c.close()
+        with patch.object(skills.parts, "asked", return_value=""):
+            t.serve(dict(do="work", act="start", name="lamp", ask=h.said, skill=x.name))
+        job, = jobs
+        staged = job.own / "skill" / "SKILL.md"
+        if when == "queued":
+            h.skills.switch(x, False)
+        elif when == "staged":
+            teach = job.taught
+            def revoke():
+                order = teach()
+                check("the skill was staged before it was switched off", staged.is_file())
+                h.skills.switch(x, False)
+                return order
+            job.taught = revoke
+        elif when == "approved again":
+            h.skills.switch(x, False)
+            h.skills.switch(x, True)
+            h.approve = lambda *a, **k: h.asked.append(a) or True
+            with patch.object(skills.parts, "asked", return_value=""):
+                h.skills.hand(x.name)                 # another job has a fresh yes for the very same file
+        elif when == "edited":
+            (folder / "SKILL.md").write_text("Different instructions.", encoding="utf-8")
+        elif when in ("restarted", "legacy"):
+            job.taught()
+            job.save()
+            if when == "restarted":
+                h.skills.switch(x, False)
+            h.skills = skills.Skills(h)
+            h.skills.there = lambda: [x]
+            saved = json.loads((W.WORK / ".jobs" / f"{job.id}.json").read_text("utf-8"))
+            if when == "legacy":
+                saved.pop("grant", None)
+            job = W.Worker.back(t, saved)
+        job.state, job.begun = "working", time.time()
+        job.begin()
+        if when == "allowed":
+            check("a worker with approval gets the skill", staged.is_file() and len(claude.orders) == 1 and "lamp-note" in claude.orders[0], job.result)
+        else:
+            check(f"{when}: no stale order and no new prompt", not claude.orders and job.state in ("failed", "stopped")
+                  and len(h.asked) == (2 if when == "approved again" else 1)
+                  and (when not in ("queued", "staged", "restarted") or x.place in h.skills.off),
+                  (job.state, job.result, h.asked))
+            if when == "queued":
+                check("nothing was copied after the skill was switched off", not staged.exists())
+
+
 def apart():
     """Two agents or two files that look alike, and one that is told more after its Claude Code has ended. Starts nothing."""
+    revoked()
     named = SCRATCH / "apart"; named.mkdir(parents=True, exist_ok=True); host.said = "have an agent look into it"
     # two that wait for their place at the same time, with names that say nothing to a file name: none of them has made its folder yet
     host.yes, t = True, Pretend(host); them = [t.add(n, "look into it") for n in ("\u0446\u0435\u043d\u044b", "\u043e\u0442\u0447\u0451\u0442", "C++", "C")]; boss = t.add("trip", "plan it", lead=True); them += [t.add(n, "look into it", boss=boss) for n in ("\u6771\u4eac", "\u5927\u962a")]

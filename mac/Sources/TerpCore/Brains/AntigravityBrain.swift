@@ -5,7 +5,7 @@ import Foundation
 /// Its own agent is replaced by one that has Terp's rules and no tools, and whatever is left of them is denied as well.
 public final class AntigravityBrain: Brain, @unchecked Sendable {
     public let name: String, room = 48_000, sees = false            // its streaming input takes text only
-    private let rules: String, web: Bool
+    private let rules: String, web: Bool, once: Bool
     private let lock = NSRecursiveLock()
     private var p: Program?, spare: Program?, told = 0
     private static let keys = ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_API_KEY"]          // the plan it is signed in with, never a key that is billed
@@ -14,7 +14,8 @@ public final class AntigravityBrain: Brain, @unchecked Sendable {
     /// An empty folder of Terp's own to work in. It holds nothing but the agent.
     nonisolated(unsafe) public static var folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("TerpPilot/antigravity")
 
-    public init(model: String, rules: String, web: Bool = false) { name = model; self.rules = rules; self.web = web }
+    /// `once`: there will be no second conversation, so none is kept ready.
+    public init(model: String, rules: String, web: Bool = false, once: Bool = false) { name = model; self.rules = rules; self.web = web; self.once = once }
     public static let login = Login(find: { Program.find("agy") }, check: ["login", "--status"], start: ["login"], drop: { keys })
     public static var installed: Bool { login.installed }
 
@@ -75,7 +76,7 @@ public final class AntigravityBrain: Brain, @unchecked Sendable {
         let p = try lock.withLock { () -> Program in
             let p = try start()
             told += text.count
-            if spare?.running != true { spare = try? make() }
+            if !once, spare?.running != true { spare = try? make() }
             return p
         }
         do { try p.send(["event": "user", "message": ["content": text]]) } catch { throw down(p.said) }

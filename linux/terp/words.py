@@ -81,7 +81,7 @@ def is_stop(text: str) -> bool:
         return False
     # A pause can leave both sentences in one transcript. "Can you cancel"
     # without a break may still be the beginning of "Can you cancel the timer?".
-    if m := re.search(r"(?i)[.,!?…–—-]+\s*(?:stop|cancel|never ?mind)[.!… ]*$", text):
+    if m := re.search(r"(?i)[.,!?…–—-]+\s*(?:please\s+)?(?:stop|cancel(?:\s+(?:it|that))?|never ?mind)[.!… ]*$", text):
         if waiting_for_more(text[:m.start()]):
             return True
     if "?" in text and not re.search(r"(?i)\bstop\W*\?\W*$", text):
@@ -199,7 +199,7 @@ _INTRO = r"(?:hey|ok|okay|please|terp ?pilot|terp|and|then|now|so|just)"
 _FRAME = r"(?:(?:can|could|would|will) you|are you able to|would you mind|i (?:want|need) you(?: to)?|how about)"
 _STARTER = re.compile(rf"(?:{_INTRO} )*{_FRAME}(?: (?:please|just))*")
 _QUOTE = re.compile(r"""['‘’"“”«»「」『』]""")
-_RESTART = re.compile(rf"^(?:{_INTRO} )*(?:{_FRAME}|what|who|which|where|when|why|how|do not|don't|no|yes|wait|actually|instead|sorry|i mean(?:t)?|stop|cancel|type|write)\b")
+_RESTART = re.compile(rf"^(?:{_INTRO} )*(?:{_FRAME}|are you (?:still )?there$|what|who|which|where|when|why|how|do not|don't|no|yes|wait|actually|instead|sorry|i mean(?:t)?|stop|cancel|type|write)\b")
 _BEFORE_VERB = rf"(?:(?:{_INTRO}|{_FRAME}|i want to|let's) )*"
 # Only an artist or reminder still missing. "Who is it by?" and "Play As Time Goes By" are complete.
 _MISSING = re.compile(_BEFORE_VERB + r"(?:play (?:a |an |the |some )?(?:song|songs|music|track|album|something) by|(?P<reminder>remind me (?:tomorrow|today|tonight)(?: to)?))")
@@ -208,7 +208,10 @@ _LOOKUP_QUESTION = re.compile(rf"^(?:{_INTRO} )*(?:(?:is|are|was|were|does|did) 
                               r"(?:can|could|would|should|will|have|has) (?:i|we|you|they|he|she|it|that|this|there|the|a|an|any)\b)")
 _NEEDS_NOUN = re.compile(r"\b(?:a|an|the) (?:specific|particular|certain|different|basic|simple)$")
 _POSTPONE = re.compile(r"\bbut not (?:(?:right |just )?now|today|tonight|this time|at the moment)(?: please| thanks)?$")
-_OTHER_ORDER = re.compile(rf"^(?:{_INTRO} )*(?:next|back|resume|skip|unmute|quiet|send|forward|email|save|lock|summari[sz]e|take|copy|paste|print|redo|call|reply)\b")
+# After an unfinished search these can begin a noun phrase. A standalone
+# Copy or an explicit change of mind still starts a separate request.
+_SEARCH_TERM = re.compile(r"(?:copy|print|open)$|(?:copy|print) (?:shops?|cent(?:er|re)s?|stores?|services?|paper|machines?)\b|open source\b")
+_OTHER_ORDER = re.compile(rf"^(?:{_INTRO} )*(?:next|back|resume|skip|unmute|quiet|send|forward|email|save|lock|shut (?:it )?down|summari[sz]e|take|copy|paste|print|redo|call|reply)\b")
 _REMINDER_ACTIONS = frozenset.union(*_DEEDS) | {"cancel", "stop", "type", "write"}
 _BEGUN = re.compile(_BEFORE_VERB + r"(open(?: up)?|launch|go(?: (?:back )?to)?|click(?: on)?|press|tap(?: on)?|hit|select|choose|pick|switch(?: (?:over )?to)?|"
                     r"type(?: in)?|write|search(?: for)?|look for|find|show me|tell me|turn(?: (?:on|off|up|down))?|set|put|add|delete|remove|move|drag|scroll to|bring up|remind me(?: to| in| at)?|close the|open the|go to the|click the|click on the|press the)(?: (?:the|a|an|my))?")
@@ -239,6 +242,9 @@ def search_fragment(text: str) -> bool:
     lookup = _LOOKUP.match(line)
     if _QUOTE.search(text):
         return False
+    # A third speech segment may supply the noun in “find … copy … shops”.
+    if lookup:
+        line = re.sub(r" (?:copy|print|open)$", "", line)
     if lookup and line[lookup.end():] in ("", " a", " an", " the"):
         return True
     missing = _NEEDS_NOUN.search(line)
@@ -312,6 +318,8 @@ def whole(begun: str, rest: str) -> str:
     if waiting_for_more(begun):
         lookup = search_fragment(begun)
         missing = _MISSING.fullmatch(before)
+        if lookup and re.fullmatch(r'["“][^"”]+["”][.?!]?', rest.strip()):
+            return first + " " + rest.strip()       # a title can start with "What" or "No"
         if not after or is_stop(rest) or is_goodbye(rest):
             return rest
         # A future action can sound like an answer ("send it") or a new
@@ -329,9 +337,6 @@ def whole(begun: str, rest: str) -> str:
                     return rest
             if verb in _REMINDER_ACTIONS:
                 return first + link + rest.strip()
-        # Keep a quoted title intact even if it starts like a reply or a command.
-        if lookup and re.fullmatch(r'["“][^"”]+["”][.?!]?', rest.strip()):
-            return first + " " + rest.strip()
         # A separate yes/no question starts over. Keep noun phrases such
         # as "can opener" and quoted search strings above intact.
         if lookup and _LOOKUP_QUESTION.match(after):
@@ -355,7 +360,7 @@ def whole(begun: str, rest: str) -> str:
                     answer = None
         if answer or _RESTART.match(after):
             return rest
-        if lookup and re.match(r"(?i)^open[-‑]source\b", rest.lstrip()):
+        if lookup and (_SEARCH_TERM.match(after) or re.match(r"(?i)^open[-‑]source\b", rest.lstrip())):
             return first + " " + rest.strip()
         modifier = lookup and _NEEDS_NOUN.search(before)
         # "Doing a basic search on ..." uses search as a noun. An explicit
@@ -408,6 +413,37 @@ def goes_on(text: str) -> bool:
     t = _HELLO.sub("", text)
     m = _MORE.search(t)
     return bool(m) and len(words(t[:m.start()])) > 1
+
+
+# "Back up my files" goes nowhere, and what follows the place is what they want from it: "to get his number", "from the invoice", "the total on it", "Sam's number in Contacts".
+_THERE = re.compile(r"(?i)(?:\W*(?:can you|could you|would you|will you|i want to|i'd like to|i wanna|let's|let me)\b)?\W*(?:(open|show|switch|bring|pull up|focus)\b|get\b(?=.+\bup\W*$)|(?:go|get|take|jump|return|back)\b(?=(?:\W+(?:me|back|over))*\W+to\b))"
+                    r"(?:\W+(?:me|back|over))*(?:\W+to\b)?(?!.*(?:\b(?:and|then|from|in|to|on|at|by|of|for|with|about|into)\b|['’]s\b))")
+
+
+def only_goes(text: str, *places: str) -> bool:
+    """"Switch to my contacts": being there is all of it. For "take his number from the contacts" it is only the way. In doubt no: that costs one more look, and a yes ends the job."""
+    goal = re.sub(r"(?i)\s+for me[.!?]*$", "", _HELLO.sub("", text))
+    m = _THERE.match(goal)
+    if not m or goes_on(text) or wants_words(text):
+        return False
+    if (m[1] or "").lower() == "show":
+        # A request for information can start with "show me" too.
+        name = re.sub(r"^(?:my|the) ", "", clean(goal[m.end():]))
+        return bool(name and (name in ("window", "other window") or any(name == clean(p) for p in places if p)))
+    return True
+
+
+def wants_front(text: str, *places: str) -> bool:
+    m = re.fullmatch(r"i (?:need|want) (?:my |the )?(.+) in front", clean(_HELLO.sub("", text)))
+    return bool(m and any(m[1] == clean(p) for p in places if p))
+
+
+def wants_edit(text: str) -> bool:
+    return bool(re.search(r"(?i)\b(?:fill|write|put|type|paste|enter|insert|add|append|replace|set|update|copy)\b", text))
+
+
+def edits_here(text: str) -> bool:
+    return wants_edit(text) and bool(re.search(r"(?i)\b(?:here|this (?:form|record|field|box|window|document|note))\b", text))
 
 
 # ---- the control of that name ----

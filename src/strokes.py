@@ -40,7 +40,7 @@ import undo
 import words
 from borrow import Clip, QUIET
 from brain import Refused
-from pilot import HIS, RIGHT, RISKY_KEYS, RISKY_LINK, Stop, called, in_view, risky, runs, secret, whole
+from pilot import BoardChanged, Halt, HIS, RIGHT, RISKY_KEYS, RISKY_LINK, Stop, called, in_view, risky, runs, secret, whole
 from native import k, kind, popups, stretch, u, untouched, w
 from pc import Declined, Trouble
 
@@ -221,7 +221,7 @@ class Pen:
             time.sleep(.01)
         self.show(round(x), round(y), False)
 
-    def stroke(self, points, ms=260, button="left", hold=(), ease=EASE, rest=.012, trip=None, aim=None):
+    def stroke(self, points, ms=260, button="left", hold=(), ease=EASE, rest=.012, trip=None, aim=None, before_down=None):
         """Press, along the points, release. Whatever happens on the way, the button does not stay down.
         When the app begins to carry something through Windows, `trip` takes over from there, and what became of it is given back.
         `aim` is asked at the end where to go on to, until it says that the app has got that far."""
@@ -245,6 +245,8 @@ class Pen:
             time.sleep(rest / 2)
             if fox and (by := kept or trip.held_down):
                 by.settle()
+            if before_down:
+                before_down()
             mine = True
             self.send([(down, flag | held, self.spot(*at))], hold)
             time.sleep(rest)
@@ -419,7 +421,7 @@ class Real:
     def __init__(self, layer=None):
         self.do = layer or Layer()
 
-    def stroke(self, points, ms=400, button="left", going=lambda: None):
+    def stroke(self, points, ms=400, button="left", going=lambda: None, before_down=None):
         do, home, down = self.do, self.do.where(), False
         steps, far = max(4, round(ms / 8)), [0.0]
         for a, b in zip(points, points[1:]):
@@ -433,6 +435,14 @@ class Real:
             if taken(path[0]):
                 home = None
                 raise Trouble("you moved the mouse, so I left it to you")
+            if before_down:
+                try:
+                    before_down()
+                finally:
+                    if taken(path[0]):
+                        home = None
+                if home is None:
+                    raise Trouble("you moved the mouse, so I left it to you")
             do.button(button, True)
             down = True
             for last, p in zip(path, path[1:]):
@@ -1268,6 +1278,8 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
             if step.get("select"):
                 return self.select(window, str(step["select"]))
             return self.drag(step, window)
+        except (BoardChanged, Halt):
+            raise
         except Stop as e:
             raise Trouble(str(e))
         except comtypes.COMError:
@@ -1345,8 +1357,11 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
 
     # ---- dragging
     def drag(self, step, window, asked=False):
+        guard = getattr(step, "before_drag", None)
         page, target, far = hasattr(window, "tap"), None, None
         if step.get("file") or kind(window.at["window_id"]) == "CabinetWClass":
+            if guard:
+                raise BoardChanged("I couldn't verify the chessboard in that window.")
             return self.files(step, window)
         if step.get("points"):
             points, row = [self.find(window, p)[0] for p in step["points"]], None
@@ -1372,6 +1387,8 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
                     b = (b[0], y0 + side * (y1 - y0)) if abs(b[1] - a[1]) >= abs(b[0] - a[0]) else (x0 + side * (x1 - x0), b[1])
             points = [a, b]
         if far:                                 # nobody could see both ends of it, so there it is never asked: apart() has turned down what would have to be
+            if guard:
+                raise BoardChanged("I couldn't see both squares at once.")
             if step.get("real") or not page:
                 raise Trouble("these two are too far apart to be in sight together")
         elif not asked:
@@ -1380,6 +1397,12 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
                 return self.drag(step, window, asked)       # things can have moved while he was asked
         elif (self.meant(window, points[0], points[-1]), self.held(window, points[0])) != asked:
             raise Trouble("the window changed while he was asked, so nothing was moved or pressed")
+        def before_down():
+            guard(points[0], points[-1])
+            if step.get("real") and covered():
+                raise BoardChanged("Another window covered that square.")
+            self.going()
+        checks = {"before_down": before_down} if guard else {}
         if step.get("real"):
             if not MINE.search(self.host.said or "") and not self.ask("Move your own mouse for this"):
                 raise Declined("I left your mouse alone")
@@ -1392,7 +1415,7 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
                 time.sleep(.2)
                 if covered():
                     raise Trouble("another window lies over that place, so I left your mouse alone")
-            return Real().stroke(points, 400, step.get("button") or "left", self.going)
+            return Real().stroke(points, 400, step.get("button") or "left", self.going, **checks)
         if native.kind(window.at["window_id"]) == PAINT:
             raise Trouble("Paint takes no strokes from here. Use sketch, with picture for a thing or with scene for plain shapes. No tool or colour has to be picked first")
         if not page:
@@ -1400,6 +1423,12 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
                 raise Trouble("this window only takes that from a real mouse; say use my mouse")
             r, same = self.rect(window), self.unchanged(window)
             (ax, ay), (bx, by) = points
+            if guard:
+                origin = r.left, r.top
+                before_down()
+                r = self.rect(window)
+                if (r.left, r.top) != origin:
+                    raise BoardChanged("The window moved before the drag.")
             got = window.hands.call("drag", **window.at, from_x=ax - r.left, from_y=ay - r.top, to_x=bx - r.left, to_y=by - r.top, duration_ms=300)
             if not got["ok"]:
                 raise Trouble("this window did not take the drag; it may need a real mouse")
@@ -1411,13 +1440,13 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
             raise Trouble("only shift, ctrl, alt and space can be held")
         long, button = sum(math.dist(p, q) for p, q in zip(points, points[1:])), step.get("button") or "left"
         one = len(points) == 2 and button == "left" and not CANVAS.search(window.url or "")
-        if not one or not target or not target.get("web") or not row or not row.get("label"):
+        if guard or not one or not target or not target.get("web") or not row or not row.get("label"):
             if far:                             # the place is not in sight, so this would let it go over something else
                 raise Trouble("these two are too far apart to be in sight together")
             aim = Aim(window.at["window_id"], points[0], lambda: points[-1], tuple(4 * (p - q) / long for p, q in zip(*points)) if long > 4 else (0, 4)) if one else None
             if aim and asked:
                 aim.once, aim.home = True, self.nowhere(window, a, points[-1])
-            same, got = self.unchanged(window), self.stroke(window, points, long, button, hold, aim, row)
+            same, got = self.unchanged(window), self.stroke(window, points, long, button, hold, aim, row, **checks)
             if got is False or same():
                 raise Trouble(self.nothing(got))
             return
@@ -1438,11 +1467,16 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
         if why := landed(got):
             raise Trouble(why)
 
-    def stroke(self, window, points, long, button, hold, aim=None, row=None):
+    def stroke(self, window, points, long, button, hold, aim=None, row=None, before_down=None):
         """The drag itself. What the page hands to Windows on the way is carried on from there. Broken off by the browser itself, it is picked up again, but only when all at the start
         is as it was: else it would take another row, or move the same one twice. And never a second time on one yes, because a page can be so late that it moved after all."""
         lies = lambda: (pages.box_of(row["el"]), row["el"].CurrentName) if row and row.get("web") else None
         was = lies()
+        if before_down:
+            # Never pick a chess piece up twice on one move. A late result
+            # needs a fresh plan, even if the browser lost the drag.
+            aim and aim.begin()
+            return self.once(window, points, long, button, hold, aim, before_down=before_down)[0]
         for again in (True, True, False):
             aim and aim.begin()
             got, lost = self.once(window, points, long, button, hold, aim)
@@ -1457,7 +1491,7 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
                 time.sleep(.03)
             self.going()
 
-    def once(self, window, points, long, button, hold, aim):
+    def once(self, window, points, long, button, hold, aim, before_down=None):
         """Gives what became of it, and whether the app broke it off itself before anything was let go."""
         pen = self.pen(window)                  # first: it looks at the keys of the app, and that must not come in between
         trip = carry.Trip(window.at["window_id"], self.going, self.show, held=[HOLD[h][0] for h in hold if h != "space"]) if aim else None
@@ -1465,7 +1499,8 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
         try:
             if trip:
                 trip.set()
-            got = pen.stroke(points, ms, button, hold, EASE if len(points) == 2 else EVEN, .03, trip, aim)
+            checks = {"before_down": before_down} if before_down else {}
+            got = pen.stroke(points, ms, button, hold, EASE if len(points) == 2 else EVEN, .03, trip, aim, **checks)
         finally:
             if trip:
                 trip.end()

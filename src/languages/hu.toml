@@ -298,6 +298,10 @@ snooze = ["(szundi|szundizz|szundizás|szundit)", "(ébressz|ébresszél|kelts|s
 "leave the call" = ["(lépj ki|szállj ki) a (hívásból|megbeszélésből)"]
 
 [hu.says]
+"I asked Hermes to stop. Work already done may remain." = "Megkértem a Hermes ügynököt, hogy álljon le. Az eddigi munka megmaradhat."
+"Hermes is still working." = "A Hermes még dolgozik."
+"Hermes had already finished." = "A Hermes már végzett."
+"There is no active Hermes turn here to stop." = "A Hermes itt most nem végez olyan feladatot, amit le lehetne állítani."
 "You have a reminder." = "Van egy emlékeztetőd."
 "While others saw your screen: {}" = "Amíg mások látták a képernyődet: {}"
 "This comes from your phone." = "Ez a telefonodról jött."
@@ -697,6 +701,11 @@ writes = ["írd", "írj", "írja", "írjál", "írd meg", "mondd", "mondja", "mo
 never = ["ne", "nem", "sose", "soha", "sosem", "nehogy", "nélkül", "hogyan", "hogy", "miért", "miképp", "mi történik", "mi lesz", "vajon", "letiltott", "blokkolt", "(tilos|kerüld|kerülje|tiltott|felesleges|ahelyett)", "óvakodj"]
 
 [hu.cards]
+"Send to Hermes in T3 Code" = "Küldés a Hermes ügynöknek a T3 Code-ban"
+"Send to Hermes Agent" = "Küldés a Hermes Agent alkalmazásba"
+"Start a Hermes thread in T3 Code" = "Új beszélgetési szál indítása a Hermes ügynökkel a T3 Code-ban"
+"Start a chat in Hermes Agent" = "Beszélgetés indítása a Hermes Agent alkalmazásban"
+"Stop Hermes in {}" = "A Hermes leállítása itt: {}"
 "Send excerpts from {} to your model for a summary" = "Részletek küldése a modellednek összefoglalásra a megadott beszélgetésekből ({})"
 "Send excerpts from {} since you last wrote there to your model for a summary" = "Részletek küldése a modellednek összefoglalásra a megadott beszélgetésekből ({}), beszélgetésenként az utolsó saját üzeneted óta"
 "Send excerpts from all your agents' chats {} to your model for a summary" = "Részletek küldése a modellednek összefoglalásra az ügynökeid összes beszélgetéséből ({})"
@@ -924,6 +933,8 @@ never = ["ne", "nem", "sose", "soha", "sosem", "nehogy", "nélkül", "hogyan", "
 "Copy a table with the formula \"{}\" in it" = "Kimásoljak egy táblázatot ezzel a képlettel: \"{}\""
 
 [hu.about]
+"Hermes can use its own tools in this folder." = "A Hermes ebben a mappában a saját eszközeit is használhatja."
+"Work already done will remain" = "Az eddigi munka megmarad"
 "Corrections: {}" = "Javítások: {}"
 "Quick ways: {}" = "Gyors megoldások: {}"
 "What you told me to remember stays" = "Amit kérésedre megjegyeztem, megmarad"

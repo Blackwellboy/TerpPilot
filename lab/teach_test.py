@@ -47,8 +47,11 @@ class Host:
     def approve(self, what, item=""): self.asked.append((what, item)); return self.yes
     def owner(self, do): return next((a for a in self.addons.values() if do in a.DO), None)
     def quick(self, text, window): return next((s for a in self.addons.values() if (s := a.quick(reflex.plain(text), window))), None)
-    def do(self, text, wait=300):
-        self.s.active = text; time.sleep(.1)
+    def do(self, text, wait=300, *, still=None):
+        time.sleep(.1)
+        if still is not None and not still():
+            return dict(status="stopped")
+        self.s.active = text
         try: r = self.terppilot.run(text, self.desktop and self.desktop.current(), 1, self.desktop) or dict(status="none", say="nobody knew what to do")
         except Exception as e: r = dict(status="error", say=repr(e))
         self.s.active = None

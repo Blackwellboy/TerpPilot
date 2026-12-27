@@ -46,6 +46,8 @@ FILES.append(("trouble.txt", "what went wrong in the window of the bar, and wher
 FILES += [("rows.log", "which rows went into a form lately, as fingerprints", True), ("rows.key", "the key those fingerprints are made with", True)]
 FILES.append(("addons-removed", "add-ons you removed or replaced", False))
 FILES.append(("trouble.txt", "what went wrong in the window of the bar", True))
+FILES.append(("hermes_chats.json", "local references to Hermes chats", True))
+FILES.append(("agent_links", "which agent connections I added, for disconnecting them", False))
 
 # ---- secrets --------------------------------------------------------------
 _PASS = r"passwor[dt]|kennwort|mots? de passe|contrase[nñ]a|senha|palavra-passe|parola d'ordine|clave (?:secreta|de acceso|del? wi-?fi)|passcode|passphrase"          # in the six languages he can speak
@@ -609,27 +611,50 @@ class Privacy:
         import workers                          # here, because it needs more than this file does
         return workers.clear(str(self.host.data), since)
 
-    def agents(self, since):
+    def agents(self, since, *, held=None):
         """What was said to the other AI apps from then on, and what is on its way there."""
         agents = self.host.addons.get("agents")
         if agents:
-            return agents.forget(since)
+            return agents.forget(since, held=held)
         if not since:
-            return "", True                     # the wipe takes the whole file
-        path = Path(self.host.data) / "agents_open.json"
+            return "", True                     # the full wipe removes both files
+        data, done = Path(self.host.data), True
+        # Even with Agents off, remove local chat references without opening Hermes or its profile.
+        try:
+            (data / "hermes_chats.json").lstat()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            done = False
+        else:
+            from agent_connect.adapters.hermes import HermesAdapter
+            from agent_connect.core import ConnectError
+            try:
+                HermesAdapter(data=data).forget(since)
+            except ConnectError:
+                done = False
+        if not done and held is not None:
+            held.append("hermes_chats.json")
+        queued = self._forget_queue(data / "agents_open.json", since)
+        if not queued and held is not None:
+            held.append("agents_open.json")
+        return "", done and queued
+
+    @staticmethod
+    def _forget_queue(path, since):
         try:
             before = os.lstat(path)
             if before.st_file_attributes & 0x400:
-                return "", False
+                return False
             from agents import Agents
             queue = Agents.saved(path)
             if queue is None:
-                return "", False
+                return False
             left = {k: [x for x in queue[k] if x[at] < since] for k, at in (("kept", "at"), ("open", "since"), ("eyes", "at"))}
             if left != queue:
                 now = os.lstat(path)
                 if (before.st_ino, before.st_size, before.st_mtime_ns) != (now.st_ino, now.st_size, now.st_mtime_ns):
-                    return "", False
+                    return False
                 if any(left.values()):
                     pc.keep(path, json.dumps(left, ensure_ascii=False))
                 else:
@@ -637,8 +662,8 @@ class Privacy:
         except FileNotFoundError:
             pass
         except (OSError, Trouble, ImportError):
-            return "", False
-        return "", True
+            return False
+        return True
 
     def gone(self, path):
         """Deletes a file, or a folder with what is in it. Never follows a link out of the folder."""
@@ -675,8 +700,8 @@ class Privacy:
             raise Trouble("nothing was forgotten")
         s = self.host.s
         undated = since < self.began and [n for n in s.notes.all() if n not in s.notes.new]
-        held, (lost, done) = self.lately(since), self.agents(since)
-        held += [] if done else ["agents_open.json"]
+        held = self.lately(since)
+        lost, _ = self.agents(since, held=held)
         if memory := self.host.addons.get("memory"):
             memory.show()
         if held:

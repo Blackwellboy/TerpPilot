@@ -162,6 +162,7 @@ a password prompt, which Wayland was made to prevent. The installer says so and 
 | `terppilot` is not found | `~/.local/bin` is not on your path. A new sign-in often puts it there |
 | It does not start after a system upgrade | `./install.sh --keep` |
 | Nothing is heard | `terppilot doctor` names the microphone that it would use. It may be muted, or another one than you think |
+| It hears its own voice, or begins an answer again and again | **Settings → Voice → Sound check**. It says a few sentences and turns the microphone down until it is no longer too loud. That level counts in every app. If it is not enough, Terp also speaks softer. **Put it back** undoes both, until you quit Terp. Later, or if Terp was ended in the middle of a check, use **How loud Terp speaks** on the same page, and your sound settings for the microphone. If nothing helps, turn the loudspeaker down or use a headset |
 
 ## What was tested
 

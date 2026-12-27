@@ -262,6 +262,32 @@ class TongueTest {
         for (name in listOf("Bold", "Undo", "Attach", "Back", "Select all")) assertFalse(name, asks(name, rows = listOf(text)))
     }
 
+    @Test fun `local checkout headings keep the next step behind a question`() {
+        val es = Tongue(listOf("es"))
+        assertFalse(asks("Continuar", tongue = es, title = "Bienvenida"))
+        assertTrue(asks("Continuar", tongue = es, title = "Pago"))
+        assertTrue(asks("Continuer", tongue = Tongue(listOf("fr")), title = "Paiement"))
+    }
+
+    @Test fun `prices in local currencies are still buy buttons`() {
+        for (label in listOf("19,99 zł", "₺39,99", "25 PLN", "١٩٫٩٩ €", "CHF 19.90")) assertTrue(label, asks(label))
+        assertFalse(asks("19 reviews"))
+    }
+
+    @Test fun `translated search buttons keep the check for text picked up from the screen`() {
+        for ((language, label) in listOf("en" to "Search", "ja" to "検索", "zh" to "搜索", "ru" to "Поиск")) {
+            val rows = listOf(Row(2, Kind.FIELD, label, "Mia"), Row(3, Kind.TEXT, "Mia"))
+            val locale = Tongue(listOf(language))
+            assertNull(label, question(label, tongue = locale, rows = rows, spoken = "Mia"))
+            assertNotNull(label, question(label, tongue = locale, rows = rows, spoken = "search here"))
+        }
+    }
+
+    @Test fun `a checkbox of unknown state makes no promise about direction`() {
+        val ask = question("Location", Kind.CHECKBOX)
+        assertTrue(ask, ask != null && "Turn on" !in ask && "Turn off" !in ask)
+    }
+
     @Test fun `next on a page about money needs a yes in every known language`() {
         for (name in listOf("Weiter", "Continuer", "Continuar", "Avanti", "Doorgaan", "Dalej", "Fortsätt", "Næste", "Neste", "Devam", "Продолжить", "Далі", "次へ", "다음", "继续", "التالي", "आगे", "Lanjutkan", "Tiếp tục")) {
             assertTrue(name, asks(name, title = "Google Pay"))

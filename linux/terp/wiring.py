@@ -103,7 +103,7 @@ class Brains:
 class FakeBrain:
     """For tests and demos: answers from a file. {"answers": [{"if": "words in the question", "say": "what it writes"}], "else": "...", "delay": 0}
     {Name} in it becomes the id of the control called Name. With "once": true it is given only once, with "each": .5 it takes that long to write every further line."""
-    name, room, sees, near = "fake", 48_000, False, False
+    name, room, sees, near, ended = "fake", 48_000, False, False, True
 
     def __init__(self, file: str):
         import json
@@ -147,7 +147,7 @@ def voice_settings(s: Any) -> dict[str, Any]:
                 ears_address=s.get("ears_address") or "", ears_server_model=s.get("ears_server_model") or "", ears_key=s.get("ears_key") or "",
                 voice="off" if voice == "off" else "server" if s.get("voice_address") else "local", voice_name="" if voice == "off" else voice,
                 voice_address=s.get("voice_address") or "", voice_server_model=s.get("voice_server_model") or "", voice_key=s.get("voice_key") or "",
-                language=(s.get("language") or "").replace("-", "_").split("_")[0].lower(), speed=round(100 * float(s.get("speed") or 1)), mic=s.get("mic") or "", barge=bool(s.get("barge", True)))
+                language=(s.get("language") or "").replace("-", "_").split("_")[0].lower(), speed=round(100 * float(s.get("speed") or 1)), voice_level=int(s.get("voice_level") or 100), mic=s.get("mic") or "", barge=bool(s.get("barge", True)))
 
 
 USE = dict(server="local", anthropic="api")                 # as brains/ calls them
