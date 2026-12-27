@@ -423,6 +423,7 @@ def destination(host):
     """The same recipients whether the address was given in setup or in Windows."""
     return {"api.openai.com": "OpenAI", "openrouter.ai": "OpenRouter (openrouter.ai), and through it to whoever runs the model",
             "api.aimlapi.com": "AI/ML API (aimlapi.com), and through it to whoever runs the model",
+            "api.trustedrouter.com": "TrustedRouter (trustedrouter.com), and through it to whoever runs the model",
             "api.martllm.com": "MartLLM (martllm.com), and through it to an independent seller who may be able to read it"}.get(host, host)
 
 

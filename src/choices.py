@@ -47,7 +47,8 @@ from voice import VOICES
 SERVERS = {"http://127.0.0.1:11434/v1": "Ollama", "http://127.0.0.1:1234/v1": "LM Studio", "http://127.0.0.1:8080/v1": "llama.cpp", "http://127.0.0.1:8000/v1": "vLLM"}
 KEYS = dict(ANTHROPIC_API_KEY=("Anthropic", {}), OPENAI_API_KEY=("OpenAI", dict(maker="openai")),       # the names to look for, and what else belongs into the setup
             OPENROUTER_API_KEY=("OpenRouter", dict(maker="openai", address="https://openrouter.ai/api/v1")),
-            AIMLAPI_API_KEY=("AI/ML API", dict(maker="openai", address="https://api.aimlapi.com/v1")))
+            AIMLAPI_API_KEY=("AI/ML API", dict(maker="openai", address="https://api.aimlapi.com/v1")),
+            TRUSTEDROUTER_API_KEY=("TrustedRouter", dict(maker="openai", address="https://api.trustedrouter.com/v1")))
 CHAT = "openai/chat-completions"   # AI/ML API says for each model which protocol it speaks, such as openai/image-generations. Only these are chat models
 ROOM = 32768                    # tokens. The rules alone are about 12,000
 OWN = "terppilot-"              # what the copies with more room are called in Ollama, the same as in configure.py

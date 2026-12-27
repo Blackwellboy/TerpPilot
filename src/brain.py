@@ -793,6 +793,9 @@ def circles(text):
 ENDS = set()                    # the servers and models that say how an answer ended. Not all do
 
 
+TITLED = {"api.trustedrouter.com": {"X-Title": "TerpPilot"}}         # who is told the name of this program with each request: one fixed line, the same for everybody
+
+
 class OpenBrain(Web):
     """Anything that speaks OpenAI's chat protocol: OpenAI and OpenRouter with a key, or Ollama, LM Studio, llama.cpp and vLLM without one."""
     keeps, short = True, False
@@ -804,7 +807,7 @@ class OpenBrain(Web):
         self.lib, self.name, self.sees, self.where = openai, model, sees, re.sub(r"^https?://|/v1/?$", "", address or "api.openai.com")
         self.called, self.kept = whynot.at(address), key or ""          # how he hears of it, and which variable has the key
         self.near = not key or self.called in ("Ollama", "LM Studio", whynot.HOME)
-        self.client = client or openai.OpenAI(base_url=address, api_key=self.key(key) if key else "none", max_retries=0, timeout=openai.Timeout(180 if key else 300, connect=5),       # at home it may load the model first, without a word. busy.py asks again
+        self.client = client or openai.OpenAI(base_url=address, api_key=self.key(key) if key else "none", max_retries=0, default_headers=TITLED.get(parts.urlsplit(address or "").hostname), timeout=openai.Timeout(180 if key else 300, connect=5),       # at home it may load the model first, without a word. busy.py asks again
                                               http_client=self.goes(openai, address or os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com") if key and not parts.at_home(dict(use="api", address=address or "")) else openai.DefaultHttpxClient(verify=(address or "").startswith("http://") or parts.trusted(), trust_env=False, follow_redirects=False))      # a model at home: past every proxy, and nowhere else
         if not client and address and not re.search(r"(?:^|\.)api\.openai\.com$", parts.urlsplit(address).hostname or ""):       # eu.api.openai.com is OpenAI too
             self.client.organization = self.client.project = None       # the library takes them from Windows' variables and would tell every service, not only OpenAI

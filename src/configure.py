@@ -41,7 +41,7 @@ SMALL = "holds a small model, but none of those is reliable enough yet"         
 OWN = "terppilot-"              # what the copies that this program makes in Ollama are called
 SERVICES = dict(OPENROUTER="https://openrouter.ai/api/v1", GROQ="https://api.groq.com/openai/v1", MISTRAL="https://api.mistral.ai/v1",
                 DEEPSEEK="https://api.deepseek.com/v1", GEMINI="https://generativelanguage.googleapis.com/v1beta/openai", AIMLAPI="https://api.aimlapi.com/v1",
-                XAI="https://api.grok.com/v1")      # by the name of the key
+                XAI="https://api.grok.com/v1", TRUSTEDROUTER="https://api.trustedrouter.com/v1")      # by the name of the key
 WEIGHT = {"distil-large-v3": "1.5 GB", "small.en": "480 MB", "base.en": "145 MB", "tiny.en": "75 MB",
           "large-v3-turbo": "1.6 GB", "small": "480 MB", "tiny": "75 MB"}
 DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))           # a company's proxy cannot reach this PC itself, nor a server at home
@@ -493,10 +493,10 @@ def local(a, previous=None):
     return out
 
 
-LABELS = dict(XAI="Grok", ANTHROPIC="Anthropic", OPENAI="OpenAI", OPENROUTER="OpenRouter", MISTRAL="Mistral", DEEPSEEK="DeepSeek", GEMINI="Google Gemini", AIMLAPI="AI/ML API")       # where the name of the key does not say it well
+LABELS = dict(XAI="Grok", ANTHROPIC="Anthropic", OPENAI="OpenAI", OPENROUTER="OpenRouter", MISTRAL="Mistral", DEEPSEEK="DeepSeek", GEMINI="Google Gemini", AIMLAPI="AI/ML API", TRUSTEDROUTER="TrustedRouter")       # where the name of the key does not say it well
 ALSO = dict(GEMINI=["GOOGLE_API_KEY"])          # other names that a key of theirs often has
 TESTED = r"claude-sonnet-5[.-]6", r"gpt-6\.2-sol"        # docs/MODELS.md. Offered where the service has one of them
-CALLED = {"grok": "XAI", "claude": "ANTHROPIC", "chatgpt": "OPENAI", "gpt": "OPENAI", "google": "GEMINI", "open router": "OPENROUTER"}          # what people type for them
+CALLED = {"grok": "XAI", "claude": "ANTHROPIC", "chatgpt": "OPENAI", "gpt": "OPENAI", "google": "GEMINI", "open router": "OPENROUTER", "trusted router": "TRUSTEDROUTER"}          # what people type for them
 NAME = r"[A-Za-z_][A-Za-z0-9_]{2,60}"
 
 

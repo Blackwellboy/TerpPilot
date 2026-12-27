@@ -40,6 +40,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 - **Routines go on where they stopped.** They can also wait, decide and ask, and be changed and taught by voice. A long request with three parts or more is done the same way, step by step. Try this: "Where did you stop?"
 - **Your phone as a remote.** Pair it in the settings, then talk or type on a page that your PC serves in your own network. It is off until you switch it on, and a yes is still only given on the PC. Try this: "What is on my screen?"
 - **TerpPilot for Linux, in `linux/`.** Early: tried on virtual desktops only, not yet on a real PC, with a real microphone or with a real model's answers. Try this: "Open the calculator."
+- **TrustedRouter as a service with a name.** Put your key in `TRUSTEDROUTER_API_KEY`: the settings then list it by name, and say that what you ask goes to trustedrouter.com and through it to whoever runs the model. Each request also tells it that the program is TerpPilot, the same line for everybody. Without that key it is only one more name in the setup. Try this: "Open your settings."
 
 ### Fixed
 

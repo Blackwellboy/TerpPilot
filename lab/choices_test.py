@@ -10,7 +10,7 @@ from pathlib import Path
 os.environ.setdefault("TERPPILOT_LAB", "choices")
 HOME = Path(tempfile.mkdtemp()); FILE = HOME / "data" / "setup.toml"; os.environ["TERPPILOT_SETUP"] = str(FILE)
 SECRET = "sk-" + "test-0123456789abcdef-not-a-key"
-for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "AIMLAPI_API_KEY", "ELEVENLABS_API_KEY"): os.environ.pop(k, None)
+for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "AIMLAPI_API_KEY", "TRUSTEDROUTER_API_KEY", "ELEVENLABS_API_KEY"): os.environ.pop(k, None)
 os.environ["OPENROUTER_API_KEY"] = SECRET
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src"), str(Path(__file__).resolve().parent)]; sys.stdout.reconfigure(encoding="utf-8")
 import accounts, app, choices, parts, speech
@@ -141,6 +141,11 @@ def told():
     name, more = choices.KEYS["AIMLAPI_API_KEY"]
     check("an AI/ML API key: by its name, to its own host, and said so", name == "AI/ML API" and more == dict(maker="openai", address="https://api.aimlapi.com/v1") and parts.goes(dict(use="api", **more)).startswith("AI/ML API (aimlapi.com)")
           and [parts.goes(dict(use="api", maker="openai", address=a)) for a in ("https://api.aimlapi.com.example.test/v1", "https://aimlapi.com/v1")] == ["api.aimlapi.com.example.test", "aimlapi.com"], (name, more))
+    name, more = choices.KEYS["TRUSTEDROUTER_API_KEY"]
+    check("a TrustedRouter key: by its name, to its own host, and said so", name == "TrustedRouter" and more == dict(maker="openai", address="https://api.trustedrouter.com/v1") and parts.goes(dict(use="api", **more)).startswith("TrustedRouter (trustedrouter.com)")
+          and parts.goes(dict(use="api", maker="openai", address="https://api.trustedrouter.com.example.test/v1")) == "api.trustedrouter.com.example.test", (name, more))
+    check("  its list, as it comes: the chat models, not the others", choices.chats(dict(object="list", data=[dict(id=i, name=i, architecture=dict(modality=m)) for i, m in (("anthropic/claude-sonnet-5.6", "text+image->text"), ("z-ai/glm-5.3", "text+image->text"), ("openai/text-embedding-3-small", "text->embedding"), ("openai/whisper-1", "audio->transcription"))]))
+          == ["anthropic/claude-sonnet-5.6", "z-ai/glm-5.3"], 0)
 
 
 class Quiet:
