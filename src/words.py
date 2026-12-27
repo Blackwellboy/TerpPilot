@@ -829,14 +829,27 @@ def _another_order(before, join, tail):
             rest += " now"
         if not rest or rest in ("more", "or so", "temporarily", "right away"):
             return True
-        # A time must finish the level, not just start the next phrase.
-        # In particular do not mistake "in the evening still hurts" for
-        # either an evening schedule or an app called "the evening ...".
-        if timing := split.SCHEDULE.match(rest) or reflex.ON_CLOCK.match(rest) or re.match(r"at (?:night|dawn|dusk|sunrise|sunset|bedtime)\b", rest):
-            end = rest[timing.end():].strip()
-            if not end or re.fullmatch(r"(?:morning|afternoon|evening|night|from now|[ap] ?m|today|tonight)", end):
+        # Read a day, clock, duration and target before judging what follows. The
+        # broad schedule cue alone stops at "eight" in "at eight thirty".
+        import when
+        qualified = False
+        for _ in range(4):
+            # For recognition only, "for two days" has the same units as "in two days".
+            phrase = "in " + rest[4:] if rest.startswith("for ") else re.sub(r"^(?:by|until) ", "at ", rest)
+            part = (when.SPAN.match(phrase) or when.TIME.match(phrase) or when.DAY.match(phrase) or when.EVERY.match(phrase)
+                    or split.SCHEDULE.match(phrase) or reflex.ON_CLOCK.match(phrase)
+                    or re.match(r"at (?:night|dawn|dusk|sunrise|sunset|bedtime)\b", phrase)
+                    or re.match(r"in (?:[a-z0-9]+ ){1,3}(?:player|app)\b", phrase)
+                    or split.AT_PLACE.match(phrase) or reflex.monitors.ON.match(phrase))
+            if not part:
+                break
+            qualified = True
+            rest = re.sub(r"^[ap] ?m(?: |$)", "", phrase[part.end():].strip())
+            if not rest or rest in ("morning", "afternoon", "evening", "night", "from now"):
                 return True
-            return bool(split.SCHEDULE.fullmatch(end) or wants_it_done(end) or split.VERBS.match(end))
+        if qualified:
+            # "At noon in VLC" is complete. "At noon in VLC keeps dropping" is a symptom.
+            return bool(wants_it_done(rest) or split.VERBS.match(rest))
         if join not in ("while", "before", "after") and re.fullmatch(r"in (?:[a-z0-9]+ ){0,4}[a-z0-9]+", rest):
             return True
         return bool(re.match(r"(?:for|on|at|until|brightness)\b", rest) or
