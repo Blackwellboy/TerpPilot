@@ -39,9 +39,23 @@ private func row(_ name: String, _ all: [Doctor.Check]) -> Doctor.Check? { all.f
             let attempt = Check(provider, signIn: true)
             let answer = await attempt.read(current: { attempt }, status: { checks += 1; return .no },
                                             signIn: { starts += 1; return .yes })
-            #expect(answer == (provider == .chatgpt ? .no : .yes))
+            #expect(answer == .yes)
         }
-        #expect(starts == 2 && checks == 16)
+        #expect(starts == 3 && checks == 15)
+    }
+
+    @Test @MainActor func codexBrowserReturnStillNeedsPlanEvidence() async {
+        for failed in [Doctor.Sign.key, .unknown, .no, .notNeeded] {
+            let request = Check(.chatgpt, signIn: true)
+            var current = request
+            let answer = await request.read(current: { current }, status: { .yes }, signIn: { failed })
+            #expect(answer == (failed == .notNeeded ? .unknown : failed))
+            let stale = await request.read(current: { current }, status: { .yes }, signIn: {
+                current = Check(.claude)
+                return .yes
+            })
+            #expect(stale == nil)
+        }
     }
 
     @Test func recoveryNamesTheAccountAndDistinguishesUncertainty() {

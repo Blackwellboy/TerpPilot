@@ -32,13 +32,22 @@ public enum DoctorMac {
         private let id = UUID()
         public init(_ provider: Provider, signIn: Bool = false) {
             self.provider = provider
-            signing = signIn && provider.login != nil
+            signing = signIn && (provider == .chatgpt || provider.login != nil)
         }
         @MainActor public func read(current: () -> Self?) async -> Doctor.Sign? {
             await read(current: current, status: {
                 if provider == .chatgpt { return await DoctorMac.codex() }
                 return await provider.login?.status() ?? .unknown
-            }, signIn: { await provider.login?.signInStatus() ?? .unknown })
+            }, signIn: {
+                if provider == .chatgpt {
+                    guard let exe = Program.find("codex") else { return .unknown }
+                    // Codex owns browser authorization. Never parse a login URL or save its output.
+                    _ = await Program.once(exe, ["login"], drop: CodexBrain.keys, seconds: 300)
+                    guard !Task.isCancelled, current() == self else { return .unknown }
+                    return await DoctorMac.codex(exe)
+                }
+                return await provider.login?.signInStatus() ?? .unknown
+            })
         }
         @MainActor func read(current: () -> Self?, status: @MainActor () async -> Doctor.Sign,
                              signIn: @MainActor () async -> Doctor.Sign) async -> Doctor.Sign? {

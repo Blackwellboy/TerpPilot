@@ -8,7 +8,7 @@ import TerpCore
 enum BrainKind: String, Codable, CaseIterable, Identifiable {
     case apple, chatgpt, claude, antigravity, anthropic, server
     var id: String { rawValue }
-    var title: String { switch self { case .apple: "On this Mac"; case .chatgpt: "ChatGPT"; case .claude: "Claude Code"; case .antigravity: "Gemini, through Antigravity"; case .anthropic: "Claude API key"; case .server: "Your own local model" } }
+    var title: String { switch self { case .apple: "On this Mac"; case .chatgpt: "ChatGPT"; case .claude: "Claude Code"; case .antigravity: "Gemini, through Antigravity"; case .anthropic: "Claude API key"; case .server: "Local or cloud model" } }
     var about: String {
         switch self {
         case .apple: "Apple Intelligence. Free, and nothing leaves your Mac. Best for short jobs in one window."
@@ -16,7 +16,7 @@ enum BrainKind: String, Codable, CaseIterable, Identifiable {
         case .claude: "Claude Code, as you signed it in. Best for longer jobs. What you ask, that window's text, other windows' titles and your notes go to Anthropic."
         case .antigravity: "Your Google plan, through Antigravity. Best for longer jobs. What you ask, that window's text, other windows' titles and your notes go to Google. Terp deletes its own conversations from Antigravity's history after each job."
         case .anthropic: "Billed per use. What you ask, that window's text, other windows' titles and your notes go to Anthropic."
-        case .server: "Ollama, LM Studio, vLLM and the like, on this Mac or in your network. Any service that speaks OpenAI's protocol works. What you ask, that window's text, other windows' titles and your notes go to the address you enter. One in your own network reads the window in front while you speak, so that it answers sooner."
+        case .server: "Use a compatible API or a local server like Ollama. What you ask, that window's text, other windows' titles and your notes go to the address you enter. One in your own network reads the window in front while you speak, so that it answers sooner."
         }
     }
     /// Why it cannot be chosen right now, or nothing.
@@ -32,7 +32,7 @@ enum BrainKind: String, Codable, CaseIterable, Identifiable {
     var account: DoctorMac.AccountCheck.Provider? {
         switch self { case .chatgpt: .chatgpt; case .claude: .claude; case .antigravity: .antigravity; default: nil }
     }
-    /// Codex can report sign-in, but only the user can start it in Terminal.
+    /// Codex uses its own browser command and account status reader in AccountCheck.
     var login: Login? { account?.login }
     var staysHere: Bool { self == .apple }
     /// Can it look something up on the web?
@@ -43,6 +43,7 @@ struct Preferences: Codable, Equatable {
     var ready = false                   // first-run setup is done
     var brain = BrainKind.apple
     var chatgptModel = "", claudeModel = "claude-sonnet-5-6", thinkerModel = "claude-opus-5-6", geminiModel = "gemini-4-hydrogen-low", geminiThinker = "gemini-4-neon-medium", serverAddress = "http://127.0.0.1:11434/v1", serverModel = "", serverSees = false, serverThinks = false
+    var liveVoice = false
     var speaks = true, voice = "", voiceSpeed = 1.0
     var language = Tongue.en            // what the user speaks, and what the brains answer in
     var speechServer = SpeechServerConfig()
@@ -62,6 +63,7 @@ struct Preferences: Codable, Equatable {
         let c = try d.container(keyedBy: CodingKeys.self)
         func get<T: Decodable>(_ k: CodingKeys, _ v: inout T) { if let x = try? c.decode(T.self, forKey: k) { v = x } }
         get(.ready, &ready); get(.brain, &brain); get(.chatgptModel, &chatgptModel); get(.claudeModel, &claudeModel); get(.thinkerModel, &thinkerModel); get(.geminiModel, &geminiModel); get(.geminiThinker, &geminiThinker); get(.serverAddress, &serverAddress); get(.serverModel, &serverModel); get(.serverSees, &serverSees); get(.serverThinks, &serverThinks)
+        get(.liveVoice, &liveVoice)
         get(.speaks, &speaks); get(.voice, &voice); get(.speechServer, &speechServer); get(.voiceSpeed, &voiceSpeed); get(.language, &language); get(.shortcut, &shortcut); get(.bar, &bar); get(.wake, &wake); get(.spot, &spot); get(.pointer, &pointer); get(.recorded, &recorded); get(.pictures, &pictures); get(.outside, &outside)
         get(.buttonApprovals, &buttonApprovals)
         // A missing preference keeps Automatic. A malformed choice must not claim a different microphone key.
