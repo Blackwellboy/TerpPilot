@@ -198,6 +198,105 @@ import Testing
         #expect(!ears.transcribing)
     }
 
+    @Test(arguments: [false, true])
+    func aConsumedFragmentSurvivesFallbackButNotLostSpeech(localFails: Bool) async throws {
+        let events = Events()
+        let ears = Ears(recognize: { samples, _, _ in
+            if samples.first == Float(0.2) { return "Can you delete" }
+            if samples.first == Float(0.4) { return "Copy" }
+            events.add("remote failed")
+            throw Down("offline")
+        }, local: { samples in
+            if samples.first == Float(0.4) { return "Copy" }
+            events.add("local retry")
+            if localFails { throw Down("unavailable") }
+            return "the draft"
+        })
+        ears.serverHeard = { phrase, _ in events.add(phrase.text) }
+        ears.configureSpeechServer(SpeechServerConfig(enabled: true), key: "")
+        #expect(ears.beginBatch())
+
+        // The controller has already settled and held the unfinished request.
+        var beginning = Words.Beginning()
+        ears.capture([Float](repeating: 0.2, count: 4000), age: ears.age)
+        await ears.flush()
+        let first = try #require(ears.latest)
+        let start = try #require(ears.consume(first))
+        #expect(start.text == "Can you delete")
+        #expect(beginning.take(start.text, listening: true, phrase: start) == nil)
+        #expect(beginning.waiting())
+        #expect(ears.latest == nil && ears.age == first.age)
+
+        ears.capture([Float](repeating: 0.3, count: 4000), age: ears.age)
+        await ears.flush()
+        if localFails {
+            #expect(ears.latest == nil && ears.age != first.age)
+            #expect(events.log == ["Can you delete", "remote failed", "local retry"])
+        } else {
+            let retry = try #require(ears.latest)
+            #expect(retry.age == first.age)
+            beginning.discardBefore(retry.age) // Successful local retry, even if the notice came first.
+            let tail = try #require(ears.consume(retry))
+            #expect(tail.text == "the draft")
+            #expect(beginning.take(tail.text, listening: true, phrase: tail) == "Can you delete the draft")
+            #expect(events.log == ["Can you delete", "remote failed", "local retry", "the draft"])
+        }
+
+        // A fresh command must identify the gap even before a notice reaches the UI.
+        ears.capture([Float](repeating: 0.4, count: 4000), age: ears.age)
+        await ears.flush()
+        let fresh = try #require(ears.latest)
+        #expect((fresh.age != first.age) == localFails)
+        #expect(!ears.accept(first))
+        let command = try #require(ears.consume(fresh))
+        #expect(command.text == "Copy")
+        #expect(beginning.take(command.text, listening: true, phrase: command) == "Copy")
+        #expect(!beginning.waiting())
+    }
+
+    @Test func anOverflowDropsTheOldBeginningButALateNoticeKeepsTheNewOne() async throws {
+        let events = Events()
+        let ears = Ears(recognize: { samples, _, _ in
+            if samples.first == Float(0.2) { return "Can you delete" }
+            if samples.first == Float(0.4) { return "Click" }
+            if samples.first == Float(0.5) { return "Copy" }
+            guard let e = events.ears else { throw Down("no ears") }
+            // Fill the queue while this recognition is still in flight.
+            let age = e.age
+            for _ in 0..<5 {
+                e.capture([Float](repeating: 0.3, count: 4000), age: age)
+                e.capture([Float](repeating: 0, count: 8000), age: age)
+            }
+            return "the draft"
+        }, local: { _ in Issue.record("Retried dropped audio"); return "" })
+        events.ears = ears
+        ears.configureSpeechServer(SpeechServerConfig(enabled: true), key: "")
+        #expect(ears.beginBatch())
+        var beginning = Words.Beginning()
+        func send(_ level: Float) async {
+            ears.capture([Float](repeating: level, count: 4000), age: ears.age)
+            await ears.flush()
+        }
+        await send(0.2)
+        let first = try #require(ears.latest)
+        let start = try #require(ears.consume(first))
+        #expect(beginning.take(start.text, listening: true, phrase: start) == nil)
+        await send(0.3)
+        let notice = ears.age
+        #expect(notice != first.age && ears.latest == nil)
+        await send(0.4)
+        let click = try #require(ears.latest)
+        let held = try #require(ears.consume(click))
+        #expect(beginning.take(held.text, listening: true, phrase: held) == nil)
+        beginning.discardBefore(notice)
+        #expect(beginning.waiting())
+        await send(0.5)
+        let last = try #require(ears.latest)
+        #expect(!ears.accept(first) && !ears.accept(click))
+        let tail = try #require(ears.consume(last))
+        #expect(beginning.take(tail.text, listening: true, phrase: tail) == "Click Copy")
+    }
+
     @Test(arguments: ["stop", "cut", "mute", "newAddress", "disable"])
     func staleFailureCannotReplayAudio(_ action: String) async {
         let events = Events()

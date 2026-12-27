@@ -72,6 +72,44 @@ import Testing
         CMTimeRange(start: CMTime(value: start, timescale: 1000), end: CMTime(value: end, timescale: 1000))
     }
 
+    @Test func anApplePauseAdvancesTheReceiptWithoutLosingTheBeginning() throws {
+        let ears = Ears()
+        var beginning = Words.Beginning()
+        ears.got("Can you delete", range(0, 600), true)
+        let first = try #require(ears.latest)
+        let start = try #require(ears.consume(first))
+        #expect(ears.age != first.age)
+        #expect(beginning.take(start.text, listening: true, phrase: start) == nil)
+        ears.got("the draft", range(900, 1400), true)
+        let next = try #require(ears.latest)
+        beginning.discardBefore(next.age)
+        let tail = try #require(ears.consume(next))
+        #expect(beginning.take(tail.text, listening: true, phrase: tail) == "Can you delete the draft")
+    }
+
+    @Test func aGapAndALateReceiptCannotSpendANewerBeginning() throws {
+        let ears = Ears()
+        var beginning = Words.Beginning()
+        func phrase(_ text: String, _ at: Int64) throws -> Ears.Phrase {
+            ears.got(text, range(at, at + 500), true)
+            let current = try #require(ears.latest)
+            return try #require(ears.consume(current))
+        }
+        let old = try phrase("Can you delete", 0)
+        #expect(beginning.take(old.text, listening: true, phrase: old) == nil)
+        ears.cut()
+        beginning.discardBefore(ears.age)
+        #expect(!beginning.waiting())
+        let fresh = try phrase("Click", 900)
+        #expect(beginning.take(fresh.text, listening: true, phrase: fresh) == nil)
+        beginning.discardBefore(old.receipt.age)
+        #expect(!ears.accept(old.receipt))
+        #expect(beginning.take(old.text, listening: true, phrase: old) == nil)
+        #expect(beginning.waiting())
+        let tail = try phrase("Copy", 1800)
+        #expect(beginning.take(tail.text, listening: true, phrase: tail) == "Click Copy")
+    }
+
     @Test func interruptionTimestampsUseTheCaptureClock() throws {
         let ears = Ears()
         let input = try sound(0.08)

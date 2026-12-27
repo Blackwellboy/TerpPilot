@@ -314,6 +314,7 @@ struct MCPSession {
         ears.onServerNotice = { [weak self] note, age in
             Task { @MainActor in
                 guard let self, self.ears.age == age else { return }
+                self.beginning.discardBefore(age)
                 if self.receipt?.age != age { self.receipt = nil; self.tried = "" }
                 if self.phase == .holding { self.sub = self.ui("I couldn't hear that. Use the buttons to answer."); return }
                 self.put(note)
@@ -786,12 +787,13 @@ struct MCPSession {
         if let playback = pendingStop?.playback {
             cancel = cancel && tongue.isStopRequest(receipt.text, hearing: playback)
         }
-        guard takeHeard(finishing: false) === receipt else { return }
+        guard takeHeard(finishing: false)?.receipt === receipt else { return }
         if cancel { stop() }
     }
 
     private func hear(_ current: Ears.Receipt, scrolling: Bool? = nil) {
         guard open, !muted, current === ears.latest else { return }
+        beginning.discardBefore(current.age)
         // Even an empty hypothesis can come back as different words. Keep it
         // with the interruption before considering playback or another Stop.
         if let stoppedPrefix {
@@ -951,7 +953,7 @@ struct MCPSession {
         if Date().timeIntervalSince(looked) > 1.5 { looked = Date(); permits.look(); listenForEscape() }
     }
 
-    private func takeHeard(finishing: Bool) -> Ears.Receipt? {
+    private func takeHeard(finishing: Bool) -> Ears.Phrase? {
         guard let settled = receipt else { return nil }
         let phrase: Ears.Phrase?
         if dictating && !pen {
@@ -965,7 +967,7 @@ struct MCPSession {
         guard let phrase else { return nil }
         if dictating && !pen { aiming = job == nil || unasked ? phrase.target.map { ($0, phrase.isFinal) } : nil }
         receipt = nil; tried = ""
-        return phrase.receipt
+        return phrase
     }
     private func commit(finishing: Bool = false) {
         guard !awaitingStop else { return }
@@ -977,8 +979,8 @@ struct MCPSession {
         // Turns.left discards the queue when a stopped job returns. Leave
         // this receipt for the next tick, except when closing the microphone.
         if stopped != nil, halting, job != nil, !Words.isGoodbye(tongue.command(heard)) { return }
-        guard let consumed = takeHeard(finishing: finishing) else { return }
-        let t = consumed.text
+        guard let phrase = takeHeard(finishing: finishing) else { return }
+        let consumed = phrase.receipt, t = consumed.text
         // Release can substitute unseen words. They cannot become an
         // interruption or start a fresh job after the previous one finished.
         if consumed !== expected, !dictating, !tongue.isStop(t), tongue.isStopRequest(t) { return }
@@ -994,7 +996,7 @@ struct MCPSession {
             let tail = whole.dropFirst(prefix.count).joined(separator: " ")
             guard tongue.verdict(tail) == nil, !tongue.isStopRequest(tail) else { return }
         }
-        said(t, spoken: true)
+        said(t, spoken: true, phrase: phrase)
     }
 
     /// A finished short command does not have to wait for the pause after it.
@@ -1086,7 +1088,7 @@ struct MCPSession {
     }
 
     /// Something was said or typed.
-    func said(_ raw: String, spoken: Bool = false) {
+    func said(_ raw: String, spoken: Bool = false, phrase: Ears.Phrase? = nil) {
         let accepted = ContinuousClock.now
         var t = Words.mend(raw)
         guard !Words.clean(t).isEmpty else { return }          // a breath is sometimes written down as "."
@@ -1131,7 +1133,7 @@ struct MCPSession {
         t = Slips.settled(t)                                // "open Notes, no, Mail"
         if corrected(t, accepted: accepted) { discardCount(); return }
         if !pilot.onGrid(t) {
-            guard let whole = beginning.take(t, listening: spoken && open && (!endAfter || woken), tongue: tongue) else {
+            guard let whole = beginning.take(t, listening: spoken && open && (!endAfter || woken), tongue: tongue, phrase: phrase) else {
                 if !busy { put(t, ui("Listening…")) }
                 return
             }

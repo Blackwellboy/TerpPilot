@@ -549,6 +549,9 @@ public final class Ears: @unchecked Sendable {
     public struct Phrase: Sendable {
         public let receipt: Receipt
         public let target: Observation?
+        /// The next valid receipt age, captured under the same lock as the
+        /// cut. Apple advances it on consume. A server positional cut does not.
+        let nextAge: Int
         public var text: String { receipt.text }
         public var isFinal: Bool { receipt.isFinal }
     }
@@ -592,7 +595,7 @@ public final class Ears: @unchecked Sendable {
         cut(place, question: question, tell: tell, expecting: nil)?.rest ?? ""
     }
     private func cut(_ boundary: CMTime?, question: Bool, tell: Bool, expecting receipt: Receipt?, finishing: Bool = false, finalOnly: Bool = false, answered: Bool = false) -> (rest: String, taken: Phrase?)? {
-        var taken: Phrase?
+        var taken: (receipt: Receipt, target: Observation?)?
         guard let (a, at, more, age) = lock.withLock({ () -> (SpeechAnalyzer?, CMTime, String, Int)? in
             var place = boundary
             if let receipt {
@@ -605,7 +608,7 @@ public final class Ears: @unchecked Sendable {
                 // A held key can combine several server utterances. There
                 // is no single proven field for an edit spanning them.
                 let target = batching ? (delivered.count == 1 ? delivered.first?.onset : nil) : appleWindow
-                taken = Phrase(receipt: current, target: target)
+                taken = (current, target)
             }
             if batching, let place, !question {
                 // A quick job owns only what it heard when it began. Keep the next
@@ -626,7 +629,7 @@ public final class Ears: @unchecked Sendable {
         }) else { return nil }
         if tell, !more.isEmpty { heard(more, age) }
         if let a, at > .zero { Task { try? await a.finalize(through: at) } }
-        return (more, taken)
+        return (more, taken.map { Phrase(receipt: $0.receipt, target: $0.target, nextAge: age) })
     }
 
     /// Only the owner of the question can resume remote recognition. Ordinary
