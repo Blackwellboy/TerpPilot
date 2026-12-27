@@ -808,17 +808,19 @@ def _another_order(before, join, tail):
         return True
     # A direction or number still signals a control if the level is
     # ambiguous or out of range. ORDER alone accepts "volume changes".
+    level = rf"(?:(?:just|another|roughly|approximately) )?{reflex.ABOUT}{reflex.FIGURE}"
     if m := reflex.BY.fullmatch(said) or reflex.BRIGHTER.fullmatch(said):
-        # Both rules capture arbitrary words as the amount. After a timing
-        # word, "up button presses" names an event, "up thirty five" a control.
-        _, amount = (part for part in m.groups() if part)
-        if (join not in ("after", "before", "while") or re.match(rf"(?:{reflex.FIGURE}|(?:{split.A}|as|at|to)\b)", amount)
+        # Both rules consume "by" before capturing the amount. Keep that cue
+        # even in "down by just a little", but not a later "by" in a button description.
+        amount = m[m.lastindex]
+        if (join not in ("after", "before", "while") or " by " in said[:m.start(m.lastindex)]
+                or re.match(rf"(?:{level}|(?:{split.A}|as|at|to)\b)", amount)
                 or wants_it_done(amount) or split.VERBS.match(amount)):
             return True
-    if (m := reflex.BRIGHT.fullmatch(said)) and re.match(reflex.FIGURE, m[2] or ""):
+    if (m := reflex.BRIGHT.fullmatch(said)) and re.match(level, m[2] or ""):
         return True
     if said.startswith("volume ") and (m := reflex.LEVEL.fullmatch(said)):
-        return bool(re.match(reflex.FIGURE, m[1]))
+        return bool(re.match(level, m[1]))
     return wants_it_done(said) or bool(split.VERBS.match(said) and not split.NOUNS.match(said) and split.whole(said))
 
 

@@ -297,6 +297,9 @@ def research():
                      "Use web search to explain how to queue a scan on the next reboot please",
                      "Use web search to explain how to fix flickering after brightness changes",
                      "Use web search to explain how to fix flickering after brightness up button presses",
+                     "Use web search to explain how to fix flickering while brightness down button is pressed",
+                     "Use web search to explain how to fix flickering while brightness up button is held down by a case",
+                     "Use web search to explain how to fix flickering after brightness up button presses ten times",
                      "Use web search to explain how to fix crackling after volume down arrow presses",
                      "Use web search to explain how to increase brightness",
                      "Use web search to explain how to turn volume all the way down",
@@ -314,6 +317,9 @@ def research():
                      "next brightness up ten", "next volume all the way down", "next volume all the way up",
                      "next volume down thirty five", "next brightness down thirty five", "next brightness to 120",
                      "after brightness up thirty five", "after volume down by 120", "after volume up a lot",
+                     "after brightness down by about ten percent", "before brightness up by around thirty-five",
+                     "while brightness down by just a little", "after brightness up about ten",
+                     "after brightness to around twenty", "before volume down by roughly ten percent",
                      "after brightness up send a message",
                      "next skip ahead ten seconds", "next take a screenshot"):
             mixed = f"Use web search to explain how to {topic} {tail}"
@@ -326,6 +332,7 @@ def research():
     for other in ("Look up how to reset the Windows print queue", "Search my Work vault for Roadmap 42",
                   "Don't " + goal, "Type " + goal, '"' + goal + '"', "Use web search to explain how to",
                   "Use web search to explain how to fix crackling after volume down key presses",
+                  "Use web search to explain how to fix flickering after brightness up key presses",
                   *(goal[:-1] + tail for tail in (" without using the internet", " and do it", " then send a message",
                                                   " using my notes", " from this screen", ", no, stop", " in Documents/Work"))):
         check("not a standalone search question: " + other, not app.words.web_question(other))
