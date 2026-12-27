@@ -9,9 +9,11 @@ Every brain is one conversation: ask(text, on_text, picture) gives dict(text, fi
 except, where asked for, a web search, and it cannot act. kill() ends it at once, close() politely, gone() says whether it still runs.
 """
 import collections
+import copy
 import errno
 import json
 import os
+import queue
 import re
 import socket
 import subprocess
@@ -975,6 +977,67 @@ def circles(text):
 ENDS = set()                    # the servers and models that say how an answer ended. Not all do
 
 
+def interruptible(slots, request, cancelled):
+    """Only the HTTP reader can block on a server. Keep callbacks and the conversation
+    on the asking thread. A cancelled reader owns only its old stream and mailbox."""
+    if cancelled():
+        return
+    if not slots.acquire(blocking=False):
+        raise Down("The model server is still busy with interrupted requests. Please try again shortly.")
+    inbox, stop = queue.Queue(16), threading.Event()
+
+    def send(item):
+        while not stop.is_set():
+            try:
+                inbox.put(item, timeout=.05)
+                return True
+            except queue.Full:
+                pass
+        return False
+
+    def receive():
+        stream = None
+        error = None
+        try:
+            if not stop.is_set():
+                stream = request()
+                if not stop.is_set() and send(("opened", stream)):
+                    for part in stream:
+                        if not send(("data", part)):
+                            break
+        except BaseException as e:
+            error = e
+        finally:
+            try:
+                if hasattr(stream, "close"):
+                    stream.close()
+            except Exception:
+                pass
+            slots.release()
+            send(("end", error))
+
+    try:
+        threading.Thread(target=receive, daemon=True, name="model response").start()
+    except BaseException:
+        slots.release()
+        raise
+    try:
+        while not cancelled():
+            try:
+                kind, value = inbox.get(timeout=.04)
+            except queue.Empty:
+                continue
+            if cancelled():
+                return
+            if kind == "end":
+                if value is not None:
+                    raise value
+                return
+            yield kind, value
+    finally:
+        stop.set()
+
+
 class OpenBrain(Web):
     """Anything that speaks OpenAI's chat protocol: OpenAI and OpenRouter with a key, or Ollama, LM Studio, llama.cpp and vLLM without one."""
     keeps, short = True, False
@@ -992,6 +1055,7 @@ class OpenBrain(Web):
             self.client.organization = self.client.project = None       # the library takes them from Windows' variables and would tell every service, not only OpenAI
         self.more = dict(**(dict(reasoning_effort=effort) if effort else {}), **(dict(extra_body=extra) if extra else {}))
         self.guess = bool(key and effort)       # not every service knows that word: see ask
+        self.readers = threading.BoundedSemaphore(4)  # timeouts bound the life of a server that never replies
         self.talk, self.rules, self.slow, self.cut = [dict(role="system", content=system)], system, not key, 0
         self.routed, self.fit, self.went = parts.routed(dict(use="api", maker="openai", address=str(getattr(self.client, "base_url", None) or address or ""), model=model, extra=extra)), 0, True       # fit: until when what its list said counts, went: did a try with this picture go out. See cleared
         self.careful, self.plans, self.form, self.muses = not key, False, None, False       # does it write steps, what keeps it to them, and does it think first
@@ -1117,7 +1181,14 @@ class OpenBrain(Web):
             return True
         if not self.dropped and time.monotonic() >= self.fit:
             try:
-                row = next((m.to_dict() for m in self.client.models.list(timeout=10).data if m.id == parts.ROUTE), None)
+                models = self.client.models
+                listing = interruptible(self.readers, lambda: (models.list(timeout=10),), self.cancelled)
+                rows = [value for kind, value in listing if kind == "data"]
+                if self.cancelled():
+                    if self.dead:
+                        raise RuntimeError("stopped")
+                    return False
+                row = next((m.to_dict() for m in rows[0].data if m.id == parts.ROUTE), None)
                 takes = row and row["architecture"]["input_modalities"]
                 if not row:
                     why = f"TrustedRouter does not list {parts.ROUTE} right now."
@@ -1139,19 +1210,28 @@ class OpenBrain(Web):
             raise Unchecked(why, "The first try broke off, and I did not send your picture again." if self.went else "")
         return True
 
+    def cancelled(self):
+        return self.dead or self.dropped
+
     def read(self, t):
         """One answer. True if there was none, and it is worth asking once more."""
         if self.routed and not self.cleared():
             return
-        o, sent, used, why, hidden = self.lib, sum(self.size(m, 0) for m in self.talk), None, None, Hidden(t.add)       # sent: only the text. What a picture takes is anything from 85 tokens to thousands
+        o, sent, used, why = self.lib, sum(self.size(m, 0) for m in self.talk), None, None
+        hidden = Hidden(lambda text: None if self.cancelled() else t.add(text))
         wrote, looked, mused = "", 0, False     # everything it writes, its thoughts as well
         before, self.went = self.went, True
+        reply = None
         try:
-            self.stream = self.client.chat.completions.create(model=self.name, messages=self.talk, stream=True, **(dict(stream_options=dict(include_usage=True)) if self.counts else {}), **self.more, **(dict(response_format=self.form) if self.form else {}))
-            for chunk in self.stream:
-                if self.dropped:                # only now: a server that is cut off while it reads has to read all of it again
-                    self.stream.close()
-                    return
+            create = self.client.chat.completions.create
+            request = dict(model=self.name, messages=copy.deepcopy(self.talk), stream=True,
+                           **(dict(stream_options=dict(include_usage=True)) if self.counts else {}),
+                           **self.more, **(dict(response_format=self.form) if self.form else {}))
+            reply = interruptible(self.readers, lambda: create(**request), self.cancelled)
+            for kind, chunk in reply:
+                if kind == "opened":
+                    self.stream = chunk
+                    continue
                 used = getattr(chunk, "usage", None) or used
                 for c in getattr(chunk, "choices", None) or ():       # not every server sends all that belongs in there
                     if not getattr(c, "delta", None):
@@ -1160,6 +1240,8 @@ class OpenBrain(Web):
                     if getattr(c.delta, "refusal", None):
                         raise Refused(c.delta.refusal[:600], self.name)
                     hidden.add(c.delta.content or "")
+                    if self.cancelled():
+                        break
                     thought = getattr(c.delta, "reasoning_content", None) or getattr(c.delta, "reasoning", None)
                     wrote += c.delta.content or (thought if isinstance(thought, str) else "")
                     mused = mused or bool(thought.strip() if isinstance(thought, str) else thought) or hidden.mused
@@ -1167,13 +1249,11 @@ class OpenBrain(Web):
                 if len(wrote) - looked > 300:
                     looked = len(wrote)
                     if circles(wrote):
-                        self.stream.close()
                         if self.plans and (m := ENDING.search("".join(t.out))):       # it wrote its ending and then again and again: up to the first one it is a good answer, and nothing runs after that
                             t.out[:] = [m.string[:m.end()]]
                             return
                         raise Repeated(f"{self.name} got stuck repeating itself. Ask me once more. If it happens often, use a larger model.")
                 if time.perf_counter() - t.start - self.tries.waited > self.most:
-                    self.stream.close()
                     raise Down(whynot.of_service("late", self.called, self.name, home=self.near))
         except Exception as e:
             self.fit = 0                        # whatever is tried next, its list is read anew first
@@ -1189,9 +1269,13 @@ class OpenBrain(Web):
                 return
             return self.trouble(e, t, wrote)
         finally:
+            if reply is not None:
+                reply.close()
             self.stream = None
         if self.dead:
             raise RuntimeError("stopped")
+        if self.dropped:
+            return
         read, old = getattr(used, "prompt_tokens", None) or 0, getattr(getattr(used, "prompt_tokens_details", None), "cached_tokens", None) or 0
         if why:
             ENDS.add((self.where, self.name))
