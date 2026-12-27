@@ -6,12 +6,16 @@ struct PlanProgress {
     fileprivate struct Mark: Hashable {
         let window: Int, page: Int, control: Int, label: Int, change: Int
         var choice: Int?
+        var occurrence = 0
+        var readback: Int?
+        var restored = false
 
         // A distinct target option may be required later in the same request.
         // Credit still belongs to the control, even across a pause.
         var credit: Mark {
             var key = self
             if key.choice != nil { key.choice = 0 }
+            key.restored = false
             return key
         }
     }
@@ -19,9 +23,16 @@ struct PlanProgress {
         private let key: Int, bundle: String, page: String, id: Int, kind: Kind, label: String
         private let expected: String, selected: Bool?, focus: Bool
         private let change: Int
+        fileprivate var insertion: String?
+        fileprivate var occurrence = 0
+        fileprivate var radioBefore: Form?
+        fileprivate var clearedRadio: Int?
+        fileprivate var restoring = false
+        var isRadio: Bool { radioBefore != nil }
+        var alreadySelected: Bool { radioBefore?.fields[id]?.selected == true }
         fileprivate let scrollOrigin: (title: Int, area: Int?)?
 
-        init?(_ step: Step, on screen: Screen?) {
+        init?(_ step: Step, on screen: Screen?, trackingDefault: Bool = false) {
             guard let s = screen, !s.isClosed else { return nil }
             let typing = step.act == "type"
             guard ["set", "type", "click"].contains(step.act),
@@ -31,8 +42,20 @@ struct PlanProgress {
             scrollOrigin = step.act == "set" && r.kind.holdsText && !s.partial && s.dialog == nil
                 ? (s.title.hashValue, s.scrollAnchor) : nil
             if step.act == "click" {
-                guard r.kind == .checkbox, let old = r.selected else { return nil }
-                selected = !old; expected = ""; change = 0    // switching it back does not buy more turns
+                if r.kind == .radio {
+                    // An initial press on a known group's default can establish
+                    // where to return, but only a changed choice earns progress.
+                    guard s.isBrowser, r.web, !s.url.isEmpty, !r.label.flat.isEmpty,
+                          r.selected == false || (trackingDefault && r.selected == true && r.radioGroup != nil),
+                          s.rows.lazy.filter({ $0.id == r.id }).prefix(2).count == 1,
+                          let before = Form(s, checkingRadio: true) else { return nil }
+                    radioBefore = before
+                    selected = true
+                } else {
+                    guard r.kind == .checkbox, let old = r.selected else { return nil }
+                    selected = !old
+                }
+                expected = ""; change = 0    // switching it back does not buy more turns
             } else if r.kind == .popup {
                 // AX can choose a close match. Only the exact requested value
                 // counts, and changing the same menu back earns nothing.
@@ -45,18 +68,25 @@ struct PlanProgress {
                 // A row can contain just the first 12,000 characters. Compare the
                 // whole field both times, including the space AXScreen.set adds.
                 let old = s.whole(r)
-                let text = r.web && r.kind == .field ? AXScreen.oneLine(v) : v
+                let typed = typing ? Lay.typed(v, tabs: !r.web && r.kind == .area) : v
+                let text = r.web && r.kind == .field ? AXScreen.oneLine(typed) : typed
                 let value: String
                 if typing {
                     // Only credit a provable append in the same focused field.
                     // A replacement or an insertion in the middle is ambiguous.
-                    value = old + Lay.typed(text, tabs: !r.web && r.kind == .area)
+                    value = old + text
                 } else {
                     let add = step.bool("add")
                     guard !add || !text.isEmpty else { return nil }
                     value = AXScreen.fieldText(r, v, add: add, after: old).whole
                 }
                 guard value != old else { return nil }
+                if typing || step.bool("add") || old.isEmpty {
+                    // A web field flattens line breaks before writing. Compare
+                    // the actual insertion, allowing its leading separator.
+                    let bare = text.drop(while: { $0 == " " })
+                    insertion = bare.isEmpty ? text : String(bare)
+                }
                 expected = value; selected = nil; change = text.hashValue
             }
         }
@@ -66,11 +96,27 @@ struct PlanProgress {
                 && screen.dialog == nil && screen.rows.lazy.filter { $0.id == row.id }.prefix(2).count == 1
         }
 
-        fileprivate func matches(_ s: Screen) -> Bool {
+        // A click may move focus before the browser publishes its selection.
+        // The control values (including the initial selection) must still agree.
+        func unchangedRadio(_ s: Screen) -> Bool {
+            guard let before = radioBefore, s.isBrowser, s.url == page,
+                  s.rows.lazy.filter({ $0.id == id }).prefix(2).count == 1,
+                  let now = Form(s, checkingRadio: true) else { return false }
+            return before.sameWindow(now) && before.fields == now.fields
+        }
+
+        func matches(_ s: Screen) -> Bool {
             guard key == s.key, bundle == s.bundle, page == s.url, !s.isClosed,
                   let row = s.row(id), row.kind == kind, row.label == label,
                   !focus || s.focused()?.id == id else { return false }
             if kind == .popup { return Self.nativePopup(row, on: s) && row.value == expected }
+            if alreadySelected { return unchangedRadio(s) }
+            if let before = radioBefore {
+                guard s.isBrowser, row.web, row.enabled, row.selected == true,
+                      s.rows.lazy.filter({ $0.id == id }).prefix(2).count == 1,
+                      let next = Form(s, checkingRadio: true) else { return false }
+                return before.agrees(with: next, except: id)
+            }
             if let selected { return row.selected == selected }
             return s.whole(row) == expected
         }
@@ -81,8 +127,9 @@ struct PlanProgress {
         }
 
         fileprivate var mark: Mark {
-            Mark(window: key, page: page.hashValue, control: id, label: label.hashValue, change: change,
-                 choice: kind == .popup ? expected.hashValue : nil)
+            Mark(window: key, page: page.hashValue, control: id, label: (occurrence == 0 ? label : target).hashValue, change: change,
+                 choice: kind == .popup ? expected.hashValue : nil, occurrence: occurrence,
+                 readback: occurrence == 0 ? nil : expected.hashValue, restored: restoring)
         }
 
         fileprivate var target: String { label.flat.lowercased() }
@@ -99,6 +146,7 @@ struct PlanProgress {
         fileprivate let insertions: [Mark: Int]
         fileprivate let known: [Int: Form.Field]
         fileprivate let readbacks: FillReadbacks
+        fileprivate let radios: RadioHistory
 
         func stillApplies(_ screen: Screen?, now: Date = Date()) -> Bool {
             guard now < expires, let screen else { return false }
@@ -112,6 +160,7 @@ struct PlanProgress {
         struct Field: Equatable {
             let identity: Int, value: Int, label: Int
             let nameParts: [Row.NamePart]
+            let radioGroup: Int?, selected: Bool?
 
             func sameName(as next: Field, except id: Int) -> Bool {
                 if nameParts == next.nameParts { return label == next.label }
@@ -126,29 +175,45 @@ struct PlanProgress {
         let key: Int, bundle: String, page: Int, title: Int, area: Int?
         let focus: Int?, selection: Int?, range: NSRange?
         let fields: [Int: Field]
+        private let actions: [Int: Field]
 
-        init?(_ s: Screen, readingFill: Bool = false) {
+        init?(_ s: Screen, readingFill: Bool = false, checkingRadio: Bool = false) {
             guard !s.isClosed, !s.partial, s.dialog == nil else { return nil }
             key = s.key; bundle = s.bundle; page = s.url.hashValue; title = s.title.hashValue
             area = s.scrollAnchor
             focus = s.focused()?.id; selection = s.selection?.hashValue; range = s.textRange
-            var visible: [Int: Field] = [:]
-            for r in s.rows where r.kind.holdsText || [.checkbox, .radio, .popup, .slider, .tab, .row].contains(r.kind) {
+            var visible: [Int: Field] = [:], buttons: [Int: Field] = [:]
+            // A choice can enable Continue or change a link's destination. These
+            // actions must not count as fields or overlapping rows after a scroll.
+            let checkActions = checkingRadio || (!readingFill && s.isBrowser && s.rows.contains { $0.web && $0.kind == .radio })
+            for r in s.rows where r.kind.holdsText || [.checkbox, .radio, .popup, .slider, .tab, .row].contains(r.kind)
+                || (checkActions && r.web && r.kind.pressable) {
                 // Browser chrome and its address field aren't page inputs.
                 // Keep the full snapshot for continuation and pause checks.
                 if readingFill && (!r.kind.holdsText || (s.isBrowser && !r.web)) { continue }
-                guard visible[r.id] == nil else { return nil }
+                guard visible[r.id] == nil, buttons[r.id] == nil else { return nil }
+                let action = r.web && [.button, .link, .menu].contains(r.kind)
                 var shape = Hasher(), value = Hasher()
                 shape.combine(r.kind.rawValue); shape.combine(r.hint)
                 shape.combine(r.web)
+                if checkingRadio || action { shape.combine(r.url) }
+                if r.kind == .radio {
+                    shape.combine(r.radioGroup)
+                    shape.combine(r.value) // only the selection may change
+                }
                 // Filling an earlier field may enable a later one. The readback
                 // will check its availability and value again in that case.
                 if !readingFill { shape.combine(r.enabled) }
                 value.combine(r.selected)
                 value.combine(r.kind.holdsText && r.value.utf8.count >= 12_000 ? s.whole(r) : r.value)
-                visible[r.id] = Field(identity: shape.finalize(), value: value.finalize(), label: r.label.hashValue, nameParts: r.nameParts)
+                let group = r.kind == .radio && r.web && !r.label.flat.isEmpty ? r.radioGroup : nil
+                let field = Field(identity: shape.finalize(), value: value.finalize(), label: r.label.hashValue,
+                                  nameParts: r.nameParts, radioGroup: group, selected: r.selected)
+                if action && !checkingRadio { buttons[r.id] = field }
+                else { visible[r.id] = field }
             }
             fields = visible
+            actions = buttons
         }
 
         func sameWindow(_ next: Form) -> Bool {
@@ -162,14 +227,29 @@ struct PlanProgress {
         }
 
         func agrees(with next: Form, except id: Int) -> Bool {
-            sameWindow(next) && fields.count == next.fields.count && fields[id] != nil &&
-            fields.allSatisfy { key, field in
-                guard let after = next.fields[key], field.identity == after.identity else { return false }
-                // AX can name a table row after the very cell we just edited.
-                // It may relabel that row, never change the selection or any other value.
-                return (key == id || field.value == after.value) &&
-                    field.sameName(as: after, except: id)
+            guard sameWindow(next), fields.count == next.fields.count,
+                  let target = fields[id], let chosen = next.fields[id] else { return false }
+            // Selecting a radio can clear one other selection. Only AX may
+            // establish a group. Adjacency and similar labels aren't enough.
+            let group = target.selected == false && chosen.selected == true ? target.radioGroup : nil
+            var cleared = false
+            for (key, field) in fields {
+                guard let after = next.fields[key], field.identity == after.identity,
+                      field.sameName(as: after, except: id) else { return false }
+                if key == id { continue }
+                if let group, field.radioGroup == group {
+                    guard after.selected == false, field.selected != nil else { return false }
+                    if field.selected == true {
+                        guard !cleared else { return false }
+                        cleared = true
+                        continue
+                    }
+                }
+                // AX can relabel a table row after a cell edit. It must
+                // still preserve every other field's selection and value.
+                guard field.value == after.value else { return false }
             }
+            return true
         }
     }
 
@@ -240,9 +320,100 @@ struct PlanProgress {
         }
     }
 
+    // Keep just the latest verified transition, with the same hashed controls
+    // as the radio readback. A press with no proof must never reopen a retry.
+    fileprivate struct RadioHistory {
+        var pressed: [Int: Set<Int>] = [:]
+        var last: (before: Form, id: Int, cleared: Int?)?
+    }
+    private var radios: RadioHistory
+
+    // A warning or an approval can still interrupt this proposal.
+    func prepareRadio(_ edit: inout Edit?, id: Int, on s: Screen) -> Bool {
+        let retry = radios.pressed[s.key]?.contains(id) == true
+        guard var proposed = edit, !proposed.alreadySelected, let now = proposed.radioBefore else { return !retry }
+        if let last = radios.last, let group = now.fields[id]?.radioGroup,
+           now.fields[last.id]?.radioGroup == group, now.fields[last.id]?.selected == true,
+           last.before.agrees(with: now, except: last.id) {
+            if retry {
+                // A → B → A is one restore. It cannot authorize B again.
+                guard last.cleared == id else { return false }
+                proposed.restoring = true
+                guard !order.contains(proposed.mark) else { return false }
+            } else {
+                proposed.clearedRadio = last.id
+            }
+        } else if retry { return false }
+        edit = proposed
+        return true
+    }
+
+    // A press may reach the browser even when AX reports an error.
+    mutating func pressingRadio(_ id: Int, on s: Screen) {
+        radios.pressed[s.key, default: []].insert(id)
+        radios.last = nil
+    }
+
     // A one-time insertion is spent before dispatch. A delayed read or a
     // switch between AX append and typing must not allow the same write twice.
     private var insertions: [Mark: Int] = [:]
+
+    /// Only an explicit literal and one or two individually quantified targets.
+    /// Other requests retain the general insertion guard below.
+    struct CountedAppend {
+        private static let request = Rule(#"(?i)(?:in the form,? )?(?:please )?append (?:"([^"]+)"|“([^”]+)”|([\p{L}\p{N}_-]+)) (.+?)[.!?]?"#)
+        private static let amount = Rule(#"(?:(?:exactly )?(once|twice) to (.+)|(?:to )?(.+?) (?:exactly )?(once|twice))"#)
+        private static let name = Rule(#"[\p{L}\p{N}_-]+(?: [\p{L}\p{N}_-]+){0,5}"#)
+        let literal: String
+        let targets: [String: Int]
+
+        init?(_ goal: String) {
+            guard goal.count <= 1200, let m = Self.request.full(goal.flat),
+                  let value = m[1] ?? m[2] ?? m[3], let rest = m[4] else { return nil }
+            let parts = rest.lowercased().replacingOccurrences(of: ", and ", with: " and ").components(separatedBy: " and ")
+            guard parts.count <= 2 else { return nil }
+            var counts: [String: Int] = [:]
+            for (i, part) in parts.enumerated() {
+                guard let match = Self.amount.full(part), let label = match[2] ?? match[3],
+                      i > 0 || part.hasPrefix("to ") || match[1] != nil,
+                      Self.name.full(label) != nil, let count = match[1] ?? match[4] else { return nil }
+                // Repeating a destination in two clauses is ambiguous.
+                counts[label] = counts[label] == nil ? (count == "twice" ? 2 : 1) : 0
+            }
+            literal = value
+            targets = counts
+        }
+    }
+
+    /// The same named field must still contain the last verified whole value.
+    /// Only its opaque mark goes into a pause. A reservation alone is no proof.
+    private func completed(_ label: String, on s: Screen, field: Int? = nil) -> Int? {
+        let matches = s.rows.filter { $0.kind.holdsText && (!s.isBrowser || $0.web) && $0.label.flat.lowercased() == label }
+        guard matches.count == 1, let row = matches.first, field == nil || row.id == field,
+              !s.isBrowser || !s.url.isEmpty && s.currentPage == s.url,
+              let form = Form(s), lastForm?.sameWindow(form) != false else { return nil }
+        guard let prior = order.last(where: { $0.occurrence > 0 && $0.label == label.hashValue }) else { return 0 }
+        guard prior.window == s.key, prior.page == s.url.hashValue, prior.control == row.id,
+              prior.readback == s.whole(row).hashValue else { return nil }
+        return prior.occurrence
+    }
+
+    mutating func reserveAppend(_ edit: inout Edit, _ request: CountedAppend, on s: Screen) -> Bool {
+        guard edit.insertion == request.literal, let count = request.targets[edit.target],
+              let done = completed(edit.target, on: s, field: edit.mark.control), done < count else { return false }
+        let m = edit.mark
+        let key = Mark(window: m.window, page: m.page, control: m.control, label: edit.target.hashValue,
+                       change: request.literal.hashValue)
+        guard (insertions[key] ?? 0) == done else { return false }
+        insertions[key] = done + 1
+        edit.occurrence = done + 1
+        return true
+    }
+
+    func finishedAppending(_ request: CountedAppend, on s: Screen) -> Bool {
+        request.targets.allSatisfy { label, count in count > 0 && completed(label, on: s) == count }
+    }
+
     struct InsertionLimit {
         private static let verb = Rule(#"\b(?:append|add|type|insert|paste|write)\b"#)
         private static let once = Rule(#"\bonce(?: per (?:row|field))?[.!?]*$"#)
@@ -268,12 +439,10 @@ struct PlanProgress {
 
     mutating func reserveInsertion(_ edit: Edit, _ step: Step, limit: Int, alreadyChecked: Bool) -> Bool {
         let typing = step.act == "type"
-        guard typing || step.act == "set" && step.bool("add"),
-              let text = step.string(typing ? "text" : "value") else { return !alreadyChecked }
+        guard typing || step.act == "set" && step.bool("add"), let text = edit.insertion else { return !alreadyChecked }
         let m = edit.mark
-        let literal = String(text.drop(while: { $0 == " " }))
         let key = Mark(window: m.window, page: m.page, control: m.control, label: m.label,
-                       change: (literal.isEmpty ? text : literal).hashValue)
+                       change: text.hashValue)
         let used = insertions[key] ?? 0
         guard used < limit, used > 0 || (!alreadyChecked && insertions.count < 512) else { return false }
         insertions[key] = used + 1
@@ -405,14 +574,17 @@ struct PlanProgress {
         insertions = pause?.insertions ?? [:]
         earlier = pause?.known ?? [:]
         readbacks = pause?.readbacks ?? FillReadbacks()
+        radios = pause?.radios ?? RadioHistory()
         lastForm = pause?.form
         recent = Set(order.map(\.credit))
     }
 
     // No unchecked edit, tool call, send, navigation or ambiguous click.
     func onlyCheckedEdits(_ ran: [Step]) -> Bool {
-        ran.allSatisfy { ["set", "type", "click", "focus", "scroll"].contains($0.act) } &&
-            ran.filter { ["set", "type", "click"].contains($0.act) }.count == checked
+        checkedDefaults.allSatisfy { index, id in
+            ran.indices.contains(index) && ran[index].act == "click" && ran[index].id == id
+        } && ran.allSatisfy { ["set", "type", "click", "focus", "scroll"].contains($0.act) } &&
+            ran.filter { ["set", "type", "click"].contains($0.act) }.count == checked + checkedDefaults.count
     }
 
     func pause(_ goal: String, _ ran: [Step], on screen: Screen?, prior: Pause?, now: Date = Date()) -> Pause? {
@@ -420,13 +592,16 @@ struct PlanProgress {
         return Pause(goal: goal, checked: (prior?.checked ?? 0) + checked,
                      expires: now.addingTimeInterval(300), form: lastForm, marks: order,
                      insertions: insertions, known: earlier.merging(lastForm.fields, uniquingKeysWith: { _, latest in latest }),
-                     readbacks: readbacks)
+                     readbacks: readbacks, radios: radios)
     }
 
     private var recent: Set<Mark> = []
     private var order: [Mark] = []
     // A verified restore is part of the edit history. It never buys time.
     private var checked = 0
+    // A verified default covers only its own click in this run. It never
+    // appears in the edit count or carries an allowance into the next run.
+    private var checkedDefaults: [Int: Int] = [:]
     private(set) var verified = 0
     private(set) var last = 0
     private var refreshed = 0
@@ -460,6 +635,11 @@ struct PlanProgress {
     private mutating func remember(_ edit: Edit, in form: Form) {
         let id = edit.mark.control
         earlier[id] = form.fields[id]
+        if let before = edit.radioBefore, let group = before.fields[id]?.radioGroup {
+            for (key, field) in before.fields where field.radioGroup == group && field.selected == true {
+                earlier[key] = form.fields[key] // the verified automatic deselection
+            }
+        }
         // A checked cell may also name its row. Preserve every other part of the
         // record, including its selection and names clipped from the display.
         for (key, row) in form.fields where !row.nameParts.isEmpty {
@@ -470,12 +650,16 @@ struct PlanProgress {
         }
     }
 
-    mutating func observe(_ edits: [Edit], on screen: Screen?, turn: Int, resumable: Bool = false, scroll: Scroll? = nil) {
+    mutating func observe(_ edits: [Edit], on screen: Screen?, turn: Int, resumable: Bool = false,
+                          scroll: Scroll? = nil, clickIndex: Int? = nil) {
         guard let screen else { return }
         let before = checked
         var visible: [Edit] = []
         for edit in edits {
             if edit.matches(screen) {
+                if edit.alreadySelected, let clickIndex, radios.pressed[screen.key]?.contains(edit.mark.control) == true {
+                    checkedDefaults[clickIndex] = edit.mark.control
+                }
                 credit(edit, turn: turn)
                 if resumable { visible.append(edit) }
             } else if let scroll, scroll.confirms(edit, on: screen) {
@@ -503,10 +687,18 @@ struct PlanProgress {
 
     private mutating func credit(_ edit: Edit, turn: Int) {
         let mark = edit.mark
-        if recent.insert(mark.credit).inserted {
+        if edit.alreadySelected, let before = edit.radioBefore {
+            // We verified a starting point, not an edit or a new allowance.
+            radios.last = (before, mark.control, nil)
+            return
+        }
+        if !mark.restored && recent.insert(mark.credit).inserted {
             last = turn; verified += 1
         } else {
-            guard mark.choice != nil, !order.contains(mark) else { return }
+            guard mark.choice != nil || mark.restored, !order.contains(mark) else { return }
+        }
+        if let before = edit.radioBefore {
+            radios.last = (before, mark.control, edit.clearedRadio)
         }
         checked += 1
         order.append(mark)
