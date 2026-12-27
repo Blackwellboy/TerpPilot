@@ -191,7 +191,66 @@ private func row(_ name: String, _ all: [Doctor.Check]) -> Doctor.Check? { all.f
     @Test func fromATerminalItDoesNotGuess() {
         let all = looked { $0.hands = .unknown; $0.mic = .unknown; $0.shortcut = nil }
         for n in ["Accessibility", "Microphone allowed", "Shortcut"] { #expect(row(n, all)?.ok == false); #expect(row(n, all)?.needed == false) }
+        #expect(row("Accessibility", all)?.fix == Doctor.elsewhere)
         #expect(Doctor.code(all) == 0)
+    }
+    @Test func selectedAppsAreAChoiceAndTheShortcutStillWorks() throws {
+        let limited = Trust.reach(any: true, all: false)
+        let all = looked { $0.accessibility(limited) }
+        let access = try #require(row("Accessibility", all))
+        #expect(access.mark == "NOTE" && !access.ok && !access.needed)
+        #expect(access.fix.contains("dictation") && access.fix.contains("Choose Apps"))
+        #expect(!access.fix.contains("Override System Protections"))
+        #expect(row("Shortcut", all)?.ok == true && Doctor.code(all) == 0)
+        #expect(Doctor.verdict(all).contains("selected apps"))
+        #expect(Doctor.spoken(all).contains("selected apps") && Doctor.spoken(all).contains("Choose Apps"))
+        let report = Doctor.report(all, facts: [], names: [], secrets: [])
+        #expect(report.contains("NOTE  Accessibility: access is limited to selected apps"))
+        let busy = looked { $0.accessibility(limited); $0.shortcut = false }
+        #expect(Doctor.code(busy) == 1 && Doctor.spoken(busy).contains("Shortcut"))
+    }
+    @Test(arguments: [true, false], [true, false])
+    func dictationNotesStayVisibleTogether(limited: Bool, missingInput: Bool) {
+        let locale = Locale(identifier: "en_US")
+        for enabled in [true, false] {
+            let server = SpeechServerConfig(enabled: enabled, address: "https://private-device.invalid/v1")
+            let all = looked {
+                $0.accessibility(limited ? .some : .all)
+                $0.microphone = !missingInput
+                $0.recognition(.en, available: true, locale: locale, installed: [locale], server: server)
+            }
+            let heading = Doctor.verdict(all), spoken = Doctor.spoken(all)
+            #expect(Doctor.code(all) == 0)
+            #expect(heading.contains("selected apps") == limited)
+            #expect(spoken.contains("Choose Apps") == limited)
+            #expect(heading.contains("Speech server not tested") == enabled)
+            #expect(spoken.contains("didn't test the speech server") == enabled)
+            #expect(heading.contains("microphone") == missingInput)
+            #expect(spoken.contains("Connect a microphone") == missingInput)
+            #expect(!spoken.contains("private-device") && !heading.contains("private-device"))
+        }
+    }
+    @Test func requiredFixComesBeforeCombinedDictationNotes() {
+        let all = looked {
+            $0.accessibility(.some)
+            $0.serverSpeech = true
+            $0.microphone = false
+            $0.mic = .no
+        }
+        #expect(Doctor.code(all) == 1 && Doctor.verdict(all) == "Not right yet: 1")
+        let spoken = Doctor.spoken(all)
+        #expect(spoken.contains("Microphone allowed") && spoken.contains("Privacy & Security"))
+        #expect(!spoken.contains("Choose Apps") && !spoken.contains("speech server"))
+    }
+    @Test func aPermissionChangeClearsTheSelectedAppsNote() {
+        for reach in [Trust.reach(any: true, all: true), Trust.reach(any: true, all: nil)] {
+            let full = looked { $0.accessibility(.some); $0.accessibility(reach) }
+            #expect(row("Accessibility", full)?.mark == "PASS")
+            #expect(Doctor.code(full) == 0 && !Doctor.verdict(full).contains("selected apps"))
+        }
+        let denied = looked { $0.accessibility(.some); $0.accessibility(Trust.reach(any: false, all: false)) }
+        #expect(row("Accessibility", denied)?.bad == true && Doctor.code(denied) == 1)
+        #expect(row("Accessibility", denied)?.fix.contains("Show app") == true)
     }
     @Test func signingIn() {
         #expect(Doctor.code(looked { $0.signed = .no }) == 2); #expect(Doctor.code(looked { $0.signed = .key }) == 2); #expect(Doctor.code(looked { $0.signed = .unknown }) == 0)

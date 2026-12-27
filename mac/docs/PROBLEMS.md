@@ -81,6 +81,14 @@ Settings, Brain, **Sign in**. The Claude app keeps its own sign-in to itself, so
 **ChatGPT is signed out.**
 Run `codex login` in Terminal and choose your ChatGPT plan. With a key it would cost per use, so Terp does not use Codex that way.
 
+**ChatGPT or Claude Code cannot use the selected model.**
+Check that you signed in to the intended account. In **Settings → Brain**, choose a model your plan includes.
+
+- **ChatGPT** — Clear **Model** for **Best available** or enter a model ID your plan offers. Press **Try this brain** to check it.
+- **Claude Code** — Change **Model for steps** for actions or **Model for hard questions** for longer answers. In the [Mac 0.1.1 disk image](https://github.com/OnlyTerp/TerpPilot/releases/tag/mac-v0.1.1), **Try this brain** tests the hard questions model. In builds with **Try steps model**, that button tests the steps model.
+
+These tests send a sample request and can count toward plan usage.
+
 **My own model does not answer.**
 Press **Find models**, then **Try this brain**. If it runs on another machine, macOS also has to allow TerpPilot under Privacy & Security, Local Network. The check only asks a server on this Mac; for others it says "not asked".
 

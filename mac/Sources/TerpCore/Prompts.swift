@@ -13,6 +13,7 @@ public enum Prompts {
     {"do":"type","text":"..."}                 type where the cursor already is
     {"do":"replace","text":"..."}              put this in the place of the selected text. Only when some is listed, and the goal is to change it
     {"do":"menu","path":["File","Export…"]}    choose a menu command by its full path
+    {"do":"pc","act":"next tab"}               right, "previous tab" left, "new tab" creates. One step per tab, including "one more". No extra key or menu.
     {"do":"key","keys":"cmd+s"}                only when no control or menu does the job
     {"do":"scroll","way":"down"}               down, up, top or bottom
     {"do":"mark","id":5}                       circle a control on the screen, to show the user where it is

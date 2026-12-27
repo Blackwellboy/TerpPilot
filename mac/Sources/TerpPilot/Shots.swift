@@ -382,6 +382,46 @@ import TerpCore
         Task { @MainActor in
             checkPlayback(check)
             await wait(1); check("the bar is on screen", bar.isVisible)
+            if let count = FolderCount(files: 12, folders: 1, place: "desktop") {
+                // No microphone, model or access to the runner's actual folders.
+                let a = Assistant(store: Store(folder: dir.appendingPathComponent("count-practice-\(UUID().uuidString)")))
+                a.prefs.ready = true; a.prefs.speaks = false
+                let key = NSApp.keyWindow
+                let draw = "Draw it on my screen"
+                a.demoCount(count)
+                a.hangUp(keep: true)
+                a.said("Can you write that on the screen so I can see it?", spoken: true)
+                check("a local count survives an automatic key release", a.overlay.readout?.count == count && a.canStopForTest)
+                check("showing it preserves focus and history", NSApp.keyWindow === key && a.history.isEmpty && !a.busy)
+                a.stop()
+                check("Stop removes a count immediately", a.overlay.readout == nil)
+                a.said(draw)
+                check("a display request cannot replay an old answer", a.overlay.readout == nil && !a.busy)
+                a.demoCount(count, age: 46); a.said(draw)
+                check("an expired count is unavailable", a.overlay.readout == nil)
+                a.demoCount(count); a.hangUp(); a.said(draw)
+                check("explicit hang-up forgets the offer", a.overlay.readout == nil)
+                a.demoCount(count); a.sendDraft(draw, fromLink: true) {}
+                check("a link cannot retrieve a count", a.overlay.readout == nil)
+                a.demoCount(count); a.clearHistory(); a.said(draw)
+                check("clearing history also revokes the offer", a.overlay.readout == nil)
+                a.demoCount(count); a.said(draw)
+                check("a new count works after Stop", a.overlay.readout?.count == count && a.history.isEmpty)
+                a.said(draw)
+                check("only the immediate follow-up can display it", a.overlay.readout == nil && a.history.isEmpty)
+                let phrase = "show it on screen"
+                a.services.put(Routine(name: phrase, goals: ["set a timer for 15 minutes"]))
+                a.demoCount(count)
+                a.said(phrase)
+                check("a live count wins for one turn", a.overlay.readout?.count == count && a.alarms.isEmpty)
+                a.demoCount(count, age: 46)
+                a.said(phrase)
+                await wait(4) { a.alarms.count == 1 && !a.busy }
+                check("an expired count leaves a saved routine available", a.overlay.readout == nil && a.alarms.count == 1)
+                a.said(phrase)
+                await wait(4) { a.alarms.count == 2 && !a.busy }
+                check("the same routine also works without a count", a.alarms.count == 2 && a.overlay.readout == nil)
+            } else { check("a built-in place can be counted", false) }
             for (say, right) in [("set a timer for 10 minutes", { t.alarms.count == 1 }), ("remember that Ada likes tea", { t.notes.count == 1 }),
                                  ("when I say quiet time, set a timer for 5 minutes and set a timer for 6 minutes", { t.routines.count == 1 })] as [(String, () -> Bool)] {
                 let n = t.history.count, from = Date(); t.said(say); await wait(8) { t.history.count > n && !t.busy }
@@ -643,6 +683,92 @@ import TerpCore
                 check("approval result for \(route)", accepted == (route == "default" || route == "click"))
             }
             t.prefs.buttonApprovals = false
+            // Hold the dispatcher in its working state so the actual settled
+            // request is visible in the queue without running it.
+            for (first, whole, scrolling) in [
+                ("Cancel", "Cancel the timer in the kitchen", false),
+                ("Stop!", "Stop the print job", false), ("Stop", "Stop listening", false),
+                ("Stop", "Stop the print job", true), ("Stop", "Stop listening", true)
+            ] {
+                let pending = Watch(picture: "Uploaded", "Files", goal: "open Calculator")
+                t.pretend(.working, open: true, "Working", watches: [pending])
+                let age = t.demoSpeechAge
+                t.demoHear(first, scrolling: scrolling)
+                check("“\(first)” halts work before the pause without splitting the utterance", pending.cancelled && t.demoSpeechAge == age && t.waiting.isEmpty)
+                t.demoHear(whole)
+                check("no preview while “\(whole)” is still changing", t.waiting.isEmpty && t.open)
+                t.demoPause()
+                if whole == "Stop listening" {
+                    check("the whole request closes the microphone", !t.open && t.waiting.isEmpty)
+                    await t.demoAfterClose()
+                } else {
+                    check("the complete request reaches the queue once", t.waiting.map(\.goal) == [whole])
+                }
+                t.stop()
+            }
+            // Only the initial Stop sees a moving page. The revision arrives
+            // after it has stopped and another task is already waiting.
+            for whole in ["Stop scrolling", "Stop the scroll please"] {
+                let pending = Watch(picture: "Uploaded", "Files", goal: "open Calculator")
+                t.pretend(.listening, open: true, "Scrolling", watches: [pending])
+                let age = t.demoSpeechAge
+                t.demoHear("Stop", scrolling: true)
+                check("Stop acts immediately during auto-scroll", pending.cancelled && t.demoSpeechAge == age)
+                let later = Watch(picture: "Finished", "Build", goal: "open Calculator")
+                t.pretend(.working, open: true, "Stopped", watches: [later])
+                t.demoHear(whole); t.demoPause()
+                check("“\(whole)” ends only the original scroll", !later.cancelled && t.demoSpeechAge != age && t.waiting.isEmpty)
+                t.demoHear("Stop"); t.demoHear(whole); t.demoPause()
+                check("a fresh “\(whole)” without scrolling remains a request", later.cancelled && t.waiting.map(\.goal) == [whole])
+                t.stop()
+            }
+            for tail in ["Stop!", "Stop stop", "Yes", "Cancel, yes", "the print job", ""] {
+                t.pretend(.working, open: true, "Working")
+                t.demoHear(tail.hasPrefix("Cancel") ? "Cancel" : "Stop")
+                let later = Watch(picture: "Finished", "Build", goal: "open Calculator")
+                t.pretend(.working, open: true, "Stopped", watches: [later])
+                t.demoHear(tail); t.demoCommit()
+                check("a revision “\(tail)” neither stops twice nor issues a new request", !later.cancelled && t.waiting.isEmpty)
+                t.stop()
+            }
+            // A withdrawal can outlast the pause without ending the original
+            // audio range. A revision must not interrupt newer work.
+            for replacement in ["Stop", "Can you stop", "Open Calculator", "Yes", "Stop the print job"] {
+                t.pretend(.working, open: true, "Working")
+                t.demoHear("Stop", from: 0, to: 600)
+                let later = Watch(picture: "Finished", "Build", goal: "open Calculator")
+                t.pretend(.working, open: true, "Stopped", watches: [later])
+                t.demoHear("", from: 0, to: 600)
+                t.demoPause()
+                t.demoHear(replacement, from: 0, to: 600)
+                t.demoPause()
+                let expected = replacement == "Stop the print job" ? [replacement] : []
+                check("withdrawn Stop revised to “\(replacement)” keeps its original owner",
+                      !later.cancelled && t.waiting.map(\.goal) == expected)
+                t.stop()
+            }
+            t.pretend(.working, open: true, "Working")
+            t.demoHear("Stop", from: 0, to: 600)
+            t.demoHear("", from: 0, to: 600)
+            t.demoPause()
+            t.demoHear("Open Calculator", from: 800, to: 1600)
+            t.demoPause()
+            check("new speech after a withdrawal can still be queued", t.waiting.map(\.goal) == ["Open Calculator"])
+            t.stop()
+            t.pretend(.working, open: true, "Working")
+            t.demoHear("Stop"); t.demoHear("yes")
+            async let shadow = t.pretendAsk("Send: “Hi”")
+            await wait(1) { t.phase == .holding }
+            t.demoCommit()
+            check("an interrupted phrase cannot answer the next question", t.phase == .holding)
+            t.demoHear("Cancel")
+            check("Cancel still declines a live approval immediately", t.phase != .holding)
+            if t.phase == .holding { t.reply(false) }
+            check("the shadow yes never counted", await shadow == false)
+            t.demoHear("Cancel"); t.mute(); t.demoHear("Cancel the print job"); t.demoCommit(); t.mute()
+            check("muting drops an interrupted sentence", t.waiting.isEmpty)
+            t.demoHear("Stop"); t.hangUp(); t.demoHear("Stop the print job"); t.demoCommit()
+            check("no tail after hang-up", !t.open && t.waiting.isEmpty)
             t.pretend(.asleep, open: false, "")
             // Use the real Stop paths with inert watches and an isolated store.
             for route in ["voice", "escape", "approval"] {

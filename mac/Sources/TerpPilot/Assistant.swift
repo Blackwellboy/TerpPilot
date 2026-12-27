@@ -49,16 +49,17 @@ struct MCPSession {
     private(set) var quiet = false
     private(set) var dictating = false {
         didSet {
-            if dictating && !pen {
-                ears.trackDictation { [desktop] in
+            if dictating {
+                ears.trackField { [desktop] start in
                     guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier, pid != getpid(),
-                          let number = desktop.frontNumber(pid), let s = desktop.current(), !s.isClosed,
-                          NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                          let number = desktop.frontNumber(pid), let s = desktop.current(), !s.isClosed else { return nil }
+                    let field = Dictation.Focus(s, at: start)
+                    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
                           desktop.frontNumber(pid) == number else { return nil }
-                    return s.key
+                    return (s.key, field)
                 }
             }
-            else { ears.trackDictation(nil) }
+            else { ears.trackField(nil) }
         }
     }
     private(set) var failed = false
@@ -182,14 +183,19 @@ struct MCPSession {
     @ObservationIgnored private let penKey = Shortcut(2)
     @ObservationIgnored private let helpers: Helpers
     @ObservationIgnored private var brains = Brains()
-    @ObservationIgnored private var talk: [String] = [] { didSet { if talk.isEmpty { past = nil; pilot.forgetPlan() } } }
+    @ObservationIgnored private var talk: [String] = [] { didSet { if talk.isEmpty { past = nil; discardCount(); pilot.forgetPlan() } } }
     @ObservationIgnored private var asked = ""                   // the last request the user gave. Only that one is corrected by "no, make that four"
     @ObservationIgnored private var doing = ""                   // what the job now is about
     @ObservationIgnored private var fixing: Slips.Merged?        // what the job is stopped for
     @ObservationIgnored private var past: (goal: String, out: Pilot.Outcome, fix: Slips.Fix?, at: Date, speech: UUID?)?
     @ObservationIgnored private var mending: Slips.Fix?          // what the job now was told about the one before
     @ObservationIgnored private var beginning = Words.Beginning()
-    @ObservationIgnored private var receipt: Ears.Receipt?
+    // A provisional Stop halts work immediately. Keep Apple's whole utterance
+    // until the pause: cutting at "Cancel" would turn its object into a command.
+    @ObservationIgnored private var stoppedPrefix: (words: Ears.Receipt, scrolling: Bool)?
+    @ObservationIgnored private var receipt: Ears.Receipt? {
+        didSet { if receipt?.age != stoppedPrefix?.words.age { stoppedPrefix = nil } }
+    }
     private var heard: String { receipt?.text ?? "" }
     @ObservationIgnored private var changedAt = Date()
     @ObservationIgnored private var tried = ""
@@ -218,7 +224,7 @@ struct MCPSession {
     @ObservationIgnored private var endAfter = false
     @ObservationIgnored private var settling = false             // the key was let go just now, and the last word may still be on its way
     @ObservationIgnored private var endingDictation: Int?         // only the end-of-call drain may take this round's final words
-    @ObservationIgnored private var aiming: Task<Int?, Never>?   // the window in front when this phrase of a dictation began
+    @ObservationIgnored private var aiming: (onset: Ears.Observation, canEdit: Bool)?   // destination and finality of this phrase
     @ObservationIgnored private var round = 0                    // which opening of the microphone this is
     @ObservationIgnored private var trying = false               // a short command runs while the sentence may still go on
     @ObservationIgnored private var trial: (goal: String, place: CMTime, began: Date?, shown: Bool)?          // that command. Once it is known and takes longer, it is shown like any other job
@@ -361,7 +367,7 @@ struct MCPSession {
     }
 
     private var canStop: Bool {
-        job != nil || pilot.rolling || speaking || pen || dictating || writer?.sheet == sheet || phase == .holding || mcpDialog != nil ||
+        overlay.readout != nil || job != nil || pilot.rolling || speaking || pen || dictating || writer?.sheet == sheet || phase == .holding || mcpDialog != nil ||
             watches.contains(where: \.canAct) || waiting.contains { $0.after != nil }
     }
 
@@ -504,8 +510,9 @@ struct MCPSession {
             // Server phrases already consumed by receive() have no receipt.
             // Apple may have finished before its last callback reached MainActor.
             guard page == sheet, session == book, dictating, !busy, !muted, !locked, !speaking, Date() >= deaf,
-                  let latest = ears.latest, latest.age == age, let phrase = ears.consume(latest, finishing: true) else { return }
-            receipt = nil; tried = ""; aiming = phrase.target
+                  let latest = ears.latest, latest.age == age,
+                  let phrase = ears.consumeDictation(latest, tongue: tongue, unchanged: 0, finishing: true) else { return }
+            receipt = nil; tried = ""; aiming = phrase.target.map { ($0, phrase.isFinal) }
             submit(phrase.text)
         }
     }
@@ -606,6 +613,7 @@ struct MCPSession {
         }
         // Automatic end of a push-to-talk or wake-word turn keeps the offer.
         // An explicit hang-up still clears it.
+        if !keep { discardCount() }
         pilot.forgetOpenedApp(keepPlan: keep)
         if open || opening { waker.before = closing ?? ears.close() }
         woken = false
@@ -616,7 +624,7 @@ struct MCPSession {
         if !busy { phase = .asleep; put("") }
         pilot.stopRolling(); if !keep { pilot.dropChoice() }
     }
-    func mute() { if pen { return hangUp() }; beginning.clear(); pilot.forgetOpenedApp(); muted.toggle(); ears.muted = muted; receipt = nil; tried = ""; aiming = nil; ears.cut(); put(ui(muted ? "Muted" : "Listening")) }
+    func mute() { if pen { return hangUp() }; discardCount(); beginning.clear(); pilot.forgetOpenedApp(); muted.toggle(); ears.muted = muted; receipt = nil; tried = ""; aiming = nil; ears.cut(); put(ui(muted ? "Muted" : "Listening")) }
 
     // MARK: "Hey Terp"
 
@@ -652,7 +660,7 @@ struct MCPSession {
         guard open, !muted, let current = ears.latest, current.age == age, current.text == phrase.text else { return }
         if phrase.stops(tongue, dictating: dictating || pen) { stop(); return }
         if pen || phase == .holding { hear(current); return }
-        if dictating || phrase.window != nil {
+        if dictating || phrase.onset != nil {
             // Final utterances are separate dictation units. In particular,
             // “done” never becomes the last word of the preceding sentence.
             guard ears.accept(current) else { return }
@@ -663,12 +671,12 @@ struct MCPSession {
                 dictating = false
                 return tell(ui("Dictation is off"), aloud: false)
             }
-            guard let target = phrase.window else {
+            guard let target = phrase.onset else {
                 return tell("I couldn't check the dictation window. Please repeat that.", bad: true, aloud: false)
             }
             let words = Words.mend(phrase.latest)
             guard !Words.clean(words).isEmpty else { return }
-            aiming = target
+            aiming = (target, true)   // server utterances are final
             write(words)
             return
         }
@@ -676,8 +684,17 @@ struct MCPSession {
     }
 
 
-    private func hear(_ current: Ears.Receipt) {
+    private func hear(_ current: Ears.Receipt, scrolling: Bool? = nil) {
         guard open, !muted, current === ears.latest else { return }
+        // Even an empty hypothesis can come back as different words. Keep it
+        // with the interruption before considering playback or another Stop.
+        if let stoppedPrefix {
+            if current.revises(stoppedPrefix.words) {
+                remember(current)
+                return
+            }
+            self.stoppedPrefix = nil
+        }
         let text = current.text
         if speaking || Date() < deaf {              // it may be hearing itself. Only "stop" gets through
             if pen { return }                      // a partial "stop" can still become dictated prose
@@ -686,16 +703,33 @@ struct MCPSession {
             } else if tongue.isStop(text), ears.accept(current) { stop() }
             return
         }
-        // A final result can move the end of the audio without changing
-        // any words. Refresh its receipt without restarting the pause.
-        if text == heard, current.age == receipt?.age { receipt = current; return }
         if heard.isEmpty { readAhead() }
-        receipt = current; changedAt = Date(); lastWord = Date()
-        if phase == .listening { line = text; sub = ""; yours = true; took = ""; shownAt = Date() }
+        guard remember(current) else { return }
         // Only the settled words at release can stop a held dictation.
         if pen { return }
         // "Stop" never waits for a pause.
-        if !tongue.isOpen(text), tongue.isStop(text) && (busy || trying || pilot.rolling) || pilot.rolling && tongue.isEnough(text), ears.accept(current) { stop() }
+        let rolling = scrolling ?? pilot.rolling
+        if !tongue.isOpen(text), tongue.isStop(text), busy || trying || rolling {
+            // Approval answers and dictation must never become fresh commands.
+            if phase == .holding || dictating {
+                if ears.accept(current) { stop() }
+            } else if current === ears.latest {
+                stoppedPrefix = (current, rolling)
+                interrupt(cancelActions: true, keepingSpeech: true)
+            }
+        } else if !tongue.isOpen(text), rolling, tongue.isEnough(text), ears.accept(current) { stop() }
+    }
+
+    /// A final result can move the end of the same words. Refresh the
+    /// receipt without restarting the pause or interrupting a second time.
+    @discardableResult private func remember(_ current: Ears.Receipt) -> Bool {
+        if let receipt, current.revises(receipt), current.text == receipt.text {
+            self.receipt = current
+            return false
+        }
+        receipt = current; changedAt = Date(); lastWord = Date()
+        if phase == .listening { line = current.text; sub = ""; yours = true; took = ""; shownAt = Date() }
+        return true
     }
 
     /// Most requests are about the window in front. A model on the user's own machine reads it while they speak: when the microphone opens, and again with the first word, because it may be another window by then.
@@ -723,7 +757,7 @@ struct MCPSession {
         askKnacks()
         if !watches.isEmpty, !looking, !locked, Date().timeIntervalSince(lookedAt) > 0.25 { lookOut() }
         if undoable, Date().timeIntervalSince(undoAt) > 9 { undoable = false }
-        if let t = trial, let b = t.began, !t.shown, phase == .listening, Date().timeIntervalSince(b) > 0.3 { promote(t.goal, t.place, b) }
+        if !halting, let t = trial, let b = t.began, !t.shown, phase == .listening, Date().timeIntervalSince(b) > 0.3 { promote(t.goal, t.place, b) }
         if turn != nil, job == nil, !busy, !speaking { next() }
         if phase == .holding, approvalExpired { reply(false) }          // an old question is not answered by accident
         if !busy, !speaking, !locked, !talking, !late.isEmpty {
@@ -733,7 +767,7 @@ struct MCPSession {
             let current = voice.currentNotices(notices)
             if !current.isEmpty { speak(current) }
         }
-        if endingDictation != round, !heard.isEmpty, open, !speaking, !ears.transcribing, receipt === ears.latest {
+        if endingDictation != round, !heard.isEmpty, open, !muted, !speaking, !ears.transcribing, receipt === ears.latest {
             let still = Date().timeIntervalSince(changedAt)
             // A no counts at once. After a yes there may still come a "wait".
             if phase == .holding, isDown {}                 // a tap or the tail of the original press cannot answer
@@ -747,6 +781,12 @@ struct MCPSession {
                 }
             }
             else if pen {}                                  // it is written when the key is let go
+            else if stoppedPrefix != nil {
+                // Never preview a cancellation while its target is still arriving.
+                if still > tongue.settles(heard), ears.levels.quietFor >= 0.65 || still >= 4 {
+                    commit()
+                }
+            }
             else if trying {}                               // the short command decides first, or it would be done twice
             else if !dictating, !pilot.onGrid(heard), tongue.speechContinues(quietFor: ears.levels.quietFor, unchangedFor: still, text: heard, beginning: beginning) {}
             else if !(woken && endAfter), !busy, !dictating, tried != heard, still > 0.32, pilot.chooses(heard) || !pilot.mayChoose(heard) && (Reflexes.shaped(tongue.command(heard)) || services.routine(for: heard) != nil) {
@@ -767,15 +807,41 @@ struct MCPSession {
         if Date().timeIntervalSince(looked) > 1.5 { looked = Date(); permits.look(); listenForEscape() }
     }
 
-    private func takeHeard(finishing: Bool) -> String? {
+    private func takeHeard(finishing: Bool) -> Ears.Receipt? {
         guard let settled = receipt else { return nil }
-        guard let phrase = ears.consume(settled, finishing: finishing) else { return nil }
-        if dictating && !pen { aiming = job == nil || unasked ? phrase.target : nil }
+        let phrase: Ears.Phrase?
+        if dictating && !pen {
+            let old = written[book]
+            phrase = ears.consumeDictation(settled, tongue: tongue, unchanged: Date().timeIntervalSince(changedAt),
+                                           previous: old?.sheet, many: old?.many ?? true, writing: writer != nil,
+                                           finishing: finishing)
+        } else {
+            phrase = ears.consume(settled, finishing: finishing)
+        }
+        guard let phrase else { return nil }
+        if dictating && !pen { aiming = job == nil || unasked ? phrase.target.map { ($0, phrase.isFinal) } : nil }
         receipt = nil; tried = ""
-        return phrase.text
+        return phrase.receipt
     }
     private func commit(finishing: Bool = false) {
-        guard let t = takeHeard(finishing: finishing) else { return }
+        let stopped = stoppedPrefix
+        // Turns.left discards the queue when a stopped job returns. Leave
+        // this receipt for the next tick, except when closing the microphone.
+        if stopped != nil, halting, job != nil, !Words.isGoodbye(tongue.command(heard)) { return }
+        guard let consumed = takeHeard(finishing: finishing) else { return }
+        let t = consumed.text
+        if let stopped, consumed.revises(stopped.words) {
+            // “Stop scrolling” already ended that scroll. Neither submit a
+            // new request nor interrupt anything that has started since.
+            if stopped.scrolling, tongue.isEnough(t) { return }
+            // An unanchored revision, another Stop or a stray answer to the
+            // interrupted task cannot authorize a new action.
+            let prefix = Words.clean(stopped.words.text), whole = Words.clean(t)
+            guard open, !muted, !locked, phase != .holding, !tongue.isStop(t),
+                  !prefix.isEmpty, whole.starts(with: prefix), whole.count > prefix.count else { return }
+            let tail = whole.dropFirst(prefix.count).joined(separator: " ")
+            guard tongue.verdict(tail) == nil, !tongue.isStop(tail) else { return }
+        }
         said(t, spoken: true)
     }
 
@@ -783,6 +849,7 @@ struct MCPSession {
     private func early(_ t: String) {
         let accepted = ContinuousClock.now
         guard job == nil, !beginning.waiting(), pilot.onGrid(t) || tongue.stump(t) == nil else { return }
+        if Reflexes.wantsCountOnScreen(t) { return }
         if pilot.continuesPlan(t) { return }       // "keep going … down" may still become a scroll
         if services.routine(for: t) != nil || Words.mode(tongue.command(t)) != nil || Words.voiceSpeed(tongue.command(t), current: prefs.voiceSpeed) != nil { return commit() }
         if helpers.asked(t) != nil { return }                       // no short command. The pause decides when it is all said
@@ -820,11 +887,43 @@ struct MCPSession {
             guard !fromLink, endingDictation == nil, Words.endsDictation(tongue.command(clean)) else { return }
         }
         clear()
-        if fromLink { request(text) } else { said(text) }
+        if fromLink { discardCount(); request(text) } else { said(text) }
     }
 
     /// From a button: always a new request. It never answers an open question, and is never written down as dictation.
     func request(_ t: String) { guard phase != .holding, !dictating, !pen else { return }; beginning.clear(); said(t) }
+
+    // Only the immediate owner follow-up can use a local count. Changes of
+    // conversation revoke the offer even while a disk read is still running.
+    @ObservationIgnored private var pendingCount: (value: FolderCount, until: ContinuousClock.Instant)?
+    @ObservationIgnored private var countVersion = 0
+    private func discardCount() {
+        countVersion &+= 1
+        pendingCount = nil
+        overlay.hideCount()
+    }
+
+    private func offerCount(_ count: FolderCount, version: Int, now: ContinuousClock.Instant = .now) {
+        guard version == countVersion, !locked, !muted, !pen, !dictating, !halting, !instead,
+              guest == nil, waiting.isEmpty, mcpDialog == nil else { return }
+        pendingCount = (count, now.advanced(by: .seconds(45)))
+    }
+
+    private func showLastCount() {
+        let offer = pendingCount
+        discardCount()
+        guard !locked, !pen, !muted, !dictating, !busy, job == nil, !halting,
+              guest == nil, waiting.isEmpty, mcpDialog == nil else { return }
+        voice.hush()
+        pilot.forgetOpenedApp()
+        asked = ""; past = nil
+        guard let offer, ContinuousClock.now < offer.until else {
+            put("Ask me to count a folder first.")
+            return
+        }
+        let shown = overlay.showCount(offer.value, barAtTop: prefs.spot?.top == true)
+        put(shown ? "Showing the count" : "I couldn't show the count on this display.")
+    }
 
     @ObservationIgnored private var chessReport = ChessReport()
 
@@ -857,14 +956,14 @@ struct MCPSession {
         if Words.isGoodbye(known) && open { voice.hush(); hangUp(); return }
         if Words.mode(known) != nil { beginning.clear() }
         if let speed = Words.voiceSpeed(known, current: prefs.voiceSpeed) {
-            beginning.clear(); pilot.forgetOpenedApp()
+            discardCount(); beginning.clear(); pilot.forgetOpenedApp()
             prefs.voiceSpeed = speed
             return tell("Okay, voice speed is now \(String(format: "%.2f", speed))x.")
         }
         if guest != nil, job != nil { endGuest() }          // the user comes first
-        if Slips.isDropped(t) { beginning.clear(); if !busy, job == nil { put("Okay") }; return }          // "open Notes, no, never mind"
+        if Slips.isDropped(t) { discardCount(); beginning.clear(); if !busy, job == nil { put("Okay") }; return }          // "open Notes, no, never mind"
         t = Slips.settled(t)                                // "open Notes, no, Mail"
-        if corrected(t, accepted: accepted) { return }
+        if corrected(t, accepted: accepted) { discardCount(); return }
         if !pilot.onGrid(t) {
             guard let whole = beginning.take(t, listening: spoken && open && (!endAfter || woken), tongue: tongue) else {
                 if !busy { put(t, ui("Listening…")) }
@@ -872,6 +971,13 @@ struct MCPSession {
             }
             t = whole
         } else { beginning.clear() }
+        if Reflexes.wantsCountOnScreen(t),
+           pendingCount.map({ ContinuousClock.now < $0.until }) == true || services.routine(for: t) == nil {
+            showLastCount()
+            finishPush()
+            return
+        }
+        discardCount()
         if let result = returned(Next(goal: t)) {
             voice.hush()
             return tell(result)
@@ -931,15 +1037,16 @@ struct MCPSession {
     }
 
     /// Held dictation has a book of its own and is bound to the original field.
-    private func write(_ t: String, heldIn: Dictation.Target? = nil) {
+    private func write(_ t: String, heldIn: Dictation.Target? = nil, release: Ears.Phrase? = nil) {
         let held = heldIn != nil, call = round, captured = voice.replyID
         let desktop = desktop, tongue = tongue, mine = sheet, book = held ? 0 : self.book
-        let aim = held ? nil : aiming
+        let onset = held ? release?.target : aiming?.onset
+        let canEdit = held ? release?.isFinal == true : aiming?.canEdit == true
         aiming = nil
         if job == nil { pilot.arm() }                       // from here on, "stop" is for this
         enqueueWrite { permit in
-            var target = heldIn?.window
-            if let aim { target = await aim.value }
+            let place = await onset?.place.value
+            let target = heldIn?.window ?? place?.window
             guard await MainActor.run(body: { self.sheet == mine && !self.locked && !self.spoiled.contains(book) }) else { return }
             guard let s = desktop.current(), target == s.key, heldIn?.matches(s) != false else {
                 return await MainActor.run {
@@ -961,15 +1068,36 @@ struct MCPSession {
                 let said = tongue.dictated(t)          // nothing for "scratch that"
                 if said == nil, !same { throw Trouble("I can only take back what I wrote last, where I wrote it") }
                 var page = same && old?.sheet.language == tongue ? old!.sheet : Dictation.Sheet(language: tongue)
-                let change = try page.hear(said ?? "scratch that", before: s.before(80), many: box?.kind != .field)
-                try heldIn?.validateInsertion(change.put)
+                let many = box?.kind != .field
+                let change = try page.hear(said ?? "scratch that", before: s.before(80), many: many)
+                // Recheck the actual change after queued writes and a fresh
+                // field read. A provisional append must never erase text.
+                let destination: Dictation.Target?
+                if !change.back.isEmpty {
+                    guard canEdit else { throw Trouble("I couldn't finish hearing that. Please try again") }
+                    guard same, place?.window == s.key, let original = old?.target,
+                          original.canRetract(from: place?.field, in: s),
+                          heldIn?.canRetract(from: place?.field, in: s) != false else {
+                        throw Trouble("I can only take back what I wrote last, where I wrote it")
+                    }
+                    destination = original
+                } else if let heldIn {
+                    destination = heldIn
+                } else {
+                    // Pin the original write too. A window-only append is
+                    // still allowed but cannot grant a future retraction.
+                    let field = Dictation.Target(s)
+                    destination = field?.allowsRewrite == true && field?.focus != nil ? field : nil
+                }
+                let insertion = destination?.forWrite(held: held, retracting: !change.back.isEmpty)
+                try insertion?.validateInsertion(change.put)
                 guard await MainActor.run(body: {
                     guard self.sheet == mine, !self.locked, !self.spoiled.contains(book) else { return false }
                     self.written[book] = nil
                     return true
                 }) else { return }
                 let out: Screen
-                if let ax = s as? AXScreen { out = try ax.writer(for: heldIn, permit: permit) }
+                if let ax = s as? AXScreen { out = try ax.writer(for: insertion, permit: permit) }
                 else if held { throw Trouble("I couldn't confirm the original text box") }
                 else { out = s }
                 guard permit.wrappedValue else { return }
@@ -979,7 +1107,7 @@ struct MCPSession {
                 let done = page
                 await MainActor.run {
                     guard self.sheet == mine, !self.locked else { return }
-                    self.written[book] = (s.key, box?.id, done, Date())
+                    self.written[book] = (s.key, box?.id, destination, done, many, Date())
                     if held, self.round == call { self.put("Written") }
                 }
             } catch is Halt {} catch {
@@ -999,7 +1127,7 @@ struct MCPSession {
         dictating = false; return true
     }
     @ObservationIgnored private var spoiled: Set<Int> = []
-    @ObservationIgnored private var written: [Int: (key: Int, box: Int?, sheet: Dictation.Sheet, at: Date)] = [:]          // by dictation. 0 is the one with the key
+    @ObservationIgnored private var written: [Int: (key: Int, box: Int?, target: Dictation.Target?, sheet: Dictation.Sheet, many: Bool, at: Date)] = [:]          // by dictation. 0 is the one with the key
 
     // MARK: the key for dictation. Hold it, speak, let go. No call, and no brain, unless something is selected and the words say how to change it.
 
@@ -1047,6 +1175,7 @@ struct MCPSession {
             waker.close()
         }
         let token = UUID()
+        discardCount()
         checkingPen = token
         voice.hush(); pen = true; penDone = false; penOpenedMic = !open
         put(ui("One moment"))
@@ -1111,7 +1240,8 @@ struct MCPSession {
             guard page == self.sheet, !self.muted else { return self.finishPen(opened: opened) }
             // The reader may have finished before MainActor ran the last
             // callback. Only this press owns the stopped capture's receipt.
-            let t = Words.mend(self.ears.latest.flatMap { self.ears.finish($0) } ?? "")
+            let release = self.ears.latest.flatMap { self.ears.consumeDictation($0, tongue: self.tongue, unchanged: 0, finishing: true) }
+            let t = Words.mend(release?.text ?? "")
             if self.tongue.isStop(t) { return self.stop() }
             let again = self.canUndo
             self.finishPen(opened: opened)
@@ -1125,7 +1255,7 @@ struct MCPSession {
                 if Rewrite.isAway(t) { return self.put("Press Delete for that. It is still selected") }
                 return self.begin(t, quick: false, marked: text, markedTarget: source.target, accepted: accepted)
             }
-            self.rewrote = .distantPast; self.write(t, heldIn: source.target)
+            self.rewrote = .distantPast; self.write(t, heldIn: source.target, release: release)
         }
     }
     /// A text was changed with the key not long ago, and nothing was done since.
@@ -1146,7 +1276,8 @@ struct MCPSession {
         cancelMCPStart()
         jobVoice = prefs.speaks && !quiet ? voice.replyID : nil
         unasked = alone
-        if !quick { rewrote = .distantPast }
+        if !quick { discardCount(); rewrote = .distantPast }
+        let countStart = countVersion
         let direct = !alone && of == nil && after == nil && fix == nil && marked == nil
         if marked == nil, !(direct && pilot.continuesPlan(goal)), let o = helpers.asked(goal) {
             pilot.forgetPlan()
@@ -1176,10 +1307,13 @@ struct MCPSession {
                 if halting { halting = false; rested(); overlay.clear(); put(open ? ui("Stopped") : ""); finishPush() } else if shown || busy { begin(goal, quick: false, fix: fix, accepted: accepted) }
                 return
             }
-            if quick { asked = goal }
+            if quick { discardCount(); asked = goal }
+            if direct, !quick, !more, o.status == .done, let count = o.folderCount {
+                offerCount(count, version: countStart)
+            }
             // A failed rewrite must never turn the previous job into a spoken undo.
             rewrote = marked != nil && !halting && o.status == .done && o.undo ? Date() : .distantPast
-            finish(goal, o, app, quick && !shown && o.status != .stopped ? place : nil, accepted: accepted)
+            finish(goal, o, app, quick && !shown && !halting && o.status != .stopped ? place : nil, accepted: accepted)
         }
     }
 
@@ -1327,12 +1461,14 @@ struct MCPSession {
 
     func stop() { chessReport.cancel(); interrupt(cancelActions: true) }
 
-    private func interrupt(cancelActions: Bool) {
+    private func interrupt(cancelActions: Bool, keepingSpeech: Bool = false) {
+        discardCount()
         cancelMCPStart()
         for w in watches where (cancelActions ? w.canAct : w.presses) { remove(w) }
         for n in waiting { n.after?.drop() }
         for lost in Turns.lost(waiting) { late.append((lost, nil)) }
-        waiting = []; beginning.clear(); pilot.forgetOpenedApp(); instead = false; fixing = nil; chain = nil; dictating = false; written = [:]; book += 1; sheet += 1; receipt = nil; tried = ""; aiming = nil; if open { ears.cut() }
+        waiting = []; beginning.clear(); pilot.forgetOpenedApp(); instead = false; fixing = nil; chain = nil; dictating = false; written = [:]; book += 1; sheet += 1; tried = ""; aiming = nil
+        if !keepingSpeech { receipt = nil; if open { ears.cut() } }
         if pen { hangUp() }
         halting = job != nil; stopReading(); pilot.stopRolling(); pilot.halt(); pilot.dropChoice()
         if phase == .holding { reply(false) }
@@ -1380,6 +1516,7 @@ struct MCPSession {
     private func ask(_ step: String, caption: String? = nil, admissionPrompt: Bool = false,
                      requiresClick: Bool = false, skill: Bool = false) async -> Bool {
         if halting { return false }
+        discardCount()
         let manual = requiresClick || skill
         if manual && (!prefs.brain.supportsLocalTools || locked || guest != nil) { return false }
         cancelMCPStart()
@@ -1484,6 +1621,7 @@ struct MCPSession {
     /// A goal of another program. It gets nothing of what the user said, is not read out, and is not among the user's own requests.
     private func visit(_ goal: String, _ who: String) async -> Pilot.Outcome? {
         guard idle else { return nil }
+        discardCount()
         guest = who; chain = nil; pilot.arm(); halting = false; undoable = false; streamed = ""
         phase = .working; since = Date(); line = goal; sub = "For \(who)"; yours = false; took = ""; failed = false
         let pen = writer?.task
@@ -1674,6 +1812,7 @@ struct MCPSession {
               NSApp.currentEvent?.cgEvent?.getIntegerValueField(.eventSourceUserData) != Fingers.mark,
               revision == mcpSession.revision, !server.enabled, mcpSession.servers.contains(server),
               let dialog = MCPSettings.confirmation(server, german: tongue == .de) else { return }
+        discardCount()
         mcpDialog = dialog
         let center = NotificationCenter.default
         let observer = center.addObserver(forName: NSApplication.didResignActiveNotification, object: NSApp, queue: .main) { [weak self] _ in
@@ -1705,7 +1844,14 @@ struct MCPSession {
     /// For pictures of every state, without a microphone or a job.
     /// Listens without a microphone: `demoHear` brings the words instead. From there on everything is real.
     func demo() { prefs.ready = true; prefs.speaks = false; open = true; phase = .listening; ticker = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } } }
-    func demoHear(_ t: String) { ears.levels.pretend(); hear(ears.pretend(t)) }
+    func demoHear(_ t: String, scrolling: Bool? = nil) { ears.levels.pretend(); hear(ears.pretend(t), scrolling: scrolling) }
+    func demoHear(_ t: String, from start: Int64, to end: Int64) {
+        let range = CMTimeRange(start: CMTime(value: start, timescale: 1000), end: CMTime(value: end, timescale: 1000))
+        hear(ears.pretend(t, range: range))
+    }
+    var demoSpeechAge: Int { ears.age }
+    func demoPause() { changedAt = Date().addingTimeInterval(-2); tick() }
+    func demoAfterClose() async { await waker.before?.value }
     func demoCommit() { commit() }
     func demoTalkDown(at time: Double) { keyDown(at: time) }
     func demoTalkUp(at time: Double) { keyUp(at: time) }
@@ -1722,6 +1868,9 @@ struct MCPSession {
     func demoNext() { next() }
     func demoRewritten(_ undo: @escaping () throws -> Void) {
         pilot.dropPast(); pilot.keep(undo); rewrote = Date()
+    }
+    func demoCount(_ value: FolderCount, age: Double = 0) {
+        offerCount(value, version: countVersion, now: ContinuousClock.now.advanced(by: .seconds(-age)))
     }
     var canStopForTest: Bool { canStop }
     func demoWriter(_ perform: @escaping @Sendable (Locked<Bool>) async -> Void) -> Task<Void, Never> {

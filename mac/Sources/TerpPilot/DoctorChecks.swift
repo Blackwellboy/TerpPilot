@@ -21,7 +21,7 @@ enum DoctorChecks {
         f.signature = signature()
 
         if own {
-            f.hands = AXIsProcessTrusted() ? .yes : .no
+            f.accessibility(Trust.reach)
             f.mic = microphone()
             f.picture = CGPreflightScreenCaptureAccess() ? .yes : .no
             f.automation = [("System Events", automation("com.apple.systemevents")), ("Finder", automation("com.apple.finder"))]
