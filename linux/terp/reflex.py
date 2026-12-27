@@ -965,6 +965,24 @@ def _search_box(rows: list[Row]) -> Row | None:
     return hits[0] if len(hits) == 1 else None
 
 
+# A scope like "Project Atlas logs for X" or "X in my logs from yesterday"
+# names a local source even when the subject itself is quoted. By contrast,
+# "lectures on databases" and "great moments in history" are web topics.
+_LOCAL_SOURCE = (r"(?:logs?|files?|documents?|folders?|downloads|bookmarks?|notes?|notebooks?|history|vaults?|chats?|"
+                 r"e ?mails?|messages?|inbox|databases?|clipboard|contacts?|calendar|repositories|repository|repo|codebase|"
+                 r"obsidian|one ?note|notion|evernote|notepad(?: plus plus)?)")
+_SOURCE_NAME = r"(?:(?!(?:for|in|on|from|to|about|inside|through|across|or|and) )[\w'’]+ ){0,10}"
+_SOURCE_FIRST = r"^(?:here for )?(?:(?:in|inside|through|across|on) )?"
+_SOURCE_IN = r"\b(?:in|inside|from|through|across|within|under) "
+# "Search piano notes for ..." can identify a source. "Search for piano
+# notes for beginners" has already introduced the subject of the search.
+_SEARCH_WITHIN = re.compile(rf"{_SOURCE_FIRST}{_SOURCE_NAME}{_LOCAL_SOURCE}(?: (?:from|since|before|after|dated|yesterday|today|last)(?: (?!for\b)[\w'’]+){{0,5}})? for\b")
+_NOTE_APP = re.compile(r"\bon (?:apple notes|(?:microsoft )?one ?note|obsidian|evernote|notion|notepad(?: plus plus)?)\b")
+_LOCAL_QUERY = re.compile(
+    rf"{_SOURCE_IN}(?!history$){_SOURCE_NAME}{_LOCAL_SOURCE}\b|"
+    rf"(?:{_SOURCE_FIRST}|\bon )(?:my|our|this|that|these|those|local|saved|private) {_SOURCE_NAME}{_LOCAL_SOURCE}\b|"
+    rf"{_SOURCE_FIRST}(?:(?:the|all|of|current|browser|browsing|chat|search|command|system|terminal|error|crash|server|app|recent|one ?note|obsidian) ){{0,5}}"
+    rf"{_LOCAL_SOURCE}(?:$| (?:for|from|since|before|after|dated|without|yesterday|today|last)\b)")
 _NOT_WHAT = re.compile(r"(?:on|in|by|with|from|to|at|bar|box|field|if|and|through|around|engine|results?|history)\b|the .+ for ")
 
 
@@ -978,6 +996,10 @@ def _hunting(m: re.Match, text: str, at: _Look, exactly: str | None = None) -> l
         return None                                 # "search for some...": the rest is still to come
     what = exactly or _HUMS.sub("", words.original(_ENTERED.sub("", next(g for g in (m[2], m[4], m[6], m[9]) if g)), text)).strip()
     site = next((g for g in (m[1], m[3], m[5], m[7], m[8]) if g), None)
+    if exactly is None and not (m[1] or m[8]):
+        topic = clean(what)
+        if _LOCAL_QUERY.search(topic) or not site and _NOTE_APP.search(topic) or m[4] and _SEARCH_WITHIN.match(topic):
+            return None
     if not what or exactly is None and (_QUESTION.match(clean(what)) or len(what.split()) > 12 or _NO_SEARCH.fullmatch(clean(what)) or clean(what) in ENGINES and not site or re.match(r"(?:my|our|this|these|those|the (?:page|document|file|web|internet|folder))\b", clean(what)) or re.search(r"\b(?:my|our) (?:files|computer|documents|downloads|mail|emails?|photos|notes|disk|drive)$|\bon (?:my|this) \w+$", clean(what))):
         return None                                 # an answer is wanted, or something of their own, not a page of results
     said = plain(text)
