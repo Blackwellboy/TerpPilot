@@ -379,6 +379,13 @@ GOOD = ("press", "click", "activate", "dodefault", "jump", "open", "toggle", "se
 BROWSERS = re.compile(r"\b(?:firefox|librewolf|waterfox|chrom(?:e|ium)|google-chrome|brave|vivaldi|opera|microsoft-edge|msedge|edge|epiphany|gnome web|falkon|konqueror|zen|tor browser|floorp|midori|qutebrowser|thorium|ungoogled)\b", re.I)
 
 
+def _checked(role: int, states: int) -> bool | None:
+    # A mixed box can carry CHECKED as well. Neither on nor off is proved.
+    if states & INDETERMINATE:
+        return None
+    return bool(states & (CHECKED | PRESSED | (ACTIVE if role == 130 else 0)))
+
+
 class Node:
     __slots__ = ("acc", "role", "states", "name", "about", "frame", "kids", "web", "up", "text", "chars", "attrs", "num", "label", "url", "rel", "act", "short", "place", "extra")
 
@@ -1133,7 +1140,7 @@ class AtspiScreen:
                 return
             chosen: bool | None = None
             if kind in ("checkbox", "radio"):
-                chosen = bool(n.states & (CHECKED | PRESSED)) if not (kind == "checkbox" and n.role == 130) else bool(n.states & (CHECKED | PRESSED | ACTIVE))
+                chosen = _checked(n.role, n.states)
             elif kind in ("tab", "row"):
                 chosen = True if n.states & SELECTED or kind == "row" and n.states & CHECKED else False if kind == "tab" else None
             elif kind == "button" and n.states & (PRESSED | CHECKED if n.role == 62 else PRESSED):
@@ -1492,7 +1499,7 @@ class AtspiScreen:
             names = [_or(v, "") for v in ask_all([(a, ACT, "GetName", "i", i) for i in range(len(names))], .6)]
         return [n.lower().replace(" ", "").replace("_", "") for n in names]
 
-    def _do(self, a: Acc, names: Iterable[str] = GOOD) -> bool | None:
+    def _do(self, a: Acc, names: Iterable[str] = GOOD, *, before: Callable[[], None] | None = None) -> bool | None:
         """Does the first of these that it can do. False: it has none of them. None: it did not answer, which is what an app does that has opened a dialog."""
         can = self._acts(a)
         i = next((can.index(n) for n in names if n in can), None)
@@ -1500,6 +1507,8 @@ class AtspiScreen:
             i = 0
         if i is None:
             return False
+        if before:
+            before()
         got = self._acting([(a, ACT, "DoAction", "i", i)], 1.5)[0]
         return None if isinstance(got, No) and got.late else not _none(got) and bool(got)
 
@@ -1507,12 +1516,14 @@ class AtspiScreen:
         """Only the bridge that GTK 3, Firefox and LibreOffice use can get stuck in a dialog."""
         return ask_all(asks, wait) if self.gtk4 or self.qt else act_all(asks, wait)
 
-    def _select(self, n: Acc, up: Acc | None = None) -> bool:
+    def _select(self, n: Acc, up: Acc | None = None, *, before: Callable[[], None] | None = None) -> bool:
         """Chooses it in the list or the tabs around it."""
         up_, i = ask_all([_get(n, ACC, "Parent"), (n, ACC, "GetIndexInParent", "")], .5)
         up = up or (Acc(*up_) if not _none(up_) else None)
         if not up or _none(i) or i < 0:
             return False
+        if before:
+            before()
         self._acting([(up, SEL, "SelectChild", "i", i)], .8)
         end = time.monotonic() + .4
         while time.monotonic() < end:
@@ -1566,6 +1577,25 @@ class AtspiScreen:
         if not _none(result) and not result:
             raise Unsure("Chrome did not accept the New Tab command")
 
+    def _check_box(self, row: Row, n: Node, *, mixed: bool = False) -> None:
+        # The last read or approval can predate an asynchronous toggle.
+        self._check()
+        st = self._state(n.acc)
+        if not row.enabled or st & DEFUNCT or not st & (SENSITIVE | ENABLED):
+            raise Trouble(f"{quote(row.name)} is unavailable or greyed out")
+        if (row.selected is None and not mixed) or _checked(n.role, st) != row.selected:
+            raise Trouble(f"{quote(row.name)} changed or has a mixed check mark")
+
+    def press_mixed(self, row: Row) -> None:
+        """An explicit activation, never a request to set or restore a value."""
+        self._check()
+        n = self._node(row)
+        if (row.kind != "checkbox" or row.selected is not None or not n.states & INDETERMINATE
+                or n.acc != row.node or n.act != n.acc):
+            raise Trouble("that mixed checkbox is no longer available")
+        if not self._do(n.acc, before=lambda: self._check_box(row, n, mixed=True)):
+            raise Unsure("I couldn't confirm the checkbox press")
+
     def press(self, row: Row) -> None:
         self._check()
         n = self._node(row)
@@ -1598,21 +1628,24 @@ class AtspiScreen:
                 if kid and self._do(kid.acc) is not False:
                     return
                 raise Trouble(f"{quote(row.name)} can't be chosen from outside, and there is no mouse I can use here")
-        got = self._do(n.act)
+        before = (lambda: self._check_box(row, n)) if row.kind == "checkbox" else None
+        got = self._do(n.act, before=before)
         if got is None:                                                 # it is still busy with the press, for instance with a dialog
             return
         if got:
             return
-        if n.states & SELECTABLE and self._select(n.acc):
+        if n.states & SELECTABLE and self._select(n.acc, before=before):
             return
         for u in list(n.above())[:3]:                                   # the words on a button are not the button
-            if KIND.get(u.role) in ("button", "link") and self._do(u.acc) is not False:
+            if KIND.get(u.role) in ("button", "link") and self._do(u.acc, before=before) is not False:
                 return
         if self.hands and row.frame and self.frame:
             return self._click(row, n)
         if n.web or n.states & FOCUSABLE:
             if self.hands and _or(ask_all([(n.acc, COMP, "GrabFocus", "")], .5)[0], False):
                 self._front()
+                if before:
+                    before()
                 return self.hands.key("space" if row.kind in ("checkbox", "radio", "button") else "enter")
         raise Trouble(f"{quote(row.name)} could not be pressed. It offers no way to do it from outside" + ("" if self.hands else ", and there is no mouse I can use here"))
 
@@ -1629,6 +1662,8 @@ class AtspiScreen:
             hit = ask_all([(within, COMP, "GetAccessibleAtPoint", "iiu", round((x - self._shift[0]) / self._k), round((y - self._shift[1]) / self._k), 0)], .5)[0]
             if not _none(hit) and hit[1] != NULL and not self._leads(Acc(*hit), n.acc):
                 raise Trouble(f"something else lies over {quote(row.name)}")
+        if row.kind == "checkbox":
+            self._check_box(row, n)
         hands.click(x, y)
 
     @staticmethod
@@ -1715,12 +1750,16 @@ class AtspiScreen:
             word = value.strip().lower()
             if word not in YES | OFF:
                 raise Trouble(f"{quote(row.name)} is either on or off")
-            on, bit = word in YES, CHECKED | PRESSED | (ACTIVE if n.role == 130 else 0)
-            is_on = lambda: bool(self._state(n.acc) & bit) == on
+            on = word in YES
+            def is_on():
+                state = _checked(n.role, self._state(n.acc))
+                if state is None:
+                    raise Trouble(f"{quote(row.name)} has a mixed check mark")
+                return state == on
             if is_on() and not self._soon(lambda: not is_on(), .15):            # as in _choose
                 return
             self.press(row)
-            if not self._soon(lambda: bool(self._state(n.acc) & bit) == on, 1.0):
+            if not self._soon(is_on, 1.0):
                 raise Trouble(f"{quote(row.name)} did not change")
             return
         if row.kind == "slider" or n.role == 52:

@@ -221,7 +221,7 @@ class Checklist:
             if row.kind != "checkbox":
                 continue
             ref = s.row_identity(row.id)
-            if (ref is None or ref in refs or row.id in boxes or not row.enabled
+            if (ref is None or ref in refs or row.id in boxes or (not row.enabled and row.selected is not True)
                     or not (row.label or row.hint).strip() or not isinstance(row.selected, bool)):
                 return None
             refs.add(ref)

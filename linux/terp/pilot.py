@@ -322,7 +322,7 @@ def holds(c: Step, rows: list[Row], text: str, url: str) -> bool:
     if isinstance(t := c.get("gone"), (str, int, float)):
         return bool(flat(str(t))) and flat(str(t)).lower() not in seen
     r = next((r for r in rows if r.id == c.id), None) if c.id is not None else None
-    if r is None:
+    if r is None or r.kind == "checkbox" and r.selected is None:
         return False
     if c.get("selected") is not None:
         return bool(r.selected) == boolean(c["selected"])
@@ -387,6 +387,7 @@ class Pilot:
         self._insertions: set[tuple] | None = (set() if re.search(
             r"(?is)\b(?:append|add|insert|type|write|paste)\b.*\bonce\s*[.!?]*\s*$", goal) else None)
         self._checklist: fields.Checklist | None = None
+        self._checklist_window: tuple | None = None
         self.spoken = goal                                          # this goal, and with it what the user said before
         # What another program wants is its goal, and never something that the user said: the gate judges it like words from a window.
         self.words = "" if self.guest else " ".join([goal, *(t for t in talk if t.startswith("user:"))])
@@ -949,7 +950,15 @@ class Pilot:
                 self._chrome_tab()
                 self._note("Opened a new Chrome tab", t)
             case "click" | "menu" | "set" | "type" | "key" | "mark" | "scroll" | "replace":
-                self._act(step)
+                box = row_of(s, step.id) if s and step.act == "click" else None
+                if box and box.kind == "checkbox" and box.selected is None:
+                    try:
+                        self._act(step, direct_click=self._direct and not self.ran)
+                    except Trouble as e:
+                        # A changed checkbox must not be retried by the planner.
+                        raise Unsure(str(e)) from e
+                else:
+                    self._act(step)
             case "go" | "open" | "window":
                 self._move(step)
             case "quit":
@@ -1385,7 +1394,7 @@ class Pilot:
 
     # ---- the hands ----
 
-    def _act(self, step: Step) -> None:
+    def _act(self, step: Step, *, direct_click: bool = False) -> None:
         self._check()
         s, act = self.screen, step.act
         if s is None:
@@ -1394,7 +1403,7 @@ class Pilot:
         flow = step.get(need) if need and isinstance(step.get(need), Flow) else None
         if need and not flow and (not path_of(step) if need == "path" else not isinstance(step.get(need), (str, int, float)) or isinstance(step.get(need), bool) and act != "set"):
             raise Trouble(f"{act} needs {quote(need)}")             # null is no empty text
-        row = None
+        row, mixed = None, None
         if act in ("click", "set", "mark"):
             row = row_of(s, step.id)
             if row is None:
@@ -1408,6 +1417,14 @@ class Pilot:
                 raise Trouble(f"{quote(row.name)} is disabled")
             if row.secret and act == "set":
                 raise Trouble("that is a password box, and only the user types there")
+            if row.kind == "checkbox" and row.selected is None and act != "mark":
+                label = flat(row.label).casefold()
+                if (not direct_click or act != "click" or self._checklist or not label or s.partial or row.secret
+                        or not callable(getattr(s, "press_mixed", None))
+                        or not re.fullmatch(r"(?:click|press|tap)(?: on)? (?:the )?" + re.escape(label) + r"(?: checkbox)?[.!]?",
+                                            flat(self.spoken).casefold())):
+                    raise Unsure("that box has a mixed check mark, so I left it alone")
+                mixed = fields.target(s), s.url, row.id, row.label, s.row_identity(row.id)
         if act in ("click", "key", "type"):                         # windows change by themselves: judge the control as it is now, not as the brain last saw it
             if not self._fresh or self._fresh[0] != s.key or time.monotonic() - self._fresh[1] > .15 or self._off(s):      # a short command has just looked. For a yes it is read again anyway
                 self._read(s)
@@ -1452,6 +1469,17 @@ class Pilot:
             self.prior = looks_of(s)
         self._fresh = None
         self._same_game(dispatch=True)
+        if mixed:
+            self._read(s, True)
+            row = row_of(s, step.id)
+            if (not row or not row.enabled or row.secret or row.kind != "checkbox" or row.selected is not None
+                    or s.partial or not self._in_front(s) or mixed[-1] is None
+                    or (fields.target(s), s.url, row.id, row.label, s.row_identity(row.id)) != mixed
+                    or sum(r.pressable and flat(r.name).casefold() == label for r in s.rows) != 1):
+                raise Unsure("I couldn't identify a single unchanged checkbox")
+            self._check()
+        elif act in ("click", "set") and row.kind == "checkbox" and row.selected is None:
+            raise Unsure("the checkbox changed, so I left it alone")
         if self._checklist and act == "click":
             # Approval or streamed planning can outlast the original control.
             self._same_checklist()
@@ -1519,8 +1547,12 @@ class Pilot:
     def _do(self, step: Step, row: Row | None, s: Any, approved: str | None, pour: bool, flow: Flow | None) -> None:
         match step.act:
             case "click":
-                s.press(row)
-                if row.kind == "checkbox" and not approved:
+                if row.kind == "checkbox" and row.selected is None:
+                    s.press_mixed(row)
+                    self._seal(told(step, row.name))    # a second press cannot restore a mixed selection
+                else:
+                    s.press(row)
+                if row.kind == "checkbox" and row.selected is not None and not approved:
                     checklist = self._checklist
                     def back(id_=row.id, was=row.selected):
                         self._read(s)
@@ -1532,6 +1564,8 @@ class Pilot:
                         if now is None:
                             raise Trouble("that box is not in the window any more")
                         if now.selected != was:
+                            if not now.enabled or now.selected is None or was is None:
+                                raise Trouble(fields.LIST_CHANGED)
                             s.press(now)
                     self.keep(back)
                 if not row.holds_text and not (self.typed and row.web):
@@ -1682,6 +1716,8 @@ class Pilot:
                     raise Trouble("that field is not in the window any more")
                 if was.kind == "checkbox":
                     if r.selected != was.selected:
+                        if not r.enabled or r.selected is None or was.selected is None:
+                            raise Trouble(fields.LIST_CHANGED)
                         s.press(r)
                     return
                 if mine is not None and s.whole(r) != mine:
@@ -2046,7 +2082,7 @@ class Pilot:
         except Halt:
             raise
         except Exception as e:
-            if self._form or self._game and self._game.target is not None:
+            if self._form or self._checklist_window is not None or self._game and self._game.target is not None:
                 raise Halt() from e
             s = self.screen
             now = self._front()
@@ -2404,9 +2440,12 @@ class Pilot:
 
     def _form_front(self, form: fields.Form | fields.Checklist | fields.AssignmentProof | None = None) -> None:
         form = form or self._form
+        self._require_front(form.window)
+
+    def _require_front(self, window: tuple) -> None:
         self._check()
         f = self.desktop.current()
-        if not f or self._off(f) or fields.target(f) != form.window:
+        if not f or self._off(f) or fields.target(f) != window:
             raise Halt()
         self._check()
 
@@ -2526,6 +2565,14 @@ class Pilot:
                 return self._finish("ask", SIDE_PROMPT)
             elif board and board.colors and not (board.ours or board.theirs):
                 return self._finish("unproven", "I couldn't verify one live position. Please ask again with the side.")
+        count = fields.checklist_count(goal) if self._direct and not (game or self.ran or already) else None
+        if count is not None:
+            # Never transfer a counted request to a newly focused window,
+            # even if it happens to show exactly the same number of boxes.
+            if s is None or isinstance(s, (Whole, Veil)) or hasattr(s, "bare"):
+                return self._finish("ask", "Please show me the native window containing this checklist.")
+            self._checklist_window = fields.target(s)
+            self._require_front(self._checklist_window)
         self.used_model = True
         self.emit("thinking")
         brain = self._patient(60, self.planner)
@@ -2545,10 +2592,11 @@ class Pilot:
                 if proof is None:
                     return self._finish("ask", "I couldn't match the whole request to one form. "
                                         "Please give the exact number of empty fields or one Label = value for each field to update.")
-        count = fields.checklist_count(goal) if self._direct and not (game or self.ran or already) else None
         if count is not None:
-            if self.screen is not None and not isinstance(self.screen, (Whole, Veil)) and not hasattr(self.screen, "bare"):
-                self._checklist = fields.Checklist.start(self.screen, count, self.gate.is_shell)
+            self._require_front(self._checklist_window)
+            if not self.screen or isinstance(self.screen, (Whole, Veil)) or fields.target(self.screen) != self._checklist_window:
+                raise Halt()
+            self._checklist = fields.Checklist.start(self.screen, count, self.gate.is_shell)
             if not self._checklist:
                 return self._finish("ask", "I need one native window showing exactly that many identifiable checkboxes.")
             if len(self._checklist.checked) == count:

@@ -533,6 +533,29 @@ def test_checklist_progress_after_wait(monkeypatch, goal):
     assert 14 <= len(b.asked) <= 15
 
 
+@pytest.mark.parametrize("switch", ["closed", "pid", "window", "title"])
+def test_checklist_pins_the_original_before_the_first_read(switch):
+    original, other = checklist(), checklist()
+    other.key, other.pid = 23, 9901
+    d = FakeDesktop(original)
+    def replace(screen):
+        if switch == "title":
+            screen.title = "Other checklist"
+        else:
+            if switch == "pid":
+                other.key = screen.key
+            d.front = other
+        if switch == "closed":
+            raise RuntimeError("closed before the planner read")
+    original.on_read = replace
+    p, b = make(d, *ticks())
+    p._settle = lambda: None
+    result = p.run(CHECKLIST)
+    assert result.status in ("ask", "stopped", "unproven")
+    assert not b.asked and not original.pressed and not other.pressed
+    assert not other.reads
+
+
 def test_checklist_partial_claim():
     s = checklist()
     claim = "All 12 are checked."
@@ -646,6 +669,78 @@ def test_checklist_only_original_boxes(change):
     p, b = make(s, plan, words=True)
     p._settle = lambda: None
     assert p.run(CHECKLIST).status != "done" and b.asked and not s.did
+
+
+@pytest.mark.parametrize("change", ["enabled", "disabled", "mixed", "disabled unchecked"])
+def test_checklist_disabled_items_and_undo(change):
+    s = checklist()
+    for i in range(1, 12):
+        s.swap(i, selected=True, enabled=False)
+    if change == "disabled unchecked":
+        s.swap(12, enabled=False)
+    p, b = make(s, [CLICK(12), {"do": "look"}], words=True)
+    p._settle = lambda: None
+    out = p.run(CHECKLIST)
+    if change == "disabled unchecked":
+        assert out.status == "ask" and not b.asked and not s.pressed
+        return
+    assert out.status == "done" and s.pressed == [12] and all(r.selected for r in s.rows)
+    if change == "disabled":
+        s.swap(12, enabled=False)
+    if change == "mixed":
+        s.swap(12, selected=None)
+    if change == "enabled":
+        assert p.undo().status == "done" and s.pressed == [12, 12] and not s.row(12).selected
+    else:
+        assert p.undo().status == "fail" and s.pressed == [12]
+
+
+@needs_reflex
+@pytest.mark.parametrize("case", ["click", "check", "uncheck", "counted", "planner", "duplicate",
+                                  "disabled", "changed", "late disable", "guest"])
+def test_explicit_click_of_a_mixed_checkbox(monkeypatch, case):
+    from test_atspi import Bus, ON, S, Thing, window
+    box = Thing(7, "Select all", states=ON | S.CHECKED | S.INDETERMINATE, acts=["click"])
+    if case == "disabled":
+        box.states &= ~(S.ENABLED | S.SENSITIVE)
+    extra = [Thing(7, "Select all", (0, 40, 100, 20), states=box.states, acts=["click"])] if case == "duplicate" else []
+    if case == "counted":
+        extra = [Thing(7, "Another", (0, 40, 100, 20), acts=["click"])]
+    w = window(box, *extra)
+    bus = Bus(monkeypatch, w, version="4.10")
+    s = S.AtspiScreen(w.acc)
+    monkeypatch.setattr(s, "_focused", lambda: None)  # no real desktop focus query
+    s.pid = 42
+    answer = bus.answer
+    def reply(a, iface, method, *args):
+        value = answer(a, iface, method, *args)
+        if a == box.acc and method == "GetActions":
+            if case == "changed":
+                box.states &= ~S.INDETERMINATE
+            if case == "late disable":
+                box.states &= ~(S.ENABLED | S.SENSITIVE)
+        if a == box.acc and method == "DoAction":
+            box.states = ON | S.CHECKED
+        return value
+    bus.answer = reply
+    p, brain = make(s, [CLICK(1), DONE({"id": 1, "selected": False})], words=True)
+    p._settle = lambda: None
+    goal = {"check": "Check Select all", "uncheck": "Uncheck Select all", "counted": "Check all 2 checkboxes",
+            "planner": "Finish marking these items"}.get(case, "Click Select all")
+    out = p.run(goal, guest=case == "guest")
+    if case == "click":
+        assert out.status == "done" and not brain.asked and box.pressed == 1
+        assert not out.undo and p.undo().status == "fail" and box.pressed == 1
+    else:
+        assert out.status not in ("error", "done") and not any(b.pressed for b in (box, *extra))
+        if case in ("changed", "late disable", "check", "uncheck", "counted"):
+            assert not brain.asked
+
+
+def test_mixed_checkbox_is_not_proof_of_either_state():
+    box = row(1, "checkbox", "Select all", selected=None)
+    for claim in ({"selected": False}, {"selected": True}, {"value": "off"}, {"value": "on"}):
+        assert not P.holds(Step(id=1, **claim), [box], "", "")
 
 
 def test_checklist_guest_cannot_renew_the_normal_limit():
