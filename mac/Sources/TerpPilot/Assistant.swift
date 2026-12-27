@@ -87,7 +87,8 @@ struct MCPSession {
             guard prefs != oldValue else { return }
             if oldValue.brain.supportsLocalTools && !prefs.brain.supportsLocalTools { retireMCP() }
             if !prefs.sameBrain(as: oldValue) || !prefs.ready { disableSkills() }
-            store.save("settings", prefs); applied(oldValue)
+            if setupOriginal == nil { store.save("settings", prefs) }
+            applied(oldValue)
         }
     }
     private(set) var shortcut: String?             // the one macOS actually registered
@@ -897,7 +898,7 @@ struct MCPSession {
         if waker.called { shownAt = Date() }
         for a in services.due() { ring(a) }
         askKnacks()
-        if !watches.isEmpty, !looking, !locked, Date().timeIntervalSince(lookedAt) > 0.25 { lookOut() }
+        if prefs.ready, !watches.isEmpty, !looking, !locked, Date().timeIntervalSince(lookedAt) > 0.25 { lookOut() }
         if undoable, Date().timeIntervalSince(undoAt) > 9 { undoable = false }
         if !halting, let t = trial, let b = t.began, !t.shown, phase == .listening, Date().timeIntervalSince(b) > 0.3 { promote(t.goal, t.place, b) }
         if turn != nil, job == nil, !busy, !speaking { next() }
@@ -1943,8 +1944,27 @@ struct MCPSession {
     // MARK: local tools
 
     var mcpConfigURL: URL { store.folder.appendingPathComponent("mcp.json") }
-    var canRestartSetup: Bool { prefs.ready && idle && !open && !pilot.rolling && writer?.sheet != sheet }
-    var canStartMCP: Bool { prefs.brain.supportsLocalTools && canRestartSetup }
+    private(set) var setupOriginal: Preferences?
+    private var freeForSettings: Bool { prefs.ready && idle && !open && !pilot.rolling && writer?.sheet != sheet }
+    var canRestartSetup: Bool { freeForSettings && watches.isEmpty && !looking }
+    var canStartMCP: Bool { prefs.brain.supportsLocalTools && freeForSettings }
+
+    func restartSetup() {
+        guard canRestartSetup, setupOriginal == nil else { return }
+        setupOriginal = prefs
+        prefs.ready = false
+    }
+
+    func cancelSetup() {
+        guard let original = setupOriginal else { return }
+        prefs = original
+        setupOriginal = nil
+    }
+
+    func completeSetup() {
+        setupOriginal = nil
+        prefs.ready = true
+    }
 
     private func cancelMCPStart() {
         guard let dialog = mcpDialog else { return }

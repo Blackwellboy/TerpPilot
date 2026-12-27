@@ -84,9 +84,10 @@ final class Program: @unchecked Sendable {
     static func find(_ name: String) -> URL? {
         let env = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
         let paths = (places + env).map { URL(fileURLWithPath: $0).appendingPathComponent(name) }
-        if let executable = paths.first(where: runnable) { return executable }
-        guard name == "codex" else { return nil }
-        return desktopCodex(in: FileManager.default.urls(for: .applicationDirectory, in: [.localDomainMask, .userDomainMask]))
+        if name == "codex", let desktop = desktopCodex(in: FileManager.default.urls(for: .applicationDirectory, in: [.localDomainMask, .userDomainMask])) {
+            return desktop
+        }
+        return paths.first(where: runnable)
     }
 
     private static func runnable(_ url: URL) -> Bool {

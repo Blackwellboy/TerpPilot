@@ -57,10 +57,9 @@ struct SettingsPage: View {
     var body: some View {
         Page(title: "Settings") {
             Button("Run setup again") {
-                guard terp.canRestartSetup else { return }
-                terp.prefs.ready = false
+                terp.restartSetup()
             }.buttonStyle(Pill()).disabled(!terp.canRestartSetup)
-                .help("End any active call or task first. Your history and saved accounts stay in place.")
+                .help("Finish active calls, tasks and watches first. Your history stays in place.")
         } content: {
             Heading(text: "Brain").padding(.top, -26)
             BrainPicker(terp: terp)
@@ -1155,6 +1154,9 @@ struct Welcome: View {
             HStack {
                 Label("TerpPilot", systemImage: "waveform").font(.system(size: 15, weight: .semibold))
                 Spacer()
+                if terp.setupOriginal != nil {
+                    Button("Cancel") { terp.cancelSetup() }.buttonStyle(Pill()).keyboardShortcut(.cancelAction)
+                }
                 HStack(spacing: 5) {
                     ForEach(0..<4) { n in
                         Capsule().fill(n <= step ? Look.lime : Look.off).frame(width: 25, height: 4)
@@ -1178,9 +1180,12 @@ struct Welcome: View {
                                     Button(name) {
                                         terp.prefs.brain = .server
                                         terp.prefs.liveVoice = false
-                                        terp.prefs.serverAddress = apiProviders[name]!
-                                        terp.prefs.serverModel = ""
-                                        terp.prefs.serverSees = false
+                                        if let address = apiProviders[name], address != terp.prefs.serverAddress {
+                                            terp.prefs.serverAddress = address
+                                            let original = terp.setupOriginal
+                                            terp.prefs.serverModel = original?.serverAddress == address ? original?.serverModel ?? "" : ""
+                                            terp.prefs.serverSees = original?.serverAddress == address && original?.serverSees == true
+                                        }
                                         go(1)
                                     }
                                 }
@@ -1239,7 +1244,7 @@ struct Welcome: View {
                     } else {
                         Button(step == 3 ? "Open TerpPilot" : step == 2 && !terp.permits.enough ? "Continue with limited access" : "Continue") {
                             guard available else { return }
-                            if step == 3 { terp.prefs.ready = true } else { go(step + 1) }
+                            if step == 3 { terp.completeSetup() } else { go(step + 1) }
                         }.buttonStyle(Pill(kind: .main, tall: 42)).disabled(!available)
                     }
                 }
