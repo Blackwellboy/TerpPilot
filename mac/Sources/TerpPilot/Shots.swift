@@ -915,6 +915,44 @@ import TerpCore
                 }
                 t.demoJob(nil); t.stop()
             }
+            // No callback reached the assistant before the routine advanced.
+            // A revised hypothesis has the same owner as the delayed original.
+            for (i, revision) in ["", "I said stop", "Stop", "Open Calculator"].enumerated() {
+                let start = Int64(8000 + i * 2000)
+                t.pretend(.working, "First")
+                t.demoJob(Task {})
+                t.demoHear("Wrong window, stop", from: start, to: start + 600, deliver: false)
+                t.demoJob(Task {})
+                t.pretend(.working, "Second")
+                t.demoDeliver()
+                if !revision.isEmpty { t.demoHear(revision, from: start, to: start + 600) }
+                t.demoSettleStop(after: 1)
+                check("late first transcript and revision “\(revision)” cannot reach the next job",
+                      t.line == "Second" && t.demoBuffered == nil && t.waiting.isEmpty)
+                t.demoHear("Wrong window, stop", from: start + 800, to: start + 1500)
+                t.demoSettleStop(after: 1)
+                check("a new interruption still reaches the second job (\(i))", t.line == "Stopping")
+                t.demoJob(nil); t.stop()
+            }
+            for mode in ["distinct", "echo", "revised", "late echo", "late command", "new job"] {
+                t.pretend(.working, "Working")
+                t.demoJob(Task {})
+                t.demoPlayback(mode == "echo" ? "I said stop before." : "Can you stop the timer?")
+                t.demoHear("I said stop")
+                t.demoSettleStop(after: 0.3)
+                t.demoSpeechEnded()
+                if mode == "revised" { t.demoHear("I said stop the timer") }
+                if mode == "new job" { t.demoJob(Task {}) }
+                t.demoPlaybackTail()
+                if mode == "late echo" { t.demoHear("Can you stop") }
+                if mode == "late command" { t.demoHear("Can you stop the timer?"); t.demoCommit() }
+                t.demoSettleStop(after: 0.66)
+                check("neither playback cut rushes an interruption (\(mode))", t.line == "Working")
+                t.demoSettleStop(after: 0.8)
+                check("only the distinct interruption survives playback (\(mode))",
+                      t.line == (mode == "distinct" ? "Stopping" : "Working") && t.demoBuffered == nil && t.waiting.isEmpty)
+                t.demoJob(nil); t.stop()
+            }
             t.pretend(.working, open: true, "Working")
             t.demoHear("Stop"); t.demoHear("yes")
             async let shadow = t.pretendAsk("Send: “Hi”")

@@ -108,8 +108,9 @@ public final class Ears: @unchecked Sendable {
         public let text: String, age: Int, place: CMTime, isFinal: Bool
         private final class Utterance: Sendable {}
         private let utterance: Utterance
-        private let onset: CapturePoint?
-        fileprivate init(_ text: String, _ age: Int, _ place: CMTime, final: Bool, start: CMTime? = nil, previous: Receipt? = nil, standalone: CapturePoint? = nil) {
+        private let onset: CapturePoint?, first: CapturePoint?
+        fileprivate init(_ text: String, _ age: Int, _ place: CMTime, final: Bool, start: CMTime? = nil, previous: Receipt? = nil,
+                         standalone: CapturePoint? = nil, beginning: CapturePoint? = nil) {
             self.text = text; self.age = age; self.place = place; self.isFinal = final
             onset = standalone
             // A withdrawal is itself a revision. Only later, non-overlapping
@@ -118,7 +119,11 @@ public final class Ears: @unchecked Sendable {
             if let previous, previous.age == age {
                 let fresh = previous.text.isEmpty && !text.isEmpty && start.map { $0 >= previous.place } == true
                 utterance = fresh ? Utterance() : previous.utterance
-            } else { utterance = Utterance() }
+                first = fresh ? standalone : previous.first ?? standalone
+            } else {
+                utterance = Utterance()
+                first = beginning ?? standalone
+            }
         }
 
         /// Preview on a copy, outside the audio lock. English corrections can
@@ -133,6 +138,13 @@ public final class Ears: @unchecked Sendable {
         /// Use identity (===) to claim a particular revision. This is only for
         /// keeping an interruption attached to the speech that caused it.
         public func revises(_ earlier: Receipt) -> Bool { utterance === earlier.utterance }
+
+        /// Recognition can finish after the job that heard these words.
+        /// Only a server's standalone last segment can interrupt on its own.
+        public func predates(_ boundary: CapturePoint, latestOnly: Bool = false) -> Bool {
+            guard let point = latestOnly ? onset : first, point.stream == boundary.stream else { return false }
+            return point.time < boundary.time
+        }
 
         /// A new job may accept a standalone Stop even when Apple replaced
         /// the prior hypothesis without first withdrawing it. A later delivery
@@ -280,7 +292,8 @@ public final class Ears: @unchecked Sendable {
     private var chosen = false
     private var appleWindow: Observation?
     private var atStart: Observation?
-    private struct Utterance: Sendable { let samples: [Float], window: Observation? }
+    private struct Utterance: Sendable { let samples: [Float], window: Observation?, end: CMTime }
+    private static let batchStep = CMTime(value: 1, timescale: 1)
     private var answering = false, answerKey = false
     private var serverQueue: [Utterance] = []
     private var serverTask: Task<Void, Never>?
@@ -599,7 +612,7 @@ public final class Ears: @unchecked Sendable {
                 // utterance whether it is buffered, queued, in flight or already back.
                 delivered.removeAll { $0.end <= place }
                 let rest = delivered.map(\.text).joined(separator: " ")
-                pending = rest.isEmpty ? nil : Receipt(rest, cuts, told, final: true)
+                pending = serverReceipt(rest)
                 return (nil, .zero, rest, cuts)
             }
             // What was told may end a little after the sound that was counted.
@@ -977,6 +990,9 @@ public final class Ears: @unchecked Sendable {
             let began = !serverBuffer.hasSpeech
             let utterance = serverBuffer.append(samples)
             if began, serverBuffer.hasSpeech || utterance != nil {
+                // Reserve the positional cut at the first voiced buffer, not
+                // when a slow transcription (or local retry) comes back.
+                clock = max(clock, told) + Self.batchStep
                 let start = ProcessInfo.processInfo.systemUptime
                 atStart = dictationWindow.map { window in Observation(place: Task.detached { window(start) }) }
             }
@@ -993,7 +1009,7 @@ public final class Ears: @unchecked Sendable {
             Task { [weak self] in self?.onServerNotice("Too much speech was waiting. Please repeat the request.", age) }
             return
         }
-        serverQueue.append(Utterance(samples: samples, window: atStart))
+        serverQueue.append(Utterance(samples: samples, window: atStart, end: clock))
         atStart = nil
         guard serverTask == nil else { return }
         let age = cuts
@@ -1038,7 +1054,7 @@ public final class Ears: @unchecked Sendable {
                 }
                 let clean = text.flat
                 guard !Words.clean(clean).isEmpty else { continue }
-                await publish(clean, window: utterance.window, age: age)
+                await publish(clean, window: utterance.window, end: utterance.end, age: age)
             } catch {
                 // A partial command must not run when its remaining words were lost.
                 let failed: Int? = lock.withLock {
@@ -1052,14 +1068,21 @@ public final class Ears: @unchecked Sendable {
         }
     }
 
-    @MainActor private func publish(_ text: String, window: Observation?, age: Int) {
+    /// With the lock held, including after a positional cut kept only the tail.
+    private func serverReceipt(_ text: String) -> Receipt? {
+        guard let first = delivered.first, let last = delivered.last else { return nil }
+        return Receipt(text, cuts, told, final: true,
+                       standalone: CapturePoint(stream: stream, time: last.end - Self.batchStep),
+                       beginning: CapturePoint(stream: stream, time: first.end - Self.batchStep))
+    }
+
+    @MainActor private func publish(_ text: String, window: Observation?, end: CMTime, age: Int) {
         let phrase: ServerPhrase? = lock.withLock {
             guard age == cuts, !Task.isCancelled else { return nil }
-            // Only the ordering matters for positional cuts in server mode.
-            told = told + CMTime(value: 1, timescale: 1)
+            told = end
             delivered.append((told, text, window))
             let all = delivered.map(\.text).joined(separator: " ")
-            pending = Receipt(all, cuts, told, final: true)
+            pending = serverReceipt(all)
             return ServerPhrase(text: all, latest: text, window: window.map { lookup in Task { await lookup.value } }, onset: window)
         }
         guard let phrase else { return }

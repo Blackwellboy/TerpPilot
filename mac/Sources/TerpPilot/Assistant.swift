@@ -193,7 +193,13 @@ struct MCPSession {
     @ObservationIgnored private var beginning = Words.Beginning()
     // A longer request must settle before it can interrupt. Its owner stays
     // the same through withdrawals and revisions, even if another job starts.
-    @ObservationIgnored private var pendingStop: (origin: Ears.Receipt, job: Task<Void, Never>?)?
+    private struct PendingStop {
+        let origin: Ears.Receipt
+        let job: Task<Void, Never>?
+        var stale = false
+        var playback: String?
+    }
+    @ObservationIgnored private var pendingStop: PendingStop?
     // A provisional Stop halts work immediately. Keep Apple's whole utterance
     // until the pause: cutting at "Cancel" would turn its object into a command.
     @ObservationIgnored private var stoppedPrefix: (words: Ears.Receipt, scrolling: Bool)?
@@ -672,7 +678,12 @@ struct MCPSession {
 
     private func receive(_ phrase: Ears.ServerPhrase, age: Int) {
         guard open, !muted, let current = ears.latest, current.age == age, current.text == phrase.text else { return }
-        if phrase.stops(tongue, dictating: dictating || pen) { stop(); return }
+        if phrase.stops(tongue, dictating: dictating || pen) {
+            if interruptible, let jobBegan, current.predates(jobBegan, latestOnly: true) {
+                if ears.accept(current) { receipt = nil }
+            } else { stop() }
+            return
+        }
         if pen || phase == .holding { hear(current); return }
         if dictating || phrase.onset != nil {
             // Final utterances are separate dictation units. In particular,
@@ -701,11 +712,16 @@ struct MCPSession {
     private var interruptible: Bool { !pen && !dictating && phase != .holding && (busy || trying || pilot.rolling) }
     private var possibleEcho: String? { speaking || Date() < deaf ? spokenText : nil }
 
+    private var ownsStop: Bool {
+        guard let pendingStop else { return false }
+        return interruptible && !pendingStop.stale && pendingStop.job == job
+    }
+
     /// “Can you stop” can still become “Can you stop the timer?”. Only the
     /// original job can receive that correction through the ordinary queue.
     private var awaitingStop: Bool {
-        guard let pendingStop else { return false }
-        return pendingStop.job != job || !interruptible || tongue.isStopRequest(heard)
+        // Audio kept through a playback cut may interrupt, never issue a command.
+        pendingStop != nil && (!ownsStop || pendingStop?.playback != nil || tongue.isStopRequest(heard))
     }
 
     private func stopSettled(at now: Date, quiet: TimeInterval) -> Bool {
@@ -716,10 +732,13 @@ struct MCPSession {
     private func settleStop(at now: Date, quiet: TimeInterval) {
         // A newer revision may still be waiting to reach hear(). Neither a
         // missing callback nor an empty hypothesis releases the original job.
-        guard let pendingStop, awaitingStop, open, !muted, !locked, !pen, !dictating, phase != .holding,
+        guard awaitingStop, open, !muted, !locked, !pen, !dictating, phase != .holding,
               let receipt, !receipt.text.isEmpty, receipt === ears.latest else { return }
         guard stopSettled(at: now, quiet: quiet) else { return }
-        let cancel = interruptible && job == pendingStop.job && tongue.isStopRequest(receipt.text, hearing: possibleEcho)
+        var cancel = ownsStop && tongue.isStopRequest(receipt.text, hearing: possibleEcho)
+        if let playback = pendingStop?.playback {
+            cancel = cancel && tongue.isStopRequest(receipt.text, hearing: playback)
+        }
         guard takeHeard(finishing: false) === receipt else { return }
         if cancel { stop() }
     }
@@ -736,7 +755,7 @@ struct MCPSession {
             self.stoppedPrefix = nil
         }
         let text = current.text
-        if let pendingStop, current.revises(pendingStop.origin), pendingStop.job != job || !interruptible {
+        if let pendingStop, current.revises(pendingStop.origin), !ownsStop {
             guard interruptible, let jobBegan, !tongue.isOpen(text), tongue.isStop(text),
                   current.spokenAfter(jobBegan, replacing: pendingStop.origin) else {
                 remember(current)
@@ -745,10 +764,17 @@ struct MCPSession {
             // Fall through to the ordinary immediate Stop path, including
             // stoppedPrefix. A repeated final must not stop the next job.
             receipt = nil
+        } else if interruptible, let jobBegan, current.predates(jobBegan), tongue.isStopRequest(text) {
+            // The first transcript itself can be late. Keep its revisions
+            // together, but never give this job ownership of the old speech.
+            remember(current)
+            pendingStop = PendingStop(origin: current, job: nil, stale: true)
+            tried = ""
+            return
         }
         if interruptible, !tongue.isStop(text), tongue.isStopRequest(text, hearing: possibleEcho) {
             remember(current)
-            if pendingStop == nil { pendingStop = (current, job) }
+            if pendingStop == nil { pendingStop = PendingStop(origin: current, job: job) }
             tried = ""
             return
         }
@@ -794,16 +820,29 @@ struct MCPSession {
         Task.detached { [pilot] in pilot.readAhead(b) }
     }
 
+    /// Both playback cuts can fall inside the settling interval. Only
+    /// preserve a current, distinct interruption of the same running job.
+    private func cutPlayback() {
+        if open, !muted, !locked, ownsStop, let receipt, receipt === ears.latest,
+           tongue.isStopRequest(receipt.text, hearing: spokenText) {
+            // A revision can arrive after the short echo window has expired.
+            if pendingStop?.playback == nil { pendingStop?.playback = spokenText }
+            return
+        }
+        receipt = nil
+        ears.cut()
+    }
+
     private func sounding(_ on: Bool) {
         speaking = on
         if on { spokenText = "" }
         guard !on, !pen else { return }
-        deaf = Date().addingTimeInterval(0.35); lastWord = Date(); receipt = nil; ears.cut()
+        deaf = Date().addingTimeInterval(0.35); lastWord = Date(); cutPlayback()
         let mine = round, age = ears.age
         Task {
             try? await Task.sleep(for: .milliseconds(360))
             guard !self.speaking, !self.pen, mine == self.round, self.ears.age == age else { return }
-            self.ears.cut(); self.finishPush()
+            self.cutPlayback(); self.finishPush()
         }
     }
 
@@ -1927,10 +1966,12 @@ struct MCPSession {
     }
     func demoJob(_ task: Task<Void, Never>?) { job = task; halting = false }
     func demoPlayback(_ text: String) { speaking = !text.isEmpty; spokenText = text }
-    func demoHear(_ t: String, from start: Int64, to end: Int64) {
+    func demoHear(_ t: String, from start: Int64, to end: Int64, deliver: Bool = true) {
         let range = CMTimeRange(start: CMTime(value: start, timescale: 1000), end: CMTime(value: end, timescale: 1000))
-        hear(ears.pretend(t, range: range))
+        let current = ears.pretend(t, range: range)
+        if deliver { hear(current) }
     }
+    func demoDeliver() { if let current = ears.latest { hear(current) } }
     var demoSpeechAge: Int { ears.age }
     func demoPause() { changedAt = Date().addingTimeInterval(-2); tick() }
     func demoAfterClose() async { await waker.before?.value }
@@ -1972,6 +2013,7 @@ struct MCPSession {
         if let token { startPen(token, nil) }
     }
     func demoSpeechEnded() { sounding(false) }
+    func demoPlaybackTail() { deaf = .distantPast; cutPlayback() }
     func demoBuffer(_ text: String) { _ = ears.pretend(text) }
     /// Exercise the actual end-of-call drain without looking up or typing in any window.
     func demoEndCall(_ submit: @escaping (String) -> Void) {

@@ -98,6 +98,32 @@ import Testing
         #expect(!ears.pretend("Stop").spokenAfter(began, replacing: prior))
     }
 
+    @Test func serverInterruptionBelongsToTheFirstVoicedBuffer() async throws {
+        let ears = Ears(recognize: { samples, _, _ in samples.first == Float(0.2) ? "Wrong window, stop" : "Stop" })
+        ears.pretendCall()
+        ears.configureSpeechServer(SpeechServerConfig(enabled: true), key: "")
+        try #require(ears.beginBatch())
+        let first = ears.capturePoint
+        ears.capture([Float](repeating: 0.2, count: 4000), age: ears.age)
+        let second = ears.capturePoint      // the next job starts before recognition
+        #expect(ears.latest == nil)
+        await ears.flush()
+        let delayed = try #require(ears.latest)
+        #expect(delayed.text == "Wrong window, stop")
+        #expect(!delayed.predates(first))
+        #expect(delayed.predates(second))
+        ears.capture([Float](repeating: 0.3, count: 4000), age: ears.age)
+        await ears.flush()
+        let combined = try #require(ears.latest)
+        #expect(combined.text == "Wrong window, stop Stop")
+        #expect(combined.predates(second))
+        #expect(!combined.predates(second, latestOnly: true))
+        ears.cut(delayed.place)
+        let rest = try #require(ears.latest)
+        #expect(rest.text == "Stop" && !rest.predates(second))
+        await ears.stop()
+    }
+
     @Test func aPartialScratchCanBecomeDictatedProse() async throws {
         let ears = Ears(), front = Locked(wrappedValue: 17)
         ears.pretendCall()
