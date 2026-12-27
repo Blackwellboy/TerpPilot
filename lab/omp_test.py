@@ -109,6 +109,8 @@ def writes():
     check("an error is told, not waited for", "no credit left" in refused(lambda: ad.answer(conv, r3)))
     r4 = ad.send(conv, "the third"); check("the same words again: what came the first time is no answer to it", not ad.answer(conv, r4)["seen"])
     add(file, "8", "7", "user", "the third"); add(file, "9", "8", "assistant", "Half of it", stopReason="error", errorMessage="cut off"); check("an error behind half an answer is told too", "cut off" in refused(lambda: ad.answer(conv, r4)))
+    file.write_text("", "utf-8"); r5 = ad.send(conv, "a long one"); add(file, "1", None, "user", "a long one"); add(file, "2", "1", "toolResult", "x" * 1_700_000); add(file, "3", "2", "assistant", "Finished")
+    check("the first message of a session is found behind much work", ad.answer(conv, r5)["text"] == "Finished")
     n = len(got); card(A, 71, 2500)
     with patch.object(O, "_alive", lambda *_: True): check("another start of the same number gets nothing", "changed" in refused(lambda: ad.send(conv, "x")) and len(got) == n)
     (BOX / f"{A}.71.json").unlink(); check("closed meanwhile: that is what it says, so that the message can wait", "closed" in refused(lambda: ad.send(conv, "x"), NotOpen) and len(got) == n)

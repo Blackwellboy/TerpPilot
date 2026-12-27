@@ -50,11 +50,11 @@ def _alive(pid, began) -> bool:
         return False
 
 
-def _entries(path: str, most: int, since: int = 0) -> History:
+def _entries(path: str, most: int, since: Optional[int] = None) -> History:
     """The last part of the file, or all that was added to it after it had this size."""
     with open(path, "rb") as f:
         size = f.seek(0, 2)
-        start = since if 0 < since <= size else max(0, size - most)
+        start = since if since is not None and since <= size else max(0, size - most)
         f.seek(start)
         lines = f.read().decode("utf-8", "replace").split("\n")
     out = []
@@ -225,7 +225,7 @@ class OmpAdapter(Adapter):
             return conv["_file"]
         return self._files().get(conv["id"], ("", 0))[0]
 
-    def read(self, conv: dict, last: int = 20, full: bool = False, since: int = 0) -> List[dict]:
+    def read(self, conv: dict, last: int = 20, full: bool = False, since: Optional[int] = None) -> List[dict]:
         path, out = self._path(conv), []
         if not path:                                # nothing is written down before the first answer
             return History([], clipped=False)
@@ -259,7 +259,7 @@ class OmpAdapter(Adapter):
 
     def _mine(self, conv: dict, receipt: dict, msgs: Optional[List[dict]] = None):
         """Only in what was written since, and in all of that: the same question asked a moment ago has an answer of its own."""
-        return super()._mine(conv, receipt, self.read(conv, last=1_000_000, full=True, since=receipt.get("size", 0)) if msgs is None else msgs)
+        return super()._mine(conv, receipt, self.read(conv, last=1_000_000, full=True, since=receipt.get("size")) if msgs is None else msgs)
 
     def marker(self, conv: dict):
         try:
