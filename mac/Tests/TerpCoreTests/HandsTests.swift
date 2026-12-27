@@ -382,7 +382,17 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
             let now = [counter, (reply, 300, 220), (extra, 300, 220)] + old
             return ChessMatch.Board(see(now + previousGame), [], tracking: anchor)
         }
-        #expect(read(wrong).lostTurn || read(wrong).waiting)
+        let conflict = read(wrong)
+        #expect(conflict.lostTurn || conflict.waiting)
+        if !white {
+            // Black's own move still matches, but it followed another White move.
+            let changed = [counter, ("3. Bc4 a6 4. Nc3", 300.0, 220.0)]
+            let other = ChessMatch.Board(see(changed + previousGame), [], tracking: anchor)
+            #expect(other.lostTurn)
+            let cropped = [counter, ("3... a6 4. Ba4", 300.0, 220.0)]
+            let same = ChessMatch.Board(see(cropped + previousGame), [], tracking: anchor)
+            #expect(!same.lostTurn && !same.waiting)
+        }
         let next = read(reply)
         #expect(!next.lostTurn && !next.waiting)
         anchor.rememberHistory(next)
