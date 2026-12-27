@@ -261,6 +261,10 @@ def test_only_noise_in_it(hearing):
     ("broken", "tap", 16, ""),           # starts as a hold, including the release grace
     ("broken", "hold", 16, "Scroll down."),
     ("broken", "stop", 4, "Stop."),      # independent keyword spotter
+    ("broken", "stop", 17, "Stop."),     # slower Stop with no sentence decoder to help
+    ("broken", "late stop", 30, "Stop."),
+    ("broken", "stop", 40, "Stop."),
+    ("broken", "stop", 41, ""),          # a keyword in a longer sentence is not enough
     ("absent", "listen", 3, "Scroll down."),
     ("quiet", "listen", 3, ""),          # working detector says this is noise
     ("working", "tap", 4, "Yes."),
@@ -277,6 +281,8 @@ def test_installed_detector_and_shortcut(monkeypatch, detector, gesture, windows
     monkeypatch.setattr(models, "have", lambda name: name == "vad" and detector != "absent")
     monkeypatch.setattr(models, "place", lambda name: name)
     keyword = Spots() if gesture == "stop" else None
+    if gesture == "late stop":
+        keyword = SimpleNamespace(begin=lambda: None, hears=lambda w: len(w) == ears.RATE // 2 and not w.any())
     if gesture in ("no keyword", "hold"):
         keyword = SimpleNamespace(begin=lambda: None, hears=lambda w: False)
     monkeypatch.setattr(ears, "spot", lambda settings: keyword)
@@ -321,7 +327,7 @@ def test_installed_detector_and_shortcut(monkeypatch, detector, gesture, windows
     if detector == "broken" and gesture == "hold":
         assert decoded and all(np.max(np.abs(samples)) < .5 for samples in decoded)
     if not expected or expected == "Stop.":
-        assert not e.model.asked and all(text == "Stop." for text, _ in heard)
+        assert not e.model.asked and heard == ([("Stop.", True)] if expected else [])
     assert bool(notes) == (detector == "broken")
     assert not notes or "hands-free" in notes[0].lower() and "private" not in notes[0]
 

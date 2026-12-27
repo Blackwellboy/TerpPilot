@@ -592,6 +592,9 @@ class Ears:
         self.detector_failed = broken = getattr(gate, "failed", False)
         if broken:
             tell(self.note, DETECTOR_FAILURE + " " + DETECTOR_HELP)
+        # Normally the sentence decoder double-checks a slower Stop. When it is
+        # disabled, give the independent spotter that same bounded window.
+        stop_limit = STOPS[1] if broken else STOPS[0]
 
         def ask(final: bool, sound_) -> None:
             nonlocal asked
@@ -682,10 +685,11 @@ class Ears:
                         tell(self.begins)
                 else:
                     quiet += 1
-                if spots and not held and (spots.hears(window) or quiet == READ and loud <= STOPS[0] and spots.hears(np.zeros(RATE // 2, np.float32))):     # it answers a third of a second late, so a short one is pushed through
+                if spots and not held and (spots.hears(window) or quiet == READ and loud <= stop_limit
+                                            and spots.hears(np.zeros(RATE // 2, np.float32))):
                     stop = True
                     tell(self.spotted)
-                if stop and quiet >= READ and not kept and 2 < loud <= STOPS[0]:       # and nothing else was said
+                if stop and quiet >= READ and not kept and 2 < loud <= stop_limit:
                     over("Stop.")
                     continue
                 # The independent Stop spotter can still cancel. Never send hands-free
