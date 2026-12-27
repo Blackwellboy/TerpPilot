@@ -2714,18 +2714,20 @@ class Session:
             door.ask(self.host, "hearsay", "end")         # "stop listening" means the sound of this PC as well
         threading.Thread(target=self.end, args=("You asked me to turn off.", self.call), daemon=True).start()
 
-    @staticmethod
-    def cancellation(text, doing, asked=False, *, preview=False):
+    # "Win this game of chess" contains no "play" for the usual same-work check.
+    GAME_STOP = re.compile(
+        r"(?i)(?:please\s+)?stop\s+(?:playing(?:\s+chess)?|(?:this|the)\s+game)"
+        r"(?:\s+(?:now|please))?(?:(?:[.,!]\s*|\s+)(?:(and|then)\s+(.+)|an\s+open\s+.+))?[.,!]*"
+    )
+
+    @classmethod
+    def cancellation(cls, text, doing, asked=False, *, preview=False):
         """Use the same interpretation in both listeners and when dropping a late copy."""
-        heard = text
-        # "Win this game of chess" contains no "play" for the usual same-work check.
-        if doing and not asked and (game := re.fullmatch(
-                r"(?i)(?:please\s+)?stop\s+(?:playing(?:\s+chess)?|(?:this|the)\s+game)"
-                r"(?:\s+(?:now|please))?(?:(?:[.,!]\s*|\s+)(?:(and|then)\s+(.+)|an\s+open\s+.+))?[.,!]*", text.strip())) and horizon.chess(doing, None, ()):
+        if doing and not asked and (game := cls.GAME_STOP.fullmatch(text.strip())) and horizon.chess(doing, None, ()):
             if preview and not game[1]: return None  # "Stop playing" may still become "Stop playing music"
             # A misheard join ("an open ...") is enough to stop, never to infer a new action.
-            heard = "Stop " + game[1] + " " + game[2] if game[1] else "Stop"
-        return words.called_off(heard, doing, asked)
+            text = "Stop " + game[1] + " " + game[2] if game[1] else "Stop"
+        return words.called_off(text, doing, asked)
 
     def called_off(self, text, began):
         """"Cancel that and go home": what is running ends now, and this gives his new words. "" if there are none, None if he takes nothing back.
@@ -2902,6 +2904,12 @@ class Session:
         self.phrase, self.began = len(self.turn), None      # what comes next is judged on its own
         now = time.perf_counter()
         since, until = self.going.again if self.going else (0.0, 0.0)
+        # A handoff consumes these words before the final transcript. Never turn
+        # a shortened service paraphrase of a media request into a game stop.
+        if (self.active and not self.pending and new == said and self.GAME_STOP.fullmatch(text.strip())
+                and not self.quoting(now) and self.cancellation(text, self.active) == ""):
+            self.stop()
+            return
         # A service-only media command gets the same window-free route as
         # the local listener. It should not cancel the foreground job.
         if (getattr(self.terppilot, "live_task", None) and not self.pending
