@@ -1441,7 +1441,8 @@ public final class Pilot: @unchecked Sendable {
     }
 
     private func act(_ step: Step, numbered: Row? = nil, typing: TypingPlace? = nil, checkingTab: String? = nil,
-                     stillValid: () -> Bool = { true }, stillHere: () throws -> Void = {}, willPress: (Screen, Row) -> Void = { _, _ in }) async throws {
+                     stillValid: () -> Bool = { true }, stillHere: () throws -> Void = {},
+                     beforeDispatch: () throws -> Void = {}, willPress: (Screen, Row) -> Void = { _, _ in }) async throws {
         try check()
         guard let s = screen else { throw Trouble("there is no window in front; open an app first") }
         if let need = ["set": "value", "type": "text", "replace": "text", "key": "keys", "menu": "path"][step.act], need == "path" ? step.strings(need).isEmpty : step.string(need) == nil { throw Trouble("\(step.act) needs \(need.json)") }          // null is no empty text
@@ -1500,6 +1501,7 @@ public final class Pilot: @unchecked Sendable {
         let t = Date(), name = row?.name, was = Press(step, row, s)
         if let row, step.act != "mark" { emit(.touch(row.frame, amber: false)) }
         if ["click", "key", "menu"].contains(step.act) || prior.isEmpty { prior = Dictionary(s.rows.map { ($0.id, $0.looks) }, uniquingKeysWith: { a, _ in a }) }
+        try beforeDispatch()
         try stillHere()
         try checkFollowTarget()
         try check()
@@ -2939,11 +2941,17 @@ public final class Pilot: @unchecked Sendable {
                             try await act(step, typing: typing, checkingTab: requiredTab, stillValid: {
                                 validEdit(refresh: false)
                             }, stillHere: {
+                                // Keep approval tied to the original window. For a
+                                // fresh choice the approval signature below the
+                                // question can reject a stale yes and ask anew.
+                                try check()
+                                guard matchesForm() else { throw ChangedForm() }
+                                try stillThere()
+                            }, beforeDispatch: {
                                 try check()
                                 // A project, account or region can change while
                                 // the target is highlighted, even on the same tab.
                                 guard validEdit(refresh: true) else { throw ChangedForm() }
-                                try stillThere()
                             }, willPress: { s, row in
                                 if row.kind == .radio && row.web { progress.pressingRadio(row.id, on: s) }
                             })
