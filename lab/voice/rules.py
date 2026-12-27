@@ -1687,6 +1687,7 @@ def a_project_of_t3_code_that_he_did_not_name_is_shown_first():      # the model
     import agents, pc
     a, asked, there = agents.Agents.__new__(agents.Agents), [], [dict(id="p1", title="lamp-shop", folder="no/lamp"), dict(id="p2", title="weather notes", folder="no/weather")]
     a.host, a.hub, a.turn = Fake(approve=lambda what, item="", **k: asked.append(what) and False), {"t3": Fake(projects=lambda: there)}, 0; a.private, a.look, a.been = lambda *x: "", lambda **k: [], lambda *x, **k: (dict(_project="p1"), [])
+    a.off = threading.Event()
     def shown(said, folder, **more):
         asked.clear(); a.host.said = said
         try: a.new(dict(app="T3 Code", text="Check the prices", folder=folder, **more))
