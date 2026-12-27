@@ -2,6 +2,9 @@
 import asyncio
 import math
 
+import tongue
+
+
 class Eyes:
     """Reads the words in a picture, and points at things that have none."""
 
@@ -31,25 +34,47 @@ class Reader:
     """Windows' own offline text recognition. Gives lines of words, each as (text, x, y, w, h) in image pixels."""
 
     def __init__(self):
-        self.idle = [self.engine()]
+        code = tongue.code
+        self.pool = code, [self.engine(code)]
 
     @staticmethod
-    def engine():
+    def engine(code):
         from winrt.windows.media.ocr import OcrEngine
         it = OcrEngine.try_create_from_user_profile_languages()
+        # The app chooses a language, not a region or script. Keep Windows'
+        # preferred variant (for example zh-Hant) when it already matches.
+        def matches(language):
+            return language.language_tag.partition("-")[0].lower() == code
+
+        if not it or not matches(it.recognizer_language):
+            for language in OcrEngine.available_recognizer_languages:
+                if matches(language):
+                    try:
+                        chosen = OcrEngine.try_create_from_language(language)
+                    except (OSError, RuntimeError):
+                        continue
+                    if chosen:
+                        return chosen
         if not it:
             raise RuntimeError("Windows text recognition is not installed")
         return it
 
     def words(self, picture):
+        code = tongue.code
+        previous, idle = self.pool
+        if previous != code:
+            # A read in flight returns its engine to its own list. It cannot
+            # put it in the new language's pool when it finishes.
+            idle = []
+            self.pool = code, idle
         try:
-            engine = self.idle.pop()
+            engine = idle.pop()
         except IndexError:                      # one reads one picture at a time
-            engine = self.engine()
+            engine = self.engine(code)
         try:
             return asyncio.run(self._words(picture, engine))
         finally:
-            self.idle.append(engine)
+            idle.append(engine)
 
     async def _words(self, picture, engine):
         from winrt.windows.graphics.imaging import BitmapDecoder

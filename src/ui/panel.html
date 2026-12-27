@@ -177,6 +177,7 @@ last(){const s=sees,turn=n=>{typed.delete('report');open.delete('report');send({
  if(open.has('report')){const a=el('textarea','own');a.id='report';keyed(a,'report');a.spellcheck=false;a.setAttribute('aria-label','The report');a.value=typed.get('report')??s.report;a.oninput=()=>typed.set('report',a.value);out.append(el('p','note','This is all that is copied: times, sizes and kinds of steps, no names, addresses or typed text. You can fill in the first two lines here and copy again.'),a)}
  const end=s.live||!s.goal?['']:ended(s.status);out.append(el('div','row part now '+end[0],el('span','when',form(d,'time')),el('span','',el('div','t',s.goal||(s.live?'It read ahead while you began to speak':'Nothing you asked for: something it did beside it')),el('div','o',(s.who?'Asked by '+s.who+'. ':'')+(s.live?s.goal&&'Still at work':s.say.replace(/^Done: /,'')))),took(s.ms,end[1])));
  const plus=x=>x<0?'before':'+'+(x/1000).toFixed(1)+' s',asked=s.parts.filter(x=>x.kind==='call');
+ if(s.attempts&&s.goal){const {planner,other}=s.attempts;out.append(el('p','note',n(planner)+' planner attempt'+(planner===1?'':'s')+' and '+n(other)+' other model attempt'+(other===1?'':'s')+' during this request. Failed and interrupted attempts count.'))}
  if(!asked.length&&!s.live)out.append(el('div','row part',el('span'),el('span','',el('div','t','No model was asked'),el('div','o','This PC did it by itself.'))));
  s.parts.forEach((x,i)=>{let body,ms='',cls='row part';
   if(x.kind==='call'){ms=x.ms==null?'':secs(x.ms);const got=x.wrong||x.shut?'':x.got.join('\n');
@@ -318,7 +319,7 @@ settings(){const out=el('div','page',head('Settings')),P=C?parts():{},group=(tit
   set_('Show in recordings and streams','Off hides the bar and drawings from OBS and screen shares. You still see them.','',sw('Show in recordings','record',set.record!==false)),
   set_('Look for new versions','Once a day it asks GitHub which one is the newest. Nothing about you goes along. What it finds is one line in this window.','With everything on this PC it only looks when you ask. Say "what\'s new" or "update yourself".',sw('Look for new versions','news',set.news!==false)),
   set_('What is kept',set.keep===0?'Call logs stay on this PC until you delete them.':'Call logs stay on this PC and are deleted after '+(set.keep||30)+' days.','Say "forget the last ten minutes", "never look at Chase" or "delete everything you have on me".'),
-  also(set_('Always asks first','Posting, sending to people, buying, deleting, installing and shutting down. This cannot be switched off.','',null,...yesNo()),'accessibility tremor shaky hands motor hover dwell click switch access confirm approve'));
+  also(set_('Always asks first','Posting, sending to people, buying, deleting, installing and shutting down. This cannot be switched off.','',null,...yesNo()),'accessibility tremor shaky hands motor hover dwell click switch access confirm approve voice spoken video keyboard buttons'));
  return out}};
 /* Every question of the last days, his answer, and what came of it */
 let yesses=false,asks=[];const clockAt=x=>form(new Date(x.at*1000),'time');
@@ -404,9 +405,9 @@ const choice=(key,name,all)=>el('div','voices',...all.map(([v,n])=>{const b=keye
 function readers(){const m=beside.mode,who=beside.name||'the screen reader';
  return [el('p','','Beside a screen reader only one of the two should talk. '+(m==='text'?'Now '+who+' reads what Terp has to say, and Terp is silent.':m==='voice'?'Now Terp talks, and in a call '+who+' gets nothing to read from it.':beside.name?beside.name+' is running, and in a call both may talk at once.':'Automatic: it reads, as soon as NVDA, Narrator or JAWS runs.')+' While it can be heard on loudspeakers the microphone rests.'),
   choice('reader','Beside a screen reader',[['auto','Automatic'],['text','It reads'],['voice','Terp talks'],['off','Off']])]}
-function yesNo(){const how=set.answer||'usual';
- return [el('p','',{usual:'Your yes: say it, click, or use the keys.',key:'Your yes: No and Yes are marked in turn, and one key takes the marked one. A spoken yes does not count.',rest:'Your yes: rest the mouse on a button to press it. A spoken yes does not count.'}[how]+(how==='usual'?'':' A question waits ten minutes, and no answer is a no.')),
-  choice('answer','Your yes',[['usual','Usual'],['key','One key'],['rest','Resting mouse']]),how!=='usual'&&choice('pace',how==='key'?'Each is marked for':'Rest for',[1,2,3,4,6].map(n=>[n,n+' s'])),how==='key'&&el('div','voices',holdKey('press','Change the key for yes and no'))].filter(Boolean)}
+function yesNo(){const how=set.answer||'usual',timed=how==='key'||how==='rest';
+ return [el('p','',{usual:'Your yes: say it, click, or use the keys.',buttons:'Click Yes or use Alt + Y on the bar. A spoken yes never counts. You can still say No or Stop.',key:'Your yes: No and Yes are marked in turn, and one key takes the marked one. A spoken yes does not count.',rest:'Your yes: rest the mouse on a button to press it. A spoken yes does not count.'}[how]+(timed?' A question waits ten minutes, and no answer is a no.':'')),
+  choice('answer','Your yes',[['usual','Usual'],['buttons','Buttons or keys'],['key','One key'],['rest','Resting mouse']]),timed&&choice('pace',how==='key'?'Each is marked for':'Rest for',[1,2,3,4,6].map(n=>[n,n+' s'])),how==='key'&&el('div','voices',holdKey('press','Change the key for yes and no'))].filter(Boolean)}
 function keyIssue(which){const issue=set.keyissues?.[which];if(!issue)return null;
  const note=el('span','',issue),saved=set[which];note.id='issue-'+which;
  const retry=saved&&keyed(btn('Try again',()=>send({t:'set',[which]:saved})),'retry '+which);
@@ -486,12 +487,12 @@ function pick(what,x,on,use,...side){const mark=what+' '+x.id,doing=C.doing&&C.d
  const r=doing||said?el('div','r',said,take,said&&doing?el('br'):null,doing?C.doing.say:null):got?el('div','r no',got.wrong):null;
  return el('div','pick',el('i',what==='addons'?'':'dot'+(on?' on':'')),b,el('div','side',...side),r)}
 function mind(what){const same=what==='thinker'?[pick(what,{id:'same',name:'Same as planning',about:'The same source, with its stronger model where it has one',again:0},C.thinker==='same',()=>send({t:'choose',do:'use',what,id:'same'}))]:[];
- const rows=C.brains.map(x=>{const on=C[what]===x.id,k=what+' '+x.id,at=x.model?x.model[what]:'',said=()=>typed.get(k)??at,go=how=>{
+ const rows=C.brains.filter(x=>!x.roles||x.roles.includes(what)).map(x=>{const on=C[what]===x.id,k=what+' '+x.id,at=x.model?x.model[what]:'',said=()=>typed.get(k)??at,go=how=>{
    // A choices update may be waiting for a text box to lose focus.
    // Never send a model from the old list while its buttons are visible.
    if(!C?.brains.includes(x)){showSettings();return}
    send({t:'choose',do:how,what,id:x.id,model:said()})};let m;if(typed.get(k)===at||!x.types&&x.models?.length===1)typed.delete(k);
-  if(x.types){m=keyed(el('input'),'model '+k);m.placeholder='Model name';m.value=said();m.setAttribute('list','l '+k);m.oninput=e=>{typed.set(k,e.target.value);other(e.target)};m.onfocus=()=>x.models.length||x.asked||(x.asked=1,send({t:'choose',do:'models',id:x.id}));m.onkeydown=e=>{if(e.key==='Enter'&&!C.doing)go('use')};
+  if(x.types){m=keyed(el('input'),'model '+k);m.placeholder='Model name';m.value=said();m.setAttribute('list','l '+k);m.oninput=e=>{typed.set(k,e.target.value);other(e.target)};m.onfocus=()=>x.models.length||x.asked||(x.asked=1,send({t:'choose',do:'models',what,id:x.id}));m.onkeydown=e=>{if(e.key==='Enter'&&!C.doing)go('use')};
    const l=el('datalist');l.id='l '+k;for(const n of x.models){const o=el('option');o.value=n;l.append(o)}m=[m,l]}
   else if(x.models&&x.models.length>1){m=keyed(el('select'),'model '+k);for(const n of !said()||x.models.includes(said())?x.models:[said(),...x.models]){const o=el('option','',n);o.value=n;o.selected=n===said();m.append(o)}m.onchange=e=>{typed.set(k,e.target.value);draw()};m=[m]}
   else m=x.models&&x.models.length?[el('span','ms',x.models[0])]:[];

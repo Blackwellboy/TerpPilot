@@ -52,21 +52,35 @@ def main(names):
     for size, (w, h, scale) in dict(his=(2560, 1440, 1.0), wide=(3440, 1440, 1.0), laptop=(1920, 1080, 1.25)).items():
         g = d.Glass("light" if size != "wide" else "dark", w, h, scale); host = Host(w, h, scale); D = draw.Draw(host); up = lambda: g.page.evaluate("document.querySelector('#ov').contentWindow.eval('groups.size')")
         g.page.wait_for_timeout(1000)           # the browser that has just started takes the processor, and the first board would be measured late
-        def run(step, during=None):
+        def run(step, during=None, replacement=None):
             """The request in its own thread, the page in this one, as in the app."""
             got, t0 = {}, time.perf_counter()
-            def go():
-                try: got["out"] = D.serve(step, None)
-                except BaseException as e: got["err"] = e
-                got["ms"] = round(1000 * (time.perf_counter() - t0))
+            def go(what=step, result=got):
+                try: result["out"] = D.serve(what, None)
+                except BaseException as e: result["err"] = e
+                result["ms"] = round(1000 * (time.perf_counter() - t0))
             t = threading.Thread(target=go); t.start(); first = {}
-            while t.is_alive() or not host.sent.empty():
+            other = None
+            # The first pen stops when replaced. The second still needs the page to receive its drawing and answer.
+            while t.is_alive() or (other and other.is_alive()) or not host.sent.empty():
                 try: at, m = host.sent.get(timeout=.02)
                 except queue.Empty: m = None
                 if m:
-                    g.page.evaluate("m => document.querySelector('#ov').contentWindow.eval('take')(m)", json.loads(json.dumps(m)))
+                    # Give the actual overlay's acknowledgements back to the pen, as the shell does.
+                    replies = g.page.evaluate("""m => {
+                        const overlay = document.querySelector('#ov').contentWindow, out = [];
+                        overlay.eval('s => socket = s')({readyState: 1, send: text => out.push(JSON.parse(text))});
+                        overlay.eval('take')(m);
+                        return out;
+                    }""", json.loads(json.dumps(m)))
+                    for reply in replies: D.clicked(reply)
                     for x in m.get("groups", []): first.setdefault("board" if any(p.get("kind") == "board" for p in x["parts"]) else "words", round(1000 * (at - t0)))
-                if during and during(time.perf_counter() - t0): during = None
+                if during and during(time.perf_counter() - t0):
+                    during = None
+                    if replacement:
+                        got["replacement"] = {}
+                        other = threading.Thread(target=go, args=(replacement, got["replacement"]))
+                        other.start()
             time.sleep(.4); return got, first
         for n in names if size == "his" else names[:2]:
             Mind.name = n; got, first = run(dict(do="draw", diagram=n)); time.sleep(.5); g.shot(f"{size}-{n}")
@@ -89,8 +103,8 @@ def main(names):
             Mind.pace = .012; Mind.name = "startup"
             things = sheet.things; sheet.things = lambda *a: (D.stop(), things(*a))[1]          # the worst moment: just before they are laid down
             got, _ = run(dict(do="draw", diagram="startup")); sheet.things = things; check("a stop just before things are laid down", isinstance(got.get("err"), pilot.Stop) and up() == 0 and not D.made, f"{got} {up()} left")
-            other = threading.Thread(target=lambda: D.serve(dict(do="draw", diagram="another"), None)); got, _ = run(dict(do="draw", diagram="startup"), lambda t: t > 2.4 and (other.start() or True)); other.join(); run(dict(do="draw", tone="lime"))
-            check("a second one takes the place of one that is still growing", isinstance(got.get("err"), pilot.Stop) and len({m["batch"] for m in D.made}) == 1 and up() == len(D.made) > 4, f"{got} {up()} on the page, {len(D.made)} known"); D.clear(); run(dict(do="draw", clear=True))
+            got, _ = run(dict(do="draw", diagram="startup"), lambda t: t > 2.4, dict(do="draw", diagram="another")); run(dict(do="draw", tone="lime"))
+            check("a second one takes the place of one that is still growing", isinstance(got.get("err"), pilot.Stop) and "out" in got.get("replacement", {}) and len({m["batch"] for m in D.made}) == 1 and up() == len(D.made) > 4, f"{got} {up()} on the page, {len(D.made)} known"); D.clear(); run(dict(do="draw", clear=True))
             got, _ = run(dict(do="draw", diagram="startup"), lambda t: t > 2.4 and (D.erase() or True)); check("undone while it grows, it does not come back", isinstance(got.get("err"), pilot.Stop) and up() == 0 and not D.made, f"{got} {up()} left")
             Mind.pace = .002
         g.close()

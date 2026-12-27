@@ -372,8 +372,13 @@ SLOW = 2             # seconds for a sentence, from when on the wait is a nuisan
 LISTEN = """import json, os, sys, time
 sys.path.insert(0, sys.argv[1])
 import ears
+other = sys.argv[4] != "en"
+if other:
+    import tongue
+    tongue.use(sys.argv[4])
+    other = tongue.pick != "en"
 t = time.perf_counter()
-model = ears.load(*sys.argv[2:])
+model = ears.load(sys.argv[2], sys.argv[3], other)
 took = [time.perf_counter() - t]
 for _ in range(2 * hasattr(model.model, "encode")):         # how long he waits for each sentence. The first one takes longer
     t = time.perf_counter()
@@ -414,7 +419,11 @@ def ears(s):
     # With the live voice, short commands are heard twice, and these ears are only the quicker ones.
     # In a program of its own: on some PCs the graphics card's part does not fail but takes the whole program down with it
     try:
-        r = subprocess.run([sys.executable, "-P", "-c", LISTEN, str(HERE), want, s["ears"]["device"]], capture_output=True, encoding="utf-8", errors="replace", timeout=300, creationflags=0x08000000)
+        import planes
+        import tongue
+        language = planes.settings().get("language")
+        language = language if language in (*tongue.ALL, "any") else "en"
+        r = subprocess.run([sys.executable, "-P", "-c", LISTEN, str(HERE), want, s["ears"]["device"], language], capture_output=True, encoding="utf-8", errors="replace", timeout=300, creationflags=0x08000000)
         if r.returncode and "Traceback" not in r.stderr:
             card = s["ears"]["device"] != "cpu"
             row("Speech recognition on this PC", False, f"it crashed, {r.returncode & 0xFFFFFFFF:#x}", "Run in the TerpPilot folder: .\\install.cmd -Keep -Gpu off. Then the processor does the hearing" if card else
@@ -439,7 +448,10 @@ def ears(s):
             elif configure.card() >= 6:   # the same limit as in install.ps1
                 row("It could use your NVIDIA card", False, "", "Run in the TerpPilot folder: .\\install.cmd -Keep -Gpu on", needed=False)
     except Exception as x:
-        row("Speech recognition on this PC", False, unheard(repr(x))[:160], AGAIN + ". It gets the speech models", needed=s["voice"]["use"] == "local")
+        fix = AGAIN + ". It gets the speech models"
+        if "the speech model for other languages is not on this PC" in str(x):
+            fix = rf"Run in the TerpPilot folder: {planes.VENV}configure.py --ears cpu --languages"
+        row("Speech recognition on this PC", False, unheard(repr(x))[:160], fix, needed=s["voice"]["use"] == "local")
 
 
 def silent(level, mute):

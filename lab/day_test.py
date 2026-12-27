@@ -74,7 +74,8 @@ def main():
     def drain():
         while True:
             m = server.seen.get()[1]; pushed.append(m)
-            if m.get("t") == "draw" and m.get("op") == "add": s.host.clicked(dict(t="draw done", seq=m["seq"], n=len(m["groups"])))        # the drawing window, which is not open here
+            if m.get("t") == "draw" and m.get("op") == "add":        # the drawing window, which is not open here
+                s.host.clicked(dict(t="draw done", screen=m["screen"], seq=m["seq"], n=sum(len(g["parts"]) for g in m["groups"])))
     threading.Thread(target=drain, daemon=True).start()
     said = []; speak = s.speak; s.speak = lambda text: (said.append(text), speak(text))[1]
     d = s.desktop; print("add-ons", *s.host.addons, "| failed", s.host.failed or "none", flush=True)

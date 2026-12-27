@@ -183,7 +183,7 @@ class Pages:
         if name is None: return
         if m["op"] == "add":
             for g in m["groups"]: self.on[name][g["id"]] = copy.deepcopy(g)
-            m["seq"] and self.d.clicked(dict(t="draw done", seq=m["seq"], n=len(m["groups"])))
+            m["seq"] and self.d.clicked(dict(t="draw done", screen=m["screen"], seq=m["seq"], n=sum(len(g["parts"]) for g in m["groups"])))
         elif m["op"] == "gone": [self.on[name].pop(i, None) for i in (list(self.on[name]) if m["ids"] == "*" else m["ids"])]
         elif m["op"] == "move": [self.on[name][i].update(dx=dx, dy=dy, show=show) for i, dx, dy, show in m["moves"] if i in self.on[name]]
     def change(self, screens):
@@ -333,7 +333,8 @@ $a, $b, $c | ForEach-Object { $_.Show() }; [Windows.Forms.Application]::Run()"""
             soak.how(); parts.NOW = parts.read("none"); parts.NOW["voice"]["use"], parts.NOW["ears"]["use"], parts.NOW["addons"]["use"] = "none", "off", ["draw"]
             def push(**m):
                 soak.seen.append(m)
-                if m["t"] == "draw" and m.get("seq"): s.host.draw.clicked(dict(t="draw done", seq=m["seq"], n=1))         # as the drawing window does
+                if m["t"] == "draw" and m.get("op") == "add" and m.get("seq"):
+                    s.host.draw.clicked(dict(t="draw done", screen=m["screen"], seq=m["seq"], n=sum(len(g["parts"]) for g in m["groups"])))
             s = app.Session(push, set(), soak.OUT / "data/calls"); sheet = right.Sheet(); sheet.at = dict(pid=p.pid, window_id=A); right.desk(s, sheet); ask = lambda t: soak.ask(s, t)
             start = see(A); r = ask("put this on the other screen"); check("the real session: \"put this on the other screen\"", r[0] == "done" and pc.screen_of(A) == far[0] and within(A, far), (r, see(A)))
             r = ask("undo that"); check("undo that: exactly where it was", r[0] == "done" and near(A, start), (r, see(A), start))

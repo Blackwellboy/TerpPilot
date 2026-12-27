@@ -169,7 +169,36 @@ def forms():
 def sheets():
     x = Excel([["a"]]); hid = Sheet(x.book, "Archive"); hid.Visible = 0; very = Sheet(x.book, "Codes"); very.Visible = 2; x.book.Worksheets.all += [hid, very]
     got = x.do(sheet="archive"); check("a hidden sheet comes up when it is asked for, and he hears that it was hidden", got == "Showing Archive, which was hidden." and x.book.ActiveSheet is hid, got)
+    got = x.do(read="A1", on="data")
+    check("read a different visible sheet without switching", got == '1 ["a"]' and x.book.ActiveSheet is hid, got)
+    very.raw[1, 1] = "unchanged"
+    for step in (dict(read="A1"), dict(put="changed", at="A1")):
+        got = x.do(on="codes", **step)
+        check("a named step cannot bypass a very hidden sheet", got.startswith("NO:") and "hidden" in got and very.raw[1, 1] == "unchanged" and x.book.ActiveSheet is hid, got)
     got = x.do(sheet="Codes"); check("one that only its maker can bring back stays hidden", got.startswith("NO:") and "hidden" in got and very.Visible == 2, got); x.close()
+
+
+def workbook():
+    x, requests = Excel([["Q1"]]), []
+    class Measured(office.Excel):
+        def values(self, box):
+            requests.append(box)
+            if box != (0, 0, 0, 0): raise pc.Trouble("unexpected large read")
+            return super().values(box)
+    x.opened = lambda: Measured(x.book)
+    got = x.do(read="A1:XFD1048576")
+    check("a whole worksheet never becomes one array", "smaller range" in got and not requests, got)
+    check("a small read still works", x.do(read="A1") == '1 ["Q1"]' and requests == [(0, 0, 0, 0)], requests)
+    x.opened = lambda: None
+    hint, got = x.o.around(), x.do(put="changed", at="A1")
+    check("an inaccessible Excel window gives guidance instead of blind edits",
+          "Do not click" in hint and "select a worksheet" in got and x.sheet.raw[1, 1] == "Q1", (hint, got))
+    x.book.ActiveSheet = None
+    x.opened = lambda: office.Excel(x.book)
+    check("no active sheet cannot be mistaken for an empty grid", "select a worksheet" in x.do(read="A1"))
+    x.book.ActiveSheet = x.sheet
+    check("an accessible workbook recovers", '1 ["Q1"]' in x.o.around())
+    x.close()
 
 
 def picked():
@@ -262,7 +291,7 @@ def times():
     got = office.Excel(x.book).values((0, 0, 0, 2)); check("a time of day is told as a time, not as a day in 1899", got == [["08:30", "2026-03-02 08:30", "2026-03-02"]], got); x.close()
 
 
-for part in (merged, filtered, sort_visibility, forms, sheets, picked, busy, slow, counted, abroad, quotes, numbers, times):
+for part in (merged, filtered, sort_visibility, forms, sheets, workbook, picked, busy, slow, counted, abroad, quotes, numbers, times):
     try: part()
     except Exception as e: check(f"{part.__name__} ran to its end", False, e)
 print(f"{sum(good)}/{len(good)}"); sys.stdout.flush(); raise SystemExit(not all(good))

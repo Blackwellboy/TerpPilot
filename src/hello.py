@@ -58,6 +58,11 @@ HERE = r"(?: (?:for me|here|in here|with (?:this|it)|on this (?:page|site)|in th
 CAN = re.compile(rf"what (?:all |kind of things |sort of things |things )?(?:can|could) (?:you do{HERE}*|i (?:do|say|ask) (?:to |with )?you{HERE}*|i (?:say|ask){HERE}+){YOU}|"
                  rf"what are you able to do{HERE}*|show me what you can do{HERE}*|i (?:don't|do not) know what to (?:say|ask) (?:to )?you|how do i (?:use|talk to) you|help(?:(?: me)? out)?{YOU}")          # "help me" alone is how "help me write an email" begins
 ELSE = re.compile(rf"what else (?:can|could) (?:you do|i (?:say|ask)(?: (?:to )?you)?){HERE}*|(?:is there )?anything else you can do{HERE}*")
+HOW = r"(?:how (?:do|can|could) i|can i|(?:tell me )?how to) "
+NUMBERS = re.compile(rf"{HOW}(?:(?:click|press)(?: (?:a |the )?buttons?)? (?:by|with|using) (?:the )?(?:numbers?|number labels)|"
+                     r"(?:use|show|turn on) (?:the )?(?:numbers|number labels)(?: on (?:the )?buttons| to click(?: on)?(?: buttons)?)?)|how do (?:the )?number labels work")
+TYPING = re.compile(rf"{HOW}(?:(?:type|use the keyboard) (?:instead(?: of (?:speaking|talking|using my voice))?|to you|without (?:speaking|talking))|"
+                    r"use (?:you|terp ?pilot) without (?:speaking|talking|a microphone))|what(?:'s| is) the (?:keyboard )?shortcut (?:to type|for typing)(?: instead| to you)?")
 MORE = re.compile(r"what else|(?:give me |show me |any )?(?:some )?(?:more|other)(?: (?:ideas|examples))?|(?:and )?anything else")      # only right after an answer: in a chat about a birthday they mean something else
 SKIP = re.compile(r"(?:(?:skip|stop|no|no more|hide|drop|turn off|enough) (?:the |with the |these |those )?(?:tips?|hints?|intro|introduction|tour|examples?|suggestions)|i (?:already )?know how (?:this|you|it) works?)")
 # While he is new these mean it as well. Later "what can I do" is about what is in front of him. They may go on: "help me write an email"
@@ -116,15 +121,16 @@ def own(kind):
 
 @functools.lru_cache(None)
 def ways(code, kind):
-    return {tongue.plain(p) for x in tongue.ALL[code].get("hello", {}).get(kind, ()) for p in tongue.spread(tongue.tidy(x))}
+    section = "shortcuts" if kind in ("numbers", "typing") else "hello"
+    return {tongue.plain(p) for x in tongue.ALL[code].get(section, {}).get(kind, ()) for p in tongue.spread(tongue.tidy(x))}
 
 
 def asks(kind, text):
     """Did he ask that in the language in force?"""
-    if tongue.code not in tongue.ALL:
+    if tongue.code not in tongue.ALL or not (phrases := ways(tongue.code, kind)):
         return False
     w, said = tongue.known(tongue.code), tongue.plain(text)
-    return not ways(tongue.code, kind).isdisjoint((said, w.hail.sub("", said), w.bare(said)))           # "was kannst du" ends with what is only polite elsewhere
+    return not phrases.isdisjoint((said, w.hail.sub("", said), w.bare(said)))           # "was kannst du" ends with what is only polite elsewhere
 
 
 def line(kind, english, *with_):
@@ -334,6 +340,10 @@ class Hello:
             return does("more")
         if CAN.fullmatch(text) or asks("help", said):
             return does("ideas")
+        if NUMBERS.fullmatch(text) or asks("numbers", said):
+            return does("numbers")
+        if TYPING.fullmatch(text) or asks("typing", said):
+            return does("typing")
         if not self.teaching or self.busy():
             return None
         just = time.time() - self.talked < 60
@@ -361,6 +371,18 @@ class Hello:
         return (where or ("On this page" if getattr(window, "url", "") else "In this window")) + ", try"
 
     def serve(self, step, window):
+        # These are questions about TerpPilot itself. No need to inspect the window.
+        tips = tongue.ALL.get(tongue.code, {}).get("shortcuts", {})
+        if step["act"] == "numbers":
+            if "digits" not in self.host.addons:
+                return tips.get("missing", "Check \u201cNumbers on buttons\u201d under Add-ons in Settings. It isn't running.")
+            return tips.get("labels", "In the window you want, say or type \u201cshow numbers\u201d. If your button shows 14, use \u201cclick 14\u201d. Use \u201chide numbers\u201d to clear the labels.")
+        if step["act"] == "typing":
+            import access
+            key = access.beside.write
+            button = tips.get("button", "Click the keyboard button on the bar.")
+            start = tips.get("key", "Press {} or click the keyboard button on the bar.").format(key) if key else button
+            return start + tips.get("box", " Type your request and press Enter to send it. Escape closes the box.")
         if step["act"] == "skip":
             return self.skip()
         if step["act"] == "around":
@@ -396,7 +418,8 @@ class Hello:
         return line("around", "Sure, three things to try, one after the other. First: \u201c{}\u201d.", bare(self.shown))
 
     def told(self, step):
-        return {"skip": "No more tips", "around": "The first three things to try are back"}.get(step["act"], "Told you what fits here")
+        return {"skip": "No more tips", "around": "The first three things to try are back", "numbers": "Explained number labels",
+                "typing": "Explained how to type a request"}.get(step["act"], "Told you what fits here")
 
     # ---- after each request -----------------------------------------------
     def helped(self, r):

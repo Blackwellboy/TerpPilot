@@ -19,7 +19,8 @@ import small
 SHORT, LOAD = 8, 180                # seconds: the longest wait for a busy server, and for one that loads its model
 KEEP, AHEAD = 1800, 60              # seconds after the last answer in which a model is kept loaded, and how long before Ollama lets go it is asked not to
 LOADING = re.compile(r"(?i)(?<!error )(?<!error while )(?<!error when )(?<!failed )(?<!failure )\bloading (?:the |a )?model|\bmodel is (?:still |currently )?(?:loading|being loaded)\b")
-EMPTY = re.compile(r"(?i)\bno models? (?:is |are |was )?(?:currently )?loaded|\bno loaded models?\b")
+EMPTY = re.compile(r"(?i)\bno models? (?:is |are |was )?(?:currently )?loaded\b|\bno loaded models?\b")
+UNLOADED = re.compile(r"(?i)\bmodel_not_loaded\b|\bmodel\b[^\r\n]{0,120}?\bnot (?:currently )?loaded\b")
 MEMORY = re.compile(r"(?i)requires more (?:system |gpu )?memory|out of memory|insufficient (?:system |gpu )?(?:memory|resources)")
 ROOM = re.compile(r"(?i)context_length_exceeded|exceed_context|context (?:length|size|window)|maximum context")
 PLACE = re.compile(r"(?i)(?:page|file|endpoint|path|route) not found|unexpected endpoint|['\"]detail['\"]: ?['\"]not found|<html")
@@ -79,10 +80,14 @@ def span(s):
 
 def setting(e, who, name=""):
     """What he has to put right in the server or in the setup, where whynot.py knows it only by its number. Nothing for all the rest."""
-    text, who = said(e), who[:1].upper() + who[1:]
-    if EMPTY.search(text):
+    text, who, n = said(e), who[:1].upper() + who[1:], status(e)
+    if n in (401, 402, 403, 429):              # access and limits come first, even if the error mentions a model
+        return ""
+    if (EMPTY.search(text) or UNLOADED.search(text)) and not (MEMORY.search(text) or LOADING.search(text)):
+        if not EMPTY.search(text):
+            return f"{who} answers, but {name or 'the selected model'} is not loaded. Load it there, then ask me again."
         return f"{who} has no model loaded. Load {name or 'one'} there, then ask me again."
-    if status(e) == 404 and PLACE.search(text):
+    if (n == 404 and PLACE.search(text)) or (n in (400, 405) and re.search(r"(?i)unexpected endpoint|unknown route", text)):
         return f"{who} answers, but no model is asked at that address. Check the address in the settings."
     return ""
 
@@ -117,7 +122,7 @@ class Tries:
                 self.since = time.monotonic()
                 tell(f"{self.where} is still loading the model. I go on when it is ready.", True)
             return time.monotonic() - self.since < LOAD and self.rest(1)
-        if self.once or (n >= 500 and (MEMORY.search(text) or EMPTY.search(text) or full(e))):
+        if self.once or (n >= 500 and (MEMORY.search(text) or EMPTY.search(text) or UNLOADED.search(text) or full(e))):
             return False
         if n in (429, 503, 529):
             wait = 2 if wait is None else wait

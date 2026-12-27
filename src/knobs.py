@@ -697,38 +697,79 @@ def menu(window, path, row=None, check=lambda: None):
     if row is None and (done := bar(top, path, window, check)) is not None:
         return done
     before, shown = tops(window.at["pid"]), []
+    opened = None
+
+    def state_of(pattern):
+        with contextlib.suppress(COMError):
+            return pattern.CurrentExpandCollapseState
+
+    def late_popup():
+        """Stop can arrive after a right click, before the menu is visible.
+        Only dismiss a single new, native menu of this exact window."""
+        from chords import Focus
+        pid = w.DWORD()
+        thread = u.GetWindowThreadProcessId(top, c.byref(pid))
+        if not thread or pid.value != window.at["pid"]:
+            return None
+        candidates = [h for h in tops(pid.value) if h not in before and native.kind(h) == POPUP
+                      and u.GetWindowThreadProcessId(h, None) == thread]
+        if len(candidates) != 1:
+            return None
+        info = Focus(c.sizeof(Focus))
+        if not u.GetGUIThreadInfo(thread, c.byref(info)) or not info.flags & 4:  # GUI_INMENUMODE
+            return None
+        if (info.menu or info.active) != top:
+            return None
+        h = candidates[0]
+        if (u.GetWindowThreadProcessId(h, c.byref(pid)) == thread and pid.value == window.at["pid"]
+                and native.kind(h) == POPUP and u.GetWindowThreadProcessId(top, None) == thread):
+            return h
 
     def popped(wait=3):
         """The menu that just came up: its window, and what is in it. On a slow PC that takes a while, and one that came after nobody waited any more would stay open."""
         end = time.perf_counter() + wait
         while time.perf_counter() < end:
+            try:
+                check()
+            except BaseException:
+                if not shown:                   # leave() already owns the open menus
+                    with contextlib.suppress(Exception):   # never mask Stop with a cleanup error
+                        # A WinForms dropdown and its shadow have no owner HWND.
+                        # Ask only the exact menu we expanded, never scan other windows on Stop.
+                        if opened is not None and state_of(opened) == 1:
+                            opened.Collapse()
+                        elif late := until(late_popup, .25):
+                            shown.append(late)
+                raise
             for h in tops(window.at["pid"]):
                 if h in before:
                     continue
                 try:
                     if native.kind(h) == POPUP:
-                        menu = send(h, 0x1E1)
-                        got = entries(menu)
+                        menu_handle = send(h, 0x1E1)
+                        got = entries(menu_handle)
                     else:
-                        menu = None
+                        menu_handle = None
                         got = [(e.CurrentName or "", bool(e.CurrentIsEnabled), e) for e in elements(uia()[0].ElementFromHandle(h), MENUITEM)]
                 except (ValueError, COMError):      # a tip that went away again, or it is not drawn yet
                     continue
                 if got:
                     before.append(h)
                     shown.append(h)
-                    return h, got, menu
-            check()
+                    return h, menu_handle, got
             time.sleep(.015)
-        return None, [], None
+        return None, None, []
 
     def leave():
-        for h in reversed(shown):
-            for _ in range(20):
-                if not u.IsWindowVisible(h):
-                    break
+        # One Escape per menu. On a slow menu a queue of them can reach its owner.
+        while shown:
+            h = shown.pop()
+            if u.IsWindowVisible(h):
                 u.PostMessageW(h, 0x100, ESCAPE, 1)
-                time.sleep(.02)
+                if not until(lambda: not u.IsWindowVisible(h), .4):
+                    shown.clear()
+                    return False
+        return True
     f = frame(row) if row else None
     if row is None:
         items = [r for r in window.rows.values() if r["role"] == "MenuItem"]
@@ -736,6 +777,8 @@ def menu(window, path, row=None, check=lambda: None):
         el = element(window, first[0]) if len(first) == 1 else None
         if not el or not (expand := opener(el)):
             return None
+        if state_of(expand) == 0:               # don't close one that was already open
+            opened = expand
         check()
         expand.Expand()
         left, said = path[1:], path[:1]
@@ -753,14 +796,15 @@ def menu(window, path, row=None, check=lambda: None):
         left, said = list(path), []
     try:
         while True:
-            h, got, m = popped(.8 if row is None and len(said) == 1 else 3)        # the first from a bar: there is another way for those
+            h, m, got = popped(.8 if row is None and len(said) == 1 else 3)        # the first from a bar: there is another way for those
             if not got:
                 if row is None and len(said) == 1:
                     return None
                 raise ValueError(f"no menu came up for {(row or {}).get('label') or said[-1]!r}")
             if not left:
                 window.ticks = {x[0] for k, x in enumerate(got) if ticked(m or x[2], k)}
-                leave()
+                if not leave():
+                    raise ValueError("the menu is still open")
                 return [said + [x[0]] for x in got if x[0]]
             name = left.pop(0)
             i = one(name, [x[0] for x in got], "in this menu")
@@ -769,9 +813,11 @@ def menu(window, path, row=None, check=lambda: None):
                 raise ValueError(f"{got[i][0]!r} is greyed out right now")
             check()
             deep = got[i][2] if m else opener(got[i][2])
-            if left and not deep:
+            if left and not deep:                  # don't run a command while looking for its submenu
                 raise ValueError(f"{said[-1]!r} has no menu behind it")
-            if m:                                   # it listens to the keys its program gets, whichever window is in front
+            if m:                                  # it listens to the keys its program gets, whichever window is in front
+                if send(h, 0x1E1) != m:
+                    raise ValueError("the menu changed before that could be chosen")
                 had = ticked(m, i)
                 check()
                 send(h, 0x1E5, i)
@@ -784,12 +830,15 @@ def menu(window, path, row=None, check=lambda: None):
                     if not until(lambda: lit() != at, 1.5):
                         break
                     check()
-                now = entries(m) if send(h, 0x1E1) == m else []
-                if i >= len(now) or now[i] != got[i] or one(name, [x[0] for x in now], "in this menu") != i or lit() != i:
-                    raise ValueError(f"{got[i][0]!r} could not be picked in this menu")
                 check()
-                if not u.PostMessageW(h, 0x100, RIGHT if deep else ENTER, 1):
+                if lit() != i:
                     raise ValueError(f"{got[i][0]!r} could not be picked in this menu")
+                # Require the same handle, command IDs, names and availability.
+                # Only one Enter or Right may be queued for this choice.
+                if send(h, 0x1E1) != m or entries(m) != got or lit() != i:
+                    raise ValueError("the menu changed before that could be chosen")
+                if not u.PostMessageW(h, 0x100, RIGHT if deep else ENTER, 1):
+                    raise ValueError("the menu did not take the key")
             else:
                 el = got[i][2]
                 had = None if deep else ticked(el, i)
