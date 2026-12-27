@@ -3543,9 +3543,7 @@ class TerpPilot:
             glance, had, rethink = None, len(self.steps), False
             source_square, before_square = "", None
             actions = []
-            batch = horizon.batch_view(self.window, goal) if progress and not (game or mode) else None
-            if batch:
-                progress.bind_batch(batch, goal)
+            batch = progress.view(self.window, goal) if progress and not (game or mode) else None
             departed = None
             lines.telling, lines.reading, self.lines = self.telling, not goal, lines
             self.lap("places")
@@ -3780,7 +3778,7 @@ class TerpPilot:
                         if counted_edit and step["do"] == "type":
                             counted_edit = not (getattr(self.window, "term", None)
                                                 or native.kind(self.window.at["window_id"]) == terminal.MINTTY)
-                        prior = progress.before(self.window, step, goal, mode) if progress and not game and not counted_edit else None
+                        prior = progress.snapshot(self.window, step, goal, mode) if progress and not game and not counted_edit else None
                         if prior and progress.already_inserted(goal, step, prior, actions, observed_fields):
                             self.drop()
                             return finish("ask", which_edit)
@@ -3816,11 +3814,11 @@ class TerpPilot:
                         activation = (batch and step["do"] == "key"
                                       and key_name(str(step.get("keys", "")), hasattr(self.window, "tap"))
                                       .casefold().split("+")[-1] in ("enter", "return", "space", "spacebar"))
-                        if batch and (step["do"] in ("click", "point") or activation):
+                        if batch and (step["do"] in ("click", "point", "menu") or activation):
                             if len(self.steps) > had:
                                 ending = dict(do="look")  # Read the result of the first press before another.
                                 continue
-                            if reason := horizon.batch_blocked(batch):
+                            if reason := progress.blocked(batch):
                                 return finish("unproven", reason)
                             if step["do"] == "point":
                                 return finish("unproven", "I need a numbered control to verify that press against the count.")
@@ -3835,7 +3833,7 @@ class TerpPilot:
                                 index, field = focused()
                                 original = dict(field)
                             else:
-                                index, original = step["id"], row
+                                index, original = step.get("id"), row
                             def recheck(resolved):
                                 # Approval or a highlight can outlive the count and control it referred to.
                                 try:
@@ -3843,11 +3841,15 @@ class TerpPilot:
                                 except Stop as e:
                                     raise CountChanged("I couldn't read the current count.") from e
                                 self.check()
-                                latest = horizon.batch_view(self.window, goal)
-                                if latest and (reason := horizon.batch_blocked(latest)):
+                                latest = progress.view(self.window, goal)
+                                if latest and (reason := progress.blocked(latest)):
                                     raise CountChanged(reason)
                                 if latest != batch or not horizon.current_rows(self.window):
                                     raise CountChanged("The count or the target changed while I was planning.")
+                                if resolved["do"] == "menu" and index is None:
+                                    if not resolved.get("path") or resolved["path"] not in self.window.known():
+                                        raise CountChanged("I couldn't verify the menu command against the count.")
+                                    return None
                                 if activation:
                                     at, current = focused()
                                 else:
@@ -3863,7 +3865,7 @@ class TerpPilot:
                             # Only the resolved step can reserve this insertion.
                             def reserve_set(resolved):
                                 nonlocal prior
-                                prior = progress.before(self.window, resolved, goal, mode)
+                                prior = progress.snapshot(self.window, resolved, goal, mode)
                                 if not prior or progress.already_inserted(goal, resolved, prior, actions, observed_fields):
                                     raise small.Which(which_edit)
                             pin["before_setting"] = reserve_set
@@ -3985,10 +3987,9 @@ class TerpPilot:
                         self.steps.append(dict(step, ms=0))
                         self.served += 1
                         if progress and not (game or mode):
-                            batch = horizon.batch_view(self.window, goal)
+                            batch = progress.view(self.window, goal)
                             if batch:
                                 # The rest of the reply predates this window's count.
-                                progress.bind_batch(batch, goal)
                                 ending = dict(do="look")
                     elif step.get("do") in ("look", "done", "ask", "fail") or desktop and (step.get("do") in MOVES or step.get("do") == "more"):
                         ending = step
@@ -4147,7 +4148,7 @@ class TerpPilot:
                     return finish("stopped", "")
                 except Stop:
                     return finish("unproven", "I couldn't check the final count.")
-                current = horizon.batch_view(self.window, goal)
+                current = progress.view(self.window, goal)
                 if batch[1] and (not current or not current[1] or current[0] != batch[0]):
                     return finish("unproven", "I couldn't check the latest count in the original window.")
                 if gap := batch_gap():

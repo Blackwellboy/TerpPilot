@@ -2490,6 +2490,7 @@ def scene(window):
 
 QUANTITY = r"(?:\d{1,8}|\d{1,3},\d{3}|\d{1,2},\d{3},\d{3})"
 COUNTED = re.compile(rf"([a-z]{{3,}}ed) ([a-z]{{3,}}?)s? #?({QUANTITY})(?:(?: of | */ *)({QUANTITY}))?[.!]?", re.I)
+AMOUNT_FIRST = re.compile(rf"([a-z]{{3,}}ed) ({QUANTITY})(?: of | */ *)({QUANTITY}) ([a-z]{{3,}}?)s?[.!]?", re.I)
 BATCH_START = r"^(?:please )?(?:(?:can|could|will|would) you (?:please )?)?(?:(?:finish|continue|keep) )?"
 BATCH_AMOUNT = rf"(?:(?:all|of|the|these|those|my|next|last|first|remaining|another|exactly)\s+)*({QUANTITY})\s+"
 
@@ -2667,16 +2668,22 @@ def current_rows(window):
             and (bool(getattr(window, "url", "")) or not getattr(window, "old", False)))
 
 
-def counted(window, goal, standing):
+def counted(window, goal, standing, additional=None, source=None):
     reports = {}
-    for key, n, reported in batch_reports(window, goal, standing):
-        reports.setdefault(key, set()).add((n, reported))
+    for key, n, reported, origin in batch_reports(window, additional.request if additional else goal, standing):
+        reports.setdefault(key, set()).add((n, reported, origin))
     for key, values in reports.items():
         if len(values) != 1:
             continue
-        (n, reported), = values
-        if reported is None or key[2] is None or reported == key[2]:
-            yield key, n
+        (n, reported, origin), = values
+        if source is not None and source != origin:
+            continue
+        if additional:
+            if not additional.accepts(n, reported):
+                continue
+        elif reported is not None and key[2] is not None and reported != key[2]:
+            continue
+        yield key, n
 
 
 def batch_reports(window, goal, standing, *, include_conflicts=False):
@@ -2690,11 +2697,15 @@ def batch_reports(window, goal, standing, *, include_conflicts=False):
     original = unicodedata.normalize("NFC", goal)
     title = unicodedata.normalize("NFC", getattr(window, "title", "") or "")
     goal = QUOTED.sub(lambda m: "…" * len(m[0]), original).translate(PUNCTUATION)
-    for row in window.rows.values():
+    for index, row in window.rows.items():
         if row.get("role") not in ("Text", "StatusBar"):
             continue
-        if match := COUNTED.fullmatch(str(row.get("label") or "").lower()):
-            verb, unit, number, of = match.groups()
+        label = " ".join(str(row.get("label") or "").lower().split())
+        if match := COUNTED.fullmatch(label) or AMOUNT_FIRST.fullmatch(label):
+            if match.re == COUNTED:
+                verb, unit, number, of = match.groups()
+            else:
+                verb, number, of, unit = match.groups()
             n = int(number.replace(",", ""))
             reported = int(of.replace(",", "")) if of else None
             if not include_conflicts and reported is not None and n > reported:
@@ -2712,7 +2723,11 @@ def batch_reports(window, goal, standing, *, include_conflicts=False):
                     continue
             if total is None and re.search(rf"\b(?:not|never|don't)\s+{action}", goal, re.I):
                 continue
-            yield (verb, unit, total, batch), n, reported
+            # A line in another panel can repeat the exact same count. A
+            # native element index alone can also be reused after a redraw.
+            identity = (row.get("automation_id"), row.get("runtime_id"), row.get("parent_index"))
+            origin = row.get("role"), repr(identity), index if not any(identity[:2]) else None
+            yield (verb, unit, total, batch), n, reported, origin
 
 
 TIMECODE = r"[0-9]{1,2}:[0-5][0-9]:[0-5][0-9](?:[.,][0-9]{1,3})?"
@@ -2894,28 +2909,62 @@ def batch_view(window, goal):
         return None
     here = batch_name(getattr(window, "title", "") or "")
     observed = set()
-    for key, n, reported in batch_reports(window, goal, False, include_conflicts=True):
+    for key, n, reported, origin in batch_reports(window, goal, False, include_conflicts=True):
         verb, unit, total, name = key
         # Finding, typing or explaining an instruction is not the instruction.
         if not re.match(rf"{BATCH_START}{operation(verb)}\s+", order(goal), re.I):
             continue
         if name and not re.search(r"(?<!\w)" + re.escape(batch_name(name)) + r"(?!\w)", here):
             continue
-        observed.add((key, n, reported))
+        observed.add((key, n, reported, origin))
     if observed or re.fullmatch(rf"{BATCH_START}(?:render(?:ing)?|review(?:ing)?|scan(?:ning)?|check(?:ing)?) "
                                 rf"{BATCH_AMOUNT}[a-z]+[.!?]?", order(goal), re.I):
         return target(window), frozenset(observed)
 
 
-def batch_blocked(view):
+class Additional(NamedTuple):
+    """One fixed origin for 'another 3', even if the app redraws or loses the count."""
+    request: str
+    start: int
+    capacity: int | None
+
+    @classmethod
+    def read(cls, window, goal):
+        match = re.fullmatch(rf"{BATCH_START}(render(?:ing)?|review(?:ing)?|scan(?:ning)?|check(?:ing)?) "
+                             rf"(another |(?:the )?next )?({QUANTITY}) (more )?"
+                             r"(layers?|frames?|pages?|rows?|files?|documents?)[.!?]?", order(goal), re.I)
+        if not match or not (match[2] or match[4]):
+            return None
+        action, _, number, _, units = match.groups()
+        amount = int(number.replace(",", ""))
+        request = f"{action} {number} {units}"
+        view = batch_view(window, request)
+        if not amount or not view or len(view[1]) != 1 or not current_rows(window):
+            return cls(request, -1, None)
+        (_, start, capacity, _), = view[1]
+        total = start + amount
+        if total > 99999999 or capacity is not None and total > capacity:
+            return cls(request, -1, capacity)
+        return cls(f"{action} {total} {units}", start, capacity)
+
+    def accepts(self, n, reported):
+        return 0 <= self.start <= n and self.capacity == reported
+
+
+def batch_blocked(view, additional=None, *, pressing=True):
     """A contradictory count or reached target never permits a queued press."""
     _, observed = view
+    if additional and (additional.start < 0 or not observed):
+        return "I couldn't verify the starting count and enough remaining items for that request."
     if len(observed) > 1:
         return "The window shows different counts. I couldn't verify the requested total."
-    for (_, unit, total, _), n, reported in observed:
-        if reported is not None and reported != total:
+    for (_, unit, total, _), n, reported, _ in observed:
+        if additional:
+            if not additional.accepts(n, reported):
+                return "The starting count or the available total changed. I couldn't verify the extra items."
+        elif reported is not None and reported != total:
             return f"The window reports a total of {reported}. I couldn't verify the requested {total}."
-        if n >= total:
+        if n > total or pressing and n == total:
             return f"The window shows {unit} {n} of {total}. I stopped before pressing again."
 
 
@@ -2934,11 +2983,12 @@ class Progress:
         self.limit, self.receipts = MOST, deque(maxlen=RECENT)
         self.counts, self.edits = {}, set()
         self.batch_target, self.initial_counts, self.last_credit = None, {}, None
-        self.bound_goal = None
+        self.request, self.additional, self.bound_goal = None, None, None
+        self.counter = None
         self.shown_total = ""
 
     @staticmethod
-    def before(window, step, goal, mode):
+    def before(window, step, goal, mode, additional=None, source=None):
         """Snapshot only the action's target. Never keep field contents here."""
         if step["do"] in ("set", "type"):
             i = step.get("id") if step["do"] == "set" else next((i for i, r in window.rows.items() if r.get("focused")), None)
@@ -2952,20 +3002,44 @@ class Progress:
                 if before and before[0] == step.get("id"):
                     # This may renew patience, never the overall batch limit.
                     return target(window), "timecode", (button, field, milliseconds(end), direction, before)
-            counts = dict(counted(window, goal, mode))
+            counts = dict(counted(window, goal, mode, additional, source))
             if counts or not mode and re.match(rf"{BATCH_START}[a-z]+ {BATCH_AMOUNT}", order(goal), re.I):
                 return target(window), "click", counts
 
-    def bind_batch(self, view, goal):
-        """Only a report matching the requested job can pin it to a window."""
+    def snapshot(self, window, step, goal, mode):
+        if mode:
+            return self.before(window, step, goal, mode)
+        return self.before(window, step, goal, mode, self.additional, self.counter)
+
+    def view(self, window, goal):
+        """Pin the first count for this request before asking the planner."""
+        if self.request != goal:
+            self.request = goal
+            self.additional = Additional.read(window, goal) if window and re.search(r"\d", goal) else None
+            self.bound_goal, self.batch_target, self.initial_counts, self.last_credit = None, None, {}, None
+            self.counter = None
+        view = batch_view(window, self.additional.request if self.additional else goal)
         if view and view[1] and self.bound_goal != goal:
             self.bound_goal, self.batch_target = goal, view[0]
-            self.initial_counts = {key: n for key, n, _ in view[1]}
+            self.initial_counts = {key: n for key, n, _, _ in view[1]}
+            if len(view[1]) == 1:
+                self.counter = next(iter(view[1]))[3]
+        if not view and (self.additional or self.bound_goal == goal):
+            return target(window), frozenset()
+        return view
+
+    def blocked(self, view, *, pressing=True):
+        if self.initial_counts and (not view[1] or view[0] != self.batch_target):
+            return "I couldn't check the latest count in the original window."
+        if self.counter is not None and any(origin != self.counter for _, _, _, origin in view[1]):
+            return "I couldn't verify the count in the original control."
+        return batch_blocked(view, self.additional, pressing=pressing)
 
     def clicked(self, prior):
         # A new click needs its own evidence before a retry. The counter
         # may appear for the first time on the next read.
-        self.batch_target, _, self.initial_counts = prior
+        if not self.initial_counts:
+            self.batch_target, _, self.initial_counts = prior
         self.last_credit = None
 
     def incomplete_batch(self, window, goal, *, cold=False):
@@ -2979,19 +3053,19 @@ class Progress:
             if self.initial_counts or any(place == self.batch_target for place, _ in self.counts):
                 return False, "I couldn't check the latest count in the original window."
             return None
-        view = batch_view(window, goal)
+        view = batch_view(window, self.additional.request if self.additional else goal)
+        if self.additional and not view:
+            return False, "I couldn't verify the extra items."
         if view and not current_rows(window):
             return False, "I couldn't check the latest count in the original window."
         if not view or not view[1]:
-            if self.initial_counts and (view or self.bound_goal == goal):
+            if self.additional or self.initial_counts and (view or self.bound_goal == goal):
                 return False, "I couldn't check the latest count in the original window."
             return None
-        if len(view[1]) != 1:
-            return False, batch_blocked(view)
-        (key, n, reported), = view[1]
+        if reason := self.blocked(view, pressing=False):
+            return False, reason
+        (key, n, reported, _), = view[1]
         verb, unit, total, _ = key
-        if reported is not None and reported != total or n > total:
-            return False, batch_blocked(view)
         if n == total:
             self.shown_total = f"The window shows {unit} {n} of {total}."
             return None
@@ -3007,7 +3081,7 @@ class Progress:
         if action != "click" or step.get("do") != action or where != target(window):
             return False
         repeated = False
-        for key, n in counted(window, goal, False):
+        for key, n in counted(window, goal, False, self.additional, self.counter):
             if key not in before or n == before[key]:
                 continue
             if n > self.counts.get((where, key), -1):
@@ -3026,7 +3100,7 @@ class Progress:
                 # A finite counter earns time only beyond its verified high
                 # point, even after a cycle longer than the scene history.
                 receipt = None
-                for key, n in counted(window, goal, mode):
+                for key, n in counted(window, goal, mode, self.additional if not mode else None, self.counter if not mode else None):
                     high = max(self.counts.get((where, key), -1), before.get(key, -1))
                     # The initial value and a jump set a floor, even when no turn
                     # was earned. Recovering from a redraw is not new progress.
