@@ -922,6 +922,51 @@ class Apps:
 
     # -- windows --
 
+    def unique_owner(self, bundle: str) -> App | None:
+        """Only an installed identity, never owner()'s learned names or tie-breakers."""
+        n = bundle.lower().removesuffix(".desktop")
+        if not n:
+            return None
+        self.refresh()
+        with self._lock:
+            # _classes only keeps its first hit. A second declaration, even a
+            # hidden one, makes this window ambiguous.
+            owner = None
+            for a in self._all.values():
+                key = a.id.lower()
+                if n in (key, key.rsplit(".", 1)[-1], a.wmclass.lower()) or key == n.replace(" ", "-"):
+                    if owner:
+                        return None
+                    owner = a
+            programs = self._programs.get(n, ())
+            if not owner:
+                if len(programs) != 1:
+                    return None
+                owner = programs[0]
+
+            argv = _bare(owner.exec)
+            program_name = os.path.basename(argv[0]) if argv else ""
+            fields = ("%u", "%U", "%f", "%F")
+            main = program_name == n and all(arg in fields for arg in argv[1:])
+            for other in programs:
+                if other is owner:
+                    continue
+                # Only KDE's module shortcuts identify the same settings app.
+                # Other hidden modes (e.g. a terminal profile) can own this window.
+                if not (main and n == "systemsettings" == owner.id.lower() and not owner.hidden
+                        and other.hidden and not other.wmclass and re.fullmatch(r"kcm_[A-Za-z0-9][A-Za-z0-9_-]*", other.id)
+                        and other.exec == [argv[0], other.id]):
+                    return None
+
+            # Steam is both a native client and a wrapper for games. Only the
+            # client itself can identify its window by the wrapper's name.
+            if any(arg == "-applaunch" or arg.lower().startswith("steam://") for arg in argv):
+                return None
+            if n in _WRAPPERS or re.fullmatch(r"python[\d.]*", n) or program_name == "steam":
+                if not (main and n == "steam" and owner.id.lower() == owner.wmclass.lower() == n):
+                    return None
+            return owner
+
     def owner(self, pid: int = 0, *names: str) -> App | None:
         """The app a window belongs to: by its app id or its class, whatever is known, and by its process."""
         self.refresh()

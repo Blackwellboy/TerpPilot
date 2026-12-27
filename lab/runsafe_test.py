@@ -107,7 +107,10 @@ ok("none of the short words about a run or a routine is taken from it", not any(
 host.said, host.yes, n, had, state = "go on", False, len(host.asked), list(host.did), json.dumps(h.state["course"]); [serve(h, **x, sign=h.sign) for x in SHAPES]; [serve(h, act="course", how=how, step=2, sign=h.sign) for how in ("resume", "skip", "again", "over", "from", "pause", "forget")]
 ok("and with the right sign each is still asked about or refused", len(host.asked) == n + 7 and h.steps("stream mode") == FOUR and not h.lesson.open() and host.did == had and json.dumps(h.state["course"]) == state, (host.asked[n:], host.did))
 host.yes = True; host.answers.clear(); host.more.clear(); serve(h, act="course", how="resume"); over(h); ok("after his yes at the PC it goes on, still as what a phone asked for", host.did[len(had):] == FOUR[2:] and all(x.get("phone") is True for x in host.more), (host.did, host.more))
-host.more.clear(); h.state["routines"]["check"] = dict(steps=["if it says Ready, press Send, otherwise open Twitch"]); h.names["check"] = "check"; h.window = "Ready"; say(h, "start check"); ok("also what an if decides", host.did[-1] == "press Send" and host.more == [dict(phone=True)], (host.did[-2:], host.more))
+host.more.clear(); h.state["routines"]["check"] = dict(steps=["if it says Ready, press Send, otherwise open Twitch"]); h.names["check"] = "check"; h.window = "Ready"; say(h, "start check")
+still = host.more[0].get("still") if host.more else None
+ok("also what an if decides", host.did[-1] == "press Send" and host.more == [dict(phone=True, still=still)] and callable(still) and still(), (host.did[-2:], host.more))
+h.stop(); ok("a phone step still in line can be stopped", callable(still) and not still())
 host.by_phone = False; h.lesson.begin("rent"); host.by_phone = True; say(h, "open the bank"); ok("what it asks for is no step of a lesson at the PC", h.lesson.open() and not h.lesson.noted, h.lesson.noted); h.close()
 
 # ---- the sign: made for one step of his, and seen by nobody

@@ -30,6 +30,7 @@ CHROME_TAB = re.compile(r"(?:(?:hey|terp ?pilot|terp|please|can you|could you|wo
 
 _START = re.compile(r"^(?:(?:hey|hi|okay|ok|alright|all right|cool|perfect|nice|great|now|and|then|so|yo|please|terp ?pilot|terp|just|also|here|man|bro|dude|actually|uh|um|uhm|er|hmm|oh|well|quickly|thanks|thank you|gotcha|got it|sorry|my bad|"
                     r"like(?= (?:can|could|just|uh|um|go|open|close|click|play|search|scroll|refresh|reload|pause|start|keep|turn|show)\b)|"
+                    r"(?:how about|i (?:want|need) you)(?= (?:open|launch|play|scroll) )|"
                     r"no|yeah|yep|yes|can you|could you|would you|will you|can i get you to|i want you to|i need you to|i'd like you to|i would like you to|i want to|i'd like to|let's|lets|go ahead and|try to|try and) )+")
 _POLITE = r"please|too|as well|for me|now|right now|real quick|real fast|quickly|thanks|thank you|thanks (?:so much|a lot)|thank you (?:so much|very much)|bro|man|dude|mate|buddy|terp ?pilot|terp|if you (?:can|could|don't mind|would)|if possible|(?:can|could|will|would) you"
 _END = re.compile(rf"(?: (?:{_POLITE}|on (?:the|this|that) (?:page|screen|site|website)|(?:in|on) (?:the|my|that) (?:\w+ )?tab|(?:in|on|from|using|with) (?:google )?(?:chrome|chromium|firefox|brave)|"
@@ -124,7 +125,7 @@ _FIXED: list[tuple[re.Pattern, dict]] = [(re.compile(p), step) for p, step in (
     (r"(?:scroll |go )?(?:all the way )?(?:down )?to the (?:very )?bottom(?: of (?:the|this) page)?|(?:scroll |go )all the way down", dict(do="scroll", way="bottom")),
     (r"(?:next|skip)(?: (?:to the )?(?:next )?(?:song|track))|skip(?: this| this one| that| it)?|(?:play )?(?:the )?next (?:song|track)", _pc("next")),
     (r"(?:(?:play |go (?:back )?to )?(?:the )?)?(?:previous|last) (?:song|track)|go back a (?:song|track)", _pc("previous")),
-    ("pause" + _SONG, _pc("pause")), ("(?:resume|unpause)" + _SONG + "|play(?: (?:it|music|the music|my music|the video|the song))", _pc("play")),
+    ("pause" + _SONG, _pc("pause")), ("(?:resume|unpause)" + _SONG + "|play(?: (?:it|music|the music|my music|the video|the song|a song))", _pc("play")),
     (rf"mute(?: (?:it|this|that|(?:the |my )?(?:sound|volume|{_PC}|video|stream|music|audio|speakers?)))?|turn (?:the )?(?:sound|audio) off|turn off (?:the )?(?:sound|audio)|sound off", _pc("mute")),
     (rf"unmute(?: (?:it|this|that|(?:the |my )?(?:sound|volume|{_PC}|video|stream|music|audio|speakers?)))?|turn (?:the )?(?:sound|audio) (?:back )?on|turn on (?:the )?(?:sound|audio)|sound on", _pc("unmute")),
     (r"mute (?:my |the )?(?:mic|microphone)|turn (?:off (?:my |the )(?:mic|microphone)|(?:my |the )(?:mic|microphone) off)", _pc("mute microphone")),
@@ -490,7 +491,8 @@ _VERBS = (r"(?:hit|press) (?:play|pause|enter|return)|rewind|untick|uncheck|tick
 # One of what was found: "pick a song", "choose the second one". But "compare and choose a laptop" is all one search.
 _RESULT = r"(?:(?:the|a|an|any|some|me|one of) )*(?:\w+ )?(?:ones?|songs?|videos?|results?|links?|tracks?|playlists?|albums?|mix|something|whatever|first|second|third|last)\b"
 _THEN = re.compile(rf"(?i)[\s,.;]*\b(?:and then|and|then)\b,?\s+(?=(?:(?:can|could) you |please |also |just |go ahead and |maybe )*((?:pick|choose|select)(?= {_RESULT})|(?:{_VERBS})\b))")
-_SENTENCE = re.compile(r"(?i)[.!;]+\s+(?=(?:(?:can|could) you |please |also |just |then |now )*(open|go to|click|play|pause|search|scroll|close|switch|mute|refresh|reload|tell me|read|show me|press|maximi[sz]e|minimi[sz]e|turn|set)\b)")
+_NEXT_ORDER = r"(?:(?:can|could) you |please |also |just |then |now )*(open|go to|click|play|pause|search|scroll|close|switch|mute|refresh|reload|tell me|read|show me|press|maximi[sz]e|minimi[sz]e|turn|set)\b"
+_SENTENCE = re.compile(rf"(?i)[.!;]+\s+(?={_NEXT_ORDER})")
 _FIRM = re.compile(r"^(?:open|launch|go to|go back|click|play|pause|search|scroll|close|switch to|mute|unmute|refresh|reload|turn|set|maximi[sz]e|minimi[sz]e)\b")
 _AFTER_SEARCH = frozenset(("tell", "open", "click", "play", "read", "scroll", "what", "summarize", "explain", "give", "pick", "choose", "select", "hit play", "press play"))
 # Words to be written, a note, and something for a list run to the end of what is said. None of these is taken apart.
@@ -634,11 +636,139 @@ def _typed(text: str, screen, rows) -> dict | None:
     m = _TYPE.match(text)
     if not m or screen is None:
         return None
-    what, colon = m[3], bool(m[2])
+    return _type_words(m[3], screen, rows, m[1].lower() == "write", bool(m[2]))
+
+
+def _writing_to_file(text: str) -> bool:
+    for m in re.finditer(r"(?i)\b((?:to|in|into)(?: (?:a|the|my|this))?) (\S+)", text):
+        word = m[2].rstrip(".,;!?")
+        # A bare recipient can be a dotted handle. "Into" or a determiner
+        # still points at a destination, even when its name begins with @.
+        if m[1].casefold() == "to" and re.fullmatch(r"@[\w.-]+", word):
+            continue
+        # Match the whole token: a decimal or handle is text, but 12.50.csv
+        # and @team/notes.txt still name destinations.
+        if re.fullmatch(r"(?i)(?:[^@/\\]+@[^@/\\]+|https?://\S+|(?:[a-z]\.)+[a-z]|\d{1,2}/\d{1,2}(?:/\d{2,4})?"
+                        r"|[+\-−]?[$£€¥]?\d+(?:,\d{3})*\.\d+(?:[ap]\.?m)?)", word):
+            continue
+        if word.casefold() in ("file", "document") or "/" in word or "\\" in word or re.fullmatch(r"\S+\.\w+", word):
+            return True
+    return False
+
+
+def _typing_clauses(text: str) -> list[str]:
+    # Only for classification. Keep a title with its name and preserve the
+    # original text for typing, including punctuation and abbreviations.
+    text = re.sub(r"(?i)\b(dr|mr|mrs|ms|prof|rev)\.(?=\s+\w)", r"\1", text)
+    return [clean(c) for c in re.split(r"[.!?;]+\s+", text)]
+
+
+def _schedule(at: str) -> bool:
+    """A day, optionally followed by its calendar date and a time."""
+    at = re.sub(r"(?<=\d)(?=[ap]m\b)", " ", at)
+    day = when.DAY.match(at.removeprefix("next "))
+    if at.startswith("next ") and not (day and day["week"]):
+        return False
+    if day:
+        at = day.string[day.end():].strip()
+        if day["week"] and (date := when.DAY.match(at)) and (date["mon"] or date["mon2"]):
+            at = at[date.end():].strip()
+    return not at or bool(when.TIME.fullmatch(at))
+
+
+def _statement(said: str, *, note: bool = False) -> bool:
+    """Look for a predicate after a short subject. Notes also permit shorthand."""
+    rest = re.sub(r"^(?:the|this|that|my|our) ", "", said)
+    if _ABOUT.match(rest) or _QUESTION.match(rest):
+        return False
+    for i in range(3):
+        word, _, rest = rest.partition(" ")
+        if not rest or word in _UNFINISHED or word == "about":
+            return False  # don't borrow a predicate from the topic of a request
+        if i and (word in ("i", "we", "you", "he", "she", "it", "they") or _QUESTION.match(word)):
+            return False  # a new subject, as in "the steps I have to follow"
+        if re.match(r"(?:is|are|was|were|has|have|had|will) \w", rest):
+            return True
+        if not note:
+            continue  # “Click Save changes at noon” is still an instruction
+        # A request for content needs a clear predicate (“steps are complete”).
+        # A participle alone can just qualify that content (“steps required”).
+        if word in ("steps", "instructions", "directions", "details", "requirements", "materials"):
+            return False
+        if re.fullmatch(r"[a-z]{3,}ed", rest):
+            return True
+        # Accept a shorthand schedule only with a day or time, not an infinitive.
+        if m := re.fullmatch(r"(?:[a-z]{3,}(?:ed|s) (?:to|at|on|in|for|from|by)|at) (.+)", rest):
+            return _schedule(m[1])
+    return False
+
+
+_REQUEST = re.compile(r"\b(?:please|(?:can|could|will|would) you) (?:(?:also|just|now|please) )*")
+_REPORTED = re.compile(r"(?:(?:the|my|our|your) )?\w+ (?:said|says|asked|wrote|replied|(?:hear|heard) (?:\w+ ){1,3}(?:say|ask)(?:ing)?) "
+                       rf"(?={_REQUEST.pattern})")
+
+
+def _another_instruction(text: str, clauses: list[str], screen) -> bool:
+    if _THEN.search(text):
+        return True
+    for i, clause in enumerate(clauses):
+        # Speech recognition can omit punctuation. Exempt only a request
+        # immediately attributed to a speaker within this same sentence.
+        speaker = _REPORTED.match(clause)
+        for m in _REQUEST.finditer(clause):
+            if not (i or m.start()) or speaker and speaker.end() == m.start():
+                continue
+            tail = clause[m.end():]
+            if re.match(rf"{_ORDERS}\b", tail) or _keys(tail):
+                return True
+        # A lone key command can be dictated. A second one needs clarification,
+        # regardless of which verb the keyboard shortcut recognizes.
+        for j, part in enumerate(re.split(r" (?:and|then) ", clause)):
+            if (i or j) and _keys(plain(part)):
+                return True
+        if not i or not (m := re.match(_NEXT_ORDER, clause)):
+            continue
+        tail = clause[m.start(1):]
+        if (_FIRM.match(plain(clauses[0]))
+                or re.fullmatch(r"(?:open|close|switch to|click) (?:the )?[\w.-]+(?: app| window| tab)?", tail)
+                or (tail.startswith("click ") and not _statement(tail)) or match(tail, screen=screen)):
+            return True
+    return False
+
+
+def paused_type(prefix: str, rest: str, screen) -> Step | None:
+    """Only the requested literal. An ambiguous continuation is never run."""
+    verb = words.typing_start(prefix)
+    if not verb or not clean(prefix).endswith(verb) or not rest.strip() or len(rest) > 1000:
+        return None
+    # The modifier itself can follow the pause. Keep “out of stock” and
+    # quoted modifiers literal, just as we keep a quoted command literal.
+    what = rest.strip()
+    modifier = re.match(r"(?i)(the words?|down)[:,]?\s+(.+)", what)
+    if modifier and (verb == "write" or modifier[1].lower() != "down"):
+        what = modifier[2]
+    clauses = _typing_clauses(what)
+    if not _QUOTED.fullmatch(what.strip(" .!")) and (_writing_to_file(what) or _another_instruction(what, clauses, screen)):
+        return None
+    # “Write” ... “Close the window” is a literal. A style or composition
+    # request such as “like a pirate” still needs clarification.
+    # “Down” is part of the verb, not proof that what follows is literal.
+    # A lone key command is a valid example to dictate, never a key to send.
+    exact = modifier and modifier[1].casefold() != "down"
+    said = clean(what)
+    write = verb == "write" and not exact and not (_FIRM.match(said) or _keys(said))
+    note = write and modifier is not None and _statement(clauses[0], note=True)
+    # “My friend said please ...” is reported speech even with a topic opener.
+    reported = verb in ("type", "type in") and bool(_REPORTED.match(clauses[0]))
+    step = _type_words(what, screen, lambda: screen.rows, write, note or reported or prefix.rstrip().endswith(":"))
+    return Step(step) if step and step["do"] == "type" else None
+
+
+def _type_words(what: str, screen, rows, write: bool, colon: bool) -> dict | None:
     q = _QUOTED.fullmatch(what.strip(" .!"))
     if q:
         what = q[1]
-    elif _QUOTED.search(what) or not colon and (_ABOUT.match(what) or m[1].lower() == "write" and not _OPENERS.match(what)) or _TRAILS.search(what) or "?" in what and m[1].lower() == "write":
+    elif _QUOTED.search(what) or not colon and (_ABOUT.match(what) or write and not _OPENERS.match(what)) or _TRAILS.search(what) or "?" in what and write:
         return None
     if not q and (_joined_order(clean(what)) or re.search(r"(?i)\b(?:and|then|but) (?:send|post|save|submit|don't|do not|not)\b", what)):
         return None
@@ -1195,6 +1325,8 @@ def shaped(text: str) -> bool:
     w = said.split()
     if not w or len(said) > 120 or words.stump(text):
         return False
+    if said == "play a song":
+        return False                                # "... by Nina Simone" may still follow. Only the final can resume playback.
     if _complete(said) or spelled(text) or rolls(text) or _PACE.fullmatch(said) or _fixed(said) or _NUMBERING.fullmatch(said) or _UNWATCH.fullmatch(said):
         return True
     if a := _arrange(said):

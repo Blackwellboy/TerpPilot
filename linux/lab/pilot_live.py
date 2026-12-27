@@ -1,4 +1,4 @@
-"""The pilot in real windows, with a brain that reads its answers from a list: python lab/pilot_live.py [gtk3|gtk4|qt]
+"""The pilot in real windows, with a brain that reads its answers from a list: python lab/pilot_live.py [checklist|gtk3|gtk4|qt|followup]
 
 It gets a screen of its own (lab/desks/x11.sh). Nothing of the user's own is touched, and no model is asked.
 """
@@ -16,6 +16,222 @@ from pathlib import Path
 HERE = Path(__file__).resolve()
 sys.path[:0] = [str(HERE.parent.parent), str(HERE.parent.parent / "tests")]
 bad = 0
+
+
+def followup() -> int:
+    """Open a private GTK app by name. A different window must never inherit the close."""
+    root = Path(os.environ.get("HOLD", ""))
+    if (not root.is_absolute() or root / "run" != Path(os.environ.get("XDG_RUNTIME_DIR", ""))
+            or root / "home/data" != Path(os.environ.get("XDG_DATA_HOME", "")) or not __debug__):
+        sys.exit("Run python3 lab/pilot_live.py followup in the private lab desktop, with assertions enabled")
+    os.environ.update(HOME=str(root / "home"), ACCESSIBILITY_ENABLED="1", TERPPILOT_APPS_ONLY="1",
+                      XDG_DATA_DIRS=str(root / "home/data"), GSETTINGS_SCHEMA_DIR="/usr/share/glib-2.0/schemas")
+    os.environ.pop("AT_SPI_BUS_ADDRESS", None)
+    os.environ.pop("NO_AT_BRIDGE", None)
+    from fake import FakeServices
+    from terp.desktops import pick
+    from terp.pilot import Pilot
+
+    entry = root / "home/data/applications/practice-gtk3.desktop"
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    # The launcher index stays private. The GTK child needs the system icon and image loaders.
+    argv = ["/usr/bin/env", "XDG_DATA_DIRS=/usr/share", sys.executable, "-B",
+            str(HERE.with_name("practice_gtk3.py")), str(root / "order.json")]
+    entry.write_text("[Desktop Entry]\nType=Application\nName=Practice Player\nStartupWMClass=practice-gtk3\n"
+                     "Exec=" + " ".join(json.dumps(a) for a in argv) + "\n")
+    desk = pick()
+    app = desk.apps.find("Practice Player", loose=False)
+    assert desk.name == "x11" and app and app.path == str(entry) and app.exec == argv, (
+        desk.name, desk.apps.names(), (app.path, app.exec) if app else None, str(entry), argv)
+
+    class CloseOnly(FakeServices):
+        def serve(self, step, screen):
+            super().serve(step, screen)
+            assert step == {"do": "pc", "act": "close"}
+            assert screen.key == target.key == desk.current().key and screen.pid == target.pid
+            screen.window("close")  # real polite window close, no power or other system services
+            return ""
+
+    def unexpected(*_):
+        raise AssertionError("The app follow-up reached a planner or an unexpected approval")
+
+    services = CloseOnly()
+    events = []
+    pilot = Pilot(desk, services, unexpected, unexpected, approve=unexpected, emit=lambda what, **more: events.append((what, more)))
+    other = subprocess.Popen([sys.executable, "-B", str(HERE.with_name("fields_live.py")), "practice"])
+    try:
+        end = time.monotonic() + 12
+        while not (behind := next((w for w in desk.stack() if w.pid == other.pid and w.current), None)):
+            assert other.poll() is None and time.monotonic() < end, "The second GTK window did not appear"
+            time.sleep(.05)
+
+        # The continuation of a paused Type may itself sound like a window
+        # command. Verify the real entry contents outside the accessibility tree.
+        log = root / "addresses.json"
+        end = time.monotonic() + 8
+        while True:
+            entry_screen = desk.current()
+            if entry_screen and entry_screen.pid == other.pid:
+                entry_screen.read()
+                if entry_screen.focused() and entry_screen.focused().holds_text and log.exists():
+                    break
+            assert other.poll() is None and time.monotonic() < end, "The practice entry was not ready"
+            time.sleep(.05)
+        original = pilot.typing_target()
+        assert original and original[0] == other.pid
+        sentence = "Close the window after work"
+        typed = pilot.run("Write " + sentence, typing=(original, "Write", sentence))
+        assert typed.status == "done" and not services.did, (typed, pilot.wrong, events[-6:])
+        end = time.monotonic() + 3
+        wanted = [sentence] + [""] * 11
+        while json.loads(log.read_text()) != wanted:
+            assert other.poll() is None and time.monotonic() < end, log.read_text()
+            time.sleep(.04)
+        print("ok  a command-shaped continuation reached only the first GTK entry as text", flush=True)
+
+        opened = pilot.run("Open Practice Player")
+        assert opened.status == "done" and pilot._last_open, (opened, pilot.wrong, events[-6:])
+        target = desk.current()
+        assert target.app == app.name and target.pid > 0 and target.pid != other.pid and target.key > 0
+        target.read()
+        assert target.tied and any("Gift wrap" in r.name for r in target.rows)
+        player = next(w for w in desk.stack() if w.pid == target.pid and w.current)
+        assert player.handle and player.handle != behind.handle
+
+        desk.front(desk.same(behind))
+        assert desk.current().pid == other.pid
+        stale = pilot.run("and shut it down")
+        assert stale.status == "ask" and not services.did and desk.same(player) and desk.same(behind).current, stale
+        print("ok  switching windows asks which app and leaves both open", flush=True)
+
+        desk.front(desk.same(player))
+        refused = pilot.run("Type in Close the window", typing=(original, "Type in", "Close the window"))
+        assert refused.status == "ask" and not services.did and desk.same(player).current, (refused, pilot.wrong)
+        assert other.poll() is None and json.loads(log.read_text()) == wanted
+        print("ok  changing windows after Type leaves both GTK windows and the text intact", flush=True)
+        desk.front(desk.same(behind))
+        again = pilot.run("Open Practice Player", quick=True, direct=False)
+        assert again and again.status == "done" and desk.same(player).current, (again, pilot.wrong)
+        closed = pilot.run("and shut it down")
+        assert closed.status == "done" and services.did == [{"do": "pc", "act": "close"}], (closed, pilot.wrong)
+        assert not desk.same(player) and desk.same(behind) and other.poll() is None
+        print("ok  the follow-up closes only the reopened GTK window", flush=True)
+        return 0
+    finally:
+        pilot.halt()
+        other.terminate()
+        other.wait(5)
+
+
+def checklist(child=False) -> int:
+    """A dozen real GTK boxes on the isolated X11 desktop, with an early false finish."""
+    root = Path(os.environ.get("HOLD", ""))
+    if not (root.is_absolute() and root / "run" == Path(os.environ.get("XDG_RUNTIME_DIR", "")) and __debug__):
+        sys.exit("Run python3 lab/pilot_live.py checklist on the private lab desktop")
+    state = root / "checks"
+    sample, reading = root / "sample-box", root / "box-state"
+    os.environ["ACCESSIBILITY_ENABLED"] = "1"
+    os.environ.pop("NO_AT_BRIDGE", None)
+    if child:
+        import gi
+        gi.require_version("Gtk", "3.0")
+        from gi.repository import GLib, Gtk
+        window = Gtk.Window(title="Practice checklist")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        window.add(box)
+
+        def record(button):
+            with state.open("a") as log:
+                print(button.get_label(), button.get_active(), file=log)
+
+        for i in range(1, 13):
+            button = Gtk.CheckButton(label=f"Item {i}")
+            button.connect("toggled", record)
+            box.add(button)
+        first = box.get_children()[0]
+
+        def inspect():
+            if sample.exists():
+                # Arm once, after the twelve successful toggles. Never restore
+                # either bit when sampling the effects of a later action.
+                if not reading.exists():
+                    first.set_inconsistent(True)
+                    first.grab_focus()
+                reading.write_text(json.dumps([first.get_active(), first.get_inconsistent(),
+                                               first.get_sensitive(), first.has_focus()]))
+                sample.unlink()  # acknowledge only after GTK has written both bits
+            return True
+        GLib.timeout_add(50, inspect)
+        window.show_all()
+        Gtk.main()
+        return 0
+
+    from fake import FakeBrain, FakeServices
+    from terp import gate, reflex
+    from terp.desktops import pick
+    from terp.pilot import Pilot
+    desk = pick()
+    brain = FakeBrain(name="scripted")
+    app = subprocess.Popen([sys.executable, "-B", str(HERE), "--checklist-window"])
+    pilot = Pilot(desk, FakeServices(), lambda: brain, lambda web: brain, gate=gate, reflex=reflex, approve=lambda q: False)
+    try:
+        end = time.monotonic() + 12
+        while time.monotonic() < end:
+            s = desk.current()
+            if s and s.pid == app.pid and s.title == "Practice checklist":
+                s.read()
+                ids = {r.label: r.id for r in s.rows if r.kind == "checkbox"}
+                if len(ids) == 12:
+                    break
+            time.sleep(.1)
+        else:
+            raise AssertionError("GTK did not expose twelve boxes")
+        brain.answers[:] = [[{"do": "click", "id": ids[f"Item {i}"]}, {"do": "look"}] for i in range(1, 13)]
+        brain.answers.insert(3, {"do": "done", "expect": [{"id": ids["Item 3"], "value": "on"}]})
+        result = pilot.run("Check all 12 items on this checklist.")
+        clicks = state.read_text().splitlines() if state.exists() else []
+        print(desk.name, type(s).__name__, len(brain.asked), "calls", result.status, result.say, clicks)
+        assert result.status == "done" and len(brain.asked) == 13
+        assert clicks == [f"Item {i} True" for i in range(1, 13)]
+        s.read()
+        assert {r.id for r in s.rows if r.kind == "checkbox" and r.selected} == set(ids.values())
+
+        def unchanged():
+            # A mixed glyph can hide a toggle. Check the widget on GTK's main
+            # loop, and the event log too, so a second toggle cannot hide it.
+            sample.touch()
+            end = time.monotonic() + 3
+            while sample.exists():
+                assert app.poll() is None and time.monotonic() < end, "GTK did not report the checkbox state"
+                time.sleep(.02)
+            assert json.loads(reading.read_text()) == [True, True, True, True], reading.read_text()
+            assert state.read_text().splitlines() == clicks
+            assert desk.current().pid == app.pid
+            s.read()
+            at = s.focused()
+            assert at and at.id == ids["Item 1"] and at.kind == "checkbox" and at.selected is None, at
+
+        unchanged()
+        brain.asked.clear()
+        result = pilot.run("Check all 12 items on this checklist.")
+        assert result.status == "ask" and not brain.asked, result
+        unchanged()
+        result = pilot.run("Press space")
+        assert result.status == "unproven" and not brain.asked, result
+        unchanged()
+        for step in ({"do": "key", "keys": "SpaceBar"}, {"do": "hold", "keys": "space"},
+                     {"do": "click", "id": ids["Item 1"]}):
+            brain.asked.clear()
+            brain.answers[:] = [[step, {"do": "answer", "say": "Changed."}]]
+            result = pilot.run("Click Item 1\n(Corrected by the user: No, Item 1?)", final_correction=True)
+            assert result.status == "unproven" and len(brain.asked) == 1, (step, result)
+            unchanged()
+        print("ok  mixed GTK checkbox stayed active and inconsistent through shortcuts and planner fallback", flush=True)
+        return 0
+    finally:
+        pilot.halt()
+        app.terminate()
+        app.wait(5)
 
 
 def inside(kind: str) -> int:
@@ -205,8 +421,13 @@ def note(ok, what, got):
 
 if __name__ == "__main__":
     a = sys.argv[1:]
+    if a == ["--checklist-window"]:
+        sys.exit(checklist(child=True))
     if a[:1] == ["--inside"]:
-        code = inside(a[1])
+        if a[1] == "checklist":
+            code = checklist()
+        else:
+            code = followup() if a[1] == "followup" else inside(a[1])
         sys.stdout.flush()
         os._exit(code)
     sys.exit(subprocess.run(["bash", str(HERE.parent / "desks" / "x11.sh"), "openbox", "--", sys.executable, str(HERE), "--inside", a[0] if a else "gtk3"], timeout=200).returncode)

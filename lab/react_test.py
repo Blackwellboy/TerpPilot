@@ -107,9 +107,315 @@ def coloured():
     for text in ("Click now!", "Go", "Better luck"): got = field(text); check(f"a coloured field that says {text} is", got == (1, ""), got)
 
 
+def wrapped_pages():
+    """Identical bounds on their own never authorize a different frame."""
+    from unittest.mock import patch
+    import page
+
+    def document(address):
+        return Fake(CurrentControlType=50030, CurrentIsOffscreen=False,
+                    GetCurrentPropertyValue=lambda key: address,
+                    CurrentBoundingRectangle=Fake(left=0, top=0, right=800, bottom=600))
+
+    outer, box, frame = document("https://host.example"), document(""), document("https://practice.example")
+    walk = Fake(GetFirstChildElement=lambda el: frame, GetNextSiblingElement=lambda el: None, GetParentElement=lambda el: box)
+    tree = Fake(RawViewWalker=walk, CompareElements=lambda left, right: left is right)
+    docs = [outer, box, frame]
+    with patch.object(page, "client", return_value=tree):
+        take = lambda items=docs: page.wrapped_document(box, outer, items)
+        check("a sole, visible, addressed child identifies the document under the blank wrapper", take() is frame)
+        check("a missing frame keeps the wrapper", take([outer, box, document("https://practice.example")]) is box)
+        check("the list may be clipped", take(docs + [outer] * 9) is box)
+        check("the outer document is never substituted", page.wrapped_document(box, box, docs) is box)
+        with patch.object(walk, "GetParentElement", return_value=outer):
+            check("same bounds under another parent are not proof", take() is box)
+        with patch.object(walk, "GetParentElement", return_value=None):
+            check("a frame that just disappeared cannot replace the wrapper", take() is box)
+        with patch.object(walk, "GetNextSiblingElement", return_value=outer):
+            check("a sibling in the wrapper keeps the choice ambiguous", take() is box)
+        with patch.object(frame, "CurrentIsOffscreen", True):
+            check("the only child is hidden", take() is box)
+        with patch.object(frame.CurrentBoundingRectangle, "right", 790):
+            check("a smaller child does not own the whole wrapper", take() is box)
+        with patch.object(frame, "GetCurrentPropertyValue", return_value=""):
+            check("a second blank address is no improvement", take() is box)
+
+
+def light_in_button():
+    """The green light occupies only the left edge of a much wider button."""
+    from unittest.mock import patch
+    import numpy as np
+    import react
+    import pilot as engine
+
+    class Pilot(Fake):
+        act, on_page = engine.TerpPilot.act, engine.TerpPilot.on_page
+
+    def attempt(change, kind=50000, legacy_role=43):
+        image = np.zeros((80, 320, 3), np.uint8)
+        light = image[28:52, 24:48]
+        light[:] = (0, 0, 255)
+        taps, asks, receipts, bubbles = [], [], [], []
+        box = (10, 10, 310, 70)
+        el = Fake(CurrentName="Ready", CurrentIsEnabled=True, CurrentControlType=kind,
+                  CurrentBoundingRectangle=Fake(left=10, top=10, right=310, bottom=70))
+        el.BuildUpdatedCache = lambda cache: el
+        row = dict(id=3, label="Ready", role=react.pages.ROLES[kind], value="", selected=None, enabled=True, at=box, el=el, web=True)
+        doc = Fake(CurrentBoundingRectangle=Fake(left=0, top=0, right=320, bottom=80),
+                   GetCurrentPropertyValue=lambda key: "https://game.test/")
+        parent = Fake(GetRuntimeId=lambda: (8,), CurrentName="Game", CurrentControlType=50026,
+                      CurrentAriaRole="group", CurrentLocalizedControlType="group")
+        modal = Fake(GetRuntimeId=lambda: (9,), CurrentName="Pay", CurrentControlType=50026,
+                     CurrentAriaRole="dialog", CurrentLocalizedControlType="dialog")
+        el.parent = parent
+        page = Fake(doc=doc, at=dict(window_id=3), body=[row], rows={3: row}, known_page=None, url="https://game.test/", gone=lambda: False,
+                    read=lambda: page, signature=lambda step: page.url, still_there=lambda: True, around=lambda id: ("Game", False),
+                    blind=False, fox=False, click=lambda r: taps.append((160, 40)),
+                    named=lambda r: el.CurrentName, tap=lambda x, y, **k: taps.append((x, y)),
+                    lands=lambda *a: True, hits=[True], owns=lambda *a: change != "covered")
+        stopped = False
+        def checked():
+            if change == "stop":
+                raise react.Stop("stopped")
+            if stopped or change == "ask-stop" and asks and receipts == ["started"]:
+                raise engine.Halt()
+        def approve(what, chosen):
+            assert not taps and not receipts
+            asks.append((3, what))
+            if change == "ask-gone": light[:] = 0
+            if change == "ask-modal": el.parent = modal
+            if change == "ask-context": page.around = lambda id: ("Authorize payment", True)
+            if change == "ask-row": page.rows[3] = dict(row, el=Fake())
+            if change == "ask-tab": page.still_there = lambda: False
+            if change == "ask-blind": page.blind = True
+            if change == "ask-frame-tab": root.visible = Fake(**vars(top))
+            if change == "ask-frame-url": top.GetCurrentPropertyValue = lambda key: "https://host.test/checkout"
+            if change == "ask-frame-hidden": top.CurrentIsOffscreen = True
+            if change == "ask-frame-outside": top.CurrentBoundingRectangle.left = 100
+            if change == "ask-frame-parent": doc.up = modal
+            if change == "ask-frame-replaced": page.doc = Fake(**vars(doc))
+            if change == "ask-frame-overlay": root.hit = cover
+            return change != "ask-no"
+        def about(owner, step, window, approved, protected):
+            assert protected and approved is page.rows[3] and step == dict(do="click", id=3, careful="Confirm")
+            receipts.append("started")
+            return lambda done: receipts.append(done)
+        nothing = lambda *a, **kw: None
+        pilot = Pilot(check=checked, risk=lambda *a: "Confirm" if change.startswith("ask") else None, approve=approve,
+                      keeps=nothing, behind=nothing, beside=lambda *a: {}, emit=nothing, touch=nothing, landed=nothing,
+                      learn=nothing, follow=nothing, host=None, guest=None, pressed=None, meant=None, steps=[], filled={},
+                      unfolded="", goes_on=None, agreed=set(), waited=0, typed=None, past=Fake(count=0), served=0)
+        r = react.React(Fake(terppilot=pilot))
+        def shot(p):
+            nonlocal stopped
+            if change == "ask-last-stop" and asks:
+                stopped = True
+            if change == "canvas-frame-late" and root.armed:
+                root.hit = cover           # transparent backdrop arrived during the final picture
+            return image, (0, 0)
+        r.shot = shot
+        r.ask = lambda *a: None
+        current = [] if change.startswith("canvas") else [(kind, "Ready", box, el)]
+        r.scene = lambda p: list(current)
+        def refresh(*a):
+            if change == "gone": light[:] = 0
+            if change == "stripe": light[:, 12] = (0, 0, 255)
+            if change == "replaced": current[0] = (50000, "Ready", box, Fake())
+            if change == "renamed": el.CurrentName = "Buy"
+            if change == "disabled": el.CurrentIsEnabled = False
+            if change == "unknown": page.hits = []
+            if change == "moved": el.CurrentBoundingRectangle.left += 10
+            if change == "tab": page.gone = lambda: True
+            if change == "navigation": doc.GetCurrentPropertyValue = lambda key: page.url + "other"
+            if change == "reparent": el.parent = modal
+            if change == "role": parent.CurrentAriaRole = "dialog"
+            if change == "detached": el.parent = None
+            if change == "popup": bubbles.append((19, modal))
+            if change == "canvas-covered": current.append((50000, "Buy", box, el))
+            if change == "canvas-tab": page.still_there = lambda: False
+            if change == "canvas-frame-late": root.armed = True
+            if change.startswith("canvas"): return True
+            return False
+        r.unchanged = refresh
+        client = Fake(wanted=None, CompareElements=lambda a, b: a is b,
+                      ControlViewWalker=Fake(GetParentElement=lambda e: el.parent if e is el else doc))
+        behind, docs, probes = "-behind" in change, [], []
+        if "frame" in change:
+            # Page.once sees an empty browser document, then selects the richer document inside it.
+            top = Fake(CurrentIsOffscreen=False, CurrentBoundingRectangle=Fake(left=0, top=0, right=350, bottom=120),
+                       GetCurrentPropertyValue=lambda key: "https://host.test/", FindAllBuildCache=lambda *a: [])
+            root = Fake(CurrentName="Practice", visible=top, armed=False)
+            parent.up = modal.up = top
+            doc.up = None if change == "frame-sibling" else parent
+            top.CurrentControlType = doc.CurrentControlType = 50030
+            el.up = doc
+            # A host overlay need not change the child's pixels or its accessibility tree.
+            cover = Fake(CurrentName="Pay", CurrentControlType=50000, up=top)
+            leaf = Fake(CurrentName="", CurrentControlType=50006, up=Fake(CurrentControlType=50026, up=doc))
+            canvas = change.startswith("canvas")
+            root.hit = leaf if canvas else el
+            if change == "canvas-frame-overlay": root.hit = cover
+            if change == "canvas-frame-sibling": root.hit = Fake(CurrentControlType=50006, up=Fake(**vars(doc)))
+            if change == "canvas-frame-unknown": root.hit = None
+            def hit(point):
+                assert (point.x, point.y) == (36, 40)
+                return root.hit
+            client.ElementFromPoint = hit
+            first = dict(row, role="Image", label="", el=leaf) if canvas else row
+            doc.FindAllBuildCache = lambda *a: [first, dict(id=4, role="Text", label="Practice", value="", selected=None, at=(0, 0, 5, 5))]
+            client.showing, client.ElementFromHandle = None, lambda hwnd: root
+            client.RawViewWalker = Fake(GetParentElement=lambda el: getattr(el, "up", None))
+            page.known_page = Fake(layers=False, placed=True)
+            page.allow, page.now, page.paints_in, page.choices, page.painted = nothing, nothing, nothing, dict, {}
+            page.still_there = lambda **kw: react.pages.Page.still_there(page, **kw)
+            if behind:
+                # UIA hits the covering app. Only the browser's own provider
+                # can verify the spot through both frames at this point.
+                if not change.endswith("-no-pid"): page.at["pid"] = 101
+                other = Fake(CurrentProcessId=202)
+                root.hit = Fake(CurrentProcessId=303, up=top if change.endswith("-overlay") else other)
+                if change.endswith("-same-pid"): root.hit.CurrentProcessId = 101
+                if change.endswith("-owner-pid"): other.CurrentProcessId = 101
+                if change.endswith("-unknown-pid"): root.hit.CurrentProcessId = 0
+                if change.endswith("-missing-pid"): other.CurrentProcessId = 0
+                client.ElementFromHandle = {3: root, 4: other}.__getitem__
+                client.ElementFromIAccessible = lambda item, child: item
+                docs = [top, doc]
+                if change.endswith("-duplicate"): docs.append(Fake(**vars(doc)))
+                if change.endswith("-substitute"): docs[1] = Fake(**vars(doc))
+
+                def legacy(identity, role, location, parent=None, value="", label=""):
+                    item = Fake(accParent=parent, accRole=lambda _: role, accLocation=lambda _: location,
+                                accName=lambda _: label, accValue=lambda _: value, GetRuntimeId=lambda: (identity,))
+                    item.QueryInterface = lambda interface: item
+                    return item
+                outer = legacy(1, 15, (0, 0, 350, 120), value="https://host.test/")
+                inner = legacy(2, 15, (0, 0, 320, 80), outer, page.url)
+                button = legacy(3, legacy_role, (10, 10, 300, 60), inner, label="Ready")
+                if change.endswith("-behind-id"):
+                    button.GetRuntimeId = lambda: (33 if asks else 3,)
+                spot = (90, 28, 24, 24) if change.endswith("-outside") else (24, 28, 24, 24)
+                graphic = legacy(4, 40, spot, inner if canvas else button)
+                page.hits = [graphic] if canvas else [graphic, button]
+                page.other = lambda candidate, hits: react.pages.Page.other(page, candidate, hits)
+                if change.endswith("-covered"): graphic.accParent = legacy(5, 43, (10, 10, 300, 60), inner, label="Pay")
+                def probe(x, y):
+                    probes.append((x, y))
+                    return None if change.endswith("-miss") else graphic
+                page.guess = lambda x, y: Fake(accHitTest=probe)
+        with patch.object(react.pages, "client", return_value=client), patch.object(react.pages, "depth", return_value=None), \
+                patch.object(react.native, "at", return_value=4 if behind else 3), \
+                patch.object(r, "behind_window", wraps=r.behind_window) as covering, \
+                patch.object(react.pages, "pages_in", return_value=docs), \
+                patch.object(react.pages, "bubbles", return_value=bubbles), patch.object(engine.native, "kind", return_value="Chrome"), \
+                patch.object(engine.native, "press", side_effect=AssertionError("never dispatch a native click")), \
+                patch.object(engine.gaming, "closed", return_value=False), patch.object(engine.handover, "above", return_value=False), \
+                patch.object(engine.door, "ask", nothing), patch.object(engine.held, "let_go", nothing), patch.object(engine.java, "waits", return_value=False), \
+                patch.object(engine.proof, "Press", return_value=Fake()), patch.object(engine.undo, "about", about), \
+                patch.object(react.pages, "rows_of", return_value=[row]), \
+                patch.object(react.pages, "showing", side_effect=lambda root, hwnd: root.visible):
+            if "frame" in change:
+                with patch.multiple(react.pages, fox=lambda hwnd: False, tabs=lambda hwnd: [], pages_in=lambda *a: [top, doc],
+                                    rows_of=lambda rows, *a: rows, tidy=lambda rows: rows):
+                    react.pages.Page.once(page)
+                assert page.doc is doc and page.known_page.layers and not page.still_there()
+            look = r.painted(page, "green", None)
+            light[:] = (0, 255, 0)
+            target, = look().values()
+            try:
+                if change == "ask-named":
+                    r.press(row, page, dict(press="Ready"), clock())
+                else:
+                    r.press(target, page, dict(colour="green"), clock())
+            except (react.Stop, react.Trouble, react.No, engine.Halt):
+                pass
+        if behind:
+            early = change.endswith(("-pid", "-overlay", "-duplicate", "-substitute"))
+            checks = 2 if asks else 1
+            check(f"the covering window was hit and the browser checked only when safe: {change}",
+                  covering.call_count == checks and probes == [(36, 40)] * (0 if early else checks), probes)
+        if change in ("ask", "ask-named", "ask-frame", "ask-frame-behind"):
+            check("approval kept the ordinary serializable click and Undo receipt",
+                  receipts == ["started", dict(do="click", id=3, careful="Confirm")] and
+                  len(pilot.steps) == 1 and json.loads(json.dumps(pilot.steps))[0]["id"] == 3, receipts)
+        elif change.startswith("ask-"):
+            check(f"no step or pending Undo after {change}", not pilot.steps and receipts in ([], ["started", None]), receipts)
+        return taps, asks
+
+    got = attempt("")
+    check("the original 24px light is pressed, not the button centre", got == ([(36, 40)], []), got)
+    got = attempt("ask")
+    check("approval presses only the original light", got == ([(36, 40)], [(3, "Confirm")]), got)
+    got = attempt("ask-named")
+    check("a named button still uses the ordinary approved click", got == ([(160, 40)], [(3, "Confirm")]), got)
+    for change in ("frame", "canvas-frame", "ask-frame", "canvas-frame-behind", "ask-frame-behind"):
+        got = attempt(change)
+        check(f"the same nested document accepts its exact spot: {change}", got == ([(36, 40)], [(3, "Confirm")] if change.startswith("ask") else []), got)
+    check("every pressable role has a point check", set(react.SPOT_ROLES) == react.reflex.PRESSABLE | {"CheckBox"})
+    for kind, role in ((50019, 37), (50007, 34), (50031, 62)):
+        got = attempt("frame-behind", kind, role)
+        check(f"covered {kind} keeps the same role", got == ([(36, 40)], []), got)
+        got = attempt("frame-behind", kind, 43)
+        check(f"an unrelated button cannot stand in for {kind}", got == ([], []), got)
+    for change in ("ask-no", "ask-stop", "ask-last-stop", "ask-gone", "ask-modal", "ask-context", "ask-row", "ask-tab", "ask-blind",
+                   "ask-frame-tab", "ask-frame-url", "ask-frame-hidden", "ask-frame-outside", "ask-frame-parent", "ask-frame-replaced",
+                   "ask-frame-overlay", "ask-frame-behind-id"):
+        got = attempt(change)
+        check(f"the question cannot authorize a different spot: {change}", got == ([], [(3, "Confirm")]), got)
+    got = attempt("canvas")
+    check("the unchanged canvas accepts one tap on a cached reading", got == ([(36, 40)], []), got)
+    for change in ("gone", "stripe", "replaced", "renamed", "disabled", "unknown", "covered", "moved", "tab", "navigation", "stop",
+                   "reparent", "role", "detached", "popup", "canvas-covered", "canvas-tab", "frame-sibling",
+                   "canvas-frame-overlay", "canvas-frame-sibling", "canvas-frame-unknown", "canvas-frame-late",
+                   "canvas-frame-behind-miss", "canvas-frame-behind-outside", "canvas-frame-behind-overlay",
+                   "canvas-frame-behind-no-pid", "canvas-frame-behind-same-pid", "canvas-frame-behind-covered",
+                   "canvas-frame-behind-owner-pid", "canvas-frame-behind-unknown-pid", "canvas-frame-behind-missing-pid",
+                   "canvas-frame-behind-duplicate", "canvas-frame-behind-substitute"):
+        got = attempt(change)
+        check(f"no press on a changed light or button: {change}", got == ([], []), got)
+
+
 def standing():
     """Green ones that were there from the start. The picture is put in, so no window is looked at."""
     import react
+    import numpy as np
+    image = np.zeros((60, 120, 3), np.uint8); image[10:46, 10:46] = image[10:46, 70:106] = (0, 255, 0)
+    image[18:38, 18:38] = (0, 0, 255); image[18:38, 78:98] = (255, 255, 255)
+    # The real capture has four physical pixels per sample used for detection.
+    image = image.repeat(2, axis=0).repeat(2, axis=1)
+    spots = [q["spot"] for q in react.React.shapes((image, (0, 0)), "green")]
+    check("a red target over the middle of a green one is left alone, white writing is fine", spots == [(175, 55)], spots)
+    square = np.zeros((24, 24, 3), np.uint8)
+    square[:] = (0, 0, 255)
+    from unittest.mock import patch
+    import strokes
+    r = react.React(Fake(terppilot=Fake(check=lambda: None)))
+    taps = []
+    page = Fake(at=dict(window_id=3), url="https://game.test/", gone=lambda: False, still_there=lambda: True,
+                doc=Fake(GetCurrentPropertyValue=lambda key: page.url), tap=lambda *xy, **kw: taps.append(xy))
+    with patch.object(strokes, "picture", return_value=(square, (-30, 40))), patch.object(react.pages, "box_of", return_value=(-30, 40, -6, 64)):
+        shot = r.shot(page)
+    r.shot = lambda p: shot
+    r.scene = lambda p: []
+    r.unchanged = lambda *a: True
+    r.rest = lambda *a: None
+    row, = r.shapes(shot, "red")
+    check("a negative-origin window maps back to the exact red pixel", row["spot"] == (-19, 51), row)
+    def press():
+        with patch.object(react.pages, "client", return_value=Fake(CompareElements=lambda a, b: a is b)), patch.object(react.pages, "bubbles", return_value=[]):
+            r.press(row, page, dict(colour="red"), clock())
+    press()
+    check("the visible target accepts one tap", taps == [row["spot"]], taps)
+    # This stripe is invisible at half resolution. It covers the actual tap.
+    square[:, 11] = (255, 0, 0)
+    check("a narrow different colour under the tap disqualifies the patch", not list(r.shapes(shot, "red")))
+    def stayed():
+        try: press()
+        except react.Stop: return len(taps) == 1
+        return False
+    check("a stripe appearing after detection also prevents the tap", stayed(), taps)
+    square[:] = (255, 255, 255)
+    check("a vanished target is not white writing", stayed(), taps)
     q = lambda x, wide=60: dict(spot=(x + wide // 2, 130), at=(x, 100, x + wide, 100 + wide)); was = react.pages.depth, react.QUIET, react.EACH; react.pages.depth = lambda doc: 0; react.QUIET = .2
     def game(green, others=dict(red=[q(200), q(400)]), later=(), most=.8, **more):
         """What he hears, how long it took, and what was pressed. later: green ones that come up after a moment."""
@@ -347,5 +653,5 @@ def number_game_manners():
 
 if __name__ == "__main__":
     if "page" in sys.argv: whole([x for x in sys.argv[1:] if x != "page"])
-    else: words_alone(); again(); coloured(); standing(); board(); number_game_manners()
+    else: words_alone(); again(); coloured(); wrapped_pages(); light_in_button(); standing(); board(); number_game_manners()
     print("ALL GOOD" if not bad else f"{len(bad)} BAD: {bad}"); sys.stdout.flush(); os._exit(bool(bad))

@@ -1,4 +1,5 @@
 """install.sh, remove.sh, update.sh and the launcher, with a home of their own. No package manager and no download is ever really started: stand-ins write down what they were told."""
+import errno
 import json
 import os
 import re
@@ -497,9 +498,379 @@ def test_login(tmp_path, monkeypatch):
     login.set_on(True)
     login.set_on(True)
     assert login.is_on() and login.file().read_text().count("--quiet") == 1
+    login.menu().write_text('[Desktop Entry]\nExec="/new location/python" -I -m terp\nX-TerpPilot=yes\n')
+    login.set_on(True)
+    assert login.file().read_text() == '[Desktop Entry]\nExec="/new location/python" -I -m terp --quiet\nX-TerpPilot=yes\n'
     login.set_on(False)
     login.set_on(False)
     assert not login.is_on() and not login.file().exists()
+
+
+@pytest.mark.parametrize("source", [True, False], ids=["menu", "login"])
+@pytest.mark.parametrize("case", ["unmarked", "comment", "suffix", "link", "dangling", "disabled", "gnome", "no-command"])
+def test_login_leaves_unowned_entries_alone(tmp_path, monkeypatch, source, case):
+    from terp import core, login
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "share"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(login, "PACKAGED", tmp_path)
+    owned = "[Desktop Entry]\nExec=terppilot\nX-TerpPilot=yes\n"
+    menu = tmp_path / "share/applications" / login.NAME
+    dest = login.file()
+    for at in (menu, dest):
+        at.parent.mkdir(parents=True)
+    if source:
+        (tmp_path / login.NAME).write_text(owned)  # don't sidestep a local override
+    else:
+        menu.write_text(owned)
+    other = menu if source else dest
+    target = tmp_path / "elsewhere"
+    if case in ("link", "dangling"):
+        if case == "link":
+            target.write_text(owned)
+        other.symlink_to(target)
+    else:
+        marker = {"unmarked": "", "comment": "Comment=X-TerpPilot=yes", "suffix": "X-TerpPilot=yesterday",
+                  "disabled": "X-TerpPilot=yes\nHidden=true", "gnome": "X-TerpPilot=yes\nX-GNOME-Autostart-enabled=false",
+                  "no-command": "X-TerpPilot=yes"}[case]
+        command = "" if case == "no-command" else "Exec=another\n"
+        before = f"[Desktop Entry]\n{command}{marker}\n"
+        other.write_text(before)
+    assert not login.is_on()
+    with pytest.raises(core.Trouble):
+        login.set_on(True)
+    login.set_on(False)
+    assert not login.is_on()
+    if source:
+        assert not dest.exists()
+    if case in ("link", "dangling"):
+        assert other.is_symlink()
+        if case == "link":
+            assert target.read_text() == owned
+        else:
+            assert not target.exists()
+    else:
+        assert other.read_text() == before
+
+
+@pytest.mark.parametrize("swap", ["link", "replace", "edit", "hardlink"])
+def test_login_rechecks_before_refresh(tmp_path, monkeypatch, swap):
+    from terp import core, login
+    menu, dest, moved = (tmp_path / f"{part}.desktop" for part in ("menu", "login", "moved"))
+    monkeypatch.setattr(login, "menu", lambda: menu)
+    monkeypatch.setattr(login, "file", lambda: dest)
+    old = "[Desktop Entry]\nExec=terppilot --quiet\nX-TerpPilot=yes\n"
+    dest.write_text(old)
+    menu.write_text(old.replace("terppilot", "/new/terppilot"))
+    before = login._open_entry
+
+    def change(path, flags):
+        if flags & os.O_RDWR:
+            if swap == "hardlink":
+                moved.hardlink_to(dest)
+            elif swap != "edit":
+                dest.rename(moved)
+            if swap == "link":
+                dest.symlink_to(moved)
+            elif swap != "hardlink":
+                dest.write_text("another app")
+        return before(path, flags)
+
+    monkeypatch.setattr(login, "_open_entry", change)
+    with pytest.raises(core.Trouble):
+        login.set_on(True)
+    assert dest.read_text() == (old if swap in ("link", "hardlink") else "another app")
+    if swap != "edit":
+        assert moved.read_text() == old
+
+
+@pytest.fixture
+def plain_login(tmp_path, monkeypatch):
+    from terp import login
+    menu, dest = (tmp_path / part / login.NAME for part in ("menu", "autostart"))
+    monkeypatch.setattr(login, "menu", lambda: menu)
+    monkeypatch.setattr(login, "file", lambda: dest)
+    menu.parent.mkdir()
+    dest.parent.mkdir()
+    menu.write_text("[Desktop Entry]\nExec=terppilot\nX-TerpPilot=yes\n")
+    return menu, dest
+
+
+@pytest.mark.parametrize("failure", ["menu changed", "destination appeared", "publication failed"])
+def test_login_first_enable_can_retry(plain_login, monkeypatch, failure):
+    from terp import core, login
+    menu, dest = plain_login
+    opened = login._open_entry
+
+    def race(at, flags):
+        fd = opened(at, flags)
+        if flags & os.O_CREAT:
+            if failure == "menu changed":
+                menu.rename(menu.with_suffix(".old"))
+                menu.write_text("[Desktop Entry]\nExec=/updated/terppilot\nX-TerpPilot=yes\n")
+            elif failure == "destination appeared" and not dest.exists():
+                dest.write_text("someone else's entry")
+        return fd
+
+    def denied(*args, **kwargs):
+        raise PermissionError("cannot publish")
+
+    with monkeypatch.context() as m:
+        m.setattr(login, "_open_entry", race)
+        if failure == "publication failed":
+            m.setattr(os, "link", denied)
+        with pytest.raises(core.Trouble):
+            login.set_on(True)
+    if failure == "destination appeared":
+        assert dest.read_text() == "someone else's entry"
+        dest.unlink()
+    assert not list(dest.parent.iterdir())
+    login.set_on(True)
+    assert login.is_on() and list(dest.parent.iterdir()) == [dest]
+    assert dest.read_text() == menu.read_text().replace("terppilot", "terppilot --quiet")
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="uses the real Linux renameat2")
+@pytest.mark.parametrize("competing", [False, True])
+def test_login_without_hardlinks(plain_login, monkeypatch, competing):
+    from terp import core, login
+    menu, dest = plain_login
+    prepared = []
+
+    def unsupported(src, dst, *, src_dir_fd, dst_dir_fd, follow_symlinks):
+        assert src_dir_fd == dst_dir_fd and src_dir_fd is not None and not follow_symlinks
+        prepared.append(os.stat(src, dir_fd=src_dir_fd, follow_symlinks=False))
+        if competing:
+            dest.write_text("another app")
+        raise OSError(errno.EPERM, "no hard links")
+
+    monkeypatch.setattr(os, "link", unsupported)
+    if competing:
+        with pytest.raises(core.Trouble) as failure:
+            login.set_on(True)
+        assert os.strerror(errno.EEXIST) in str(failure.value)
+        assert dest.read_text() == "another app"
+    else:
+        login.set_on(True)
+        assert login.is_on() and dest.read_text() == menu.read_text().replace("terppilot", "terppilot --quiet")
+        assert os.path.samestat(dest.stat(), prepared[0]) and stat.S_IMODE(dest.stat().st_mode) == 0o644
+    assert len(prepared) == 1 and list(dest.parent.iterdir()) == [dest]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux publication fallback")
+@pytest.mark.parametrize("change", ["menu", "pending", "directory"])
+def test_login_rechecks_after_unsupported_link(plain_login, monkeypatch, change):
+    from terp import core, login
+    menu, dest = plain_login
+    moved = dest.parent.with_name("moved")
+
+    def swap(src, *args, **kwargs):
+        at = {"menu": menu, "pending": dest.parent / src, "directory": dest.parent}[change]
+        at.rename(moved)
+        if change == "directory":
+            at.mkdir()
+        else:
+            at.write_text("someone else's file")
+        raise OSError(errno.EOPNOTSUPP, "no hard links")
+
+    monkeypatch.setattr(os, "link", swap)
+    with pytest.raises(core.Trouble, match="changed"):
+        login.set_on(True)
+    assert not dest.exists()
+    if change == "pending":
+        other, = dest.parent.iterdir()
+        assert other.read_text() == "someone else's file"
+    else:
+        assert not list(dest.parent.iterdir())
+        if change == "directory":
+            assert not list(moved.iterdir())
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux publication fallback")
+@pytest.mark.parametrize("case", ["denied", "unbound", "missing libc symbol", "unsupported filesystem"])
+def test_login_requires_atomic_publication(plain_login, monkeypatch, case):
+    from types import SimpleNamespace
+    from terp import core, login
+    _, dest = plain_login
+    error = errno.EACCES if case == "denied" else errno.EOPNOTSUPP
+
+    def fail(*args, **kwargs):
+        raise OSError(error, os.strerror(error))
+
+    def refused(src_fd, src, dst_fd, dst, flags):
+        assert src_fd == dst_fd and os.path.samestat(os.fstat(src_fd), dest.parent.stat())
+        assert src.startswith(b".terppilot-") and dst == os.fsencode(dest.name) and flags == 1
+        return -1
+
+    def library(name, *, use_errno):
+        assert name is None and use_errno and case not in ("denied", "unbound")
+        return object() if case == "missing libc symbol" else SimpleNamespace(renameat2=refused)
+
+    if case == "unbound":
+        monkeypatch.setattr(login, "_DIR_FD", False)
+    monkeypatch.setattr(os, "link", fail)
+    monkeypatch.setattr(login.ctypes, "CDLL", library)
+    monkeypatch.setattr(login.ctypes, "get_errno", lambda: errno.EINVAL)
+    with pytest.raises(core.Trouble) as failure:
+        login.set_on(True)
+    expected = {"missing libc symbol": "renameat2", "unsupported filesystem": os.strerror(errno.EINVAL)}
+    assert expected.get(case, os.strerror(error)) in str(failure.value)
+    assert not list(dest.parent.iterdir())
+
+
+def test_login_can_disable_a_backed_up_entry_without_changing_the_backup(plain_login, tmp_path):
+    from terp import core, login
+    menu, dest = plain_login
+    old = menu.read_text().replace("terppilot", "/old/terppilot --quiet")
+    dest.write_text(old)
+    backup = tmp_path / "backup"
+    backup.hardlink_to(dest)
+    assert login.is_on()
+    with pytest.raises(core.Trouble):
+        login.set_on(True)
+    assert dest.samefile(backup) and dest.read_text() == old
+    login.set_on(False)
+    assert not login.is_on() and not dest.exists() and backup.read_text() == old
+
+
+def test_login_disable_rechecks_link_count(plain_login, tmp_path, monkeypatch):
+    from terp import core, login
+    menu, dest = plain_login
+    dest.write_text(menu.read_text())
+    backup, read = tmp_path / "backup", login._entry
+
+    def link_after_read(at):
+        entry = read(at)
+        backup.hardlink_to(dest)
+        return entry
+
+    monkeypatch.setattr(login, "_entry", link_after_read)
+    with pytest.raises(core.Trouble):
+        login.set_on(False)
+    assert dest.samefile(backup) and dest.read_text() == menu.read_text()
+
+
+@pytest.fixture
+def linked_login(tmp_path, monkeypatch):
+    from terp import login
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "share"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(login, "PACKAGED", tmp_path / "system")
+    menu, dest = tmp_path / "share/applications" / login.NAME, login.file()
+    for at in (menu, dest):
+        at.parent.parent.mkdir()
+        real = tmp_path / "my dotfiles" / at.parent.name
+        real.mkdir(parents=True)
+        at.parent.symlink_to(os.path.relpath(real, at.parent.parent), target_is_directory=True)
+    menu.write_text("[Desktop Entry]\nExec=terppilot\nX-TerpPilot=yes\n")
+    return menu, dest
+
+
+def test_login_in_linked_user_directories(linked_login):
+    from terp import login
+    menu, dest = linked_login
+    login.set_on(True)
+    assert login.is_on() and "Exec=terppilot --quiet" in dest.read_text()
+    menu.write_text(menu.read_text().replace("terppilot", "/updated/terppilot"))
+    login.set_on(True)
+    assert "Exec=/updated/terppilot --quiet" in dest.read_text()
+    menu.unlink()  # switching off only needs the user's enabled login entry
+    login.set_on(False)
+    assert not login.is_on() and not dest.exists() and dest.parent.is_symlink()
+
+
+@pytest.mark.parametrize("source", [True, False], ids=["menu", "login"])
+@pytest.mark.parametrize("unsafe", ["hardlink", "linked file", "world writable"])
+def test_login_linked_parent_still_protects_other_files(linked_login, tmp_path, source, unsafe):
+    from terp import login, core
+    menu, dest = linked_login
+    owned = menu.read_text()
+    at = menu if source else dest
+    at.write_text(owned)
+    other = tmp_path / "other"
+    if unsafe == "hardlink":
+        other.hardlink_to(at)
+    elif unsafe == "linked file":
+        at.rename(other)
+        at.symlink_to(other)
+    else:
+        at.parent.chmod(0o777)
+    backed_up = unsafe == "hardlink" and not source
+    assert login.is_on() == backed_up
+    with pytest.raises(core.Trouble):
+        login.set_on(True)
+    assert at.read_text() == owned
+    if not source and unsafe != "world writable":
+        login.set_on(False)
+    if backed_up:
+        assert not at.exists() and not login.is_on()
+    else:
+        assert at.read_text() == owned and (not source or not dest.exists())
+    if unsafe != "world writable":
+        assert other.read_text() == owned
+
+
+@pytest.mark.parametrize("change", ["disable", "refresh", "menu", "replace file"])
+def test_login_link_retargeted_after_read(linked_login, tmp_path, monkeypatch, change):
+    from terp import login, core
+    menu, dest = linked_login
+    dest.write_text(menu.read_text().replace("terppilot", "/previous/terppilot"))
+    at = menu if change == "menu" else dest
+    old, original = at.read_text(), dest.read_text()
+    first = at.resolve()
+    second = tmp_path / "replacement" / at.name
+    second.parent.mkdir()
+    second.write_text(old)
+    read = login._entry
+
+    def retarget(*args):
+        entry = read(*args)
+        if entry and entry[1] == old:
+            if change == "replace file":
+                second.replace(at)
+            else:
+                at.parent.unlink()
+                at.parent.symlink_to(second.parent, target_is_directory=True)
+        return entry
+
+    monkeypatch.setattr(login, "_entry", retarget)
+    with pytest.raises(core.Trouble):
+        login.set_on(change in ("refresh", "menu"))
+    assert dest.read_text() == original
+    if change != "replace file":
+        assert at.resolve() == second and first.read_text() == second.read_text() == old
+
+
+@pytest.mark.parametrize("mismatch", ["link", "directory", "entry"])
+def test_login_rejects_mixed_owners(linked_login, monkeypatch, mismatch):
+    from terp import login, core
+    menu, dest = linked_login
+    old = menu.read_text()
+    dest.write_text(old)
+    real = os.stat
+    injected = False
+
+    def mixed(path, *args, **kwargs):
+        nonlocal injected
+        info = real(path, *args, **kwargs)
+        if ((mismatch == "entry" and path == login.NAME and kwargs.get("dir_fd") is not None)
+                or (path == dest.parent and mismatch == ("link" if stat.S_ISLNK(info.st_mode) else "directory"))):
+            injected = True
+            fields = list(info)
+            fields[stat.ST_UID] += 1
+            return os.stat_result(fields)
+        return info
+
+    if mismatch == "link":
+        monkeypatch.setattr(Path, "lstat", lambda path: mixed(path, follow_symlinks=False))
+    elif mismatch == "directory":
+        # On Python 3.10 pathlib keeps its own reference to os.stat.
+        monkeypatch.setattr(Path, "stat", mixed)
+    else:
+        monkeypatch.setattr(os, "stat", mixed)
+    assert not login.is_on() and injected
+    with pytest.raises(core.Trouble):
+        login.set_on(True)
+    assert dest.read_text() == old
 
 
 def test_update(tmp_path):

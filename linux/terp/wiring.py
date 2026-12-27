@@ -382,7 +382,8 @@ class Parts:
 
     def deaf(self) -> str:
         """Why it cannot hear although there is a voice, or ""."""
-        if not type(self.voice).__module__.endswith("voice.talk"):
+        voice = self.voice
+        if not type(voice).__module__.endswith("voice.talk"):
             return ""
         settings = voice_settings(self.settings)
         if settings["ears"] != "local":
@@ -392,7 +393,12 @@ class Parts:
             ears.local_name(settings)
         except Down as e:
             return str(e)
-        return self.voice.ears.failed
+        # The installer can add the first model without changing any settings.
+        # Only retry that failure on Talk. The caller still decides whether to listen.
+        if voice.ears.failed and voice.ears.missing_local and self.voice is voice and not self.closed:
+            self.restart_voice()
+        current = self.voice
+        return current.ears.failed if current else self.why("voice")
 
     def shut(self, screen: Any) -> str:
         """Why TerpPilot stays out of this window, or ""."""

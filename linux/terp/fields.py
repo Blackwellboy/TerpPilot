@@ -1,7 +1,7 @@
-"""Extra planning turns for a fixed set of empty fields in one native window.
+"""Checked progress in a fixed set of native controls in one window.
 
-Only exact, distinct readbacks earn time. Labels retain digits, since "Row 1"
-and "Row 2" can be different people. No click, submission or navigation here.
+Only exact, distinct readbacks earn time. Keep digits in labels. A request to
+fill text fields cannot click, and a checklist cannot submit or navigate.
 """
 from __future__ import annotations
 
@@ -137,3 +137,82 @@ class Form:
         left = [str(i) for i in self.fields if i not in self.written]
         return ("\nUse set only for the remaining empty fields. Do not submit or leave the form. "
                 + ("Remaining IDs: " + ", ".join(left) + "." if left else "Every field was read back. End with done and a check."))
+
+
+# This is an instruction from the owner, never a number found on the screen.
+_LIST = re.compile(r"(?:(?:please|can you|could you|would you) )*"
+                   r"(?:(?:check|tick) all(?: the)?|(?P<keep>keep (?:checking|ticking) the next unchecked (?:item|box) until all)) "
+                   rf"(?P<count>{COUNT}) (?:(?:items|boxes) (?:on|in) (?:this|the) checklist|"
+                   r"check ?boxes(?: (?:on|in) (?:this|the) (?:checklist|window))?)"
+                   r"(?(keep) are (?:checked|ticked))[.?!]?", re.I)
+LIST_CHANGED = "the checklist or its selections changed, so I left the rest alone"
+
+
+def checklist_count(goal: str) -> int | None:
+    match = _LIST.fullmatch(flat(goal))
+    if match:
+        return number(match["count"].lower().replace("-", " ")) or 0
+    return None
+
+
+class Checklist:
+    """One fixed set of native boxes. A checked box earns time only once,
+    after a readback of the entire list. Existing selections cost no clicks."""
+    def __init__(self, s: Screen, boxes: dict, checked: set[int]):
+        self.window = target(s)
+        self.boxes = boxes
+        self.checked = checked
+        self.initial = len(checked)
+
+    @staticmethod
+    def snapshot(s: Screen):
+        if (s.partial or s.is_browser or s.url or s.dialog or not s.pid or not s.bundle
+                or not callable(getattr(s, "row_identity", None))):
+            return None
+        boxes, checked, refs = {}, set(), set()
+        for row in s.rows:
+            if row.web or row.secret or row.kind in ("tab", "area"):
+                return None
+            if row.kind != "checkbox":
+                continue
+            ref = s.row_identity(row.id)
+            if (ref is None or ref in refs or row.id in boxes or (not row.enabled and row.selected is not True)
+                    or not (row.label or row.hint).strip() or not isinstance(row.selected, bool)):
+                return None
+            refs.add(ref)
+            boxes[row.id] = ref, row.label, row.hint
+            if row.selected:
+                checked.add(row.id)
+        return boxes, checked
+
+    @classmethod
+    def start(cls, s: Screen, count: int, shell):
+        if 1 <= count <= MAX_FIELDS and not shell(s):
+            current = cls.snapshot(s)
+            if current and len(current[0]) == count:
+                return cls(s, *current)
+        return None
+
+    def check(self, s: Screen, pressed: int | None = None) -> bool:
+        current = self.snapshot(s)
+        if target(s) != self.window or not current or current[0] != self.boxes:
+            raise Unsure(LIST_CHANGED)
+        now = current[1]
+        if pressed is not None and now == self.checked:
+            return False  # wait briefly for the check mark, never click again
+        if now != (self.checked if pressed is None else self.checked | {pressed}):
+            raise Unsure(LIST_CHANGED)
+        self.checked = now
+        return True
+
+    def remaining(self, i: int | None) -> bool:
+        return i in self.boxes and i not in self.checked
+
+    @property
+    def progress(self):
+        return len(self.checked) - self.initial
+
+    def prompt(self):
+        left = [i for i in self.boxes if self.remaining(i)]
+        return (f"\nChecklist: {len(self.checked)} of {len(self.boxes)} checked. "
+                f"Click only unchecked boxes by id: {left}. Then look. Never toggle a checked item.")

@@ -26,6 +26,11 @@ def says():
     real, had = accounts.subprocess.run, accounts.program
     accounts.program = lambda who: "x"
     for who, code, text, want in [("claude", 0, '{"loggedIn": true}', "in"), ("claude", 1, '{"loggedIn": false}', "out"), ("chatgpt", 0, "Logged in using ChatGPT", "in"),
+                                  ("claude", 0, '{"loggedIn": false}', "out"), ("claude", 0, '{}', "unknown"), ("claude", 0, "", "unknown"),
+                                  ("chatgpt", 1, "Not logged in to ChatGPT", "out"),
+                                  ("chatgpt", 0, "Run ChatGPT login", "unknown"),
+                                  ("chatgpt", 1, "Logged in using ChatGPT", "unknown"),
+                                  ("chatgpt", 0, "Logged in using ChatGPT\nAPI key configured", "key"),
                                   ("chatgpt", 1, "Not logged in", "out"), ("chatgpt", 0, "Logged in using an API key - sk-***", "key"), ("chatgpt", 1, "error: unknown config", "unknown")]:
         accounts.subprocess.run = lambda *a, code=code, said=text, **k: Fake(returncode=code, stdout=said, stderr="")
         check(f"{who} says {text[:28]!r}: {want}", accounts.state(who) == want, accounts.state(who))
@@ -41,7 +46,11 @@ def says():
     check("  and it says that this program has to be closed for install.cmd", "Quit me" in accounts.words("claude", "missing")[1] and accounts.start("claude") is None)
     accounts.getter = lambda who: "winget"; check("where the PC itself can fetch it, there is something to click", accounts.words("claude", "missing")[2] and "asks before" in accounts.words("claude", "missing")[1])
     ran, asked = [], []
-    accounts.subprocess.run = lambda line, **k: ran.append(line) or Fake(returncode=0, stdout="", stderr="")
+    def installed(line, **kwargs):
+        ran.append(line)
+        status = '{"loggedIn": true}' if line[1:] == ["auth", "status"] else ""
+        return Fake(returncode=0, stdout=status, stderr="")
+    accounts.subprocess.run = installed
     accounts.input, accounts.print = lambda text: asked.append(text) or "", lambda *a: None
     check("  only Enter is no yes: nothing is installed", not accounts.get("claude") and not ran and "Install it now with winget" in asked[0], (ran, asked))
     accounts.input = lambda text: asked.append(text) or "y"; there = ["claude.exe"]; accounts.program = lambda who: there[0]
