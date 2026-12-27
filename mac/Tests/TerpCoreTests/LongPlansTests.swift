@@ -145,6 +145,35 @@ import Testing
         #expect(!s.reads.contains(1))
     }
 
+    @Test func aButtonCanRevealTheFirstFieldsWithoutScrolling() async {
+        let s = Fake([Row(id: 31, kind: .button, label: "Show fields")])
+        s.onPress = { page, _ in
+            page.rows = [Row(id: 1, kind: .field, label: "Name"),
+                         Row(id: 2, kind: .field, label: "City")]
+        }
+        let reveal = #"{"do":"click","id":31,"on":"Show fields"}"# + "\n" + #"{"do":"look"}"#
+        let proof = #"{"do":"done","expect":[{"id":2,"value":"Ada"}]}"#
+        let (p, _) = pilot(Desk(s), [reveal, edits[0], edits[1], proof])
+        let result = await p.run("Fill the two fields with Ada.", direct: true)
+        #expect(result?.status == .done)
+        #expect(s.did == ["press Show fields", "set Name=Ada", "set City=Ada"])
+    }
+
+    @Test func losingAllFieldsDoesNotResetTheForm() throws {
+        let fill = try #require(PlanProgress.NumberedFill("Fill the two fields with Ada."))
+        let s = Fake([Row(id: 31, kind: .button, label: "Show fields")])
+        var progress = PlanProgress()
+        #expect(progress.missingField(fill, on: s) != nil)
+        s.rows = form(2).rows
+        progress.observeFill(fill, on: s)
+        s.rows = []
+        progress.observeFill(fill, on: s)
+        s.rows = [Row(id: 4, kind: .field, label: "Name", value: "Ada"),
+                  Row(id: 5, kind: .field, label: "City", value: "Ada")]
+        #expect(progress.missingField(fill, on: s) != nil)
+        #expect(progress.verified == 0 && s.did.isEmpty)
+    }
+
     @Test func aFieldCanBecomeEnabledAfterTheFirstEdit() throws {
         let fill = try #require(PlanProgress.NumberedFill("Fill the two fields with Unknown"))
         let s = Fake([Row(id: 1, kind: .field, label: "Field 1"),

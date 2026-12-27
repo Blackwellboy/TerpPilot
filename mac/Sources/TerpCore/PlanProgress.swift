@@ -317,6 +317,9 @@ struct PlanProgress {
                 afterScroll = false
                 return
             }
+            // A welcome page or a collapsed form has no inputs to bind yet.
+            // Once bound, even an empty pane must pass the continuity checks.
+            if form == nil && now.fields.isEmpty { return }
             if let form {
                 // Instructions between fields may fill the entire pane. A
                 // complete view of them proves no values but can be read again
