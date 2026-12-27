@@ -125,6 +125,15 @@ object Reflexes {
         }
     }
 
+    /** Does the app in front, rather than Android's Settings, show a control for the settings that were asked for? */
+    internal fun settingHere(said: String, page: Seen): Boolean {
+        if (page.pack == "com.android.settings") return false
+        val s = plain(said).lowercase()
+        val topic = settings.matchEntire(s)?.groupValues?.get(1) ?: where.matchEntire(s)?.groupValues?.get(1) ?: return false
+        if (topic == "android" || topic == "system") return false
+        return page.rows.any { !it.secret && it.kind.pressable && it.name.flat.lowercase() in setOf(topic, "$topic settings") }
+    }
+
     private val press = Regex("(?:click|press|tap|hit|push|select|choose)(?: on)? (?:the )?(.+)")
     private val kind = Regex(" (button|link|tab|option|icon|checkbox|menu)$")
     private val launch = Regex("(?:open(?: up)?|launch|start|switch(?: back| over)? to|go(?: back)? to|bring up|pull up|take me to) ((?:the |my )?)(.+)")

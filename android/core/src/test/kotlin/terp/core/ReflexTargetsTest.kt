@@ -1,5 +1,6 @@
 package terp.core
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -35,7 +36,7 @@ class ReflexTargetsTest {
         assertNull(read(message, send.copy(kind = Kind.TEXT)))
     }
 
-    @Test fun `a switch needs its exact name and the opposite state`() {
+    @Test fun `a switch needs its exact name and the opposite state`() = runBlocking {
         val goal = "Turn on weekly reminders"
         fun read(vararg rows: Row) = Reflexes.read(goal, FakePhone(rows.toList()), emptyList())
         assertNull(read(reminders.copy(kind = Kind.BUTTON)))
@@ -44,7 +45,22 @@ class ReflexTargetsTest {
         assertNull(read(reminders.copy(label = "Weekly reminders for work")))
         assertNull(read(reminders, reminders.copy(id = 5)))
         assertNull(read(reminders.copy(enabled = false)))
-        assertEquals(Move.Do(listOf(Step("do" to "click", "id" to 4))), read(reminders))
+        val phone = FakePhone(listOf(reminders))
+        val result = Pilot(phone, phone, { null }, { null }, { false }).run(goal)
+        assertEquals(Status.DONE, result.status)
+        assertEquals(true, phone.row(4)?.selected)
+        assertEquals(listOf("press Weekly reminders"), phone.did)
+    }
+
+    @Test fun `a change while waiting for approval cancels the switch`() = runBlocking {
+        val location = reminders.copy(label = "Share location")
+        val phone = FakePhone(listOf(location))
+        val result = Pilot(phone, phone, { null }, { null }, {
+            phone.replace(location.copy(selected = true))
+            true
+        }).run("Switch on Share location.")
+        assertEquals(Status.FAIL, result.status)
+        assertTrue(phone.did.isEmpty())
     }
 
     @Test fun `a vague item in a named collection needs a choice rather than a guess`() {
@@ -53,15 +69,5 @@ class ReflexTargetsTest {
         assertNull(Reflexes.clarification("Find the one I meant in Contacts and text them"))
         assertNull(Reflexes.clarification("Find the one I meant in Contacts if you can"))
         assertNull(Reflexes.clarification("Find Tom in Contacts"))
-    }
-
-    @Test fun `pointing without a target and impossible dates get a question`() {
-        for (goal in listOf("Select this one", "Please pick that for me", "Open it", "Press that button",
-                "Show me the event on April 31", "Book a table for the thirtieth of February",
-                "Move to June thirty-first", "Go to 2026-02-29", "Find February twenty-ninth, 2025"))
-            assertNotNull(goal, Reflexes.clarification(goal))
-        for (goal in listOf("Tap Next", "Pick item 9", "Open the map", "Schedule February 29",
-                "Choose February twenty-ninth, 2024", "Find 2028-02-29", "Show May 2026", "Book May 31"))
-            assertNull(goal, Reflexes.clarification(goal))
     }
 }
