@@ -1214,7 +1214,13 @@ def setup(a):
     hears = had.get("ears") or (dict(use="small") if voice == "local" else {})
     if voice == "local" and hears.get("use") == "off":
         hears = dict(hears, use="small")
-    thinker = chosen or (had.get("thinker", {}) if brain == source else {})
+    previous = had.get("thinker", {})
+    thinker = chosen or previous
+    if brain != source and not chosen:
+        # The link follows the planner even through a non-API setup. No model,
+        # key, endpoint or other provider settings should travel with it.
+        linked = previous.get("same_api_model") and not previous.get("use")
+        thinker = dict(same_api_model=True) if linked else {}
     if verify and brain == "claude":
         # The picker offered a subscription, even if Claude Code is installed later.
         table["plan_only"] = thinker["plan_only"] = True
@@ -1228,7 +1234,7 @@ def setup(a):
     if verify and (why := verify()):
         stop(why)
     write(dict(had, brain=table, thinker=thinker, voice=replies or dict(dict(had.get("voice", {})) if voice == spoke else {}, use=voice), ears=hears))
-    if had.get("thinker") and had["thinker"] != dict(same_api_model=True) and brain != source:
+    if brain != source and previous and previous != thinker:
         print("    The separate [thinker] is gone from the settings, because the brain changed. The old settings are in data/setup.before.toml")
     told = routes()
     print(f"\n    Brain: {told['brain']}\n    Hard questions: {told['thinker']}\n    Voice: {told['voice']}\n    Kept in data/setup.toml")

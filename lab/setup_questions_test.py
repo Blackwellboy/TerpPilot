@@ -180,7 +180,9 @@ with patch.object(sys.stdin, "isatty", return_value=True), patch.object(welcome,
             with patch.dict(where, {setting: value}):
                 check("a missing CLI cannot hide a Claude override " + setting, refused((*welcome.profile("claude"), {})))
                 check("Claude routing does not block ChatGPT", not welcome.problem("chatgpt", "none", {}))
-    with patch.dict(registry, {p + "_API_KEY": "test-only-secret" for p in welcome.APIS}):
+    # A real CLI install imports the chosen key into its own process.
+    # Don't carry that simulated process into the next clean picker launch.
+    with patch.dict(os.environ), patch.dict(registry, {p + "_API_KEY": "test-only-secret" for p in welcome.APIS}):
         for provider in welcome.APIS:
             fresh()
             checks = {name: welcome.credential(name)[1] for name in (provider + "_API_KEY", "XAI_API_KEY")}
@@ -218,6 +220,35 @@ with patch.object(sys.stdin, "isatty", return_value=True), patch.object(welcome,
                   switched["thinker"]["key"] == "GROQ_API_KEY" and switched["thinker"]["address"] == "https://api.groq.com/openai/v1")
         check("existing independent API setups retain the usual stronger model when unspecified",
               parts.read(said=dict(brain=original["brain"]))["thinker"]["model"] == parts.MODELS["anthropic"][1])
+
+        fresh()
+        sonnet = parts.MODELS["anthropic"][0]
+        picker.return_value = ("ANTHROPIC", sonnet, "", "none", {"ANTHROPIC_API_KEY": welcome.credential("ANTHROPIC_API_KEY")[1]})
+        go("--welcome", found=pc())
+        out = []
+        go("--brain", "local", found=pc(), answer=[""], output=out)
+        moved = parts.read()
+        check("install.cmd keeps the model link on local without a separate API route",
+              configure.before().get("thinker") == dict(same_api_model=True) and
+              moved["thinker"] == moved["brain"] and moved["brain"]["use"] == "local" and
+              "key" not in moved["thinker"] and "separate [thinker]" not in str(out))
+        with patch.object(configure, "tried", return_value=([sonnet], "")) as sent:
+            go("--brain", "api", "--key", "ANTHROPIC_API_KEY", "--model", sonnet, "--yes")
+            back = parts.read()
+            check("quick Sonnet to local and back picks Sonnet for hard questions too",
+                  sent.call_count == 1 and back["thinker"] == back["brain"] and
+                  back["thinker"]["model"] == sonnet and "address" not in back["thinker"])
+
+        raw = configure.before()
+        raw["thinker"].update(key="OLD_API_KEY", address="https://old.example/v1", maker="openai", model="old", extra=dict(old=True))
+        configure.write(raw)
+        go("--brain", "local", "--yes")
+        check("the link carries no previous provider overrides across sources",
+              configure.before()["thinker"] == dict(same_api_model=True) and parts.read()["thinker"] == parts.read()["brain"])
+        go("--brain", "chatgpt", "--yes")
+        check("the API link leaves subscription model defaults alone",
+              parts.read()["thinker"]["model"] == parts.MODELS["chatgpt"][1] and
+              configure.before()["thinker"] == dict(same_api_model=True))
     # Run the real model picker without Tk, threads or a network request.
     wizard = welcome.Welcome.__new__(welcome.Welcome)
     wizard.page = wizard.models = lambda *args: None
