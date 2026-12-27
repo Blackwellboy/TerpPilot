@@ -1745,7 +1745,7 @@ public final class Pilot: @unchecked Sendable {
     }
 
     /// `careful`: what to ask in any case.
-    private func reach(_ step: Step, careful: String? = nil, afterHighlight: () async throws -> Void = {}, stillHere: () throws -> Void = {}) async throws {
+    private func reach(_ step: Step, careful: String? = nil, afterHighlight: ([CGPoint], [String?]) async throws -> Void = { _, _ in }, stillHere: () throws -> Void = {}) async throws {
         try check()
         if step.act == "wait" {
             let end = Date().addingTimeInterval(max(0.05, min(15, step.double("seconds") ?? 1)))
@@ -1794,9 +1794,10 @@ public final class Pilot: @unchecked Sendable {
             }
         }
         try check()
+        let under = playing && pressing ? t.places.map { s.called($0) } : []
         let from = Date()
         if let p = t.places.last { emit(.touch(CGRect(x: p.x - 13, y: p.y - 13, width: 26, height: 26), amber: false)) }
-        if playing && pressing { try await afterHighlight() }
+        if playing && pressing { try await afterHighlight(t.places, under) }
         before = g; draft = nil; moved = true; picked = true
         prior = Dictionary(s.rows.map { ($0.id, $0.looks) }, uniquingKeysWith: { a, _ in a })
         try sameTarget()
@@ -2165,6 +2166,8 @@ public final class Pilot: @unchecked Sendable {
             emit(.thinking); trouble = ""; turn += 1
             var ending: Step?, made = 0, waited = false
             var handoff: (Sight, ChessMatch.Board)?
+            let plannedRows = chess ? s.rows : []
+            let plannedRoom = s.place ?? s.frame, plannedDialog = s.dialog
             let plannedFrame = chess && board.hasAdjacentTable ? now.frame : nil
             func stillPlaying() throws {
                 if chess && !sameGame(s) { throw Halt() }
@@ -2184,6 +2187,7 @@ public final class Pilot: @unchecked Sendable {
                 let read = (try? s.read()) != nil
                 try check()
                 guard sameGame(s) else { throw Halt() }
+                guard s.dialog == plannedDialog else { throw UnverifiedBoard() }
                 if (control || board.hasAdjacentTable || nextApp != nil) && (!read || s.partial) {
                     throw UnverifiedBoard()
                 }
@@ -2193,6 +2197,22 @@ public final class Pilot: @unchecked Sendable {
                     throw PositionChanged()
                 }
                 glance = (s.key, view)
+            }
+            func verifyPlaces(_ places: [CGPoint], _ names: [String?]) async throws {
+                guard chess else { return }
+                try await verifyHighlight()
+                guard let fresh = glance?.sight, (s.place ?? s.frame) == plannedRoom,
+                      names.count == places.count else { throw UnverifiedBoard() }
+                // Keep both ends distinct. A sheet, a replacement control or a
+                // new label can cover just one square while our turn stays live.
+                for (point, name) in zip(places, names) {
+                    let before = plannedRows.filter { $0.frame.contains(point) }
+                    guard before.isEmpty || !s.partial,
+                          s.rows.filter({ $0.frame.contains(point) }) == before,
+                          s.called(point) == name,
+                          fresh.words(point, in: plannedRoom) == now.words(point, in: plannedRoom)
+                    else { throw UnverifiedBoard() }
+                }
             }
             func verifyControl(_ target: Row) async throws -> Row {
                 guard chess else { return target }
@@ -2255,7 +2275,7 @@ public final class Pilot: @unchecked Sendable {
                     case "note": notes.append(String((step.string("text") ?? "").flat.prefix(300))); if notes.count > 12 { notes.removeFirst() }
                     case "wait": try await reach(step); waited = true; log.append("waited")
                     case "key": try await reach(Step(["do": "hold", "keys": step.string("keys") ?? "", "seconds": step.double("seconds") ?? 0.08]), stillHere: stillPlaying); made += 1; log.append("key \(step.string("keys") ?? "")")
-                    case "point", "drag", "hold", "turn", "wheel": try await reach(step, afterHighlight: { try await verifyHighlight() }, stillHere: stillPlaying); made += 1; log.append(step.description.cut(110))
+                    case "point", "drag", "hold", "turn", "wheel": try await reach(step, afterHighlight: verifyPlaces, stillHere: stillPlaying); made += 1; log.append(step.description.cut(110))
                     case "click", "type":
                         let box = step.act == "click" ? shown.first(where: { $0.id == step.id }) : nil
                         if box?.kind.holdsText == true || step.act == "click" && s.row(step.id)?.kind.holdsText == true {

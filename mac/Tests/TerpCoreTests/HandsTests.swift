@@ -1951,6 +1951,52 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
         #expect(s.pressed.isEmpty && s.touched.isEmpty)
     }
 
+    @Test(arguments: ["resign dialog", "different square", "unchanged"])
+    func aHighlightedChessPointMustStillHitTheSameSquare(_ change: String) async {
+        let s = blank(), point = CGPoint(x: room.midX, y: room.midY)
+        let box = CGRect(x: point.x - 30, y: point.y - 10, width: 60, height: 20)
+        s.rows = [Row(id: 1, kind: .button, label: "e4 White pawn", frame: box)]
+        let (p, _) = pilot(Desk(s), [go, #"{"do":"point","x":500,"y":500,"on":"e4 White pawn"}"#])
+        p.sight = { _ in see([("Your turn", 300, 100)]) }
+        var highlighted = false
+        p.emit = { event in
+            guard case .touch(_, false) = event, !highlighted else { return }
+            highlighted = true
+            #expect(s.called(point) == "e4 White pawn")
+            // The board and its turn label remain visible behind the sheet.
+            if change == "resign dialog" {
+                s.dialog = ["Resign this game?"]
+                s.rows = [Row(id: 2, kind: .button, label: "Resign", frame: box)]
+            } else if change == "different square" {
+                s.rows[0].label = "e5 White pawn"
+            }
+        }
+        _ = await p.run("Play a game of chess")
+        #expect(highlighted && s.pressed.isEmpty)
+        if change == "unchanged" {
+            #expect(s.touched == [.click(point, right: false, times: 1, seconds: 0.05)])
+        } else {
+            #expect(s.touched.isEmpty)
+        }
+    }
+
+    @Test(arguments: ["source", "destination", "unchanged"])
+    func aNewOfferOverEitherEndOfAChessDragBlocksIt(_ change: String) async {
+        let s = blank()
+        let move = #"{"do":"drag","from":[350,700],"to":[350,500],"on":"e2 to e4"}"#
+        let (p, _) = pilot(Desk(s), [go, move])
+        var highlighted = false
+        p.emit = { if case .touch(_, false) = $0 { highlighted = true } }
+        p.sight = { _ in
+            let source = highlighted && change == "source" ? "Buy hints" : "e2"
+            let destination = highlighted && change == "destination" ? "Buy hints" : "e4"
+            return see([("Your turn", 300, 100), (source, 350, 700), (destination, 350, 500)])
+        }
+        _ = await p.run("Play a game of chess")
+        #expect(highlighted && s.pressed.isEmpty)
+        #expect(s.touched.count == (change == "unchanged" ? 1 : 0))
+    }
+
     @Test(arguments: ["click", "point", "drag"], [false, true])
     func aResultAtTheFinalCueBlocksTheMoveButATickingClockDoesNot(_ kind: String, _ mate: Bool) async {
         let s = blank()
