@@ -276,6 +276,12 @@ public enum Reflexes {
     private static let inBox = "(?: (?:in|on|with|using) (?:the |this |that )?search (?:box|bar|field))?", boxed = Rule(#"\bsearch (?:box|bar|field)\b"#)
     private static let trails = Rule(#"(?:\.\.+|…)\W*$|\b(?:for|some|a|an|the|to|and|or|like|uh|um|uhm)\W*$"#, .caseInsensitive)
     private static let hunt = Rule("(?:search|look)(?: up)?(?: (?:on )?(\(whereTo)))?\(inBox) for (.+?)\(inBox)(?: on (\(whereTo)))?|search(?: up)? (?!for\\b)(.+?)\(inBox)(?: on (\(whereTo)))?|look up (.+?) on (\(whereTo))|(google) (.+)")
+    // A location is not a search topic. A trailing site doesn't override it.
+    // "Great moments in history" and whole quoted topics are still searches.
+    private static let localSource = "(?:(?:all|of|my|our|the|this|these|current|local|saved|browser|browsing|system|terminal|recent|obsidian) ){0,5}"
+        + "(?:logs?|files?|documents?|folders?|downloads|bookmarks?|notes?|history|vaults?|chats?|e ?mails?|messages?|"
+        + "inbox|databases?|clipboard|contacts?|calendar|repositories|repository|repo|codebase)"
+    private static let localQuery = Rule(#"^(?:(?:in|through|across|inside|on) )?\#(localSource)(?: for\b|$)|\b(?:in|inside|on|from|through|across) (?!history$)\#(localSource)$"#)
     private static let odd = Rule(#"[+#@$%&/\\*=<>]"#)           // "C++" does not survive being cut to plain words
     private static let question = Rule(#"^(?:what|who|how|why|where|when|which|is|are|do|does|did|can|could|will|would|should|tell|read)\b"#)
     private static let spelledOut = Rule(#"^\W*(?:(?:hey|terp|can you|could you|please|just|now|ok|okay)[ ,]+)*(?:open|go to|take me to|bring up|pull up)(?: up)? ((?:[a-z0-9-]+(?:\.| dot ))+(?:com|org|net|io|ai|gg|dev|app|fun|tv|xyz|co|so|us|uk|edu|gov))(?: (?:for me|please))*\W*$"#, .caseInsensitive)
@@ -840,6 +846,7 @@ public enum Reflexes {
         if parts(text).count > 1 || exactly == nil && (odd.has(text) || trails.has(text)) { return nil }          // "search for some...": the rest is still to come
         guard let what = exactly ?? [m[2], m[4], m[6], m[9]].compactMap({ $0 }).first.map({ hums.replace(Words.original(entered.replace($0, ""), in: text), "").trimmingCharacters(in: .whitespaces) }), !what.isEmpty else { return nil }
         let site = [m[1], m[3], m[5], m[7], m[8]].compactMap { $0 }.first
+        if exactly == nil, m[1] == nil, m[8] == nil, localQuery.has(Words.joined(what)) { return nil }
         if exactly == nil, question.has(Words.joined(what)) || what.split(separator: " ").count > 12 || itself.contains(Words.joined(what)) { return nil }      // an answer is wanted, not results
         let rows = screen == nil ? [] : look()               // first, or the address is the one of the tab before
         let host = screen.flatMap { URL(string: $0.url)?.host } ?? ""

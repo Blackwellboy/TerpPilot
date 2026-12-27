@@ -1,0 +1,68 @@
+import Testing
+@testable import TerpCore
+
+@Suite struct SearchScopeTests {
+    private func page(_ destination: String) -> Fake {
+        let s = Fake([])
+        if destination == "default" { return s }
+        s.isBrowser = true
+        s.app = "Safari"
+        s.bundle = "com.apple.Safari"
+        s.url = "https://www.youtube.com/"
+        if destination == "box" {
+            s.rows = [Row(id: 1, kind: .field, label: "Search", web: true)]
+            s.at = 1
+        }
+        return s
+    }
+
+    @Test(arguments: [
+        "Search the log for how to render all 12 layers",
+        "Search saved notes for Project Canary",
+        "Search browser history for Project Canary",
+        "Search the log",
+        "Search history",
+        "Search for project alpha in this chat",
+        "Search all my notes for project alpha",
+        "Search my files for Project Canary on Google",
+        "Search for rent in saved notes",
+        "Search the log",
+        #"Search the log for "Project Canary" on Google"#,
+        "Search history for Project Canary"
+    ], ["default", "site", "box"])
+    func localScopeDoesNotBecomeAWebQuery(_ goal: String, _ destination: String) {
+        #expect(reflex(goal, page(destination)) == nil)
+    }
+
+    @Test(arguments: [
+        ("Search history of Rome", "history of Rome"),
+        ("Search log cabins", "log cabins"),
+        (#"Search for "rent in saved notes""#, "rent in saved notes"),
+        ("Search “the log for Project Canary”", "the log for Project Canary")
+    ])
+    func aTopicStillUsesTheAvailableSearchRoute(_ goal: String, _ query: String) {
+        let encoded = Reflexes.query(query)
+        let youtube = "https://www.youtube.com/results?search_query=" + encoded
+        let box = page("box")
+        #expect(reflex(goal, page("default")) == .search(nil, query, "https://www.google.com/search?q=" + encoded))
+        #expect(reflex(goal, page("site")) == .search(nil, query, youtube))
+        #expect(reflex(goal, box) == .search(box.rows[0], query, youtube))
+    }
+
+    @Test(arguments: ["history of Rome", "saved notes"])
+    func anExplicitEngineBeforeTheTopicWinsOverTheOpenSite(_ topic: String) {
+        let url = "https://www.google.com/search?q=" + Reflexes.query(topic)
+        #expect(reflex("Search Google for " + topic, page("box")) == .search(nil, topic, url))
+    }
+
+    @Test(arguments: ["default", "site", "box"])
+    func aLogRequestNeverNavigatesOrSubmitsTheCurrentBox(_ destination: String) async {
+        let goal = "Search the log for how to render all 12 layers"
+        let s = page(destination), desk = Desk(s)
+        let (p, b) = pilot(desk, [#"{"do":"ask","say":"Which log should I search?"}"#])
+        let result = await p.run(goal, direct: true)
+        #expect(result?.status == .ask)
+        #expect(b.asked.count == 1 && b.asked.first?.contains(goal) == true)
+        #expect(desk.did.isEmpty && s.did.isEmpty && s.touched.isEmpty)
+    }
+}
