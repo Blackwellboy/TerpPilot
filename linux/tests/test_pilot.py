@@ -1630,6 +1630,49 @@ def test_chess_game_over_in_the_sidebar_does_not_end_the_live_game():
     assert (o.status, s.pressed, len(b.asked)) == ("done", [1, 1], 2) and "Black won" in o.say
 
 
+@pytest.mark.parametrize("mode", ["shift", "renumber", "recover", "final check", "stop"])
+def test_chess_displaced_panel_never_supplies_a_deferred_report(mode):
+    s = chessboard()
+    s.frame = Rect(0, 0, 1300, 720)
+    tab = row(7, "tab", "Chess", selected=True)
+    def panel(x, start):
+        return [row(start + i, "text", label, frame=Rect(x, 70 + i * 30, 160, 20))
+                for i, label in enumerate(("Previous game", "23. Rxd8+ Kxd8", "1-0"))]
+    s.swap(2, label="White to move", frame=Rect(190, 100, 160, 20))
+    s.swap(3, label="2. Nf3 Nc6", frame=Rect(190, 130, 160, 20))
+    s.rows = s.rows[:3] + [tab] + panel(950, 4)
+    def moved(s, r):
+        s.swap(2, label="Black to move")
+        s.swap(3, label="3. Bb5")
+    s.on_press = moved
+    p, b = make(s, CLICK(1), CLICK(1), words=True)
+    p._settle = lambda: None
+    shifted = [tab] + panel(120, 30 if mode == "renumber" else 4)
+    live = [tab, row(20, "text", "1-0", frame=Rect(190, 100, 160, 20)),
+            row(21, "text", "3. Bb5 a6", frame=Rect(190, 130, 160, 20))]
+    waits = []
+    def wait(seconds):
+        if seconds == .6:
+            waits.append(len(b.asked))
+            assert len(waits) <= 3
+            if mode == "stop" and len(waits) == 2:
+                p.halt()
+            s.rows = live if mode == "final check" or mode == "recover" and len(waits) > 1 else shifted
+        p._check()
+    def twin():
+        if mode == "final check" and s.rows == live:
+            s.rows = shifted
+        return s
+    p._rest, s.twin = wait, twin
+    o = p.run("Play chess as White. Tell me the final score when I get back.")
+    assert s.pressed == [1] and len(b.asked) == 1 and waits == [1] * (3 if mode == "recover" else 2)
+    if mode == "recover":
+        assert o.status == "done" and "1-0" in o.on_return
+    else:
+        assert o.status == ("stopped" if mode == "stop" else "unproven")
+        assert not o.on_return and "1-0" not in o.say
+
+
 @pytest.mark.parametrize("goal, result, ok", [
     ("Play chess with me to win. I am White and you are Black.", "black won", True),
     ("Play chess with me to win. I am White and you are Black.", "white won", False),
@@ -1981,6 +2024,46 @@ def test_chess_opponent_thinks_without_a_planner_or_a_second_input(stop):
     assert o.status == ("stopped" if stop else "done")
 
 
+@pytest.mark.parametrize("mode", ["recover", "stay", "stop", "changed tab", "restart"])
+def test_chess_panel_slides_over_the_board_before_dispatch(mode):
+    s = chessboard()
+    s.swap(2, label="White to move", frame=Rect(200, 100, 160, 20))
+    s.swap(3, label="2. Nf3 Nc6", frame=Rect(200, 130, 160, 20))
+    s.rows.append(row(5, "button", "Square f3", frame=Rect(225, 325, 42, 42)))
+    s.rows.append(row(6, "tab", "This game", selected=True))
+    p, b = make(s, [CLICK(1), CLICK(1)], CLICK(5))
+    p._settle = lambda: None
+    waits = []
+    def twin():
+        if not waits:
+            s.swap(2, label="Previous game")
+        return s
+    def wait(seconds):
+        if seconds == .6 and not s.pressed:
+            waits.append(len(b.asked))
+            assert len(waits) == 1
+            if mode == "stop":
+                p.halt()
+            if mode != "stay":
+                s.swap(2, label="White to move")
+            if mode == "restart":
+                s.swap(3, label="1. d4 d5")
+            if mode == "changed tab":
+                s.url += "/another"
+        p._check()
+    def moved(screen, _):
+        screen.swap(2, label="White won")
+        screen.swap(3, label="2. Nf3 Nc6 3. Bb5")
+    s.twin, p._rest, s.on_press = twin, wait, moved
+    result = p.run("Play a game of chess as White.")
+    assert waits == [1]
+    if mode == "recover":
+        assert s.pressed == [5] and len(b.asked) == 2 and result.status == "done"
+    else:
+        assert not s.pressed and len(b.asked) == 1
+        assert result.status == ("stopped" if mode in ("stop", "changed tab") else "unproven")
+
+
 @pytest.mark.parametrize("how", ["stop", "page", "focus"])
 @pytest.mark.parametrize("painted", [False, True])
 def test_chess_last_check_before_dispatch(how, painted):
@@ -2026,6 +2109,73 @@ def test_chess_never_accepts_an_unrelated_or_unconfirmed_result(bad):
     assert o.status == ("stopped" if bad == "stop" else "unproven")
     assert len(s.touched) <= (8 if bad == "sidebar" else 1)
     assert len(b.asked) <= 8
+
+
+@pytest.mark.parametrize("change", ["still there", "gone", "swapped", "stop", "located", "sidebar"])
+def test_chess_unlocated_result_waits_for_its_position(change):
+    # A second status can be visible to AT-SPI before it has a rectangle.
+    s = chessboard()
+    s.is_browser, s.url = False, ""
+    s.swap(4, frame=None)
+    def moved(s, r):
+        if len(s.pressed) == 1:
+            s.swap(2, label="Opponent is thinking")
+            s.swap(4, label="Black won by checkmate")
+        else:
+            s.swap(2, label="White won")
+    s.on_press = moved
+    p, b = make(s, [CLICK(1), CLICK(1)], CLICK(1))
+    p._settle = lambda: None
+    waits = []
+    def wait(seconds):
+        if seconds == .6:
+            waits.append((len(s.pressed), len(b.asked)))
+            assert len(waits) <= 2
+            if len(waits) == 1:
+                s.swap(2, label="Your turn")
+                if change == "gone":
+                    s.swap(4, label="05:00")
+                elif change == "swapped":
+                    s.swap(4, label="White won", frame=Rect(10, 90, 120, 20))
+                elif change == "stop":
+                    p.halt()
+                elif change == "located":
+                    s.swap(2, label="")
+                    s.swap(4, frame=Rect(10, 90, 120, 20))
+                elif change == "sidebar":
+                    s.swap(4, frame=Rect(800, 90, 120, 20))
+        p._check()
+    p._rest = wait
+    out = p.run("Play chess as White. Tell me who won.")
+    assert len(b.asked) == len(s.pressed) == (2 if change == "sidebar" else 1)
+    if change in ("located", "sidebar"):
+        assert out.status == "done" and ("White won" if change == "sidebar" else "Black won by checkmate") in out.say
+        assert len(waits) == 2
+    else:
+        assert waits == [(1, 1)] and out.status == ("stopped" if change == "stop" else "unproven")
+        assert "won" not in out.say and not out.on_return
+
+
+@pytest.mark.parametrize("change", ["new", "duplicate", "old", "caption", "sidebar"])
+def test_chess_frameless_result_before_dispatch(change):
+    s = chessboard()
+    s.is_browser, s.url = False, ""
+    s.swap(4, label="1-0" if change == "old" else "05:00", frame=None)
+    if change == "duplicate":
+        s.rows.append(row(5, "text", "1-0", frame=None))
+    def plan(prompt):
+        s.swap(4, label="Checkmate in two moves" if change == "caption" else "1-0",
+               frame=Rect(800, 90, 120, 20) if change == "sidebar" else None)
+        return CLICK(1)
+    s.on_press = lambda s, r: s.swap(2, label="Black won")
+    p, b = make(s, plan, CLICK(1))
+    p._settle, p._rest = lambda: None, lambda seconds: p._check()
+    out = p.run("Play chess as White. Tell me the result when I get back.")
+    assert len(b.asked) == 1
+    if change in ("new", "duplicate"):
+        assert out.status == "unproven" and not s.did and not out.on_return
+    else:
+        assert out.status == "done" and s.pressed == [1] and "Black won" in out.on_return
 
 
 def test_chess_no_inputs_or_model_calls_during_a_long_opponent_turn(monkeypatch):

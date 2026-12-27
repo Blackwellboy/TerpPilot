@@ -2354,6 +2354,11 @@ class Pilot:
                 if self._side_board and (self._chess_stamp(probe, board) != self._side_board
                                          or self._chess_stamp(live, chess_game.Board(live, None)) != self._side_board):
                     raise Halt()
+                if game.displaced(board):
+                    if not final and game.retry_displacement():
+                        self._rest(.6)
+                        raise News("The board was obscured. Discard the queued move and check the live position again.")
+                    raise Unsure("I couldn't distinguish this game from a previous game")
                 if final:
                     self._check()
                     if (not self._confirmed_result(game, board, live, probe, final)
