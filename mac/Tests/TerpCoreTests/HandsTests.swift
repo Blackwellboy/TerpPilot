@@ -1679,7 +1679,7 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
     }
 
     @Test(arguments: ["winner", "draw", "changed", "stop", "different window", "missing score", "not installed",
-                      "same ply", "conflicting ply", "partial first", "failed second"])
+                      "same ply", "conflicting ply", "conflicting mate", "partial first", "failed second"])
     func openOneNamedAppOnlyAfterTheRequestedChessReport(_ mode: String) async {
         let s = blank(), desk = Desk(s), app = Fake([])
         app.app = "Calculator"; app.bundle = "test.calc"; app.key = 2; app.ownerPID = 24
@@ -1690,15 +1690,20 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
         }
         let move = #"{"do":"key","keys":"left"}"#
         let (p, brain) = pilot(desk, [go, move + "\n" + move])
-        let history = mode == "same ply" || mode == "conflicting ply"
+        let history = mode == "same ply" || mode == "conflicting ply" || mode == "conflicting mate"
         var reads = 0
         p.sight = { _ in
             if s.touched.isEmpty {
+                if mode == "conflicting mate" { return see([("Your turn", 300, 100), ("3. Bc4 Nf6", 300, 135)]) }
                 if history { return see([("Your turn", 300, 100), ("2. Nf3 Nc6", 300, 220)]) }
                 return see([("Your turn", 300, 100)])
             }
             reads += 1
             if reads > 6 || mode == "stop" && reads == 2 { p.halt() }
+            if mode == "conflicting mate" {
+                return see([("White won", 300, 100), ("Checkmate", 300, 75),
+                            (reads == 1 ? "4.Qxf7#" : "4.Qh5#", 300, 135)], 180)
+            }
             if history {
                 // Both endings could follow Nc6, but they cannot be the same final position.
                 let last = mode == "conflicting ply" && reads > 1 ? "3. Bc4" : "3. Bb5"

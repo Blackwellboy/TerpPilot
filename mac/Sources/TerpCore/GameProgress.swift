@@ -1244,8 +1244,8 @@ enum ChessMatch {
 
         // A header can stay put while the winner appears, disappears or
         // moves onto the same line. Keep only facts common to every reading.
-        func sharedResult(_ held: String, ending: Ending, replacing prior: Board, pending first: Board, middle: Board? = nil)
-            -> (line: String, ending: Ending, current: String)? {
+        func sharedResult(_ held: String, ending: Ending, replacing prior: Board, pending first: Board, middle: Board? = nil,
+                          requirePosition: Bool = false) -> (line: String, ending: Ending, current: String)? {
             guard let now = localResults(replacing: prior).first else { return nil }
             let b = resultKey(now), numbers = resultScores(for: b, replacing: prior)
             let finish = endingSource(for: b, replacing: prior)?.positions ?? []
@@ -1255,15 +1255,14 @@ enum ChessMatch {
             // omits one-off winners, but they still rule out a contrary one.
             for previous in [first, middle].compactMap({ $0 }) {
                 guard let before = previous.localResults(replacing: prior).first else { return nil }
-                // A shared winner is not enough if the last visible pair
-                // changes between readings. Compare only overlapping plies,
-                // allowing a clipped caption and a fuller native history.
-                if let table = previous.adjacent, let current = adjacent,
-                   !current.continues(table) { return nil }
-                let ply = max(previous.recordedPly, recordedPly)
-                if ply > 0 {
-                    let lastPair = (ply.isMultiple(of: 2) ? ply - 1 : ply)...ply
-                    guard let old = previous.movesByPly(in: lastPair), let fresh = movesByPly(in: lastPair),
+                // A contradictory move invalidates that move's recap, not a
+                // separately corroborated winner. Taking a subsequent action
+                // requires stronger evidence that the position stayed put.
+                if requirePosition {
+                    if let table = previous.adjacent, let current = adjacent,
+                       !current.continues(table) { return nil }
+                    guard previous.recordedPly == recordedPly,
+                          let old = previous.movesByPly(), let fresh = movesByPly(),
                           old.allSatisfy({ fresh[$0.key] == nil || fresh[$0.key] == $0.value }) else { return nil }
                 }
                 let a = resultKey(before)

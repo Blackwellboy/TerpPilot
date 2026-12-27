@@ -2005,7 +2005,8 @@ public final class Pilot: @unchecked Sendable {
                         return finish(.unproven, "I couldn't confirm the result on the chessboard.")
                     }
                     guard let shared = board.sharedResult(held.line, ending: s.partial ? .unknown : held.ending,
-                                                         replacing: lastStatus, pending: held.first, middle: held.middle) else {
+                                                         replacing: lastStatus, pending: held.first, middle: held.middle,
+                                                         requirePosition: nextApp != nil) else {
                         return finish(.unproven, "I couldn't confirm the result on the chessboard.")
                     }
                     let mate = held.mate.flatMap { notation in
