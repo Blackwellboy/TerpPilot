@@ -357,6 +357,7 @@ class Session:
     chess_report = ""              # one requested follow-up, kept in memory until return or Stop
     chess_saved = chess_revision = 0
     wake, idle, soon = None, 0, -99         # see wake.py; the seconds of silence for this call if it is a short one, and when one was begun that is not up yet
+    onset = 0.0                             # when his latest words began
     speech_cut = 0                          # Stop or a call ending, also when the work itself goes on
     transcript_revision = 0                 # every replacement, even another copy of the same words
     lastly, rest = "", None         # the last thing it was given to say, for "say that again"; what he did not hear of it because he cut in
