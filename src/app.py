@@ -1921,14 +1921,15 @@ class Session:
         rest = self.called_off(text, began) if words.is_stop(text) or not quoted else None
         if rest == "":
             return
+        text = rest or text
+        if self.ends(text) and not (self.playing and " ".join(words.clean(text)) in " ".join(words.clean(self.saying))):
+            return self.enough(text, ended)
+        # A held phrase must not swallow Stop while scrolling or holding a key.
         if (not self.alone and not quoted and earlier and not rest and words.is_stop(text)
                 and not self.in_video(text, began, ended)):
             self.voice_app = None
             self.discard_piece(began)
             return
-        text = rest or text
-        if self.ends(text) and not (self.playing and " ".join(words.clean(text)) in " ".join(words.clean(self.saying))):
-            return self.enough(text, ended)
         if words.is_goodbye(text):
             return self.goodbye(text)
         if ended < self.covered:
