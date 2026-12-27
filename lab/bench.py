@@ -181,17 +181,39 @@ def update_dialog(desk, process):
     """Albums posts its dialog after saving its initial state. Wait for the
     driver's native controls so the first click cannot start on an OCR row."""
     end = time.monotonic() + 5
-    while process.poll() is None and time.monotonic() < end:
+
+    def remaining():
+        stopped = process.poll() is not None
+        left = end - time.monotonic()
+        if stopped or left <= 0:
+            raise RuntimeError("the practice Update available dialog did not show both enabled buttons: Install now and Later")
+        return left
+
+    class Reader:
+        # Window.patiently can ask for a longer scan on a retry, or even
+        # on its first read. Bound each request, not just the first one.
+        def call(self, tool, *, timeout_ms, **args):
+            ms = int(remaining() * 1000)
+            if not ms:
+                raise RuntimeError("no time left to read the practice Update available dialog")
+            result = desk.hands.call(tool, timeout_ms=min(ms, timeout_ms), **args)
+            remaining()          # a late snapshot must not enter the window cache
+            return result
+
+    while True:
+        remaining()
         dialogs = [x for x in desk.windows() if x["pid"] == process.pid and x["title"] == "Update available" and not x["minimized"]]
-        if len(dialogs) == 1 and time.monotonic() < end:
-            window = desk.at(dialogs[0]).read()
+        if len(dialogs) == 1:
+            remaining()
+            window = desk.at(dialogs[0])
+            window.hands = Reader()        # only this new window, never the shared driver
+            window = window.read()
             buttons = {r.get("label") for r in window.rows.values()
                        if r["role"] == "Button" and r.get("enabled") is True and not r.get("seen")}
-            if process.poll() is not None or time.monotonic() >= end: break
+            remaining()
             if window.title == "Update available" and {"Install now", "Later"} <= buttons:
                 return dialogs[0]["window_id"]
-        time.sleep(.05)
-    raise RuntimeError("the practice Update available dialog did not show both enabled buttons: Install now and Later")
+        time.sleep(min(.05, remaining()))
 
 
 class Planner(Nobody):
