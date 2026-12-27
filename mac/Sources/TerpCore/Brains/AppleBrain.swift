@@ -347,10 +347,25 @@ public final class AppleBrain: Brain, @unchecked Sendable {
         do { return try await go(false) } catch where full(String(describing: error)) { try Task.checkCancellation(); return try await go(true) }
     }
 
-    static func answering(_ text: String, reply: (String) async throws -> String) async throws -> String {
+    // Resolve actions against the complete read. A length limit before
+    // parsing could turn two windows or buttons with one name into one match.
+    static func planningContext(_ text: String) -> (controls: [Control], windows: [Window]) {
+        (controls(text), windows(text))
+    }
+
+    static func reduced(_ text: String, plans: Bool) -> String? {
+        // Rewrites and helpers encode the input in different ways. Their
+        // paragraphs are work to perform, never optional planner context.
+        guard plans, goal.has(text) || text.hasPrefix("The user asks: ") else { return nil }
+        let question = goal.find(text)?[1] ?? String(text.prefix { $0 != "\n" })
+        let prompt = reduced(text, goal: question)
+        return prompt == text ? nil : prompt
+    }
+
+    static func answering(_ text: String, plans: Bool, reply: (String) async throws -> String) async throws -> String {
         try await fitting { less in
-            let prompt = less ? reduced(text, goal: String(text.prefix { $0 != "\n" })) : text
-            guard !less || prompt != text else { throw Down(tooMuch) }
+            if !less { return try await reply(text) }
+            guard let prompt = reduced(text, plans: plans) else { throw Down(tooMuch) }
             return try await reply(prompt)
         }
     }
@@ -362,10 +377,10 @@ public final class AppleBrain: Brain, @unchecked Sendable {
     public func ask(_ text: String, picture: Data?, onText: @escaping @Sendable (String) -> Void) async throws -> String {
         if let t = Self.trouble { throw Down(t) }
         if plans, let end = Self.ending(text) { let line = Step(end).description + "\n"; onText(line); return line }
-        let plans = plans, q = String(text.prefix(room + 5_000)), cold = GenerationOptions(temperature: 0)
+        let plans = plans, q = text, cold = GenerationOptions(temperature: 0)
         let job = Task { () throws -> String in
             func answer() async throws -> String {
-                try await Self.answering(q) { prompt in
+                try await Self.answering(q, plans: plans) { prompt in
                     try await LanguageModelSession(instructions: Prompts.smallAnswer).respond(to: prompt).content
                 }
             }
@@ -377,7 +392,8 @@ public final class AppleBrain: Brain, @unchecked Sendable {
                 return lines
             }
             let goal = Self.goal.find(q)?[1] ?? q.cut(300)
-            let all = Self.controls(q), open = Self.windows(q), bare = (try? JSONSerialization.jsonObject(with: Data(goal.utf8), options: .fragmentsAllowed)) as? String ?? goal
+            let (all, open) = Self.planningContext(q)
+            let bare = (try? JSONSerialization.jsonObject(with: Data(goal.utf8), options: .fragmentsAllowed)) as? String ?? goal
             if let one = Self.only(bare, all, open) {
                 let l = ([one] + (one["id"] == nil ? [] : [["do": "done", "expect": [["changed": 0]]]])).map { Step($0).description }.joined(separator: "\n") + "\n"
                 onText(l); return l
