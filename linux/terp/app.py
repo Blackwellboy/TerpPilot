@@ -893,6 +893,18 @@ class Assistant:
         return words in {"i'm back", "im back", "i am back", "we're back", "we are back", "i've returned", "i have returned",
                          "what was the chess result", "what was the chess score", "tell me the chess score", "tell me the chess result"}
 
+    @staticmethod
+    def _chess_request(n: Next) -> bool:
+        # Match Pilot.run's game clause without changing the owner's words.
+        # Only Pilot can verify the live position behind “this game”.
+        if n.direct:
+            current = chess_game.current_report(n.goal)
+            if chess_game.after_report(current or n.goal):
+                return True
+            if current:
+                return False
+        return chess_game.requested(n.goal)
+
     def _begin(self, n: Next, quick: bool = False) -> None:
         if self._nobody():                                                      # every way to a job leads through here: undo, a routine, one that waited
             self._rested()
@@ -916,8 +928,8 @@ class Assistant:
             self._rested()
             self._tell(report)
             return self._finish_push()
-        if (not quick and n.source == "you" and n.of is None and not n.work and not n.enter
-                and (answering or chess_game.requested(n.goal))):
+        if (not quick and n.source == "you" and n.of is None and not n.work and not n.enter and n.typing is None
+                and (answering or self._chess_request(n))):
             self.chess_report = ""
             self._report_job = n
         if self.parts.pilot:
