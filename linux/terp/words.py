@@ -202,9 +202,12 @@ _QUOTE = re.compile(r"""['‘’"“”«»「」『』]""")
 _RESTART = re.compile(rf"^(?:{_INTRO} )*(?:{_FRAME}|are you (?:still )?there$|what|who|which|where|when|why|how|do not|don't|no|yes|wait|actually|instead|sorry|i mean(?:t)?|stop|cancel|type|write)\b")
 _BEFORE_VERB = rf"(?:(?:{_INTRO}|{_FRAME}|i want to|let's) )*"
 # Only an artist or reminder still missing. "Who is it by?" and "Play As Time Goes By" are complete.
-_MISSING = re.compile(_BEFORE_VERB + r"(?:play (?:a |an |the |some )?(?:song|songs|music|track|album|something) by|(?P<reminder>remind me (?:tomorrow|today|tonight)))")
+_MISSING = re.compile(_BEFORE_VERB + r"(?:play (?:a |an |the |some )?(?:song|songs|music|track|album|something) by|(?P<reminder>remind me (?:tomorrow|today|tonight)(?: to)?))")
 _LOOKUP = re.compile(_BEFORE_VERB + r"(?:find(?: me| us)?|locate|look (?:up|for)|search for|show me)\b")
 _NEEDS_NOUN = re.compile(r"\b(?:a|an|the) (?:specific|particular|certain|different|basic|simple)$")
+# After an unfinished search these can begin a noun phrase. A standalone
+# Copy or an explicit change of mind still starts a separate request.
+_SEARCH_TERM = re.compile(r"(?:copy|print|open)$|(?:copy|print) (?:shops?|cent(?:er|re)s?|stores?|services?|paper|machines?)\b|open source\b")
 _OTHER_ORDER = re.compile(rf"^(?:{_INTRO} )*(?:next|back|resume|skip|unmute|quiet|send|forward|email|save|lock|shut (?:it )?down|summari[sz]e|take|copy|paste|print|redo|call|reply)\b")
 _REMINDER_ACTIONS = frozenset.union(*_DEEDS) | {"cancel", "stop", "type", "write"}
 _BEGUN = re.compile(_BEFORE_VERB + r"(open(?: up)?|launch|go(?: (?:back )?to)?|click(?: on)?|press|tap(?: on)?|hit|select|choose|pick|switch(?: (?:over )?to)?|"
@@ -236,6 +239,9 @@ def search_fragment(text: str) -> bool:
     lookup = _LOOKUP.match(line)
     if _QUOTE.search(text):
         return False
+    # A third speech segment may supply the noun in “find … copy … shops”.
+    if lookup:
+        line = re.sub(r" (?:copy|print|open)$", "", line)
     if lookup and line[lookup.end():] in ("", " a", " an", " the"):
         return True
     missing = _NEEDS_NOUN.search(line)
@@ -247,6 +253,12 @@ def search_fragment(text: str) -> bool:
         return True
     comparison = re.search(r"\b(?:instead of|rather than) ", line)
     return bool(comparison and not (_ANEW.match(line) or _OTHER_ORDER.match(line) or _RESTART.match(line)))
+
+
+def reminder_start(text: str) -> bool:
+    """A dated reminder whose action is still missing, even after 'to'."""
+    m = _MISSING.fullmatch(clean(text))
+    return bool(m and m["reminder"] and not _QUOTE.search(text))
 
 
 def waiting_for_more(text: str) -> bool:
@@ -295,22 +307,25 @@ def whole(begun: str, rest: str) -> str:
         # command ("please type hello"). Never hand it to the quick path.
         reminder = bool(missing and missing["reminder"])
         if reminder:
+            link = " " if before.endswith(" to") else " to "
             action = re.sub(r"^(?:(?:please|just) )+", "", after)
-            if action.startswith("to "):
-                return first + " " + rest.strip()
+            if action == "to" or action.startswith("to "):
+                return re.sub(r"(?i)\s+to$", "", first) + " " + rest.strip()
             verb, _, tail = action.partition(" ")
             if verb in ("stop", "cancel"):
                 # "Stop. Open Files" is separate, "Stop at the next stop." isn't.
                 if not tail or re.match(r"(?i)\s*(?:(?:please|just)\W+)*(?:stop|cancel)\s*[,.;:!?…–—]", rest):
                     return rest
             if verb in _REMINDER_ACTIONS:
-                return first + " to " + rest.strip()
-        # Remove only the comparison connector. A separate "no" or
-        # "instead, open Files" still cancels the incomplete search.
-        answer = re.sub(r"(?i)\s+instead\s+of\s+", " ", rest) if lookup else rest
+                return first + link + rest.strip()
+        # Only the lead can be an answer in a search. A qualifier like
+        # “that is not too expensive” describes the object, not a refusal.
+        answer = rest
+        if lookup:
+            answer = re.split(r"(?i)\s+(?:instead\s+of|rather\s+than|that(?:['’]s)?|which|with|but\s+not)\s+", rest.strip(), maxsplit=1)[0]
         if verdict(answer) or _RESTART.match(after):
             return rest
-        if lookup and re.match(r"(?i)^open[-‑]source\b", rest.lstrip()):
+        if lookup and _SEARCH_TERM.match(after):
             return first + " " + rest.strip()
         modifier = lookup and _NEEDS_NOUN.search(before)
         # "Doing a basic search on ..." uses search as a noun. An explicit
@@ -318,7 +333,7 @@ def whole(begun: str, rest: str) -> str:
         if modifier and (after == "search" or re.search(r"\bdoing (?:a|the) \w+$", before) and after.startswith("search ")):
             return first + " " + rest.strip()
         if (missing or lookup) and (_ANEW.match(after) or _OTHER_ORDER.match(after)):
-            return first + " to " + rest.strip() if reminder else rest
+            return first + link + rest.strip() if reminder else rest
         if _HUMS.fullmatch(after):
             return begun
         # Supply a missing "to" only before an action, never before a literal or an answer.

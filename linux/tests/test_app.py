@@ -947,6 +947,136 @@ def test_reply_deadline_uses_first_speech_window(monkeypatch, lead, rest, joined
     assert sent == [expected] and not a.begun
 
 
+@pytest.fixture
+def paused_call(monkeypatch):
+    from types import SimpleNamespace
+    from terp import app
+
+    clock = SimpleNamespace(now=100.)
+    monkeypatch.setattr(app, "time", SimpleNamespace(time=lambda: clock.now, monotonic=lambda: clock.now))
+    a = Assistant(SimpleNamespace(settings={}, voice=Voice(), services=None, pilot=Pilot(), routine=lambda _: None,
+                                  later=lambda _: None, hush=lambda: None, clear_history=lambda: None, brains=Brains()))
+    a.open, a.phase = True, "listening"
+    a._do = lambda fn, *args: fn(*args)
+    sent = []
+    a._begin = lambda n, quick=False: sent.append(n.goal)
+    return a, clock, sent
+
+
+@pytest.mark.parametrize("tail, expected", [
+    ("stop talking", "Remind me tomorrow to stop talking"),
+    ("Type everything I say.", "Remind me tomorrow to Type everything I say."),
+    ("Stop.", None), ("Cancel.", None), ("Actually, open Files", "Actually, open Files"),
+])
+def test_reminder_tail_precedes_voice_modes(paused_call, tail, expected):
+    a, clock, sent = paused_call
+    a.captured("Remind me tomorrow.", True, 99.)
+    assert a.begun and not sent
+    clock.now += 3
+    a.captured(tail, False, 102.)
+    a.captured(tail, True, 102.)
+    assert sent == ([expected] if expected else []) and not a.begun
+    assert not a.quiet and not a.dictating
+    if not expected:
+        assert "discard" in a.parts.voice.did
+    clock.now += 1
+    a.captured("stop talking", True, clock.now)
+    assert a.quiet  # a separate request still changes the mode
+
+
+def test_reminder_spoken_in_three_parts(paused_call):
+    a, clock, sent = paused_call
+    for part in ("Remind me tomorrow", "to", "stop talking"):
+        clock.now += 1
+        a.captured(part, True, clock.now)
+    assert sent == ["Remind me tomorrow to stop talking"] and not a.quiet
+
+
+@pytest.mark.parametrize("onset, change", [(11.8, ""), (12., ""), (12.01, ""), (11.8, "clear"),
+                                             (11.8, "cancel"), (11.8, "timeout"), (11.8, "silent")])
+def test_short_reply_uses_capture_time_even_without_hearing(paused_call, onset, change):
+    from terp.app import COLD_PUSH, CONTINUE
+    a, clock, sent = paused_call
+    a.captured("Find a specific", True, 99.)
+    assert a.begun and not sent
+    clock.now += CONTINUE
+    a._tick()  # five 32 ms windows and two quiet windows reach reading just after this tick
+    clock.now = 100 + onset + .224
+    if change != "silent":
+        a.voice_is("reading")
+    clock.now += 1
+    a._tick()
+    if change == "silent":
+        assert not a.begun
+        return
+    if change == "clear":
+        a.clear_history()
+    elif change == "cancel":
+        a.stop()
+    elif change == "timeout":
+        clock.now += COLD_PUSH
+        a._tick()
+        assert not a.begun
+    a.captured("RAM", True, 100 + onset)
+    expected = "Find a specific RAM" if onset < CONTINUE and not change else "RAM"
+    assert sent == ([] if change == "cancel" else [expected]) and not a.begun
+
+
+@pytest.fixture
+def search_call(terp):
+    from fake import FakeBrain, FakeServices
+    from terp.pilot import Pilot as RealPilot
+
+    terp.d.apps.add("Source Editor")
+    terp.d.s.selected = "Selected text"
+    brain = FakeBrain(dict(do="ask", say="Which one?"))
+    terp.parts.pilot = RealPilot(terp.d, FakeServices(), lambda: brain, lambda web: brain)
+    call(terp)
+    return terp, brain
+
+
+@pytest.mark.parametrize("parts", [("copy shops near me",), ("copy", "shops near me"), ("print shops near me",),
+                                   ("open source editor",), ("download speeds",)])
+def test_search_terms_do_not_run_as_commands(search_call, parts):
+    terp, brain = search_call
+    lead = "Are you able to find"
+    say(terp, lead)
+    assert until(lambda: terp.begun)
+    for part in parts:
+        terp.half(part.split()[0])
+        terp.half(part)
+        say(terp, part)
+    assert until(lambda: terp.talk_) and idle(terp)
+    assert terp.talk_[::2] == ["user: " + " ".join((lead, *parts))]
+    assert not terp.begun and not terp.d.did and not terp.d.s.did and len(brain.asked) == 1
+
+
+@pytest.mark.parametrize("order", ["Copy", "Actually, copy the selection", "Stop."])
+def test_copy_or_stop_instead_of_searching(search_call, order):
+    terp, brain = search_call
+    if order != "Copy":
+        say(terp, "Are you able to find")
+        assert until(lambda: terp.begun)
+        terp.half("copy")
+    say(terp, order)
+    assert until(lambda: not terp.begun and (order == "Stop." or terp.talk_)) and idle(terp)
+    assert terp.d.s.did == ([] if order == "Stop." else ["key ctrl+c"])
+    assert not brain.asked and not terp.d.did
+
+
+def test_quick_open_consumes_the_pending_search(terp):
+    terp.pilot.does["Open Files"] = Outcome("done", "Opened")
+    call(terp)
+    say(terp, "Are you able to find")
+    assert until(lambda: terp.begun)
+    terp.half("Open Files")
+    assert until(lambda: terp.pilot.quick == [True]) and idle(terp)
+    say(terp, "Open Files")
+    say(terp, "GPU")
+    assert until(lambda: len(terp.pilot.ran) == 2) and idle(terp)
+    assert terp.pilot.ran == ["Open Files", "GPU"]
+
+
 def test_two_pauses_before_the_app_name(terp):
     call(terp)
     say(terp, "I want you")

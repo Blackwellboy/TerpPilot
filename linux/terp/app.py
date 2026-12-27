@@ -21,6 +21,7 @@ log = logging.getLogger("terp")
 PUSH = .4                   # seconds: held longer, it is push to talk
 COLD_PUSH = 30              # maximum wait for the first local model and its first result
 CONTINUE = 12               # maximum gap between parts of a request
+ONSET_GRACE = .4            # up to six 32 ms windows plus two quiet ones before "reading" reaches the app
 STALE = 180                 # an old question is not answered by accident, and a microphone nobody talks to is closed
 CLICK = .6                  # an answer that was on its way when the question came up is not one to it
 BY_HAND = "Click Yes or run terppilot yes in your terminal."
@@ -586,8 +587,7 @@ class Assistant:
         now = time.monotonic()
         if not self.open or self.muted or not self.discarded < began <= now:
             return
-        # Compare the first retained speech window with the deadline before
-        # either a preview or a final can act, using the same monotonic clock.
+        # Waiting for the recognizer never extends the deadline for starting a reply.
         if self.begun and not self.begun[2] and began >= self.begun[1] + CONTINUE:
             self.begun = None
         # The other inputs use wall time. A clock change still cannot turn old speech into an answer.
@@ -711,6 +711,8 @@ class Assistant:
         from . import words
         if self.begun and typed == self.begun[2]:
             elapsed = time.monotonic() - self.begun[1]
+            if elapsed >= CONTINUE + COLD_PUSH:
+                return text
             # Count the pause, not time spent speaking or transcribing the reply.
             if not typed and (start := at or self.began):
                 elapsed -= max(0, time.time() - start)
@@ -752,6 +754,8 @@ class Assistant:
             self._voice("hush")
             return self._hang_up()
         mode = words.mode(t)
+        if mode and self.begun and words.reminder_start(self.begun[0]) and self._begun(t, typed, at) != t:
+            mode = None  # "Remind me tomorrow" ... "stop talking" names a future action.
         if mode:
             self.begun = None
         if mode and self.parts.pilot:
@@ -1298,10 +1302,13 @@ class Assistant:
 
     def _tick(self) -> None:
         now, wall = time.monotonic(), time.time()
-        # Hearing can be announced after the reply deadline even when speech
-        # began before it. Only a typed prefix can expire on a timer alone.
-        if self.begun and self.begun[2] and now - self.begun[1] >= CONTINUE:
-            self.begun = None
+        if self.begun and (age := now - self.begun[1]) >= CONTINUE:
+            # A short word can skip "hearing" altogether. Keep the prefix while
+            # its read is pending, but a stalled recognizer must eventually lose it.
+            pending = self.began or self.partial or self.voice_state in ("hearing", "reading")
+            if (self.begun[2] or not self.open or age >= CONTINUE + COLD_PUSH
+                    or not pending and age >= CONTINUE + ONSET_GRACE):
+                self.begun = None
         if self.watches and not self.looking and not self.locked and now - self.looked_at > 2:
             self._look_out()
         if self.undoable and wall - self.undo_at > 9:
