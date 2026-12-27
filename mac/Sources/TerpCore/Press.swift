@@ -92,6 +92,8 @@ struct WebCreation {
     private let tab: Tab
     private let expected: String?
     private let earlier: Set<String>
+    private let submittedScope: [String]
+    private let submittedQuery: [URLQueryItem]
     var entry: CreationJournal.Entry?
     var verified = false
 
@@ -110,14 +112,27 @@ struct WebCreation {
     // Only the journal's local keyed tag survives the call. Keep the URL,
     // including an account query, and visible scope choices. Omit transient
     // accessibility numbers, native tabs, cursor and other unrelated text.
-    private static let scope = Rule(#"\b(?:account|tenant|project|subscription|organi[sz]ation|workspace|region|location|zone|compartment|namespace|resource group)\b"#, .caseInsensitive)
-    static func destination(_ s: Screen) -> String {
-        let choices = s.rows.compactMap { row -> String? in
-            guard row.web, row.selected == true || row.kind == .popup || scope.has(row.label) || scope.has(row.hint) else { return nil }
+    private static let scopeName = #"(?:account|tenant|project|subscription|organi[sz]ation|workspace|region|location|zone|compartment|namespace|resource[ _-]?group)"#
+    private static let scope = Rule(#"\b\#(scopeName)\b"#, .caseInsensitive)
+    private static let scopeParameter = Rule(#"(?:\#(scopeName)|org|authuser)(?:[_-]?(?:id|name))?"#, .caseInsensitive)
+    static func identifiesScope(_ row: Row) -> Bool {
+        row.web && (scope.has(row.label) || scope.has(row.hint) || row.kind == .text && scope.has(row.value))
+    }
+
+    private static func scopeQuery(_ s: Screen) -> [URLQueryItem] {
+        (URLComponents(string: s.url)?.queryItems ?? []).filter { scopeParameter.full($0.name) != nil }
+    }
+
+    static func scopeRows(_ s: Screen, includeChoices: Bool = false) -> [String] {
+        s.rows.compactMap { row -> String? in
+            guard identifiesScope(row) || includeChoices && row.web && (row.selected == true || row.kind == .popup) else { return nil }
             let value = row.kind.holdsText ? s.whole(row) : row.value
             return [row.kind.rawValue, row.label, value, row.hint, row.selected == true ? "on" : "off"].map(\.json).joined(separator: ",")
-        }
-        return ([s.url.json, s.title.json] + choices.sorted()).joined(separator: "\n")
+        }.sorted()
+    }
+
+    static func destination(_ s: Screen) -> String {
+        ([s.url.json, s.title.json] + scopeRows(s, includeChoices: true)).joined(separator: "\n")
     }
 
     private static func subject(_ text: String) -> String? {
@@ -173,6 +188,8 @@ struct WebCreation {
         origin = Self.site(s)
         expected = Self.subject(button) ?? Self.subject(goal) ?? Self.subject(s.title)
         earlier = Self.confirmations(s)
+        submittedScope = Self.scopeRows(s)
+        submittedQuery = Self.scopeQuery(s)
     }
 
     // A new success banner may sit beside an error. Neither a repeated
@@ -191,7 +208,10 @@ struct WebCreation {
         guard !s.partial, s.isBrowser, s.key == key, let origin,
               try Self.selectedTab(s) == tab, tab != .unavailable,
               !s.partial, Self.site(s) == origin else { return false }
-        guard let expected else { return false }
+        // A shared console can change accounts within the very same tab.
+        // A receipt may replace the form, but it must retain any known scope.
+        guard let expected, submittedScope == Self.scopeRows(s),
+              submittedQuery == Self.scopeQuery(s) else { return false }
         let notices = s.rows.filter { $0.web && $0.kind == .text }.flatMap { [$0.label, $0.value] }
         guard !(notices + (s.dialog ?? []) + [s.title]).contains(where: { Self.contradicts($0, expected) }) else { return false }
         return Self.confirmations(s).subtracting(earlier).contains { Self.subject($0) == expected }

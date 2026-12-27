@@ -171,13 +171,14 @@ import Testing
         else { #expect(remaining == pending) }
     }
 
-    @Test(arguments: ["query", "selection", "same account"])
+    @Test(arguments: ["query", "selection", "text value", "same account"])
     func aRestartedReviewMustStillBelongToTheSubmittingAccount(_ mode: String) async throws {
         let store = temporary()
         defer { try? FileManager.default.removeItem(at: store.folder) }
         let (form, first) = launch(store, window: 1)
         form.rows[2].label = "Create instance"
         if mode == "query" { form.url += "?account=alpha" }
+        else if mode == "text value" { form.rows.append(Row(id: 5, kind: .text, label: "", value: "Account: Alpha", web: true)) }
         else { form.rows.append(Row(id: 5, kind: .popup, label: "Account", value: "Alpha", web: true)) }
         let outcome = await first.run(goal, direct: true)
         #expect(form.pressed == [3])
@@ -190,6 +191,7 @@ import Testing
         page.key = 2
         page.rows.append(Row(id: 12, kind: .tab, label: "Console", selected: true))
         if mode == "query" { page.url += "?account=beta" }
+        else if mode == "text value" { page.rows.append(Row(id: 5, kind: .text, label: "", value: "Account: Beta", web: true)) }
         else {
             page.rows.append(Row(id: 5, kind: .popup, label: "Account",
                                  value: mode == "selection" ? "Beta" : "Alpha", web: true))
@@ -209,6 +211,47 @@ import Testing
         } else {
             #expect(reviews == 0 && remaining == pending)
         }
+    }
+
+    @Test(arguments: ["same", "account", "query", "missing", "text value"])
+    func aSameTabReceiptMustKeepTheSubmittingScope(_ mode: String) async throws {
+        let store = temporary()
+        defer { try? FileManager.default.removeItem(at: store.folder) }
+        let s = wizard(button: "Create instance")
+        s.url += "?projectId=alpha"
+        s.rows.append(Row(id: 5, kind: .tab, label: "Console", selected: true))
+        s.rows.append(mode == "text value"
+            ? Row(id: 6, kind: .text, label: "", value: "Account: Alpha", web: true)
+            : Row(id: 6, kind: .popup, label: "Account", value: "Alpha", web: true))
+        s.onPress = { page, _ in
+            page.url = "https://console.example.test/instances/receipt?projectId=" + (mode == "query" ? "beta" : "alpha")
+            var account = page.rows[5]
+            account.id = 27
+            if mode == "account" { account.value = "Beta" }
+            if mode == "text value" { account.value = "Account: Beta" }
+            page.rows = page.tabs + [Row(id: 26, kind: .text, label: "Instance created", web: true)]
+            if mode != "missing" { page.rows.append(account) }
+        }
+        let (p, _) = pilot(Desk(s), [click + "\n" + confirmed, confirmed, confirmed])
+        p.creationJournal = CreationJournal(store: store)
+        var approvals = 0
+        p.approve = { _ in approvals += 1; return true }
+        let result = await p.run(goal, direct: true)
+        #expect(approvals == 1 && s.pressed == [3])
+        let journal = CreationJournal(store: Store(folder: store.folder))
+        let site = "https://console.example.test:443"
+        let pending = try journal.pending(on: site, resource: .compute)
+        if mode == "same" {
+            #expect(result?.status == .done && pending == nil)
+            return
+        }
+        #expect(result?.status == .unproven || result?.status == .ask)
+        #expect(pending != nil)
+        let (other, retry) = launch(store, window: 2, receipt: true)
+        retry.approve = { _ in approvals += 1; return true }
+        let retried = await retry.run(goal, direct: true)
+        #expect(retried?.status != .done && approvals == 1 && other.did.isEmpty)
+        #expect(try journal.pending(on: site, resource: .compute) == pending)
     }
 
     @Test func aChangedReviewTabCannotClearTheEarlierWarning() async {
@@ -454,11 +497,13 @@ import Testing
         #expect(result?.status == .unproven || result?.status == .ask)
     }
 
-    @Test(arguments: ["price", "target", "space", "return"])
+    @Test(arguments: ["price", "target", "account", "space", "return"])
     func anApprovalCannotFollowAChangedFormOrFocus(_ change: String) async {
         let s = wizard()
         s.at = 3
-        s.rows.append(Row(id: 5, kind: .text, label: "Monthly cost $20", web: true))
+        s.rows.append(change == "account"
+            ? Row(id: 5, kind: .text, label: "", value: "Account: Alpha", web: true)
+            : Row(id: 5, kind: .text, label: "Monthly cost $20", web: true))
         s.rows.append(Row(id: 6, kind: .button, label: "Create", web: true))
         let action = change == "space" || change == "return" ? #"{"do":"key","keys":"\#(change)"}"# : click
         let (p, _) = pilot(Desk(s), [action + "\n" + changed])
@@ -467,6 +512,7 @@ import Testing
             asked = true
             switch change {
             case "price": s.rows[4].label = "Monthly cost $200"
+            case "account": s.rows[4].value = "Account: Beta"
             case "target": s.url = "https://console.example.test/other-project/instances/new"
             default: s.at = 6   // Same caption, different button.
             }

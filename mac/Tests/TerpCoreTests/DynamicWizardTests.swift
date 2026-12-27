@@ -89,10 +89,10 @@ import Testing
         }
     }
 
-    @Test(arguments: ["continue", "replay", "edited disk", "different account", "clock tick", "different site", "stop"])
+    @Test(arguments: ["continue", "replay", "edited disk", "different account", "different location", "clock tick", "different site", "stop"])
     func continueAfterAQuestionKeepsTheVerifiedImageChoice(_ mode: String) async {
         let s = wizard { $0.rows[3].id = 14 }
-        s.rows.append(Row(id: 19, kind: .text, label: "Account: Alpha", web: true))
+        s.rows.append(Row(id: 19, kind: .text, label: mode == "different location" ? "Location: East" : "Account: Alpha", web: true))
         s.rows.append(Row(id: 20, kind: .text, label: "10:01", web: true))
         let question = "Ubuntu selected. Shall I continue?"
         let ask = #"{"do":"ask","say":"Ubuntu selected. Shall I continue?"}"#
@@ -107,6 +107,7 @@ import Testing
         switch mode {
         case "edited disk": s.rows[3].value = "64"
         case "different account": s.rows[6].label = "Account: Beta"
+        case "different location": s.rows[6].label = "Location: West"
         case "clock tick": s.rows[7].label = "10:02"
         case "different site": s.url = "https://example.net/instances/new"
         case "stop": p.halt()
@@ -114,7 +115,7 @@ import Testing
         }
         let talk = ["user: \(goal)", "assistant: \(question)"]
         let next = await p.run("Continue", talk: talk, direct: true)
-        if ["edited disk", "different account", "different site", "stop"].contains(mode) {
+        if ["edited disk", "different account", "different location", "different site", "stop"].contains(mode) {
             #expect(next?.status != .done)
             // A second bare Continue must not fall through to a fresh attempt.
             _ = await p.run("Continue", talk: talk, direct: true)
@@ -131,6 +132,22 @@ import Testing
             }
         }
         #expect(s.pressed == [2] && s.row(2)?.selected == true)
+    }
+
+    @Test func anEditOnTheNextPageCannotBuyMoreTurnsByBeingReadAgain() throws {
+        let s = wizard { _ in }
+        s.rows.removeAll { $0.kind == .radio }
+        s.rows.append(Row(id: 19, kind: .text, label: "Location: East", web: true))
+        let set = Step(["do": "set", "id": 4, "value": "32"])
+        let edit = try #require(PlanProgress.Edit(set, on: s))
+        try s.set(try #require(s.row(4)), "32", add: false)
+        var progress = PlanProgress()
+        for turn in 1...600 { progress.observe([edit], on: s, turn: turn, resumable: true) }
+        #expect(progress.verified == 1 && progress.last == 1)
+        let pause = try #require(progress.pause(goal, [set], on: s, prior: nil))
+        #expect(pause.stillApplies(s))
+        s.rows[s.rows.count - 1].label = "Location: West"
+        #expect(!pause.stillApplies(s))
     }
 
     @Test func aQuestionAfterTheDiskWriteKeepsBothVerifiedEdits() async {
