@@ -295,13 +295,25 @@ def count(n, more=False):
     return f"{word}{' more' if more else ''} {'is' if n == 1 else 'are'}"
 
 
-def added(text, said):
-    """What in this message did he not say? Small words and other forms of his own words do not count."""
+ACTS = re.compile(r"(?:un)?(?:delet|remov|eras|discard|wip(?:e|ing)|reset|revert|overwrit|push|merg|publish|deploy|releas|upload|post|send|sent|mail|submit|shar(?:e|ing)|"
+                  r"buy|pay|order|install|clos(?:e|ing)|cancel|stop|kill|disabl|forc(?:e|ing)|drop)")
+GO_ON = re.compile(r"\b(?:carry on|keep (?:going|at it|working)|go (?:on|ahead)|resume|continue|proceed)\b")
+
+
+def added(text, said, short=False):
+    """What in this message did he not say? Small words and other forms of his own words do not count.
+    short: it goes to a chat that is there already. One other word can turn a short order round, so there it takes less."""
     his = {w for w in words(said)}
+    if GO_ON.search(str(said).lower()):
+        his |= {"carry", "continue", "going", "ahead", "proceed", "resume"}
     near = lambda w: w in his or any(len(w) > 3 and len(h) > 3 and w[:4] == h[:4] for h in his)
     odd = [x for x in re.findall(r"\S*(?:https?:|www\.|@|[\\/]|\d{4,}|\d[\d.,-]{2,}\d)\S*", text) if not set(words(x)) <= his]
     new = [w for w in words(text) if len(w) > 2 and w not in SMALL and not near(w)]
     many = len(words(text))
+    if short:
+        does = [w for w in words(text) if ACTS.match(w) and not near(w)]
+        half = len(new) * 2 >= sum(len(w) > 2 and w not in SMALL for w in words(text))
+        odd = odd or does or new * half or ["not"] * (noes(said) > noes(text))
     return odd or (new if len(new) > max(3, many * .25) else [])
 
 
@@ -1764,9 +1776,9 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         team.todo.put(job)
         return (f"{name} is still at work, so this is how it looks now. " if conv["state"] == WORKING else "") + f"A second agent checks what {name} changed since {time.strftime('%A %H:%M', time.localtime(start))} and runs the tests. You hear what it finds"
 
-    def allow(self, text, title, app, quoted=False, his=None):
+    def allow(self, text, title, app, quoted=False, his=None, new=False):
         """He ordered it himself, by name, with these words: go. Anything else he sees and approves first, and always what another agent wrote.
-        his: whether he named it, if that is known. Gives whether he had to be asked."""
+        his: whether he named it, if that is known. new: it starts a chat of its own. Gives whether he had to be asked."""
         said, now = self.host.said or "", getattr(self.host, "order", None)
         if now and not SENDS.search(now):       # "now ask how long it takes" goes on with the agent he named before; "read me this page" does not, whatever the page says
             said = now
@@ -1780,7 +1792,7 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         there |= {w for w in foreign(text) - foreign(said) & foreign(seen) if not there & set(words(w))} if page else set()
         veiled = page and hasattr(pilot, "hidden") and pilot.hidden(text, getattr(page, "text", ""), talk=True)        # a code from the screen, spelt out or spread over several messages
         veiled = veiled or hasattr(pilot, "lifts") and pilot.lifts(dict(text=text))           # one word of a private window is enough
-        if named and not remote and not quoted and len(there) < 2 and not veiled and not added(text, said) and not envelope.outside(text, self.host.said or "", getattr(page, "text", "")):
+        if named and not remote and not quoted and len(there) < 2 and not veiled and not added(text, said, not new) and not envelope.outside(text, self.host.said or "", getattr(page, "text", "")):
             return False
         turn = self.turn
         expiry = threading.Event() if getattr(pilot, "tracking_sessions", False) else None
@@ -1911,7 +1923,7 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         if stopped():
             raise ChangedThread()
         with agentlog.asking() as asked:        # a project that he did not name and is not in: he sees which one it is
-            self.allow(text, f"a new chat in {place}" if where else "a new chat", app, bool(step.get("pack")) or not his)
+            self.allow(text, f"a new chat in {place}" if where else "a new chat", app, bool(step.get("pack")) or not his, new=True)
         if stopped():
             raise ChangedThread()
         if folder and not Path(folder).is_dir():

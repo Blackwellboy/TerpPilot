@@ -1755,6 +1755,27 @@ def a_project_of_t3_code_that_he_did_not_name_is_shown_first():      # the model
         return False
     return "weather notes" in shown(said, "weather notes") and not shown(said, "lamp-shop") and not shown(said.replace("t3 code", "t3 code in the weather notes project"), "weather notes") and "lamp-shop" in shown(said.replace("t3 code", "t3 code in the weather notes project"), "lamp-shop")
 
+def a_message_with_other_words_than_his_is_shown_first():      # "send the report", and the model wrote "Publish all results online": three new words were too few to ask
+    import agents, pc
+    from agents_test import Desk, IDLE, desk
+    from unittest.mock import patch
+    asks = [("send the report", "Publish all results online"), ("send the report", "Delete the report."), ("do not send the report", "Send the report."), ("look at the report", "Send the report."),
+            ("look at the login page", "Rewrite the whole login page."), ("yes", "Yes, go ahead and merge it.")]
+    goes = [("send the report", "Send the report."), ("carry on", "Continue."), ("fix the thing where the login page doesn't load", "Fix the login page: it does not load."), ("run the tests", "Run the tests."),
+            ("use blue instead of green", "Use blue instead of green."), ("push it", "Push it."), ("add tests for the empty password too", "Add tests for the empty password as well.")]
+    for app in ("t3", "claude", "codex"):
+        chat = Desk(app, [("m", "Menu", IDLE, 10, "")])
+        with patch.object(agents.parts, "stays", return_value=True):
+            a, h, _ = desk(apps={app: chat})
+        try:
+            for said, text in asks + goes:
+                h.said = "tell the menu thread to " + said; h.asked.clear(); chat.sent.clear()
+                try: a.serve(dict(act="send", to="Menu", text=text)); shown = False
+                except pc.Declined: shown = True
+                if shown != ((said, text) in asks) or shown == bool(chat.sent) or shown and h.asked != [f'Send "{text}" to Menu in {agents.APPS[app]}']: print(app, said, text, h.asked, chat.sent); return False
+        finally: a.close()
+    return True
+
 def a_message_that_speaks_of_a_pull_request_is_shown_first():     # one that is only called "Fix 133" need not be the one that has pull request 133, and a number can be heard wrongly
     import agents
     a = agents.Agents.__new__(agents.Agents); rows = [dict(app="t3", id="a", title="Firefox menu", linked=[140]), dict(app="t3", id="b", title="Fix 133", linked=[]), dict(app="t3", id="c", title="Login page", linked=[133])]
@@ -1861,7 +1882,7 @@ TESTS += (shift_does_not_change_what_a_key_presses, enter_in_a_search_box_asks_i
 TESTS += (voice_new_documents_need_a_new_yes,)
 assert HALF in ("", "paint", "talk", "talk1", "talk2"), HALF
 TESTS += (a_page_in_a_usual_window_sends_with_enter,)
-TESTS += (a_message_that_speaks_of_a_pull_request_is_shown_first, a_chat_that_is_named_by_its_pull_request_is_shown_first_in_every_app)
+TESTS += (a_message_with_other_words_than_his_is_shown_first, a_message_that_speaks_of_a_pull_request_is_shown_first, a_chat_that_is_named_by_its_pull_request_is_shown_first_in_every_app)
 TESTS += (a_first_part_never_needs_a_yes, a_project_of_t3_code_that_he_did_not_name_is_shown_first)
 TESTS += (dictation_opens_once, dictation_passed_on_in_pieces, dictation_cannot_answer)
 TESTS += (speech_noticed_while_checking_a_yes, a_long_warning_in_a_coloured_target_is_heeded, a_file_goes_only_where_he_agreed,)
