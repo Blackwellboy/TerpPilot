@@ -305,6 +305,29 @@ class Windows(speech.Reader):
 speech.names = lambda: Windows.names            # and what Windows would list
 
 
+def grok():
+    from unittest.mock import patch
+    import av
+    buffer = io.BytesIO()
+    with av.open(buffer, mode="w", format="mp3") as output:
+        stream = output.add_stream("mp3", rate=24000)
+        stream.layout = "mono"
+        pulse = np.zeros((1, 2400), dtype=np.int16)
+        pulse[0, 900:1100] = 3000
+        frame = av.AudioFrame.from_ndarray(pulse, format="s16", layout="mono")
+        frame.sample_rate = 24000
+        for packet in [*stream.encode(frame), *stream.encode(None)]:
+            output.mux(packet)
+    engine = nearby.Says(dict(address="https://api.grok.com/v1", key="XAI_API_KEY"))
+    with patch.object(engine.way, "ask", return_value=(200, buffer.getvalue())) as send:
+        sound, rate = engine.ask("test")
+        path, data = send.call_args.args
+        check("Grok receives only reply text and the selected voice", path == "/tts" and json.loads(data) == dict(text="test", voice_id="eve"))
+        check("spoken replies decode to mono PCM", rate == 24000 and sound.dtype == np.int16 and sound.ndim == 1 and max(sound) > 150)
+    check("no key, no speech request", raises(nearby.Says(dict(address="https://api.grok.com/v1")).ask, "test")[0])
+    check("an error body is never speech", raises(nearby.grok_samples, b"{}")[0])
+
+
 def talking():
     real, speech.Engine, nearby.AGAIN = speech.Engine, Windows, .3; T = serve(); want = dict(use="local", engine="server", address=T.at, model="kokoro", speaker="af_heart", name="Zira", speed=125); notes = []
     rate = lambda w: struct.unpack("<I", w[24:28])[0]
@@ -519,7 +542,7 @@ def window():
 
 
 if __name__ == "__main__":
-    for part in [globals()[n] for n in sys.argv[1:] if n in globals()] or (hearing, names, failing, always, captions_too, languages, sounds, talking, offering, keys, setup, page):
+    for part in [globals()[n] for n in sys.argv[1:] if n in globals()] or (hearing, names, failing, always, captions_too, languages, sounds, talking, grok, offering, keys, setup, page):
         start = P()
         try: part()
         except Exception as e:

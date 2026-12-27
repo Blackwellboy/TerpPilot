@@ -386,6 +386,7 @@ if (-not $Keep) {
         if ($p.Value) { $choice += "--$($p.Key)"; $choice += $p.Value }
     }
     if ($Yes) { $choice += '--yes' }
+    elseif (-not $choice.Count) { $choice += '--welcome' }
     & $Py $configure @choice
     if ($LASTEXITCODE -ne 0) { Stop-Here 'Nothing was changed in data/setup.toml. Do what stands above, then run this again: it goes on from here.' }
 }
