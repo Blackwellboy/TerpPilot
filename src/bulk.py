@@ -1121,7 +1121,7 @@ More: certain ids, a second button after each, columns by hand, rows he did hims
         if value is None:                   # it stays as the form has it
             return True
         if row["role"] == "CheckBox":
-            on = {0: False, 1: True}.get(row["el"].GetCurrentPropertyValue(page.TOGGLE)) if self.web else row.get("selected")
+            on = {0: False, 1: True}.get(row["el"].GetCurrentPropertyValue(page.TOGGLE)) if self.web else row.get("selected", False)
             if flat(value) not in YES | NO:
                 raise pilot.Stop(f"{value[:40]!r} is neither yes nor no for {row['label'][:40] or 'a box to tick'}")
             return on is (flat(value) in YES)
@@ -1145,7 +1145,7 @@ More: certain ids, a second button after each, columns by hand, rows he did hims
             what = self.terppilot.risk(step, w, value)         # his address stood on the card, so it had its yes
         if what:
             raise pilot.Stop("it has the address of your Claude account in it, and the card had no room for that" if what.endswith("Claude account in it") else f"I do not put {value[:40]!r} in from a list")
-        tick = lambda r: {0: False, 1: True}.get(r["el"].GetCurrentPropertyValue(page.TOGGLE)) if self.web else r.get("selected")
+        tick = lambda r: {0: False, 1: True}.get(r["el"].GetCurrentPropertyValue(page.TOGGLE)) if self.web else r.get("selected", False)
         was, retapped = tick(row) if row["role"] == "CheckBox" else None, False
         old = "" if row["role"] == "CheckBox" else self.text_in(row)
         if row["role"] == "CheckBox":

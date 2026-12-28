@@ -283,7 +283,7 @@ class Form:
 
     def ticked(self, f):
         """Is the box ticked? None: partly, as the box over a list is when only some of the list are."""
-        on = f.row.get("selected")
+        on = f.row.get("selected", False)
         return None if on is None else bool(on)
 
     def value(self, f):
