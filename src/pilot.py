@@ -909,11 +909,14 @@ def chess_help(step, row):
     return step["do"] == "click" and bool(CHESS_HELP.search(called(row)))
 
 
-def checkbox_form(window, index):
+def checkbox_form(window, index, *, planned=None, pressed=None):
     """A native checkbox may move down when a strip of text appears above the form.
     Retain every section and account heading. Only a leading run of passive
     help notices can come and go. Parent links must still name the same rows."""
-    if not isinstance(window, Window) or not horizon.current_rows(window):
+    # After a previous press the planned snapshot can still identify the box.
+    # Only the fresh final read can authorize a press.
+    if (not isinstance(window, Window) or not window.read_out or getattr(window, "partial", False)
+            or planned is None and not horizon.current_rows(window)):
         return
     row = window.rows.get(index)
     if not row or not row.get("label") or twins(window, row) != [index]:
@@ -930,8 +933,21 @@ def checkbox_form(window, index):
     positions = {i: n for n, i in enumerate(ids)}
     form = []
     for i in ids:
-        item = dict(window.rows[i])
+        # The token is a handle for this snapshot only. Compare the row
+        # itself, including account selectors and the target's toggle state.
+        r = window.rows[i]
+        item = dict(r)
         item.pop("element_index", None)
+        item.pop("element_token", None)
+        item.pop("focused", None)
+        if i == pressed and i != index and r["role"] == "CheckBox" and type(r.get("selected")) is bool:
+            item["selected"] = not r["selected"]
+        # A preceding set can still be taking effect in a table. Only
+        # accept the exact value written to the same numbered, named cell.
+        if planned and r["role"] in ("Edit", "DataItem") and not r.get("is_password"):
+            filled = planned.get((window.at["window_id"], i))
+            if filled and filled[0] == "set" and filled[2] and filled[2] == r.get("label"):
+                item["value"] = filled[1]
         parent = item.get("parent_index")
         if parent is not None:
             if parent not in positions:
@@ -4381,7 +4397,11 @@ class TerpPilot:
                             # the original row through approval and highlighting.
                             pin["bound"] = horizon.target(self.window)
                             index, original = step["id"], dict(row)
-                            box_form = checkbox_form(self.window, index)
+                            # A preceding toggle leaves its pre-click snapshot
+                            # behind. Expect only that sibling to have flipped.
+                            last = self.steps[-1] if self.steps and getattr(self.window, "old", False) else {}
+                            pressed = last.get("id") if last.get("do") == "click" else None
+                            box_form = checkbox_form(self.window, index, planned=self.filled, pressed=pressed)
                             if isinstance(self.window, Window) and not box_form:
                                 return finish("unproven", "I couldn't identify one checkbox on the current form.")
                             def recheck_box(resolved):
