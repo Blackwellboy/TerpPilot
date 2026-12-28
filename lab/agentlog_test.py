@@ -44,7 +44,7 @@ def apps():
     BOOK.forget(); a, h, app_ = made("tell codex to run the tests"); a.serve(dict(do="agent", act="ask", to="Codex", text="Run the tests"), None)
     _, text, sender, note = app_["codex"].sent[0]; t = turn("Codex/x1"); check("what went to Codex stands there to the letter, with the line before it", t["sent"][0]["text"] == frame_text(text, sender, note) != text and t["said"] == h.said, t)
     check("it is still at work", t["live"] and t["ms"] is None); t = until(lambda: (x := turn("Codex/x1"))["answer"] and not x["live"] and x, 12); check("its answer and how long it took", t and "All **three** passed" in t["answer"] and t["ms"] > 300 and not t["live"], t)
-    a.serve(dict(do="agent", act="send", to="Codex", text="Thank you"), None); t = turn("Codex/x1"); check("a message without a question is over at once, and the newest stands first", t["sent"][0]["text"].endswith("Thank you") and not t["live"] and len(BOOK.view("Codex/x1")["turns"]) == 2, t)
+    h.said = "tell codex thank you"; a.serve(dict(do="agent", act="send", to="Codex", text="Thank you"), None); t = turn("Codex/x1"); check("a message without a question is over at once, and the newest stands first", t["sent"][0]["text"].endswith("Thank you") and not t["live"] and len(BOOK.view("Codex/x1")["turns"]) == 2, t)
     a, h, app_ = made("read me the news", yes=True)
     def approve(what, item=""): h.asked.append(what); agentlog.answered(what, item, True, "click"); return True
     h.approve = approve; a.serve(dict(do="agent", act="ask", to="Research", text="Look up the weather"), None); t = turn("Grok Bot/g1"); check("he was asked first: the question and his click stand there", h.asked and [x["by"] for x in t["asked"]] == ["You clicked yes"] and "Look up the weather" in flat(t["asked"]), t)
@@ -83,7 +83,7 @@ def hidden():
         check("a private window was in view: neither text nor answer nor her name", v["shut"] and v["chars"] and not v["sent"] and not v["answer"] and "Brandt" not in flat(v), v); r = agentlog.told(dict(act="told", of="Codex/p")); check("and it is not read out either", "private window" in r and "400" not in r and "Nadia" not in r, r)
         a, h, apps = made(); t = a.book(a.find("Codex"), "Check the invoice", True, said="Check the invoice"); t.end(why="Could not read the invoice")
         check("what he typed in the panel was also what was sent: neither that nor its failure is repeated for a private window", "invoice" not in flat(turn("Codex/x1")) + agentlog.day())
-        a, h, app_ = made("ask codex to run the tests"); a.file = HOME / "open.json"; app_["codex"].answer = lambda conv, receipt: dict(done=False, text=""); a.serve(dict(do="agent", act="ask", to="Codex", text="Run the tests of Nadia"), None); a.save(); a.close(); BOOK.forget(); sent.BOOK.windows = lambda: ({}, {})
+        a, h, app_ = made("ask codex to run the tests of Nadia"); a.file = HOME / "open.json"; app_["codex"].answer = lambda conv, receipt: dict(done=False, text=""); a.serve(dict(do="agent", act="ask", to="Codex", text="Run the tests of Nadia"), None); a.save(); a.close(); BOOK.forget(); sent.BOOK.windows = lambda: ({}, {})
         b = Agents(h, Hub(app_), file=a.file); b.list(); v = until(lambda: BOOK.view("Codex/x1")["turns"]); check("nor after a restart, while its answer is still waited for", v and v[0]["shut"] and "tests of Nadia" not in flat(v), v); b.close()
         sent.BOOK.windows = lambda: ({}, {}); t = BOOK.add("work/m", "", "m", agentlog.Turn("count")); t.tell("count"); fine = turn("work/m")["shut"]; sent.BOOK.windows = lambda: ({7: ("chrome.exe", "Nadia Brandt - Bank", "")}, {}); t.more(); check("one that comes into view while he adds something counts too", not fine and turn("work/m")["shut"])
         sent.BOOK.veiled = {7: False}; t = BOOK.add("work/tabs", "", "count", agentlog.Turn("count", windows=({7: ("chrome.exe", "Passwords", "chrome://password-manager/")}, {}))); t.tell("count the rows")
@@ -101,6 +101,27 @@ def hidden():
     finally: sent.BOOK.windows, sent.BOOK.veiled = keep, veiled
     t = BOOK.add("Codex/k", "Codex", "Keys", agentlog.Turn("use the key " + KEY), "Codex", "codex"); t.tell("-----BEGIN " + "PRIVATE KEY-----\nMIIabc123\nMIIdef456\n-----END PRIVATE KEY-----\nand " + KEY); v = turn("Codex/k"); check("keys are hidden, one of many lines too", KEY not in flat(v) and "MIIdef456" not in flat(v), v)
     check("nor said", KEY not in (r := agentlog.told(dict(act="told", of="Codex/k"))) and "MIIabc" not in r, r)
+    a, h, apps = made(); h.approve = lambda what, item="", many=(), **k: h.asked.append("\n".join([what, *many])); a.approve("Run the tests", f"Use the key {KEY} for the tests", "codex"); a.approve("Run the tests", f"Use the key {KEY}", "t3", thread=dict(place="shop", extra="C:\\work\\shop")); a.approve("Run the tests", "Fix the password reset", "codex")
+    a.look = lambda **k: [dict(app="hermes", ok=True, rows=[dict(app="hermes", id="h1", title=f"Use the key {KEY}", _live_turn="t")])]; a.require_lists = lambda got: None
+    try: a.cancel_hermes()
+    except agents.pc.Declined: pass
+    a.close()
+    check("nor asked, when the chat is called after what he wrote there first, and any other name stays", len(h.asked) == 4 and KEY[:12] not in str(h.asked) and "Use the key" in h.asked[0] and "Fix the password reset" in h.asked[2] and h.asked[3].startswith("Stop Hermes in 'Use the key"), h.asked)
+    a, h, apps = made()
+    h.approve = lambda what, item="", many=(), **k: h.asked.append("\n".join([what, *many]))
+    try:
+        for side in ("East", "West"):
+            folder = rf"C:\work\token=Fictional9\Shop {side}"
+            thread = dict(place="Shop password=FictionalSprout", by="hermes", extra=folder)
+            a.approve("Keep these words", "Fix login", "t3", thread=thread)
+            a.approve("Keep these words", "Fix login", "hermes", workspace=folder)
+            check("keep the distinct folder and exact message in " + side, all("Fictional" not in line and rf"C:\work\token=(not kept)\Shop {side}" in line and line.endswith("Keep these words") for line in h.asked[-2:]) and thread["extra"] == folder, h.asked)
+        a.look = lambda **k: [dict(app="hermes", ok=True, rows=[dict(app="hermes", id="h1", title="My password=FictionalSprout", _live_turn="t")])]
+        a.require_lists = lambda got: None
+        try: a.cancel_hermes()
+        except agents.pc.Declined: pass
+        check("a password need not contain numbers", h.asked[-1].startswith("Stop Hermes") and "FictionalSprout" not in h.asked[-1], h.asked)
+    finally: a.close()
     for i in range(300): BOOK.add(f"work/{i}", "", f"job {i}", agentlog.Turn("x")).tell("y" * 200_000)
     size = sum(t.size for x in BOOK.all.values() for t in x["turns"]); check("300 long ones: the oldest go", len(BOOK.all) == agentlog.KEEP and size <= agentlog.MOST + agentlog.ROOM and turn("work/299")["chars"] == 200_000, (len(BOOK.all), size))
     BOOK.forget(); old = BOOK.add("Codex/x", "Codex", "a", agentlog.Turn("old", at=time.time() - 3600), "Codex", "codex"); old.texts.append((time.time() - 3600, "old text", 8)); old.end("new answer"); BOOK.add("Codex/y", "Codex", "b", agentlog.Turn("new"), "Codex", "codex"); BOOK.forget(time.time() - 600)
