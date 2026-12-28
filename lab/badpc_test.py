@@ -285,12 +285,30 @@ def run(name, bad, seed):
     return r, why, p
 
 
+def checkbox_identity():
+    w = pilot.Window(None, 1, 1)
+    w.title = "Settings"
+    def form(*labels, hint="Home", duplicate=False):
+        rows = [dict(role="Text", label=text) for text in labels]
+        index = len(rows)
+        rows.extend([dict(role="CheckBox", label="Send me a receipt", selected=False, hint=hint),
+                     dict(role="CheckBox", label="Send me a receipt" if duplicate else "Send me news", selected=False)])
+        w.rows = {i: dict(row, element_index=i) for i, row in enumerate(rows)}
+        return pilot.checkbox_form(w, index)
+
+    first = form("Mail")
+    check("a tip above Mail only renumbers its boxes", first and first == form("New tip", "Mail"))
+    check("a different section or hint invalidates the choice", first != form("Work") and first != form("Mail", hint="Office"))
+    check("duplicate labels cannot follow a changing index", form("Mail", duplicate=True) is None)
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 2:
         for bad in CASES[sys.argv[1]][1]:
             r, why, p = run(sys.argv[1], bad, int(sys.argv[2])); print("==", bad, why, *p.log, sep="\n  ")
         sys.exit()
     begun = real.perf_counter()
+    checkbox_identity()
     for name, (do, bads) in CASES.items():
         for bad in bads:
             out, ends = [], {}

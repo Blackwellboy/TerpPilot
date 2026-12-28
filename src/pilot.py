@@ -909,6 +909,21 @@ def chess_help(step, row):
     return step["do"] == "click" and bool(CHESS_HELP.search(called(row)))
 
 
+def checkbox_form(window, index):
+    """A native checkbox may move down when a strip of text appears above the form.
+    Keep its heading and the entire form, including the other controls, in order."""
+    if not isinstance(window, Window) or not horizon.current_rows(window):
+        return
+    row = window.rows.get(index)
+    if not row or not row.get("label") or twins(window, row) != [index] or row.get("parent_index") is not None:
+        return
+    rows = list(window.rows.values())
+    first = next((i for i, r in enumerate(rows) if r["role"] != "Text" or r.get("actions")), 0)
+    if first:
+        return (window.title, list(window.rows).index(index) - first,
+                [{k: v for k, v in r.items() if k != "element_index"} for r in rows[first - 1:]])
+
+
 def twins(window, row):
     """The numbers of all controls that say the same."""
     return [i for i, r in window.rows.items() if (r["role"], r.get("label")) == (row["role"], row.get("label"))]
@@ -4271,6 +4286,7 @@ class TerpPilot:
                         # Navigation can open a game, but a pending click may
                         # never transfer to another tab or to a new game.
                         pin = {"bound": horizon.target(self.window)} if game or mode == "window" else {}
+                        box_form = None
                         square = horizon.square_target(row) if game and step["do"] == "click" else None
                         if square:
                             position = horizon.play_state(self.window, game.positions)
@@ -4347,17 +4363,26 @@ class TerpPilot:
                             # same click can now undo the requested state. Keep
                             # the original row through approval and highlighting.
                             pin["bound"] = horizon.target(self.window)
-                            index, original = step["id"], row
+                            index, original = step["id"], dict(row)
+                            box_form = checkbox_form(self.window, index)
                             def recheck_box(resolved):
                                 try:
                                     self.window.read()
                                 except Stop as e:
                                     raise CountChanged("I couldn't read the checkbox again.") from e
                                 self.check()
-                                current = self.window.rows.get(index)
+                                at = resolved["id"]
+                                if box_form:
+                                    same = twins(self.window, original)
+                                    if len(same) != 1 or checkbox_form(self.window, same[0]) != box_form:
+                                        raise CountChanged("The checkbox changed before I could press it.")
+                                    if same[0] != at:
+                                        raise Changed("The checkbox moved before I could press it.", dict(resolved, id=same[0]))
+                                current = self.window.rows.get(at)
                                 keys = ("role", "label", "hint", "value", "url", "automation_id", "runtime_id",
                                         "parent_index", "selected", "web", "win", "seen")
-                                if (not horizon.current_rows(self.window) or resolved["id"] != index
+                                if (not horizon.current_rows(self.window)
+                                        or not box_form and at != index
                                         or not current or current.get("enabled") is False or current.get("is_password")
                                         or any(current.get(k) != original.get(k) for k in keys)
                                         or small.lit(current) != small.lit(original)):
@@ -4415,7 +4440,9 @@ class TerpPilot:
                                 return final
                             return finish("unverified", str(e))
                         except Changed as e:
-                            if "before_press" in pin:
+                            # Drop the old approval. Only allow a new question for the
+                            # same unique checkbox in an otherwise unchanged form.
+                            if "before_press" in pin and (not box_form or checkbox_form(self.window, e.step.get("id")) != box_form):
                                 return finish("unproven", "The control changed while I was waiting for approval.")
                             prior = None
                             tapped = None
