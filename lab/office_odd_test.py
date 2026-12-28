@@ -331,6 +331,17 @@ def times():
 
 def sort_dates():
     """Dates in two orders or numbers kept as text must not be silently mis-sorted."""
+    for label, value, cases in (
+            ("Date", dt.datetime(2026, 3, 4), ["March 3", "3 Mar 2026", "2026-01-01T09:30:00Z"]),
+            ("Price", 10, ["1e3", "-2.5E-4", "1/2", "5+", "<5"])):
+        for text in cases:
+            for down in (False, True):
+                x = Excel([["Item", label], ["A", value], ["B", "'" + text], ["C", value]])
+                old = dict(x.sheet.raw)
+                got = x.do(sort=label, down=down)
+                check(f"{text} mixed with {label}, descending={down}",
+                      got.startswith("NO:") and "B3" in got and not x.sheet.Sort.applied and x.sheet.raw == old, got)
+                x.close()
     for label, rows, col, needle in (
             ("one text date among real dates", [["Item", "Date"], ["A", dt.datetime(2026, 3, 4)], ["B", "25/03/2026"], ["C", dt.datetime(2026, 4, 1)], ["D", dt.datetime(2026, 2, 10)]], "Date", "B3"),
             ("half real dates, half text dates", [["Item", "Date"], ["A", dt.datetime(2026, 3, 4)], ["B", "25/03/2026"]], "Date", "B3"),

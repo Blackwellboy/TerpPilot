@@ -48,7 +48,12 @@ TOTAL_PARTS = re.compile(r'''(?ix)"(?:[^"]|"")*" | (?P<total>\b(?:(?:SUM|AVERAGE
 MONEY_UNIT = rf"(?:{effects.COIN}|{effects.COIN_AFTER}|NZD|MXN|ZAR|HKD|SGD|dollars?|euros?|pounds?|francs?)"
 NUMBER_TEXT = re.compile(rf"(?i)\W*+(?:{MONEY_UNIT}\W*+)?\d[\d.,'’\s]*+\W*+(?:{MONEY_UNIT}\W*+)?")  # also 1 250,50 and CHF 1’250.50
 ISO_DAY = re.compile(r"\d{4}-\d\d-\d\d(?: \d\d:\d\d)?")
-TEXT_DATE = re.compile(r"(?:\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}[./-]\d{1,2}[./-]\d{1,2})(?: \d{1,2}:\d\d(?::\d\d)?)?")
+MONTH_NAME = "(?:" + "|".join(when.MONTHS + [m[:3] for m in when.MONTHS] + ["sept"]) + r")\.?"
+TEXT_DATE = re.compile(r"(?i)(?:\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}[./-]\d{1,2}[./-]\d{1,2}"
+                       rf"|(?:{MONTH_NAME} \d{{1,2}}|\d{{1,2}} {MONTH_NAME})" r"(?:,? \d{2,4})?)"
+                       r"(?:[ T]\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?)?")
+# Only a concern when mixed with real numbers. All-text identifiers still sort as text.
+SORT_NUMBER = re.compile(r"[+-]?(?:(?:\d+(?:[.,]\d*)?|[.,]\d+)[eE][+-]?\d+|\d+\s*/\s*\d+)")
 UNPADDED_DATE = re.compile(r"(?:\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}[./-](?:\d[./-]\d{1,2}|\d{1,2}[./-]\d))(?: \d{1,2}:\d\d(?::\d\d)?)?")
 MANY = 10                                   # replacing more filled cells than this is asked first, as a "Replace all" button is
 MAX_CELLS = 200000                          # bound the range before the program builds an array of it
@@ -1425,7 +1430,9 @@ They are checked here, so end with done and no checks. Answer questions about th
         filled = [(v, f) for v, f in pairs if v != ""]
         if filled and sum(is_unpadded(v, f) for v, f in filled) > len(filled) / 2:
             raise Trouble(f"the dates in {name} are only text, so they would be sorted by their first digit. Write them as real dates first")
-        if any(is_num(v) for v in now) and (bad := next((r for r, v in enumerate(now, first + 1) if isinstance(v, str) and NUMBER_TEXT.fullmatch(v)), None)):
+        def text_number(v):
+            return isinstance(v, str) and (NUMBER_TEXT.fullmatch(v) or SORT_NUMBER.fullmatch(v.strip()))
+        if any(is_num(v) for v in now) and (bad := next((r for r, v in enumerate(now, first + 1) if text_number(v)), None)):
             raise Trouble(f"{letters(col)}{bad} looks like a number but is text, so it would not sort with the numbers in {name}. Make them all numbers, or all text, first")
 
         def go():
