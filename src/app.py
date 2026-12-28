@@ -382,6 +382,7 @@ DRAW_FROM = "\nWhat it has to show: "
 class Session:
     """Everything behind one call window."""
     waking, gone = None, False              # the thread that fetches the thinker; is all of this over
+    searching = threading.Lock()            # held while a new searcher takes its place, and while close() looks which one there is
     standing = None                # an explicit request to watch until Stop, in this session only
     chess_report = ""              # one requested follow-up, kept in memory until return or Stop
     chess_saved = chess_revision = 0
@@ -594,6 +595,7 @@ class Session:
             ears = Ears(heard, want=s["ears"], tell=self.served, waited=lambda: self.mode == "hold" and words.returns)
         else:
             ears = Ears(heard, whole=True, begins=self.begins, nothing=self.nothing, watch=lambda: self.speaking and not self.far(), partly=self.partly, want=s["ears"], tell=self.served)
+        ears.approving = lambda: self.pending is not None
         ears.whose = self.whose
         ears.unheard = lambda began: self.unheard_title(ears, began)
         return ears
@@ -636,6 +638,9 @@ class Session:
 
     def warm_search(self):
         def warm():
+            with self.searching:
+                if self.gone or self.searcher is not None:
+                    return                      # a request got there before this thread started
             setup, new = parts.now(), None
             try:
                 new = self.search_brain()
@@ -643,9 +648,11 @@ class Session:
                 pass                            # this setup does not offer web search
             except Exception:                   # it is tried again when it is needed
                 self.log("note", text="Web search couldn't start yet.")
-            if parts.NOW is setup:              # looked at, not read anew: the file may be broken just now
-                self.searcher = new
-            elif new:                           # he chose another one meanwhile
+            with self.searching:
+                if not self.gone and self.searcher is None and parts.NOW is setup:
+                    self.searcher = new
+                    return
+            if new:                             # or he chose another one meanwhile
                 new.close()
         self.warming = threading.Thread(target=warm, daemon=True)
         threading.Thread(target=tongue.warm, daemon=True).start()
@@ -4830,9 +4837,20 @@ class Session:
                 raise Halt("stop")
             if self.search_setup()["brain"] != setup["brain"]:
                 raise NoSearch("The model changed before I could search the web. Please ask again.")
-            if self.searcher is None or self.searcher.gone():
-                self.searcher = self.search_brain(setup)
-            return self.searcher
+            current = self.searcher
+            if current is None or current.gone():
+                new = None if self.gone else self.search_brain(setup)
+                with self.searching:            # another one may have come meanwhile, from a new connection: that one stays
+                    if new and not self.gone and (self.searcher is None or self.searcher.gone()):
+                        self.searcher, new = new, None
+                if new:
+                    new.close()
+            with self.searching:
+                if self.gone:
+                    raise Halt("stop")
+                if self.searcher is None:
+                    raise NoSearch("Web search is no longer available. Please ask again.")
+                return self.searcher
         else:
             if self.thinker is None and self.waking:        # still on its way since the start
                 end = time.monotonic() + (300 if parts.now()["thinker"]["use"] == "local" else 60)
@@ -4977,7 +4995,9 @@ class Session:
         self.speakers.close()
         pc.player.close()
         self.outside.close()
-        for b in (self.terppilot.brain, self.thinker, self.searcher):
+        with self.searching:                    # one that is just starting sees self.gone and closes itself
+            searcher, self.searcher = self.searcher, None
+        for b in (self.terppilot.brain, self.thinker, searcher):
             if b:
                 b.kill()
         self.hands.close()
@@ -5970,11 +5990,18 @@ class Server:
             parts.variables()
             return
 
+        def current():
+            return self.signing.get(who) is mine and not self.closed.is_set()
+
         def wait():
+            if not current():
+                return
             try:
                 p = accounts.start(who)
             except OSError:
                 p = None
+            if not current():
+                return
             starting = lambda: not (self.session or self.stuck)         # then prepare() is watching. It can fail while that window is still open, and then nobody else does
             began = starting()
             self.sign_said(who, "Finish it in its window or your browser. Nothing there? Click again" if p else f"{accounts.PROGRAMS[who]} did not open. Click to try again")
@@ -5983,20 +6010,33 @@ class Server:
             if not p and self.signing.get(who) is mine:
                 self.signing[who] = 0           # "try again" counts at once
             over, out = lambda: getattr(p, "poll", lambda: None)(), began          # out: nobody was signed in when he clicked
-            while p and self.signing.get(who) is mine and time.time() < mine + 600 and not self.closed.is_set():
+            while p and current() and time.time() < mine + 600:
                 code = over()                   # before it is asked: what it wrote down last counts
                 preparing = starting()
                 now = "" if preparing else accounts.required(who)
+                if not current():               # the check can outlive this window or another click
+                    return
                 if began and self.session and now == "in":           # prepare() saw it and went on
                     return self.sign_said(who, "")
                 if now == "in" and (out or code == 0) or now == "unknown" and code == 0:         # one that ChatGPT or Claude refuses still looks like a sign-in, so "in" alone says nothing
                     return self.signed(who)
-                out = out or now in ("out", "key", "missing")
-                if self.signing.get(who) is not mine:           # he clicked again meanwhile, and that one is watched by another of these
-                    return
+                needs = now in ("out", "key", "missing", "metered", "unverified", "override")
+                out = out or needs
                 if code is not None:
+                    failed = needs or code and ((now or accounts.required(who)) != "in" or not began)
+                    if not current():
+                        return
                     self.signing[who] = 0
-                    self.sign_said(who, "It was not finished. Click to try again" if code and (now or accounts.required(who)) != "in" or code and not began or now in ("out", "key", "missing") else "")
+                    message = "It was not finished. Click to try again" if failed else ""
+                    if now == "override":
+                        message, why, _ = accounts.words(who, now)
+                        if self.stuck:
+                            self.under.pop(who, None)
+                            self.push(t="broken", head=message, why=why, waiting=True, fix="")
+                    else:
+                        self.sign_said(who, message)
+                    if message and self.session:
+                        self.push(t="note", text=message)   # there is no startup card to show under[] now
                     return self.choices.found and self.choices.look()          # the program itself may be there now
                 for _ in range(15):
                     # If startup just failed, this window now has to notice the sign-in.
