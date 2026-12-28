@@ -52,6 +52,14 @@ def word(name):
     return next((x for x in ("other", "here", "over") if x in weak), None)
 
 
+def another(name):
+    """With only one screen left: do these words mean one that is not there? "My monitor" and "my ultrawide" can be that one, "the second portrait one" and "monitor 7" cannot."""
+    here, words = {"main", "first", "here"}, re.findall(r"\d+[a-z]*|[a-z]+", str(name).casefold())
+    alone = {None, *here, *SHAPE.values()}
+    return bool(word(name) not in alone or word(name) not in here and (any(word(x) not in alone for x in words if not x.isdecimal()) or
+                re.search(r"\b(?:screen|monitor|display|number) (?:[2-9]|[1-9]\d+)\b|^\d+$|\b(?!1st\b)\d+(?:st|nd|rd|th)\b|\b(?:seven|eigh|nin|ten)th\b", " ".join(words))))
+
+
 def said(text):
     """The one screen he names in a sentence as the place for something, or nothing. "On the second one" can be anything, so without the word screen only left and right count."""
     found = {word(x) for x in ON.findall(" ".join(re.findall(r"[\w']+", str(text).casefold()))) if not x.endswith(" one") or re.search(r"\b(?:left|right|screen|monitor|display)\b", x)}

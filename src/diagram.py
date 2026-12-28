@@ -68,7 +68,7 @@ class Words:
 def formula(text):
     """A curve such as "2x^2 - sin(x)" as something that can be asked for its height: only numbers, x and a few functions, nothing else is ever run."""
     text = re.sub(r"^\s*(?:y|[a-z]\s*\(x\))\s*=", "", text.casefold()).replace("^", "**").replace("²", "**2").replace("³", "**3").replace("−", "-").replace("·", "*").replace("×", "*").replace("π", "pi").replace("√", "sqrt").replace("log10", "lg")
-    text = re.sub(r"(\d|\))\s*(?=[a-z(])", r"\1*", re.sub(r"\bx(?:\s*(?=\()|\s+(?=[a-z]))", "x*", text))
+    text = re.sub(r"(\d(?!e[-+]?\d)|\))\s*(?=[a-z(])", r"\1*", re.sub(r"\bx(?:\s*(?=\()|\s+(?=[a-z]))", "x*", text))          # 2x is 2*x, but 1e-3 is a number
     can = dict(lg=math.log10, sin=math.sin, cos=math.cos, tan=math.tan, sqrt=math.sqrt, exp=math.exp, log=math.log, ln=math.log, abs=abs, pi=math.pi, e=math.e)
     try:
         tree = ast.parse(text.strip(), mode="eval")
@@ -87,7 +87,7 @@ def formula(text):
             return float(y) if isinstance(y, (int, float)) and math.isfinite(y) else None
         except (ArithmeticError, ValueError, TypeError):
             return None
-    return at if run and any(at(v) is not None for v in (-2.3, -.7, .4, 1.6, 3.1)) else None
+    return at if run else None
 
 
 # ---- how big ----------------------------------------------------------------
@@ -1012,6 +1012,7 @@ class Pens:
         num = [float(t) for t in n.words if re.fullmatch(r"-?\d+(?:\.\d+)?", t)]
         x0, x1 = num[:2] if len(num) > 1 and num[1] > num[0] else (-5, 5)
         runs = [(k, [(a, f(a)) for a in (x0 + (x1 - x0) * i / 240 for i in range(241))]) for k in n.kids if k.kind == "fn" for f in [formula(k.title)] if f]
+        runs = [(k, run) for k, run in runs if sum(b is not None for _, b in run) > 1]          # sqrt(x-4) has a curve only beyond 4
         dots = [(k, *[float(v) for v in k.words if re.fullmatch(r"-?\d+(?:\.\d+)?", v)][:2]) for k in n.kids if k.kind == "dot"]
         dots = [d for d in dots if len(d) == 3]
         seen = sorted([b for _, run in runs for _, b in run if b is not None] + [0.0]) + [d[2] for d in dots]

@@ -1,6 +1,6 @@
 """What a diagram must never do, checked with a ruler on every script in lab/diagrams. No screen, no model.
     python lab/picture_test.py"""
-import sys
+import re, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import diagram, script, sheet
@@ -46,6 +46,18 @@ check("years keep their distance", 1.6 < (at["1900"] - at["1800"]) / (at["1950"]
 f = diagram.formula("x^2 - 2x")
 check("formulas are worked out", f and f(3) == 3 and diagram.formula("sin(x)")(0) == 0)
 check("also the way they are written by hand", diagram.formula("x sin(x)")(0) == 0 and abs(diagram.formula("log10(x)")(1000) - 3) < 1e-9)
+for text, x, want in (("1e-3*x", 2, .002), ("2E-2x", 5, .1), ("1.5e3x", 2, 3000), ("2e^x", 0, 2), ("2e*x", 1, 5.43656), ("2 e - 3", 0, 2.43656)):
+    f = diagram.formula(text)
+    check(f"numbers with an exponent, and e by itself: {text}", f and f(x) is not None and abs(f(x) - want) < 1e-4, f and f(x))
+def curves(expr, head):
+    """The curves of a graph as (first, last) point, and whether its name stands beside it."""
+    p = make(f"graph {head}: Example", f"  fn blue: {expr} | The curve")
+    return [(q["points"][0], q["points"][-1]) for q in p.parts if q["k"] == "line" and q["stroke"] == ("blue", 4)], "The curve" in words(p)
+for expr, head in (("sqrt(x-4)", "4 8"), ("sqrt(x-4)", "0 10"), ("log(x-10)", "11 20"), ("sqrt(x-2020)", "2020 2030"), ("1e-3x", "0 2")):
+    got, named = curves(expr, head)
+    check(f"{expr} from {head.replace(' ', ' to ')} is drawn, and goes up", len(got) == 1 and got[0][1][1] < got[0][0][1] and named, (got, named))
+for expr, head in (("sqrt(x-9)", "0 4"), ("sqrt(x-5)", "0 5"), ("hello", "0 4"), ("sin", "0 4")):
+    check(f"{expr} from {head.replace(' ', ' to ')} has no curve, and no name without one", curves(expr, head) == ([], False), curves(expr, head))
 p = make("graph 0 40: Savings | years | dollars", "  fn lime: 10000000000*1.07^x | 7 % a year")
 check("a graph of very large numbers is drawn, and they can be read", "100B" in words(p) and "7 % a year" in words(p), words(p))
 p = make("chart line: Speed", "  1.2.3 5", "  1.3.0 7", "  2.0.0 9")
@@ -60,6 +72,26 @@ check("a chart: numbers as other countries write them, and a version is no numbe
       rows("A 1.234.567", "B 1,234,567", "C 3,5 %", "D 1,234", "E 1.234,50", "F $1,234.50", "G 0.75", "H -2,5", "J 12.", "K 1,00,000"))
 check("a half written form waits", script.so_far("title T\nrow\n  card a: One\n  chart: How much\n    May 3\n") == "title T\nrow\n  card a: One" and "row" not in script.so_far("title T\nrow\n  ca"))
 import scene
+def within(p, x, y):
+    return sum((b > y) != (d > y) and x < a + (c - a) * (y - b) / (d - b) for (a, b), (c, d) in zip(p, p[1:] + p[:1])) % 2
+
+
+for form in ("M{x} 100 a50 50 0 0 1 0 100 h200 v-100 Z", "M {x} 100 A 50 50 0 0 1 {x} 200 L {right} 200 L {right} 100 Z"):
+    wrong = []                                  # a block with half a circle cut out of its left side, wherever it stands
+    for x in range(0, 400, 7):
+        d = form.format(x=x, right=x + 200)
+        there = [list(zip(q["p"][0][::2], q["p"][0][1::2])) for q in scene.Scene(dict(screen=(0, 0, 1000, 1000))).place([dict(k="path", d=d, fill=True)])[0]["parts"] if q["k"] == "fill"]
+        if len(there) != 1 or within(there[0], x + 25, 150) or not within(there[0], x + 100, 150):
+            wrong.append(x)
+    check("what an arc cuts out of a filled shape stays empty: " + form[:12], not wrong, wrong)
+split = [x for x in range(0, 400, 7) if len([q for q in make("art: Thing", f"  path fill blue: M{x} 100 a50 50 0 0 1 0 100 h100 v-100 Z").parts if q["k"] == "line" and q.get("fill")]) != 1]
+check("and in a diagram it is one piece as well", not split, split)
+torn = [name for name, d in script.stock("logos").items() if len(scene.svg(d)) > len(re.findall("[Mm]", d))]
+check("no logo comes out in more pieces than it was drawn in", not torn, f"{len(torn)} do: {torn[:9]}" if torn else "")
+filled = lambda name: sum(q["k"] == "line" and bool(q.get("fill")) for q in make(f"icon {name} blue: Thing").parts)
+check("the round parts of an icon are filled alike", (filled("chart-network"), filled("fast-forward")) == (3, 2), (filled("chart-network"), filled("fast-forward")))
+
+
 def bars_of(data, **more):
     """A chart of scene.py as the box around it, and its words with where they stand."""
     g = scene.Scene(dict(screen=(0, 0, 1920, 1080)), 1.0, board=True).place([dict(k="chart", type="bar", data=data, **more)])[0]
