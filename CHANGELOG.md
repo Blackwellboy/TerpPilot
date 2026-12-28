@@ -65,6 +65,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 - **The check before you send reads more dates.** With a wrong weekday, "Tuesday 24/7/2026" passed, because 24/7 was taken for "around the clock". So did a day that does not exist, such as Friday, February 29, 2025.
 - **"I attached the invoice for last month" without a file is noticed before you send.** The word "last" was taken to mean that you had sent it with an earlier mail.
 - **TerpPilot notices more wrong entries before it saves a form.** You asked for thirty seats and the model put in 3, or it changed the right number to a wrong one, or it chose another entry than "Four Seasons" or "O'Malley" from a list. None of that was noticed.
+- **"Ready for the plane" is only said when your model is there.** `doctor.py --offline` said so too when your model server runs but has no model at all. Now it names the model that is missing.
 - **"Make my screen brighter" works without a model.** So do "make the screen a bit darker" and "dim my display". Before, only sentences such as "brighten the screen" did.
 - **A question about your calendar no longer swallows the rest of what you said.** "What do I have on Friday and open Notepad" only answered the question. Now both are done. And "Can you check if I'm free tomorrow?" is answered at once, without a model.
 - **A web page that is read aloud leaves out passwords and keys,** as text you marked did before. "Read this web page aloud" needs no model any more, and when you name another tab, it does not read the one in front.
