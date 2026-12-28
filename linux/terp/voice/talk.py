@@ -179,6 +179,7 @@ class Talk:
         self.closed, self.held_at, self.count = False, 0.0, 0
         self.fooled = 0                                 # how often it held still in this answer, and it was nobody
         self.alarms: collections.deque = collections.deque(maxlen=3)     # when that was, in this call, and whether it was a mere "yeah"
+        self.doubt: tuple[float, bool] | None = None    # it goes on, but what it held still for is still being read: the same two, for the alarms
         self.wary = False                               # too often: until the call ends, only "stop" counts while it talks
         self.stop_at = 0.0                              # when "stop" was heard over the voice, until it is clear whether that was all
         self.out: queue.Queue = queue.Queue()
@@ -303,6 +304,7 @@ class Talk:
         self.capture_done = False
         self.live, self.muted, self.trouble, self.doing, self.wary = True, False, "", "", False
         self.alarms.clear()
+        self.doubt = None
         if self.ears.detector_failed:       # the model may already have warmed up before this call
             self._note(ears_.DETECTOR_FAILURE + " " + ears_.DETECTOR_HELP)
         self.warm()
@@ -531,6 +533,7 @@ class Talk:
                 self._go_on()
                 self._show()
         elif self._gives_way() and self.echo.somebody(self.tongue.speaker.played):
+            self._nobody()
             self.echo.over = 0
             self.held_at, self.paused = time.monotonic(), True
             self.tongue.pause(True)
@@ -540,7 +543,7 @@ class Talk:
 
     def _gives_way(self) -> bool:
         """Does it hold still for a mere sound? Not a third time in one answer when it was nobody twice: it would begin again and again. Words and "stop" still end it."""
-        return self.tongue.speaking and self.settings["barge"] and not self.wary and not self.held and self.fooled < 2
+        return self.tongue.speaking and self.settings["barge"] and not self.wary and not self.held and self.fooled + bool(self.doubt) < 2
 
     # ---- who said that?
 
@@ -551,6 +554,7 @@ class Talk:
     def _begins(self) -> None:
         self.doing = "hearing"
         if self._gives_way() and self.echo.alike(self.tongue.speaker.played) < .6:
+            self._nobody()
             self.held_at, self.paused = time.monotonic(), True      # quiet first, and then it is seen whether that was anything
             self.tongue.pause(True)
         self._show()
@@ -563,16 +567,28 @@ class Talk:
             self.tongue.pause(True)
             self._show()
 
-    def _go_on(self, nod: bool = False) -> None:
-        """It was nobody, or somebody who only nods. Its own voice often comes back as "Yeah." too, so that counts, but never alone."""
+    def _go_on(self, nod: bool = False, final: bool = True) -> None:
+        """It was nobody, or somebody who only nods. Its own voice often comes back as "Yeah." too, so that counts, but never alone.
+        A word that is still being read can turn into another: "Start." and then "Stop.". So that only counts once it is final."""
         if self.paused:
             self.paused = False
-            self.fooled += 1
-            self.alarms.append((time.monotonic(), nod))
-            if not self.wary and len(self.alarms) == self.alarms.maxlen and self.alarms[-1][0] - self.alarms[0][0] < 120 and not all(n for _, n in self.alarms):
-                self.wary = True
-                self._note("I keep hearing my own voice. Until you hang up, only “stop” interrupts me. Then try the sound check under Settings, Voice, or a headset.")
+            self.doubt = time.monotonic(), nod
             self.tongue.pause(False)
+        elif final and self.doubt:
+            self.doubt = self.doubt[0], nod
+        if final:
+            self._nobody()
+
+    def _nobody(self) -> None:
+        """What it last held still for was a false alarm, if that is not counted yet."""
+        if not self.doubt:
+            return
+        self.alarms.append(self.doubt)
+        self.doubt = None
+        self.fooled += 1
+        if not self.wary and len(self.alarms) == self.alarms.maxlen and self.alarms[-1][0] - self.alarms[0][0] < 120 and not all(n for _, n in self.alarms):
+            self.wary = True
+            self._note("I keep hearing my own voice. Until you hang up, only “stop” interrupts me. Then try the sound check under Settings, Voice, or a headset.")
 
     def _nothing(self) -> None:
         self.cold_hold = False
@@ -627,10 +643,12 @@ class Talk:
             left = ""
         if not left:
             if final or during and own and self.paused:
-                self._go_on(bool(NOD.fullmatch(said)))
+                self._go_on(bool(NOD.fullmatch(said)), final)
             if final:
                 self._over()
             return
+        if final or stop:
+            self.doubt = None                           # it was somebody after all
         if during and (final or stop or len(said.split()) > 1):
             self._cut_in()
         if began is not None and self.tell.get("captured"):
