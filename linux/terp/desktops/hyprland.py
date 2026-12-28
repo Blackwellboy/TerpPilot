@@ -214,11 +214,14 @@ class Hyprland:
             elif c.get("fullscreen"):
                 self._full(c, 0)
             elif handle in self.before:
-                floated, at = self.before.pop(handle)
+                floated, at = self.before[handle]
                 if floated:
                     self._place(c, at)
                 else:
                     self._do((f"settiled {w}", f'hl.dsp.window.float({{ action = "disable", window = "{w}" }})'))
+                    if not self._until(handle, lambda c: not c.get("floating", True)):
+                        raise Trouble("Hyprland did not tile that window")
+                self.before.pop(handle, None)
             else:
                 raise Trouble("I did not move that window")
         elif what in PARTS:
@@ -258,8 +261,13 @@ class Hyprland:
             self._do((f"setfloating {w}", f'hl.dsp.window.float({{ action = "enable", window = "{w}" }})'))
         self._do((f"resizewindowpixel exact {wide} {high},{w}", f'hl.dsp.window.resize({{ x = {wide}, y = {high}, relative = false, window = "{w}" }})'),
                  (f"movewindowpixel exact {x} {y},{w}", f'hl.dsp.window.move({{ x = {x}, y = {y}, relative = false, window = "{w}" }})'))
-        if not self._until(c["address"], lambda c: abs(c["at"][0] - x) < 60 and abs(c["at"][1] - y) < 60):
-            raise Trouble("Hyprland did not move that window")
+
+        def placed(now: dict) -> bool:
+            actual = (*now["at"], *now["size"])
+            return all(abs(a - b) < 60 for a, b in zip(actual, to, strict=True))
+
+        if not self._until(c["address"], placed):
+            raise Trouble("Hyprland did not move or resize that window")
 
     def move(self, handle: Any, to: Rect) -> None:
         c = self._client(handle)

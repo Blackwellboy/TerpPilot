@@ -84,7 +84,71 @@ def words():
 def r_(i): return 1000 + 997 * i
 
 
+def rounded_edits():
+    """A plausible rounded timestamp can also be a real edit of the same size."""
+    src, to = OUT / "rounded/src", OUT / "rounded/to"
+    to.mkdir(parents=True)
+    a, b = put(src / "report.txt", b"old"), to / "Documents/report.txt"
+    p = plan(src, to)
+    for offset in (0, 2, 3600, .005):
+        stamp = 1730000000
+        put(b, b"old")
+        os.utime(b, (stamp, stamp))
+        a.write_bytes(b"old")
+        os.utime(a, (stamp + offset, stamp + offset))
+        check(f"rounded {offset}s, equal bytes stay", copies.run(p)["same"] == 1)
+        a.write_bytes(b"new")
+        os.utime(a, (stamp + offset, stamp + offset))
+        r = copies.run(p)
+        check(f"rounded {offset}s, an edit keeps both versions", r["changed"] == 1 and b.read_bytes() == b"new" and (to / copies.EARLIER / "Documents/report.txt").read_bytes() == b"old", r)
+    b.write_bytes(b"his")
+    os.utime(b, (stamp + 2, stamp + 2))
+    r = copies.run(p)
+    check("rounded time on a newer, edited copy is reported", r["newer"] == 1 and b.read_bytes() == b"his", r)
+    os.utime(b, (stamp, stamp))
+    k = ctypes.windll.kernel32
+    k.CreateFileW.restype = ctypes.c_void_p
+    held = k.CreateFileW(str(a), 0x80000000, 0, None, 3, 0, None)
+    assert held not in (None, ctypes.c_void_p(-1).value)
+    try:
+        r = copies.run(p)
+    finally:
+        k.CloseHandle(ctypes.c_void_p(held))
+    check("a rounded time cannot hide a locked original", r["missing"] == 1 and not r["same"] and b.read_bytes() == b"his", r)
+
+    # A backup tool or editor may preserve the exact write time, even past the first block.
+    data = b"x" * (1 << 20)
+    for path, last in ((a, b"1"), (b, b"0")):
+        path.write_bytes(data + last)
+        os.utime(path, (stamp, stamp))
+    r = copies.run(p)
+    check("same timestamp, different last byte", r["changed"] == 1 and b.read_bytes() == data + b"1" and copies.compare(str(a), str(b), lambda: None) == "match", r)
+    held = k.CreateFileW(str(a), 0x80000000, 0, None, 3, 0, None)
+    assert held not in (None, ctypes.c_void_p(-1).value)
+    try:
+        r = copies.run(p)
+    finally:
+        k.CloseHandle(ctypes.c_void_p(held))
+    check("same timestamp, locked original is not a match", r["missing"] == 1 and not r["same"], r)
+
+    real = copies.k.CopyFileExW
+    def edited(*args):
+        ok = real(*args)
+        b.write_bytes(b"his")
+        os.utime(b, (stamp + 10, stamp + 10))
+        return ok
+    a.write_bytes(b"new")
+    os.utime(a, (stamp, stamp))
+    copies.k.CopyFileExW = edited
+    try:
+        r = copies.run(p)
+    finally:
+        copies.k.CopyFileExW = real
+    check("a newer edit during staging is left and reported", r["newer"] == 1 and not r["same"] and r["stayed"] == [str(a)] and b.read_bytes() == b"his" and not (to / copies.part(p)).exists(), r)
+
+
 def files():
+    rounded_edits()
     src, to = OUT / "f/src", OUT / "f/to"; to.mkdir(parents=True); r = random.Random(3)
     for i in range(200): put(src / f"{('a', 'b/c', 'Übung 数')[i % 3]}/file {i}.bin", r.randbytes(5000 + i))
     deep = src / "/".join(["a long folder name " * 3] * 6); os.makedirs(copies.long(str(deep))); open(copies.long(str(deep / "deep.txt")), "wb").write(b"deep"); open(copies.long(str(src)) + "\\ends in a dot.", "wb").write(b"dot")

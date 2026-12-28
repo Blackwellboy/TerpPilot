@@ -364,7 +364,10 @@ def careful():
             return out
         for what, roles, want in (("a picture in a button", (40, 43, 10, 15), True), ("two parts deep", (42, 40, 43, 15), True), ("a picture alone", (40, 10, 15), False), ("text in a paragraph", (41, 83, 15), False)):
             P = page.Page.__new__(page.Page); top = Fake(accHitTest=lambda *_: lying(*roles)); P.felt = (5, 5), top; P.lands((100, 100, 200, 120), 5, 5); check(f"{what}: {'a press there would press the button' if want else 'no button'}", (P.meets in page.PUSHED) is want, P.meets)
-        P, taps = page.Page.__new__(page.Page), []; P.at, P.tap, P.chord = dict(window_id=5), lambda *a: taps.append(a), lambda x: taps.append(x)
+        def tap(*a, stay=None):
+            if stay: stay()
+            taps.append(a)
+        P, taps = page.Page.__new__(page.Page), []; P.at, P.tap, P.chord = dict(window_id=5), tap, lambda x: taps.append(x)
         cross = Fake(CurrentClassName="tab-close", CurrentBoundingRectangle=Fake(left=0, top=0, right=9, bottom=9)); el = Fake(FindFirst=lambda *_: None, FindAll=lambda *_: Fake(Length=1, GetElement=lambda _: cross)); page.client = lambda: Fake(CreatePropertyCondition=lambda *_: None)
         for his, want in ((False, 1), (True, 0)):
             taps.clear(); looks = [0]
@@ -383,6 +386,80 @@ def careful():
             P.write = lambda bit, *_: text.__setitem__(0, text[0] + bit); sent = P.pieces(page.BITS.findall("one two three four five"), False, lambda: not looks[0] > slow, box=dict(id=1, el=Fake(GetCurrentPropertyValue=value)))
             check(f"a box hands the cursor on with the first letters, and that is told {'later' if slow else 'at once'}: only they went", sent == 8, (sent, text))
     finally: page.gecko.ours, page.tabs, page.client, page.U.IAccessible, page.gecko.active = was
+
+
+@quickly(page)
+def closing():
+    """The pin and its grouped twin have the same title. Only their UIA identities tell them apart."""
+    was = page.tabs, page.client, gecko.ours, gecko.wake, page.u
+    page.client = lambda: Fake(CreatePropertyCondition=lambda *_: None, RawViewWalker=None)
+    gecko.ours = gecko.wake = lambda _: True
+    page.u = Fake(ScreenToClient=lambda *_: True, GetWindowThreadProcessId=lambda *_: 7)
+    try:
+        def run(when="", background=False, sound=False, alone=False, implicit=False):
+            did, on, open_ = [], [1 if background else 2], [1, 2]
+            def move(where):
+                if when == where: on[0] = 1
+                if when == "last" and where == "rectangle": open_[:] = [2]
+                if when == "gone" and where == "down": open_[:] = [1, 3]
+                if when == "moved" and where == "down": cross.x = 100
+            class Button:
+                def __init__(self, name, x): self.CurrentClassName, self.x = name, x
+                @property
+                def CurrentBoundingRectangle(self):
+                    move("rectangle")
+                    return Fake(left=self.x, right=self.x + (0 if when == "invoke" else 10), top=0, bottom=10)
+                def GetCurrentPattern(self, _):
+                    move("invoke")
+                    return Fake(QueryInterface=lambda _: Fake(Invoke=lambda: did.append("invoked")))
+            mute, cross = Button("toolbarbutton main-button", 10), Button("tab-close-button close-icon", 70)
+            buttons = ([mute] if sound else []) + ([] if alone else [cross])
+            def all_(*_):
+                move("find")
+                return Fake(Length=len(buttons), GetElement=buttons.__getitem__)
+            def element(i):
+                pattern = Fake(QueryInterface=lambda _: Fake(Select=lambda: on.__setitem__(0, i)))
+                return Fake(FindFirst=lambda *_: buttons[0] if buttons else None, FindAll=all_,
+                            GetCurrentPattern=lambda _: pattern, GetCurrentPropertyValue=lambda _: on[0] == i)
+            els = {i: element(i) for i in (1, 2, 3)}
+            page.tabs = lambda _: [dict(id=i, label="Ledger", selected=i == on[0], el=els[i], pinned=i == 1, group=i == 2) for i in open_]
+            p = page.Page(None, 5, 5)
+            p.stir = p.ripe = lambda: None
+            p.fold = lambda y: None
+            def tell(hwnd, message, keys, spot):
+                if message == 0x200: move("down")
+                if message == 0x201:
+                    did.append((spot & 65535, spot >> 16))
+                    if did[-1] == (75, 5) and 2 in open_: open_.remove(2)
+            p.tell, p.chord = tell, lambda key, **_: did.append(key)
+            try:
+                if when == "select":
+                    row = page.tabs(5)[1]
+                    open_.reverse()
+                    p.select(row)
+                    return on[0], did
+                if background: p.close_that(2)
+                elif implicit: p.close_tab()
+                else: p.close_tab(only=2)
+            except pilot.Stop as e: return str(e), did
+            return "", did
+        result = run("select", background=True)
+        check("select the grouped twin by ID after a reorder", result == (2, []), result)
+        for stage in ("find", "rectangle", "down", "last", "invoke"):
+            why, did = run(stage)
+            check("no stale close after " + stage, bool(why) and not did, (why, did))
+            why, did = run(stage, implicit=True)
+            check("ordinary close stays with the initial selection after " + stage, bool(why) and not did, (why, did))
+        for stage in ("gone", "moved"):
+            why, did = run(stage, background=True)
+            check("no background press when target " + stage, not did, did)
+        for background in (False, True):
+            result = run(background=background, sound=True)
+            check(f"close the playing twin, background={background}", result == ("", [(75, 5)]), result)
+            why, did = run(background=background, sound=True, alone=True)
+            check(f"only a sound button, background={background}: no mute", not did and (background or bool(why)), (why, did))
+    finally:
+        page.tabs, page.client, gecko.ours, gecko.wake, page.u = was
 
 
 def another():
@@ -413,7 +490,12 @@ def leaves():
         def chars(x, sure=False, stay=None):
             P.bits += 1; next(e for e in (mine, his) if e.CurrentHasKeyboardFocus).text += x
             if P.bits == after: mine.CurrentHasKeyboardFocus, his.CurrentHasKeyboardFocus = False, True
-        P.chars, P.chord, P.tap, P.writes_in = chars, lambda keys: chars({"shift+enter": "\n"}.get(keys, f"[{keys}]")), lambda *_, **__: None, lambda: next(e for e in (mine, his) if e.CurrentHasKeyboardFocus); return P, mine, his
+        def chord(keys, stay=None):
+            if stay:
+                stay()
+            chars({"shift+enter": "\n"}.get(keys, f"[{keys}]"))
+        P.chars, P.chord, P.tap, P.writes_in = chars, chord, lambda *_, **__: None, lambda: next(e for e in (mine, his) if e.CurrentHasKeyboardFocus)
+        return P, mine, his
     def said(f):
         try: f(); return ""
         except (pilot.Stop, mailweb.Trouble) as e: return str(e)
@@ -687,13 +769,14 @@ def sleeping():
 
 def keys():
     """Firefox makes the letter of enter, tab, escape and backspace by itself, also when the key is handed over to it. With one beside it, enter sent a form twice."""
-    was = page.gecko.ours, page.Page.held, page.u.SendMessageTimeoutW, page.Page.stir
+    was = page.gecko.ours, page.Page.held, page.u.SendMessageTimeoutW, page.Page.stir, page.u.SendNotifyMessageW, page.u.PostMessageW
     P = page.Page.__new__(page.Page); P.at, P.url, P.body, P.writes_in, P.loading, P.ripe, P.aimed = dict(window_id=5), "", [], lambda: None, lambda: False, lambda: None, lambda: None
     def held(self, held=(), stay=None, minds=()):
         if stay:
             stay()
         return contextlib.nullcontext()
     page.Page.held, page.Page.stir, page.u.SendMessageTimeoutW = held, lambda self: None, lambda h, message, a, b, *_: message and did.append((message, a)) or 1
+    page.u.SendNotifyMessageW = page.u.PostMessageW = page.u.SendMessageTimeoutW
     try:
         for whose, own in (("Firefox", True), ("Chrome", False)):
             page.gecko.ours = lambda _: own
@@ -713,7 +796,22 @@ def keys():
             try: P.chars(text, True); stopped = False
             except pilot.Stop: stopped = True
             check(f"stop after the first letter of {text!r} in Chrome leaves it whole and nothing more", stopped and did == [(0x102, x) for x in want], did)
-    finally: page.gecko.ours, page.Page.held, page.u.SendMessageTimeoutW, page.Page.stir = was
+        del P.hears
+        for key, code in (("enter", 13), ("space", 32)):
+            for own in (False, True):
+                page.gecko.ours = lambda _: own
+                did = []
+                def delayed(h, message, a, b, *_):
+                    if message:
+                        did.append((message, a))
+                    return int(not did or did[-1][0] != 0x101)
+                page.u.SendMessageTimeoutW = delayed
+                from unittest.mock import patch
+                with patch.object(page.u, "IsWindow", lambda *_: 1):
+                    P.key(key)
+                check(f"{key}, Firefox={own}: a late acknowledgement cannot repeat key-up",
+                      did == [(0x100, code)] + [(0x102, code)] * (not own or code == 32) + [(0x101, code)], did)
+    finally: page.gecko.ours, page.Page.held, page.u.SendMessageTimeoutW, page.Page.stir, page.u.SendNotifyMessageW, page.u.PostMessageW = was
 
 
 def boxed(text="", high=20, front=True, aria="", keeps=True, mine=True, stays=True, **more):
@@ -1141,5 +1239,5 @@ def window():
 
 
 if "window" in sys.argv: window()
-else: names(); filling(); came(); patience(); first(); ways(); adding(); keys(); opened_by_it(); lost(); pictured(); wanders(); stops(); at_once(); careful(); another(); leaves(); covered(); early(); waited(); lets_go(); last_window(); sleeping(); newlines(); behind(); honest(); trees(); real(); calls()
+else: names(); filling(); came(); patience(); first(); ways(); adding(); keys(); opened_by_it(); lost(); pictured(); wanders(); stops(); at_once(); careful(); closing(); another(); leaves(); covered(); early(); waited(); lets_go(); last_window(); sleeping(); newlines(); behind(); honest(); trees(); real(); calls()
 print(f"{len(bad)} wrong: {bad}" if bad else "gecko: all good"); sys.stdout.flush(); os._exit(bool(bad))

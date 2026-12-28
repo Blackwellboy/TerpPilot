@@ -350,8 +350,10 @@ class Script:
             self.again = 0
         if LOUD:
             print(">>", out, f"  (not found: {lost})" if lost else "", flush=True)
+        # The planner checks that the final response matches the stream exactly.
         if on_text:
-            on_text(out + "\n")
+            out += "\n"
+            on_text(out)
         return out
 
     def stop(self): pass

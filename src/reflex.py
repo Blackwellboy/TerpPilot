@@ -414,12 +414,19 @@ BROKEN = re.compile(rf"(?i)(?<![\w-])([a-z])-(?:\1-)*(?=(?:{VERB[3:-1]}|mute|unm
 SOUNDS = re.compile(r"(?i)(?<![\w'-])([b-hj-z])(?:\.{2,}|\u2026|[,\u2013-])\s+(?:\1(?:\.{2,}|\u2026|[,\u2013-])\s+)+(?=\1[a-z]{2})")
 
 
+DETERMINER = r"the|a|an|my"
+REPEATABLE = rf"{DETERMINER}|to|of"
+CAN_REPEAT = re.compile(rf"\b(?:{REPEATABLE})\b", re.I)
+
+
 def once(text):
     """What came out twice, said once: "open y-youtube", "p-p-pause", "volume to to thirty", "set a set a timer". Not in what is to be written, found or played: "t-test", "The The"."""
-    if tongue.code != "en" or HIS_WORDS.search(text):
+    # parts() normalizes each remaining suffix. Skip the full set of
+    # stutter checks if none of the words or hyphens they remove occurs.
+    if tongue.code != "en" or ("-" not in text and not CAN_REPEAT.search(text)) or HIS_WORDS.search(text):
         return text
-    text = re.sub(r"(?i)\b((?:set|start|make|create) (?:a|an|the|my)),? (?=\1\b)", "", BROKEN.sub("", text))
-    return re.sub(r"(?i)\b(the|a|an|my|to|of),? (?:\1,? )*(?=\1\b(?![ -]do\b))", "", text)
+    text = re.sub(rf"(?i)\b((?:set|start|make|create) (?:{DETERMINER})),? (?=\1\b)", "", BROKEN.sub("", text))
+    return re.sub(rf"(?i)\b({REPEATABLE}),? (?:\1,? )*(?=\1\b(?![ -]do\b))", "", text)
 
 
 def thanked(text):
@@ -736,11 +743,16 @@ def gist(text):
     text = words.steadied(text)
     if WHOLE.match(text):
         return text
+    # A false start inside a message ("wait— open Spotify") must never discard
+    # its opening quote or its recipient. Only clean up the spoken lead-in.
+    literal = LITERAL.search(text)
+    text, kept = (text[:literal.start()], text[literal.start():]) if literal else (text, "")
     text = LEFT_OFF.sub(r"\1", text) if tongue.code == "en" and len(text) < 500 else text
     if not HIS_WORDS.search(text):
         text = SOUNDS.sub("", text)
     text = re.sub(r"\s++([.,!?])\s*(?=\w)", r"\1 ", text)          # the voice service writes "right, cool .Um, go back"
     text = re.sub(r"^.*\b[\w']+(?:-|\u2014|\u2013)(?=[\s,.]+(?:(?:uh|um|no|just|can you|like)[\s,]+)*(?:open|go|click|play|search|scroll|pause|close|show)\b)[\s,.]*", "", text, flags=re.I)      # "go to the general chan- uh, just click Robin"
+    text += kept
     said = sentences(text)
     if any(LITERAL.match(p) for p in said):
         return text                                 # keep the context of a quote, even if it repeats the words in front
@@ -1335,13 +1347,49 @@ _SOURCE_IN = r"\b(?:in|inside|from|through|across|within|under) "
 # "Search piano notes for ..." can identify a source. "Search for piano
 # notes for beginners" has already introduced the subject of the search.
 _SEARCH_WITHIN = re.compile(rf"{_SOURCE_FIRST}{_SOURCE_NAME}{_LOCAL_SOURCE}(?: (?:from|since|before|after|dated|yesterday|today|last)(?: (?!for\b)[\w'’]+){{0,5}})? for\b")
+# An explicit engine still doesn't make a personal collection a web topic.
+# Quoted titles have been held aside. Match the owner and source together:
+# "my favorite movies", "file formats" and "mi amor" are ordinary topics.
+_PERSONAL_SOURCE = re.compile(
+    r"\b(?:this|these|my|our|the current|the active) (?:private |group |recent )?(?:conversations?|chats?|threads?|messages?)\b|"
+    rf"\b(?:my|our) {_SOURCE_NAME}{_LOCAL_SOURCE}\b|"
+    r"\b(?:(?:mein(?:e[mnrs]?)?|unser(?:e[mnrs]?)?) (?:datei(?:en)?|ordner|dokument(?:e|en)?|notiz(?:en)?|nachricht(?:en)?)|"
+    r"(?:mis?|nuestr[oa]s?) (?:archivos?|carpetas?|documentos?|notas?|correos?|mensajes?)|"
+    r"(?:mon|ma|mes|nos|notre) (?:fichiers?|dossiers?|documents?|notes?|courriels?|messages?)|"
+    r"(?:meus?|minhas?|noss[oa]s?) (?:arquivos?|ficheiros?|pastas?|documentos?|notas?|mensage(?:m|ns))|"
+    r"(?:mi[oaie]|miei|nostr[oaie]) (?:file|cartell[ae]|document[oi]|not[ae]|messaggi(?:o)?))\b")
 # A named site disambiguates "indexing in databases", never "in my databases".
 _UNSPECIFIED_SCOPE = re.compile(r"\bin databases$|\bon (?:apple notes|(?:microsoft )?one ?note|obsidian|evernote|notion|notepad(?: plus plus)?)\b")
+_FILE_MANAGER = r"(?:finder|(?:file|windows) explorer|file manager|nautilus|dolphin|thunar)"
+_APP_LESSON = re.compile(rf"(?:tips|tutorials?|a tutorial) on (?:{_FILE_MANAGER}|apple (?:notes|mail)|gmail|icloud|dropbox|one ?drive|google drive|google docs|slack|(?:microsoft )?one ?note|obsidian|evernote|notion|notepad(?: plus plus)?)(?: for beginners)?")
+# A named engine or an open search box can still receive a request meant
+# for local files. Match the destination, leaving "in Dolphin Bay" alone.
+_PERSONAL_FOLDER = rf"(?:my|our) {_SOURCE_NAME}(?:pictures|home directory|drive)"
+_MAILBOX = r"(?:(?:apple|windows|yahoo|google) mail|gmail|(?:microsoft )?outlook|thunderbird)"
+_MAIL_LOOKUP = re.compile(rf"^(?:search|look up|find) (?:(?:on|in|through|inside) )?(?:(?:my|our|the) )?{_MAILBOX} for\b")
+_DATED_SOURCE = r"(?:notes?|logs?|files?|documents?|messages?|e ?mails?|drafts?)"
+_SOURCE_DATE = (r"(?:today|yesterday|tonight|(?:(?:the )?(?:this|last|previous) )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|"
+                r"(?:the )?(?:this|last|previous) (?:morning|afternoon|evening|night|day|week|month|year)|(?:\d+|one|two|three) days? ago)")
+_LOCAL_TARGET = re.compile(
+    rf"\b{_SOURCE_DATE}(?:['’ ]?s)? (?:(?:meeting|project|work|session|call|crash|error|system|server|app|event|log) )?{_DATED_SOURCE}\b|"
+    rf"\b{_DATED_SOURCE} (?:(?:from|since|before|after|dated) )?{_SOURCE_DATE}\b|"
+    r"\b(?:in|from|through|across|inside) (?:the )?(?:chrome|safari|edge|firefox|browser|browsing|search|chat) history\b|"
+    rf"\b(?:in|inside|on|from|through|across|under) (?:(?:my|our|the) )?(?:{_MAILBOX}|apple notes|icloud|dropbox|one ?drive|google drive|google docs|slack)\b|"
+    r"\b(?:in|inside|on|from|through|across|under) (?:the )?(?:downloaded|saved|private) (?:notes?|pdfs?|files?|documents?|photos?|messages?)\b|"
+    r"\b(?:my|our) (?:\w+ ){0,3}(?:archives?|one ?drive|google drive|dropbox|icloud|gmail|slack)\b|"
+    r"\bnotes? (?:i|we)(?:['’]ve| have)? (?:(?:recently|just) )?jotted down\b|"
+    rf"\b(?:{_LOCAL_SOURCE}|pdfs?|spreadsheets?) (?:(?:that|which) )?(?:i|we)(?:['’](?:ve|d)| have| had)? "
+    r"(?:(?:just|recently|previously) )?(?:downloaded|took|taken|saved|copied|wrote|written|made|created|edited|received)\b|"
+    rf"\b(?:in|inside|on|through|using|via|with) (?:the )?{_FILE_MANAGER}$|"
+    rf"{_SOURCE_FIRST}(?:the )?{_FILE_MANAGER} for\b|\b(?:in|on) (?:the )?(?:desktop|downloads)$|"
+    rf"\b(?:in|inside|on|from|through|across|under) {_PERSONAL_FOLDER}\b|\b{_PERSONAL_FOLDER} for\b")
 _BOXED_SEARCH = re.compile(r"\bsearch (?:box|bar|field)\b")
 _MEDIA_TITLE = re.compile(r"(?:songs?|music|soundtracks?|scenes?|clips?|trailers?|quotes?) from (?:the|a|an) \w+")
+# A personal clause identifies the source before the query, as in "the files I downloaded for X".
 _LOCAL_QUERY = re.compile(
+    rf"{_SOURCE_FIRST}{_SOURCE_NAME}{_LOCAL_SOURCE} (?:(?:(?:that|which) )?(?:i|we|you)(?:['’](?:ve|d))?|on (?:my|our|this))\b|"
     rf"\bon (?:the )?(?:desktop|finder|(?:file|windows) explorer)\b|"
-    rf"(?!\bin databases$){_SOURCE_IN}(?!history$){_SOURCE_NAME}{_LOCAL_SOURCE}\b|"
+    rf"(?!\bin databases$){_SOURCE_IN}(?!(?:history|art history|history of art)$){_SOURCE_NAME}{_LOCAL_SOURCE}\b|"
     rf"(?:{_SOURCE_FIRST}|\bon )(?:my|our|this|that|these|those|local|saved|private) {_SOURCE_NAME}{_LOCAL_SOURCE}\b|"
     rf"{_SOURCE_FIRST}(?:(?:the|all|of|current|browser|browsing|chat|search|command|system|terminal|error|crash|server|app|recent|one ?note|obsidian) ){{0,5}}"
     rf"{_LOCAL_SOURCE}(?:$| (?:for|from|since|before|after|dated|without|yesterday|today|last)\b)")
@@ -1368,6 +1416,53 @@ ELSE_SITE = re.compile(rf"(?:(?:on|in|through) )?(?:(?:{NAMES}){ABROAD}|{OWN}) f
 ADDRESSED = re.compile(rf"(?i)\bsearch (?:up )?(?!for\b)[\w .-]{{2,40}}?(?:\.| dot )(?:{ENDINGS}) for\b|\b(?:on|from) [\w .-]{{2,40}}?(?:\.| dot )(?:{ENDINGS})\W*$|\bgoogle(?:\.| dot )\w")
 
 
+_TAB_SCOPE = re.compile(r"\b(?:in|on) (?:this|that|my|the (?:current|active|same)) (?:tab|page|window|screen)\b", re.I)
+
+
+def search_name(text, choosing):
+    """A short answer can be 'Google Messages' or 'Search notes.pdf'. Keep explicit searches distinct."""
+    masked, exact = held(text)
+    said = plain(masked)
+    if exact and said == HELD:
+        return choosing or plain(exact).startswith("google ")
+    m = HUNT.fullmatch(said)
+    if said == "google" or said.startswith("google "):
+        if not m or not m[8]:
+            return True
+        # HUNT keeps 'for' in product names such as Google for Education.
+        prefix = said.removesuffix(m[9])
+        return m[9] != HELD and not prefix.endswith(" for ")
+    return bool(choosing and m and m[4] and not m[5] and m[4] != HELD)
+
+
+def local_search(text):
+    """A local source stays local when the planner takes over from the shortcut."""
+    masked, exact = held(text)
+    said = plain(masked)
+    m = HUNT.fullmatch(said)
+    if not m and not re.match(r"(?:find|look up|search|look for|google)\b", said):
+        return False
+    topic = next(g for g in (m[2], m[4], m[6], m[9]) if g) if m else said
+    scope = topic.replace(HELD + " ", "") if exact else topic
+    if _MAIL_LOOKUP.match(said) or _TAB_SCOPE.search(masked) or _PERSONAL_SOURCE.search(scope):
+        return True
+    if _APP_LESSON.fullmatch(topic) or _MEDIA_TITLE.fullmatch(topic):
+        return False
+    if _LOCAL_TARGET.search(scope):
+        return True
+    if not _LOCAL_QUERY.search(topic):
+        if re.fullmatch(r"(?:this|the current) (?:web)?site for .+", topic):
+            return False
+        if re.fullmatch(r".+ in the (?:python|javascript|rust|java|kotlin|swift) (?:docs|documentation)", topic):
+            return False
+    if m and (m[1] or m[8]):
+        return False
+    # In "search yesterday's logs for X", logs are the source. In
+    # "search for piano notes for beginners", notes are part of the topic.
+    return bool(_LOCAL_QUERY.search(topic) or PRIVATE.fullmatch(topic)
+                or m and m[4] and _SEARCH_WITHIN.match(topic))
+
+
 def hunt(text, page, look, tabs, recent, desktop):
     """Search where he is, in the page's own box, or on the site he named."""
     text, exact = held(text)
@@ -1388,14 +1483,23 @@ def hunt(text, page, look, tabs, recent, desktop):
     # An explicit box can receive a bare category, never a query scoped to that category.
     category = _BOXED_SEARCH.search(plain(text)) and re.fullmatch(_LOCAL_SOURCE, what)
     title = site and _MEDIA_TITLE.fullmatch(what)
+    lesson = _APP_LESSON.fullmatch(what)
+    # A quoted collection name can sit between the owner and the kind of
+    # source. Keep the quoted words themselves out of the privacy check.
+    scope = what.replace(HELD + " ", "") if exact else what
+    # plain() can drop a tab qualifier. Inspect the original with quotes held.
+    if _MAIL_LOOKUP.match(said) or _TAB_SCOPE.search(text):
+        return None
+    if (site and _PERSONAL_SOURCE.search(scope)) or (not lesson and _LOCAL_TARGET.search(scope)):
+        return None                                 # "Google my downloaded files for X" names a personal source
     if not (m[1] or m[8] or category or title) and (
-            _LOCAL_QUERY.search(what) or not site and _UNSPECIFIED_SCOPE.search(what) or m[4] and _SEARCH_WITHIN.match(what)):
+            _LOCAL_QUERY.search(what) or (not site and _UNSPECIFIED_SCOPE.search(what) and not lesson) or m[4] and _SEARCH_WITHIN.match(what)):
         return None                                 # quoted topics are still held, before choosing the browser or box
     if re.search(r" " + LATER_SUFFIX, what) and not re.fullmatch(r"\d+ (?:days|weeks|months|years) later", what):
         return None                                 # "search for bread recipes later" can wait. "28 Days Later" is a title
     if TAKEN.search(text) or MEANT.search(text) or POINTED.fullmatch(what) or what in POINTED_TOO or MORE.search(what) or ELSEWHERE.fullmatch(what) or re.search(r"\b(?:search for|(?:can|could|would) you|(?<= )(?:please (?:don'?t|do not)|only (?:if|when)|(?:if|when|unless) i (?:say|ask|tell|nod)))\b", what):
         return None                                 # he changed his mind on the way, or it has to be read first, or it is two things
-    if not site and ((at := re.fullmatch(r".+ (?:on|in) (?:the )?([\w ]+)", what)) and at[1] in HOMES and at[1] not in {*ENGINES, "wikipedia"} or m[4] and re.match(r"(?:(?:in|on|through) )?(?:(?:the|my|our|this|these|those) (?:\w+ )?(?:logs?|code|code ?base|docs?|documentation|manual|wiki|registry|settings|terminal|output|library|playlists?|channel|server|store|app|transcript|chat|thread|results?|list|table|sheet)|online) for \w", what)
+    if not site and not lesson and ((at := re.fullmatch(r".+ (?:on|in) (?:the )?([\w ]+)", what)) and at[1] in HOMES and at[1] not in {*ENGINES, "wikipedia"} or m[4] and re.match(r"(?:(?:in|on|through) )?(?:(?:the|my|our|this|these|those) (?:\w+ )?(?:logs?|code|code ?base|docs?|documentation|manual|wiki|registry|settings|terminal|output|library|playlists?|channel|server|store|app|transcript|chat|thread|results?|list|table|sheet)|online) for \w", what)
                      or m[4] and (at := re.match(r"(?:(?:in|on) )?(\w+(?: \w+)?) for \w", what)) and at[1] in HOMES):
         return None                                 # "a ThinkPad on eBay", "search eBay for ...", "search the logs for ...": not a thing to type in here
     wiki = lambda: re.match(r"https://[\w-]+\.(?:m\.)?wikipedia\.org/", getattr(page, "url", "") or "")       # only right once the page has been read
@@ -1403,7 +1507,7 @@ def hunt(text, page, look, tabs, recent, desktop):
         if not tabs or look() is None or not wiki():
             return None                             # it is not in front, and it is none of the sites that are known here
         what = named[1] or named[2]
-    if placed(what, said, site, desktop) or (more := AGAIN.match(said)) and more[0] != "search for " and re.search(r"(?i)\bsearch\b.*\w(?:\W*[,;.!?]\s*search| search (?:for|up|on))\b", text):
+    if (not lesson and placed(what, said, site, desktop)) or (more := AGAIN.match(said)) and more[0] != "search for " and re.search(r"(?i)\bsearch\b.*\w(?:\W*[,;.!?]\s*search| search (?:for|up|on))\b", text):
         return None                                 # "search for cats, search for dogs" is two, "search for job search sites" is one
     if any(words.is_stop(p) or FIRST.search(p) or CORRECTS.match(" ".join(words.clean(p))) for p in re.split(r"(?<=[.!?\u2026])\s+", text.strip())[1:]):
         return None                                 # "Search for cats. Never mind.", "... Actually, dogs." and "... Copy the link first."
@@ -1415,9 +1519,10 @@ def hunt(text, page, look, tabs, recent, desktop):
         return None                                 # "busca vuelos en internet": the web, or part of the title. The page in front is no safe guess
     if not site and tongue.code != "en" and (web := re.fullmatch(r"(?:en|por|em|na|no|sur|dans|su|in) (?:la |le |l'|el )?(?:internet|web|red|rede|rete) (.+)", what)):
         site, what = "google", web[1]               # "busca en internet un fontanero"
-    if not site and (STORE_SCOPE.fullmatch(said) or PRIVATE.fullmatch(what) or tongue.code != "en" and THEIRS.search(what) or said.startswith("look for my ")):
+    public_lesson = lesson and said in ("search for " + what, "look for " + what)
+    if not site and (STORE_SCOPE.fullmatch(said) and not public_lesson or PRIVATE.fullmatch(what) or tongue.code != "en" and THEIRS.search(what) or said.startswith("look for my ")):
         return None                                 # that is for who can look there: "search my files for the lease", "search Discord for the address"
-    if not exact and (not site and ELSE_SITE.fullmatch(what) and not re.match(rf"(?:search|look) for (?:{NAMES}) for ", said) or (not site or m[8]) and ADDRESSED.search(text)):
+    if not exact and (not site and not lesson and ELSE_SITE.fullmatch(what) and not re.match(rf"(?:search|look) for (?:{NAMES}) for ", said) or (not site or m[8]) and ADDRESSED.search(text)):
         return None
     address = ENGINES[site] + quote_plus(what) if site else None
     tab = tab_for(site, tabs, recent) if site and site in SITES else None
@@ -1524,6 +1629,10 @@ def find(text, page, look=None, desktop=None):
     if film and (to := moves(said)):
         return Reflex("pc", dict(to, act="seek"), "back to the start" if to.get("to") == 0 else f"went to {to['to'] // 60}:{to['to'] % 60:02}" if "to" in to else f"{'back' if to['by'] < 0 else 'ahead'} {abs(to['by']):g} seconds")
     if level := loudness(said):
+        if page is not None and not web and "to" in level and not level.get("of") and "volume" in said.split():
+            from small import FIELDS, flat
+            if any(r.get("role") in FIELDS and flat(r.get("label")).split()[-1:] == ["volume"] for r in look()):
+                return None  # let the planner resolve the form instead of changing the PC
         return Reflex("pc", level, f"volume {level['to']}" if "to" in level else f"{level['by']} {level['act']}")
     if page is not None and (FILL.fullmatch(said) and not SIGNED.search(text) or TICK.fullmatch(said)) and (hit := field(said, look(), getattr(page, "options", None) or {})):
         return Reflex("field", hit, f"{hit[0]['label']} is {dict([(True, 'on'), (False, 'off')]).get(hit[1], hit[1])}")

@@ -28,8 +28,8 @@ Web pages should open in Chrome, Edge, Brave, Vivaldi, Opera, Arc or Firefox 143
 8. **"When I say movie night, open Netflix and turn the volume to 40."** Then say **"Movie night."**
    You have just made a routine. It is still there tomorrow.
 
-9. **"Find the newest file in my downloads."** Then **"Delete it."** Then **"No."**
-   This is what asking looks like: the bar turns amber, shows what it is about to do, and waits. Sending, buying and deleting wait for your yes.
+9. **"Find the newest file in my downloads."** Try this with a disposable test file. Only if it found that file, say **"Delete it."**
+   Wait for the amber card and check the filename. In a call, say **"No."** If you're typing, click **No** or focus the bar and press **Alt+N** or **Escape**. You can't answer the card by typing in the command box.
 
 10. **"Have an agent find three quiet keyboards under a hundred dollars, while I keep working."**
     It goes off, and tells you when it is done. Needs a Claude plan. With another one, try "Ask Codex what we did last", if you have the Codex app open.
@@ -56,6 +56,7 @@ Web pages should open in Chrome, Edge, Brave, Vivaldi, Opera, Arc or Firefox 143
 **Worth knowing from the start**
 
 - "Stop" stops it. **Escape twice** does the same from anywhere.
+- By default, a spoken yes can approve an action. If a video or someone nearby might say yes, choose **Settings → Privacy → Always asks first → Your yes → Buttons or keys**. [How approvals work](SAFETY.md#what-needs-your-yes).
 - A check, a question mark or a cross on the bar? [What the bar shows](COMMANDS.md#what-the-bar-shows).
 - "Quiet mode" keeps it working without talking. "Hold on a second" makes it ignore you until "I'm back". If it is just doing something for you, it stops that instead: say it once more, and then it ignores you.
 - Rather type? **Ctrl+Alt+K**, or the keyboard on the bar.

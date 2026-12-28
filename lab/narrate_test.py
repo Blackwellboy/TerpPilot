@@ -159,6 +159,17 @@ def cut():
 
 def private():
     """His notifications may be said again, and still stand in no log and reach no brain."""
+    s = Fake(hush=False, state="live", mode=False, terppilot=Fake())
+    n = narrate.Narrate(Fake(s=s))
+    n.on, n.busy_ = lambda: True, True         # inspect the queue without starting speech
+    n.stepped("Opened Notes", True)
+    copied = "Clover quartz terrace"
+    host.Host.private(n.host)
+    n.stepped("Typed " + copied, False)
+    n.noted("Put what I copied in Notes", dict(status="stopped", say=copied))
+    s.hush = False                          # another call, with its own log
+    check("private progress keeps the failure but never repeats the clipboard", "Opened Notes" in n.did() and not n.done[-1]["steps"][-1][1] and copied not in str((n.waiting, n.done, n.did())))
+
     c = Call(); s = c.s; s.file = io.StringIO(); keep = s.log; s.log = lambda kind, **k: (keep(kind, **k), app.Session.log(s, kind, **k))
     words_ = "Priya wrote: the spare key is under the blue flowerpot. Tom wrote: dinner moved to Thursday evening."
     c.plays = False; s.host.quote(words_, secret=True); until(lambda: any(m.get("wav") for m in c.pushed)); ids = [m["n"] for m in c.pushed if m.get("wav")]

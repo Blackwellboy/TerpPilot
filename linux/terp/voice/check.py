@@ -111,8 +111,11 @@ class Source:
         return _volumes("source", self.index)
 
     def verify(self) -> None:
-        if self._read() != self.current:
-            raise core.Down("The microphone level changed or I couldn't check it. Please check your sound settings.")
+        actual = self._read()
+        if len(actual) != len(self.current):
+            raise core.Down("I couldn't check the microphone level. Please check your sound settings.")
+        if actual != self.current:
+            raise core.Down("The microphone level changed, so I left it alone.")
 
     @property
     def level(self) -> int | None:

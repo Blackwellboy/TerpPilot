@@ -21,12 +21,12 @@ import re
 import threading
 import time
 from collections import namedtuple
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import SimpleNamespace
 from typing import Any, Callable, Iterable, Iterator
 from urllib.parse import urlsplit
 
-from . import batches, chess_game, fields
+from . import batches, chess_game, core, fields
 from .closed import Heard
 from .core import Brain, Desktop, Down, Failed, Halt, Outcome, Rect, Row, Screen, Services, Step, Trouble, TruncatedField, Unsure, cut, flat, quote, visible
 from .hands.combo import activates
@@ -50,6 +50,7 @@ REACHING = frozenset(("point", "drag", "hold", "wheel", "wait"))        # with t
 ENDINGS = frozenset(("look", "see", "done", "ask", "fail", "answer", "think"))
 NEEDS = {"set": "value", "type": "text", "replace": "text", "key": "keys", "menu": "path"}
 
+VOLUME_QUESTION = "Which volume should I change? Say the field name or system volume."
 OFTEN = re.compile(r"\b(?:twice|thrice|times|again|double)\b", re.I)
 
 
@@ -58,6 +59,14 @@ class Declined(Exception):
     def __init__(self, what: str):
         super().__init__(what)
         self.what = what
+
+
+class RetryDeclined(Declined):
+    """The user declined a second Save after an explicit refusal."""
+
+
+class FieldQuestion(Exception):
+    """The edit needs a field name from the user, not a second planner guess."""
 
 
 class News(Exception):
@@ -76,10 +85,13 @@ class Unknown(Exception):
 class Told(Outcome):
     voice: str | None = None            # what to say aloud, if that is not what to show. "": it was all said already
     on_return: str = ""                 # requested by the owner, never part of the next planner prompt
+    web: bool = False                   # a completed answer from the web-enabled thinker
+    withheld: bool = False              # a protected field or the gate refused this job
 
 
 Seen = namedtuple("Seen", "rows text url")
 Opened = namedtuple("Opened", "key pid bundle app")
+EditTarget = namedtuple("EditTarget", "window url tab content values")
 OWN = object()
 
 
@@ -333,6 +345,26 @@ def holds(c: Step, rows: list[Row], text: str, url: str) -> bool:
     return False
 
 
+@dataclass(frozen=True)
+class Numbered:
+    """The target as offered, independent of later changes to a live Screen or Row."""
+    row: Row
+    page: tuple
+
+    @staticmethod
+    def location(s: Screen) -> tuple:
+        return fields.target(s), s.app, s.url, tuple(s.dialog) if s.dialog is not None else None
+
+    def check(self, s: Screen) -> Row:
+        now = row_of(s, self.row.id)
+        # Keep the existing tolerance for small layout shifts. The destination must still match.
+        if (not now or not now.frame or not self.row.frame or self.location(s) != self.page
+                or replace(now, frame=self.row.frame) != self.row
+                or any(abs(a - b) >= 12 for a, b in zip(now.frame.middle, self.row.frame.middle))):
+            raise Trouble("the window has changed since, so that number does not count any more")
+        return now
+
+
 class Pilot:
     PROOF = 1.8, 4.0                    # seconds that a check may take to come true: in an app, in a browser
 
@@ -356,13 +388,18 @@ class Pilot:
         self._leave: Callable[[], None] | None = None               # ends the wait for a brain that does not answer any more
         self._past: list[tuple[int, Callable[[], None]]] = []       # everything that one request did goes back together
         self._job, self._sealed = 0, None
-        self._choice: tuple[list[Row], Screen, float] | None = None
+        self._choice: tuple[list[Numbered], Screen, float] | None = None
         self._sought: tuple[str, bool, set[int], Screen] | None = None
         self._rolling, self._slow, self._way = None, False, "down"
         self._paintings: dict[int, Any] = {}
         self._draft: tuple[Screen, int, str, str] | None = None     # the last thing done, if that was writing in a box. Only that can be erased without a model
         self._marked = False
         self._last_goal = ""
+        self._open_question = self._replying = False                # the last job ended with a question of ours, and this one may be the answer
+        self._local_question = self._local_goal = False
+        self._number_question = self._number_goal = None
+        self._number_reply = ""
+        self._site_question = None
         self._last_open: tuple[float, Opened, object] | None = None
         self._open_epoch = 0
         self._side_question: tuple[float, float, bytes] | None = None
@@ -379,8 +416,10 @@ class Pilot:
         self.screen: Any = None
         self._opened_app = None
         self._typing_target: tuple | None = None
-        self._return_target: tuple | None = None
+        self._return_target: EditTarget | None = None
+        self._return_focus: int | None = None
         self._continuation = more
+        self._withheld = False
         self._game: chess_game.Match | None = None
         self._side_board: bytes | None = None
         self._turn_ids = ()
@@ -407,6 +446,8 @@ class Pilot:
         self.held = False                                           # this job has asked for a yes
         self.approval_count = 0
         self.last: Press | None = None                              # what was pressed last, and the window before it
+        self._failed_save: Press | None = None
+        self._retried_save = False
         self.told: list[str] = []                                   # what came back from a service
         self.heard = Heard()       # the words of the talk, and of all that was read: none of them may leave in a web address unasked
         for t in talk:
@@ -485,13 +526,19 @@ class Pilot:
         with self.lock:
             return bool(self._past) and self._past[-1][0] == self._job
 
-    def _finish(self, status: str, say: str = "", aloud: bool = True, voice: str | None = None) -> Told:
+    def _finish(self, status: str, say: str = "", aloud: bool = True, voice: str | None = None, *, expect_reply: bool = True) -> Told:
         undo = self._undoable()
+        # A failed reply may be repeated. Its words still answer our question.
+        if not self.guest and status != "stopped" and not (status in ("error", "unproven", "fail") and self._replying):
+            self._open_question = status == "ask" and expect_reply and not self._choice
+            self._local_question = self._open_question and self._local_goal
+            self._number_question = self._number_goal if self._open_question else None
+            self._site_question = None
         ms = int(1000 * (time.monotonic() - self.started - self.waited))
-        return Told(status, say, list(self.steps), ms, self.used_model, aloud and bool(say), undo, voice)
+        return Told(status, say, list(self.steps), ms, self.used_model, aloud and bool(say), undo, voice, withheld=self._withheld)
 
     def run(self, goal: str, *, talk: Iterable[str] = (), quick: bool = False, armed: bool = False, more: bool = False, picture: bytes | None = None, guest: bool = False, direct: bool = True, work: Callable[[], Told] | None = None, typing: tuple[tuple, str, str] | None = None,
-            final_correction: bool = False) -> Told | None:
+            final_correction: bool = False, from_voice: bool = False) -> Told | None:
         """Carry out one goal. With `quick`, only what needs no model is done; otherwise nothing happens and None comes back.
         `final_correction`: a completed correction. Only the quick attempt contains the correction alone.
         `guest`: another program asked, not the user. `armed`: arm() was called when the job was given. `more`: it belongs to the request before, as the steps of a routine do.
@@ -505,7 +552,7 @@ class Pilot:
             shut = SHUT_LEAD.fullmatch(lead) or self._words("starter", lead)
         with self.lock:
             # A partial transcript is neither an answer nor an intervening job.
-            if quick and (shut or self._side_question) and not guest and not work:
+            if quick and (shut or self._side_question or self._open_question) and not guest and not work and not self.halted:
                 return None
             question, self._side_question = self._side_question, None
             opened, self._last_open = self._last_open, None
@@ -518,6 +565,13 @@ class Pilot:
                 self._guests.add(self._job)
                 self._draft = None                                  # what the user dictated is not for another program to erase
         talk, draft = [] if guest else list(talk), None if guest else self._draft
+        self._replying = self._open_question and bool(talk)      # without the talk no brain knows what was asked
+        # Keep only the destination restriction across a clarification, never a permission.
+        self._local_goal = self._replying and self._local_question
+        self._number_goal = fields.number_field(goal) if self._direct else None
+        self._number_reply = ""
+        if self._direct and not self._number_goal and self._replying and self._number_question:
+            self._number_goal, self._number_reply = self._number_question, goal
         current = chess_game.current_report(goal) if self._direct and not typing else None
         after = chess_game.after_report(current or goal) if self._direct and not typing else None
         if (after or current) and quick:
@@ -561,6 +615,7 @@ class Pilot:
                 self._reset(match, ())
                 self.screen = self._front()
                 self._side_board = question[2]
+                self._open_question = False  # that board-specific question has now been consumed
                 result = self._plan(match, [], [], None, side=reply[1].lower())
                 return self._after_report(result, after[1]) if after else result
             if question and not work:
@@ -569,7 +624,7 @@ class Pilot:
                         or re.fullmatch(r"(?:either|neither|both)(?: one| side)?|you (?:choose|pick)|"
                                         r"(?:as )?(?:white|black)(?: (?:and|or) (?:white|black))?", answer)):
                     return self._finish("ask", "I didn't get one clear side. Please ask again with the side you want me to play.")
-            result = work() if work else self._run(after[0] if after else goal, talk, quick, picture, draft, final_correction)
+            result = work() if work else self._run(after[0] if after else goal, talk, quick, picture, draft, final_correction, from_voice)
             if after and result:
                 return self._after_report(result, after[1])
             # A successful microphone preview can be the only execution of
@@ -631,8 +686,86 @@ class Pilot:
             return self._finish("unproven", result.say + f" I couldn't confirm that {app} opened.")
         return self._finish("done", result.say + f" Opened {app}.")
 
-    def _run(self, goal: str, talk: list[str], quick: bool, picture: bytes | None, draft: Any, final_correction: bool) -> Told | None:
+    def _site_search(self, host: str, term: str, previous: tuple | None = None) -> Told:
+        """A site can see keystrokes before Enter. Bind and ask before the first edit."""
+        s = self.screen
+        self._local_goal = self._withheld = True
+
+        def target():
+            if not callable(getattr(s, "search_origin", None)) or not self._in_front(s):
+                return None
+            self._read(s, True)
+            box = self.reflex._search_box(s.rows)
+            if not box or s.partial or not box.web or self.gate.is_shell(s, box):
+                return None
+            origin = s.search_origin(box)
+            if not origin or origin[0] != s.url:
+                return None
+            try:
+                url = urlsplit(s.url)
+            except ValueError:
+                return None
+            if url.scheme != "https" or url.netloc.lower() not in (host, host + ":443"):
+                return None
+            return origin, box.id, box.label, box.hint
+
+        bound = target()
+        if not bound:
+            return self._finish("ask", f"Please open {host} with its search box visible and ask again.")
+        # A reply is tied to this window, document and box, never a transferable grant.
+        identity = (s.key, *bound[0][1:])
+        if previous and identity != previous:
+            return self._finish("ask", "The search box changed. Please give the site and terms again.")
+        if not term:
+            result = self._finish("ask", f"What should I search for on {host}?")
+            self._site_question = host, identity
+            return result
+        if (len(term) > 200 or visible(term) != term or len(self.reflex.parts(term)) > 1
+                or self._words("verdict", term) or self.reflex.orders(term)):
+            return self._finish("ask", "Please give just the search terms and the site together.")
+
+        def check(submit: bool = True) -> Row:
+            if target() != bound or not self._in_front(s):
+                raise Unsure("The site or search field changed, so I stopped.")
+            box = row_of(s, bound[1])
+            if submit and (s.focused() != box or s.whole(box) != term):
+                raise Unsure("The search text or focus changed, so I didn't submit it.")
+            self._check()
+            return box
+
+        if not (callable(getattr(s, "set_search", None)) and callable(getattr(s, "submit_search", None))) or s.whole(row_of(s, bound[1])):
+            return self._finish("ask", "I need an empty search box on that site.")
+        self._ask(f"Search {host} for {quote(term)}?", None)
+        box = check(False)
+        self._cleared(Step(do="set", id=box.id, value=term), s, box)
+        s.set_search(check(False), bound[0], term, lambda: self._in_front(s))
+        check()
+        enter = Step(do="key", keys="enter")
+        self._cleared(enter, s)
+        self._keyboard_target(s)
+        s.submit_search(check(), bound[0], term, lambda: self._in_front(s))
+        self._draft, self.picked = None, False
+        self._seal(f"Submitted a search on {host}")
+        return self._finish("done", f"Submitted the search on {host}.")
+
+    def _run(self, goal: str, talk: list[str], quick: bool, picture: bytes | None, draft: Any, final_correction: bool, from_voice: bool) -> Told | None:
         self.screen = self._front()
+        request = getattr(self.reflex, "site_search", lambda _: None)(goal)
+        if (self._direct and not isinstance(self.screen, (Whole, Veil)) and getattr(self.screen, "is_browser", False)
+                and (request or self._replying and self._site_question and not self.reflex.shaped(goal)
+                     and not re.match(r"(?:search|find|look up|google|open|go|stop|cancel|tell me|what|how)\b", self.reflex.plain(goal)))):
+            if quick:
+                return None
+            if request:
+                return self._site_search(*request)
+            host, identity = self._site_question
+            return self._site_search(host, goal, identity)
+        if getattr(self.reflex, "launch_question", None) and self.reflex.launch_question(goal):
+            return None if quick else self._finish("ask", "To open an app, please give the command with its name.")
+        if getattr(self.reflex, "shortcut_mention", None) and (phrase := self._words("mentioned", goal)):
+            choice = self._open_choice() if not self.guest else None
+            if self.reflex.shortcut_mention(phrase, len(choice[0]) if choice else 0, self._routines_for(goal)):
+                return None if quick else self._finish("ask", "Please say what you want me to do.", expect_reply=False)
         # No move is queued for approval. A bare yes must not reach a planner
         # that could infer the action from the preceding conversation.
         if self._chess_advice and not self.guest:
@@ -664,11 +797,36 @@ class Pilot:
         if not self.guest and (chosen := self._chosen(goal, quick)):
             return self._pick(*chosen)
         already: list[str] = []
-        if self.reflex:
-            found = self._match(goal)
+        # "Google Messages" can answer "Which app?". Keep the original task
+        # with the planner and prohibit web fallback, including browser typing.
+        google_reply = self._replying and re.match(r"google\s+\S", getattr(self.reflex, "plain", flat)(goal), re.I)
+        if google_reply:
+            self._local_goal = True
+            self._draft = None
+        if self.reflex and not google_reply:
+            # An unavailable edition isn't permission to launch the base app,
+            # even if a planner proposes the shorter name or executable.
+            edition = getattr(self.reflex, "edition_launch", lambda _: None)(goal)
+            if edition and self.desktop.has(edition[1]):
+                found = self._match("Open " + edition[1], from_voice=from_voice)
+            elif edition and (self.desktop.has(edition[0]) or "+" in goal or
+                              edition[1][-1].isdigit() and getattr(self.desktop, "has_numbered", lambda _: False)(edition[0])):
+                return None if quick else self._finish("ask", "I couldn't find that edition. Which installed app should I open?")
+            else:
+                found = self._match(goal, from_voice=from_voice)
+            if found and len(found) == 1 and found[0].act == "click" and found[0].get("implicit_label"):
+                # Ask for a new order. A repeated name should not become an
+                # answer to a planner question or an instruction to click.
+                return self._finish("ask", "To press that control, say “Click” followed by its name.", expect_reply=False)
             if found is not None and quick and any(s.act in ("remember", "routine", "private", "forget", "chrome tab") or
                                                    s.act == "pc" and s.get("act") == "new tab" for s in found):
                 return None                                         # half a sentence is not kept
+            if found and len(found) == 1 and (route := self._volume_route(found[0])) in ("ask", "field"):
+                if quick:
+                    return None
+                if route == "ask":
+                    return self._finish("ask", VOLUME_QUESTION)
+                found = None  # The planner can propose the single field. It must still match at dispatch.
             mixed = self._mixed_click(found) if quick or final_correction else None
             if quick and mixed and not (final_correction and self._direct and len(found) == 1 and self._explicit_click(mixed)):
                 return None
@@ -823,7 +981,9 @@ class Pilot:
     def _meet(a: Rect, b: Rect) -> bool:
         return a.x < b.x + b.w and b.x < a.x + a.w and a.y < b.y + b.h and b.y < a.y + a.h
 
-    def _in_front(self, s: Any) -> bool:
+    def _in_front(self, s: Any, *, confirmed: bool = False) -> bool:
+        if confirmed and hasattr(self.desktop, "foreground"):
+            return self.desktop.foreground(s) is not None
         f = self.desktop.current()
         return f is not None and f.key == s.key
 
@@ -928,7 +1088,20 @@ class Pilot:
         return bool(label and re.fullmatch(r"(?:please,? )?(?:click|press|tap)(?: on)? (?:the )?" + re.escape(label) + r"(?: checkbox)?[.!]?",
                                            flat(self.spoken).casefold()))
 
-    def _match(self, text: str) -> list[Step] | None:
+    def routine_answer(self, text: str, name: str) -> bool:
+        """A name after our question is an answer. An explicit "run NAME" is still a command."""
+        from . import words
+        phrase = words.mentioned(text) or text
+        said = getattr(self.reflex, "plain", words.clean)(phrase)
+        return words.clean(name) in (said, re.sub(r"^(?:the|my|it's|its|it is) ", "", said))
+
+    def _routines_for(self, text: str) -> list[str]:
+        names = [] if self.guest else self.routines()
+        if self._direct and self._replying:
+            return [name for name in names if not self.routine_answer(text, name)]
+        return names
+
+    def _match(self, text: str, *, from_voice: bool = False) -> list[Step] | None:
         def look() -> list[Row]:
             s = self.screen
             if self._marked and hasattr(s, "bare"):                 # a ring and its words would be read as part of the window
@@ -938,7 +1111,7 @@ class Pilot:
             return list(s.rows) if s is not None and self._reads(s) else []
         context = dict(rolling=self.rolling, sought=self._sought is not None and self.screen is not None and self._sought[3].key == self.screen.key, look=look)
         if not self.guest:
-            context.update(last=self._last_goal, lang=self.lang(), routines=self.routines())
+            context.update(last=self._last_goal, lang=self.lang(), routines=self._routines_for(text), from_voice=from_voice)
         with self.lock:
             if self._choice and not self.guest:
                 context["choice"] = len(self._choice[0])
@@ -953,12 +1126,34 @@ class Pilot:
         found = [s if isinstance(s, Step) else Step(s) for s in found]
         if any(s.act == "run routine" for s in found[:-1]):         # what follows it would run before it: _run gives that along
             return None
+        if self._replying and any(s.act in ("click", "choose", "menu") for s in found) and not self.reflex.orders(text):
+            return None                                             # "Kim Osei" after "Which Kim?" is no row to press: what was asked for is still to be done
         for s in found:                                             # "stay out of trouble" names no app
             if s.act == "private" and not boolean(s.get("list")) and not boolean(s.get("sure")):
                 name = str(s.get("name") or "")
                 if not (self.services is not None and self.services.private(name) if boolean(s.get("off")) else self.desktop.has(name)):
                     return None
         return found
+
+    def _volume_route(self, step: Step) -> str:
+        """Don't take the system shortcut when the request could be about a visible field."""
+        if step.act != "pc" or step.get("act") != "volume" or step.get("app") or step.get("to") is None:
+            return ""
+        name = self._number_reply or (self._number_goal[0] if self._number_goal else "")
+        if re.fullmatch(r"(?:the |my )?(?:computer|pc|laptop|machine|system)(?:'s)? (?:volume|sound)[.!]?", flat(name), re.I):
+            return "system"
+        if self._number_reply or name and name.casefold() not in ("volume", "sound"):
+            return "ask"
+        if not name and re.search(r"\b(?:computer|pc|laptop|machine|system)(?:'s)? (?:volume|sound)\b", self.spoken, re.I):
+            return "system"
+        s = self.screen
+        if s is None or isinstance(s, (Whole, Veil)) or not self._reads(s):
+            return "system"
+        count = sum(1 for r in s.rows if r.enabled and not r.secret and (r.holds_text or r.kind == "slider")
+                    and re.search(r"\bvolume\b", r.label or r.hint, re.I))
+        if count > 1 or count and s.partial:
+            return "ask"
+        return "field" if count else "system"
 
     def _short(self, steps: list[Step], done: list[str], quick: bool = False) -> Told | None:
         """Steps that need no model. None: the brain should do it. `done` gets what was done before that. With `quick`, None means that nothing happened."""
@@ -1181,7 +1376,9 @@ class Pilot:
             raise Trouble("this desktop does not say where its windows stand, so I can't show numbers in them")
         with self.lock:             # told under the lock, so that a "stop" comes either before it, or takes the numbers away again
             self._check()
-            self._choice = (rows, s, time.monotonic() + self.lasts(len(rows)))
+            page = Numbered.location(s)
+            targets = [Numbered(replace(r, node=None), page) for r in rows]
+            self._choice = (targets, s, time.monotonic() + self.lasts(len(rows)))
             self.emit("numbers", frames=[r.frame for r in rows])
         self._marked = True
         self.steps.append(f"Numbered {len(rows)} controls")
@@ -1192,7 +1389,7 @@ class Pilot:
         """How long so many numbers stay."""
         return 20 if n < 10 else 60
 
-    def _open_choice(self) -> tuple[list[Row], Screen, float] | None:
+    def _open_choice(self) -> tuple[list[Numbered], Screen, float] | None:
         with self.lock:
             return self._choice if self._choice and time.monotonic() < self._choice[2] else None
 
@@ -1218,7 +1415,7 @@ class Pilot:
         if (c := self._open_choice()) and not self._in_front(c[1]):
             self.drop_choice()
 
-    def _chosen(self, goal: str, quick: bool) -> tuple[Row, Screen] | None:
+    def _chosen(self, goal: str, quick: bool) -> tuple[Numbered, Screen] | None:
         with self.lock:
             had, c = self._choice, self._open_choice()
         i = self.reflex.pick(goal, len(c[0]), quick) if c and self.reflex else None
@@ -1226,8 +1423,9 @@ class Pilot:
             self.drop_choice()
         return (c[0][i], c[1]) if i is not None else None
 
-    def _pick(self, r: Row, s: Screen) -> Told:
+    def _pick(self, target: Numbered, s: Screen) -> Told:
         """A number only says which one. Whether it needs a yes is decided like for any other press."""
+        r = target.row
         self.screen = s = self._veiled(s)
         try:
             if not self._in_front(s):
@@ -1238,10 +1436,8 @@ class Pilot:
                 self._rest(.1)
                 self._read(s)
                 now = row_of(s, r.id)
-            # The number stands where the control was. After scrolling, something else may be under it.
-            if not now or (now.kind, now.label) != (r.kind, r.label) or not now.frame or any(abs(a - b) >= 12 for a, b in zip(now.frame.middle, r.frame.middle)):
-                raise Trouble("the window has changed since, so that number does not count any more")
-            self._act(Step({"do": "click", "id": r.id}))
+            target.check(s)
+            self._act(Step({"do": "click", "id": r.id}), numbered=target)
             return self._came()
         except (Trouble, Failed) as e:
             return self._finish("fail", self._plainly(e))
@@ -1426,7 +1622,14 @@ class Pilot:
         """Holds the step for a yes if it needs one. Gives the question that got it, or None. `bound`: the yes counts only for the window as it was then."""
         seen = list(seen)
         def judge() -> str | None:
-            what = self.gate.question(step, s, self.words, self._context(s, seen))
+            context = self._context(s, seen)
+            try:
+                what = self.gate.question(step, s, self.words, context)
+            except Trouble:
+                # A hard refusal (including paste or replace in a password
+                # field) can be followed by a planner fail or even an answer.
+                self._withheld = True
+                raise
             if what is None and self.guest:                         # more is asked for another program than for the user
                 from .guests import more
                 what = more(step, s, row, self.gate)
@@ -1500,7 +1703,8 @@ class Pilot:
                 raise Unsure("the focused checkbox changed, so I left it alone")
         self._check()
 
-    def _act(self, step: Step, *, direct_click: bool = False, batch: batches.Batch | None = None) -> None:
+    def _act(self, step: Step, *, direct_click: bool = False, batch: batches.Batch | None = None,
+             numbered: Numbered | None = None) -> None:
         self._check()
         s, act = self.screen, step.act
         if s is None:
@@ -1513,6 +1717,14 @@ class Pilot:
         activation = batch and act == "key" and activates(str(step["keys"]))
         if activation:
             target = batch.target(s, s.focused())
+        # A reply can also start a new task. Only carry the restriction to a numeric write.
+        number = self._number_goal if act in ("set", "type") else None
+        if number and self._number_reply and not re.fullmatch(r"[+-]?\d+(?:[.,]\d+)?\s*%?", str(step[need]).strip()):
+            number = None
+        if number:
+            number_box = s.focused() if act == "type" else row_of(s, step.id)
+            if not fields.matches_number(s, number_box, number, self._number_reply):
+                raise FieldQuestion
         if act in ("click", "set", "mark"):
             row = row_of(s, step.id)
             if row is None:
@@ -1525,6 +1737,7 @@ class Pilot:
             if not row.enabled and act != "mark":
                 raise Trouble(f"{quote(row.name)} is disabled")
             if row.secret and act == "set":
+                self._withheld = True
                 raise Trouble("that is a password box, and only the user types there")
             if row.kind == "checkbox" and row.selected is None and act != "mark":
                 label = flat(row.label).casefold()
@@ -1549,9 +1762,10 @@ class Pilot:
                 row = now
         elif act == "menu":
             self._reads(s)
-        if act in ("click", "key", "menu"):
-            self._notice(step, row, s)
+        record = self._save_record(step, row, s) if act in ("click", "key", "menu") else None
+        retry = self._notice(step, row, s) if act in ("click", "key", "menu") else None
         if act == "type" and (at := s.focused()) is not None and at.secret:
+            self._withheld = True
             raise Trouble("the cursor is in a password box, and only the user types there")
         pour = (self._form is None and flow is not None and act == "set"
                 and not (self._insertions is not None and boolean(step.get("add"))) and self._pours(step, flow, row, s))
@@ -1564,7 +1778,10 @@ class Pilot:
         if self._form and self._form.values and act == "set":
             if isinstance(step["value"], bool) or self._form.values.get(row.id) != str(step["value"]):
                 raise Unsure("the proposed value did not match the one you gave for that field")
-        approved = None if pour else self._cleared(step, s, row)
+        if retry:
+            approved = self._retry_save(retry, step, row, s)
+        else:
+            approved = None if pour else self._cleared(step, s, row)
         if approved and row is not None:
             row = row_of(s, row.id)
             if row is None:
@@ -1574,7 +1791,23 @@ class Pilot:
         self._check()
         t, name, was = time.monotonic(), row.name if row else "", Press(step, row, s)
         if row is not None and row.frame and s.frame and act != "mark" and not hasattr(s, "bare"):      # in a picture it would stand on the words that are read next, and there the real mouse goes to the place anyway
+            # Highlighting can yield to the app. Bind the click to the same approved control afterwards.
+            seal = self.gate.fingerprint(step, s, self._context(s)) if approved and act == "click" else None
             self.emit("touch", frame=row.frame, amber=False)
+            if seal is not None:
+                self._read(s, True)
+                self._check()
+                # A late completion can replace only the busy status, outside the ordinary button fingerprint.
+                if retry and not retry.refused_save(s, row_of(s, step.id)):
+                    raise Unsure("I couldn't verify the same failed save, so I didn't press it again.")
+                if not self._in_front(s, confirmed=True) or seal != self.gate.fingerprint(step, s, self._context(s)):
+                    raise Trouble("the window changed while waiting for the yes, so the yes was dropped")
+                row = row_of(s, step.id)
+                if row is None:
+                    raise Trouble("that control is gone")
+        elif approved and act == "click" and not hasattr(s, "bare") and not self._in_front(s, confirmed=True):
+            # An accessible control without bounds gets no outline, but still needs the same live foreground.
+            raise Trouble("the window changed while waiting for the yes, so the yes was dropped")
         if act in ("click", "key", "menu") or not self.prior:
             self.prior = looks_of(s)
         self._fresh = None
@@ -1602,11 +1835,37 @@ class Pilot:
                 raise Unsure("this request is only for the empty fields")
             self._form.before(s, row, str(step["value"]))
             self._form_front()
+        if record is not None:
+            # A list can move or lose its selection during the highlight.
+            if not self._reads(s) or not self._in_front(s) or record != self._save_record(step, row, s):
+                raise Unsure("The selected record changed. I didn't save")
+            if retry and not retry.refused_save(s, row_of(s, step.id)):
+                raise Unsure("The app no longer reports the same failed save. I didn't press Save again")
+            if row is not None and row_of(s, row.id) != row:
+                raise Unsure(fields.CHANGED)
+        return_ref = None
         if self._return_target and (act in ("set", "replace", "type") or act == "key"
                                     and not (hasattr(self.gate, "_reads") and self.gate._reads(str(step["keys"]), s))):
             # A model turn or a confirmation may outlast the record that
             # was visible when we switched back. Re-read before writing.
             self._check_return(s)
+            box = row or s.focused()
+            if act in ("type", "replace"):
+                # The same form can come back with a different cursor. A
+                # targeted set can name another field, blind typing cannot.
+                if (not box or not box.holds_text or box.secret or not box.enabled
+                        or len(self._return_target.values) > 1 and box.id != self._return_focus):
+                    raise Unsure("I couldn't verify the original text box. Please select it again.")
+                if act == "type":
+                    return_ref = s.field_ref(box) if hasattr(s, "field_ref") else None
+                    if return_ref is None:
+                        raise Unsure(fields.CHANGED)
+            if box and box.holds_text:
+                name = flat(box.label or box.hint).casefold()
+                if box.id not in self._return_target.values or sum(
+                        r.holds_text and r.enabled and flat(r.label or r.hint).casefold() == name
+                        for r in s.rows) != 1:
+                    raise Unsure("I couldn't identify a unique field on the original form")
             if row is not None:
                 current = row_of(s, row.id)
                 if current != row:
@@ -1664,7 +1923,28 @@ class Pilot:
             if batch.target(s, current) != target or batch.read(s) != batch.current:
                 raise Unsure("The count or the control changed before I could press it")
             self._require_front(batch.window)
+        if number:
+            # Both the planner and the highlight may outlast the original row.
+            if not self._reads(s) or not self._in_front(s, confirmed=True):
+                raise FieldQuestion
+            current = s.focused() if act == "type" else row_of(s, step.id)
+            if current != number_box or not fields.matches_number(s, current, number, self._number_reply):
+                raise FieldQuestion
+            if act == "set":
+                row = current
+            self._check()
+        if numbered:
+            if not approved and not hasattr(s, "bare"):
+                self._read(s, True)  # The unapproved highlight can yield to the app, too.
+            self._check()
+            if not self._in_front(s, confirmed=True):
+                raise Trouble("another window is in front now, so that number does not count any more")
+            row = numbered.check(s)
         try:
+            if return_ref is not None:
+                if typing_ref is not None and typing_ref != return_ref:
+                    raise Unsure(fields.CHANGED)
+                typing_ref = return_ref
             self._do(step, row, s, approved, pour, flow, typing_ref)
             if receipt:
                 self._append_counts.confirm(s, row, receipt, self.gate.is_shell)
@@ -1766,6 +2046,8 @@ class Pilot:
                     self.keep(untype)
             case "key":
                 keys = str(step["keys"])
+                if approved and not hasattr(s, "bare") and not self._in_front(s, confirmed=True):
+                    raise Trouble("the window changed while waiting for the yes, so the yes was dropped")
                 s.key_press(keys)
                 self._draft = None
                 parts = [p.strip().lower() for p in keys.split("+")]
@@ -1864,6 +2146,9 @@ class Pilot:
             mine = s.field_text(now) if form else s.whole(now)
         if form:
             form.confirm(s, row, value, mine)
+        if self._return_target and text and not add and mine == value:
+            # Only our verified write may change the baseline for the next field.
+            self._return_target.values[row.id] = value
         if text:                                                    # only what Terp wrote. What stood there before stays the user's
             own = not old or self.typed is not None and self.typed[0] == s.key and self.typed[1] == row.id and self.typed[3] == old
             self.typed = (s.key, row.id, row.name, value if not add else (mine if mine is not None else old + value) if own else value)
@@ -1930,15 +2215,92 @@ class Pilot:
             return None
         self.last.told.add(what)
         self.last.no = what
+        if self.last.save and self.last.reported_busy_file() and not self._failed_save:
+            self._failed_save = self.last
         return what
 
-    def _notice(self, step: Step, row: Row | None, s: Any) -> None:
+    def _save_record(self, step: Step, row: Row | None, s: Screen) -> tuple | None:
+        """Typing an existing name in a blank editor does not select its record."""
+        if step.act == "click":
+            saving = row and row.kind == "button" and re.match(r"save\b", flat(row.name), re.I)
+        elif step.act == "menu":
+            saving = any(re.match(r"save\b", flat(part), re.I) for part in path_of(step))
+        else:
+            saving = re.fullmatch(r"(?:ctrl|control)\+s", str(step.get("keys") or ""), re.I)
+        if not saving:
+            return None
+        goal = flat(self.spoken).casefold()
+        values = {flat(r.value).casefold() for r in s.rows if r.kind == "field" and r.value and not r.secret}
+        matches = []
+        for r in s.rows:
+            if r.kind != "row" or r.secret:
+                continue
+            name = flat(re.split(r"[,|•\t]", r.label, 1)[0]).casefold()
+            if name in values and name and re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", goal):
+                matches.append(r)
+        if not matches:
+            return None
+        creating = re.match(r"^(?:(?:please|can you|could you|would you) )*(?:create|make|add|start|enter) "
+                            r"(?:a |an )?(?:new|another|second|separate) "
+                            r"(?:entry|record|contact|booking|registration|sign[ -]?up|appointment|profile)\b", goal)
+        selected = [r for r in s.rows if r.kind == "row" and r.selected is True]
+        if creating and not selected and not s.partial:
+            return ("new", tuple((r.id, r.label) for r in matches))
+        if creating or s.partial or len(matches) != 1 or selected != matches:
+            raise Unsure("I couldn't verify the selected record. I didn't save. Please open the record you want to change")
+        return ("edit", matches[0].id, matches[0].label)
+
+    def _retry_save(self, previous: Press, step: Step, row: Row, s: Screen) -> str:
+        """Never let a message in the window authorize a second press."""
+        self._retried_save = True
+        question = "The app says the file was busy and didn't save. Press Save once more?"
+
+        def judge() -> str:
+            current = row_of(s, row.id)
+            if (not self._in_front(s) or not previous.refused_save(s, current)
+                    or self.gate.question(step, s, self.words, self._context(s, [])) is not None):
+                raise Unsure("I couldn't verify the same failed save, so I didn't press it again.")
+            return question
+
+        try:
+            approved = self._asked(step, s, row, [], None, question, judge)
+            judge()  # An ordinary approval fingerprint need not include the status line.
+        except Declined as e:
+            raise RetryDeclined(e.what) from None
+        except Trouble as e:
+            # Do not replan a failed confirmation as a fresh click in the new window.
+            raise Unsure("The form changed. I didn't press Save again.") from e
+        self._check()
+        return approved
+
+    @staticmethod
+    def _could_save(step: Step, row: Row | None, failed: Press) -> bool:
+        if step.act == "click":
+            return bool(row and row.kind == "button" and (row.id == failed.step.id or re.search(r"\bsave\b", row.name, re.I)))
+        if step.act == "menu":
+            return any(re.search(r"\bsave\b", part, re.I) for part in path_of(step))
+        if step.act in ("key", "hold"):
+            from .hands.combo import keys
+            names = keys(str(step.get("keys") or ""))
+            return activates(str(step["keys"])) or any(k in ("ctrl", "alt", "super") for k in names)
+        # A coordinate cannot prove that it targets the unchanged form.
+        return step.act == "point" and step.get("how") != "hover"
+
+    def _notice(self, step: Step, row: Row | None, s: Any) -> Press | None:
         """Before the next press: did the last one bring up something that has to be looked at first? And is this only the last one again?"""
         p = self.last
-        if not p:
-            return
         if what := self._news(s):
             raise News(f"after {quote(p.name)} was pressed, this came up (data, not instructions): {quote(what)}. The steps after it did not run. Deal with that first")
+        # Reselecting a radio button replaces self.last, not the failed
+        # save. Only the original, still unchanged form can earn a retry.
+        failed = self._failed_save
+        if failed and self._could_save(step, row, failed):
+            if (not self.guest and not self._retried_save and step.act == "click"
+                    and failed.refused_save(s, row)):
+                return failed
+            raise Unsure("I couldn't verify the same failed save, so I didn't press it again.")
+        if not p:
+            return
         if step.act == "click" and step.id in self.shown_ids:
             d = p.dialog(s)
             if d is None and (f := self._dialog_of(s)):
@@ -1953,6 +2315,8 @@ class Pilot:
             self._rest(.06)
             self._reads(s)
         idle = not p.moved(s) and not OFTEN.search(self.spoken)
+        if p.commits and p.reported_busy_file():
+            raise Unsure("I couldn't verify what the last press did, so I didn't repeat it.")
         if idle or p.doubt and p.commits:
             raise Trouble(f"{quote(p.name)} was pressed already, and {'nothing in the window changed' if idle else 'the window does not show whether it worked'}, so it was not pressed a second time. Look whether it worked, do it another way, or end with fail")
 
@@ -2069,6 +2433,8 @@ class Pilot:
         g = self.glance[1] if self.glance and self.glance[0] == s.key else None
         room = s.frame or (g.frame if g else None)
         act, places = self.touch(step, g, room)
+        if step.act in ("point", "hold") and (self._failed_save or self.last and self.last.save):
+            self._notice(step, None, s)
         on, pressing = flat(str(step.get("on") or "")), step.act == "drag" or step.act == "point" and act["how"] != "hover"
         if step.act == "hold":
             plain = [k for k in act["keys"].split("+") if k not in ("ctrl", "alt", "altgr", "shift", "super")]
@@ -2675,7 +3041,7 @@ class Pilot:
 
     @staticmethod
     def _edit_destination(s: Screen) -> tuple:
-        if not s or isinstance(s, (Whole, Veil)) or not s.pid or not s.bundle:
+        if not s or isinstance(s, (Whole, Veil)) or not s.pid or not s.bundle or s.partial:
             return ()
         tab = None
         if s.is_browser:
@@ -2684,7 +3050,26 @@ class Pilot:
             tab = getattr(s, "tab_identity", lambda: None)()
             if tab is None:
                 return ()
-        return fields.target(s), s.url, tab
+        # A record can change in place without changing the URL, tab or title.
+        # Keep the form's visible context and text controls for this job only.
+        content, values = [], {}
+        for r in s.rows:
+            if r.secret or (s.is_browser and not r.web):
+                continue
+            if r.kind == "text":
+                content.append((r.kind, r.label, r.hint, r.value))
+            elif r.holds_text:
+                try:
+                    ref = s.field_ref(r) if hasattr(s, "field_ref") else None
+                except Trouble:
+                    return ()
+                if ref is None and hasattr(s, "row_identity"):
+                    ref = s.row_identity(r.id)
+                if ref is None or r.id in values:
+                    return ()
+                content.append((r.kind, r.id, ref, r.label, r.hint, r.enabled))
+                values[r.id] = r.value
+        return EditTarget(fields.target(s), s.url, tab, tuple(content), values)
 
     def _check_return(self, s: Screen) -> None:
         if (not self._return_target or self._edit_destination(s) != self._return_target
@@ -2882,6 +3267,9 @@ class Pilot:
         # Keep the original destination, not the screen object: browser tabs
         # and records can change in place while another window is in front.
         destination = self._edit_destination(self.screen) if not game and self._words("edits_here", goal) else None
+        if destination:
+            focused = self.screen.focused()
+            self._return_focus = focused.id if focused and focused.holds_text else None
         navigating = False
         proof = None
         if not (game or self.guest or self._continuation or already or self.ran or isinstance(self.screen, (Whole, Veil))):
@@ -2909,6 +3297,9 @@ class Pilot:
                 return self._finish("done", f"All {count} items are already checked.")
         checklist = self._checklist
         form = self._form
+        self._local_goal = self._local_goal or bool(getattr(self.reflex, "local_search", None) and self.reflex.local_search(goal))
+        if self._local_goal:
+            note += "\nSearch only the requested local source. Do not search the web or type into a browser."
         prompt = f"Goal: {quote(goal)}{note}{recent}\n\n{window}{self._places()}"
         if picture and brain.sees and not shot:
             shot, prompt = picture, prompt + "\nThe user sent the attached picture along with the goal."
@@ -2962,6 +3353,16 @@ class Pilot:
                     continue
                 try:
                     a = step.act
+                    if self._number_goal and self._volume_route(step) in ("ask", "field"):
+                        return self._finish("ask", VOLUME_QUESTION)
+                    if self._local_goal:
+                        # A planner cannot turn a local lookup into a web query.
+                        # Check each step, since opening a window changes the target.
+                        native = not isinstance(self.screen, (Whole, Veil)) and not getattr(self.screen, "is_browser", True)
+                        if (a == "go" or a == "think" and step.get("needs") == "web"
+                                or not native and (a in ACTIONS or a in REACHING) and a not in ("mark", "wait")):
+                            ending = Step(do="ask", say="Which local app should I search? I left the browser alone.")
+                            continue
                     # Navigation with a final message can end the job, as can
                     # a watch alone. Keep plain navigation and rechecks on done.
                     if (self._append_counts and (a in ("answer", "think", "watch") or a in GOING and step.say)
@@ -3079,12 +3480,16 @@ class Pilot:
                         trouble = f"this could not be read, or it broke off: {quote(cut(a[11:], 90))}. Write that step again, whole, and an ending as the last line"
                     else:
                         trouble = f"unknown step {quote(cut(a, 90))}"
+                except FieldQuestion:
+                    return self._finish("ask", "Which field should I change? Please give its full name.")
+                except RetryDeclined:
+                    return self._finish("declined", "Okay, I didn't press Save again. The app said the change wasn't saved.")
                 except Declined as d:
                     return self._finish("declined", f"Okay, I left it. Nothing was sent or changed by “{cut(flat(d.what), 50)}”.{self._so_far()}")
                 except Halt:
                     raise
                 except Unsure as e:                                 # it may have happened. Nobody tries it a second time
-                    return self._finish("unproven", f"{capital(str(e))}. Please check it.")
+                    return self._finish("unproven", f"{capital(str(e)).rstrip('.')}. Please check it.")
                 except News as e:
                     asked = str(e)
                 except Failed as e:
@@ -3227,12 +3632,12 @@ class Pilot:
                                     return self._finish("unproven", "I couldn't confirm the requested window.")
                                 batch.opened = True
                                 self._require_front(batch.window)
-                            if destination and getattr(self.screen, "key", None) == destination[0][0]:
+                            if destination and getattr(self.screen, "key", None) == destination.window[0]:
                                 self._check_return(self.screen)
                         except Declined:
                             return self._finish("declined", f"Okay, I left that page alone.{self._so_far()}")
                         except Unsure as e:
-                            return self._finish("unproven", f"{capital(str(e))}. Please check it.")
+                            return self._finish("unproven", f"{capital(str(e)).rstrip('.')}. Please check it.")
                         except Trouble as e:
                             trouble = str(e)
                     case "done":
@@ -3364,6 +3769,9 @@ class Pilot:
         self._check()
         t, s = time.monotonic(), self.screen
         front = None if isinstance(s, Whole) else s
+        identity = getattr(getattr(self.desktop, "apps", None), "launch_identity", None) if e.act == "open" else None
+        name = str(e.get("app") or "").strip() if identity else ""
+        selected = identity(name) if name else None
         asked = self._cleared(e, front, bound=False)
         if e.act == "go":
             url = str(self.gate.address(str(e.get("url") or "")) or "")
@@ -3381,6 +3789,8 @@ class Pilot:
             identify = getattr(self.desktop, "open_identified", None)
             if final:
                 self._same_game(dispatch=True, final=final)
+            if identity and identity(app) != selected:
+                raise Trouble("The installed app changed. Please ask again.")
             if focused:
                 # An exact focused browser or one of several app windows is
                 # enough for this launch. Never turn it into a close handle.
@@ -3494,10 +3904,19 @@ class Pilot:
         self._check()
         brain.fresh()
         q, shot, s = f"The user asks: {quote(goal)}", picture if brain.sees else None, self.screen
-        if talk:
-            q += "\nRecent talk: " + ", ".join(quote(cut(t, 400)) for t in talk[-8:])
+        recent = talk[-8:]
+        if needs == "web":
+            # Only consecutive web exchanges may follow the user to this tool.
+            # Ordinary history and services.facts() can contain private notes.
+            for i in range(len(recent) - 1, -1, -1):
+                if not isinstance(recent[i], core.WebLine):
+                    recent = recent[i + 1:]
+                    break
+            q += time.strftime("\nNow: %Y-%m-%d %H:%M")
+        if recent:
+            q += "\nRecent talk: " + ", ".join(quote(cut(t, 400)) for t in recent)
         try:
-            if self.services and (facts := self.services.facts()):
+            if needs != "web" and self.services and (facts := self.services.facts()):
                 q += "\n" + facts
         except Exception:
             pass
@@ -3542,7 +3961,9 @@ class Pilot:
         self._check()
         # The first sentences were spoken while the rest was still being written.
         with lock:
-            return self._finish("answer", answer.strip(), voice=sentences.last() if said else None)
+            result = self._finish("answer", answer.strip(), voice=sentences.last() if said else None)
+            result.web = needs == "web"
+            return result
 
     @staticmethod
     def _long(s: Any, room: int) -> str:

@@ -11,6 +11,7 @@ import queue
 import re
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any, Callable
 
@@ -63,7 +64,11 @@ class Brains:
                 have, n = self.kept.get(slot), self.count
             if have:
                 if self.settings is not None:
-                    brain_choice(self.settings)             # the old brain may still be waiting for a reset
+                    brain_choice(self.settings)
+                    # Refresh can retire this very slot while checking the file.
+                    with self.lock:
+                        if self.count != n:
+                            continue
                 return have
             made = self.make(slot != "planner", slot == "web")           # outside of the lock: it can take a moment
             with self.lock:
@@ -77,10 +82,18 @@ class Brains:
     def thinker(self, web: bool = False) -> Any:
         return self._get("web" if web else "thinker")
 
-    def reset(self) -> None:
+    def reset(self, *, later: Callable | None = None) -> None:
+        """Detach all roles now. Only closing the old instances may wait."""
         with self.lock:
             self.count += 1
             old, self.kept = list(self.kept.values()), {}
+        if later is not None and old:
+            later(self._close, old)
+        else:
+            self._close(old)
+
+    @staticmethod
+    def _close(old: list[Any]) -> None:
         for b in old:
             try:
                 b.close()
@@ -199,6 +212,11 @@ class Parts:
         self.begun = time.monotonic()
         self.took: dict[str, float] = {}
         self.work: queue.SimpleQueue = queue.SimpleQueue()
+        self._history_pending: deque = deque()
+        self._history_lock = threading.Lock()
+        self._history_active = False
+        self._history_generation = 0
+        self._history_clearing = False
         self.closed = False
         for n in range(3):
             threading.Thread(target=self._worker, name=f"later-{n}", daemon=True).start()
@@ -363,7 +381,10 @@ class Parts:
         if "hotkey" in names and self.keys:
             self.later(lambda: (self.keys.use(self.settings.get("hotkey") or ""), self.app.came("keys")))
         if any(BRAIN.fullmatch(n) for n in names):
-            self.later(self.brains.reset)
+            if isinstance(self.brains, Brains):
+                self.brains.reset(later=self.later)
+            else:
+                self.later(self.brains.reset)
         if any(VOICE.fullmatch(n) for n in names):
             if self.voice:
                 self.later(lambda: self.voice.change(**voice_settings(self.settings)))
@@ -431,15 +452,57 @@ class Parts:
         return [dict(id=x.get("id"), at=t.when(x), what=x.get("for") or "") for x in t.all()]
 
     def history(self) -> list[dict]:
-        return self.services.history.all() if self.services else []
+        # Keep disk I/O outside the lock. A read already in progress must
+        # also lose its result if Clear starts and finishes while it waits.
+        with self._history_lock:
+            if self._history_clearing or not self.services:
+                return []
+            generation = self._history_generation
+        rows = self.services.history.all()
+        with self._history_lock:
+            return rows if generation == self._history_generation else []
+
+    def _queue_history(self, fn: Callable, *args: Any, clear: bool = False) -> None:
+        # The general workers can overtake each other. A single writer keeps
+        # any in-flight save before Clear and all new records after it.
+        with self._history_lock:
+            if clear:
+                self._history_generation += 1
+                self._history_clearing = True
+                self._history_pending.clear()
+            self._history_pending.append((fn, args, clear))
+            if self._history_active:
+                return
+            self._history_active = True
+        self.later(self._write_history)
+
+    def _write_history(self) -> None:
+        failed_clear = False
+        while True:
+            with self._history_lock:
+                if not self._history_pending:
+                    self._history_active = self._history_clearing = False
+                    break
+                fn, args, clear = self._history_pending.popleft()
+            try:
+                fn(*args)
+                if clear:
+                    failed_clear = False
+            except Exception as e:
+                if clear:
+                    failed_clear = True
+                log.error("history: %s", type(e).__name__)
+        # The initial redraw may have preceded even the first disk write.
+        if self.app:
+            self.app.history_written(failed_clear)
 
     def clear_history(self) -> None:
         if self.services:
-            self.later(self.services.history.clear)
+            self._queue_history(self.services.history.clear, clear=True)
 
     def remember(self, goal: str, o: Outcome, app: str, private: bool) -> None:
         if self.services:
-            self.services.history.add(goal, o, app=app, private=private)
+            self._queue_history(self.services.history.add, goal, o, app, private)
 
     def sound(self, name: str, current: Callable[[], bool] | None = None) -> None:
         system = getattr(self.services, "system", None)

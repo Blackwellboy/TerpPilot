@@ -242,7 +242,8 @@ def app_(name, only):
 
 
 def session(chess=False):
-    """A single running session. Only the practice browser is a target, and only the bar can give orders."""
+    """A single running session. Only the practice browser is a target. The bar gives
+    the orders, with synthetic voice events for the final switch during chess."""
     import aside, ctypes, tempfile
     desk = ctypes.create_unicode_buffer(128)
     aside.u.GetThreadDesktop.restype = ctypes.c_void_p
@@ -360,6 +361,51 @@ def session(chess=False):
             type_in("Play chess to the end", *replay[:board.STOP], late(replay[board.STOP]))
             return len(turns) + board.STOP + 1
 
+        def switch_game():
+            """No microphone or remote service. An old planner request stays open
+            until the answer to a different spoken request has reached the bar."""
+            import session_board as board
+            tab.js("location.assign('/again')")
+            wait("another practice game", lambda: heading() == "Your turn")
+            s.ring_up = lambda sdp, voice, before: "offline"
+            if s.open(None, None) != "offline" or s.state != "live":
+                raise AssertionError("The practice call did not open")
+            entered.clear(); release.clear(); returned.clear()
+            start = len(Model.got)
+
+            def square(name):
+                return lambda text: steps(dict(do="click", id=button("Square " + name, start)), dict(do="look"))
+
+            def pending_move(text):
+                move = square(board.PRESSES[board.STOP])(text)
+                entered.set()
+                if not release.wait(20):
+                    return "DOWN"
+                returned.set()
+                return AfterStop(move)
+
+            type_in("Play chess to the end", *map(square, board.PRESSES[:board.STOP]), pending_move)
+            wait("the held move", entered.is_set, 45)
+            live = s.terppilot.live_task
+            for words in ("Without cheating.", "Faster, bro."):
+                s.on_voice("heard", dict(text=words, final=True))
+            check("both directions change the active game without a waiting chip",
+                  live is s.terppilot.live_task and live.fast and all(live.hints)
+                  and s.jobs.empty() and bar("queue.childElementCount") == 0)
+            count = len(Model.got)
+            Model.says[:] = [steps(dict(do="answer", say="The practice clock reads 10 AM."))]
+            question = "What time is it?"
+            s.on_voice("heard", dict(text=question, final=True))
+            s.on_voice("handoff", dict(id="clock", text=question, talk=[], at=time.perf_counter()))
+            wait("the replacement answer while the old reply is blocked", lambda: len(results()) >= 5 and not s.active, 5)
+            check("one spoken switch finishes before the stale move returns",
+                  live.switched and not returned.is_set() and results()[3:] == ["stopped", "answer"]
+                  and s.outcome[1] == question and s.jobs.empty() and bar("queue.childElementCount") == 0
+                  and len(Model.got) == count + 1 and not Model.says, results())
+            release.set()
+            wait("the server returning the stale move", returned.is_set)
+            board.verify(tab, stopped=True)
+
         try:
             server.run()
             chrome.PORT = chrome.port()
@@ -398,6 +444,8 @@ def session(chess=False):
             type_in("pick one", press("Pick Arnika", "picked"))
             wait("the next result", lambda: len(results()) >= 3 and not s.active)
             check("the same session accepts the next task once", server.session is s and results() == ["done", "stopped", "done"] and len(messages("stop")) == 1 and len(Model.got) == before_next + 1 and not Model.says and heading() == "Garden picked", (results(), heading(), len(Model.got)))
+            if chess:
+                switch_game()
             check("all requests stayed on this PC and the microphone stayed off", not outside and not messages("offer") and not messages("ear"), outside)
         finally:
             release.set()
@@ -469,11 +517,14 @@ def inner():
     import ctypes as c, sent
     home, server, shell = app_("sent-copy", set())
     try:
-        b = sent.BOOK; b.begin("buy Alpenrose"); b.over("buy Alpenrose", "done", "Bought.", 5); js = panel(server); js("[...document.querySelectorAll('button')].find(b=>b.textContent==='Copy for a report').click();1"); time.sleep(.5)
+        b = sent.BOOK; b.begin("buy Alpenrose"); b.over("buy Alpenrose", "done", "Bought.", 5); js = panel(server)
+        feedback = js("$('main').querySelector('.b.go').click();[$('main').querySelector('.b.go').textContent,$('update').textContent,$('told').textContent].join('|')")
+        check("only the report button says it was copied", feedback == "Copied|Update|Copied", feedback)
+        time.sleep(.5)
         u, k = c.WinDLL("user32"), c.WinDLL("kernel32"); u.GetClipboardData.restype = k.GlobalLock.restype = c.c_void_p; k.GlobalLock.argtypes = [c.c_void_p]; end = time.time() + 5
         while not u.OpenClipboard(None) and time.time() < end: time.sleep(.05)
         h = u.GetClipboardData(13); got = c.wstring_at(k.GlobalLock(h)) if h else ""; u.CloseClipboard(); want = js("$('report').value")
-        check("what is in the clipboard is what the box shows, without his words", got.replace("\r\n", "\n") == want and want.startswith("What I asked for") and "Alpenrose" not in got, (got, want)); check("and the button says so", "Copied" in js("document.querySelector('.b.go').textContent") or js("$('told').textContent") == "Copied", js("$('told').textContent"))
+        check("the clipboard has the visible report and version, without his words", got.replace("\r\n", "\n") == want and want.startswith("What I asked for") and f"TerpPilot {sent.release()}, one request." in want and "Alpenrose" not in got, (got, want))
     finally: shell and subprocess.run(["taskkill", "/F", "/T", "/PID", str(shell.pid)], capture_output=True)
 
 
