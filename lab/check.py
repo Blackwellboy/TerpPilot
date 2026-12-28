@@ -707,9 +707,9 @@ def tests(picked, tmp, once=False):
         try:
             # The add-on kit times a real cold load against 400 ms. Paint
             # times Stop plus a complete second drawing against two seconds.
-            # Measure each on its own. Both are strict and get no retry.
+            # The start with every add-on is timed too. Measure each on its own.
             def timed(test):
-                return name(test) == "devaddons" or test == "voice/rules.py paint"
+                return name(test) in ("devaddons", "addon_together") or test == "voice/rules.py paint"
             for test in picked:
                 if timed(test):
                     pool.submit(one, test).result()
@@ -722,7 +722,14 @@ def tests(picked, tmp, once=False):
         for j in jobs: j.result()
     for test, code, text in again:
         second, seconds, more = run(test, tmp)
-        if second == 75: print(f"LOOK  {test}: other tests had the spare clipboard both times, so it was not tried", flush=True); continue
+        if second == 75:
+            if code == 75:
+                print(f"LOOK  {test}: other tests had the spare clipboard both times, so it was not tried", flush=True)
+            else:
+                bad.append(test)
+                say(False, test, seconds, f"   exit {code} on the first try, clipboard busy on retry")
+                print(failures(text), flush=True)
+            continue
         say(second == 0, test, seconds, "   at the second try. The first said:" if second == 0 else f"   exit {second}, twice"); print(failures(text if second == 0 else more), flush=True)
         if second: bad.append(test)
         elif CI: print(f"::warning title=Not steady::{test} passed only at the second try")

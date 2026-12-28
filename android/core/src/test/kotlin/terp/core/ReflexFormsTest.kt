@@ -1,5 +1,6 @@
 package terp.core
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -7,12 +8,32 @@ import org.junit.runners.Parameterized
 
 @RunWith(Parameterized::class)
 class ReflexFormsTest(private val phrase: String, private val step: Step?) {
-    @Test fun `only a complete instruction can act and calls, messages and shared places still need a yes`() {
+    @Test fun `only a complete instruction can act and a refusal leaves the phone alone`() = runBlocking {
         val phone = form()
         if (phrase.startsWith("Draft ")) phone.rows = phone.rows.filter { it.id == 2 || it.id == 3 }
         assertEquals(listOf(phrase), Reflexes.split(phrase))
         assertEquals(step?.let { Move.Do(listOf(it)) }, Reflexes.read(phrase, phone, phone.apps()))
-        if (step != null) assertEquals(step.act in setOf("dial", "message", "click"), Gate.risk(step, phone, spoken = phrase) != null)
+        val questions = mutableListOf<Event.Hold>()
+        val result = Pilot(phone, phone, { null }, { null }, { questions.add(it); false }).run(phrase)
+        assertEquals(step == null, result.usedModel)
+        when (step?.act) {
+            null -> {
+                assertTrue(phone.did.isEmpty())
+                assertTrue(phone.served.isEmpty())
+            }
+            "dial", "message", "click" -> {
+                assertEquals(Status.DECLINED, result.status)
+                assertEquals(Gate.risk(step, phone, spoken = phrase), questions.single().question)
+                assertTrue(phone.did.isEmpty())
+                assertTrue(phone.served.isEmpty())
+            }
+            "set" -> {
+                assertEquals(Status.DONE, result.status)
+                assertEquals(step.string("value"), phone.row(step.id)?.value)
+                assertEquals(1, phone.did.size)
+            }
+            else -> assertEquals(listOf(step), phone.served)
+        }
     }
 
     companion object {
