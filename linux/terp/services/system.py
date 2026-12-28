@@ -247,26 +247,48 @@ class System:
         if not some:
             raise Trouble(f"{cut(app, 40)} makes no sound right now, so it has no volume to change")
         back = self.speaker.back
-        if a in ("mute", "unmute"):
-            for s in some:
+        # PulseAudio and PipeWire can reuse the same stream number. Keep the
+        # selected streams fixed, even if the focused player or the order changes.
+        key = lambda s: (s.id, s.pid, s.app, s.binary)
+        live = lambda: {key(s): s for s in back.streams()}
+
+        def check(s):
+            if key(s) not in live():
+                raise Trouble(f"The sound stream for {cut(app, 40)} changed")
+
+        mute = a in ("mute", "unmute")
+        aims = {} if mute else {s.id: self._aim(a, step, s.volume or 0) for s in some}
+        for s in some:
+            check(s)
+            if mute:
                 back.stream_mute(s, a == "mute")
-            good = lambda: all(s.muted == (a == "mute") for s in self.speaker.streams(app))
-        else:
-            aims = {s.id: self._aim(a, step, s.volume or 0) for s in some}
-            for s in some:
+            else:
                 if s.muted and aims[s.id]:
                     back.stream_mute(s, False)
+                    check(s)
                 back.stream_louder(s, aims[s.id])
-            was = {s.id: s.volume or 0 for s in some}
-            good = lambda: all(s.id not in aims or abs((s.volume or 0) - aims[s.id]) <= (3 if s.volume != was[s.id] else 1) for s in self.speaker.streams(app))
+
+        def good() -> bool:
+            now = live()
+            for s in some:
+                current = now.get(key(s))
+                if current is None:
+                    raise Unsure(f"The sound stream for {cut(app, 40)} changed before I could verify it")
+                if mute:
+                    if current.muted != (a == "mute"):
+                        return False
+                elif (aims[s.id] and current.muted) or current.volume is None or abs(current.volume - aims[s.id]) > (3 if current.volume != s.volume else 1):
+                    return False
+            return True
+
         if not self._wait(good, .5):
             raise Trouble(f"the sound of {some[0].app} did not change")
+
         def undo() -> None:
-            live = {s.id for s in back.streams()}
             for s in some:
-                if s.id in live:
-                    if s.volume is not None:
-                        back.stream_louder(s, s.volume)
+                if not mute and s.volume is not None and key(s) in live():
+                    back.stream_louder(s, s.volume)
+                if key(s) in live():
                     back.stream_mute(s, s.muted)
         self.keep(undo)
         return ""

@@ -50,7 +50,7 @@ def mind(m, models, command):
     have, port = models(m["address"]), urlsplit(m["address"]).port
     if have is None:
         return "if", f"{called} is on this PC, but nothing answers at {m['address']} now", STARTS.get(port, "Start your model server. docs/LOCAL.md shows how")
-    if have and m["model"] not in have and m["model"] + ":latest" not in have:
+    if m["model"] not in have and m["model"] + ":latest" not in have:
         return "if", f"the server at {m['address']} runs, but does not have {called}", f"ollama pull {m['model']}" if port == 11434 and not m["model"].startswith("terppilot-") else r".\install.cmd -Brain local"
     return "yes", f"{called}, at {m['address']}. It answers now. On the plane, start it before TerpPilot", ""
 

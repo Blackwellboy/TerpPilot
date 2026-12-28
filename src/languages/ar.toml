@@ -2,6 +2,7 @@
 # Vowel signs do not count and أ إ آ are ا, so every word stands here once, without them.
 # "and" is glued to the next word here. The words with و at the end of "points" keep "افتح يوتيوب وديسكورد" from being taken for one long name: then the brain gets all of it.
 [ar]
+local_sources = ["في بريدي", "في ملاحظاتي", "في رسائلي", "في صندوق الوارد الخاص بي"]
 before = ["أولا", "قبل ذلك"]
 name = "العربية"
 english = "Arabic"

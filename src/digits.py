@@ -418,9 +418,9 @@ class Digits:
 
     def two(self, text, dropped=False):
         """"5 to 12", "five onto twelve", also "for to ate" and "5 2 12"."""
-        x = text.split()
-        for i in range(1, len(x) - 1):
-            if x[i] not in (("on", "onto", "into", "in") if dropped else ("to", "onto", "on", "into", "over", "too", "two", "2")):
+        x, plain = text.split(), ("on", "onto", "into", "in") if dropped else ("to", "onto", "on", "into", "over")
+        for i in sorted(range(1, len(x) - 1), key=lambda i: x[i] not in plain):          # "thirty two to seven": the two is no "to" where there is one
+            if x[i] not in plain and (dropped or x[i] not in ("too", "two", "2")):
                 continue
             rest = re.sub(r"^(?:top of |to )?(?:the )?", "", " ".join(x[i + 1:])) or x[-1]
             a, b = self.meant(" ".join(x[:i]), True), self.meant(rest, True)
