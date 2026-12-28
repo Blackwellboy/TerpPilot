@@ -117,6 +117,10 @@ LIST = rf"(?P<list>(?:{'|'.join(DAYS)})s?(?:(?: and| on)*(?: every| each)? (?:{'
 EVERY = re.compile(rf"(?:(?P<all>every ?day|each day|daily|every single day)|(?:every|each) (?P<of>morning|afternoon|evening|night)|(?P<work>(?:every |each |on |all )?weekdays?|(?:every|each) work ?day)|(?P<end>(?:every |on )?weekends?)|"
                    rf"(?:every|each) {LIST}|on (?P<plural>(?:{'|'.join(DAYS)})s(?: and (?:on )?(?:{'|'.join(DAYS)})s)*)){OF_DAY.replace('<of>', '<of2>')}(?= |$)")
 OFTEN = re.compile(r"every (?:(?P<half>half (?:an )?hour)|(?:(?P<n>[a-z]+(?: [a-z]+)?|\d+) )?(?P<unit>minutes?|hours?))(?= |$)")
+# Behind something that comes back: where it ends, starts or leaves out a day. Nothing here can hold that, and without it, it rings for ever: "for ten days", "until Friday", "except Sunday"
+LIMIT = re.compile(rf"\b(?:the rest of|until|till|except|excluding|unless|apart from|other than|but not|not on|as of|(?<!to )only|today(?!'s)|(?<!for )(?<!plan )tomorrow(?!'s)|tonight|(?:start|beginn)ing|from (?:now|today|tomorrow|{'|'.join(DAYS)})|for (?:the )?(?:(?:next|rest) )?(?:of )?(?:[\w-]+ ){{0,2}}(?:days?|nights?|weeks?|months?|years?)|"
+                   rf"(?:on )?(?:week|work)(?:days?|ends?)|(?:{'|'.join(DAYS)})s?)\b")
+INTERVAL_LIMIT = re.compile(rf"\bfor (?:about |around )?(?:the next |the |another )?(?:\d+|{SIXTY}|an?|half an?|a few|several|a couple(?: of)?)(?: (?:and )?a half)? (?:hours?|minutes?|mins?|seconds?|secs?)\b|\b(?:once|twice|thrice|(?:\d+|{SIXTY}) (?:more )?times?)\b")
 GO = r"(?:(?:set|make|create|add|give me|start|put on) )?(?:up )?(?:(?:me )?(?:an?|another|the|my) )?"
 CALLED = r"(?:to|about|that|for|called|named|labeled)"
 ALARMS = [re.compile(x) for x in (r"(?:wake|get) me(?: up)? (?P<rest>.+)", rf"{GO}(?:(?P<b>[a-z]+) )?alarm(?: clock)? (?P<rest>.+)", rf"{GO}(?P<when>.+?) alarm(?: clock)?(?: (?P<a>{CALLED} .+))?",
@@ -275,6 +279,10 @@ def asked(said, now=None, full=False):
             got = read("every " + first.replace("daily", "day") + " " + got["time"][0]) if set(got) == {"time"} else None
         elif first and first != "new":
             name = name or first
+        if got and ("every" in got or "often" in got):
+            ends = re.sub(r" for the (?:day|night)$", "", name) if "every" in got else name         # "every night at 11 to lock up for the night" has no end, "every hour ... for the night" has one
+            if LIMIT.search(ends) or re.match(r"(?:an? |the next |the )?(?:[\w-]+ )?(?:days?|nights?|weeks?|months?|years?)\b", ends) or "often" in got and INTERVAL_LIMIT.search(said):
+                return None
         if got and "time" in got and not (got["time"]["part"] or got["time"]["noon"]) and OPEN.search(name):
             return None                         # "at nine to call Ana in the evening": is that nine in the evening, or what the call is?
         if got and (name or alarm) and not (JOINED.search(name) or VAGUE.search(name) or SPEAKS.search(name) or first in ("recurring", "repeating")):
