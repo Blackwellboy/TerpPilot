@@ -272,8 +272,12 @@ def media(act, window=None, skips="", halted=bool):
                 return                          # else the music goes on already, so it is not what he means
         except pc.Trouble:
             pass
-    if play and fresh and not (d and d.playing) and (last[2] or not d) and press(stopped(), True):       # not the one in front, when that stood still before
-        return
+    if play and fresh and not (d and d.playing) and (last[2] or not d):       # not the one in front, when that stood still before
+        were = stopped()
+        if press(were, True):
+            return
+        if were and last[0] == "play":          # some of them go on: then no other one is started beside them
+            raise pc.Trouble("one of the videos does not start, its button did nothing")
     if d and (d.playing != play and press([d], play) or play and d.playing):
         return
     why = None
