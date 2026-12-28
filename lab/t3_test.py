@@ -1043,6 +1043,13 @@ def there():
 def stands():
     W.talk["mcp:d4"] = [("user_message", "Send the report"), ("approval_request", None)]; a, h, g, *_ = made(); s = lambda text: a.serve(quick(a, text, g), g)
     check("which threads are working, in T3 Code", s("which threads in t3 code are working") == "One is working in T3 Code: Fix Firefox menu.", s("which threads in t3 code are working"))
+    for at, how, omit in (("b2", "working", "Firefox"), ("mcp:d4", "waiting", "Nightly report"), ("c3", "done", "Price list")):
+        g.at = at; said = s(f"which other threads in t3 code are {how}"); check(f"other threads that are {how}: leave out this one", "None" in said and omit not in said, said)
+    g.at = "a1"; check("the one working is elsewhere", "Firefox" in s("which other threads in t3 code are working"))
+    g.at = ""; said = s("which other threads in t3 code are working"); check("on the page of a new thread none is open, and none is left out", "Firefox" in said, said)
+    g.read = lambda: SimpleNamespace(url=""); said = says(lambda: s("which other threads in t3 code are working")); check("nobody can tell which one is open: he is told", "cannot see which thread is open" in said, said); del g.read
+    g.at = "b2"; codex = a.hub.apps["codex"].rows; codex.append(("b2", "Same number", WORKING, 0, "")); said = s("which other agents are working"); check("one with the same id in another app stays", "Same number" in said and "Firefox" not in said, said); codex.pop()
+    real, a.overview = a.overview, lambda *x, **k: (real(*x, **k)[0], ["I could only check some sessions in T3 Code"]); said = s("which other threads in t3 code are working"); check("a short list never says that there is none", said == "I could only check some sessions in T3 Code.", said); a.overview = real
     check("which threads are done", "Price list in T3 Code" in s("which threads are done") and "Research" in s("which threads are done"), s("which threads are done"))
     check("who waits: with what it wants", "Nightly report in T3 Code: It wants your OK for a step there." in s("who's waiting for me"), s("who's waiting for me"))
     check("how are my threads: in one sentence", "waiting for you" in s("what are my threads doing"), s("what are my threads doing"))

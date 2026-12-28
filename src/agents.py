@@ -136,7 +136,7 @@ PAGES = {"settings", "search", "projects", "archive", "usage", "home"}       # w
 HOW = r"waiting|waits?|blocked|stuck|needs? (?:me|my \w+)|done|finished|ready|working|running|busy"
 STANDS = re.compile(rf"(?:(?:the|a|any|my|last|latest|newest|first|next|other) )*(?:{CHAT} (?:that|which|who)(?: ?s| is| are| has| have| just| still| already| now)* (?P<how>{HOW})(?: (?:on|for) (?:me|my \w+))?(?: (?:right now|now|already|at the moment))?|(?P<how2>waiting|blocked|stuck|done|finished|working|running|busy) {THREAD})")
 state_of = lambda how: NEEDS_YOU if how.startswith(("wait", "block", "stuck", "need")) else DONE if how in ("done", "finished", "ready") else WORKING
-WHICH = re.compile(r"(?:(?:hey|so|okay|ok|and) )*(?:which|what)(?: of my| other)? (?:agents?|threads?|chats?|sessions?|conversations?)(?: in (?P<app>.+?))? (?:are|is|have|has)(?: all| just| still| already)* (?P<how>done|finished|ready|working|running|busy|waiting|blocked|stuck)"
+WHICH = re.compile(r"(?:(?:hey|so|okay|ok|and) )*(?:which|what)(?: of my|(?P<other> other))? (?:agents?|threads?|chats?|sessions?|conversations?)(?: in (?P<app>.+?))? (?:are|is|have|has)(?: all| just| still| already)* (?P<how>done|finished|ready|working|running|busy|waiting|blocked|stuck)"
                    r"(?: in (?P<app2>.+?))?(?: (?:right now|now|already|yet|so far))*")
 SHOW = re.compile(r"(?:(?:hey|okay|ok|can you|please) )?(?:show me|show|open|open up|pull up|bring up) (?:all )?(?:of )?my agents(?: panel| list)?(?: please)?")
 
@@ -1923,8 +1923,8 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
                 if app and request["app"] != app:
                     raise pc.Trouble("Which agent app do you want me to check?")
                 app = request["app"]
-            report = self.status if act == "status" else self.waiting
-            return report(app=app, observe=getattr(step, "observe", None))
+            observe = getattr(step, "observe", None)
+            return self.status(app=app, observe=observe) if act == "status" else self.waiting(app=app, observe=observe, omit=self.but_this(step, window))
         if act == "doing":
             return self.works(step)
         if act in ("told", "day"):
@@ -1932,7 +1932,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         if act == "go":
             return self.go(step, window)
         if act == "which":
-            return self.which(step)
+            return self.which(step, self.but_this(step, window))
         if act == "catchup":
             return self.catch_up(step, window)
         if act == "pulls":
@@ -3068,17 +3068,25 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         out += [x.rstrip(".") for x in (self.unheard(app=app), self.held(app=app)) if x]
         return re.sub(r"\?\.", "?", ". ".join(out or ["None of your agents is working, and none is waiting for you"]) + ".")
 
-    def which(self, step):
-        """"Which threads are done": by name."""
+    def but_this(self, step, window):
+        """"Which other threads": the app and id of the one that is open, to leave it out. On any other page of T3 Code there is none."""
+        if not step.get("other"):
+            return None
+        if (here := self.here(window, now=True)) is None:
+            raise pc.Trouble("I cannot see which thread is open in T3 Code")
+        return ("t3", here) if here else None
+
+    def which(self, step, omit=None):
+        """"Which threads are done": by name. omit: the app and id of one that he does not mean."""
         got, warnings = self.overview(step.get("app"), show=False)
-        rows = sorted((r for a in got if a["ok"] for r in a["rows"] if r["state"] == step["state"]), key=lambda r: -when(r.get("updated")))
+        rows = sorted((r for a in got if a["ok"] for r in a["rows"] if r["state"] == step["state"] and (r["app"], r["id"]) != omit), key=lambda r: -when(r.get("updated")))
         self.about_these([] if warnings else rows)
         if step.get("app") and not got[0]["ok"]:
             return f"{APPS[step['app']]}: {got[0]['why']}"
         what = "finished in the last hour" if step["state"] == DONE else "working"
         warning = " ".join(w + "." for w in warnings)
         if not rows:
-            return warning or f"None {'has ' if step['state'] == DONE else 'is '}{what}."
+            return warning or f"None{' of the others' if omit else ''} {'has ' if step['state'] == DONE else 'is '}{what}."
         head = count(len(rows)) + " working" if step["state"] == WORKING else f"{count(len(rows)).rsplit(' ', 1)[0]} {what}"
         same = len({r["app"] for r in rows}) == 1
         names = [short(r["title"]) if same else self.name(r) for r in rows[:4]]
@@ -3127,12 +3135,12 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
             return ""
         return agentlog.brief(agentlog.Cover(agentlog.Turn(text, windows=({}, {}))).all(text), 140)
 
-    def waiting(self, app=None, observe=None):
-        """"Who is waiting for me": by name, with what each one wants. app: only there."""
+    def waiting(self, app=None, observe=None, omit=None):
+        """"Who is waiting for me": by name, with what each one wants. app: only there. omit: as in which()."""
         got, warnings = self.overview(app, observe)
-        need = sorted((r for a in got if a["ok"] for r in a["rows"] if r["state"] == NEEDS_YOU), key=lambda r: -when(r.get("updated")))
+        need = sorted((r for a in got if a["ok"] for r in a["rows"] if r["state"] == NEEDS_YOU and (r["app"], r["id"]) != omit), key=lambda r: -when(r.get("updated")))
         self.about_these([] if warnings else need)
-        out = [f"{count(len(need))} waiting for you." if len(need) > 1 else "" if need else "None of your agents is waiting for you."]
+        out = [f"{count(len(need))} waiting for you." if len(need) > 1 else "" if need else f"None of {'the others' if omit else 'your agents'} is waiting for you."]
         for r, asks in zip(need[:3], self.pool.map(self.asks, need[:3])):
             out.append(f"{self.name(r)}{' asks: ' + asks.removeprefix('It asks: ') if asks.startswith('It asks: ') else ' needs you.' if not asks else ': ' + asks}")
         if len(need) > 3:
@@ -4574,7 +4582,10 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         at_t3 = self.t3s(window) or bool(re.search(r"\bthreads?\b", text)) and any(a["app"] == "t3" and a["rows"] for a in self.known)      # a thread, a chat or a session can be many other things
         if (m := len(text) < 160 and WHICH.fullmatch(text)) and (app(at) if (at := m["app"] or m["app2"]) else at_t3 or re.search(r"\bagents?\b", text)):
             state = state_of(m["how"])
-            return dict(act="waiting", **(dict(app=which(at)) if at else {})) if state == NEEDS_YOU else dict(act="which", state=state, **(dict(app=which(at)) if at else {}))
+            where = dict(app=which(at)) if at else {}
+            if m["other"] and self.t3s(window) and where.get("app", "t3") == "t3":
+                where["other"] = True           # than the one he has open
+            return dict(act="waiting", **where) if state == NEEDS_YOU else dict(act="which", state=state, **where)
         if m := at_t3 and len(text) < 160 and YET.fullmatch(text):
             who = m["a"] or m["b"] or m["c"]
             name = re.sub(rf"(?: ?(?:in|on|of|from))? ?(?:the )?\b(?:{CALLED['t3']})\b", "", "that thread" if who == "it" else who).strip()
