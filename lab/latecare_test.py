@@ -195,6 +195,16 @@ def line_():
     check("skip both leaves the one that came after he asked", [t for t, _ in line.rows()] == ["post the picture"])
     put("open the mail"); put("post the news"); line.asked("skip both of them")
     check("three are waiting: both is not all", jobs.qsize() == 3)
+    drafts = ("open first draft", "open recipe", "open second draft", "open third draft")
+    def left(*said):
+        while not jobs.empty(): jobs.get()
+        line.told = (-99.0, []); [put(x) for x in drafts]; answers = [line.asked(x)[0] for x in said]; return answers[-1], [t for t, _ in line.rows()]
+    for all_ in ("Skip them all.", "skip all of them", "skip all"):
+        got = left("skip the draft one", all_); check(f"asked which of three drafts, and he says {all_!r}: only those", got == ("Okay, I skip all 3.", ["open recipe"]), got)
+    check("everything is still everything", left("skip the draft one", "skip everything") == ("Okay, I skip all 4.", []) == left("skip them all") == left("what's waiting?", "skip them all"), left("what's waiting?", "skip them all"))
+    check("and asked which one without a choice of his own, all are meant", left("what's waiting?", "skip that one", "skip them all") == ("Okay, I skip all 4.", []), left("what's waiting?", "skip that one", "skip them all"))
+    check("one of the three is named after all", left("skip the draft one", "skip the third one")[1] == list(drafts[:3]), left("skip the draft one", "skip the third one"))
+    while not jobs.empty(): jobs.get()
     s, h = real("line"); q = lambda: [t for t, _ in s.line.rows()]; said = lambda text: (seen.clear(), s.in_line(text, time.perf_counter()), texts("saying"))[1:]
     check("nothing waits", said("What's waiting?") == (True, "Nothing is waiting.") and not s.in_line("skip that one") and not s.in_line("do the last one first")); how(steps=[dict(do="answer", say="Fine.")])
     busy(s); seen.clear(); [planned(h, x) for x in ("send the report to Sam", "open Twitch", "post the picture")]; until(lambda: any(m["t"] == "line" and len(m["rows"]) == 3 for m in seen), 2)

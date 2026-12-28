@@ -449,6 +449,7 @@ After these, end with done and no expect.'''
 
     # ---- the file ----------------------------------------------------------
     def load(self):
+        self.missing = ""                       # what he should know about it, see Server.prepare
         try:
             if (raw := bytes_of(self.path, 30)) is None:        # tries for a moment: a virus scanner looks at it just when the PC starts
                 raise FileNotFoundError
@@ -460,23 +461,34 @@ After these, end with done and no expect.'''
             if isinstance(kept, dict) and isinstance(all_ := kept.get("routines"), dict) and (bad := [n for n, r in all_.items() if not self.sound(r)]):
                 self.path.with_name("habits.unreadable.json").write_bytes(raw)         # as it was, for him to repair
                 self.host.log("habit", trouble=f"routines that cannot be read: {', '.join(bad)}"[:200])
+                self.missing = f"{len(bad)} of your routines"
                 kept["routines"] = {n: r for n, r in all_.items() if n not in bad}
             if odd := [k for k, v in self.state.items() if type(kept.get(k, v)) is not type(v)] if isinstance(kept, dict) else ["all of it"]:
                 raise ValueError(f"not what belongs there: {', '.join(odd)}")
             self.state.update(kept)
-            whole = lambda x: isinstance(x, dict) and isinstance(x.get("request"), str) and "id" in x and isinstance(x.get("next"), (int, float))
+
+            def whole(x):                       # also when it comes back: an interval or a day that nobody can count with stops all the others, see due
+                try:
+                    return isinstance(x["request"], str) and "id" in x and isinstance(x["next"], (int, float)) and bool(when.sound(dict(at=x["next"], what=x["request"], days=x.get("days"), every=x.get("every"), clock=x.get("at"))))
+                except (OSError, ValueError, TypeError, LookupError, AttributeError, OverflowError, StopIteration):
+                    return False
             if lame := [x for x in self.state["schedules"] if not whole(x)]:            # one row that he or a tool broke, and none of the others would ever run
                 self.state["schedules"] = [x for x in self.state["schedules"] if whole(x)]
                 self.host.log("habit", trouble=f"habits.json has {len(lame)} planned things that cannot be read; the file as it was is habits.unreadable.json")
                 self.path.with_name("habits.unreadable.json").write_bytes(raw)
+                self.missing += " and " * bool(self.missing) + f"{len(lame)} of your plans"
+            if self.missing:
+                self.missing += " could not be read and will not run. The file as it was is kept as habits.unreadable.json"
         except FileNotFoundError:
             pass
         except Trouble as e:                    # nothing is wrong with it: it stays where it is, and nothing goes over it
             self.unread = True
             self.host.log("habit", trouble=f"habits.json is held by another program: {e}"[:200])
+            self.missing = "Another program holds the file with your routines, watches and plans, so none of them run until you start me again"
         except (OSError, ValueError, TypeError) as e:   # never write over something he may still want to repair
             self.host.log("habit", trouble=f"habits.json cannot be read: {e!r}"[:200])
             self.path.replace(self.path.with_name("habits.unreadable.json"))
+            self.missing = "Your routines, watches and plans could not be read, so I start without them. The file is kept as habits.unreadable.json"
         self.names = {key(n): n for n in self.state["routines"]}
 
     @staticmethod
@@ -794,7 +806,7 @@ After these, end with done and no expect.'''
         return self.names[near[0]]
 
     def store(self, name, steps, most=6, shown=None, instead=None, also={}):
-        """shown: what teach.py saw him do, by the words of each step. A step added or taken out by voice leaves the others as they are. instead: the name it had until now. also: other routines that change with it, and go back with it."""
+        """shown: what teach.py saw him do, by the words of each step. A step added or taken out by voice leaves the others as they are. instead: the name it had until now. also: other routines that change with it, and go back with it; without them the ones that need it for the new name."""
         said = key(name)
         if not said or len(said.split()) > most or words.is_stop(said) or words.is_goodbye(said) or words.verdict(said) is not None:
             raise Trouble("that cannot be a name for a routine")
@@ -807,7 +819,7 @@ After these, end with done and no expect.'''
         with self.lock:
             name = self.names.get(said, one(name))
             shown = shown or {k: v for k, v in self.state["routines"].get(name, {}).items() if k != "steps"}
-            self.change({name: dict(shown, steps=steps) if set(steps) & set(shown.get("taught", ())) else dict(steps=steps), **({instead: None} if instead and instead != name else {}), **also})
+            self.change({name: dict(shown, steps=steps) if set(steps) & set(shown.get("taught", ())) else dict(steps=steps), **(also or self.callers(None, name)), **({instead: None} if instead and instead != name else {})})
         return f"{name} is now: " + "; ".join(steps)
 
     def replaces(self, name, steps):

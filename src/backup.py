@@ -181,11 +181,12 @@ class Backup:
                             raise ValueError
                         if not isinstance(plan["from"], list) or not plan["from"] or not all(isinstance(pair, list) and len(pair) == 2 and all(isinstance(x, str) and x for x in pair) for pair in plan["from"]):
                             raise ValueError
+                        rhythm(plan)            # with an hour or a day that does not exist, nothing could be said about the others either
                         self.plans[id] = plan
                     del self.unread[id]
                 except Trouble:
                     pass
-                except ValueError:
+                except (ValueError, LookupError, TypeError):
                     self.unread[id] = True
 
     def spoiled(self):

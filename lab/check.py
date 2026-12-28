@@ -77,7 +77,7 @@ TESTS.append("answersdeep_test.py")
 TESTS.append("stepback_test.py")
 TESTS += ["devaddons_test.py " + x for x in ("code snippets editor", "git", "trace", "review codefind", "build terminal pair", "hub ports together")]; STRICT.add("devaddons")
 ELSEWHERE["board"] = "excalidraw.com in a Chrome"
-TESTS.append("broken_test.py held_habits held_settings half_emoji left_out held_layouts held_calendar full_disk")
+TESTS.append("broken_test.py held_habits held_settings missing_plans half_emoji left_out held_layouts held_calendar full_disk")
 ELSEWHERE["dictate"] = "Chrome, Cua Driver and a hidden desktop for the editing tests"
 TESTS.append("pointat_test.py")
 TESTS.append("longjob_test.py")
