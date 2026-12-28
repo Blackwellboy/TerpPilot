@@ -284,6 +284,11 @@ def check():
             proposal(make, field, other, talk)
             proposal(make, field, field, talk, True)
         proposal(make, "Voice volume", "Text size", talk)
+        proposal(make, "Music volume", "Music volume", talk, value="24")
+        proposal(make, "Set Music volume to 40", "Music volume", value="24")
+        proposal(make, "Set Music volume to forty", "Music volume", value="24")
+        proposal(make, "Set Music volume to twenty four", "Music volume", talk, True, value="24")
+        proposal(make, "Set Music volume to 24", "Music volume", talk, True, value="24")
         proposal(make, "Set volume to forty", "Music volume")
         proposal(make, "Set volume to 40 please", "Voice volume")
         proposal(make, "Set volume to 1", "Dark mode", value="1")
@@ -300,6 +305,56 @@ def check():
             say(f"{step['do']} cannot choose for us", True)
         else:
             say(f"{step['do']} cannot choose for us", False)
+    # Stop cancels the amount too. Recent talk can still contain that question.
+    for keep in (False, True):
+        for field in ("Voice volume", "Music volume"):
+            p = settings()
+            mind = Told(script([("Music volume", "40")], settings))
+            agent = pilot.TerpPilot(p, mind, lambda *_: False)
+            def request(goal, history=()):
+                return agent.run(goal, pilot.Window(p, 1, 1), talk=history)
+            first = request("Set the volume to 40.")
+            say("asked before Stop", first["status"] == "ask" and not first["steps"], first)
+            agent.halted = True
+            mind.left[:] = [script([(field, "40")], settings)]
+            reply = request("Voice volume", talk if keep else ())
+            say(f"Stop discards the old amount for {field}, history={keep}", reply["status"] == "ask" and not reply["steps"] and p.data == settings().data, reply)
+            for goal in ("Music volume", "Set Music volume to 24", "Music"):
+                mind.left[:] = [script([("Music volume", "40")], settings)]
+                retry = request(goal, talk if keep else ())
+                say(f"Stop still rejects stale 40 on {goal}, history={keep}", retry["status"] == "ask" and not retry["steps"] and p.data == settings().data, retry)
+            mind.left[:] = [script([("Voice volume", "26")], settings)]
+            fresh = request("Set the voice volume to 26.")
+            say("a fresh request after Stop", fresh["status"] == "done" and p.data == now_set(Voice_volume="26")(settings().data), fresh)
+    # The planner can ask in its own words too. The answer cannot revive a cancelled value.
+    for stopped in (False, True):
+        p = settings()
+        mind = Told(script([ASK], settings))
+        agent = pilot.TerpPilot(p, mind, lambda *_: False)
+        first = agent.run("Set the volume to 40.", pilot.Window(p, 1, 1))
+        agent.halted = stopped
+        mind.left[:] = [script([("Voice volume", "40")], settings)]
+        reply = agent.run("Voice volume", pilot.Window(p, 1, 1))
+        expected = settings().data if stopped else now_set(Voice_volume="40")(settings().data)
+        say(f"planner asked, stopped={stopped}", first["status"] == "ask" and p.data == expected and reply["status"] == ("ask" if stopped else "done"), reply)
+        if stopped:
+            mind.left[:] = [script([("Language", "Dutch")], settings)]
+            fresh = agent.run("Set language to Dutch.", pilot.Window(p, 1, 1))
+            say("a new nonnumeric edit after Stop", fresh["status"] == "done" and p.data == now_set(Language="Dutch")(settings().data), fresh)
+    for goal, writes, allowed in (
+        ("Set text size to 16 and line height to 24", [("Text size", "16"), ("Line height", "24")], True),
+        ("Set the voice volume to 40 and the music volume to 30", [("Voice volume", "40"), ("Music volume", "30")], True),
+        ("Set Voice volume to 40 and Music volume to 30", [("Music volume", "40")], False),
+        ("Set volume to 40 and text size to 16", [("Text size", "16"), ("Music volume", "40")], False),
+        ("Set Voice volume to 40 and Music volume to 30", [("Line height", "40")], False),
+    ):
+        p = settings()
+        mind = Told(script(writes, settings))
+        result = pilot.TerpPilot(p, mind, lambda *_: False).run(goal, pilot.Window(p, 1, 1))
+        expect = settings().data
+        if allowed:
+            expect.update(writes)
+        say(f"{goal} -> {writes}", p.data == expect and result["status"] == ("done" if allowed else "ask") and (allowed or not result["steps"]), result)
     # Test the desktop shortcut before any PC action can execute.
     def quick(make, goal):
         page = pilot.Window(make(), 1, 1)

@@ -587,10 +587,10 @@ object Gate {
 
     // A named numeric edit must refer to one field. Never match a box by its current value.
     private val numberEdit = Regex(
-        """(?:please )?(?:set|change|adjust|update|make|put) (?:the |my )?(.{1,120}?) (?:(?:to|at) )?[+-]?\d+(?:[.,]\d+)?(?: ?%| percent)?[.!]?""" +
+        """(?:please )?(?:set|change|adjust|update|make|put) (?:the |my )?(.{1,120}?) (?:(?:to|at) )?([+-]?\d+(?:[.,]\d+)?)(?: ?%| percent)?[.!]?""" +
             """(?:,? (?:but )?(?:do not|don['’]t) change (?:the )?(.{1,120}))?"""
     )
-    private val putNumber = Regex("""(?:please )?put [+-]?\d+(?:[.,]\d+)?%? (?:in|into) (?:the )?(.{1,120}?)(?: field)?[.!]?""")
+    private val putNumber = Regex("""(?:please )?put ([+-]?\d+(?:[.,]\d+)?)%? (?:in|into) (?:the )?(.{1,120}?)(?: field)?[.!]?""")
     private val noChange = Regex("""(?:please )?(?:do not|don['’]t|never) change (?:the )?(.{1,120})""")
 
     private fun fieldName(text: String) = Normalizer.normalize(text.flat.lowercase(), Normalizer.Form.NFC)
@@ -601,11 +601,30 @@ object Gate {
 
     private val globalVolume = setOf("volume", "sound", "phone volume", "system volume", "media volume", "device volume")
 
-    private fun numberName(spoken: String): String? {
+    // Parse both clauses before matching either control, so a trailing number
+    // never becomes the value for the whole request.
+    private fun paired(text: String): List<MatchResult>? {
+        if (" and " !in text) return null
+        val parts = text.split(" and ", limit = 3)
+        if (parts.size != 2) return null
+        val first = numberEdit.matchEntire(parts.first()) ?: return null
+        val second = numberEdit.matchEntire(parts.last()) ?: numberEdit.matchEntire("set " + parts.last()) ?: return null
+        return listOf(first, second)
+    }
+
+    private val literalLevel = Regex("""(?:please )?(?:(?:type|write)|(?:set|change|update) (?:the |my )?(.{1,120}?) to) ((?:.{1,80} )?volume [+-]?\d+(?:[.,]\d+)?%?)[.!]?""")
+
+    private data class NumberEdit(val name: String, val amount: String)
+
+    internal fun numberName(spoken: String) = singleNumber(spoken)?.name
+
+    private fun singleNumber(spoken: String): NumberEdit? {
         if (spoken.length > 320 || '\n' in spoken) return null
         val text = fieldName(spoken)
-        putNumber.matchEntire(text)?.let { return it.groupValues[1] }
-        return numberEdit.matchEntire(if (text.startsWith("volume ")) "set $text" else text)?.groupValues?.get(1)
+        if (paired(text) != null || literalLevel.matches(text)) return null
+        putNumber.matchEntire(text)?.let { return NumberEdit(it.groupValues[2], it.groupValues[1]) }
+        val match = numberEdit.matchEntire(if (text.startsWith("volume ")) "set $text" else text) ?: return null
+        return NumberEdit(match.groupValues[1], match.groupValues[2])
     }
 
     internal fun volumeChoice(screen: Screen?, name: String): Boolean {
@@ -616,19 +635,78 @@ object Gate {
         } == true
     }
 
+    private fun editor(s: Screen, name: String) = s.rows.singleOrNull {
+        it.enabled && !it.secret && (it.kind.holdsText || it.kind == Kind.SLIDER) && matchesField(it, name)
+    }
+
     private fun numberConflict(s: Screen, r: Row?, spoken: String): Boolean {
         val name = numberName(spoken) ?: return false
-        if (s.partial || r == null) return true
-        return s.rows.singleOrNull {
-            it.enabled && !it.secret && (it.kind.holdsText || it.kind == Kind.SLIDER) && matchesField(it, name)
-        }?.id != r.id
+        return s.partial || r == null || editor(s, name)?.id != r.id
     }
+
+    // A yes/no approval cannot identify a field. Check the current request separately
+    // from earlier turns, which may contain other (now cancelled) instructions.
+    internal fun needsField(step: Step, s: Screen, goal: String, recent: List<String>, stopped: Boolean): Boolean {
+        val phone = step.act == "phone" && step.string("act") == "volume"
+        val target = when {
+            phone -> null
+            step.act == "set" -> s.row(step.id)
+            step.act == "type" -> s.focused()
+            else -> return false
+        }
+        val value = if (phone) step.int("to")?.toString() else step.string(if (step.act == "type") "text" else "value")
+        if (goal.length <= 320 && '\n' !in goal) {
+            val text = fieldName(goal)
+            paired(text)?.let { clauses ->
+                if (phone || s.partial || target == null) return true
+                val requested = clauses.associate { clause ->
+                    val row = editor(s, clause.groupValues[1]) ?: return true
+                    row.id to clause.groupValues[2]
+                }
+                return requested.size != clauses.size || requested[target.id] != value?.trim()?.removeSuffix("%")?.trimEnd()
+            }
+            // "Set title to Volume 40" names text, not the phone's sound level.
+            literalLevel.matchEntire(text)?.let { literal ->
+                val name = literal.groups[1]?.value
+                val row = if (name == null) s.focused() else editor(s, name)
+                return phone || s.partial || row == null || row.id != target?.id ||
+                    !row.kind.holdsText || fieldName(value.orEmpty()) != literal.groupValues[2]
+            }
+        }
+        singleNumber(goal)?.let { edit ->
+            // Compare with this request, even when the planner recalls an earlier value for the same field.
+            val amount = value?.trim()?.removeSuffix("%")?.trimEnd()?.replace(',', '.')
+            if (amount != edit.amount.replace(',', '.')) return true
+            if (phone) return edit.name !in globalVolume || volumeChoice(s, edit.name)
+            if (target == null || s.partial || editor(s, edit.name)?.id != target.id) return true
+            return (step.act == "type" || step.bool("add")) && target.value.isNotEmpty()
+        }
+
+        val reply = fieldName(goal).trimEnd('.', '!')
+        val numeric = value?.trim()?.removeSuffix("%")?.trimEnd() ?: return false
+        if (!level.matches(numeric)) return false
+        val named = s.rows.filter {
+            it.enabled && !it.secret && (it.kind.holdsText || it.kind == Kind.SLIDER) && matchesField(it, reply)
+        }
+        val prior = recent.indexOfLast { it.startsWith("user:") && numberName(it.substringAfter(':').trim()) != null }
+        val answering = prior >= 0 && prior == recent.size - 2 && recent.last().startsWith("terp:") &&
+            recent.last().trimEnd().endsWith('?')
+        if (!answering && named.isEmpty() && reply !in globalVolume) return false
+        if (stopped || !answering || s.partial) return true
+        val original = recent[prior].substringAfter(':').trim()
+        val (topic, amount) = singleNumber(original) ?: return true
+        if (amount.replace(',', '.') != numeric.replace(',', '.')) return true
+        if (phone) return topic !in globalVolume || reply !in globalVolume || volumeChoice(s, reply)
+        return target == null || named.singleOrNull { matchesField(it, topic) }?.id != target.id
+    }
+
+    private val level = Regex("""[+-]?\d+(?:[.,]\d+)?""")
 
     private fun forbiddenChange(step: Step, s: Screen, goal: String): Boolean {
         if (goal.length > 320 || '\n' in goal) return false
         val text = fieldName(goal).trimEnd('.', '!')
         val name = noChange.matchEntire(text)?.groupValues?.get(1)
-            ?: numberEdit.matchEntire(text)?.groups?.get(2)?.value ?: return false
+            ?: numberEdit.matchEntire(text)?.groups?.get(3)?.value ?: return false
         if (step.act == "phone" && step.string("act") == "volume")
             return name in globalVolume
         val r = when (step.act) {
@@ -727,11 +805,19 @@ object Gate {
         setOf("save"), setOf("update"), setOf("change"), setOf("archive")
     )
 
+    private val draftRequest = Regex("""^(?:please )?(?:draft\b|(?:write|create|prepare|make) (?:me )?(?:a )?draft\b)""")
+    private val sendDraft = Regex("""\b(?:and|then) (?:send|post|publish|submit)(?: it| the draft)?[.!]?$""")
     /** Keep an explicit refusal even if a plan changes how it tries to get there. */
     fun ruledOut(step: Step, s: Screen, goal: String): String? {
         if (forbiddenChange(step, s, goal)) return "You asked me not to change that setting."
-        val refusals = hold.findAll(plain(goal)).map { it.groupValues[1] }.toList()
+        val request = plain(goal)
+        val refusals = hold.findAll(request).map { it.groupValues[1] }.toMutableList()
+        // Composing a draft permits editing and opening a draft, never an implicit send.
+        if (step.act in setOf("click", "hold", "key", "point", "swipe") &&
+            draftRequest.containsMatchIn(request) && !sendDraft.containsMatchIn(request)) refusals += "send"
         if (refusals.isEmpty()) return null
+        // Only the exact, fully quoted draft can contain a refusal as its text. Sending it is a separate action.
+        if (step.act == "message" && Reflexes.read(goal, null, emptyList()) == Move.Do(listOf(step))) return null
         val enter = step.act == "key" && PhoneKey.of(step.string("keys").orEmpty()) == PhoneKey.ENTER
         val row = when {
             enter -> s.focused()

@@ -29,7 +29,8 @@ def test_done_soon(text):
 
 def test_a_comma_after_a_short_command():
     assert ears.patience("Send it now,") >= 1.1
-    assert ears.patience("Send it now.") == ears.patience("Stop,") == .3
+    assert ears.patience("Send it now.") == .7  # can authorize a pending Send
+    assert ears.patience("Stop,") == .3
 
 
 @pytest.mark.parametrize("text", ["Send it to the", "Open the mail and", "Remind me", "Search for", "Write a message to Priya that says", "Set a timer", "Tell Omar", "I want to,", "Rename the file"])
@@ -627,6 +628,26 @@ class Reader:
         pass
 
 
+def test_clipped_noise_cannot_command_or_approve():
+    notes = []
+    e = ears.Ears(lambda *_: None, note=notes.append)
+    overloaded = np.zeros(16000, np.float32)
+    overloaded[::6] = .999
+    overloaded[::12] = -.999
+    for phrase in ("Yeah.", "Open Files."):
+        e.model = Reader(lambda _: phrase)
+        assert e._words(overloaded) == ""
+        assert e._words(overloaded * .5) == ""
+    assert len(notes) == 1 and "volume" in notes[0]
+    e.model = Reader(lambda _: "Stop.")
+    assert e._words(overloaded) == "Stop."
+    e.model = Reader(lambda _: "Yes.")
+    clean = np.linspace(-.8, .8, 16000, dtype=np.float32)
+    clean[::100] = 1  # occasional peaks are not sustained clipping
+    assert e._words(clean) == "Yes."
+    assert e._words(clean * .05) == "Yes."
+
+
 def sound(seconds, loud):
     n = round(seconds * 50)
     x = np.random.default_rng(0).normal(0, 1, 320) * loud * 32767
@@ -668,6 +689,21 @@ def test_phrase(hearing):
     e, got = hearing(lambda s: "Open Firefox.")
     feed(e, sound(1, .0005) + sound(1, .1) + sound(1.5, .0005))
     assert until(lambda: [x for x in got if x[1]]) == [("Open Firefox.", True)]
+
+
+@pytest.mark.parametrize("lead,complete", [
+    ("Yes.", "Yes, cancel that."), ("Yeah.", "Yeah, no."), ("Sure.", "Sure, wait."),
+    ("Please go ahead.", "Please go ahead, cancel that."), ("Sure please.", "Sure please, wait."),
+    ("Send it now.", "Send it now, actually wait."),
+    ("Delete it.", "Delete it. Cancel."), ("Go for it.", "Go for it, wait."), ("Please do.", "Please do, actually wait."),
+])
+def test_allow_a_correction_before_approval(hearing, lead, complete):
+    e, got = hearing(lambda s: lead if s < 2 else complete)
+    feed(e, sound(1, .0005) + sound(1, .1) + sound(.48, .0005) + sound(.8, .1) + sound(1.5, .0005))
+    assert (lead, False) in got
+    assert until(lambda: [x for x in got if x[1]]) == [(complete, True)]
+    assert .48 < ears.patience(lead) <= .7
+    assert ears.patience("Stop.") == ears.patience("Cancel.") == .3
 
 
 def test_waits_when_it_trails_off(hearing):

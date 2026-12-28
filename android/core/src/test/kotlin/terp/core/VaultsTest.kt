@@ -24,4 +24,27 @@ class VaultsTest {
         assertTrue(Vaults.app("example.tools", "Duo Mobile"))
         assertFalse(Vaults.app("example.tools", "Duo"))
     }
+
+    @Test fun `vault addresses are matched at the host and path`() {
+        for (url in listOf("vault.bitwarden.com", "https://VAULT.BITWARDEN.EU.:443/#/login", "pass.proton.me",
+            "https://passwords.google.com/?redirect=https://example.org", "vault.zoho.com", "online.roboform.com",
+            "app.dashlane.com", "app.nordpass.com", "my.1password.com", "team.1password.eu", "my.1password.ca",
+            "about:logins", "chrome://password-manager", "chrome://settings/passwords", "edge://wallet/passwords",
+            "https://www.lastpass.com/vault/", "https://www.icloud.com/passwords", "keepersecurity.com/vault/",
+            "https://user@vault.bitwarden.com/#/my vault", "https://passwords%2Egoogle.com/"))
+            assertTrue(url, Vaults.holds(url, ""))
+        for (url in listOf("https://support.1password.com", "www.1password.com", "https://bitwarden.com",
+            "https://vault.bitwarden.com.example.org", "https://example.org/pass.proton.me", "chrome://settings/privacy",
+            "https://example.org/?go=https://vault.bitwarden.com", "https://vault.bitwarden.com@example.org"))
+            assertFalse(url, Vaults.holds(url, ""))
+        for (title in listOf("Bitwarden Web Vault", "My Vault - 1Password")) assertTrue(title, Vaults.holds("", title))
+        assertFalse(Vaults.holds("", "How to choose a password"))
+    }
+
+    @Test fun `sign-in details in an address are noticed`() {
+        for (url in listOf("https://example.org/a?token=sample", "https://example.org/#access_token=sample", "https://mia:example@example.org/",
+            "mia:example@example.org/", "https://example.org/?%74oken=sample", "https://vault.bitwarden.com@example.org"))
+            assertTrue(url, Vaults.credentials(url))
+        for (url in listOf("", "https://example.org/a?city=Leeds")) assertFalse(url, Vaults.credentials(url))
+    }
 }
