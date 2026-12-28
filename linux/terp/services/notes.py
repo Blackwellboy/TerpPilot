@@ -19,6 +19,12 @@ def plain(text: str) -> str:
     return " ".join(re.sub(r"[^\w' ]+", " ", text).split())
 
 
+def same(a: str, b: str) -> bool:
+    """The same with its accents and signs too, which plain() leaves out: "C" is not "C++", and "rose" is not "rosé"."""
+    a, b = (unicodedata.normalize("NFKC", flat(t).casefold()).replace("’", "'").rstrip(" .!") for t in (a, b))
+    return a == b
+
+
 def stem(w: str) -> str:
     w = w.removesuffix("'s")
     return w[:-3] + "y" if w.endswith("ies") and len(w) > 4 else w[:-1] if w.endswith("s") and not w.endswith("ss") and len(w) > 3 else w
@@ -100,7 +106,7 @@ class Notes:
         """The notes that this may mean, the exact one alone if there is one."""
         had, p = self.all(), plain(words)
         if exact := [n for n in had if plain(n) == p]:
-            return exact[:1]
+            return [n for n in exact if same(n, words)] or exact        # plain() makes "I use C" of "I use C++"
         if want := about(words):
             if hits := [n for n in had if want <= about(n)]:
                 return hits
@@ -121,7 +127,7 @@ class Notes:
             raise Trouble("there are several notes like that: " + "; ".join(quote(cut(h, 80)) for h in hits[:5]) + ". Say which one")
         self.remove(hits[0])
         self.keep(lambda: self._put(hits))
-        return "" if plain(hits[0]) == plain(n) else f"I forgot “{cut(hits[0], 120)}”."
+        return "" if same(hits[0], n) else f"I forgot “{cut(hits[0], 120)}”."
 
     def clear(self) -> str:
         had = self.all()

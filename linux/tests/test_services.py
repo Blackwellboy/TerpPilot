@@ -503,6 +503,25 @@ def test_forget_near(notes):
     assert notes.all() == ["My wife is Ana"]
 
 
+@pytest.mark.parametrize("one, two", [("I use C", "I use C++"), ("I use C#", "I use C"), ("I like rose", "I like rosé")])
+def test_forget_the_very_one(notes, one, two):
+    for first, other in ((one, two), (two, one)):
+        for said, left in ((one, two), (two, one), (one.lower() + ".", two)):
+            notes.store.save("notes", [first, other])
+            assert notes.forget(said) == "" and notes.all() == [left]
+            notes.backs[-1]()
+            assert sorted(notes.all()) == sorted([one, two])
+
+
+def test_forget_tells_what_was_a_bit_different(notes):
+    notes.store.save("notes", ["I like rose", "I like rosé"])
+    with pytest.raises(Trouble, match='"I like rose"; "I like rosé". Say which one'):
+        notes.forget("I like rosè")
+    assert len(notes.all()) == 2
+    notes.store.save("notes", ["I live in Köln"])
+    assert notes.forget("i live in koln") == "I forgot “I live in Köln”."
+
+
 def test_notes_have_limits(notes):
     notes.store.save("notes", [f"fact number {i} " + "x" * 80 for i in range(200)])
     with pytest.raises(Trouble, match="200"):
