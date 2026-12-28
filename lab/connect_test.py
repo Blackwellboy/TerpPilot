@@ -63,6 +63,16 @@ def chat():
     check("an answer after two megabytes of work is found", a["done"] and a["text"] == "All 212 passed.", a)
 
 
+def recent():
+    """Closed chats, as many as there are after months, and the app keeps them in no order."""
+    ad, now = claude.ClaudeAdapter(), time.time()
+    records = {i: dict(cliSessionId=str(i), lastActivityAt=int((now - 1000 + i) * 1000)) for i in range(1000)}
+    ad._entries, ad._records = lambda: claude.ThreadList([], 0), lambda: records
+    got = ad.list(limit=80); check("the latest closed chats are in the list, among a thousand", [r["id"] for r in got[:2]] == ["999", "998"] and got.partial, [r["id"] for r in got[:2]])
+    records[999]["lastActivityAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
+    check("also with a date instead of milliseconds", ad.list(limit=80)[0]["id"] == "999")
+
+
 HELPER = r'''
 import json, os, sys
 n = int(open(sys.argv[1]).read() or 0) if os.path.exists(sys.argv[1]) else 0
@@ -793,5 +803,5 @@ def codex_deep_status():
 
 if __name__ == "__main__":
     codex_new_cancellation(); agy_new_cancellation()
-    claude_desktop(); chat(); helper(); codex_replies(); codex_receipts(); codex_verification(); codex_cleared(); codex_status(); codex_deep_status()
+    claude_desktop(); chat(); recent(); helper(); codex_replies(); codex_receipts(); codex_verification(); codex_cleared(); codex_status(); codex_deep_status()
     print("\nWRONG: " + "; ".join(bad) if bad else "\nall right"); sys.exit(bool(bad))

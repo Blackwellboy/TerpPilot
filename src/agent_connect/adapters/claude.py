@@ -25,7 +25,7 @@ from typing import List, Optional
 
 from .. import procs
 from ..core import (IDLE, NEEDS_YOU, WORKING, Adapter, ConnectError, History, NotOpen, ThreadList, frame_text, parse_frame,
-                    receipt_for, rest_state, strip_frame)
+                    receipt_for, rest_state, strip_frame, when)
 
 _TAIL_BYTES = 1_500_000
 _ENVELOPE = re.compile(r'^<cross-session-message([^>]*)>\n(.*)\n</cross-session-message>\s*$', re.S)
@@ -208,12 +208,13 @@ class ClaudeAdapter(Adapter):
         live = self._entries()
         rows = [self._conv(r, recs.get(r.get("hostSessionId"))) for r in live]
         open_ = {r.get("hostSessionId") for r in live} | {r.get("sessionId") for r in live}
-        for k, r in recs.items():                   # in the app's list, but closed: readable, not reachable
-            if k in open_ or r.get("cliSessionId") in open_ or not r.get("cliSessionId") \
-                    or time.time() - (r.get("lastActivityAt") or 0) / 1000 > _SLEEPS:
+        # In the app's list, but closed: readable, not reachable. The newest first, because list() cuts off the rest.
+        for k, r in sorted(recs.items(), key=lambda x: when(x[1].get("lastActivityAt")), reverse=True):
+            age = time.time() - when(r.get("lastActivityAt"))
+            if k in open_ or r.get("cliSessionId") in open_ or not r.get("cliSessionId") or age > _SLEEPS:
                 continue
             rows.append({"app": "claude", "id": r["cliSessionId"], "title": r.get("title") or "(unnamed)", "status": "closed",
-                         "state": self._rest(r, r["lastActivityAt"]) if time.time() - r["lastActivityAt"] / 1000 < 86400 else IDLE,
+                         "state": self._rest(r, r["lastActivityAt"]) if age < 86400 else IDLE,
                          "updated": r["lastActivityAt"], "steps": 0, "extra": r.get("cwd") or "", "kind": "claude-desktop",
                          "_pid": 0, "_regfile": "", "_binding": ["desktop", k] if r.get("title") else None})
         return ThreadList(rows, len(rows), partial=live.partial)
