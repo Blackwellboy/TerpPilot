@@ -65,6 +65,7 @@ words = ["nol", "satu", "dua", "tiga", "empat", "lima", "enam", "tujuh", "delapa
 more = { "kosong" = 0, "dua puluh lima" = 25, "tiga puluh" = 30, "tiga puluh lima" = 35, "empat puluh" = 40, "empat puluh lima" = 45, "lima puluh" = 50, "lima puluh lima" = 55, "enam puluh" = 60, "tujuh puluh" = 70, "tujuh puluh lima" = 75, "delapan puluh" = 80, "sembilan puluh" = 90, "seratus" = 100 }
 
 [id.wants]
+yes_send = ["(kirimkan|kirimin)"]
 routine = ["(kalau|kalo|jika|saat|ketika|begitu) (saya|aku|gue) (bilang|ngomong|ucapkan|mengatakan)", "(setiap|tiap|setiap kali|tiap kali) (saya|aku|gue)", "(rutin|rutinitas|rutinitasnya)", "mode", "(makro|macro)", "(pintasan|shortcut)", "(namai|namain|namakan|sebut ini|beri nama|kasih nama)", "(simpan|simpen|simpankan|simpenin)", "(ingat|inget|ingatlah)", "(tambahkan|tambahin|tambah)", "(hapus|hapusin|buang|lupakan|lupain)", "(ubah|ganti|edit|gantiin)", "(buatkan|buatin|bikinin) (saya|aku)", "(aku|saya) ajarin", "(ajari|ajarin) kamu", "(pelajari|belajar)", "(alih alih|daripada)"]
 watch = ["(kasih|kasi) (tahu|tau)", "(beritahu|beri tahu|kabari|kabarin|infokan|infoin)", "(ingatkan|ingetin|peringatkan|panggil|panggilin|bangunkan|bangunin) (saya|aku|gue|kami)", "bilang (ke|sama) (saya|aku|gue)", "(bilang|ngomong) (kalau|kalo|begitu|kalau ada)", "(setiap|tiap) [ada ](pesan|email|chat|sms)", "(pantau|pantauin|awasi|awasin|dipantau|diawasi|monitor)", "(kalau|kalo|jika|ketika|begitu|saat|setelah|sesudah)", "(tunggu|tungguin) (sampai|sampe|hingga)", "(berhenti|stop|hentikan|batalkan|batalin|lupakan|lupain)"]
 told = ["(kasih|kasi) (tahu|tau)", "(beritahu|beri tahu|kabari|kabarin|infokan|infoin)", "bilang (ke|sama) (saya|aku|gue)"]
@@ -646,6 +647,7 @@ blank = "titik-titik"
 [id.cards]
 "Send to Hermes in T3 Code" = "Kirim ke Hermes di T3 Code"
 "Send to Hermes Agent" = "Kirim ke Hermes Agent"
+"Send to T3 Code" = "Kirim ke T3 Code"
 "Start a Hermes thread in T3 Code" = "Mulai utas baru dengan Hermes di T3 Code"
 "Start a chat in Hermes Agent" = "Mulai obrolan di Hermes Agent"
 "Stop Hermes in {}" = "Hentikan Hermes di {}"
