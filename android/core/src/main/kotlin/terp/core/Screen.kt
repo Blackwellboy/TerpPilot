@@ -126,7 +126,7 @@ interface Screen {
     val text: String get() = rows.joinToString("\n") { it.label + "\n" + it.value }
 }
 
-data class AppInfo(val name: String, val pack: String)
+data class AppInfo(val name: String, val pack: String, val preferred: Boolean = false)
 
 /** Everything beyond the window in front. */
 interface Phone {

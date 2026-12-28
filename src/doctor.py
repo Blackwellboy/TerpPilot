@@ -339,16 +339,20 @@ def mind(role, m, ask):
                     made.append(brain.make(role, "The word for today is MANGO. Everything after this is filler.\n" + lines, setup={role: m}))
                     first = made[-1].ask("What is the word for today? Answer with that one word.")
                     t = time.perf_counter()
-                    made[-1].ask("And once more, the same word.")
-                    return first, time.perf_counter() - t
+                    second = made[-1].ask("And once more, the same word.")
+                    return first, second, time.perf_counter() - t
                 except brain.Down as e:
                     if last or "repeating itself" not in str(e):        # very small models do that now and then
                         raise
                     made.pop().close()
         if m["use"] == "local" and not SHORT:
             print(f"          Asking {parts.called(m['model'])} one long question. That takes seconds on a fast PC, and is given up after {ARGS.patience:.0f} s", flush=True)
-        first, again = within(ARGS.patience, talk)
-        row(name, "MANGO" in first["final"].upper(), f"first answer {first['total'] / 1000:.1f} s, next {again:.1f} s" if "MANGO" in first["final"].upper() else first["final"][:80],
+        first, second, again = within(ARGS.patience, talk)
+        # Both turns must answer the question. Quoting the prompt in an error is not an answer.
+        missed = next((i for i, answer in enumerate((first, second), 1)
+                       if not re.fullmatch(r"\W*mango\W*", answer["final"], re.I)), None)
+        row(name, missed is None, f"first answer {first['total'] / 1000:.1f} s, next {again:.1f} s" if not missed else f"unexpected answer on turn {missed}",
+            "It did not repeat the test word. Check the model and its server, then try again" if missed == 2 else
             "It did not do as asked, though it has room enough. Run in the TerpPilot folder: .\\install.cmd -Brain local, and choose another model" if m["model"].startswith("terppilot-") else
             "It did not see the start of a long request. Run in the TerpPilot folder: .\\install.cmd -Brain local, and choose the same model again. That gives it more room" if m["use"] == "local" and whynot.at(m["address"]) == "Ollama" else
             f"It did not see the start of a long request. Load it again in its server with a context of {m.get('context') or 32768:,} tokens or more. docs/LOCAL.md shows how" if m["use"] == "local" else

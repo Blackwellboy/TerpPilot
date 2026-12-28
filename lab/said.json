@@ -65,6 +65,7 @@
 "make three short vertical clips of the best parts with small white subtitles": "media+done",
 "move it to documents": "sys+done",
 "never look at chase": "privacy+done",
+"no shorter and say that it must not touch the tests": "agent+done",
 "no wait make that four": "scroll+look",
 "no wait make that twelve": "timer+done",
 "open hacker news and tell me the top story": "go",
@@ -91,6 +92,7 @@
 "start a new chat in omp in my website folder check the links": "agent+done",
 "start a new codex in tern in my website folder check the links": "agent+done",
 "start a new thread in weather notes check the links": "agent+done",
+"start a new thread in weather notes with a proper prompt to show the wind as well": "agent+done",
 "start a new thread with opus review the last change": "agent+done",
 "start the practice world with my minecraft teammate and have it get ten iron": "ask",
 "stop waiting for my agents": "agent+done",
@@ -129,6 +131,7 @@
 "who wrote it": "ask",
 "write a heading and two paragraphs about our move to utrecht in may": "menu+type+done",
 "write a post that says good morning but don't send it": "set+done",
+"write codex a proper prompt to make the login page quicker": "agent+done",
 "write her that friday works": "set+click+done",
 "zip this folder": "media+done"
 }

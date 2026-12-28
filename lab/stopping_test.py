@@ -35,8 +35,53 @@ def session(alone=True, say=None):
 def says(s, text, ago=.4): s.turn_here(text, now() - ago - .5, now() - ago)
 def texts(s, kind): return [m.get("text") for m in s.pushed if m["t"] == kind]
 def lined(s): return [j[1] for j in list(s.jobs.queue) if j[0] == s.epoch and j[1]]
+# A callback already past the listener's last check can arrive on either side of Stop.
+for local in (True, False):
+    s = session(alone=local)
+    s.ears.since, s.ears.hung_up = now(), -1.
+    s.ears.feed = lambda data: setattr(s.ears, "hung_up", now())
+    deliver = s.turn_here if local else s.here
+    before = s.voice_capture()
+    s.stop()
+    s.jobs.put((s.epoch, "replacement task", [], None))
+    for capture in (before, s.voice_capture()):
+        deliver("Stop.", before[2], before[2], capture=capture)
+    check(f"late Stop cannot cancel a replacement task (local={local})", lined(s) == ["replacement task"], s.pushed)
+    s.ears.since = now()
+    deliver("Stop.", s.ears.since, now(), capture=s.voice_capture())
+    check(f"a fresh Stop cancels it (local={local})", not lined(s), s.pushed)
+
+
 def asks(s, what="Send the report"):
     out = []; t = threading.Thread(target=lambda: out.append(s.approve(what)), daemon=True); t.start(); until(lambda: s.pending and (s.told or s.pending["put"])); return t, out
+
+
+# A shortcut name can grow across a breath. Stop still interrupts the pending name.
+for verb in ("Open", "Launch"):
+    s = session()
+    s.active = "Win this game of chess"
+    waits = []
+    s.later = waits.append
+    at = now()
+    s.turn_here(verb + " Calculator.", at - 1, at - .25)
+    # The next word starts 400 ms after the first phrase. Advance any earlier timer.
+    if waits and waits[0] < .15:
+        s.turn_over(*s.piece, s.epoch)
+    check(verb + ": leave time for the next word", len(waits) == 1 and not lined(s), waits)
+    s.turn_here("Plus.", at + .15, at + .45)
+    s.turn_over(*s.piece, s.epoch)
+    check(verb + ": dispatch only the whole title", [app.reflex.plain(t) for t in lined(s)] == [verb.lower() + " calculator plus"], lined(s))
+s = session()
+s.later = lambda wait: None
+says(s, "Open Calculator.")
+says(s, "Stop.", .1)
+check("Stop cancels the pending title immediately", not lined(s) and not s.piece[0] and s.epoch == 2, s.pushed)
+s = session()
+s.later = lambda wait: None
+says(s, "Open Calculator.")
+s.ears.since, s.ears.hung_up = now(), -1.
+s.unheard_title(s.ears, now())
+check("an unclear continuation asks again without opening the shorter name", not s.piece[0] and not lined(s) and s.told, s.pushed)
 
 
 # ---- the last request is done but for the last word about it, and the next one is in line already ----------------------------------------------

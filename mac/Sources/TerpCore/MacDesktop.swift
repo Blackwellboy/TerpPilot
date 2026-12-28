@@ -92,11 +92,53 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
         return NSWorkspace.shared.runningApplications.compactMap(Self.others).filter { hidden || !$0.isHidden }
     }
 
+    /// Files, print, and font panels may be hosted by a system process rather than their app.
+    private static let panelHosts: Set<String> = [
+        "com.apple.appkit.xpc.openAndSavePanelService",
+        "com.apple.printingprivate.framework.PrintingPrivate",
+        "com.apple.xpc.TypographyPanelService",
+    ]
+    private static func hostsPanels(_ pid: pid_t) -> Bool {
+        NSRunningApplication(processIdentifier: pid)?.bundleIdentifier.map(panelHosts.contains) ?? false
+    }
+
+    /// A frame shared by a visible and a hidden window cannot identify the AX target.
+    static func isOnScreen(_ frame: CGRect?, pid: pid_t, among windows: [Front.Shown], hostedBy host: pid_t? = nil) -> Bool {
+        guard let frame, frame.size.width > 1, frame.size.height > 1 else { return false }
+        var found = false
+        for w in windows where w.pid == (host ?? pid) && (0..<20).contains(w.layer) {
+            guard abs(w.at.minX - frame.minX) < 3, abs(w.at.minY - frame.minY) < 3,
+                  abs(w.at.width - frame.width) < 3, abs(w.at.height - frame.height) < 3 else { continue }
+            guard w.visible else { return false }
+            found = true
+        }
+        return found
+    }
+
+    private static func visible(_ w: AXUIElement, pid: pid_t, among windows: [Front.Shown]) -> Bool {
+        var owner: pid_t = 0
+        guard AXUIElementGetPid(w, &owner) == .success, owner > 0,
+              owner == pid || hostsPanels(owner),
+              AX.get(w, kAXMinimizedAttribute) as? Bool != true else { return false }
+        return isOnScreen(AX.frame(w), pid: pid, among: windows, hostedBy: owner == pid ? nil : owner)
+    }
+
     /// Snapshot the window number at key-down without waiting for Accessibility.
     /// A PID alone cannot distinguish two documents in the same app.
     public func frontNumber(_ pid: pid_t) -> Int? {
         guard only == nil || only == pid, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
         return Front.list().first { $0.pid == pid && $0.layer == 0 && !$0.at.isEmpty }?.number
+    }
+
+    public func isShowing(_ screen: Screen) -> Bool {
+        if screen.display { return true }
+        if let s = screen as? AXScreen { return Self.isOnScreenWindow(s) }
+        if let s = screen as? Bare { return s.place != nil }
+        return current()?.key == screen.key
+    }
+
+    static func isOnScreenWindow(_ screen: AXScreen) -> Bool {
+        visible(screen.window, pid: screen.pid, among: Front.list(includingHidden: true))
     }
 
     /// Count clicks or keystrokes that occurred while macOS was resolving
@@ -148,8 +190,17 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
         guard let pid = only ?? Self.others(NSWorkspace.shared.frontmostApplication)?.processIdentifier ?? pid else { return nil }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.8)
-        let w = [kAXFocusedWindowAttribute, kAXMainWindowAttribute].lazy.compactMap { AX.element(app, $0) }.first(where: Self.isWindow) ?? up(pid)
-        if let w { return screen(pid, w) }
+        let windows = Front.list(includingHidden: true)
+        var hadWindow = false
+        for attribute in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+            guard let w = AX.element(app, attribute), Self.isWindow(w) else { continue }
+            hadWindow = true
+            if Self.visible(w, pid: pid, among: windows) { return screen(pid, w) }
+        }
+        let others = listed(pid)
+        if let w = others.first(where: { Self.visible($0, pid: pid, among: windows) }) { return screen(pid, w) }
+        // An AX rejection must not be converted into permission to use pixel controls.
+        guard !hadWindow, others.isEmpty else { return nil }
         // A game may show a window and tell accessibility nothing about it.
         guard let a = NSRunningApplication(processIdentifier: pid) else { return nil }
         let b = bare(a)
@@ -208,8 +259,14 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
     public func named(_ name: String) -> (name: String, bundle: String)? {
         let want = Self.plain(name)
         if want == "music", only == nil, Self.musicURL() != nil { return ("Music", "com.apple.Music") }
-        if let a = running().first(where: { Words.joined($0.localizedName ?? "") == want }), let b = a.bundleIdentifier { return (a.localizedName ?? name, b) }
-        guard only == nil, let u = installed()[want], let b = Bundle(url: u)?.bundleIdentifier else { return nil }
+        let matches = running().filter { Words.targetName($0.localizedName ?? "") == want }
+        guard matches.count < 2 else { return nil }
+        if let a = matches.first, let b = a.bundleIdentifier { return (a.localizedName ?? name, b) }
+        let url = lock.withLock { () -> URL? in
+            guard only == nil, let u = installed()[want], !ambiguous.contains(want) else { return nil }
+            return u
+        }
+        guard let u = url, let b = Bundle(url: u)?.bundleIdentifier else { return nil }
         return (u.deletingPathExtension().lastPathComponent, b)
     }
 
@@ -234,7 +291,7 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
             for name in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where !name.hasPrefix(".") {
                 let path = dir + "/" + name
                 if name.hasSuffix(".app") {
-                    let k = Words.joined(String(name.dropLast(4)))
+                    let k = Words.targetName(String(name.dropLast(4)))
                     if k.isEmpty { continue }
                     if found[k] != nil { ambiguous.insert(k) }
                     else { found[k] = URL(fileURLWithPath: path) }
@@ -249,7 +306,7 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
     }
 
     static func plain(_ name: String) -> String {
-        var w = Words.joined(name)
+        var w = Words.targetName(name)
         if w.hasSuffix("music folder") { return "music folder" }
         for p in ["the ", "my "] where w.hasPrefix(p) { w = String(w.dropFirst(p.count)) }
         for p in [" app", " folder"] where w.hasSuffix(p) { w = String(w.dropLast(p.count)) }
@@ -258,22 +315,35 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
 
     /// Is each word the beginning of the word there?
     static func half(_ said: String, _ name: String) -> Bool {
+        guard said.utf8.allSatisfy({ $0 < 128 }), name.utf8.allSatisfy({ $0 < 128 }) else { return false }
         let a = said.split(separator: " "), b = name.split(separator: " ")
         return a.count > 1 && a.count == b.count && said.count > 4 && zip(a, b).allSatisfy { $1.hasPrefix($0) }
+            && Words.numbersMatch(said, name)
     }
+    /// Match a normalized request against installed names without touching running apps.
+    static func installedMatch(_ want: String, in all: [String: URL]) -> (String, URL)? {
+        if let u = all[want] { return (want, u) }
+        guard want.utf8.allSatisfy({ $0 < 128 }) else { return nil }
+        let compact = want.replacingOccurrences(of: " ", with: "")
+        if let u = all[compact], Words.numbersMatch(want, compact) { return (compact, u) }
+        func eligible(_ key: String) -> Bool { key.utf8.allSatisfy { $0 < 128 } && Words.numbersMatch(want, key) }
+        let ends = all.filter { ($0.key.hasSuffix(" " + want) || $0.key.hasPrefix(want + " ")) && eligible($0.key) }
+        if ends.count == 1 { return ends.first.map { ($0.key, $0.value) } }
+        // A long shared name can hide a missing or different edition in a
+        // whole-string score. Require every word to match, including the last.
+        let close = all.filter { $0.key.first == want.first && eligible($0.key) && Reflexes.nearly(want, $0.key) }
+        return close.count == 1 ? close.first.map { ($0.key, $0.value) } : nil
+    }
+
     private func match(_ name: String) -> (String, URL)? {
         let want = Self.plain(name)
         if want.isEmpty { return nil }
         if want == "music" { return Self.musicURL().map { (want, $0) } }
-        let all = installed()
-        if let u = all[want] ?? all[want.replacingOccurrences(of: " ", with: "")] { return (want, u) }
-        let ends = all.filter { $0.key.hasSuffix(" " + want) || $0.key.hasPrefix(want + " ") }
-        if ends.count == 1 { return ends.first.map { ($0.key, $0.value) } }
-        let close = all.filter { min($0.key.count, want.count) > 3 && $0.key.first == want.first && alike($0.key, want) >= 0.84 }
-        if close.count == 1 { return close.first.map { ($0.key, $0.value) } }
+        let (all, duplicates) = lock.withLock { (installed(), ambiguous) }
+        if let match = Self.installedMatch(want, in: all) { return duplicates.contains(match.0) ? nil : match }
         // "B Brows": half heard. It counts for an app that is open.
-        let half = running().compactMap { a in a.localizedName.map(Words.joined).flatMap { n in all[n].map { (n, $0) } } }.filter { Self.half(want, $0.0) }
-        return half.count == 1 ? half[0] : nil
+        let half = running().compactMap { a in a.localizedName.map(Words.targetName).flatMap { n in all[n].map { (n, $0) } } }.filter { Self.half(want, $0.0) }
+        return half.count == 1 && !duplicates.contains(half[0].0) ? half[0] : nil
     }
 
     public func has(_ app: String) -> Bool { only == nil && (["browser", "my browser"].contains(Words.joined(app)) || Self.folders[Self.plain(app)] != nil || match(app) != nil) }
@@ -284,7 +354,11 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
             let players = all.filter { $0.bundleIdentifier == "com.apple.Music" }
             return players.count == 1 ? players[0] : nil
         }
-        return all.first { Words.joined($0.localizedName ?? "") == want } ?? match(name).flatMap { m in all.first { $0.bundleURL?.resolvingSymlinksInPath().path == m.1.resolvingSymlinksInPath().path } }
+        let exact = all.filter { Words.targetName($0.localizedName ?? "") == want }
+        if !exact.isEmpty { return exact.count == 1 ? exact[0] : nil }
+        guard let m = match(name) else { return nil }
+        let samePath = all.filter { $0.bundleURL?.resolvingSymlinksInPath().path == m.1.resolvingSymlinksInPath().path }
+        return samePath.count == 1 ? samePath[0] : nil
     }
     public func isRunning(_ app: String) -> Bool { only == nil && found(app, hidden: true) != nil }
 
@@ -340,6 +414,57 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
         }
         let target = try wait(bundle, 10, launched: app)
         return ExactLaunch(window: target, bundle: bundle, pid: app.processIdentifier)
+    }
+
+    /// A choice lasts for one command. Do not repeat a fuzzy lookup after choosing it.
+    struct Choice {
+        let name: String, url: URL, path: String, bundle: String?
+        init(_ name: String, _ url: URL) {
+            self.name = name; self.url = url
+            path = url.resolvingSymlinksInPath().path
+            bundle = Bundle(url: url)?.bundleIdentifier
+        }
+        func currentBundle() throws -> String {
+            // Bundle(url:) may return cached metadata even after the app has changed.
+            let info = url.appendingPathComponent("Contents/Info.plist")
+            guard let bundle, !bundle.isEmpty, path == url.resolvingSymlinksInPath().path,
+                  let data = try? Data(contentsOf: info),
+                  let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                  plist["CFBundleIdentifier"] as? String == bundle else {
+                throw Trouble("the app I found changed or is no longer available")
+            }
+            return bundle
+        }
+    }
+
+    func select(_ name: String, keeping choice: inout Choice?) -> Bool {
+        guard only == nil else { return false }
+        if ["browser", "my browser"].contains(Words.joined(name)) || Self.folders[Self.plain(name)] != nil { return true }
+        guard let (_, url) = match(name) else { return false }
+        choice = Choice(name, url)
+        return true
+    }
+
+    func open(_ choice: Choice) throws -> Screen {
+        try check()
+        guard only == nil, !choice.name.contains("/"), !choice.name.contains(":"), !Words.clean(choice.name).isEmpty else {
+            throw Trouble("that is not the name of an app")
+        }
+        let bundle = try choice.currentBundle()
+        let launched = try start(choice.url, choice.name)
+        try check()
+        guard let app = launched, !app.isTerminated, app.processIdentifier > 0,
+              app.bundleIdentifier == bundle, app.bundleURL?.resolvingSymlinksInPath().path == choice.path else {
+            throw Trouble("I couldn't verify the app I opened")
+        }
+        let target = try wait(bundle, 10, launched: app)
+        try check()
+        // Positive keys are accessibility windows. Bare screens are constructed from app itself.
+        guard !app.isTerminated, target.bundle == bundle,
+              target.key <= 0 || owner(of: target) == app.processIdentifier else {
+            throw Trouble("the window does not belong to the app I opened")
+        }
+        return target
     }
 
     public func open(_ name: String) throws -> Screen {

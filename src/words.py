@@ -237,6 +237,14 @@ def same_numbers(want, text, *, filename=False):
     return True
 
 
+def label_numbers(want, text):
+    """A numeric label must not be the tail of a longer version."""
+    if not want[:1].isdigit():
+        return same_numbers(want, text)
+    runs = [run for _, run, _, _ in numbered(text)]
+    return all(digits in runs for _, digits, _, _ in numbered(want))
+
+
 def numbers(text):
     """The words, with "forty seven" as 47 and "1,000" as 1000."""
     out, open_, text = [], False, re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text)
@@ -1241,6 +1249,9 @@ def asks_back(text):
 def verdict(text):
     """True for a clear yes, False for a clear no, None for anything else. A question of his is never a yes: "you sure?", "send it?".
     A no may be stuttered. A yes has to be a clear one, so "y-yes" is asked again: there is also a key for it, and resting the mouse."""
+    if re.search(r"[…]|\.{2,}", text):
+        # A hesitant reply cannot grant permission. Keep a refusal.
+        return False if verdict(re.sub(r"[…]|\.{2,}", " ", text)) is False else None
     if tongue.QUOTATION.search(text):
         return False if verdict(tongue.outside_quotes(text)) is False else None        # "no, I said 'yes' earlier" is a no. A quoted answer never grants permission.
     if (firm := steadied(text)) != text:

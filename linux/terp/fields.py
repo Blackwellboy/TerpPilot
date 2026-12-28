@@ -6,6 +6,7 @@ fill text fields cannot click, and a checklist cannot submit or navigate.
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from .core import Row, Screen, Unsure, flat, visible
 from .when import SMALL, TENS, number
@@ -22,6 +23,44 @@ SOURCE = re.compile(r"(?:(?:with|using|from) (?:the )?(?:supplied|provided|given
 LIMIT = re.compile(r"\b(?:except|only|unless|until|skip|leave|avoid|before|after|don['’]t|do not|then|submit|save|click|send|stop|wait|if|"
                    r"within|for|by|at most|up to|seconds?|secs?|minutes?|mins?|hours?|steps?|turns?|and|but|or)\b", re.I)
 CHANGED = "the fields or their contents changed, so I left the rest alone"
+
+
+_NUMBER_EDIT = re.compile(
+    r"(?:please )?(?:set|change|adjust|update|put|make|turn) (?:the |my )?(.{1,120}?) (?:(?:to|at) )?[+-]?\d+(?:[.,]\d+)?(?: ?%| percent)?[.!]?"
+    r"(?:,? (?:but )?(?:do not|don['’]t) change (?:the )?(.{1,120}))?", re.I)
+
+
+def number_field(goal: str) -> tuple[str, str] | None:
+    """One direct numeric edit. Keep qualifiers, digits, accents and units in the name."""
+    if len(goal) > 320 or "\n" in goal:
+        return None
+    line = flat(goal)
+    if re.match(r"(?:the |my )?volume\b", line, re.I):
+        line = "set " + line
+    if put := re.fullmatch(r"(?:please )?put [+-]?\d+(?:[.,]\d+)?%? (?:in|into) (?:the )?(.{1,120}?)(?: field)?[.!]?", line, re.I):
+        return put[1], ""
+    match = _NUMBER_EDIT.fullmatch(line)
+    return (match[1], (match[2] or "").rstrip(".!")) if match else None
+
+
+def matches_number(s: Screen, chosen: Row | None, request: tuple[str, str], reply: str) -> bool:
+    """A clarification narrows the original field. Neither a value nor a row index names it."""
+    if not chosen or s.partial:
+        return False
+
+    def words(text):
+        return " " + unicodedata.normalize("NFC", flat(text).casefold()) + " "
+
+    name, excluded = request
+    wanted = words(name)
+    answer = words(reply.rstrip(".!")) if reply else ""
+    matches = []
+    for row in s.rows:
+        if row.enabled and not row.secret and (row.holds_text or row.kind == "slider"):
+            label = words(row.label or row.hint)
+            if wanted in label and (not answer or answer in label) and not (excluded and words(excluded) in label):
+                matches.append(row.id)
+    return matches == [chosen.id]
 
 
 def _request(line: str) -> re.Match | None:

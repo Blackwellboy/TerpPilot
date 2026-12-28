@@ -94,6 +94,54 @@ def run(check):
               and not a.follow.called and "read out" not in ad._ask.call_args.kwargs["text"], spoken)
     recipients(check, pane)
     history(check, pane, ad)
+    partial_retry(check)
+
+
+def partial_retry(check):
+    """One dispatch and one failure. Retrying must preserve both the pane and the receipt."""
+    from types import SimpleNamespace
+    import agents
+
+    phrase = "Ask Lantern and Acorn in Tern to check the steps"
+    host = SimpleNamespace(order=phrase, said=phrase, approve=lambda *a, **k: True, push=Mock(), log=Mock())
+    for status in ("queued", "accepted"):
+        pane = dict(pane=3, pid=93, cwd=r"C:\Alpha", command="codex", title="Lantern", state="working")
+        other = dict(pane, pane=4, pid=94, title="Acorn")
+        terminal = tern.TernAdapter()
+        terminal._cards = lambda: [dict(window="10-1", connection=LINK, at=time.time(), agents=[pane, other])]
+        sent = []
+
+        def hand(window, **body):
+            if body["pane"] == 4:
+                raise ConnectError("No dispatch")
+            sent.append(body["pane"])
+            return dict(status=status)
+
+        terminal._ask = hand
+        with patch.object(agents.parts, "stays", return_value=True):
+            service = agents.Agents(host, agents.Hub({"tern": terminal}))
+        service.private, service.session_rules = lambda *args: False, lambda: ()
+        service.book, service.follow = Mock(), Mock()
+        try:
+            def ask(names):
+                try:
+                    return True, service.serve(dict(do="agent", act="ask", to=names, text="Check all six steps"))
+                except agents.pc.Trouble as e:
+                    return False, str(e)
+
+            for change in ({}, dict(pid=95), dict(cwd=r"C:\Beta")):
+                pane.update(pid=93, cwd=r"C:\Alpha")
+                sent.clear()
+                service.partly = None
+                ok, first = ask(["Lantern in Tern", "Acorn in Tern"])
+                pane.update(change)
+                retried, said = ask("Lantern in Tern")
+                check(f"partial retry keeps {status} and pane identity: {change}",
+                      not ok and status in first and sent == [3] and not service.follow.called
+                      and (not retried if change else retried and status in said and "will come" not in said
+                           and "has it already" not in said), said)
+        finally:
+            service.close()
 
 
 def recipients(check, pane):

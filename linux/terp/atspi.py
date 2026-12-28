@@ -597,6 +597,93 @@ class AtspiScreen:
             return next((n.acc for r in self.rows if r.kind == "tab" and r.selected
                          and (n := self._nodes.get(r.id)) is not None and not n.web), None)
 
+    def search_origin(self, row: Row) -> tuple[str, Acc, Acc] | None:
+        """Bind a current search field to its live document. A window URL alone can belong to another frame."""
+        with self._lock:
+            page, n = self._pagenode, self._nodes.get(row.id)
+            if (not self.is_browser or self.partial or self._private or not self._url or page is None or n is None
+                    or not row.web or not row.enabled or row.secret or row.kind != "field" or not n.web
+                    or row.node != n.acc or n.act != n.acc or not any(r is row for r in self.rows)):
+                return None
+            path = [n, *n.above()]
+            if path[-1].acc != self.acc or [p for p in path if p.role in DOCS] != [page]:
+                return None
+
+            # The field may have moved since read(). Verify the whole chain in one round trip.
+            checks = [(n.acc, ACC, "GetState", ""), (page.acc, ACC, "GetState", ""),
+                      _get(n.acc, ACC, "Name"), _get(n.acc, ACC, "Description"), (n.acc, ACC, "GetAttributes", "")]
+            checks.extend((p.acc, ACC, "GetRole", "") for p in path)
+            checks.extend(_get(p.acc, ACC, "Parent") for p in path[:-1])
+            field, doc, name, about, attrs, *chain = ask_all(checks, .6)
+            if chain != [p.role for p in path] + [p.acc for p in path[1:]]:
+                return None
+            st, shown = _states(field), _states(doc)
+            if (not st & SHOWING or not st & EDITABLE or not st & (ENABLED | SENSITIVE) or st & (READ_ONLY | DEFUNCT)
+                    or not shown & SHOWING or shown & DEFUNCT or (name, about) != (n.name, n.about)
+                    or not isinstance(attrs, dict) or any(attrs.get(k) != n.attrs.get(k) for k in ("placeholder", "placeholder-text"))):
+                return None
+            # host falls back to the last URL when the page stops answering. Never use that fallback here.
+            url = self._address(page.acc)
+            if not url or url != self._url or self._is_private(url):
+                return None
+            return url, page.acc, n.acc
+
+    def set_search(self, row: Row, origin: tuple, term: str, front: Callable[[], bool]) -> None:
+        """Only edit the bound empty web field. Never fall back to simulated keys."""
+        self._check()
+        ref = origin[2]
+        if self.search_origin(row) != origin or self._all(ref) != "":
+            raise Unsure("The search box changed or already contains text.")
+        if not self._state(ref) & FOCUSED:
+            ask_all([(ref, COMP, "GrabFocus", "")], .5)
+
+            # Chromium acknowledges GrabFocus before it publishes the focused state.
+            # Wait only on the original node, never refocus or follow a replacement.
+            def settled() -> bool:
+                self._check()
+                state = self._state(ref)
+                if not front() or not state & SHOWING or state & DEFUNCT:
+                    raise Unsure("The search box changed while getting focus.")
+                return bool(state & FOCUSED)
+
+            self._soon(settled, .25)
+        # Focus handlers may reparent the control or navigate the page.
+        if (not front() or not self._state(ref) & FOCUSED or self._all(ref) != ""
+                or self.search_origin(row) != origin):
+            raise Unsure("I couldn't confirm the same empty search box after focusing it.")
+        self._check()
+        result = ask_all([(ref, EDIT, "SetTextContents", "s", term)], 1.5)[0]
+        if isinstance(result, No) and result.name.endswith((".UnknownMethod", ".UnknownInterface")):
+            raise Unsure("This browser doesn't support direct editing of this search box. Please type the search yourself.")
+        if result is not True:
+            raise Unsure("The search box didn't confirm the change.")
+        if self.gecko:
+            # Firefox can acknowledge the edit a frame before reporting its text.
+            # Only the original empty value can mean "still waiting". Never write again.
+            def published() -> bool:
+                self._check()
+                if not front() or not self._state(ref) & FOCUSED or self.search_origin(row) != origin:
+                    raise Unsure("The search box changed after editing, so I didn't submit it.")
+                value = self._all(ref)
+                if value != "" and value != term:
+                    raise Unsure("The search text changed, so I didn't submit it.")
+                return value == term
+
+            if not self._soon(published, .25):
+                raise Unsure("I couldn't verify the search text, so I didn't submit it.")
+
+    def submit_search(self, row: Row, origin: tuple, term: str, front: Callable[[], bool]) -> None:
+        """Never raise a background browser or submit a replacement field."""
+        self._check()
+        ref = origin[2]
+        if not self.hands or not front() or not self._state(ref) & FOCUSED:
+            raise Unsure("I couldn't verify the active search field.")
+        self._never_secret(activation=True, target=ref)
+        if self._all(ref) != term or self.search_origin(row) != origin or not front():
+            raise Unsure("The site or query changed before Enter.")
+        self._check()
+        self.hands.key("enter")
+
     def twin(self) -> "AtspiScreen":
         t = type(self)(self.acc, hands=self.hands, activate=self.activate, act=self._act, move=self._move, frame=self._frame, is_private=self.is_private)
         t.app, t.bundle, t.is_browser, t.stopped = self.app, self.bundle, self.is_browser, self.stopped
@@ -716,14 +803,19 @@ class AtspiScreen:
                     short = True
                 if n.role in DOCS and (n.role == WEB or self.is_browser or "chrom" in self.kit or "gecko" in self.kit):
                     n.web = True
-                    if n.frame and (not self._page or n.frame.w * n.frame.h > self._page.w * self._page.h):
-                        self._page = n.frame
                     if not url:
-                        url, self._pagenode = self._address(n.acc), n
-                        self._url = url
+                        self._url = url = self._address(n.acc)
                         if self._is_private(url):           # nothing below it is looked at
                             self._private = True
                             return False
+                        # Chrome exposes the address-bar popup as a separate document
+                        # before the tab. It must never supply the tab's origin.
+                        if self.kit == "chromium" and url.startswith("chrome://omnibox-popup.top-chrome/"):
+                            self._url = url = ""
+                            continue
+                        self._pagenode = n
+                    if n.frame and (not self._page or n.frame.w * n.frame.h > self._page.w * self._page.h):
+                        self._page = n.frame
                 many = _or(counts.get(id(n)), 0)
                 sheet = many > 100_000_000 and n.role == 55
                 kids = self._sheet(n, end) if sheet else self._in_sight(n, many, end) if many > 250 else _refs(got[2 * i + 1])
@@ -1208,7 +1300,12 @@ class AtspiScreen:
             if kind == "row" and label and n.role == 32 and not n.states & (SELECTABLE | FOCUSABLE) and not n.web and any(KIND.get(k.role) in ("button", "checkbox", "popup") for k in n.below()):
                 pass
             if label or kind in ("checkbox", "radio", "row"):
-                add(n, kind, label, "", tip if tip != label else "", chosen)
+                hint = tip if tip != label else ""
+                if inner:                         # the GTK 4 button we actually press can describe a different target
+                    action_tip = flat(inner.about)
+                    if action_tip and action_tip not in (label, hint) and not inner.states & EDITABLE and not HUSH.search(action_tip) and not MASK.fullmatch(action_tip):
+                        hint = f"{hint} · {action_tip}" if hint else action_tip
+                add(n, kind, label, "", hint, chosen)
             for k in n.kids:
                 if k is not inner and not (kind == "tab" and k.role == 29 and flat(k.name) == name):
                     walk(k, kind != "tab" or n.web)

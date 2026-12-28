@@ -1,5 +1,6 @@
 """A local request can cross many turns. No real app, speaker, model, network or account."""
 from here import LAB, ROOT, SCRATCH
+import datetime
 import json
 import queue
 import sys
@@ -192,6 +193,26 @@ class CanvasFrames(unittest.TestCase):
                 self.assertNotEqual(result["status"], "done")
 
 
+class BoundedTimers(unittest.TestCase):
+    def test_declining_local_interval_does_not_let_the_planner_set_it_forever(self):
+        text = "Remind me every five minutes for an hour to go."
+        for fields in (dict(every=5), dict(every=5, count=12), dict(every=5, until="15:00")):
+            with self.subTest(fields=fields):
+                w, dispatched = Stage(), []
+                def plan(prompt):
+                    if len(p.brain.prompts) == 1:
+                        return [{"do": "timer", "for": "to go", **fields}, dict(do="done", say="Done.")]
+                    if len(p.brain.prompts) == 2:
+                        return [{"do": "timer", "for": "to go", "minutes": n} for n in range(5, 61, 5)] + [dict(do="done", say="Done.")]
+                    return [dict(do="ask", say="Which time?")]
+                p, d = planner(w, plan)
+                p.services["timer"] = lambda step, page: dispatched.append(step.copy())
+                result = p.run(text, w, pilot.LOCAL_TURNS, d)
+                self.assertEqual([s.get("minutes") for s in dispatched], list(range(5, 61, 5)), result)
+                self.assertFalse(any(s.get("every") or s.get("days") for s in dispatched))
+                self.assertEqual(result["status"], "done", result)
+
+
 class NoteSources(unittest.TestCase):
     request = "Use my Obsidian notes to answer this"
 
@@ -230,6 +251,108 @@ class NoteSources(unittest.TestCase):
                 self.assertEqual(p.brain.prompts, [])
                 self.assertFalse(w.did or p.chess_question)
                 d.at.assert_not_called()
+
+    @staticmethod
+    def hour(h):
+        """The clock that reminders are read against. The test must say the same at any time of day."""
+        return patch("when.time", Fake(time=lambda: datetime.datetime(2026, 12, 21, h, 30).timestamp()))
+
+    def test_reminder_label_does_not_read_notes(self):
+        for text in ("Remind me tomorrow at nine to check my notes in OneNote", "Remind me in ten minutes to check my Obsidian notes"):
+            for kind in ("missing", "active"):
+                w, p, d, reads = self.rig(kind)
+                p.host.quick = lambda *a: None
+                p.services["timer"] = Mock(return_value="Okay")
+                with self.hour(12):
+                    got = p.run(text, w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(got["status"], "done", got)
+                p.services["timer"].assert_called_once()
+                self.assertTrue(text.endswith(p.services["timer"].call_args.args[0]["for"]))
+                self.assertFalse(reads or p.brain.prompts)
+
+    def test_reminder_whose_time_is_open_does_not_ask_for_a_note(self):
+        import across
+        # Just after midnight "tomorrow" may be today, so the planner has to ask. It used to be asked which note to read.
+        w, p, d, _ = self.rig("missing")
+        p.host.quick = lambda *a: None
+        with self.hour(2):
+            got = p.run("Remind me tomorrow at nine to check my notes in OneNote", w, pilot.LOCAL_TURNS, d)
+        self.assertEqual((got["status"], got["say"]), ("ask", "What else?"))
+        for h in (2, 12):
+            with self.hour(h):
+                for text in ("Remind me to check my OneNote notes", "Please remind me tomorrow at nine to read my notes in Obsidian", "Set a reminder for tomorrow at three to use my Obsidian notes",
+                             "Can you remind me on Friday to add milk to my OneNote notes?", "Remind me later today to compare my Obsidian notes with the plan"):
+                    self.assertEqual(across.note_apps(text), (), (h, text))
+                for text in ("Remind me what to buy, use my OneNote notes", "Remind me what my OneNote notes say, read them", "Remind me in short what to do from my Obsidian notes, read them",
+                             "Read my OneNote notes and remind me to call whoever is in there", "Use my Obsidian notes to answer this", "Remind me to call Mum. Read my OneNote notes.",
+                             "Remind me how to use my Obsidian notes, read them", "Remind me, from my OneNote notes, who to call. Look up the name."):
+                    self.assertTrue(across.note_apps(text), (h, text))
+
+    def test_quoted_prompt_is_not_a_note_source(self):
+        import across
+        for text in ('Write Codex a proper prompt that says "Remind me tomorrow at nine to check my Obsidian notes". Make it short.',
+                     'Write Codex a proper prompt that says "Remind me tomorrow at nine to check my Obsidian notes".',
+                     'Write Codex a proper prompt that says “Check my Obsidian notes”.',
+                     "Write a proper prompt for Codex: 'Check my Obsidian notes'"):
+            with self.subTest(text=text):
+                self.assertEqual(across.note_apps(text), ())
+                self.assertFalse(across.note_reminder(text))
+                w, p, d, _ = self.rig("missing")
+                p.host.quick = lambda *a: None
+                got = p.run(text, w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(got["say"], "What else?")
+                self.assertIn("Obsidian", str(p.brain.prompts))
+        self.assertEqual(across.note_apps('Use my OneNote notes to write Codex a proper prompt saying "check my Obsidian notes".'), ("onenote.exe",))
+        self.assertEqual(across.note_apps('Read my Obsidian notes on "proper prompt".'), ("obsidian.exe",))
+
+    def test_quoted_thread_message_does_not_look_for_notes_or_set_a_timer(self):
+        import across
+        for text in ('Send the Orchard Bell thread exactly "Check my Obsidian notes for the kite sketches".',
+                     'Tell the Copper Kites thread exactly “Remind me tomorrow at nine to check my Obsidian notes”.',
+                     "Message the Orchard Bell thread 'Check my notes'.",
+                     'Send "Check my notes" to the Orchard Bell thread.',
+                     'Write Codex a proper prompt saying "Check my notes".'):
+            with self.subTest(text=text), self.hour(12):
+                w, p, d, reads = self.rig("missing")
+                p.host.quick = lambda *a: None
+                p.services["timer"] = Mock(return_value="Okay")
+                got = p.run(text, w, pilot.LOCAL_TURNS, d)
+                self.assertEqual((got["status"], got["say"]), ("ask", "What else?"))
+                self.assertIn(json.dumps(text, ensure_ascii=False), p.brain.prompts[0])
+                self.assertFalse(reads or w.did or across.note_reminder(text))
+                p.services["timer"].assert_not_called()
+                d.at.assert_not_called()
+
+    def test_real_source_outside_a_thread_message_still_required(self):
+        import across
+        message = 'Send the Orchard Bell thread exactly "Check my Obsidian notes".'
+        for text in ("Use my OneNote notes. " + message, message + " Read my OneNote notes.",
+                     message + " Use my OneNote notes and attach the summary."):
+            with self.subTest(text=text):
+                self.assertEqual(across.note_apps(text), ("onenote.exe",))
+                w, p, d, _ = self.rig("missing")
+                got = p.run(text, w, pilot.LOCAL_TURNS, d)
+                self.assertEqual((got["status"], got["say"]), ("ask", across.NOTE_QUESTION))
+                self.assertFalse(p.brain.prompts or w.did)
+        self.assertEqual(across.omitted_notes(message + " Do not read my OneNote notes."), {"onenote.exe"})
+
+    def test_note_request_after_a_reminder_still_needs_its_source(self):
+        import across
+        w, p, d, _ = self.rig("missing")
+        got = p.run("Remind me in ten minutes to call Mum. Read my Obsidian notes.", w, pilot.LOCAL_TURNS, d)
+        self.assertEqual((got["status"], got["say"]), ("ask", across.NOTE_QUESTION))
+        self.assertFalse(p.brain.prompts)
+
+    def test_open_note_is_not_needed_to_clarify_a_reminder_time(self):
+        for label in ("Remind me tomorrow at nine to check my notes in Obsidian",
+                      "Remind me just to check my OneNote notes"):
+            w, p, d, reads = self.rig("active")
+            p.host.quick = lambda *args: None
+            with self.hour(2), patch.object(w, "read", wraps=w.read) as read:
+                result = p.run(label, w, pilot.LOCAL_TURNS, d)
+            self.assertEqual(result["status"], "ask", result)
+            self.assertFalse(reads)
+            read.assert_not_called()
 
     def test_short_note_prefix_waits_for_the_named_app(self):
         import across
@@ -1410,6 +1533,52 @@ class Turns(unittest.TestCase):
                     self.assertEqual(other.words, "Rendered layers 12/12")
                     if case == "finish normally":
                         self.assertEqual(result["status"], "done")
+
+    def test_open_keeps_the_requested_edition(self):
+        for goal, name in (("Open calculator. Plus", "Calculator"),
+                           ("Launch Calculator Plus", "Calculator"),
+                           ("Open Calculator Plus, sir", "Calculator"),
+                           ("Open Microsoft Word XL", "Microsoft Word"),
+                           ("Can you open Studio Pro?", "Studio"),
+                           ("Open Browser Beta", "Browser")):
+            with self.subTest(goal=goal):
+                w = Stage()
+                p, d = planner(w, lambda _: [dict(do="open", app=name)])
+                d.has = d.titled = lambda title: title.casefold() == name.casefold()
+                d.elsewhere = d.running = lambda *_: None
+                d.open = Mock(return_value=w)
+                self.assertEqual(p.run(goal, w, pilot.LOCAL_TURNS, d)["status"], "ask")
+                d.open.assert_not_called()
+        w = Stage()
+        p, d = planner(w, lambda _: [dict(do="open", app="Calculator")])
+        d.has = d.titled = lambda title: title.casefold() in ("calculator", "calculator plus")
+        d.elsewhere = d.running = lambda *_: None
+        d.open = Mock(return_value=w)
+        p.run("Open calculator. Plus", w, pilot.LOCAL_TURNS, d)
+        d.open.assert_called_once_with("calculator plus")
+
+    def test_an_app_question_cannot_become_a_planner_launch(self):
+        for goal in ("Did you open Calculator?", "Did you open Calculator？", "Did you open Calculator",
+                     "Did you open Calculator? Open Notes.", 'Did you say "Open Calculator?"',
+                     "Is Calculator open?", "Have you launched Calculator?", "How do I open Calculator？",
+                     "Can you tell me if Calculator is running?", "What if I open Notes and then start Calculator?"):
+            with self.subTest(goal=goal):
+                w = Stage()
+                p, d = planner(w, lambda _: [dict(do="open", app="Calculator", say="Opened.")])
+                d.has = lambda name: False
+                d.open = Mock(return_value=w)
+                result = p.run(goal, w, pilot.LOCAL_TURNS, d)
+                self.assertEqual(result["status"], "ask")
+                d.open.assert_not_called()
+        for goal in ("Open Calculator", "Can you open Calculator?", "Could you open Calculator？",
+                     "Can we open Calculator?", "Did you open Notes？ Open Calculator."):
+            with self.subTest(goal=goal):
+                w = Stage()
+                p, d = planner(w, lambda _: [dict(do="open", app="Calculator", say="Opened.")])
+                d.has = lambda name: False
+                d.open = Mock(return_value=w)
+                p.run(goal, w, pilot.LOCAL_TURNS, d)
+                d.open.assert_called_once_with("Calculator")
 
     def test_an_unrelated_render_count_still_allows_opening_an_app(self):
         w, other = Stage(), Stage()
@@ -4445,7 +4614,11 @@ class Turns(unittest.TestCase):
                     return "click 1\nlook\n"
                 p, d = planner(w, plan)
                 if when == "wake": w.recent = switch
-                if when == "outline": p.touch = lambda row: switch()
+                if when == "outline":
+                    def outline(row, *, hwnd):
+                        self.assertEqual(hwnd, w.at["window_id"])
+                        switch()
+                    p.touch = outline
                 result = p.run(goal, w, pilot.LOCAL_TURNS, d, returning=returning)
                 self.assertTrue(switched)
                 self.assertEqual((result["status"], w.did), ("stopped", []))
@@ -7040,6 +7213,77 @@ class Calls(unittest.TestCase):
         self.until(s, lambda: any(m.get("status") for m in s.pushed))
         self.assertEqual(s.pushed[-1]["status"], "done")
         self.assertEqual(len(w.did), 14)
+
+    def test_spanish_hint_labels_do_not_include_music_tracks(self):
+        for label in ("Obtener una pista", "PEDIR UNA PISTA", "Mostrar una pista…", "Solicitar una pista"):
+            self.assertTrue(pilot.chess_help(dict(do="click"), dict(label=label)), label)
+            self.assertTrue(pilot.chess_help(dict(do="point", target=label), {}), label)
+            self.assertTrue(pilot.chess_help(dict(do="menu", path=["Juego", label]), {}), label)
+        for label in ("Pista", "Reproducir pista", "Mostrar una pista de audio", "Detalles", "b6"):
+            self.assertFalse(pilot.chess_help(dict(do="click"), dict(label=label)), label)
+
+    def test_fair_play_blocks_a_fresh_hint_after_live_steering(self):
+        w = Stage(True)
+        hint = len(w.rows) + 1
+        w.rows[hint] = dict(w.rows[1], id=hint, label="Get a hint")
+        def plan(prompt):
+            if len(s.terppilot.brain.prompts) == 1:
+                s.onset = time.perf_counter()
+                s.deliver_turn("Play faster without cheating.", s.onset, s.epoch, s.speech_cut, None)
+                return play(w)  # discarded when the restriction arrives
+            if w.did:
+                return [dict(do="ask", say="Already clicked.")]
+            return [dict(do="click", id=hint), dict(do="look")]
+        s = self.begin(w, plan)
+        s.ears.level, s.near, s.outcome = .08, .08, None
+        s.jobs.put((s.epoch, GAME, [("user", GAME)], None))
+        self.until(s, lambda: any(m.get("status") for m in s.pushed))
+        self.assertIn("No engines", s.terppilot.brain.prompts[1])
+        self.assertIn("Act promptly", s.terppilot.brain.prompts[1])
+        self.assertEqual(w.did, [])
+        self.assertEqual(s.pushed[-1]["status"], "ask")
+
+    def test_fair_play_at_final_dispatch_replans_before_any_click_or_drag(self):
+        for pending in ("square", "hint", "drag"):
+            with self.subTest(pending=pending):
+                w = Stage(True)
+                hint = len(w.rows)
+                w.rows[hint + 1] = dict(w.rows[hint], id=hint + 1)  # Stage marks the last row after a move
+                w.rows[hint] = dict(w.rows[1], id=hint, label="Get a hint")
+                prompts = []
+                selected = [] if pending == "drag" else ["Square " + PLAY[0]]
+                def steer():
+                    if len(prompts) == 1 + len(selected) and not s.terppilot.live_task.hints[0]:
+                        s.onset = time.perf_counter()
+                        s.deliver_turn("Without cheating.", s.onset, s.epoch, s.speech_cut, None)
+                def plan(prompt):
+                    prompts.append((prompt, list(w.did)))
+                    if len(prompts) > 1 + len(selected):
+                        return [dict(do="ask", say="Continue?")]
+                    if pending == "drag":
+                        a, b = [w.buttons.index(name) + 1 for name in PLAY[:2]]
+                        return [{"do": "drag", "from": a, "to": b}, dict(do="look")]
+                    if pending == "hint" and w.did:
+                        return [dict(do="click", id=hint), dict(do="look")]
+                    return play(w)
+                s = self.begin(w, plan)
+                s.ears.level, s.near, s.outcome = .08, .08, None
+                if pending == "drag":
+                    def serve(step, window):
+                        pair = [window.rows[step[k]] for k in ("from", "to")]
+                        steer()
+                        step.before_drag(*(window.point(row) for row in pair))
+                        window.did.extend(row["label"] for row in pair)
+                    part = Fake(DO={"drag"}, serve=serve)
+                    s.terppilot.host = Fake(addons={"strokes": part}, owner=lambda do: part if do == "drag" else None)
+                else:
+                    w.stir = steer
+                s.jobs.put((s.epoch, GAME, [("user", GAME)], None))
+                self.until(s, lambda: any(m.get("status") for m in s.pushed))
+                self.assertIn("No engines", prompts[-1][0])
+                self.assertEqual(prompts[-1][1], selected)
+                self.assertEqual(w.did, selected)
+                self.assertEqual(s.pushed[-1]["status"], "ask")
 
     def test_speaking_during_a_move_keeps_the_board_and_drops_the_outdated_action(self):
         w = Stage(True)
