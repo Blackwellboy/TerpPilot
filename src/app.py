@@ -1257,7 +1257,8 @@ class Session:
             again = self.ringing = bool(back is not False and not slept and not self.mode and not self.alone and time.monotonic() - self.opened > 20)
             self.log("dropped", why=str(why)[:200], again=again)
             self.finish(ASLEEP if slept else "The connection dropped. I call back when it is there" if again else "" if back is False else "The connection dropped. Press Talk to go on", kept=True)
-        end = time.monotonic() + BACK
+        last = time.monotonic()
+        end = last + BACK
         gone = lambda: self.state != "live" and self.call == call
         while again and gone():
             if not self.ringing:
@@ -1265,7 +1266,11 @@ class Session:
             if time.monotonic() > end:
                 self.ringing = False
                 return self.push(t="ended", why="The connection did not come back. Press Talk to go on", kept=True)
-            if not native.locked() and line.reaches(*parts.VOICE[1:]) and self.ringing:
+            there = not native.locked() and line.reaches(*parts.VOICE[1:])          # takes up to four seconds, and the PC can go to sleep in it
+            was, last = last, time.monotonic()
+            if last - was > 12:                 # it did, and watch_idle may notice only after this
+                self.ringing = False
+            if there and self.ringing and last <= end:
                 self.ringing = False
                 return gone() and self.push(t="again", back=True)
             time.sleep(1)

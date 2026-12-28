@@ -235,6 +235,13 @@ def call():
     rang = lambda: [m for m in seen if m["t"] == "again"]
     net.off(); check("it wants to call back", drop()); s.stop(); net.on(); time.sleep(2.5); check("Stop: it does not call back any more", not rang() and "do not call back" in texts("ended")[-1], texts("ended"))
     LOCKED[0] = True; drop(); time.sleep(2.5); check("the microphone does not open behind the lock screen", not rang()); LOCKED[0] = False; check("but once he is back", until(rang, 4))
+    looks, back, ahead = line.reaches, app.BACK, [0]; app.time = Fake(**vars(time)); app.time.monotonic = lambda: time.monotonic() + ahead[0]          # this clock runs on while the PC sleeps
+    def nap(there): ahead[0] += 30; line.reaches = lambda *a: True; return there
+    def falls(look): line.reaches = looks; until(lambda: s.tick and app.time.monotonic() - s.tick < 5); seen.clear(); s.start("v=0", None); s.opened -= 60; line.reaches = look; s.dropped("x", s.call); return rang(), texts("ended")[-1]
+    r = falls(lambda *a: True); check("the internet is there at once: it calls back", r[0], r)
+    r = falls(lambda *a: nap(True)); check("the PC sleeps while it looks for the internet: the microphone stays off", not r[0] and "do not call back" in r[1], r)
+    r = falls(lambda *a: nap(False)); check("  also when only the look after that finds it", not r[0] and "do not call back" in r[1], r)
+    app.BACK = .5; r = falls(lambda *a: time.sleep(1) or True); check("it is found when the two minutes are over: too late", not r[0] and "did not come back" in r[1], r); line.reaches, app.BACK, app.time = looks, back, time
     s.start("v=0", None); s.opened -= 60; box = []; threading.Thread(target=lambda: box.append(s.approve("Post", "Hello")), daemon=True).start(); until(lambda: s.pending); s.on_voice("said", dict(text="Post: Hello. Should I?", final=True)); check("the question was heard", s.pending["put"])
     s.dropped("x", s.call); s.start("v=0", None); s.settled("yes", time.perf_counter()); time.sleep(.3); check("a yes in the next call, before the question was asked there, is no yes", not box and s.pending, box)
     n = len(got("codex")); check("it is asked again there", until(lambda: any("Should I" in m["what"] for m in got("codex")[n:]), 5)); s.on_voice("said", dict(text="Post: Hello. Should I?", final=True)); s.settled("yes", time.perf_counter()); check("and then a yes counts", until(lambda: box, 2) == [True], box); return s
