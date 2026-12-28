@@ -56,8 +56,9 @@ def used(m):
 
 def lines(m, settings=None):
     """Its steps, with what the user set in them."""
-    is_ = settings or {k: o["is"] for k, o in m.get("options", {}).items()}
-    return [f"{n}. " + BLANK.sub(lambda b: " ".join(options.shown(is_[b[1]]).split()), x) for n, x in enumerate(m["steps"], 1)]
+    has = m.get("options", {})
+    is_ = settings or {k: o["is"] for k, o in has.items()}
+    return [f"{n}. " + BLANK.sub(lambda b: " ".join(options.filled(has[b[1]], is_[b[1]]).split()), x) for n, x in enumerate(m["steps"], 1)]
 
 
 def tries(m):
