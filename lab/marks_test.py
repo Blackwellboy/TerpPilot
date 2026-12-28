@@ -251,7 +251,7 @@ def posts():
 posts()
 
 def final_arrows():
-    """flowchart.txt sends 34 parts in six groups, then 17 in five for the arrows, callout and key."""
+    """flowchart.txt sends 29 parts in six groups, then 17 in five for the arrows, callout and key."""
     text = (Path(__file__).parent / "diagrams" / "flowchart.txt").read_text("utf-8")
     key = next(line[4:] for line in text.splitlines() if line.startswith("key "))
     for mode in ("missing", "partial", "complete"):
@@ -282,7 +282,7 @@ def final_arrows():
         else:
             check("only the whole flowchart succeeds: " + mode, mode == "complete" and d.script and not d.acks
                   and on == {m["id"] for m in d.made} and any(key in m["words"] for m in d.made))
-        check("body and final arrows need separate receipts: " + mode, pending == [(6, 34, False), (5, 17, True)], pending)
+        check("body and final arrows need separate receipts: " + mode, pending == [(6, 29, False), (5, 17, True)], pending)
 final_arrows()
 
 

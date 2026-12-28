@@ -76,16 +76,15 @@ def anew(cue):
 
 
 def renamed(step, old, new, have, will):
-    """This step with the routine's new name, if it runs that one, perhaps inside a "repeat" or an "if". Every other step stays as it is."""
+    """This step with the routine's new name, if it runs that one, perhaps inside a "repeat" or an "if". One that runs another still has to run that one. Every other step stays as it is."""
     cue = cues.parse(step, have) or {}
     if cue.get("kind") == "run":
-        if cue["name"] != old:
-            return step
-        now = re.sub(rf"(?i)(?<!\w){re.escape(old)}(?!\w)", lambda _: new, step, count=1)
-        for x in (now, f"run {new}", f"run the {new} routine"):         # "run focus" can be the name of another one
-            if (cues.parse(x, will) or {}).get("name") == new:
+        was = cue["name"]
+        to, now = (new, re.sub(rf"(?i)(?<!\w){re.escape(old)}(?!\w)", lambda _: new, step, count=1)) if was == old else (was, step)
+        for x in (now, f"run {to}", f"run the {to} routine"):           # "run focus" can be the name of another one
+            if (cues.parse(x, will) or {}).get("name") == to:
                 return x
-        raise Trouble(f"another routine runs {old} in the step {step!r}, and with the new name that would be something else")
+        raise Trouble(f"another routine runs {was} in the step {step!r}, and with the new name that would be something else")
     for k in ("what", "then", "other") if cue.get("kind") in ("repeat", "if") else ():
         part = cue.get(k)
         if part and (now := renamed(part, old, new, have, will)) != part:
@@ -612,7 +611,7 @@ class Runs:
         if not s:
             raise Trouble("there is no run of a routine to go on with")
         if how == "where":
-            return self.aloud(step, course.tell(run, self.on_way()))
+            return course.tell(run, self.on_way())
         if not sure:
             try:
                 todo = course.plan(run, how, at) if how not in ("pause", "forget") else []
@@ -636,7 +635,7 @@ class Runs:
                 raise Trouble("a routine was changed meanwhile, so I left it")
         if how == "forget":
             self.forget_run(run)
-            return self.aloud(step, "I forgot that run")
+            return "I forgot that run"
         return self.pick_up(how, at, ask_again=not sure)
 
     def same(self, r, s):
@@ -788,7 +787,7 @@ class Runs:
         self.run(dict(name=step["name"]), None, step["steps"])
         if self.lesson.open():
             self.host.say("I did not note that, because a part of a routine cannot be a step of another one yet.")
-        return self.aloud(step, step["says"])
+        return step["says"]
 
     def longer(self, step, _=None):
         """One long request of his, as a run without a name."""
@@ -799,9 +798,9 @@ class Runs:
         self.start("", [(ask, None, cues.parse(ask)) if (cues.parse(ask) or {}).get("kind") in ("wait", "until") else (ask, None, None) for ask in step["steps"]])
 
     def callers(self, old, new):
-        """The other routines that run this one, with its new name in those steps."""
+        """The other routines that change with a new name: those that run this one, and those with a step that would now start it instead. old: None for a new routine."""
         have = list(self.state["routines"])
-        will, out = [new if n == old else n for n in have], {}
+        will, out = [n for n in have if n != old] + [new], {}
         for name, r in self.state["routines"].items():
             if name != old and not r.get("taught") and (steps := [renamed(x, old, new, have, will) for x in r["steps"]]) != r["steps"]:
                 out[name] = dict(r, steps=steps)
@@ -814,13 +813,13 @@ class Runs:
         self.which = None
         if edit["act"] == "which":
             self.which = edit, time.time()
-            return self.aloud(step, edit["say"])
+            return edit["say"]
         name = edit["name"]
         if name not in self.state["routines"]:
             raise Trouble(f"there is no routine called {name}")
         steps, self.lately = self.steps(name), (name, time.time())
         if edit["act"] == "tell":
-            return self.aloud(step, amend.told(name, steps))
+            return amend.told(name, steps)
         try:
             new = amend.apply(steps, edit, self.state["routines"])
         except ValueError as e:
@@ -836,9 +835,9 @@ class Runs:
                     self.jot()
                 self.followed()
             self.lately = edit["new"], time.time()
-            return self.aloud(step, f"Okay, it is called {edit['new']} now" if edit["act"] == "rename" else f"Okay, {edit['new']} has the same steps")
+            return f"Okay, it is called {edit['new']} now" if edit["act"] == "rename" else f"Okay, {edit['new']} has the same steps"
         self.store(name, new)
-        return self.aloud(step, amend.told(name, new))
+        return amend.told(name, new)
 
     def taught(self, step, _=None):
         """A lesson: begun, told something, or ended with a new routine."""
@@ -848,7 +847,7 @@ class Runs:
         if getattr(self.host, "by_phone", False):              # what he teaches runs later as his own word
             raise Trouble("a routine is taught at the PC, not from the phone")
         if "start" in step:
-            return self.aloud(step, self.lesson.begin(step["start"]))
+            return self.lesson.begin(step["start"])
         text = self.lesson.do(step["edit"])
         if self.lesson.state == "ready":
             name, steps = self.lesson.name, self.lesson.steps()
@@ -862,7 +861,7 @@ class Runs:
             else:
                 self.lesson.end()
                 self.lately, text = (name, time.time()), f"Saved. {amend.told(name, steps)}"
-        return self.aloud(step, text)
+        return text
 
     def lesson_noted(self, request, result, private):
         """A request is finished: is it a step of the lesson that is going on?"""

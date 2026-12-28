@@ -2,6 +2,9 @@
 # Verbs are here twice: "åbn" is the order, "åbne" stands behind "kan du". "åben" is how the ears often write the first one.
 
 [da]
+local_sources = ["i min mail", "i mine mails", "i mine egne mails", "i min e-mail", "i mine e-mails", "i min indbakke", "i mine noter", "mine mails igennem"]
+local_verbs = ["søg", "søge", "find", "gennemgå", "gå mine mails igennem"]
+search_lessons = ["google hvordan jeg søger {source}", "google hvordan man søger {source}"]
 ordinary = ["alt"]
 before = ["først", "inden", "forinden"]
 name = "Dansk"
