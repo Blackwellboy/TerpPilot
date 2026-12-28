@@ -627,6 +627,7 @@ blank = "leeg vak"
 [nl.cards]
 "Send to Hermes in T3 Code" = "Naar Hermes in T3 Code sturen"
 "Send to Hermes Agent" = "Naar Hermes Agent sturen"
+"Send to T3 Code" = "Naar T3 Code sturen"
 "Start a Hermes thread in T3 Code" = "Een thread met Hermes starten in T3 Code"
 "Start a chat in Hermes Agent" = "Een chat starten in Hermes Agent"
 "Stop Hermes in {}" = "Hermes stoppen in {}"
