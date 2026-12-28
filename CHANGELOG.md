@@ -51,6 +51,11 @@ The biggest step so far. It understands what you point at, speaks five more lang
 ### Fixed
 
 - **"What changed since I last looked" keeps your inbox and a mail apart.** After you had opened a mail in Gmail, every mail in the inbox could be told as new.
+- **A half-ticked box is not taken for an empty one.** The box above a list is half ticked when only some of the list are. Asked to untick it, TerpPilot found nothing to do. Now it unticks it and checks that. If the box is one that needs your yes, it still asks.
+- **A message to an agent that you take back in the same breath is not sent at once.** "Tell the login thread to run the tests, scratch that" or "..., let me see it first" could go out anyway. Now you see the message first.
+- **A password in the name of a chat is not read out.** A chat can be called after the first thing you wrote there. The question before a message goes to it now leaves out a key or password in that name.
+- **A short message to one of your agents goes out in your words, or you see it first.** With "Tell Codex to send the report" the model could send up to three other words, such as "Publish all results online", without a question. The same went for a "do not" that got lost.
+- **An older file is no longer taken for the download you just started.** With "Download the invoice and move it to documents", a site that needed more than three seconds got you the newest file that was already there. Now it waits for the new one, and tells you when none comes.
 - **One question about what happened while TerpPilot was closed.** Let a watched file finish and a planned request come due while it is closed. On opening it again, the last file's follow-up could come in a separate question.
 - **A search helper that starts late shuts down too.** Start offline, reconnect and quit just as the connection comes back. The helper could stay running after you quit.
 - **Long strings of commands are read faster.** Try saying "Turn it up and turn it up and turn it up" with more steps after it.
