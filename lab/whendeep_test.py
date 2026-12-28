@@ -152,6 +152,17 @@ def once():
                         step = asked(text, now); yield (text, str(now)), step is None or step.get("on") == day.isoformat() and step.get("for") in ("to water the plants", None), step
     many("a date in short or in numbers: that day or a question, and never today", typed(), 20000)
 
+    def half_days():
+        """The same with a part of the day or a number behind it, and the hour with its zero."""
+        for now in NOWS:
+            for n in (1, 2, 5, 6, 13, 40):
+                day = now.date() + D * n; mon, long, d, week = MONTHS[day.month][:3], MONTHS[day.month], day.day, WEEK[day.weekday()]
+                for name in [f"{week} in the evening"] * (n < 7) + [f"on {x} {part}" for x in (f"{mon} {d}", f"{long} {d}", f"{day.month}/{d}/{day.year}", f"{day.month}/{d}") for part in ("in the evening", "at night")] + [f"on the evening of {mon} {d}", f"on {week[:3]} {st(d)}", f"on {week[:3]} the {st(d)}", f"on {week} the {st(d)} in the evening"] \
+                        + [f"on {week[:3]} evening", f"{week[:3]} evening", f"on {week[:3]} night", f"on {week} in the evening", f"on the evening of {week[:3]}"] * (n < 7):
+                    for text in (f"remind me to water the plants {name} at 06:30 PM", f"at 06:30 PM remind me to water the plants {name}", f"remind me at 6:30 pm to water the plants {name}", f"set an alarm for {name.removeprefix('on ')} at 06:30 PM"):
+                        step = asked(text, now); yield (text, str(now)), step is None or step.get("on") == day.isoformat() and step.get("for") in ("to water the plants", None), step
+    many("and so are the evening of that day, and the weekday with its number", half_days(), 10000)
+
     def twelve():
         for now in NOWS:
             for n in (0, 1, 3, 9):
