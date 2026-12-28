@@ -322,7 +322,12 @@ def over():
     how(steps=[note("numbers"), end]); s.answer(True, "test"); a(); time.sleep(2.5); check("every five minutes, behind one open question for half an hour: it runs once, not seven times", did == ["asked", "post", "numbers"], did); said = [t for t in texts("saying") if "6 times" in t]
     check("and he hears once that the others were left out", len(said) == 1, texts("saying")); x["next"] = time.time(); h.due(); time.sleep(1.5); check("the next one runs as always", did.count("numbers") == 2, did)
     put([note("post", asks=1), end]); a = later(s, "post it"); until(lambda: s.pending); x["next"] = time.time(); h.due(); time.sleep(.3); h.clicked(dict(t="habit", do="remove", id=1)); how(steps=[note("numbers"), end]); s.answer(True, "test"); a(); time.sleep(1.5)
-    check("he takes it off the list while it still waits in line: it does not run any more", did == ["asked", "post"] and not h.going, (did, h.going)); h.close(); s.host.addons.pop("habits"); return s
+    check("he takes it off the list while it still waits in line: it does not run any more", did == ["asked", "post"] and not h.going, (did, h.going))
+    spoken = []; how(); s.voice.say, s.state, s.asked = lambda t, *a, **k: spoken.append(t), "live", (time.perf_counter(),) * 2
+    for talk in ([], [("user", "what is a haiku?"), ("assistant", "A short poem.")]):
+        s.host.timers.add(600, "pasta"); spoken.clear(); seen.clear(); s.recent = [*talk, ("user", "cancel the pasta timer")]; s.jobs.put((s.epoch, "cancel the pasta timer", s.recent[-8:], None)); until(lambda: texts("result")); time.sleep(.3)
+        check(f"a timer is cancelled, after {len(talk)} lines of talk: he hears it once", spoken == ["Okay, I cancelled the pasta timer."] and not s.host.timers.list, spoken)
+    h.close(); s.host.addons.pop("habits"); return s
 
 
 def forgets():

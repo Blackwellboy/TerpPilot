@@ -211,10 +211,13 @@ _BEFORE_VERB = rf"(?:(?:{_INTRO}|{_FRAME}|i want to|i need to|i(?:['’]d| would
 _MISSING = re.compile(_BEFORE_VERB + r"play (?:me |us )?(?:a |an |the |some )?(?:song|songs|music|track|album|something) by")
 _REMINDER = re.compile(_BEFORE_VERB + r"remind me (.+)")
 _LOOKUP = re.compile(_BEFORE_VERB + r"(?:find(?: me| us)?|locate|look (?:up|for)|search for|show me)\b")
+# Parallel articles distinguish "a lake and a ..." from "vitamin B and A".
+_DIFFERENCE = re.compile(rf"(?:{_INTRO} )*(?:what(?: is|'s)|(?:{_FRAME} )?(?:explain|tell me|show me)) "
+                         r"the difference between (?:a|an|the) .+ and (?:a|an|the)")
 _LOOKUP_QUESTION = re.compile(rf"^(?:{_INTRO} )*(?:(?:is|are|was|were|does|did) |do (?:i|we|you|they|the|any)\b|"
                               r"(?:can|could|would|should|will|have|has) (?:i|we|you|they|he|she|it|that|this|there|the|a|an|any)\b)")
 _NEEDS_NOUN = re.compile(r"\b(?:(?:a|an|the) (?:specific|particular|certain|different|basic|simple)"
-                         r"|(?:instead of|rather than) (?:just )?doing (?:a|an|the)"
+                         r"|(?:instead of|rather than) (?:just doing|doing(?: just)?) (?:a|an|the)"
                          r"|(?P<comparison>\w+ than(?: (?:a|an|the))?))$")
 _POSTPONE = re.compile(r"\bbut not (?:(?:right |just )?now|today|tonight|this time|at the moment)(?: please| thanks)?$")
 # After an unfinished search these can begin a noun phrase. A standalone
@@ -250,25 +253,31 @@ def starter(text: str) -> bool:
     return bool(_STARTER.fullmatch(line) or _PAUSED_LEAD.fullmatch(line))
 
 
+def _unhummed(line: str) -> str:
+    """Ignore hesitations for matching only. Keep the transcript, including a slow "a" heard as "uh"."""
+    tail = line.split()
+    while tail and tail[-1] != "er" and _HUMS.fullmatch(tail[-1]):  # "find the ER" is complete
+        tail.pop()
+    return " ".join(tail)
+
+
 def search_fragment(text: str) -> bool:
     """An empty search or a qualifier whose noun is still to come."""
     line = clean(text)
     lookup = _LOOKUP.match(line)
     if _QUOTE.search(text):
         return False
-    # A third speech segment may supply the noun in “find … copy … shops”.
+    if _DIFFERENCE.fullmatch(line):
+        return True
+    line = _unhummed(line)
     if lookup:
+        # A third speech segment may supply the noun in “find … copy … shops”.
         line = re.sub(r" (?:copy|print|open)$", "", line)
     if lookup and line[lookup.end():] in ("", " a", " an", " the"):
         return True
     missing = _NEEDS_NOUN.search(line)
     if lookup and not missing:
-        # A thinking sound after the comparison is still a pause. Keep
-        # the original transcript intact for the eventual request.
-        tail = line.split()
-        while tail and _HUMS.fullmatch(tail[-1]):
-            tail.pop()
-        missing = re.search(r"\b(?:instead of|rather than|versus|vs)(?: just(?: doing)?)?(?: (?:a|an|the))?$", " ".join(tail))
+        missing = re.search(r"\b(?:instead of|rather than|versus|vs)(?: just(?: doing)?| doing(?: just)?)?(?: (?:a|an|the))?$", line)
         if missing and not any(w not in ("a", "an", "the") and not _HUMS.fullmatch(w)
                                for w in words(line[lookup.end():missing.start()])):
             return False
@@ -341,6 +350,21 @@ def _scheduled_subject(lead: str) -> bool:
     return bool(when.read(lead[schedule.end():]))
 
 
+def _new_order_after_search(line: str) -> bool:
+    """Distinguish a new instruction from a subject like 'rename tools' or 'alarm clocks'."""
+    line = re.sub(rf"^(?:{_INTRO} )+", "", line)
+    if re.fullmatch(r"rename .+ to .+", line):
+        return True
+    if not line.startswith(("start ", "wake me ", "snooze ", "in ")):
+        return False
+    from . import when
+    if line.startswith("snooze "):
+        return bool(re.fullmatch(rf"snooze(?: (?:it|that|this|the (?:alarm|timer|reminder)))? for {when.SPANS}", line))
+    if line.startswith("in ") and " remind me " not in line:
+        return False
+    return bool(when.clock(line) or when.asked(line))
+
+
 def whole(begun: str, rest: str) -> str:
     """"Open", a pause, "the browser": one request. What begins anew stands by itself."""
     before, after = clean(begun), clean(rest)
@@ -377,7 +401,7 @@ def whole(begun: str, rest: str) -> str:
                 if part not in ("well", "oh") and not _HUMS.fullmatch(part):
                     after = " ".join(parts[i:])
                     break
-        if lookup and _LOOKUP_QUESTION.match(after):
+        if lookup and (_LOOKUP_QUESTION.match(after) or _new_order_after_search(after)):
             return rest
         # "But not now" postpones the search unless it qualifies a schedule
         # like "restaurant open tomorrow". New orders and refusals still win below.
@@ -402,10 +426,11 @@ def whole(begun: str, rest: str) -> str:
             return rest
         if lookup and (_SEARCH_TERM.match(after) or re.match(r"(?i)^open[-‑]source\b", rest.lstrip())):
             return first + " " + rest.strip()
-        modifier = lookup and _NEEDS_NOUN.search(before)
+        qualifier = _unhummed(before) if lookup else ""
+        modifier = _NEEDS_NOUN.search(qualifier)
         # "Doing a basic search on ..." uses search as a noun. An explicit
         # new instruction such as "Actually, search for ..." already won above.
-        if modifier and (after == "search" or re.search(r"\bdoing (?:a|the) \w+$", before) and after.startswith("search ")):
+        if modifier and (after == "search" or re.search(r"\bdoing (?:just )?(?:a|the) \w+$", qualifier) and after.startswith("search ")):
             return first + " " + rest.strip()
         if (missing or reminder or lookup) and (_ANEW.match(after) or _OTHER_ORDER.match(after)):
             return first + link + rest.strip() if reminder else rest

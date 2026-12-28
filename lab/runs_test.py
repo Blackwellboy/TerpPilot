@@ -63,7 +63,9 @@ def say(h, text):
     """As the program does it: the short way if there is one, and then he is told, and the request is noted."""
     h.host.said, step = text, h.quick(text)
     if not step: h.touched = False; h.noted(text, dict(status="done", steps=[dict(do="click")])); return None
-    try: back = h.serve(dict(step))
+    try:
+        back = h.serve(dict(step))
+        if step.get("aloud"): h.host.told.append(back)          # the app says what comes back
     except Trouble as e: back = e
     h.noted(text, dict(status="done", steps=[step]))
     return back

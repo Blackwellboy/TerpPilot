@@ -17,6 +17,7 @@ import ctypes.wintypes
 import glob
 import hashlib
 import json
+import math
 import os
 import re
 import time
@@ -25,7 +26,7 @@ from typing import List, Optional
 
 from .. import procs
 from ..core import (IDLE, NEEDS_YOU, WORKING, Adapter, ConnectError, History, NotOpen, ThreadList, frame_text, parse_frame,
-                    receipt_for, rest_state, strip_frame)
+                    receipt_for, rest_state, strip_frame, when)
 
 _TAIL_BYTES = 1_500_000
 _ENVELOPE = re.compile(r'^<cross-session-message([^>]*)>\n(.*)\n</cross-session-message>\s*$', re.S)
@@ -198,7 +199,9 @@ class ClaudeAdapter(Adapter):
     @staticmethod
     def _rest(rec: dict, changed) -> str:
         """Not working. The app's own summary of the last turn says whether it stopped because it needs its human."""
-        last = rec.get("postTurnSummary") or {}
+        last = rec.get("postTurnSummary")
+        if not isinstance(last, dict):
+            last = {}
         if last.get("status_category") == "blocked" or last.get("needs_action") or last.get("asks_user"):
             return NEEDS_YOU
         return rest_state(changed)
@@ -208,13 +211,25 @@ class ClaudeAdapter(Adapter):
         live = self._entries()
         rows = [self._conv(r, recs.get(r.get("hostSessionId"))) for r in live]
         open_ = {r.get("hostSessionId") for r in live} | {r.get("sessionId") for r in live}
-        for k, r in recs.items():                   # in the app's list, but closed: readable, not reachable
-            if k in open_ or r.get("cliSessionId") in open_ or not r.get("cliSessionId") \
-                    or time.time() - (r.get("lastActivityAt") or 0) / 1000 > _SLEEPS:
+        # Compare eligible closed chats on one clock, before applying the limit.
+        now, closed = time.time(), []
+        for k, r in recs.items():
+            sid = r.get("cliSessionId")
+            if k in open_ or not isinstance(sid, str) or not sid.strip() or sid in open_:
                 continue
+            stamp = r.get("lastActivityAt")
+            if isinstance(stamp, str) and re.fullmatch(r"[0-9]{10}(?:[0-9]{3})?", stamp):
+                stamp = int(stamp)
+            try:
+                age = now - when(stamp)
+            except (OSError, OverflowError, ValueError):  # one date out of range must not hide the other chats
+                continue
+            if math.isfinite(age) and age <= _SLEEPS:
+                closed.append((age, k, r, stamp))
+        for age, k, r, stamp in sorted(closed, key=lambda x: x[0]):
             rows.append({"app": "claude", "id": r["cliSessionId"], "title": r.get("title") or "(unnamed)", "status": "closed",
-                         "state": self._rest(r, r["lastActivityAt"]) if time.time() - r["lastActivityAt"] / 1000 < 86400 else IDLE,
-                         "updated": r["lastActivityAt"], "steps": 0, "extra": r.get("cwd") or "", "kind": "claude-desktop",
+                         "state": self._rest(r, stamp) if age < 86400 else IDLE,
+                         "updated": stamp, "steps": 0, "extra": r.get("cwd") or "", "kind": "claude-desktop",
                          "_pid": 0, "_regfile": "", "_binding": ["desktop", k] if r.get("title") else None})
         return ThreadList(rows, len(rows), partial=live.partial)
 

@@ -6,7 +6,7 @@ import sys, time
 from pathlib import Path
 from types import SimpleNamespace as Fake
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src")]; sys.stdout.reconfigure(encoding="utf-8")
-import native, page, pickers, pilot, privacy, sent
+import native, page, pickers, pilot, privacy, reflex, sent
 bad = []
 
 
@@ -152,10 +152,13 @@ def says():
     b = "\u00a0"; song = "Mi canción: uno - YouTube"
     loud = [song + x for x in (" - Audio playing", " – Audiowiedergabe", ": reproducción de audio", f"{b}–{b}Lecture audio", " - Riproduzione audio in corso", " - Reprodução de áudio", " – áudio em reprodução", f" – Audiowiedergabe{b}– Teil der Gruppe Musik")]
     still = [song + x for x in ("", " – stummgeschaltet", ": audio silenciado", f"{b}–{b}Son coupé", " - Audio disattivato", " - Áudio desativado", f"{b}– Teil der Gruppe Musik", ": parte del grupo Música", " – Fait partie du groupe Musique", " - Parte del gruppo Musica", ": parte do grupo Música", f"{b}– angepinnt", ": fijado", " - Épinglée", " (fixada)",
-             " - Video playing in picture-in-picture mode", f" – Vidéo diffusée en mode{b}PIP", " - Inactive tab", f" - Inactive tab - 135{b}MB freed up", f"{b}– Inaktiver Tab{b}– 84{b}MB freigegeben", f"{b}– Hohe Arbeitsspeichernutzung{b}– 1,2{b}GB", " - Desktop content shared", f"{b}: autorisation demandée, appuyez sur F6 pour répondre")]
+             " - Video playing in picture-in-picture mode", " - Memory usage - 90 MB", f" - Pinned - High memory usage - 1.2{b}GB", f" – Vidéo diffusée en mode{b}PIP", " - Inactive tab", f" - Inactive tab - 135{b}MB freed up", f"{b}– Inaktiver Tab{b}– 84{b}MB freigegeben", f"{b}– Hohe Arbeitsspeichernutzung{b}– 1,2{b}GB", " - Desktop content shared", f"{b}: autorisation demandée, appuyez sur F6 pour répondre")]
     got = [x for x in loud + still if page.tab_name(x) != song] + [x for x in ("Guia inativa em " + song, f"Uso de memoria de {song}: 90{b}MB") if page.tab_name(x) != song]; check("a tab is called what its page is called, whatever the browser adds in his language", not got, got)
     got = [x for x in loud if not page.sounds(x)], [x for x in still if page.sounds(x)]; check("  and which one makes sound is known in each of them", got == ([], []), got)
     got = [x for x in ("Android: uso de memoria en apps - Google", "Kurs: Audiowiedergabe in Python - YouTube", "News: Audio", "Contenido compartido: reglas del grupo", "Mein Teil: Gruppe", "") if page.tab_name(x) != x or page.sounds(x)]; check("  a page that only talks of such things keeps its name", not got, got)
+    pages = "Python - Memory usage - Profiling guide", "Python - Memory usage - Benchmark report", "Redis - Memory usage", "Redis - High memory usage - 3 fixes"
+    got = [x for x in pages for more in ("", " - Audio playing", " - Memory usage - 90 MB") if page.tab_name(x + more) != x]; check("  so does one about memory usage, which has no size behind it", not got, got)
+    got = reflex.tab_with("benchmark report", [dict(label=page.tab_name(x), selected=False) for x in pages]); check("  and it is found by the end of its title", got and got["label"] == pages[1], got)
     import surf
     def level(name): return surf.Surf.level(None, Fake(at=dict(window_id=5), fox=False))
     def sized(cls):

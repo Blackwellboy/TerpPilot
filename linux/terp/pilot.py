@@ -156,7 +156,7 @@ def told(step: Step, name: str = "") -> str:
         case "go": return f"Went to {get('name') or urlsplit(get('url')).hostname or 'a page'}"
         case "window": return f"Switched to {n}" if n else "Changed window"
         case "mark": return f"Marked {n or 'it'}"
-        case "timer": return "Cancelled the timer" if step.get("cancel") is not None else "Looked at the timers" if step.get("list") else "Set an alarm" if step.get("alarm") else "Set a timer"
+        case "timer": return "Changed the timer" if step.get("correcting") else "Cancelled the timer" if step.get("cancel") is not None else "Looked at the timers" if step.get("list") else "Set an alarm" if step.get("alarm") else "Set a timer"
         case "remember": return "Remembered that"
         case "forget": return "Forgot that"
         case "private": return "Looked up what is private" if boolean(step.get("list")) else "Looks there again" if boolean(step.get("off")) else "Keeps out of it"
@@ -396,6 +396,7 @@ class Pilot:
         self._draft: tuple[Screen, int, str, str] | None = None     # the last thing done, if that was writing in a box. Only that can be erased without a model
         self._marked = False
         self._last_goal = ""
+        self._last_timer: tuple[str, float] | None = None
         self._open_question = self._replying = False                # the last job ended with a question of ours, and this one may be the answer
         self._local_question = self._local_goal = False
         self._number_question = self._number_goal = None
@@ -589,6 +590,7 @@ class Pilot:
             return self._finish("stopped")
         if self.gate is None:
             return self._finish("error", "The part of me that asks before something happens is missing, so I do nothing.")
+        timer = None
         try:
             if typing is not None:
                 return None if quick else self._paused_type(*typing)
@@ -633,6 +635,8 @@ class Pilot:
                                         r"(?:as )?(?:white|black)(?: (?:and|or) (?:white|black))?", answer)):
                     return self._finish("ask", "I didn't get one clear side. Please ask again with the side you want me to play.")
             result = work() if work else self._run(after[0] if after else goal, talk, quick, picture, draft, final_correction, from_voice)
+            if result and result.status == "done" and self._direct and not self.used_model and len(self.ran) == 1:
+                timer = getattr(self.ran[0], "timer_receipt", None)
             if after and result:
                 return self._after_report(result, after[1])
             # A successful microphone preview can be the only execution of
@@ -653,7 +657,9 @@ class Pilot:
             return self._finish("stopped") if self.halted else self._finish("unproven" if isinstance(e, Unsure) else "error", self._plainly(e))
         finally:
             if not quick and not guest:
-                self._last_goal = goal
+                with self.lock:
+                    self._last_goal = goal
+                    self._last_timer = timer if epoch == self._open_epoch and not self.halted else None
 
     def _after_report(self, result: Told, app: str) -> Told:
         # Same job and Stop event, but only the owner's final clause goes
@@ -2619,7 +2625,7 @@ class Pilot:
 
     def _serve(self, step: Step) -> None:
         self._check()
-        t = time.monotonic()
+        t, back = time.monotonic(), ""
         if step.act == "watch":
             return self._watch(step)
         if step.act == "undo":
@@ -2627,13 +2633,15 @@ class Pilot:
         else:
             if self.services is None:
                 raise Trouble(f"{step.act} is not available here")
+            if step.act == "timer" and step.get("correcting"):
+                step.timer_receipt = self._last_timer if not self.guest and not self.used_model else None
             back = self.services.serve(step, self._real())
             if back:
                 self.told.append(back[:4000])
                 self.heard.add(back)
         self.ran.append(step)
         self.served += 1
-        self._note(told(step), t)
+        self._note("Made it quiet" if back and step.act == "timer" and step.get("cancel") and not step.get("correcting") else told(step), t)
 
     # ---- the planner ----
 
@@ -2877,7 +2885,7 @@ class Pilot:
         """Stop, hang-up, lock and clearing history invalidate pending references."""
         with self.lock:
             self._side_question = None
-            self._last_open = None
+            self._last_open = self._last_timer = None
             self._open_epoch += 1
 
     @staticmethod

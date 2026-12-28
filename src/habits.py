@@ -948,12 +948,6 @@ After these, end with done and no expect.'''
                                        some([f"{short(x['text'], 60)}, {x['about']}" for x in got["schedules"]], "thing scheduled", "things scheduled"),
                                        some([x["name"] for x in got["routines"]], "routine", "routines")))) or "Nothing right now: no watchers, schedules or routines"
         self.show()
-        return self.aloud(step, text)
-
-    def aloud(self, step, text):
-        """A short command is over in silence when he can see what it did, and this cannot be seen. If he asked for words, he gets them anyway."""
-        if step.get("aloud") and not words.wants_words(self.host.said or ""):
-            self.host.say(text if text.endswith(("?", "!")) else text.rstrip(".") + ".")
         return text
 
     def clocks(self, step, _):
@@ -984,13 +978,13 @@ After these, end with done and no expect.'''
                 raise Trouble("it has rung already")
             undo.note(self.host, "timer", "what I cancelled", lambda: [self.timers.again(t) for t in mine] and None)
             name = lambda t: f"{'' if t['what'] == 'Alarm' else t['what'] + ' '}alarm for {clock(t['at'], not when.often(t))}{self.timers.often(t)}" if t.get("kind") == "alarm" else f"reminder {t['what']}" if t.get("kind") or t["what"].startswith("to ") else "timer" if t["what"] == "Timer" else f"{t['what']} timer"
-            return self.aloud(step, f"Okay, I cancelled {'the ' + name(mine[0]) if len(mine) == 1 else 'all ' + str(len(mine)) + ' of them'}.")
+            return f"Okay, I cancelled {'the ' + name(mine[0]) if len(mine) == 1 else 'all ' + str(len(mine)) + ' of them'}."
         if step.get("cancel"):
             old = self.timers.cancel(step["cancel"], lambda t: self.host.approve(f"Take this off the schedule, {when.at_times(t)}", t["what"]),
                                      order=self.host.said)
             undo.note(self.host, "timer", f"the timer {old['what']}", lambda: self.timers.again(old) and None)
             what = old["what"]
-            return self.aloud(step, "Okay, I cancelled the " + ("timer." if what == "Timer" else f"reminder {what}." if what.startswith("to ") else f"{what} timer."))
+            return "Okay, I cancelled the " + ("timer." if what == "Timer" else f"reminder {what}." if what.startswith("to ") else f"{what} timer.")
         return self.timers.said([t for t in self.timers.all if when.matches_name(t, str(step.get("what") or ""))])
 
     def changes(self, said):
@@ -1021,7 +1015,7 @@ After these, end with done and no expect.'''
             rows.sort(key=lambda t: t.get("left") or t["at"] - time.time())
             one = rows[0]["what"].removeprefix("to ") if rows[0]["what"] != rows[1]["what"] else "first" if rows[0]["what"] == "Timer" else "first " + rows[0]["what"].removeprefix("to ")
             like = {"more": f"add {lasting(by)} to", "less": f"take {lasting(by)} off", "pause": "pause", "on": "carry on with"}[act]
-            return self.aloud(step, f"I changed nothing, because {len(rows)} timers fit: " + "; ".join(f"{t['what']}, {'paused with ' if 'left' in t else ''}{lasting(t.get('left') or t['at'] - time.time())} left" for t in rows) + f'. Say which one, such as "{like} the {one} timer"')
+            return f"I changed nothing, because {len(rows)} timers fit: " + "; ".join(f"{t['what']}, {'paused with ' if 'left' in t else ''}{lasting(t.get('left') or t['at'] - time.time())} left" for t in rows) + f'. Say which one, such as "{like} the {one} timer"'
         out, done = [], []
         for t in rows:
             now, new = time.time(), None
@@ -1055,7 +1049,7 @@ After these, end with done and no expect.'''
         if done:
             timers.mention([new for _, new in done])
             undo.note(self.host, "timer", " ".join(f"{cap(named(t))} {'is as it was' if act in ('more', 'less') else 'goes on' if act == 'pause' else 'is paused again'}." for t, _ in done), lambda: self.unalter(done))
-        return self.aloud(step, ("Okay. " if done else "") + ". ".join(out) + (". " + UNSURE if late else ""))
+        return ("Okay. " if done else "") + ". ".join(out) + (". " + UNSURE if late else "")
 
     def unalter(self, done):
         """"Undo that": the time it had before, or it runs or stands again from where it is now."""
@@ -1092,9 +1086,15 @@ After these, end with done and no expect.'''
                 return t
 
     @staticmethod
+    def hour(x):
+        """The time of day he said for it. When the clocks go forward the next one may be at 3:30, but every day is still 2:30."""
+        at = x.get("days") and when.on_clock(x.get("at"))
+        return dt.time(*map(int, at.split(":"))) if at else dt.datetime.fromtimestamp(x["next"]).time()
+
+    @staticmethod
     def when(x):
-        t = time.localtime(x["next"])
-        clock = (time.strftime("%I:%M %p", t).lstrip("0") if tongue.code == "en" else f"{t.tm_hour}:{t.tm_min:02}") + ", also when I am closed" * bool(x.get("wakes"))
+        t, at = time.localtime(x["next"]), Habits.hour(x)
+        clock = (at.strftime("%I:%M %p").lstrip("0") if tongue.code == "en" else f"{at.hour}:{at.minute:02}") + ", also when I am closed" * bool(x.get("wakes"))
         if x.get("every"):
             return f"every {x['every']:g} minutes"
         if x.get("days"):
@@ -1124,7 +1124,12 @@ After these, end with done and no expect.'''
                 if not x["days"]:
                     raise Trouble("it needs days, such as weekdays or mon")
             try:
-                x["next"] = dt.datetime.fromisoformat(f"{step['on']}T{x['at']}").timestamp() if step.get("on") else self.following(x, now)
+                day = dt.datetime.fromisoformat(f"{step.get('on') or dt.datetime.fromtimestamp(now).date()}T{x['at']}")
+                if step.get("on") and days and day.weekday() not in x["days"]:
+                    raise Trouble("that date is not one of the chosen days")
+                x["next"] = day.timestamp() if step.get("on") else self.following(x, now)
+                if day.timestamp() <= now < (again := day.replace(fold=1).timestamp()) and day.weekday() in x.get("days", SPANS["daily"]):
+                    x["next"] = again           # the night the clocks go back has this time twice, and only the first one is over, see when.row
             except ValueError:
                 raise Trouble("that is not a date")
             if x["next"] <= now:
@@ -1304,8 +1309,15 @@ After these, end with done and no expect.'''
             for i in there - want.keys():
                 self.starter.drop(i)
             for i in want.keys() - there:           # one that is there stays as it is: he may have switched it off in Windows
-                at, days = dt.datetime.fromtimestamp(want[i]["next"]), want[i].get("days")
+                at, days = dt.datetime.combine(dt.datetime.fromtimestamp(want[i]["next"]), self.hour(want[i])), want[i].get("days")      # a time that is left out when the clocks go forward: Windows starts it right after the gap
                 first = at - EARLY
+                if not days:
+                    # One-off leads are elapsed minutes. The local clock can jump
+                    # across the lead or display the same minute twice.
+                    lead = want[i]["next"] - EARLY.total_seconds()
+                    first = dt.datetime.fromtimestamp(lead)
+                    if first.replace(fold=0).timestamp() != first.replace(fold=1).timestamp():
+                        first = dt.datetime.fromtimestamp(lead, dt.timezone.utc)
                 days = days and [(d - (first.date() < at.date())) % 7 for d in days]           # just after midnight: Windows starts it the evening before
                 self.starter.put(i, scheduler.xml([scheduler.quiet(), str(Path(scheduler.__file__).resolve()), "wake"], "Starts TerpPilot for something you planned. To end it, take that off TerpPilot's schedule.", days, first, late=False))
             self.woken = set(want)
@@ -1604,7 +1616,7 @@ After these, end with done and no expect.'''
         self.note("watchers", gone, False)
         k.SetEvent(self.wake)
         self.show()
-        return self.aloud(step, f"Okay, I stopped watching for {gone[0]['what']}." if len(gone) == 1 else f"Okay, I stopped watching all {len(gone)}.")
+        return f"Okay, I stopped watching for {gone[0]['what']}." if len(gone) == 1 else f"Okay, I stopped watching all {len(gone)}."
 
     # ---- watchers: waiting -------------------------------------------------
     def loop(self):

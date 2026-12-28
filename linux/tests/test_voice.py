@@ -724,12 +724,19 @@ def test_continues_after_a_pause(hearing, lead, complete):
     assert until(lambda: [x for x in got if x[1]]) == [(complete, True)]
 
 
-@pytest.mark.parametrize("tail", [("12 gig GPU instead of just doing a basic", "search?"),
-                                  ("12 gig GPU instead of just doing a", "basic search?")])
-def test_thinking_pauses_make_four_transcripts_but_one_request(hearing, tail):
+@pytest.mark.parametrize("parts", [
+    ("Are you able to find", "A specific", "12 gig GPU instead of just doing a basic", "search?"),
+    ("Are you able to find", "A specific", "12 gig GPU instead of just doing a", "basic search?"),
+    ("Are you able to find", "a specific", "twelve gig GPU instead of doing just a", "basic search"),
+    ("Can you find uh", "good pancake recipe"),
+    ("Are you able to find", "A specific", "twelve gig GPU instead of doing just a", "basic search?"),
+    ("Can you find uh", "good pancake recipe."),
+    ("Find a GPU instead of doing just a basic uh", "search on the web"),
+    ("What is the difference between a lake and a", "pond"),
+])
+def test_thinking_pauses_make_separate_transcripts_but_one_request(hearing, parts):
     from terp.app import Assistant
 
-    parts = ("Are you able to find", "A specific", *tail)
     requests = []
     a = Assistant(SimpleNamespace(settings={}, pilot=None, services=None, voice=None, routine=lambda t: None))
     a.open, a.phase, a._request = True, "listening", requests.append

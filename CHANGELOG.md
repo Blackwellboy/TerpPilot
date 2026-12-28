@@ -2,6 +2,32 @@
 
 Every release, the newest first. To get it, say "update yourself", or close TerpPilot and run `update.cmd` (before 0.5.0 only that): your settings and history stay. `.venv\Scripts\python src\doctor.py --report` says which one you have.
 
+### Windows updates since 0.5.0
+
+- **A cancelled timer is confirmed once.** While you talk with it, "Cancel the pasta timer", "five more minutes" and "stop watching" were answered twice with the same sentence.
+- **"In 2 hours" and "the 3 things" are not a time of day.** In Japanese, a reminder in two hours was set for two o'clock. In Spanish, "remind me of the 3 things I have to buy" was set for three. Now the model reads such a sentence.
+- **A birthday in 85 is in 1985.** In a date field, "3/14/85" became 2085. Two digits from 50 to 99 now mean the 1900s. If the field hides the century, Pilot leaves it alone.
+- **A page about memory usage keeps its whole title.** Two tabs called "Python - Memory usage - Profiling guide" and "Python - Memory usage - Benchmark report" were both read as "Python", so "go to the tab with the benchmark report" could miss it.
+- **Plan A is not plan B in what TerpPilot remembers.** Asking about one, or having it forgotten, took the other along. The same goes for version 2.0 and 2.0.1.
+- **What you planned keeps its time when the clocks change.** Asked for the day before the clocks go forward, "open my calendar every day at 2:30, even when you are closed" was shown as 3:30, and Windows was told to start TerpPilot for it at 3:28 on all the days after, too. And in the hour that comes twice in autumn, "every day at 1:30" begins with the 1:30 that is still ahead, not on the next day.
+- **Your latest Claude chats are in the list.** With many closed chats in the Claude app, the newest could be missing and old ones stood in their place.
+- **An address that only looks like the one you named is noticed with a 3 or a 5 in it, too.** "Open the Netflix link in this mail" could go to n3tflix.com without a question. It already asked for a 0 in place of an o and a 1 in place of an l.
+- **A search on Google no longer replaces your mail, your document or your call.** "Google the best pizza in Miami" went into the same tab when Gmail, Google Docs or Google Meet was in front. Now each of Google's sites gets a tab of its own, and so do YouTube Studio and YouTube Music.
+- **"What changed since I last looked" keeps your inbox and a mail apart.** After you had opened a mail in Gmail, every mail in the inbox could be told as new.
+- **"Tomorrow at 12 noon" is tomorrow.** At the end of a reminder only "noon" was understood, so it rang at the next noon. A date in short or in numbers, such as "on Feb 29 at 6:30 PM" or "on 2/29", was lost the same way: now your AI model reads it. "06:30 PM" is set without the model.
+
+### Linux updates since 0.5.0
+
+- **Stopping a ringing alarm leaves tomorrow's alarm alone.** Say “stop the alarm” while it rings. When you correct a timer, TerpPilot checks that the original is still there before replacing it.
+- **“Volume up ten” adds ten.** The same goes for brightness. Asking for zero more leaves the level alone.
+- **Reminders keep their dates.** If TerpPilot can't place a day like “Feb 3”, the shortcut passes the request to the model instead of setting it for today.
+- **A repeating reminder can't end by itself yet.** Requests like “every day at nine for ten days” now leave the shortcut for the model, which knows about that limit.
+- **Routine names stay unique.** Saving a new routine or changing a name in the editor warns you if another routine already has that name.
+- **Forgetting “I use C++” leaves “I use C” alone.** Signs, accents and numbers help distinguish similar notes.
+- **“Play Music” picks Music over YouTube Music.** A named pause targets that player, even when another one is playing.
+- **Dark mode recognizes light themes with “night” in the name**, including Tokyonight-Light.
+- **Tap-to-talk waits through more pauses.** When “Can you find a” comes through as “Can you find uh”, TerpPilot leaves time for the rest of the question.
+
 ## 0.5.0
 
 The biggest step so far. It understands what you point at, speaks five more languages at once, works in Firefox and in your terminals, puts captions on whatever plays, and tells you more often what it saw instead of what it hoped. There are also scores for ten small local models under 7B in [docs/MODELS.md](docs/MODELS.md): none is ready to plan alone yet.
