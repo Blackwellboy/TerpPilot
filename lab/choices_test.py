@@ -346,9 +346,15 @@ def repair_consent():
             check(kind + " preserves the refusal and original bytes at setup",
                   saved("chatgpt", False) and backup.read_bytes() == data)
 
-        page = open_page(denied + b"[bad\n")
-        page.to_ears(dict(id="off"), False)
-        check("a cold repair trusts only the refusal, not the broken route", saved("claude", False))
+        broken = denied.replace(b'"local"', b'"api"') + b"[bad\n"
+        page = open_page(broken)
+        try:
+            page.to_ears(dict(id="off"), False)
+            refused = False
+        except choices.No:
+            refused = True
+        check("a cold repair trusts only the refusal, not the broken route",
+              refused and parts.FILE.read_bytes() == broken and page.said()["brain"]["sees"] is False)
         parts.FILE.write_bytes(b"# brain.sees = false\n[bad\n")
         configure.setup(args)
         check("a comment alone does not change the repair defaults", saved("chatgpt", True))
@@ -361,6 +367,68 @@ def repair_consent():
         page = open_page(b"")
         page.to_mind(dict(what="brain", id="key OPENAI_API_KEY", model="test"), True)
         check("a fresh empty setup can still try a key", trials == [True], trials)
+
+
+def damaged_at_the_start():
+    """Everything ran on his PC. A slip in setup.toml, a new start, and one click on the page: no service gets anything that he did not choose there."""
+    from unittest.mock import patch
+    home = ('[brain]\nuse = "local"\naddress = "http://127.0.0.1:11434/v1"\nmodel = "qwen"\nsees = false\n\n[voice]\nuse = "local"\nspeed = 110\n\n'
+            '[ears]\nuse = "small"\n\n[addons]\nleave_out = ["media"]\n')
+
+    def start(data):
+        parts.FILE.write_bytes(data)
+        parts.NOW = None
+        page = choices.Choices(Quiet())
+        page.say = lambda text: None
+        return page
+
+    def click(page, do):
+        """What the page answers, and what the file says then."""
+        try:
+            do(page)
+        except choices.No as e:
+            return str(e), None
+        return "", parts.read()
+
+    off, ears = lambda page: page.to_addons(dict(id="draw", on=False), False), lambda page: page.to_ears(dict(id="tiny"), False)
+    voice, hard = lambda page: page.to_voice(dict(id="local"), False), lambda page: page.to_mind(dict(what="thinker", id="same"), False)
+    model = lambda page: page.to_mind(dict(what="brain", id="at http://127.0.0.1:11434/v1", model="qwen"), False)
+    with patch.object(parts, "FILE", HOME / "damaged" / "setup.toml"), patch.object(parts, "NOW", None), \
+         patch.object(choices, "trial", lambda role, m, stop: {}), patch.object(choices, "fitted", lambda m, *a: m):
+        parts.FILE.parent.mkdir(parents=True, exist_ok=True)
+        for slip, text in (("a name that is not there", home.replace('"small"\n', '"small"\ndevise = "cpu"\n')), ("no quotes", home.replace('"small"', "small")), ("half a heading", home.replace("[voice]", "[voice")),
+                           ("a misspelt heading", home.replace("[brain]", "[brian]")), ("a misspelt kind", home.replace('"local"', '"lokal"')), ("typing only", home.replace('[voice]\nuse = "local"', '[voice]\nuse = "none"') + "[bad\n"),
+                           ("only its beginning", home[:14]), ("only zeros", "\0" * 300), ("a note about a service", home + '# use = "claude"\n[bad # use = "claude"\n'),
+                           ("quoted note", home + '[options.draw]\nnote = "Do not use Claude"\n[bad\n'),
+                           ("other role", home + '[options.draw]\nuse = "api"\n[bad\n'),
+                           ("too many nested lists", home + "nested = " + "[" * 1500 + "]" * 1500)):
+            for data in (text.encode(), text.encode("utf-16")) if slip == "no quotes" else (text.encode(),):
+                page = start(data)
+                got = [click(page, do) for do in (off, ears, voice, hard)]
+                check(f"damaged at the start, {slip}: no click picks a service, and the file stays as it is", all("under Planning first" in why for why, _ in got) and parts.FILE.read_bytes() == data, got)
+                why, now = click(page, model)
+                check("  once he chose his model, all of it is on this PC, and what he wrote is beside it", now and parts.stays(now) and not now["brain"]["sees"] and now["voice"]["use"] == ("none" if slip == "typing only" else "local")
+                      and parts.FILE.with_name("setup.before.toml").read_bytes() == data, why or now)
+                why, now = click(page, off)
+            parts.NOW = None
+            check("  and the next click changes only what it is for, even after restart",
+                  now and parts.stays(parts.now()) and "draw" in parts.now()["addons"]["leave_out"]
+                  and parts.FILE.with_name("setup.before.toml").read_bytes() == data, why or now)
+        for what, text in (("brain", home.replace('"local"\naddress', '"claude"\naddress')), ("voice", home.replace('"local"\nspeed', '"chatgpt"\nspeed'))):
+            broken = (text + "[bad\n").encode()
+            page = start(broken)
+            why, now = click(page, off)
+            check(f"a broken {what} choice cannot authorize a service", not now and "Planning" in why and parts.FILE.read_bytes() == broken, why or now)
+            why, now = click(page, model)
+            check(f"a local repair after a broken {what} choice stays local", now and parts.stays(now) and not now["brain"]["sees"], why or now)
+        page = start(b"[brain\n")
+        click(page, off)
+        parts.FILE.write_text(home, "utf-8")
+        why, now = click(page, off)
+        check("once he has corrected the file, everything in it counts", now and parts.stays(now) and now["brain"]["model"] == "qwen" and "media" in now["addons"]["leave_out"], why or now)
+        parts.FILE.write_bytes(b"[brain\n")
+        why, now = click(page, ears)
+        check("and if it breaks again while the program runs, that is what is kept", now and parts.stays(now) and now["brain"]["model"] == "qwen", why or now)
 
 
 def vision_lookup():
@@ -1201,4 +1269,4 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["window"]: window(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))
     trial_auth()
     fixed_model_rows()
-    screenshot_choice(); repair_consent(); vision_lookup(); claude_plan(); signed_in_while_looking(); denied(); key_routes(); told(); nearby(); mend(); rules(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))
+    screenshot_choice(); repair_consent(); damaged_at_the_start(); vision_lookup(); claude_plan(); signed_in_while_looking(); denied(); key_routes(); told(); nearby(); mend(); rules(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))

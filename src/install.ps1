@@ -606,7 +606,9 @@ function Test-Health {              # shows what doctor.py says while it says it
     $was = [Console]::OutputEncoding
     try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch {}
     $global:LASTEXITCODE = 1            # stays if it cannot even start: that is never a "Ready"
-    & $Py (Join-Path $Root 'src\doctor.py') | ForEach-Object {
+    # Setup and update run the same long, two-turn local model check as a clean install.
+    # A CPU-only PC may need several minutes to read the first request.
+    & $Py (Join-Path $Root 'src\doctor.py') --patience 720 | ForEach-Object {
         $said.Add("$_")
         if ("$_" -match '^    (Do this first, for: |All that )') { $end = $true }          # its last words are for somebody who runs it alone. Here the ones below say it
         if (-not $end) { Write-Host $_ }
