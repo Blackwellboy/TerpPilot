@@ -142,6 +142,26 @@ def once():
                 yield (d, str(now)), step is None if today else step and step["on"] == (now.date() + D * k).isoformat(), step
     many("February 29, and the 29th, 30th and 31st, are the next ones there are", leap(), 250)
 
+    def typed():
+        """A date as he types it may be too much for a rule. Then it is a question, and never another day."""
+        for now in NOWS:
+            for n in (1, 2, 5, 6, 13, 40, 100, 250):
+                day = now.date() + D * n; mon, d, m, y = MONTHS[day.month][:3], day.day, day.month, day.year
+                for name in [f"{mon} {d}", f"{mon} {st(d)}", f"{d} {mon}", f"the {st(d)} of {mon}", f"{mon} {d}, {y}", f"{y}-{m:02}-{d:02}", f"{d:02}/{m:02}/{y}", f"{m}/{d}/{y}", f"{m}/{d}", f"{d}.{m}.", f"{m}/{d}/{y % 100}"] + [WEEK[day.weekday()][:3]] * (n < 7):
+                    for text in (f"remind me to water the plants on {name} at 6:30 pm", f"remind me on {name} at 6:30 pm to water the plants", f"remind me at 6:30 pm to water the plants on {name}", f"at 6:30 pm remind me to water the plants on {name}", f"set an alarm for {name} at 6:30 pm"):
+                        step = asked(text, now); yield (text, str(now)), step is None or step.get("on") == day.isoformat() and step.get("for") in ("to water the plants", None), step
+    many("a date in short or in numbers: that day or a question, and never today", typed(), 20000)
+
+    def twelve():
+        for now in NOWS:
+            for n in (0, 1, 3, 9):
+                day = now.date() + D * n; want = dt.datetime.combine(day, dt.time(12)); name = f"on {MONTHS[day.month]} {day.day}"
+                for t in ("12 noon", "twelve noon", "12:00 noon", "12 midday"):
+                    for text in (f"remind me to call {name} at {t}", f"remind me {name} at {t} to call", f"remind me at {t} {name} to call"): step, got = rings(text, now); yield (text, str(now)), step is None if want <= now else got == want and step["for"] == "to call", step
+                if n: text = f"remind me to call {name} at 12 midnight"; step = asked(text, now); yield (text, str(now)), step is None, step
+            step, got = rings("remind me to call at 12 midnight", now); yield str(now), got == dt.datetime.combine(now.date() + D, dt.time()) and step["for"] == "to call", step
+    many("12 noon is noon and 12 midnight is midnight, on the day he names", twelve(), 3000)
+
 
 def bare():
     """Only an hour: which half of the day is meant."""
@@ -173,6 +193,8 @@ def bare():
                 want = now.replace(hour=23, minute=m); want += D * (want <= now); step, got = rings(f"remind me at {t} to call", now); yield (t, str(now)), got == there(want), step
     many("0605 is the morning like 06:05, and a quarter to 0 is before midnight", digits(), 1500)
     ok("0605 pm is the evening", (asked("remind me at 0605 pm to call", EDGES[0]) or {}).get("at") == "18:05")
+    many("so is 06:05 pm, and 06:05 am is the morning", ((text, (asked(text, EDGES[0]) or {}).get("at") == f"{h % 12 + 12 * late:02}:{m:02}", asked(text, EDGES[0])) for h in range(1, 13) for m in (5, 30) for half, late in (("am", 0), ("pm", 1), ("p.m.", 1), ("in the evening", 1)) if half != "in the evening" or 5 <= h < 12
+        for text in (f"remind me at {h:02}:{m:02} {half} to call", f"remind me to call at {h:02}:{m:02} {half}", f"remind me to call tomorrow at {h:02}:{m:02} {half}")), 200)
     now = EDGES[0]
     for h in range(1, 12):
         got = [(asked(f"remind me tomorrow {p} at {h} to call", now) or {}).get("at") for p in ("morning", "afternoon", "evening")]

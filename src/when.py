@@ -32,7 +32,7 @@ SIXTY = rf"(?:{any_of(reflex.TENS)})(?: (?:{any_of(list(reflex.NUMBERS)[1:10])})
 MINUTES = rf"(?:{any_of(reflex.TENS)})(?: (?:{any_of(list(reflex.NUMBERS)[1:10])}))?|{any_of(list(reflex.NUMBERS)[10:])}"       # "seven. Seven o'clock." is not 7:07: that would be "seven oh seven"
 HOUR = rf"\d\d?|{any_of(HOURS)}"
 PART = r"am|pm|in the (?:morning|afternoon|evening)|at night|tonight|this (?:morning|afternoon|evening)"
-TIME = re.compile(rf"(?:(?P<at>at|around|for) (?:(?:like|about|around|roughly) )?)?(?:(?P<noon>noon|midday|midnight)|(?P<h2>{HOUR}) (?P<m>[0-5]\d|(?:oh|o) (?:{any_of(list(reflex.NUMBERS)[1:10])})|{MINUTES})(?= |$)|(?P<both>\d{{3,4}})"
+TIME = re.compile(rf"(?:(?P<at>at|around|for) (?:(?:like|about|around|roughly) )?)?(?:(?:(?:12|twelve)(?: 00)? )?(?P<noon>noon|midday|midnight)|(?P<h2>{HOUR}) (?P<m>[0-5]\d|(?:oh|o) (?:{any_of(list(reflex.NUMBERS)[1:10])})|{MINUTES})(?= |$)|(?P<both>\d{{3,4}})"
                   rf"|(?:(?P<off>half|a quarter|quarter|\d\d?|{SIXTY})(?: minutes?)? (?P<way>past|after|to|till|before|of) )?(?:(?P<h>{HOUR})|(?<= )(?P<twelve>noon|midday|midnight)))(?P<oc> o ?'?clock)?(?: (?P<part>{PART}))?(?= |$)")
 DATE = rf"(?P<d>\d\d?(?:st|nd|rd|th)?|{any_of(UNITS)})"
 OF_DAY = r"(?: (?P<of>morning|afternoon|evening|night))?"
@@ -60,10 +60,14 @@ OPEN = re.compile(r" (?:in the (?:morning|afternoon|evening)|this (?:morning|aft
 # Behind something that comes back: where it ends, starts or leaves out a day. No line of the list can hold that, and without it, it rings for ever: "for ten days", "until Friday", "except Sunday"
 LIMIT = re.compile(rf"\b(?:the rest of|until|till|except|excluding|unless|apart from|other than|but not|not on|as of|(?<!to )only|today(?!'s)|(?<!for )(?<!plan )tomorrow(?!'s)|tonight|(?:start|beginn)ing|from (?:now|today|tomorrow|{'|'.join(DAYS)})|for (?:the )?(?:(?:next|rest) )?(?:of )?(?:[\w-]+ ){{0,2}}(?:days?|nights?|weeks?|months?|years?)|"
                    rf"(?:on )?(?:week|work)(?:days?|ends?)|(?:{'|'.join(DAYS)})s?)\b")
+# Dates as he types them: "Feb 29", "2028-02-29", "29/02/2028", "Tue". Nothing in here reads them (is 3/4 in March or in April?), and the signs between the numbers are gone by now
+SHORT, NTH, DAY_NO = "(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)", rf"(?:\d\d?(?:st|nd|rd|th)?|{any_of(UNITS)})", r"(?:0?[1-9]|[12]\d|3[01])"
+TYPED = rf"(?:(?:{SHORT} (?:the )?{NTH}|{NTH} (?:of )?{SHORT})(?: (?:20)?\d\d)?|20\d\d {DAY_NO} {DAY_NO}|{DAY_NO} {DAY_NO} 20\d\d|tues?|thu(?:rs?)?|fri)"
+BARE = rf"(?:{DAY_NO} {DAY_NO}(?: \d\d)?|mon|wed|sat|sun)"         # only a date behind "on" or "by": "read chapter 3/4", "enjoy the sun"
 # A day in front of "at 3" that is not understood: with the time alone it would ring today. "A ticket for Friday at five" is meant as it is
 DATED = re.compile(rf"\b(?:(?:by|to|from|on|after|before|until|till|since)(?: the)? (?:{'|'.join(DAYS)}|today|tomorrow|tonight|weekends?)|(?:days?|weeks?|months?) (?:from|after|before) [\w' ]+|new year'?s?(?: eve| day)?|(?:christmas|xmas|boxing|valentine'?s|mother'?s|father'?s)(?: eve| day)?|"
                    rf"easter(?: \w+)?|halloween|thanksgiving|on (?:[\w']+ ){{0,3}}(?:birthday|anniversary|eve)|(?:day|end|beginning|start|middle) of (?:the |next |this )?(?:month|week|year|{'|'.join(MONTHS)})|(?:in|by|early|late) (?:{'|'.join(MONTHS)})|(?:{'|'.join(DAYS)}|the)(?: the)? (?:\d\d?(?:st|nd|rd|th)|{any_of(UNITS)})|"
-                   rf"(?:{'|'.join(MONTHS)}) (?:the )?\d\d?(?:st|nd|rd|th)?|(?:no|not) later than|(?:on|every|each) (?:(?:{'|'.join(DAYS)}|weekday|weekend) )?(?:mornings?|afternoons?|evenings?|nights?)|in the (?:mornings|afternoons|evenings)|(?:on )?(?:week|school|work)(?:nights|days)|by|until|till|before|after)$")
+                   rf"(?:{'|'.join(MONTHS)}) (?:the )?\d\d?(?:st|nd|rd|th)?|(?:no|not) later than|(?:on|every|each) (?:(?:{'|'.join(DAYS)}|weekday|weekend) )?(?:mornings?|afternoons?|evenings?|nights?)|in the (?:mornings|afternoons|evenings)|(?:on )?(?:week|school|work)(?:nights|days)|{TYPED}|(?:on|by|before|after|until|till) {BARE}|by|until|till|before|after)$")
 FEAST = re.compile(r"\b(?:black|good|cyber|ash|palm|easter|fat|shrove|super bowl) (?:friday|monday|tuesday|wednesday|sunday)\b")       # days with a name of their own: "about Black Friday at 9" is not "Black", on Friday
 HALF = re.compile(r"\b(?:(morning|breakfast)|evening|night|nightly|bedtime|dinner|supper)\b")
 CLOCKED = re.compile(rf"\b(?:{HOUR}|[0-5]\d) (?:am|pm|o'clock)\b|\bat (?:{HOUR})\b")
@@ -75,6 +79,10 @@ SLIP = re.compile(rf"(?:{CLOCKED.pattern}|\b(?:at|for) .*).*\b(?:no|nope|or|sorr
 OTHER_DAYS = {day for d in tongue.ALL.values() for names in d.get("when", {}).get("week", ()) for day in names.split("|")}
 OTHER_DAYS.update(day for d in tongue.ALL.values() for names in d.get("when", {}).get("days", {}).values() for day in names)
 OTHER_DAY = re.compile(rf"\b(?:{tongue.either(OTHER_DAYS)})$")
+# Where a day or a time can begin at the end of what it is about: "a ticket for Friday" has none
+APART = "(?<! for)(?<! by)(?<! on)(?<! of)(?<! at)(?<! to)(?<! the)(?<! my)(?<! before)(?<! after)(?<! until)(?<! from)(?<! since)(?<! next)(?<! last)(?<! about)(?<! with)(?<! and) "
+OTHER_DATE = re.compile(rf"{APART}(?:(?:on )?(?:the )?{TYPED}|on {BARE})$")
+CUT_OFF = re.compile(rf"\bat (?:\w+ ){{0,3}}(?:past|\d\d?|{any_of(reflex.NUMBERS)})$")         # "at 11" or "at half past" in front of "noon"
 SPEAKS = re.compile(r"\b(?:wake|get me up|alarm|remind|reminder)\b")
 
 
@@ -102,7 +110,7 @@ def of_time(m):
         early, night = m["way"] not in ("past", "after"), m["twelve"] == "midnight"
         return None if not off or off > 59 or m["off"] == "half" and m["way"] != "past" else (23 if night else 11, 60 - off, "", True) if early else (0, off, "midnight", True) if night else (12, off, "", True)
     raw = m["h"] or m["h2"] or m["both"][:-2]
-    h, minute, exact = n(raw), n(m["m"] or (m["both"] or "")[-2:] or "0"), raw[0] == "0" and bool(m["m"] or m["both"] and not m["part"])        # "0605" is as sure as "06:05"
+    h, minute, exact = n(raw), n(m["m"] or (m["both"] or "")[-2:] or "0"), raw[0] == "0" and bool(m["m"] or m["both"]) and not m["part"]        # "0605" is as sure as "06:05", and "06:05 pm" is the evening
     if m["off"]:
         off = 30 if m["off"] == "half" else 15 if "quarter" in m["off"] else n(m["off"])
         if not off or off > 59 or h > 12 or m["off"] == "half" and m["way"] != "past" or off < 13 and off not in (5, 10) and m["way"] in ("to", "till") and " minute" not in m[0]:
@@ -224,10 +232,10 @@ def split(text, alarm):
 
 def tail(text, alarm, dated=False):
     """What it is about, and the time at the end of it. "A ticket for Friday" has none. dated: the day is known already."""
-    for x in re.finditer(r"(?<! for)(?<! by)(?<! on)(?<! of)(?<! at)(?<! to)(?<! the)(?<! my)(?<! before)(?<! after)(?<! until)(?<! from)(?<! since)(?<! next)(?<! last)(?<! about)(?<! with)(?<! and) ", text):
+    for x in re.finditer(APART, text):
         if got := read(text[x.end():], "alarm" if alarm else "reminder"):
             what = text[:x.start()]
-            if FEAST.search(text):
+            if FEAST.search(text) or "time" in got and got["time"]["noon"] and not got["time"]["at"] and CUT_OFF.search(what):
                 return text, None
             if not alarm and (reflex.WANTS.search(re.sub(rf"^{CALLED}(?<!that) ", "", what)) or not (dated or "day" in got or "every" in got) and DATED.search(what)):
                 return text, None               # "that the call is at 5", "the dentist on New Year's Eve at 3"
@@ -270,10 +278,12 @@ def asked(said, now=None):
             name = name or first
         if got and "time" in got and not (got["time"]["part"] or got["time"]["noon"]) and OPEN.search(name):
             return None                         # "at nine to call Ana in the evening": is that nine in the evening, or what the call is?
-        if name and (read(re.sub("^to ", "", name)) or re.match(r"(?:to|through|thru) (?:" + "|".join(DAYS) + r")\b", name) or alarm and DATED.search(name)):
-            return None                         # "for seven, for seven thirty", "at seven Tuesday to Friday"
+        if name and (read(re.sub("^to ", "", name)) or re.match(r"(?:to|through|thru) (?:" + "|".join(DAYS) + r")\b", name) or alarm and (DATED.search(name) or re.fullmatch(BARE, name))):
+            return None                         # "for seven, for seven thirty", "at seven Tuesday to Friday", "for 12/24/26 at seven"
         if got and RELATIVE.search(name if "day" in got else said):
             return None                         # "in two business days" must not be lost on either side of "at nine"
+        if got and name and set(got) == {"time"} and (OTHER_DATE.search(name) or {"day", "every"} & set(tail(name, alarm, True)[1] or ())):
+            return None                         # "at six to call Sam on Feb 29", "at six remind me to call Sam on Friday": not today
         if got and name and tongue.code == "en" and set(got) == {"time"} and OTHER_DAY.search(tongue.plain(name)):
             return None
         if got and (SLIP.search(name) or "time" not in got and CLOCKED.search(name)):
