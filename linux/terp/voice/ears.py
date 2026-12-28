@@ -23,7 +23,7 @@ from typing import Callable, Iterable
 from urllib.parse import urlsplit
 
 from .. import core
-from ..words import is_stop, waiting_for_more
+from ..words import YES, is_stop, waiting_for_more
 from . import models
 
 RATE, WINDOW = 16000, 512               # the model that tells voices looks at 32 ms at a time
@@ -72,7 +72,9 @@ def patience(text: str) -> float:
     if not said:
         return .6
     if SHORT.fullmatch(said) and (not text.rstrip().endswith(",") or is_stop(text)):
-        return .3
+        # A first read of "Yeah, cancel that" can be just "Yeah.".
+        # Give a bare affirmative the normal short sentence pause before it can approve.
+        return .7 if said in YES else .3
     if waiting_for_more(text):
         return 2.0
     if re.search(r"(?:…|\.\.\.|[-–])\s*$", text) and not said.endswith("dot"):

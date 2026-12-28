@@ -670,6 +670,16 @@ def test_phrase(hearing):
     assert until(lambda: [x for x in got if x[1]]) == [("Open Firefox.", True)]
 
 
+@pytest.mark.parametrize("lead,complete", [("Yes.", "Yes, cancel that."), ("Yeah.", "Yeah, no."), ("Sure.", "Sure, wait.")])
+def test_allow_a_correction_before_approval(hearing, lead, complete):
+    e, got = hearing(lambda s: lead if s < 2 else complete)
+    feed(e, sound(1, .0005) + sound(1, .1) + sound(.48, .0005) + sound(.8, .1) + sound(1.5, .0005))
+    assert (lead, False) in got
+    assert until(lambda: [x for x in got if x[1]]) == [(complete, True)]
+    assert .48 < ears.patience(lead) <= .7
+    assert ears.patience("Stop.") == ears.patience("Cancel.") == .3
+
+
 def test_waits_when_it_trails_off(hearing):
     e, got = hearing(lambda s: "Send it to the" if s < 2 else "Send it to the printer.")
     feed(e, sound(1, .0005) + sound(1, .1) + sound(.9, .0005) + sound(.8, .1) + sound(1.5, .0005))
