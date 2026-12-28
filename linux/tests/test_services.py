@@ -534,6 +534,22 @@ def test_routines(routines):
     assert len(routines.all()) == 2
 
 
+def test_a_new_name_that_is_taken_loses_nothing(routines):
+    for name, goal in (("sketch mode", "open Paint"), ("studio mode", "open Calculator")):
+        routines.add(name, [goal], old="")
+    had = routines.all()
+    for old in ("sketch mode", had[0].id, "", "gone by now"):       # renamed, new, and removed by voice while its window was open
+        with pytest.raises(Trouble, match='already a routine "studio mode"'):
+            routines.add("Studio Mode routine", ["open Krita"], old=old)
+    assert routines.all() == had and len(routines.backs) == 2
+    routines.add("studio mode", ["open Krita"], old="studio mode")
+    routines.add("drawing", ["open Paint"], old="sketch mode")
+    assert [(r.id, r.name, r.goals) for r in routines.all()] == [(had[0].id, "drawing", ["open Paint"]), (had[1].id, "studio mode", ["open Krita"])]
+    routines.backs[-1]()
+    routines.add("studio mode", ["open GIMP"])                      # "when I say studio mode, ..." still replaces it
+    assert [(r.name, r.goals) for r in routines.all()] == [("sketch mode", ["open Paint"]), ("studio mode", ["open GIMP"])]
+
+
 def test_no_circles(routines):
     with pytest.raises(Trouble, match="again and again"):
         routines.add("a one", ["run a one"])

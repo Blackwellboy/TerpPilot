@@ -82,7 +82,7 @@ class Routines:
         return out
 
     def add(self, name: Any, goals: Any, old: str | None = None) -> str:
-        """`old`: the name or id it had before."""
+        """`old`: the name or id it had before, "" for a new one from the window. Without it, the one with this name is replaced."""
         name = plain(str(name or ""))
         name = re.sub(r" routine$", "", name) or name
         goals = [flat(str(g)) for g in ([goals] if isinstance(goals, str) else goals if isinstance(goals, (list, tuple)) else [])]
@@ -96,6 +96,8 @@ class Routines:
         if any(secret(g) for g in goals):
             raise Trouble("there is a password, a key or a card number in it, and I never keep those")
         before = self.all()
+        if old is not None and any(r.name == name and old not in (r.id, r.name) for r in before):
+            raise Trouble(f"there is already a routine {quote(name)}. This one needs another name")
         was = next((r for r in before if old and old in (r.id, r.name)), None) or next((r for r in before if r.name == name), None)
         made = Routine(name, goals, was.id) if was else Routine(name, goals)
         rest = {r.name: r for r in before if not was or r.id != was.id} | {name: made}

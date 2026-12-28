@@ -298,7 +298,7 @@ class Face:
         elif what == "history_clear":
             app.clear_history()
         elif what == "routine_save":
-            sv.routines.add(m["name"], m["goals"], old=m.get("old") or None)
+            sv.routines.add(m["name"], m["goals"], old=m.get("old") or "")
             app.refresh()
         elif what == "routine_remove":
             sv.routines.drop(m["name"])

@@ -2376,6 +2376,10 @@ def test_starting_at_login(terp, face, tmp_path, monkeypatch):
 
 def test_what_the_window_can_do(terp, face):
     assert face.do("routine_save", name="stream mode", goals=["open OBS"], old="") == "" and face.look("routines") == [dict(name="stream mode", goals=["open OBS"])]
+    assert face.do("routine_save", name="work", goals=["open Slack"], old="") == ""
+    for old in ("work", ""):
+        assert face.do("routine_save", name="Stream mode", goals=["open Slack"], old=old) == 'There is already a routine "stream mode". This one needs another name.'
+    assert face.look("routines") == [dict(name="stream mode", goals=["open OBS"]), dict(name="work", goals=["open Slack"])]
     assert face.do("private_add", name="Chase") == "" and face.look("private")
     assert face.do("private_remove", name="Chase") == "" and not face.look("private")
     assert face.do("nonsense") and face.do("routine_remove", name="no such").endswith(".")
