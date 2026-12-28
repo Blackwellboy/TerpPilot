@@ -643,6 +643,7 @@ blank = "chỗ trống"
 [vi.cards]
 "Send to Hermes in T3 Code" = "Gửi cho Hermes trong T3 Code"
 "Send to Hermes Agent" = "Gửi cho Hermes Agent"
+"Send to T3 Code" = "Gửi cho T3 Code"
 "Start a Hermes thread in T3 Code" = "Bắt đầu một luồng trò chuyện với Hermes trong T3 Code"
 "Start a chat in Hermes Agent" = "Bắt đầu trò chuyện trong Hermes Agent"
 "Stop Hermes in {}" = "Dừng Hermes trong {}"
