@@ -48,6 +48,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 
 ### Fixed
 
+- **A wrong choice at Save is told.** You ask for four seats and the room Oak, and the form still shows another room when Save is pressed. It said that all was done. Now it names the box that had the other choice.
 - **Linux checks the original window before filling in a form.** If you ask Copilot to find Sam’s number in your contacts and put it in the open form, switching back to the form no longer counts as finishing the job. If the tab or record changes, Copilot stops before typing.
 - **Linux resumes unfinished setup.** If you press Talk or reopen TerpPilot before clicking Done, you return to your place in setup. Click Done, then press Talk to start listening.
 - **ElevenLabs is told only names that stand on the screen now.** After you went to another tab, took a name out of Your words, or opened a private window while the line was still opening, the names from before could still go along with your next sentence.

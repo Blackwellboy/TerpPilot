@@ -215,6 +215,22 @@ f, r, m = job(goal, tick + save)
 check("Save cannot hide an empty drop-down with the requested option", r["status"] == "unproven" and "Room was still empty" in r["say"] and len(m.asked) == 1, r)
 f, r, m = job(goal, tick + end, put(12, "Oak") + save)
 check("the drop-down can still be set before Save", r["status"] == "done" and f.v.get("room") == "Oak" and f.v["said"] == "Saved: lunch" and len(m.asked) == 2, r)
+class Booked(Rooms):
+    def rows(s):
+        rows = super().rows()
+        rows[-1]["value"] = "Elm" if s.v["said"] == "Ready" else "Oak"
+        return rows
+Form = Booked
+f, r, m = job(room, two + save)
+check("Save with a different room already chosen", r["status"] == "unproven" and "Room" in r["say"] and len(m.asked) == 1, r)
+f, r, m = job(goal, tick + save, save)
+check("a new form cannot hide the wrong room at Save", r["status"] == "unproven" and "Room" in r["say"] and len(m.asked) == 2 and f.v["said"] == "Saved: lunch", r)
+f, r, m = job(goal.replace("Oak", "Elm"), tick + save)
+check("the room was already right before Save", r["status"] == "done" and len(m.asked) == 1, r)
+Booked.options = ["Oak"]
+f, r, m = job(room, two + save)
+check("do not guess when a value is not a known choice", r["status"] == "done" and len(m.asked) == 1, r)
+Form = Rooms
 Rooms.options = []
 f, r, m = job(goal, tick + end, end)
 check("unknown drop-down options do not hide a missed Save", r["status"] == "unproven" and "did not press Save" in r["say"], r)
