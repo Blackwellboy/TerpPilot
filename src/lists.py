@@ -678,8 +678,9 @@ class Lists:
         name, item, do = self.called(one(d.get("name"), 40)), one(d.get("item")), d.get("do")
         if name and item and do == "add":
             self.add({}, name, pieces(item, name) or [item], "click")
-        elif name and item and do == "remove":
-            self.save(name, lambda lines, end: [x for x in lines if one(self.item(x)) != item], "click")
+        elif name and item and do == "remove":  # all of it is compared, because two long notes can begin alike. What stands there twice goes once, as he clicked
+            at = lambda lines: next((n for n, x in enumerate(lines) if self.item(x) == d["item"]), len(lines))
+            self.save(name, lambda lines, end: lines[:at(lines)] + lines[at(lines) + 1:], "click")
         elif name and do == "open":
             self.open({}, name, [], True)
         self.show()
