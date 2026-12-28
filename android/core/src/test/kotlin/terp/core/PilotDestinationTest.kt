@@ -64,6 +64,41 @@ class PilotDestinationTest {
     private fun items(first: Int) = (0..2).map { Row(it + 1, Kind.BUTTON, "Item " + (first + it)) }
     private val find = "Find item 7 in this list and select it."
 
+    @Test fun `quick scrolls wait for the moving rows and stop cancels the next one`() = runBlocking {
+        for (stop in listOf(false, true)) {
+            val moving = CompletableDeferred<Unit>()
+            val phone = object : FakePhone(items(1)) {
+                var frame = 0
+                override fun scroll(way: Way, row: Row?) {
+                    if (did.isNotEmpty()) assertEquals(6, frame)
+                    super.scroll(way, row)
+                    onRead = {
+                        if (frame < 6) rows = items(++frame + 1)
+                        moving.complete(Unit)
+                    }
+                }
+            }
+            val driver = pilot(phone)
+            val result = async { driver.run("scroll down then scroll up") }
+            withTimeout(3000) { moving.await() }
+            if (stop) driver.halt()
+            assertEquals(if (stop) Status.STOPPED else Status.DONE, result.await().status)
+            assertEquals(if (stop) listOf("scroll down") else listOf("scroll down", "scroll up"), phone.did)
+        }
+    }
+
+    @Test fun `a page with a clock in it can still be scrolled`() = runBlocking {
+        val phone = object : FakePhone(items(1)) {
+            override fun scroll(way: Way, row: Row?) {
+                super.scroll(way, row)
+                var ticks = 0
+                onRead = { rows = items(4) + Row(9, Kind.TEXT, "12:00:" + (10 + ticks++)) }
+            }
+        }
+        assertEquals(Status.DONE, pilot(phone).run("scroll down").status)
+        assertEquals(listOf("scroll down"), phone.did)
+    }
+
     @Test fun `read each settled page again even if Android recycles every row`() = runBlocking {
         val phone = object : FakePhone(items(1)) {
             override fun scroll(way: Way, row: Row?) {
@@ -311,6 +346,29 @@ class PilotDestinationTest {
         val guard = FakePhone(listOf(switch.copy(label = "Share location")))
         assertEquals(Status.DECLINED, pilot(guard).run("Turn on Share location").status)
         assertTrue(guard.did.isEmpty())
+    }
+
+    @Test fun `a page that is built anew by its own switch still proves it`() = runBlocking {
+        val switch = Row(1, Kind.CHECKBOX, "Dark theme", selected = false)
+        fun phone(then: FakePhone.() -> Unit) = FakePhone(listOf(switch, Row(2, Kind.CHECKBOX, "Night light", selected = false)), "Settings", "com.android.settings").apply {
+            title = "Display"
+            onPress = { key++; then() }
+        }
+        val on = phone { rows = listOf(Row(11, Kind.CHECKBOX, "Dark theme", selected = true), Row(12, Kind.CHECKBOX, "Night light", selected = false)) }
+        val good = pilot(on)
+        assertEquals(Status.DONE, good.run("Turn on dark theme").status)
+        assertEquals(listOf("press Dark theme"), on.did)
+        // It did not move, it stands there twice, another page came, or somebody asks something first.
+        val bad = listOf<FakePhone.() -> Unit>(
+            { rows = listOf(Row(11, Kind.CHECKBOX, "Dark theme", selected = false)) },
+            { rows = listOf(Row(11, Kind.CHECKBOX, "Dark theme", selected = true), Row(12, Kind.CHECKBOX, "Dark theme", selected = false)) },
+            { title = "Battery"; rows = listOf(Row(11, Kind.CHECKBOX, "Dark theme", selected = true)) },
+            { dialog = listOf("Turn on dark theme?"); rows = listOf(Row(11, Kind.CHECKBOX, "Dark theme", selected = true)) })
+        for ((at, then) in bad.withIndex()) {
+            val phone = phone(then)
+            assertNotEquals("$at", Status.DONE, pilot(phone).run("Turn on dark theme").status)
+            assertEquals("$at", listOf("press Dark theme"), phone.did)
+        }
     }
 
     @Test fun `an app setting takes precedence over the same Android setting`() = runBlocking {

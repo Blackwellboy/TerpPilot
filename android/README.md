@@ -85,6 +85,7 @@ If your request only asks something about the screen, such as "What does this bu
 | `ReflexApps.kt`, `ReflexPlaces.kt`, `ReflexForms.kt` | Music, camera, mail and contacts. Addresses and searches. Drafts, boxes and switches |
 | `ReflexLanguages.kt`, `ReflexAmounts.kt`, `ReflexNumbers.kt` | The same in German, Spanish, French, Portuguese and Italian |
 | `ReflexWords.kt`, `ReflexWordsTable.kt` | And in 15 more languages |
+| `Answers.kt` | Short answers to its own questions, such as "phone volume" or "number three", in all 21 languages |
 | `Pilot.kt` | Works through a request. Start here for the longer ones |
 | `Later.kt`, `Asks.kt` | What you say while it works, and requests that only ask something |
 | `Describe.kt`, `Secrets.kt` | The screen as a list for the model, what counts as proof, and which words mean a secret |

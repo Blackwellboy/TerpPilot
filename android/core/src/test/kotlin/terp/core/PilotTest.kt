@@ -29,6 +29,7 @@ class PilotTest {
         override val name = "Prepared"
         override val room = 9000
         override val sees = true
+        override var near = false
         val asked = mutableListOf<String>()
         val images = mutableListOf<ByteArray?>()
         var write: suspend ((String) -> Unit) -> String = { output ->
@@ -55,6 +56,17 @@ class PilotTest {
         assertEquals(1, holds.size)
         assertTrue("set Caption" in phone.did)
         assertFalse("press Send" in phone.did)
+    }
+
+    @Test fun `a repair still sees the app and rows and what the user ruled out`() = runBlocking {
+        val model = Prepared("""{"do":"click","id":99}""", failed).apply { near = true }
+        val goal = "Choose the second entry in Notes but do not send"
+        val phone = FakePhone(listOf(Row(1, Kind.ROW, "Mia"), Row(2, Kind.ROW, "Priya")))
+        pilot(model, phone).run(goal)
+        assertEquals(2, model.asked.size)
+        for (question in model.asked) {
+            assertTrue(question, goal in question && "Priya" in question && "Mia" in question)
+        }
     }
 
     @Test fun `a full step runs while the next one is still being written`() = runBlocking {

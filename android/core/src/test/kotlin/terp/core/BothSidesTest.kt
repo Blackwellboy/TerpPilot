@@ -11,6 +11,13 @@ class BothSidesTest {
     private val click = Step("do" to "click", "id" to 1)
     private fun only(move: Move?) = (move as Move.Do).steps.single()
 
+    @Test fun `an app can be named after its site, but a lost package is never looked up as a name`() {
+        val booking = AppInfo("Booking.com", "com.booking")
+        assertEquals(booking, Words.app("booking.com", listOf(booking)))
+        assertEquals("open", only(Reflexes.read("switch to Booking.com", null, listOf(booking))).act)
+        for (name in listOf("com.booking", "com booking", "Com.Booking")) assertNull(name, Words.app("com.booking", listOf(AppInfo(name, "org.example.other"))))
+    }
+
     @Test fun `a choice is told by its name, and a recorder does not claim to record`() = runBlocking {
         suspend fun ask(first: String, then: String, apps: List<AppInfo>): String {
             val phone = FakePhone().apply { installed = apps }

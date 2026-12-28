@@ -981,6 +981,9 @@ object Gate {
     }
 
     private val globalVolume = setOf("volume", "sound", "phone volume", "system volume", "media volume", "device volume")
+    private val wholeVolume = globalVolume + Answers.phoneVolume
+    // "Volume op 40": the bare word is the same in many languages, the word behind it is not.
+    private val volumeTo = Regex("""^(volume(?: .{1,60}?)?) (?:${Answers.TO}) (?=[+-]?\d)""")
 
     // Parse both clauses before matching either control, so a trailing number
     // never becomes the value for the whole request.
@@ -998,14 +1001,15 @@ object Gate {
     private data class NumberEdit(val name: String, val amount: String)
 
     internal fun numberName(spoken: String) = singleNumber(spoken)?.name
+    internal fun numberAmount(spoken: String) = singleNumber(spoken)?.amount?.toIntOrNull()
 
     private fun singleNumber(spoken: String): NumberEdit? {
         if (spoken.length > 320 || '\n' in spoken) return null
         val text = fieldName(spoken)
         if (paired(text) != null || literalLevel.matches(text)) return null
         // “The volume box” is a box somewhere, never the sound of the phone.
-        putNumber.matchEntire(text)?.let { return NumberEdit(it.groupValues[2] + if (it.groupValues[2] in globalVolume) it.groupValues[3].takeIf { box -> box == " box" }.orEmpty() else "", it.groupValues[1]) }
-        val match = numberEdit.matchEntire(if (text.startsWith("volume ")) "set $text" else text) ?: return null
+        putNumber.matchEntire(text)?.let { return NumberEdit(it.groupValues[2] + if (it.groupValues[2] in wholeVolume) it.groupValues[3].takeIf { box -> box == " box" }.orEmpty() else "", it.groupValues[1]) }
+        val match = numberEdit.matchEntire(if (text.startsWith("volume ")) "set " + volumeTo.replace(text, "$1 ") else text) ?: return null
         return NumberEdit(match.groupValues[1], match.groupValues[2])
     }
 
@@ -1099,13 +1103,16 @@ object Gate {
         val edits = (listOf(goal) + added).flatMap { said -> said.takeIf { it.length <= 320 && '\n' !in it }?.let { paired(fieldName(it)) } ?: listOfNotNull(singleNumber(said)) }
             // Our own question asks for the name and the value, and "Music volume 40" is both.
             .ifEmpty { listOfNotNull(if (recent.lastOrNull()?.let { it.endsWith(Line.Key.NEED_FIELD.english) || it.endsWith(Line.Key.CLARIFY_VOLUME.english) } == true) singleNumber("set $goal") else null)
-                .filter { it.name in globalVolume || editors(s, it.name).isNotEmpty() } }
+                .filter { it.name in wholeVolume || editors(s, it.name).isNotEmpty() } }
         // Compare with this request, even when the planner recalls an earlier value for the same field.
         if (edits.isNotEmpty()) return edits.none { edit ->
             if (!amount(edit)) false
-            else if (phone) (listOf(edit.name) + globalVolume.filter(::inMore)).any { it in globalVolume && !volumeChoice(s, it) }
+            else if (phone) (listOf(edit.name) + wholeVolume.filter(::inMore)).any { it in wholeVolume && !volumeChoice(s, it) }
             else target != null && !s.partial && (editor(s, edit.name)?.id == target.id || named(target)) && !appends(step, target)
         }
+
+        // "Handylautstärke auf 40" names the phone and the amount, so nothing is left to ask.
+        if (phone && value != null && Answers.phoneLevel(goal)?.toString() == value) return false
 
         val reply = fieldName(goal).trimEnd('.', '!')
         val numeric = bare(value) ?: return false
@@ -1118,7 +1125,7 @@ object Gate {
         if (stopped || !answering || s.partial) return true
         val (topic, amount) = singleNumber(recent[prior].substringAfter(':').trim()) ?: return true
         if (bare(amount) != numeric) return true
-        if (phone) return topic !in globalVolume || reply !in globalVolume || volumeChoice(s, reply)
+        if (phone) return topic !in globalVolume || reply !in globalVolume && !Answers.phoneVolume(goal) || volumeChoice(s, reply)
         return target == null || named.singleOrNull { matchesField(it, topic) }?.id != target.id
     }
 
@@ -1131,7 +1138,7 @@ object Gate {
         val name = noChange.matchEntire(text)?.groupValues?.get(1)
             ?: numberEdit.matchEntire(text)?.groups?.get(3)?.value ?: return false
         if (step.act == "phone" && step.string("act") == "volume")
-            return name in globalVolume
+            return name in wholeVolume
         val r = when (step.act) {
             "set" -> s.row(step.id)
             "type" -> s.focused()
@@ -1148,7 +1155,7 @@ object Gate {
             "timer", "alarm" -> return clock(step, spoken)
             "phone" -> if (plain(field("act")) == "volume") {
                 val name = numberName(spoken)
-                if (name != null && (name !in globalVolume || volumeChoice(s, name))) return Prompt(Line(Line.Key.GATE_PHONE_VOLUME))
+                if (name != null && (name !in wholeVolume || volumeChoice(s, name))) return Prompt(Line(Line.Key.GATE_PHONE_VOLUME))
             } else if (plain(field("act")) == "screenshot") {
                 if ('\n' !in spoken && screenshot.matches(spoken.flat)) return null
                 return Prompt(if (s.app.isBlank()) Line(Line.Key.GATE_SCREENSHOT_HERE) else Line(Line.Key.GATE_SCREENSHOT_APP, s.app))

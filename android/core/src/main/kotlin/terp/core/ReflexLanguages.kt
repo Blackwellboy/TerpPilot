@@ -84,6 +84,13 @@ internal object ReflexLanguages {
             "(?:défile|fais défiler) (?:vers la|à) droite", "(?:rola|role|desliza|deslize) (?:para a|pra) direita",
             "scorri (?:a|verso|verso la) destra"
         ),
+        Move.Numbers to listOf(
+            "zeige?(?: mir)? (?:die )?nummern(?: an)?|(?:die )?nummern (?:an)?zeigen|(?:die )?nummern einblenden",
+            "(?:muestra|muéstrame|enseña|pon|mostrar) (?:los )?números",
+            "(?:affiche|montre|afficher|montrer)(?:-moi)? les numéros",
+            "(?:mostra|mostre|mostrar|exibir|exiba) (?:os )?números",
+            "(?:mostra|mostrami|mostrare|metti) (?:i )?numeri"
+        ),
         phone("louder") to listOf(
             "(?:mach (?:das |es |die musik |den ton )?)?(?:etwas |ein bisschen )?lauter|lautstärke hoch",
             "(?:sube|subir|aumenta) (?:el )?(?:volumen|sonido)(?: un poco)?|más (?:alto|volumen|fuerte)",
@@ -130,6 +137,7 @@ internal object ReflexLanguages {
     fun read(text: String, apps: List<AppInfo>): Move? {
         val plain = Normalizer.normalize(text, Normalizer.Form.NFC).trimEnd()
         val phrase = plain.removeSuffix("。").removeSuffix("？").removeSuffix("！").removeSuffix("؟").removeSuffix("।").trimEnd()
+        Answers.volume(phrase) { read(it, emptyList()) }?.let { return it }
         var result = original(plain.replace(please, ""), apps)
         for (words in phoneWords) {
             val move = words.read(phrase, apps) { now() } ?: continue

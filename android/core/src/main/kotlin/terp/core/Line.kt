@@ -120,6 +120,7 @@ data class Line(val key: Template, val args: List<Any> = emptyList()) {
         SPOT_NOT_FOUND("I could not find that spot."),
         SCREEN_CHANGED_LOOK("The screen changed. Look again first."),
         UNCERTAIN("I could not confirm that it worked."),
+        UNCERTAIN_REST("I could not confirm the rest."),
         UNCERTAIN_SCREEN_SAYS("I could not confirm that it worked. The screen says “%1\$s”.", "s"),
         BRAIN_SILENT("The brain stopped answering. Please try again."),
         ASKS_REFUSED("This goal only asks, so nothing was pressed or changed. Answer from the screen or use fail."),
@@ -166,6 +167,7 @@ data class Line(val key: Template, val args: List<Any> = emptyList()) {
         PAGE_DEFAULT_APPS("default apps"),
 
         // Steps (progress and history)
+        STEP_TRIED("Tried, not confirmed: %1\$s", "s"),
         STEP_PRESSED("Pressed %1\$s", "s"),
         STEP_PRESSED_CONTROL("Pressed a control"),
         STEP_HELD("Held %1\$s", "s"),

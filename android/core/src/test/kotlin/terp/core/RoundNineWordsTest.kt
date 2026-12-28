@@ -661,6 +661,31 @@ class RoundNineWordsTest(private val name: String, private val wanted: Boolean, 
             table("one timer of 70 minutes", true, "set a timer for 1 hour and 10 minutes\ntimer for one hour ten\nset a timer for an hour and ten minutes\nset a 70 minute timer") { said ->
                 alone(said).let { it.isEmpty() || it.singleOrNull()?.int("seconds") == 4200 }
             }
+            /** With a brain. [replies]: what it says, one turn after another. */
+            fun timers(said: String, vararg replies: String): Pair<Outcome, List<Step>> = runBlocking {
+                val phone = FakePhone(listOf(button("Next"))).apply { onServe = { step -> "The ${step.string("minutes")} minute timer is running." } }
+                val questions = mutableListOf<String>()
+                val planner = Planner(*replies)
+                val result = Pilot(phone, phone, { planner }, { null }, { questions += it.question; true }).run(said)
+                assertTrue("$questions", questions.isEmpty())
+                result to phone.served
+            }
+            fun timer(minutes: Int, name: String = "") = """{"do":"timer","minutes":$minutes${if (name.isEmpty()) "" else ""","for":"$name""""}}"""
+            val done = """{"do":"done","expect":[{"shows":"10:00"}],"say":"Both timers are running."}"""
+            val look = """{"do":"look"}"""
+            for ((how, replies) in mapOf("at once" to listOf(timer(5) + timer(10) + done), "one a turn" to listOf(timer(5) + look, timer(10) + look, done), "without an ending" to listOf(timer(5), timer(10), done)))
+                table("both timers run and both are told, $how", true, "set a timer for 5 minutes and another for 10 minutes\nstart two timers, 5 and 10 minutes") {
+                    val (result, served) = timers(it, *replies.toTypedArray())
+                    result.status == Status.DONE && served.size == 2 && "5 minute" in result.say && "10 minute" in result.say
+                }
+            table("names said by the person need no question", true, "5 minutes for the eggs and 10 for the pasta\nset an egg timer for eggs, 5 minutes, and one for pasta, 10 minutes") {
+                timers(it, timer(5, "eggs") + timer(10, "pasta") + done).let { (result, served) -> result.status == Status.DONE && served.size == 2 }
+            }
+            for ((how, replies) in mapOf("at once" to listOf(timer(5) + timer(5) + done), "one a turn" to listOf(timer(5) + look, timer(5) + look, done)))
+                table("two equal timers, never one told as all, $how", true, "set two timers for 5 minutes\nstart two 5 minute timers, one for me and one for Mia") {
+                    val (result, served) = timers(it, *replies.toTypedArray())
+                    served.size == 2 || result.status != Status.DONE
+                }
 
             // A countdown between two looks. "Now > a little later", and the time that went by.
             fun moved(line: String, kind: Kind = Kind.TEXT, ms: Long = 2000): Boolean {

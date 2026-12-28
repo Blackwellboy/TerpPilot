@@ -29,6 +29,18 @@ object Words {
         return asks.containsMatchIn(said) || ('?' in goal || '？' in goal) && !polite.containsMatchIn(said)
     }
 
+    private val signs = Regex("[\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069]")
+    private val telephone = Regex("[+]?[(]?[0-9][0-9 ()\u00A0\u202F\u2011-]*")
+
+    /** Does the field hold what was to be written? A field for a phone number sets blanks and dashes of its own. */
+    fun stands(shown: String, wanted: String): Boolean {
+        if (shown == wanted) return true
+        val a = signs.replace(shown, "").trim()
+        val b = signs.replace(wanted, "").trim()
+        fun String.digits() = filter { it in '0'..'9' || it == '+' }
+        return telephone.matches(a) && telephone.matches(b) && b.count(Char::isDigit) >= 5 && a.digits() == b.digits()
+    }
+
     private val timing = Regex("""(?:[0-9]+(?:[:.,][0-9]+)?|a|an|and|half|quarter|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|""" +
         """h|hrs?|hours?|m|mins?|minutes?|s|secs?|seconds?|am|pm|timer|alarm|countdown)""")
 
@@ -113,6 +125,8 @@ object Words {
     }
 
     private val packageName = Regex("""[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*)+""")
+    // "Booking.com" is what an app calls itself. A package starts with the short part: "com.booking".
+    private fun siteName(name: String, apps: List<AppInfo>) = name.indexOf('.').let { it > 3 && it == name.lastIndexOf('.') } && apps.any { it.name.equals(name, true) }
 
     /** All installed apps matching [name], preferring the phone's default when names tie. */
     fun apps(name: String, apps: List<AppInfo>): List<AppInfo> {
@@ -121,7 +135,7 @@ object Words {
         val pack = name.trim()
         val byPack = apps.filter { it.pack == pack }
         // A package bound to a previous choice may have disappeared. Never retry it as speech.
-        if (byPack.isNotEmpty() || packageName.matches(pack)) return byPack
+        if (byPack.isNotEmpty() || packageName.matches(pack) && !siteName(pack, apps)) return byPack
         val labels = labels(compact(name), apps)
         if (labels.isNotEmpty()) return resolve(labels)
         // A spoken maker prefix ("Google Calculator", "Samsung Messages") matched against package segments.

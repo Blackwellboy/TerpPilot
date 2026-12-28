@@ -21,6 +21,13 @@ data class Box(val left: Int, val top: Int, val right: Int, val bottom: Int) {
     companion object { val NONE = Box(0, 0, 0, 0) }
 }
 
+/** What a brain writes to put a switch on or off. */
+fun switchedOn(value: String): Boolean? = when (value.trim().lowercase()) {
+    "on", "true", "yes", "1", "checked" -> true
+    "off", "false", "no", "0", "unchecked" -> false
+    else -> null
+}
+
 /** One control on the screen, as the brain sees it. */
 data class Row(
     val id: Int,

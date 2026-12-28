@@ -6,7 +6,7 @@ internal class ReflexWords(
     val language: String, numbers: String, more: String, please: String,
     stop: String, time: String, back: String, home: String,
     down: String, up: String, left: String, right: String, top: String, bottom: String,
-    louder: String, quieter: String, mute: String, unmute: String,
+    labels: String, louder: String, quieter: String, mute: String, unmute: String,
     volume: String, timer: String, seconds: String, minutes: String, hours: String, half: String,
     alarm: String, morning: String, afternoon: String, open: String
 ) {
@@ -34,6 +34,7 @@ internal class ReflexWords(
         add(right, step("scroll", "way", "right"))
         add(top, step("scroll", "way", "top"))
         add(bottom, step("scroll", "way", "bottom"))
+        add(labels, Move.Numbers)
         add(louder, step("phone", "act", "louder"))
         add(quieter, step("phone", "act", "quieter"))
         add(mute, step("phone", "act", "mute"))
@@ -54,7 +55,7 @@ internal class ReflexWords(
     private val pm = Regex(afternoon)
     private val launch = Regex(open.replace("{x}", """([\p{L}\p{N}][\p{L}\p{N}\p{M} .'-]{0,69}?)"""))
 
-    private fun number(value: String): Int? =
+    fun number(value: String): Int? =
         counts[value] ?: value.takeIf { it.length <= 5 && it.all(Char::isDigit) }?.toIntOrNull()
 
     private fun clock(value: String): String? {

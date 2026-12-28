@@ -431,6 +431,6 @@ object Reflexes {
             "top", "upper" -> 1
             else -> maxOf(ordinals.indexOf(name), numbered.indexOf(name)) + 1
         }
-        return n.takeIf { it in 1..of }
+        return n.takeIf { it in 1..of } ?: Answers.number(said, of)
     }
 }
