@@ -43,6 +43,10 @@ def plain():
         redpen.Redpen(h).serve({}, object())
     check("longer than the model gets: it says so", lambda: "only checked the spelling of the first part" in told[0] and told[1] == "I found no mistakes." or told)
     check("longer than the other checks get too", lambda: "only checked part of the text" in told[2] or told[2])
+    for text in ("I attached the invoice for last month.", "I have attached last week's invoice.", "Attached is last year's report.", "I attached last month's sales report.", "I have attached the signed contract for last quarter."):
+        check(f"last month is the file's: {text}", lambda: [s.kind for s in found(mail(text))] == ["file"] and not found(mail(text, files=["report.pdf"])))
+    for text in ("I attached the invoice last month.", "See the attached file in last week's email.", "I attached last week's invoice yesterday.", "I attached the invoice you asked for last week.", "I attached the report to last week's mail."):
+        check(f"attached to an earlier mail: {text}", lambda: not found(mail(text)))
     check("nothing but a quoted letter", lambda: "Click into the text" in told[3] or told[3])
     text = "Please bring teh blue folder."
     for reply in ("", "Sorry, I couldn't read it.", '{"quote":"teh","right":', '{"none":false}',
