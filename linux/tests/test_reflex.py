@@ -659,6 +659,16 @@ cierra
 was kostet das""".split("\n")
 
 
+@pytest.mark.parametrize("text", ["play the next song twice", "Could you play the previous track three times?", "please play the last song a couple of times", "pause the music for one minute", "Would you mind pausing that for one minute?"])
+def test_how_often_and_how_long_is_not_dropped(text):
+    assert do(text) is None
+
+
+@pytest.mark.parametrize("text,want", [("skip twice", "next | next"), ("next song three times", "next | next | next"), ("go back a song twice", "previous | previous"), ("play the next song", "next"), ("play the last song", "previous"), ("pause it for a minute", "pause"), ("pause the music for one second", "pause")])
+def test_going_on_by_several_songs(text, want):
+    assert short(do(text)) == want
+
+
 @pytest.mark.parametrize("text", NOTHING)
 def test_left_to_the_brain(text):
     assert do(text) is None

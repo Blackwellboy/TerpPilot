@@ -78,7 +78,7 @@ _LOOSE = [(re.compile(p), says) for p, says in (
     (rf"(?:go|slide|move (?:the |this )?(?:page|screen))(?: (?:a (?:little|bit|little bit) )?(?:further|farther))? (?:down|lower){_AMOUNT}|(?:a (?:little|bit|little bit) )?(?:further|farther|lower) down", "scroll down"),
     (rf"(?:go|slide|move (?:the |this )?(?:page|screen))(?: back)? (?:up|higher){_AMOUNT}|(?:a (?:little|bit|little bit) )?(?:further|farther|higher) up", "scroll up"),
     (r"(?:give|do|hit)(?: (?:it|this|that|the page))?(?: a)?(?: quick)?(?: page)? (?:refresh|reload)", "refresh"),
-    (r"(?:hit|press) pause|put (?:it|this|that|the (?:music|song|video|movie)) on pause|pause (?:it|this|that|the (?:music|song|video|movie))(?: (?:for|just) (?:a|one) (?:sec|second|minute|min|moment|bit))|"
+    (r"(?:hit|press) pause|put (?:it|this|that|the (?:music|song|video|movie)) on pause|pause (?:it|this|that|the (?:music|song|video|movie))(?: (?:for|just) (?:(?:a|one) (?:sec|second|moment|bit)|a (?:minute|min)))|"
      r"stop playing(?: (?:it|this|that|the (?:music|song|video)))?|(?:stop|kill|cut) (?:the|this|that|my) (?:music|song|track|podcast)", "pause"),
     (r"(?:keep|continue|carry on|go on) playing(?: (?:it|this|that|the (?:music|song|video)))?|continue (?:the|this|that|my) (?:music|song|track|podcast|video|movie|episode)", "resume"))]
 
@@ -1230,7 +1230,7 @@ def _find(text: str, at: _Look, full: bool = False) -> list[dict] | None:
     if at.there and rolls(text):
         return [dict(do="roll", way="up" if re.search(r"\bup\b", said) else "down", slow="slow" in said)]
     if m := _MANY.fullmatch(said):
-        step = _fixed(m[1])
+        step = None if re.match(r"play .*(?:song|track)$", m[1]) else _fixed(m[1])        # "play the next song twice": that one, two times. "Skip twice" is two songs on
         if step and (step["do"] == "scroll" and step["way"] in ("up", "down") and at.there or "page" not in m[2] and (act := step.get("act") or step.get("keys")) in ("louder", "quieter", "next", "previous", "brighter", "darker", "ctrl+plus", "ctrl+minus", "back") and (act not in _IN_BROWSER or at.browser)):
             return [step] * _TIMES[m[2]]
     if m := _UNDO_N.fullmatch(said):
