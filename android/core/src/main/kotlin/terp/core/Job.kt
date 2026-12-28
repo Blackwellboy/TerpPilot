@@ -11,8 +11,19 @@ sealed interface Event {
     data object Thinking : Event
     /** [act]: the name of the step, for those who must not repeat [what]. */
     data class Did(val what: String, val ok: Boolean = true, val ms: Long = 0, val act: String = "") : Event
-    /** Waiting for the user's yes to this. */
-    data class Hold(val question: String, val at: Box? = null) : Event
+    /** Waiting for the user's yes to this. [action]: what the affirmative button does. [canonical]: the untranslated question. */
+    data class Hold(
+        val question: String,
+        val at: Box? = null,
+        val action: Action = Action.NONE,
+        val canonical: String = question,
+    ) : Event {
+        enum class Action {
+            NONE, DRAFT, SEND, DELETE, ALLOW, ORDER, HOLD, SHOW_APP, TURN_OFF, TURN_ON,
+            PRESS, TAP, SWIPE, TYPE, REPLACE, SET, OPEN, SHARE, CALL, PAY, BUY,
+            INSTALL, FORGET, REMEMBER, KEEP,
+        }
+    }
     data object Released : Event
     /** A finger is about to touch here. */
     data class Touch(val at: Box, val amber: Boolean = false) : Event

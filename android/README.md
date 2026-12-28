@@ -16,6 +16,10 @@ It gets a step that a model wants to do, such as "press the button with number 1
 
 **In 21 languages:** English, German, French, Spanish, Portuguese, Italian, Dutch, Polish, Swedish, Danish, Norwegian, Turkish, Russian, Ukrainian, Japanese, Korean, Chinese, Arabic, Hindi, Indonesian and Vietnamese. On a phone in any other language it goes by Android's own words for Send, Delete, Share and Cancel in that language, and asks about every button it doesn't understand. So there are more questions, not fewer.
 
+**A page can ask, too.** "Are you sure you want to delete your account?" can stand on a page, not only in a dialog. Then the "Yes" or "Continue" below it needs your yes, and the question shows you that sentence.
+
+**What you rule out stays ruled out.** After "don't call or text her" or "never delete, post or send anything" such a press is refused, not asked about. So is a switch you told it not to touch.
+
 An app can still give a button a wrong name. That is why the screen is read again right before a press, and after it.
 
 ## What it answers without a model
@@ -62,6 +66,7 @@ What reads and touches a real phone, and shows you the question, is the app's pa
 | `Gate.kt` | The decision. Start here |
 | `Orders.kt` | The words for sending, buying, deleting and so on, language by language |
 | `Tongue.kt` | Which languages a phone is set to, and what that means for a word |
+| `Trust.kt` | Which words count as a yes or a no |
 | `Screen.kt`, `Step.kt` | What a screen and a step look like. The app fills them in |
 | `Reflex.kt` | Short requests. Start here for those |
 | `ReflexTimes.kt`, `ReflexDates.kt`, `ReflexSums.kt` | Timers and alarms, dates that don't exist, sums |

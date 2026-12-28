@@ -44,4 +44,15 @@ class ShortRequestGateTest {
             assertNull(Gate.grave(action))
         }
     }
+
+    @Test fun `a list of what not to do counts whatever stands last in it`() {
+        val send = Step("do" to "click", "id" to 1)
+        fun refused(goal: String, name: String) = Gate.ruledOut(send, FakePhone(listOf(Row(1, Kind.BUTTON, name))), goal) != null
+        for (goal in listOf("don't call, text or email her", "do not call, text, or ping Mia", "never open, delete or move my files", "read it but don't forward, send or print it")) {
+            val name = if ("delete" in goal) "Delete" else "Send"
+            assertTrue(goal, refused(goal, name))
+        }
+        // What stands behind the no and is wanted.
+        for (goal in listOf("don't save it, text Mia or email her", "don't close it, send it or keep it", "don't call, just text Mia or email her")) assertFalse(goal, refused(goal, "Send"))
+    }
 }

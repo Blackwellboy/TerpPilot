@@ -73,7 +73,7 @@ class Pilot(
         constructor(line: Line) : super(line)
         constructor(lines: List<Line>) : super(lines)
     }
-    private class NeedField : Exception()
+    private class NeedField(val line: Line) : Exception()
     /** Stop the stream without returning private words to the planner, even for a repair. */
     private class LocalReply(val status: Status, val shown: String, val english: String = shown) : Exception()
     private data class Window(val screen: Screen?, val seen: Seen?)
@@ -112,6 +112,8 @@ class Pilot(
         var usedModel = false
         var reversible = false
         var typed: Gate.Typed? = null
+        /** All that this request wrote into boxes, whatever was pressed since. */
+        val written = mutableListOf<Gate.Typed>()
         var shown: Seen? = null
         var ids = emptySet<Int>()
         var picture: ByteArray? = null
@@ -147,8 +149,8 @@ class Pilot(
                 if (usedFiles && outcome.status == Status.DONE) checkFiles()
                 outcome
             }
-        } catch (_: NeedField) {
-            finish(Status.ASK, Line(Line.Key.NEED_FIELD))
+        } catch (e: NeedField) {
+            finish(Status.ASK, e.line)
         } catch (e: LocalReply) {
             finish(e.status, e.shown, aloud = "", english = e.english).copy(localOnly = true)
         } catch (_: Halt) {
@@ -457,14 +459,15 @@ class Pilot(
             return finish(if (englishLines.isEmpty()) Status.ANSWER else Status.DONE, shown, shown, english)
         }
 
-        suspend fun confirm(question: String, box: Box?) {
+        suspend fun confirm(question: Gate.Prompt, box: Box?) {
             currentCoroutineContext().ensureActive()
-            val hold = Event.Hold(question, box)
+            val canonical = question.render(Line::toString)
+            val hold = Event.Hold(question.render(says), box, question.action, canonical)
             if (box != null) emit(Event.Touch(box, true))
             try {
                 emit(hold)
                 currentCoroutineContext().ensureActive()
-                if (!ask(hold)) throw Declined(question)
+                if (!ask(hold)) throw Declined(canonical)
             } finally { emit(Event.Released) }
             currentCoroutineContext().ensureActive()
         }
@@ -492,25 +495,32 @@ class Pilot(
             }
         }
 
-        suspend fun question(step: Step, w: Window): String? = runInterruptible {
+        suspend fun question(step: Step, w: Window): Gate.Prompt? = runInterruptible {
             val s = w.screen
             val context = known.joinToString("\n")
             if (s == null) {
                 if (usedModel) throw Trouble(Line(Line.Key.OPEN_READABLE_SCREEN))
-                if (step.act == "go") return@runInterruptible Gate.address(step.need("url"), spoken, context)
-                return@runInterruptible Gate.grave(step) ?: ReflexApps.question(step)
+                if (step.act == "go") return@runInterruptible Gate.addressPrompt(step.need("url"), spoken, context)
+                return@runInterruptible Gate.gravePrompt(step) ?: ReflexApps.questionPrompt(step)
             }
-            fun risk(action: Step): String? {
-                Gate.ruledOut(action, s, goal)?.let { throw Blocked(it) }
-                if (Gate.needsField(action, s, goal, recent, numberQuestionEpoch != stops.get())) throw NeedField()
-                return Gate.risk(action, s, typed, spoken, context)
+            fun risk(action: Step): Gate.Prompt? {
+                Gate.ruledOutLine(action, s, goal)?.let { throw Blocked(it) }
+                if (Gate.needsField(action, s, goal, recent, numberQuestionEpoch != stops.get())) throw NeedField(
+                    Line(if (Gate.numberName(goal)?.let { Gate.volumeChoice(s, it) } == true) Line.Key.CLARIFY_VOLUME else Line.Key.NEED_FIELD))
+                return Gate.riskPrompt(action, s, typed, spoken, context, written)
             }
-            val raw = risk(step) ?: ReflexApps.question(step)
+            val raw = risk(step) ?: ReflexApps.questionPrompt(step)
             if (step.act !in gestures) return@runInterruptible raw
             val page = w.seen ?: throw Trouble(changedLine)
             val target = Gate.at(step, s, page.width, page.height)
             val mapped = target?.let { risk(Step("do" to "click", "id" to it.id)) }
-            listOfNotNull(raw ?: "Touch this place on the screen?", mapped).joinToString("\n")
+            val base = raw ?: Gate.Prompt(Line(Line.Key.GATE_TOUCH_PLACE), when {
+                step.act == "swipe" -> Event.Hold.Action.SWIPE
+                step.string("how") == "hold" -> Event.Hold.Action.HOLD
+                else -> Event.Hold.Action.TAP
+            })
+            if (mapped == null) base else Gate.Prompt(base.parts + mapped.parts,
+                mapped.action.takeUnless { it == Event.Hold.Action.NONE } ?: base.action)
         }
 
         suspend fun authorized(step: Step, first: Window, box: Box?): Window {
@@ -526,7 +536,7 @@ class Pilot(
             throw Blocked(Line(Line.Key.SCREEN_CHANGED_DROPPED_YES))
         }
 
-        suspend fun permit(step: Step, w: Window, q: String, box: Box?) {
+        suspend fun permit(step: Step, w: Window, q: Gate.Prompt, box: Box?) {
             try {
                 confirm(q, box)
             } catch (e: Declined) {
@@ -778,7 +788,7 @@ class Pilot(
             val reverse = if (old.kind.holdsText) {
                 if (step.act == "set" && current.value != (if (step.bool("add")) old.value else "") + step.need("value", true))
                     throw Unsure(Line(Line.Key.CHECK_WHAT_WRITTEN))
-                typed = Gate.Typed(current.label, current.value)
+                typed = Gate.Typed(current.label, current.value).also { written += it.copy(before = old.value) }
                 Step("do" to "set", "id" to old.id, "value" to old.value)
             } else {
                 if (step.act == "click" && old.selected != null && current.selected != !old.selected) {

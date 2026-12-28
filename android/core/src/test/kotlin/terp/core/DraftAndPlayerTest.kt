@@ -53,4 +53,33 @@ class DraftAndPlayerTest {
             read("play \"Jazz within Tidal\" on Spotify"))
         assertTrue(read("play jazz on Tidal") is Move.Tell)
     }
+
+    @Test fun `the words of a message in a list of chats are no command`() {
+        fun refused(goal: String, name: String, kind: Kind = Kind.ROW, pack: String = "com.google.android.apps.messaging", dialog: List<String>? = null, vararg more: Row): Boolean {
+            val phone = FakePhone(listOf(Row(1, kind, name)) + more, "Messages", pack).also { it.dialog = dialog }
+            return Gate.ruledOut(Step("do" to "click", "id" to 1), phone, goal) != null
+        }
+        val chats = listOf("Mia, Please text me later, 10:42", "Mia, Did you get my message?, 2 min", "Mia Park, , You: See my message, Mon", "Unread, , Mia, , Can you reply soon, 27 Dec")
+        val goals = listOf("Draft a message to Mia", "Write to Mia but don't send it", "read Mia's message but don't reply", "open Mia's chat but don't send anything")
+        for (goal in goals) for (name in chats) {
+            assertFalse("$goal: $name", refused(goal, name))
+            assertFalse("$goal: $name", refused(goal, name, more = arrayOf(Row(2, Kind.FIELD, "Search messages"))))
+            // Beside a box for a message it could be an answer that goes out at once.
+            assertTrue("$goal: $name", refused(goal, name, more = arrayOf(Row(2, Kind.AREA, "Text message"))))
+            assertTrue("$goal: $name", refused(goal, name, kind = Kind.BUTTON))
+            assertTrue("$goal: $name", refused(goal, name, pack = "example.notes"))
+            assertTrue("$goal: $name", refused(goal, name, dialog = listOf("Send it to", name)))
+        }
+        for (goal in goals) for (name in listOf("Reply to all", "Send message", "Mia, You: I will send the photos, Mon")) assertTrue("$goal: $name", refused(goal, name))
+        assertTrue(refused("don't read my messages", "Mia, Did you get my message?, 2 min"))
+        // What is no message of the one the user wants: somebody else's row, a row that does something, and a list where the same people are chosen to send to.
+        for (goal in goals) for (name in listOf("Tom, Reply when you can please, 9:10", "Tom, Mia, please text her, 10:42", "Tap here to post to everyone", "Tap here to reply to everyone in the group", "Automatically forward messages to my email, Off",
+            "Quick answer: text her that I am on my way", "Also post this to the general channel", "Send to Mia, Please text me, 10:42", "Reply, Mia, Please text me, 10:42", "Mia, Tap to reply with your location")) assertTrue("$goal: $name", refused(goal, name))
+        for (goal in listOf("don't reply to Mia, open Tom's chat", "look at my chats but don't text anyone")) assertTrue(goal, refused(goal, chats[0]))
+        for (title in listOf("Forward message to", "Share with", "Weiterleiten an")) {
+            val phone = FakePhone(listOf(Row(1, Kind.ROW, chats[0])), "Messages", "com.google.android.apps.messaging").also { it.title = title }
+            assertNotNull(title, Gate.ruledOut(Step("do" to "click", "id" to 1), phone, goals[0]))
+        }
+        assertTrue(refused(goals[0], chats[0], more = arrayOf(Row(2, Kind.TEXT, "Forward to…"))))
+    }
 }

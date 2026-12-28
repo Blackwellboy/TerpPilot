@@ -18,7 +18,8 @@ class PilotDestinationTest {
         val goal = "Draft a text to 2025550111 saying “Never send it”"
         val step = Step("do" to "message", "to" to "2025550111", "text" to "Never send it")
         assertNotNull(Gate.ruledOut(Step("do" to "click", "id" to 1), phone, goal))
-        assertNotNull(Gate.ruledOut(Step("do" to "message", "to" to "2025550112", "text" to "Never send it"), phone, goal))
+        // Another draft is only a draft too: nothing goes out before somebody sends it.
+        assertNull(Gate.ruledOut(Step("do" to "message", "to" to "2025550112", "text" to "Never send it"), phone, goal))
         assertNotNull(Gate.ruledOut(step, phone, "$goal . Don't text"))
         assertNull(Gate.ruledOut(step, phone, goal))
     }

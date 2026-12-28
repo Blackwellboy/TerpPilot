@@ -131,15 +131,15 @@ object ReflexApps {
         else -> null
     }
 
-    internal fun question(step: Step): String? {
+    internal fun questionPrompt(step: Step): Gate.Prompt? {
         if (step.act != "app") return null
         return when (step.string("kind")) {
-            "email" -> "Open an email draft to “" + step.string("to") + "”?\nSubject: " +
-                step.string("subject") + "\n" + step.string("text")
-            "contact" -> listOfNotNull(step.string("name"), step.string("number"))
-                .filter(String::isNotBlank).takeIf { it.isNotEmpty() }
-                ?.let { "Give Contacts these details?\n" + it.joinToString(" ") }
+            "email" -> Gate.Prompt(Line(Line.Key.GATE_EMAIL, step.string("to").orEmpty(), step.string("subject").orEmpty(), step.string("text").orEmpty()), Event.Hold.Action.DRAFT)
+            "contact" -> listOfNotNull(step.string("name"), step.string("number")).filter(String::isNotBlank).takeIf { it.isNotEmpty() }
+                ?.let { Gate.Prompt(Line(Line.Key.GATE_CONTACT, it.joinToString(" "))) }
             else -> null
         }
     }
+
+    internal fun question(step: Step): String? = questionPrompt(step)?.render(Line::toString)
 }

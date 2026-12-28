@@ -186,6 +186,15 @@ class GateTest(private val name: String, private val asks: Boolean, private val 
                 }
             }
             case("private off", true) { Gate.grave(Step("do" to "private", "off" to true, "name" to "Notes")) }
+            // An app that is private is closed to every later request, so naming it is not enough.
+            fun closes(name: String, said: String) = Gate.risk(Step("do" to "private", "name" to name), privateWord, spoken = said)
+            table("open calendar and see if tomorrow is free|open calendar|find my private appointment in calendar|add lunch to calendar and keep it private|" +
+                "see if tomorrow is free, don't open calendar|make a note in calendar that the party is private|read calendar but never look at chats|" +
+                "make chats and calendar private|stop the music and open calendar", true) { closes("Calendar", it) }
+            table("make calendar private|Make my Calendar app private, please|mark calendar as private|add calendar to my private apps|put Calendar on the private list|" +
+                "keep calendar private from now on|never look at calendar|Never open my calendar app again|stop reading calendar|don’t ever look into calendar", false) { closes("Calendar", it) }
+            case("private with another name", true) { closes("Calendar", "make it private") }
+            case("the list of private apps", false) { Gate.risk(Step("do" to "private", "list" to true), privateWord, spoken = "which apps are private") }
             case("turn off privacy on a visible screen", true) { Gate.risk(Step("do" to "private", "off" to true, "name" to "Notes"), privateWord, spoken = "show Notes") }
             table("dial|forget|message|call|pay|purchase|install|uninstall|remove|delete", true) { Gate.grave(Step("do" to it)) }
             table("private|timer|alarm|remember|open|settings|undo|look|see|think|answer|ask|fail|done|mark|wait", false) { Gate.grave(Step("do" to it)) }
@@ -242,8 +251,13 @@ class GateTest(private val name: String, private val asks: Boolean, private val 
             table("back|home|recents|notifications|quick settings|close keyboard", false) {
                 Gate.risk(Step("do" to "key", "keys" to it), GateScreen())
             }
-            table("click|hold|set|type|key|scroll|point|swipe", true) {
-                Gate.risk(Step("do" to it, "id" to 1, "keys" to "back"), GateScreen(listOf(button("Next")), "com.onlyterp.terppilot"))
+            table("click|hold|set|type|key|point|swipe", true) {
+                Gate.risk(Step("do" to it, "id" to 1, "keys" to "enter"), GateScreen(listOf(button("Next")), "com.onlyterp.terppilot"))
+            }
+            // Home leaves TerpPilot's own window. The others and scrolling are refused there. A question would lead nowhere.
+            case("scroll in the own window", false) { Gate.risk(Step("do" to "scroll", "way" to "down"), GateScreen(listOf(button("Next")), "com.onlyterp.terppilot")) }
+            table("back|home|recents|notifications|quick settings|close keyboard", false) {
+                Gate.risk(Step("do" to "key", "keys" to it), GateScreen(listOf(button("Next")), "com.onlyterp.terppilot"))
             }
             table("down|up|left|right|top|bottom", false) { Gate.risk(Step("do" to "scroll", "way" to it), GateScreen()) }
             val point = Step("do" to "point", "x" to 500, "y" to 500, "on" to "Play", "id" to 2)
@@ -263,6 +277,10 @@ class GateTest(private val name: String, private val asks: Boolean, private val 
             case("enter refused", true) { Gate.ruledOut(enter, one(Row(1, Kind.FIELD, "Message")), "don't send it") }
             case("code refused", true) { Gate.ruledOut(click, one(button("").copy(code = "btn_delete")), "don't delete it") }
             case("may type draft", false) { Gate.ruledOut(set("Hello"), one(Row(1, Kind.FIELD, "Message")), "don't send it") }
+            fun draft(said: String) = Gate.ruledOut(Step("do" to "message", "to" to "Mia", "text" to "Hello"), one(button("Send")), said)
+            table("write hello to Mia but don't send it|text Mia hello, do not send it yet|tell Mia hello without sending it", false) { draft(it) }
+            table("don't text Mia|do not message Mia, write it down|don't call or text her|don't call her or text her, just look|never delete, post or message anything", true) { draft(it) }
+            table("don't forget to call or text Mia|don't save it, text Mia|don't save it, text Mia or call her|do not close it or anything, text Mia", false) { draft(it) }
             case("don't buy", true) { Gate.ruledOut(click, one(button("Place order")), "don't buy it") }
             case("don't call", true) { Gate.ruledOut(Step("do" to "dial"), GateScreen(), "don't call") }
             case("don't call number", true) { Gate.ruledOut(click, one(button("5550100")), "don't call") }

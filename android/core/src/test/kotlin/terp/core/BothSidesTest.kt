@@ -21,4 +21,87 @@ class BothSidesTest {
         val recorders = listOf(AppInfo("Recorder", "com.google.recorder"), AppInfo("Recorder", "com.samsung.recorder"))
         assertTrue("did not start recording" in ask("record a voice memo", "the Samsung one", recorders))
     }
+
+    @Test fun `a second text on a button is told, and a refusal counts for it too`() {
+        val phone = FakePhone(listOf(Row(1, Kind.BUTTON, "Details", hint = "Delete note", value = "Send note")))
+        assertTrue(Gate.risk(click, phone)!!.endsWith("The control also says “Delete note” and “Send note”."))
+        val keep = FakePhone(listOf(Row(1, Kind.BUTTON, "Don't delete", hint = "Delete note")))
+        assertNotNull(Gate.ruledOut(click, keep, "don't delete it"))
+        assertNull(Gate.ruledOut(click, FakePhone(listOf(Row(1, Kind.BUTTON, "Don't delete", hint = "Don't delete the note"))), "don't delete it"))
+        val pressed = FakePhone(listOf(Row(1, Kind.BUTTON, "Don't send", code = "app:id/btnsend")))
+        assertNotNull(Gate.ruledOut(click, pressed, "don't send it"))
+    }
+
+    @Test fun `the question about a field says what a yes would do`() {
+        val phone = FakePhone(listOf(Row(1, Kind.FIELD, "Music volume"), Row(2, Kind.FIELD, "Voice volume")))
+        val prompt = Gate.riskPrompt(Step("do" to "set", "id" to 2, "value" to "40"), phone, spoken = "Set Music volume to 40")!!
+        assertEquals(Event.Hold.Action.SET, prompt.action)
+        val text = prompt.render(Line::toString)
+        assertTrue(text, text.startsWith("Set “Voice volume” to “40” in") && text.endsWith("Which field should I change? Please give its full name and value."))
+    }
+
+    @Test fun `not to change something has one answer for a switch, a field and the volume`() {
+        val phone = FakePhone(listOf(Row(1, Kind.CHECKBOX, "Dark theme", selected = false), Row(2, Kind.SLIDER, "Voice volume", "20")))
+        val line = Line(Line.Key.RULED_OUT_CHANGE)
+        assertEquals(line, Gate.ruledOutLine(click, phone, "don't change the dark theme"))
+        assertEquals(line, Gate.ruledOutLine(Step("do" to "set", "id" to 2, "value" to "40"), phone, "don't change Voice volume"))
+        assertEquals(line, Gate.ruledOutLine(Step("do" to "phone", "act" to "volume", "to" to 40), phone, "don’t change the volume"))
+    }
+
+    private val levels = listOf(Row(1, Kind.FIELD, "Music volume", "7"), Row(2, Kind.FIELD, "Voice volume", "8"))
+    private fun set(id: Int, value: Any) = """{"do":"set","id":$id,"value":"$value"}"""
+    private fun done(id: Int, value: Any) = """{"do":"done","expect":[{"id":$id,"value":"$value"}],"say":"Changed."}"""
+
+    private class Replies(vararg val replies: suspend () -> String) : Brain {
+        override val name = "Replies"
+        override val room = 9000
+        var turn = 0
+        override suspend fun ask(text: String, picture: ByteArray?, onText: (String) -> Unit): String {
+            val reply = replies.getOrNull(turn++)?.invoke() ?: """{"do":"fail","say":"No."}"""
+            onText(reply)
+            return reply
+        }
+        override fun fresh() {}
+    }
+
+    @Test fun `the answer to a question about a number is known in the session's own words`() = runBlocking {
+        suspend fun ask(goal: String, question: String, id: Int): Status {
+            val phone = FakePhone(levels)
+            val brain = Replies({ set(id, 40) + done(id, 40) })
+            return Pilot(phone, phone, { brain }, { null }, { true }).run(goal, listOf("user: Set volume to 40", "assistant: $question")).status
+        }
+        assertEquals(Status.DONE, ask("Voice volume", "Which volume?", 2))
+        assertEquals(Status.ASK, ask("Voice volume", "Which volume?", 1))
+        // The name and the value are what our own question asks for.
+        val own = Line.Key.NEED_FIELD.english
+        assertEquals(Status.DONE, ask("Voice volume 40", own, 2))
+        assertEquals(Status.ASK, ask("Voice volume 40", own, 1))
+        assertEquals(Status.ASK, ask("Voice volume 30", own, 2))
+    }
+
+    @Test fun `a draft can be begun, and nothing about sending gets easier`() {
+        fun press(goal: String, name: String, written: String = "", more: List<Row> = emptyList(), hint: String = ""): String {
+            val page = FakePhone(listOf(Row(1, Kind.BUTTON, name, hint = hint), Row(2, Kind.AREA, "Message", written)) + more)
+            return if (Gate.ruledOut(click, page, goal) != null) "refused" else if (Gate.risk(click, page) != null) "asks" else "goes"
+        }
+        val drafts = listOf("Draft a message to Mia", "Please write a draft to Mia", "Write to Mia but don't send it", "Draft a message to Mia, don't send it")
+        for (goal in drafts) {
+            for (name in listOf("New message", "Message", "Text")) {
+                assertEquals("$goal $name", "goes", press(goal, name))
+                // With words in the box the same button could be the one that sends them.
+                assertEquals("$goal $name", "refused", press(goal, name, "Hello Mia"))
+                assertEquals("$goal $name", "refused", press(goal, name, hint = "Send now"))
+            }
+            for (name in listOf("Send", "Post", "Share", "Reply", "Send message", "Message all")) assertEquals("$goal $name", "refused", press(goal, name))
+        }
+        for (goal in listOf("Draft a reply to Mia", "Please draft a reply")) {
+            assertEquals("asks", press(goal, "Reply"))
+            assertEquals("asks", press(goal, "Reply all"))
+            assertEquals("refused", press(goal, "Reply", "Hello Mia"))
+            assertEquals("refused", press("$goal but don't reply yet", "Reply"))
+            assertEquals("refused", press("$goal but don't send it", "Reply"))
+        }
+        assertEquals("refused", press("Open Mia's contact but don't send a message", "Message"))
+        assertEquals("refused", press("Draft a message to Mia but don't text her", "Text"))
+    }
 }

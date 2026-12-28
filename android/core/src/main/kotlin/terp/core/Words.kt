@@ -29,6 +29,13 @@ object Words {
         return asks.containsMatchIn(said) || ('?' in goal || '？' in goal) && !polite.containsMatchIn(said)
     }
 
+    private val timing = Regex("""(?:[0-9]+(?:[:.,][0-9]+)?|a|an|and|half|quarter|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|""" +
+        """h|hrs?|hours?|m|mins?|minutes?|s|secs?|seconds?|am|pm|timer|alarm|countdown)""")
+
+    /** "33 minute timer" is no name for a timer, it only says how long it is. */
+    fun onlyTiming(label: String): Boolean = Regex("""[\p{L}\p{N}:.,]+""").findAll(label.lowercase()).map { it.value.trim('.', ',', ':') }.filter { it.isNotEmpty() }
+        .flatMap { Regex("""([0-9]+)([a-z]+)""").matchEntire(it)?.groupValues?.drop(1) ?: listOf(it) }.toList().let { all -> all.isNotEmpty() && all.all(timing::matches) }
+
     private val counted = setOf("like", "likes", "inbox", "messages", "notifications", "comments", "alerts", "updates")
     private val count = Regex("""\d+[kmb]?(?: (?:unread|new|items?|messages?|notifications?))?""")
     private val status = Regex("""online|offline|away|busy|unread|\d+ (?:unread|new)""")

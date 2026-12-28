@@ -80,4 +80,9 @@ class WordsTest {
         assertNull(Words.app("YouTube", listOf(one, one.copy(pack = "example.three"))))
         assertEquals(two, Words.app(two.pack, listOf(one, two)))
     }
+
+    @Test fun `a name that only says how long a timer is is no name`() {
+        for (label in listOf("33 minute timer", "33-minute timer", "Timer", "10min", "1h 30m", "ten minutes", "half an hour", "7:30 am", "Alarm")) assertTrue(label, Words.onlyTiming(label))
+        for (label in listOf("", "Pasta", "pasta 10 minutes", "Tea timer", "Mia", "33 minutes until the train", "Timer für Eier")) assertFalse(label, Words.onlyTiming(label))
+    }
 }
