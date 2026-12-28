@@ -594,6 +594,7 @@ class Session:
             ears = Ears(heard, want=s["ears"], tell=self.served, waited=lambda: self.mode == "hold" and words.returns)
         else:
             ears = Ears(heard, whole=True, begins=self.begins, nothing=self.nothing, watch=lambda: self.speaking and not self.far(), partly=self.partly, want=s["ears"], tell=self.served)
+        ears.approving = lambda: self.pending is not None
         ears.whose = self.whose
         ears.unheard = lambda began: self.unheard_title(ears, began)
         return ears
