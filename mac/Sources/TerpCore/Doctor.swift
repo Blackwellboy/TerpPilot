@@ -19,8 +19,18 @@ public enum Doctor {
     public enum WindowInput: Sendable {
         case apple, antigravity, textServer, images
 
-        public func sharing(pictures: Bool) -> String {
-            switch self {
+        public func sharing(pictures: Bool, language: Tongue = .en) -> String {
+            if language == .fr {
+                switch self {
+                case .apple: return "Apple Intelligence utilise uniquement le texte sur ce Mac"
+                case .antigravity: return "Antigravity accepte uniquement du texte. Même si les captures sont désactivées, le texte des fenêtres peut être envoyé à Google"
+                case .textServer: return "Votre serveur accepte uniquement du texte. Même si les captures sont désactivées, il peut recevoir le texte des fenêtres"
+                case .images: return pictures
+                    ? "Si l’accès à l’écran est autorisé, Terp peut envoyer les captures et le texte des fenêtres au modèle sélectionné"
+                    : "Le modèle sélectionné peut recevoir le texte même si les captures sont désactivées. Activez les captures pour partager aussi les images"
+                }
+            }
+            return switch self {
             case .apple: "Apple Intelligence uses only the words, on this Mac"
             case .antigravity: "Antigravity accepts text only. Words read from windows can go to Google even with Pictures off"
             case .textServer: "Your server is set to text only. Words read from windows can go to it even with Pictures off"
@@ -123,7 +133,10 @@ public enum Doctor {
         } else {
             all.append(permit("Accessibility", f.hands, fix: installation?.fix ?? "\(HandsPane.place()). \(hands)"))
         }
-        all.append(permit("Microphone allowed", f.mic, fix: "System Settings, Privacy & Security, Microphone: switch TerpPilot on. Until then you can type"))
+        let microphoneRecovery = f.place.hasSuffix(".app")
+            ? "switch TerpPilot on"
+            : "switch on the terminal or app that started TerpPilot"
+        all.append(permit("Microphone allowed", f.mic, fix: "System Settings, Privacy & Security, Microphone: \(microphoneRecovery). Until then you can type"))
         all.append(microphone(f))
         all.append(screenRecording(f))
         for a in f.automation {

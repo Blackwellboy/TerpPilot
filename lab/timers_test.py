@@ -77,6 +77,45 @@ ok("what only looks is still answered", "Pasta rings in 10 minutes" in w("how lo
 w.timers.put([]); ok("none of ours runs: he means one on the screen", not any(w.step(t) for t in [*MORE, *LESS, *HOLD, *GO_ON]))
 w.timers.set(dict(at="07:00", alarm=True)); w.timers.set(dict(at="09:00", days="daily", **{"for": "to take my pills"})); ok("alarms and reminders at a time on the clock are no timers", not any(w.step(t) for t in ("pause the timer", "add five minutes", "pause all timers"))); w.timers.put([]); w.close()
 
+w = World("only-reminders")
+pasta = w.timers.add(600, "pasta")
+w.host.said = "Please delete all my reminders."
+for label in ("all reminders", "pasta"):
+    try:
+        w.timers.cancel(label, order=w.host.said)
+    except pc.Trouble:
+        pass
+    ok("last timer stays after a reminder cancellation by " + label, w.timers.all == [pasta])
+note = w.timers.add(300, "to stretch")
+try:
+    w.h.serve(dict(act="timers", cancel=True, ids=[w.timers.name(t) for t in w.timers.all]))
+except pc.Trouble:
+    pass
+ok("a mixed selection changes neither item", len(w.timers.all) == 2)
+w.h.serve(dict(act="timers", cancel=True, ids=[w.timers.name(note)]))
+ok("a reminder can still be removed beside a timer", w.timers.all == [pasta])
+w.timers.cancel("pasta", order="cancel the pasta timer")
+ok("the timer itself can be removed by name", not w.timers.all)
+w.close()
+
+from datetime import datetime, timedelta
+tomorrow = datetime.now() + timedelta(days=1)
+w = World("numeric-label")
+w.timers.add(600, "50")["at"] = tomorrow.replace(hour=5, minute=0, second=0).timestamp()
+w.timers.add(600, "5")["at"] = tomorrow.replace(hour=6, minute=0, second=0).timestamp()
+ok("a different leading zero does not pick a timer by hour", not w.step("cancel the timer for 05"))
+w("cancel the 5 timer")
+ok("numeric name wins over coincidental hour", [t["what"] for t in w.timers.all] == ["50"])
+w.close()
+w = World("numeric-missing")
+w.timers.add(600, "50")["at"] = tomorrow.replace(hour=5, minute=0, second=0).timestamp()
+try: w.timers.cancel("5")
+except pc.Trouble: pass
+ok("a missing numeric label does not fall back to the hour", [t["what"] for t in w.timers.all] == ["50"])
+w("cancel the timer at 5")
+ok("an explicit hour still works for a numbered timer", not w.timers.all)
+w.close()
+
 w = World("patch-version"); w.timers.add(600, "Version 2.2.1")
 ok("the shorter version cannot select a patch release", not any(w.step(text) for text in ("cancel the Version 2.2 timer", "cancel the timer for version 2.2", "pause the version 2 2 timer", "add five minutes to the version 2 2 timer")))
 try: w.timers.cancel("version 2.2"); kept = False
@@ -135,6 +174,40 @@ w = World("restart"); w.timers.add(2, "eggs"); w("pause the timer"); box = w.box
 time.sleep(2.5); w = World("restart", box); time.sleep(.3); ok("opened after its time: still paused, not rung, not on Windows' list", len(w.timers.paused) == 1 and not w.timers.list and not w.rang and not box.rows, (w.timers.all, w.rang, box.rows))
 w("carry on with the timer"); ok("and goes on from where it was: it rings, once", until(lambda: w.rang) and w.rang == ["eggs"] and not time.sleep(.2) and len(w.rang) == 1 and w.on_disk() == [], w.rang); w.timers.add(600, "tea"); w("pause the timer"); w.close()
 (HOME / "bad.json").write_text('[{"at": 1, "what": "x", "left": -5}]', "utf-8"); w = World("bad"); ok("a spoiled line does not ring and is kept aside", not w.timers.all and (HOME / "bad.unreadable.json").exists() and not w.rang, (w.timers.all, w.rang)); w.close()
+
+# A persisted cancellation has to reach disk before the caller announces success.
+from unittest.mock import patch
+timer_file = HOME / "cancel-held.json"
+group = pc.Timers(timer_file, lambda *args: None, waits=True)
+saved = group.add(600, "orchid")
+with patch.object(pc, "keep", side_effect=pc.Busy("the file is held")):
+    transient = group.add(900, "aspen")
+    ok("an unsaved timer can still be cancelled", group.trouble and group.drop(transient) and group.list == [saved])
+    try: result = group.cancel("orchid")
+    except pc.Trouble as e: result = str(e)
+    ok("the saved timer stays when its cancellation cannot be written", "changed nothing" in result and group.list == [saved] and json.loads(timer_file.read_bytes()) == [saved], result)
+group.close()
+group = pc.Timers(timer_file, lambda *args: None, waits=True)
+ok("a retry after restart cancels exactly once", group.list == [saved] and group.cancel("orchid") == saved and not group.drop(saved) and json.loads(timer_file.read_bytes()) == [])
+group.close()
+
+# Panel removal and a spoken selection must not silently split memory from disk.
+group = pc.Timers(timer_file, lambda *args: None, waits=True)
+first = group.add(600, "orchid")
+second = group.swap(None, dict(at=first["at"] + 10, what="aspen", left=610))
+panel = Fake(timers=group, show=lambda: None, host=Fake(said="cancel all timers"), aloud=lambda step, text: text)
+selection = dict(cancel=True, ids=[group.name(first), group.name(second)])
+with patch.object(pc, "keep", side_effect=pc.Busy("the file is held")):
+    try: habits.Habits.clicked(panel, dict(do="remove", id="timer " + group.name(first)))
+    except pc.Trouble: pass
+    ok("a blocked panel removal keeps the active row", group.all == [first, second] == json.loads(timer_file.read_bytes()))
+    try: habits.Habits.clocks(panel, selection, None)
+    except pc.Trouble: pass
+    ok("a blocked batch also keeps the paused row", group.all == [first, second] == json.loads(timer_file.read_bytes()))
+with patch.object(pc, "keep", wraps=pc.keep) as commits, patch.object(undo, "note") as recorded:
+    habits.Habits.clocks(panel, selection, None)
+    ok("one commit and one undo for both timers", commits.call_count == recorded.call_count == 1 and not group.all and json.loads(timer_file.read_bytes()) == [])
+group.close()
 
 # ---- several ------------------------------------------------------------------------------
 w = World("several"); w.timers.add(600, "pasta"); w.timers.add(1200, "rice"); w.timers.add(3000, "to call my mom")

@@ -81,6 +81,7 @@ public enum Dictation {
         private let editor: Bool
         private let codeArea: Bool
         private var multilineAppend = false
+        private let selectionRange: NSRange?
         public let allowsRewrite: Bool
 
         public init?(_ screen: Screen) {
@@ -90,6 +91,7 @@ public enum Dictation {
             allowsRewrite = !editor || (!Gate.isShell(screen, box) && !Pilot.needsYes(Step(["do": "type", "text": ""]), screen))
             // A held-only exception must not overwrite a selection or send it to a model.
             guard allowsRewrite || screen.textRange?.length == 0 else { return nil }
+            selectionRange = allowsRewrite ? screen.textRange : nil
             window = screen.key; field = box.id; page = screen.currentPage
             let here = Focus(screen)
             focus = here?.row == box.id ? here : nil
@@ -101,6 +103,14 @@ public enum Dictation {
             guard allowsRewrite, let focus, let onset, focus.same(as: onset),
                   matches(screen), let now = Focus(screen), focus.same(as: now) else { return false }
             return onset.undisturbed
+        }
+
+        /// Equal text can occur twice in one field. Pin the selection for a
+        /// rewrite only. Ordinary dictation moves the insertion point itself.
+        func matchesSelection(_ screen: Screen) -> Bool {
+            guard matches(screen) else { return false }
+            guard let selectionRange, selectionRange.length > 0 else { return false }
+            return screen.textRange == selectionRange
         }
 
         public func matches(_ screen: Screen) -> Bool {

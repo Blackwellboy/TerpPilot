@@ -42,10 +42,11 @@ ERRORS = {-2146826288: "#NULL!", -2146826281: "#DIV/0!", -2146826273: "#VALUE!",
 BLANK = re.compile(r"'?\s*|=\s*\"\s*\"\s*")       # a cell with this in it is as good as empty
 ADDED = re.compile(r"(?i)^(?:grand |sub)?(?:total|sum|average|gesamt|summe)\b")
 COLUMN_TOTAL = re.compile(r"(?i)=\s*(?:(?:SUM|AVERAGE|COUNT|MAX|MIN)\s*\(|SUBTOTAL\s*\(\s*\d+\s*[,;])\s*([^)]+)\)\s*")
-TOTAL_PARTS = re.compile(r'''(?ix)"(?:[^"]|"")*" | (?P<total>\b(?:SUM|AVERAGE|COUNT|MAX|MIN|SUBTOTAL)\s*\() | [()] |
+TOTAL_PARTS = re.compile(r'''(?ix)"(?:[^"]|"")*" | (?P<total>\b(?:(?:SUM|AVERAGE|COUNT)(?:IFS?)?|(?:MAX|MIN)(?:IFS)?|SUBTOTAL)\s*\() | [()] |
     (?<![\w.!]) (?:(?P<sheet>'(?:[^']|'')+'|[\w.]+)!)?
     (?P<cells>\$?[A-Z]{1,3}\$?\d+(?:\s*:\s*\$?[A-Z]{1,3}\$?\d+)?) (?![\w.(])''')
-NUMBER_TEXT = re.compile(r"\W*\d[\d.,'’\s]*+\W*")          # also 1 250,50 and 1’250.50
+MONEY_UNIT = rf"(?:{effects.COIN}|{effects.COIN_AFTER}|NZD|MXN|ZAR|HKD|SGD|dollars?|euros?|pounds?|francs?)"
+NUMBER_TEXT = re.compile(rf"(?i)\W*+(?:{MONEY_UNIT}\W*+)?\d[\d.,'’\s]*+\W*+(?:{MONEY_UNIT}\W*+)?")  # also 1 250,50 and CHF 1’250.50
 ISO_DAY = re.compile(r"\d{4}-\d\d-\d\d(?: \d\d:\d\d)?")
 TEXT_DATE = re.compile(r"(?:\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}[./-]\d{1,2}[./-]\d{1,2})(?: \d{1,2}:\d\d(?::\d\d)?)?")
 UNPADDED_DATE = re.compile(r"(?:\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}[./-](?:\d[./-]\d{1,2}|\d{1,2}[./-]\d))(?: \d{1,2}:\d\d(?::\d\d)?)?")
@@ -1507,7 +1508,7 @@ They are checked here, so end with done and no checks. Answer questions about th
             def merged(y, x):                       # one title for all the cells that are merged into one: the first of them has it
                 r, c = app.home((box[0] + y, box[1] + x))
                 return (r, c) != (box[0] + y, box[1] + x) and r >= box[0] and c >= box[1] and new[r - box[0]][c - box[1]] == new[y][x]
-            if missing := [at for at in self.missing(new, was, app.formulas(box)) if not merged(*at)]:
+            if missing := [at for at in self.missing(new, was, app.formulas(box), rows) if not merged(*at)]:
                 y, x = missing[0]
                 raise Trouble(f"{called((box[0] + y, box[1] + x) * 2)} did not take what was put in, so nothing was changed. It may be inside merged cells, where only the first one holds something, or a filter hides its row")
             app.show(box)
@@ -1515,9 +1516,15 @@ They are checked here, so end with done and no checks. Answer questions about th
         return question, go
 
     @staticmethod
-    def missing(new, was, now):
+    def missing(new, was, now, rows=None):
         """The cells that do not have what was written: Excel says nothing when it drops a value inside merged cells, or in a row that a filter hides."""
-        def there(v, old, have):
+        def there(v, old, have, original):
+            # A filter can leave 35 untouched, or the sheet can turn 3,5 into 35.
+            # Check before either shortcut. cooked() may already have removed grouping commas.
+            if isinstance(original, str) and "," in original and re.fullmatch(r"[-+\d.,$€£%\s]+", original):
+                from across import alike
+                want = v.removeprefix("'") if "%" in original else original
+                return alike(want, str(have).removeprefix("'"))
             if have in ("", None) or have != old:
                 return have not in ("", None)
             v, have = (" ".join(str(x).removeprefix("'").split()) for x in (v, have))         # it is as it was before: is that what was asked for?
@@ -1531,7 +1538,8 @@ They are checked here, so end with done and no checks. Answer questions about th
                 return any(abs(have - x) <= 1e-9 * abs(x) for x in (float(v), float(v) / 100))         # 5 in a cell for percents can be 5%
             except ValueError:
                 return bool(re.search(r"\d", v))    # a date is a number in there
-        return [(y, x) for y, row in enumerate(zip(new, was, now)) for x, ((v, _), old, have) in enumerate(zip(*row)) if v is not None and not BLANK.fullmatch(v) and not there(v, old, have)]
+        return [(y, x) for y, row in enumerate(zip(new, was, now)) for x, ((v, _), old, have) in enumerate(zip(*row))
+                if v is not None and not BLANK.fullmatch(v) and not there(v, old, have, rows[y][x] if rows is not None else v.removeprefix("'"))]
 
     @staticmethod
     def pieces(new):

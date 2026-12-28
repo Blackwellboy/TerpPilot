@@ -172,8 +172,13 @@ class Narrate:
         s = self.host.s
         if getattr(s.terppilot, "guest", None):        # another program's
             return
-        self.steps.append((text, ok))
+        # These steps can outlive the private request. "What did you do?"
+        # is a new call, and the speech queue can run after it starts.
+        private = getattr(s, "hush", False)
+        self.steps.append((privacy.GONE if private else text, ok))
         self.further(sure)
+        if private:
+            return
         if self.on() and s.state == "live" and not s.mode and (tongue.code == "en" or tongue.say(text) != text) and text not in ("Said it again", "Went on", "Looked at your notifications") and not text.startswith(("Told you ", "Steps out loud")):
             with self.lock:
                 self.waiting.append((text, ok))
@@ -286,7 +291,7 @@ class Narrate:
             self.long = dict(job=job, n=0, last="", said="")
         self.long.update(at=time.perf_counter(), now="")
         if sure:
-            self.long.update(n=self.long["n"] + 1, last=self.brief(*sure))
+            self.long.update(n=self.long["n"] + 1, last="" if getattr(self.host.s, "hush", False) else self.brief(*sure))
         if begins:
             threading.Thread(target=self.keep_up, args=(self.long,), daemon=True).start()
 
@@ -316,7 +321,7 @@ class Narrate:
 
     def begun(self, step, name):
         """This has begun and is not done yet: "opening Discord"."""
-        if self.long:
+        if self.long and not getattr(self.host.s, "hush", False):
             do = step.get("do")
             what = dict(set="searching", tab="switching to another tab", window="switching to another window", go="opening a page").get(do) or f"opening {self.named(name, own=do == 'open') or 'it'}"
             self.long.update(now=what, rounds=self.rounds())

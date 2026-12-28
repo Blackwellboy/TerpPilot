@@ -6,6 +6,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from .. import words
 from ..core import Trouble, cut, flat, quote
 from .hush import secret
 from .notes import plain
@@ -28,7 +29,6 @@ def taken(name: str) -> bool:
     if name in TAKEN:
         return True
     try:
-        from .. import words
         return bool(words.is_stop(name) or words.verdict(name) or words.is_goodbye(name) or words.mode(name))
     except (ImportError, AttributeError):
         return False
@@ -56,6 +56,8 @@ class Routines:
 
     def find(self, text: str) -> Routine | None:
         """The one that goes by these words: "stream mode", "start my stream mode"."""
+        if words.mentioned(text):
+            return None
         said = plain(text)
         bare = RUN.sub("", said)
         return next((r for w in (said, bare) if w for r in self.all() if r.name == w), None)
@@ -73,7 +75,7 @@ class Routines:
         out: list[str] = []
         for g in r.goals:
             said = plain(g)
-            other = known.get(said) or known.get(RUN.sub("", said))
+            other = None if words.mentioned(g) else known.get(said) or known.get(RUN.sub("", said))
             out += self._expand(other, known, (*inside, r.name)) if other else [g]
             if len(out) > ALL:
                 raise Trouble(f"that would be more than {ALL} things in a row")

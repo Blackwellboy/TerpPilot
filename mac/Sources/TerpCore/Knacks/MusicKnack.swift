@@ -84,15 +84,43 @@ struct MusicKnack: Knack {
 
     /// "Play the song at seven": when, and not which.
     private static let hour = Rule(#"^(?:at|in) (?:\d+|an?|half an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|midnight)\b(?: (?:o'?clock|am|pm|a m|p m|hours?|minutes?|seconds?|thirty|tonight|tomorrow))*$"#)
+    // Use the same pairs as Reflexes.unquotePlayer. Apostrophes within a
+    // word are excluded by songQuotes, so “Don't Stand by Me” stays intact.
+    private static let titlePairs: Set<String> = ["\"\"", "''", "“”", "‘’", "„“", "‚‘", "«»", "‹›", "「」", "『』", "｢｣", "《》", "〈〉", "〝〞", "〝〟", "＂＂", "``"]
     func asked(_ said: String, _ text: String) -> [String: String]? {
         guard let lead = said.split(separator: " ").first, Self.first.contains(String(lead)), said.count < 120 else { return nil }
         let command = Reflexes.unquotePlayer(text)
-        let request = command == text ? said : Reflexes.plain(command)
-        if Self.here.all(Words.joined(command)).count > Self.here.all(request).count { return nil }
-        guard let s = Self.simple(request) ?? Self.wish(request), !Self.hour.has(s["what"] ?? "") else { return nil }
-        if s["what"] == nil, s["act"] == "play" || s["act"] == "resume", Reflexes.songQuotes.has(command) { return nil }
+        // Parse the surrounding grammar with each quoted name as one word.
+        // Neither “by” nor “on Spotify” inside that word is metadata.
+        let marks = Reflexes.songQuotes.all(command)
+        guard marks.count.isMultiple(of: 2) else { return nil }
+        var masked = command, names = [String: String]()
+        for i in stride(from: marks.count, to: 0, by: -2) {
+            let left = marks[i - 2], right = marks[i - 1]
+            guard let a = left[0], let b = right[0], Self.titlePairs.contains(a + b) else { return nil }
+            let name = String(command[left.range.upperBound..<right.range.lowerBound]).flat
+            let token = "quotedname\(i)"
+            guard !name.isEmpty, !said.contains(token) else { return nil }
+            names[token] = name
+            masked.replaceSubrange(left.range.lowerBound..<right.range.upperBound, with: token)
+        }
+        let request = masked == text ? said : Reflexes.plain(masked)
+        if Self.here.all(Words.joined(masked)).count > Self.here.all(request).count { return nil }
+        let quoted = !names.isEmpty
+        let found = quoted ? (Self.wish(request, quoted: true) ?? Self.simple(Reflexes.plain(command))) : (Self.simple(request) ?? Self.wish(request))
+        guard let s = found, !Self.hour.has(s["what"] ?? "") else { return nil }
+        if s["what"] == nil, s["act"] == "play" || s["act"] == "resume", quoted { return nil }
         var out = s
-        for k in ["what", "by"] { if let w = s[k], !w.isEmpty { out[k] = Self.rnb.replace(Words.original(w, in: text), "R&B") } }       // with its accents
+        for k in ["what", "by"] {
+            guard let w = s[k], !w.isEmpty else { continue }
+            if let name = names[w] {
+                if k == "what", s["on"] == nil, Words.joined(name) == "music" { return nil }
+                out[k] = name
+            } else {
+                guard !names.keys.contains(where: { w.contains($0) }) else { return nil }
+                out[k] = Self.rnb.replace(Words.original(w, in: text), "R&B")
+            }
+        }
         out["do"] = "music"
         return out
     }
@@ -124,7 +152,7 @@ struct MusicKnack: Knack {
     }
 
     /// What they want to hear. Nothing unless it is certain that this is about music.
-    static func wish(_ t: String) -> [String: String]? {
+    static func wish(_ t: String, quoted: Bool = false) -> [String: String]? {
         let t = t.hasSuffix(" in the background") ? String(t.dropLast(18)) : t
         guard t.split(separator: " ").count <= 14, !further.has(t) else { return nil }
         if let m = all.full(t) { var s = step(m, "play"); s["kind"] = "all"; return s }
@@ -137,22 +165,23 @@ struct MusicKnack: Knack {
             return s
         }
         guard let m = ask.full(t), var what = m[2] ?? m[3] ?? m[5] else { return nil }
-        var s = place(m); s["act"] = "play"
+        var s = ["act": "play"]
+        if let player = m[1] ?? m[4] ?? m[6] { s["on"] = player == "spotify" ? "spotify" : "music" }
         let named = s["on"] != nil, last = what.split(separator: " ").last.map(String.init) ?? ""
-        if ["the", "a", "an", "some", "by", "and", "my", "to", "of", "um", "uh", "for", "called"].contains(last) { return nil }        // the rest is still to come
-        if anything.full(what) != nil { return what == "music" && !named ? nil : s }          // "play music" is the key on the keyboard: whatever was on goes on
-        let rough = some.find(what), bare = rough.map { String(what[$0.range.upperBound...]) } ?? what
+        if !quoted, ["the", "a", "an", "some", "by", "and", "my", "to", "of", "um", "uh", "for", "called"].contains(last) { return nil }        // the rest is still to come
+        if !quoted, anything.full(what) != nil { return what == "music" && !named ? nil : s }          // "play music" is the key on the keyboard: whatever was on goes on
+        let rough = quoted ? nil : some.find(what), bare = rough.map { String(what[$0.range.upperBound...]) } ?? what
         if bare.isEmpty { return nil }
         if named {
-            if pointed.full(what) != nil || game.has(what) && !musical.has(what) { return nil }
-        } else {
+            if !quoted, pointed.full(what) != nil || game.has(what) && !musical.has(what) { return nil }
+        } else if !quoted {
             let free = rough != nil && !loose.has(bare) && t.hasPrefix("play")          // "put on some coffee" is about something else, "play some coffee" is not
             guard !not.has(what), !game.has(what) || musical.has(what), theMusic.full(what) == nil, sure.full(what) != nil || sure.full(bare) != nil || free else { return nil }
             if more.has(bare), sort.start(bare) != nil, sort.full(bare) == nil { return nil }           // "some jazz and ...": more than a name
         }
         let calm = rough != nil && what.hasPrefix("something") && !said.has(bare)
         what = bare + (calm ? " music" : "")
-        if let m = byWhom.full(what), let who = m[1] { s["what"] = who; s["kind"] = "artist"; return s }
+        if !quoted, let m = byWhom.full(what), let who = m[1] { s["what"] = who; s["kind"] = "artist"; return s }
         if let m = called.full(what), let name = m[2], !name.hasPrefix("by ") {
             if Reflexes.number(name) != nil, m[3] == nil { return nil }          // "track 3" is one of a list on the screen
             s["what"] = name; s["kind"] = m[1] == "track" ? "song" : m[1]; s["by"] = m[3]; return s

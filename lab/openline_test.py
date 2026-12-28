@@ -72,6 +72,161 @@ def endless(closed):
     return said == "look" and quick and ended and not [t for t in threading.enumerate() if "finish" in t.name]
 
 
+def switch(after_headers):
+    """A new request must finish before the old server sends a single token."""
+    waiting, release, returned = threading.Event(), threading.Event(), threading.Event()
+    old, errors = [], []
+
+    class Slow(Service):
+        def do_POST(self):
+            if self.server.asked:
+                return super().do_POST()
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.server.asked += 1
+            if after_headers:
+                self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
+            waiting.set()
+            release.wait(6)
+            try:
+                if not after_headers:
+                    self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
+                self.wfile.write(b'data: {"id":"c","object":"chat.completion.chunk","created":1,"model":"x","choices":[{"index":0,"delta":{"content":"stale"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+            finally:
+                returned.set()
+                self.close_connection = True
+
+    with Server(("127.0.0.1", 0), Slow) as s:
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        b = others(f"http://127.0.0.1:{s.server_port}")
+        def ask():
+            try:
+                b.ask("play", old.append)
+            except Exception as e:
+                errors.append(str(e))
+        t = threading.Thread(target=ask, daemon=True)
+        try:
+            t.start()
+            if not waiting.wait(3):
+                return False
+            b.drop()
+            t.join(1)
+            if t.is_alive() or errors or old or b.ask("switch")["text"] != "look\n" or returned.is_set():
+                return False
+            release.set()
+            return returned.wait(2) and b.ask("again")["text"] == "look\n" and not old and s.asked == 3 and "stale" not in str(b.talk)
+        finally:
+            release.set(); t.join(2); b.kill(); s.shutdown()
+
+
+def abandoned():
+    """A server can send comments indefinitely without a single SDK chunk.
+    More cancellations than the number of slots must leave room for another ask."""
+    waits = [threading.Event() for _ in range(5)]
+    gone = [threading.Event() for _ in waits]
+    errors = []
+
+    class Silent(Service):
+        def do_POST(self):
+            n = self.server.asked
+            if n >= len(waits):
+                return super().do_POST()
+            self.server.asked += 1
+            self.rfile.read(int(self.headers["Content-Length"]))
+            if n % 2:
+                self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
+                self.wfile.write(b": keepalive\n\n")
+            waits[n].set()
+            self.connection.settimeout(4)
+            try:
+                if not self.connection.recv(1):
+                    gone[n].set()
+            except ConnectionResetError:
+                gone[n].set()
+            self.close_connection = True
+
+    with Server(("127.0.0.1", 0), Silent) as s:
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        b = brain.OpenBrain("x", "rules", f"http://127.0.0.1:{s.server_port}/v1")
+        def ask():
+            try:
+                b.ask("play")
+            except Exception as e:
+                errors.append(str(e))
+        try:
+            for waiting, ended in zip(waits, gone):
+                t = threading.Thread(target=ask, daemon=True)
+                t.start()
+                if not waiting.wait(3):
+                    return False
+                b.drop(); t.join(1)
+                if t.is_alive() or errors or not ended.wait(1):
+                    return False
+            return b.ask("again")["text"] == "look\n" and s.asked == len(waits) + 1
+        finally:
+            b.kill(); s.shutdown()
+
+
+def reused():
+    """A second request can block before headers without a new connect event."""
+    waiting, ended = threading.Event(), threading.Event()
+
+    class Held(Service):
+        def do_POST(self):
+            if self.server.asked != 1:
+                return super().do_POST()
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.server.asked += 1
+            self.close_connection = True
+            self.connection.settimeout(4)
+            waiting.set()
+            try:
+                if not self.connection.recv(1):
+                    ended.set()
+            except ConnectionResetError:
+                ended.set()
+
+    with Server(("127.0.0.1", 0), Held) as s:
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        b = others(f"http://127.0.0.1:{s.server_port}")
+        results = []
+        try:
+            if b.ask("first")["text"] != "look\n":
+                return False
+            time.sleep(.2)  # let the delayed chunk terminator return the line to the pool
+            t = threading.Thread(target=lambda: results.append(b.ask("second")["text"]), daemon=True)
+            t.start()
+            if not waiting.wait(3) or s.calls != 1:
+                return False
+            b.drop(); t.join(1)
+            return (results == [""] and ended.wait(1) and b.ask("third")["text"] == "look\n"
+                    and (s.calls, s.asked) == (2, 3))
+        finally:
+            b.kill(); s.shutdown()
+
+
+def buffered():
+    """Dropping from a callback also cuts off the remainder of that same chunk."""
+    class Burst(Service):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
+            self.wfile.write(b'data: {"id":"c","object":"chat.completion.chunk","created":1,"model":"x","choices":[{"index":0,"delta":{"content":"first<think>hidden</think>stale"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+            self.close_connection = True
+
+    with Server(("127.0.0.1", 0), Burst) as s:
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        b = others(f"http://127.0.0.1:{s.server_port}")
+        got = []
+        def first(text):
+            got.append((threading.get_ident(), text))
+            b.drop()
+        try:
+            answer = b.ask("play", first)
+            return got == [(threading.get_ident(), "first")] and answer["text"] == "first" and b.dropped
+        finally:
+            b.kill(); s.shutdown()
+
+
 def claude(address):
     os.environ["ANTHROPIC_BASE_URL"] = address
     return brain.AnthropicBrain("x", "rules", key="OPENLINE_KEY")
@@ -89,4 +244,13 @@ for name in ("claude", "others"):
     ok = got.get(name) == (1, 2, ["look\n", "look\n"]); bad += not ok; print("ok   " if ok else "WRONG", name, "(calls, requests, answers):", got.get(name))
 ended = cut(); bad += not ended; print("ok   " if ended else "WRONG", "an answer that is given up is cut off at the service too")
 for closed in (True, False): ended = endless(closed); bad += not ended; print("ok   " if ended else "WRONG", "a service that never ends its answer holds neither a thread nor a line,", "once the brain is closed" if closed else "after a moment")
+ok = abandoned(); bad += not ok
+print("ok   " if ok else "WRONG", "five dropped HTTP waits release their connections and allow a sixth request")
+ok = reused(); bad += not ok
+print("ok   " if ok else "WRONG", "drop before headers releases the reused connection and leaves the next reply intact")
+ok = buffered(); bad += not ok
+print("ok   " if ok else "WRONG", "no stale callback even in the same chunk")
+for headers in (False, True):
+    ok = switch(headers); bad += not ok
+    print("ok   " if ok else "WRONG", "a dropped reply never stalls or writes into the next request", "after headers" if headers else "before headers")
 print("all good" if not bad else "not good"); sys.exit(bool(bad))

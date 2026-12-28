@@ -19,8 +19,17 @@ public enum Trust {
 
     /// Why Terp cannot work there, or nil if macOS is not the reason.
     static func why(_ app: String, _ bundle: String) -> String? { covers(bundle) ? nil : why(app, any: AXIsProcessTrusted()) }
+    static func checkInput(ownWindow: Bool, denial: @autoclosure () -> String?) throws {
+        if !ownWindow, let reason = denial() { throw Trouble(reason) }
+    }
     static func why(_ app: String, any: Bool, _ pane: String = HandsPane.name) -> String {
-        any ? "macOS lets Terp work in some apps only, and \(app.isEmpty ? "this one" : app) is not one of them. You can change that in \(HandsPane.place(pane))"
-            : "macOS does not let Terp work in \(app.isEmpty ? "other apps" : app) yet. Turn it on in \(HandsPane.place(pane))"
+        let place = HandsPane.place(pane)
+        if any {
+            let how = pane == HandsPane.split ? "Use “Choose Apps”" : "You can change that"
+            return "macOS lets Terp work in some apps only, and \(app.isEmpty ? "this one" : app) is not one of them. \(how) in \(place)"
+        }
+        let who = Bundle.main.bundleURL.pathExtension == "app" ? "TerpPilot" : "the terminal that started TerpPilot"
+        let how = pane == HandsPane.split ? "Add \(who) with +" : "Turn it on"
+        return "macOS does not let Terp work in \(app.isEmpty ? "other apps" : app) yet. \(how) in \(place)"
     }
 }

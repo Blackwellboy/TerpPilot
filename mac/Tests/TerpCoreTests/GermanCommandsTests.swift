@@ -112,6 +112,9 @@ import Testing
         #expect(quickDE("Wie viele Meter sind fünf Kilometer?") == "5 Kilometer sind 5000 Meter.")
         #expect(quickDE("Wie viele Meter sind 0 Kilometer?") == "0 Kilometer sind 0 Meter.")
         #expect(quickDE("Wie viele Minuten hat eine Stunde?") == "1 Stunde sind 60 Minuten.")
+        #expect(Tongue.de.command("Nenn mir eine Zufallszahl zwischen einem und zehn") == "pick a random number between 1 and 10")
+        #expect(quickDE("Wie viele Minuten sind in einer Stunde?") == "1 Stunde sind 60 Minuten.")
+        #expect(quickDE("Wie viele Meter sind in 5 Kilometer?") == "5 Kilometer sind 5000 Meter.")
         let unknown = "Wie viele Meter sind einige Kilometer?"
         #expect(Tongue.de.command(unknown) == unknown)
     }
@@ -145,6 +148,12 @@ import Testing
         #expect(quickDE("Was sind 5 Meilen in Kilometern?") == "5 Meilen sind ungefähr 8,05 Kilometer.")
         #expect(quickDE("100 Grad Celsius in Fahrenheit") == "100 Grad Celsius sind 212 Grad Fahrenheit.")
         #expect(quickDE("Wie schreibt man Übernehmen?") == "Übernehmen buchstabiert man Ü, B, E, R, N, E, H, M, E, N.")
+    }
+
+    @Test func quickMathHandlesHalfOfInGerman() {
+        #expect(Tongue.de.command("Was ist die Hälfte von 20?") == "what is half of 20")
+        #expect(quickDE("Was ist die Hälfte von 20?") == "Das ist 10.")
+        #expect(GermanCommands.command("Was ist die Hälfte von") == nil)
     }
 
     // MARK: - WeatherKnack

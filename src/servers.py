@@ -460,15 +460,17 @@ class Servers:
         run, tool = s.run, s.run.tools[name]
         if no := wrong(tool, args):
             raise Trouble(no)
-        return self.call(s, run, tool, args, window, check)
+        return self.call(s, run, tool, args, window, check, local=step.get("_local_lookup", False))
 
-    def call(self, s, run, tool, args, window, check):
+    def call(self, s, run, tool, args, window, check, local=False):
         name, mark = tool["name"], known(s, tool)
         why = toolrisk.why(tool, args, s.own)
         key = (s.name, name, json.dumps(args, sort_keys=True))
         looks = f'Let "{name}" in {s.name} look things up for an hour'
         if why:
             what, does = f'Use "{name}" in {s.name}', toolrisk.does(tool, args)
+        elif local:
+            what, does = f'Use "{name}" in {s.name}', "This sends the local search to a connected server for this request only."
         elif new := self.strange(s, args, window):
             what, does = f'Use "{name}" in {s.name}', f"It gets words you did not say: {', '.join(new)[:80]}"
         else:

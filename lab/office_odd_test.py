@@ -149,6 +149,9 @@ def filtered():
     x = Excel(rows, hidden=[3], FilterMode=True)
     got = x.do(sort="Price"); check("sorting under a filter says that the filter is in the way", "filter" in got and [x.sheet.raw[r, 2] for r in (2, 3, 4)] == [40.0, 250.0, 120.0], got)
     got = x.do(put=[[1], [2], [3]], at="B2"); check("numbers that a hidden row did not take are not said to be there", got.startswith("NO:") and "B3" in got and x.sheet.raw[2, 2] == 40.0, (got, x.sheet.raw)); x.close()
+    x = Excel([["Price"], [40.0], [35.0]], hidden=[3], FilterMode=True)
+    got = x.do(put=[[1], ["3,5"]], at="A2")
+    check("a hidden 35 is not 3,5 and the other row is restored", got.startswith("NO:") and "A3" in got and x.sheet.raw[2, 1] == 40.0 and x.sheet.raw[3, 1] == 35.0, (got, x.sheet.raw)); x.close()
     for old, new in (("open", "done"), ("open", 5), ("=1+1", 5), (7.0, "done")):
         x = Excel([["State"], ["open"], [old]], hidden=[3], FilterMode=True); got = x.do(put=[["x"], [new]], at="A2")
         check(f"  neither is {new!r} where {old!r} still stands", got.startswith("NO:") and "A3" in got and x.sheet.raw[2, 1] == "open", got); x.close()
@@ -284,6 +287,41 @@ def numbers():
     for a, b in (("1200", "1,200.00"), ("8.5", "8,5"), ("0,5", "0,50"), ("1.200,00", "1200,00"), ("1,200", "$1,200.00"), ("1.200,50 \u20ac", "1200.5"), ("1,00,000", "100000"), ("-3,5", "-3.50"), ("0,500", "0.5")): check(f"{a} is {b}", same(a, b) and same(b, a))
     for a, b in (("8,5", "85"), ("1,25", "125"), ("5%", "5"), ("1,200", "1.2"), ("1.200", "1200"), ("12.05.2024", "12.5"), ("0,5", "5"), ("0,500", "500")): check(f"{a} is not {b}", not same(a, b) and not same(b, a))
     check("0012 is not 12", not same("0012", "12"))
+    for want, seen, ok in (("3,5", 35, False), ("+3,5", "35", False), ("3,5", "3.50", True), ("3,5", "'3,5", True),
+                           ("3,5 €", "€3.50", True), ("3,5 €", "$3.50", False), ("1,200", "1200", True), ("1,200", "1.2", False)):
+        for old in ("", seen):
+            missed = office.Office.missing([[office.cooked(want)]], [[old]], [[seen]], [[want]])
+            check(f"{want!r} read as {seen!r}, previously {old!r}", missed == ([] if ok else [(0, 0)]))
+
+
+def total_bounds():
+    for text in ("USD 12.50", "12.50 usd", "EUR 1.234,56", "CHF 1'123.45", "CAD 15", "12.50 €", "US$12", "15 zł"):
+        x = Excel([["Item", "Price"], ["A", 10], ["B", text], ["C", 20]])
+        got = x.do(total="Price")
+        check(f"text price {text} is named before a total", got.startswith("NO:") and "B3" in got and "text" in got and (5, 2) not in x.sheet.raw, got)
+        x.close()
+    for formula in ('=SUMIF(A2:A3,"A",B2:B3)', '=SUMIFS(B2:B3,A2:A3,"B")', '=COUNTIF(B2:B3,">5")', '=MAX(B2:B3)', '=COUNT(B2:B3)'):
+        x = Excel([["Item", "Price"], ["A", 10], ["B", 20], ["Group", formula], ["C", 30]])
+        got = x.do(total="Price")
+        check(f"no double count of {formula}", got.startswith("NO:") and "B4" in got and (6, 2) not in x.sheet.raw, got)
+        x.close()
+    for text in ("Item 5", "USD", "N/A"):
+        check(f"ordinary text {text} is not a price", not office.NUMBER_TEXT.fullmatch(text))
+    check("a conditional sum on a different sheet is not this column's total",
+          not office.overlaps('=SUMIF(Other!A2:A3,"A",Other!B2:B3)', (1, 1, 4, 1), "Data"))
+    for formula in ("=MAX(B2:B3)", "=COUNT(B2:B3)"):
+        x = Excel([["Item", "Price"], ["A", 10], ["B", 20], ["", formula]])
+        got = x.do(total="Price")
+        check(f"existing {formula} stays alone", "already" in got and (5, 2) not in x.sheet.raw, got)
+        x.close()
+    x = Excel([["Item", "Price"], ["A", 10], ["B", 20]])
+    for at in ("A2:A3", "A2:B2", "A2:A2"):
+        before = dict(x.sheet.raw)
+        got = x.do(put=[[1, 2], [3, 4]], at=at)
+        check(f"no writes past {at}", got.startswith("NO:") and "outside" in got and x.sheet.raw == before, got)
+    got = x.do(put=[[1, 2], [3, 4]], at="A4:B5")
+    check("an exact rectangle still fits", got == "Filled in A4:B5." and x.sheet.raw[5, 2] == 4, got)
+    x.close()
 
 
 def times():
@@ -323,7 +361,7 @@ def sort_dates():
     x.close()
 
 
-for part in (merged, filtered, sort_visibility, forms, sheets, workbook, picked, busy, slow, counted, abroad, quotes, numbers, times, sort_dates):
+for part in (merged, filtered, sort_visibility, forms, sheets, workbook, picked, busy, slow, counted, abroad, quotes, numbers, times, total_bounds, sort_dates):
     try: part()
     except Exception as e: check(f"{part.__name__} ran to its end", False, e)
 print(f"{sum(good)}/{len(good)}"); sys.stdout.flush(); raise SystemExit(not all(good))

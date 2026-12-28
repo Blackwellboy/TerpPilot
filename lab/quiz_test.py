@@ -73,7 +73,10 @@ class Host:
     """As much of the host as the rules need."""
     s = types.SimpleNamespace(speaking=False, playing=0, active=None, pending=None, ears=types.SimpleNamespace(talking=False)); live = True; engaged = False; shown = 0
     def __init__(h, data): h.data, h.addons, h.said, h.notes, h.mind = Path(data), {}, [], [], Mind(LIST, 0); h.desktop = types.SimpleNamespace(front=None, current=lambda: None); h.asked = ""; h.terppilot = types.SimpleNamespace(open=False)
-    def quote(h, text, secret=False): h.said.append(text)
+    def quote(h, text, secret=False, *, before=None):
+        if before and before() is False:
+            return False
+        h.said.append(text)
     def private(h): pass
     def push(h, **m): h.notes.append(m)
     def log(h, *a, **k): pass
@@ -108,6 +111,15 @@ def plain():
             for r in rows: z.add(t, ROWS, r)
             return t.items
         check("ten good ones are ten", lambda: [i.word for i in take(*LIST.split("\n"))] == [x[0] for x in WORDS])
+        # Use a word actually in sentence 1. A wrong word would hide an invalid index.
+        for n in (0, -1, "0", True, False, 1.5):
+            bad = json.dumps(dict(n=n, word="factory"))
+            check(f"invalid sentence number {n!r} cannot select sentence one", lambda: not take(bad))
+        for n in (1, "1"):
+            check(f"first sentence {n!r} is valid", lambda: [i.word for i in take(json.dumps(dict(n=n, word="factory")))] == ["factory"])
+        huge = '{"n":1e400,"word":"factory"}'
+        check("out-of-range JSON exponent is skipped", lambda: not take(huge))
+        check("a malformed index does not lose the next word", lambda: [i.word for i in take(huge, line("starch"))] == ["starch"])
         for name, row in {"a word that is not there": line("chlorophyll", n=1), "half a word": json.dumps(dict(n=3, word="chloro")), "a word of the title": json.dumps(dict(n=2, word="leaf")), "an everyday word": json.dumps(dict(n=1, word="a")),
                           "no such sentence": json.dumps(dict(n=99, word="starch")), "sentence zero": json.dumps(dict(n=0, word="starch")), "no JSON": "Sure! Here are the words:", "not even words": '{"n":"x","word":["a"]}', "a list": "[1,2]", "a number": "7", "empty": ""}.items():
             check(f"dropped: {name}", lambda: take(row) == [] or [i.word for i in take(row)])
@@ -178,6 +190,83 @@ def plain():
             return z.serve(dict(do="quiz"), types.SimpleNamespace(at=dict(window_id=front))) or t.asks
         check("quiz me on this page uses the covers here, never those in another window", lambda: (covered(1), covered(2)) == (True, (2, True)))
 
+        def moved():
+            z = quiz.Quiz(Host(tmp)); z.host.desktop.front = 2
+            here, there = (types.SimpleNamespace(at=dict(window_id=n)) for n in (1, 2))
+            t = z.test = quiz.Test(here, True); t.quiet = True
+            t.now = quiz.Item("starch", "A ____ B", n=1); t.items = [t.now]
+            if z.quick("starch", there) or z.quick("show number one", there):
+                return False
+            try: z.serve(dict(do="quiz", act="say", said="starch"), there)
+            except quiz.Trouble: pass
+            else: return False
+            z.host.desktop.front = 1
+            return not t.now.state and not z.quick("starch", there) and z.quick("starch", here)["act"] == "say"
+        check("a hidden answer stays covered through a focus change, including a queued answer", moved)
+
+        def cleared(stop):
+            from unittest.mock import patch
+            z = quiz.Quiz(Host(tmp)); w = types.SimpleNamespace(at=dict(window_id=1))
+            draw = z.host.addons["draw"] = types.SimpleNamespace(made=[], drop=lambda marks: None)
+            z.read = lambda t: ROWS
+            seen = []
+            def add(t, rows, word):
+                seen.append(word); t.quiet = True
+                i = quiz.Item(word, "A ____ B"); i.marks = [dict(id=word)]
+                draw.made.extend(i.marks); t.items.append(i)
+            def stream(prompt, feed):
+                feed("first\n")
+                if stop: z.stop()
+                else: draw.made.clear()
+                return dict(final="first\nsecond")
+            z.add = add; z.host.mind.ask = stream
+            with patch.object(quiz.gaming, "closed", return_value=False):
+                try: z.begin(w, False)
+                except quiz.Halt: pass
+            return seen == ["first"] and z.test is None
+        check("the last model reply cannot replace cleared covers", lambda: cleared(False))
+        check("no new covers after Stop during a streamed question", lambda: cleared(True))
+
+        def interrupted(at):
+            from unittest.mock import patch
+            h = Host(tmp)
+            z = quiz.Quiz(h)
+            w = types.SimpleNamespace(at=dict(window_id=1), doc=object(), other_tab=lambda: False)
+            h.desktop.look = lambda: 1
+            def read(t):
+                if at == "read":
+                    z.lately(0)
+                return ROWS
+            z.read = read
+            with patch.object(quiz.gaming, "closed", return_value=False), patch.object(quiz.page, "client", return_value=types.SimpleNamespace(CompareElements=lambda a, b: a is b)), patch.object(quiz.Draw, "same_page", return_value=True):
+                try:
+                    if at == "read":
+                        z.begin(w, True)
+                    else:
+                        t = z.test = quiz.Test(w, True)
+                        t.source = types.SimpleNamespace(doc=w.doc)
+                        t.now = quiz.Item("starch", "A ____ B", n=1)
+                        t.items = [t.now]
+                        if at == "grade":
+                            def lift(test, items, tone=None):
+                                if tone:
+                                    z.lately(0)
+                            z.lift = lift
+                            z.shown(t, t.now)
+                        else:
+                            quote = h.quote
+                            def delayed(*a, **kw):
+                                w.doc = object()
+                                return quote(*a, **kw)
+                            h.quote = delayed
+                            z.ask(t)
+                except quiz.Halt:
+                    return not (h.said or h.mind.asked or z.test or z.load() or z.around() or z.outcome)
+            return False
+        check("Forget while reading prevents a late model request", lambda: interrupted("read"))
+        check("Forget while uncovering a word prevents a late miss", lambda: interrupted("grade"))
+        check("a new document while waiting to speak cancels the old question", lambda: interrupted("speech"))
+
         # ---- what comes back, and when
         day = [datetime.date(2026, 12, 23)]; quiz.today = lambda: day[0]; h = Host(tmp); z = quiz.Quiz(h); t = quiz.Test(None, True, False); it = quiz.Item("starch", "It stores it as ____.", [], "a tip"); f = Path(tmp) / "tests.json"
         t.items = [it]; z.test = t; z.ask(t)
@@ -200,6 +289,21 @@ def plain():
             z.ask(t); before = z.around(); z.shown(t, t.now); z.stop() if stop else z.end(t)
             return "starch" in before, "starch" in z.around()
         check("no words from a private quiz go to the next request, even after stop", lambda: all(shared(True, stop) == (False, False) for stop in (False, True)))
+        def lost_policy():
+            from unittest.mock import patch
+            q = quiz.Quiz(h)
+            writing = []
+            q.load, q.write = lambda: [], writing.extend
+            test = q.test = quiz.Test(None, True, False)
+            item = quiz.Item("canary", "A ____ B")
+            test.items = [item]
+            with patch.object(privacy.names, "all", return_value=privacy.Names.UNREAD):
+                hidden = "canary" not in q.around()
+            item.state = "missed"
+            q.keep(test, item, False)
+            q.stop()
+            return hidden and not writing and not q.around()
+        check("a list failure during the quiz keeps it private through recovery", lost_policy)
         check("an ordinary quiz can still be talked about", lambda: shared(False, False) == (True, True))
         with open(f, "rb") as held: check("the file is held open: he is told, nothing breaks", lambda: (z.keep(t, quiz.Item("nucleus", "a ____ b"), False), any("not kept" in m.get("text", "") for m in h.notes))[1] or z.load())
         for name, broken in dict(broken='[{"word":', other='{"a":1}', odd='[{"word":1},7]', empty="").items(): f.write_text(broken, "utf-8"); check(f"a file with {name} text in it", lambda: z.load() == [])

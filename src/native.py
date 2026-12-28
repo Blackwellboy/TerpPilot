@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 import winreg
+from collections import namedtuple
 from ctypes import wintypes as w
 
 import stage
@@ -599,19 +600,36 @@ def says(hwnd):
     return not fills and bool(kind(hwnd) == "#32770" or message(hwnd)[0])
 
 
-def press(hwnd, row, wait=True):
+ButtonScope = namedtuple("ButtonScope", "hwnd identity roots")
+
+
+def button_scope(hwnd):
+    """The window and the roots that can answer for it. Never adopt a new dialog on the strength of a previous yes."""
+    def live(h):
+        return u.IsWindowVisible(h) and not u.IsIconic(w.HWND(h))
+    if not live(hwnd):
+        return None
+    roots = [hwnd] if u.IsWindowEnabled(hwnd) else popups(hwnd)
+    return ButtonScope(hwnd, keep_focus.identity(hwnd), frozenset((h, keep_focus.identity(h)) for h in roots if live(h)))
+
+
+def press(hwnd, row, wait=True, *, approved=None):
     """Press a normal button by telling it so. Asked through accessibility instead, a button that opens a message box answers only once that is closed, and
-    until then (4 seconds) nothing in the program can be read. Says whether this was such a button and it took the message."""
+    until then (4 seconds) nothing in the program can be read. True if the message went through, False for driver fallback,
+    None if an approved recipient changed and the driver must not retry."""
     f = row.get("frame")
     if row.get("role") != "Button" or not f:
         return False
-    hits = [(h, k) for top in [hwnd] * bool(u.IsWindowEnabled(hwnd)) + popups(hwnd) for h, k, r in parts(top) if "BUTTON" in k and
+    roots = [h for h, _ in approved.roots] if approved else [hwnd] * bool(u.IsWindowEnabled(hwnd)) + popups(hwnd)
+    hits = [(h, k, top) for top in roots for h, k, r in parts(top) if "BUTTON" in k and
             abs(r[0] - f["x"]) < 3 and abs(r[1] - f["y"]) < 3 and abs(r[2] - r[0] - f["w"]) < 4 and abs(r[3] - r[1] - f["h"]) < 4]
     if len(hits) != 1 or not u.IsWindowEnabled(hits[0][0]):
         return False
-    h, k = hits[0]
+    h, k, top = hits[0]
     if words(h).replace("&", "") != " ".join((row.get("label") or "").split()):        # another button can stand there by now, and nobody said yes to that one
         return False
+    if approved and (button_scope(hwnd) != approved or not u.IsChild(w.HWND(top), w.HWND(h)) or not u.IsWindowEnabled(h)):
+        return None
     # An old style button: what it would tell its window itself, which also works while that is not the active one.
     if not (u.PostMessageW(u.GetParent(h), 0x111, u.GetDlgCtrlID(h) & 0xFFFF, h) if k == "BUTTON" else u.PostMessageW(h, 0xF5, 0, 0)):
         return False
