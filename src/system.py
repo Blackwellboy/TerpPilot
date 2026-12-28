@@ -2789,23 +2789,40 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         return True
 
     @staticmethod
-    def unspoken(to, said):
-        """Every word or number of a new file name has to stand in his words, without dropping short words or matching 4-letter starts."""
-        cut = lambda x: [words.DIGITS.get(w, w) for w in re.findall(r"[^\W_]+", words.plain(x).casefold())]
-        parts, his = cut(to), cut(said)
-        if not parts:
-            return [to] if to.strip() and to.strip().casefold() not in str(said).casefold() else []
-        all_ = "" if str(said).isascii() else "".join(his)
-        return [w for w in parts if w not in his and (w.isascii() or w not in all_)]
+    def rename_matches(to, said, extension):
+        """Match the destination as a phrase. The article in 'a report' cannot supply the A in 'plan A'."""
+        def parts(text):
+            # A space between words can be a separator in the file name.
+            # Keep leading dots, other symbols, order and repeated words.
+            text = re.sub(r"(?<=[^\W_])[_.-](?=[^\W_])", " ", text.casefold())
+            return [words.DIGITS.get(w, w) for w in re.findall(r"[^\W_]+|_|[^\w\s]", text)]
 
-    def allowed(self, how, what, to=""):
+        verb = re.search(CLEAR["rename"], said, re.I)
+        phrase = re.split(r"(?i)\bto\s+", said[verb.end():] if verb else said)
+        if len(phrase) > 2:
+            return False
+        name = phrase[-1].strip()
+        if verb and len(phrase) == 1:
+            name = re.sub(r"(?i)^(?:it|that|this)\s+", "", name)
+        name = name.rstrip(".").strip()
+        wanted = parts(to)
+        for candidate in (name, re.sub(r"(?i),?\s+(?:instead|please)$", "", name)):
+            candidate = candidate.strip('"“”')
+            if extension and candidate.casefold().endswith(extension.casefold()):
+                candidate = candidate[:-len(extension)]
+            if parts(candidate) == wanted:
+                return True
+        return False
+
+    def allowed(self, how, what, to="", *, extension=""):
         """His own words were clear, or he says yes now. That includes where to: a file's name or a page can ask for that as well.
         "Put these side by side" a minute ago is no order to move a file, unless he says now where to: "to downloads instead"."""
         said, rule = self.host.said or "", re.compile(CLEAR[how], re.I)
         now = getattr(self.host, "order", "") or said
-        odd = self.unspoken if how == "rename" else lambda t, s: words.strange(t, s)[0]
-        clear = disguise.ordered(rule, now) or to and not odd(to, now) and rule.search(said) and not words.has_order(now) and not disguise.ASKS.search(" ".join(words.clean(now)))
-        if (not clear or odd(to, now if how == "rename" and disguise.ordered(rule, now) else said)) and not self.host.approve(what):
+        def odd(text):
+            return not self.rename_matches(to, text, extension) if how == "rename" else words.strange(to, text)[0]
+        clear = disguise.ordered(rule, now) or to and not odd(now) and rule.search(said) and not words.has_order(now) and not disguise.ASKS.search(" ".join(words.clean(now)))
+        if (not clear or odd(now if how == "rename" else said)) and not self.host.approve(what):
             raise Declined("the user said no, so nothing was changed")
 
     def do_file(self, step, window):
@@ -2859,7 +2876,7 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
             to = stem + end
             if not stem.strip(". ") or re.search(r'[<>:"/\\|?*\x00-\x1f]', to) or tidy.reserved(stem):
                 raise Trouble(f"{(raw or to)!r} cannot be a file name")
-            self.allowed("rename", f"Rename {os.path.basename(old)} to {to}", stem)
+            self.allowed("rename", f"Rename {os.path.basename(old)} to {to}", stem, extension=end)
             self.halt = False
             with self.noting(step, "renamed") as did:
                 self.carry(old, os.path.join(os.path.dirname(old), to), True, did)

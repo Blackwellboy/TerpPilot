@@ -1473,6 +1473,18 @@ def rename_asks():
     s = mine(save=lambda: None)
     s.host.approve = lambda what, item="": (s.host.asked.append(what), False)[1]
     for path, order, target, must_ask in (
+        (f, "rename a report to plan b", "plan a", True),
+        (f, "rename a report to plan b", "plan report", True),
+        (f, "rename a report to plan b", "plan b b", True),
+        (f, "rename report to the new plan", "plan the new", True),
+        (f, "rename report to C++", "C#", True),
+        (f, "rename report to plan", ".plan", True),
+        (f, "I want to rename report to plan", "plan", False),
+        (f, "rename report to 計算機", "計算", True),
+        (f, "rename report to 計算機", "計算機", False),
+        (f, "call it rent instead", "rent", False),
+        (f, "rename report to plan a.pdf", "plan_a", False),
+        (f, "rename report to C++", "C++", False),
         (f, "rename report to plan a", "plan_b", True),
         (f, "rename report to plan", "plans", True),
         (f, "rename report to plan", "planet", True),
