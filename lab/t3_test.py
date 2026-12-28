@@ -1511,6 +1511,16 @@ def by_project():
             result = says(lambda: service.serve(dict(act="send", to="the price list thread in T3 Code", text="Review these two details today"), window))
             check("named without a project: local heading and literal rows", sent() == before and
                   host.asked == ["Send to T3 Code\nPrice list (weather notes)\nReview these two details today"], (host.asked, result))
+        # The end of a long title may be the only part that distinguishes two recipients.
+        title = 'Account "new" ' + 'beta ' * 12 + 'delta'
+        W.threads[2]["title"] = title
+        try:
+            service, host, window, *_ = made(f"tell the {title} thread in T3 Code to propose an update")
+            result = says(lambda: service.serve(dict(act="send", to=f"the {title} thread in T3 Code", text="Review these two details today"), window))
+            check("the full literal title is shown before sending", sent() == before and
+                  len(host.asked) == 1 and title in host.asked[0], (host.asked, result))
+        finally:
+            W.threads[2]["title"] = "Price list"
         check("no project of that name", "Which one" in find("the login page thread in winter notes"))
         W.threads.append(thread("d4", "Login page", 20, "p2"))
         a, *_ = made()

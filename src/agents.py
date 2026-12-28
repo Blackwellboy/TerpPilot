@@ -2758,7 +2758,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         if app == "hermes" and workspace:
             return self.host.approve("Start a chat in Hermes Agent", many=[
                 str(workspace), tongue.about("Hermes can use its own tools in this folder."), *rows], literal_lines=True, **options)
-        if app not in ("omp", "tern"):            # each launch approval includes its full project folder
+        if app not in ("omp", "tern", "t3"):      # keep full project paths and literal T3 titles
             title = title[:60].replace('"', "'")
         place = title if re.search(rf"(?:^|\bin )(?:{CALLED[app]})$", title.lower()) else f"{title} in {APPS[app]}"     # "Codex", "the billing one in Codex"
         if len(rows) > 1 and len(text) < 30_000:
