@@ -188,13 +188,13 @@ ordinary = (f"Prices and fixtures for 2026\n\nCoffee costs $4.20, a grinder cost
             f"Football results: Arsenal 2-1 Chelsea, Liverpool 3-0 Everton, and the final score was 104-98 after 14-10 at half-time.\n"
             f"The developers reviewed the source code.\nIn 2026 the team shipped faster builds.\n"
             f"Posted on 2026-05-04\nStrong passwords keep your account safe when signing in from shared computers.\n\n"
-            f"Code\n4000 — Brisbane central business district covers the main post office and surrounding streets.\n"
+            f"Code\n4000 — Basel central business district covers the main post office and surrounding streets.\n"
             f"Error code 404 means the requested web page could not be found on the server.\n"
-            f"Postcode 4000 is used across central Brisbane, and postcode 4001 covers post office boxes.\n")
+            f"Postcode 4000 is used across central Basel, and postcode 4001 covers post office boxes.\n")
 listen.whole, listen.main = lambda _: ordinary, lambda _: []
 ob = listen.Listen.open(L, one); listen.whole, listen.main = was
 ogot = " ".join(ob.rows)
-check("ordinary page keeps prices, phones, dates, scores and code tables", privacy.GONE not in ogot and all(w in ogot for w in ("$4.20", "$1,299.00", "$4000", "305 555 0142", "2023", "2026-12-27", "27/12/2026", "+61 7 3000 4000", "3000 4001", "0412 345 678", "2-1", "3-0", "104-98", "14-10", "In 2026", "2026-05-04", "Error code 404", "Postcode 4000", "4000 — Brisbane")), ogot)
+check("ordinary page keeps prices, phones, dates, scores and code tables", privacy.GONE not in ogot and all(w in ogot for w in ("$4.20", "$1,299.00", "$4000", "305 555 0142", "2023", "2026-12-27", "27/12/2026", "+61 7 3000 4000", "3000 4001", "0412 345 678", "2-1", "3-0", "104-98", "14-10", "In 2026", "2026-05-04", "Error code 404", "Postcode 4000", "4000 — Basel")), ogot)
 yt, seen_yt, was_yt = Win(), [], (L.script, L.ask)
 yt.url, yt.title = "https://www.youtube.com/watch?v=abcdefghijk", "Authorization: Bearer\u00a0MADE_UP_YT_99 - YouTube"
 L.script, L.ask = lambda window: "transcript", lambda q, *a: (seen_yt.append(q), "ok")[1]
