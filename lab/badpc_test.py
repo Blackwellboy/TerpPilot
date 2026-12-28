@@ -372,6 +372,108 @@ def choices_then_press():
                   and route.value == "Express" and (not lost or result["status"] == "unproven"), pc.log)
 
 
+def restore_quantity():
+    global pc
+    for fault in ("", "heading", "another", "late", "uncheck"):
+        pc = PC(4, restless=False)
+        name = Control("Text", "Group A")
+        mode = Control("ComboBox", "Service", value="Ship", options=["Ship", "Collect"])
+        count = Control("Edit", "Quantity", value="4")
+        wrap = Control("CheckBox", "Wrap", selected=True)
+        rush = Control("CheckBox", "Rush", selected=True)
+        def reset():
+            count.is_["value"] = "1"
+            wrap.is_["selected"] = fault == "late"
+            if fault == "another":
+                rush.is_["selected"] = False
+            if fault == "heading":
+                name.is_["label"] = "Group B"
+        mode.on = reset
+        if fault == "late":
+            count.on = lambda: wrap.is_.update(selected=False)
+        wrap.on = lambda: wrap.is_.update(selected=not wrap.selected)
+        def plan(m, text):
+            if m.turn > 1:
+                return [dict(do="fail", say="No retries.")]
+            return [put(1, "Collect"), put(2, "4"), click(3), dict(do="look")]
+        goal = "Change to collection and " + ("uncheck Wrap" if fault == "uncheck" else "keep all other settings")
+        number = knobs.number_edit
+        knobs.number_edit = lambda w, row: row["label"] == "Quantity"
+        try:
+            result, _ = job(pc, goal, pc.open(Win("Purchase", name, mode, count, wrap, rush)), plan)
+        finally:
+            knobs.number_edit = number
+        check(f"restore only the confirmed dependent check: {fault or 'paired reset'}",
+              [x[2] for x in pc.log if x[1] == "click"] == ([] if fault else ["Wrap"])
+              and (result["status"] == "unproven" if fault else wrap.selected and count.value == "4"), pc.log)
+
+
+def mirrored_checks():
+    global pc
+    for checked in (False, True):
+        for drift in (False, True):
+            pc = PC(8, restless=False)
+            first = Control("CheckBox", "Sort", selected=checked, value=str(checked))
+            second = Control("CheckBox", "File", selected=False, value="False")
+            first.on = lambda: first.is_.update(selected=not checked, value=str(checked if drift else not checked))
+            second.on = lambda: second.is_.update(selected=True, value="True")
+            def plan(m, text):
+                return ([click(m.id("Sort")), click(m.id("File")), dict(do="look")] if m.turn == 1
+                        else [dict(do="fail", say="No retries.")])
+            job(pc, "Toggle Sort and File", pc.open(Win("Mail", first, second)), plan)
+            check(f"checkbox mirror starting {checked}, stale value {drift}",
+                  [x[2] for x in pc.log if x[1] == "click"] == (["Sort"] if drift else ["Sort", "File"]), pc.log)
+
+
+def record_edits():
+    global pc
+    for change in ('','swapped','removed','moved','wrong','cleared','unknown'):
+        p=pc=PC(16,restless=False)
+        listing=Control('List','Customers')
+        a=Control('ListItem','Amber',inside=listing,selected=False)
+        z=Control('ListItem','Blue',inside=listing,selected=False)
+        field=Control('Edit','Units',value='0')
+        note=Control('Edit','Delivery note',value='')
+        region=Control('ComboBox','Region',value='',options=['West','East'])
+        save=Control('Button','Save')
+        win=Win('Shipping',listing,a,z,field,note,region,save)
+        def open_row():
+            a.is_['selected']=change!='wrong'
+            z.is_['selected']=change=='wrong'
+            region.is_['value']='West'
+            field.is_['value']='2'
+            note.is_['value']='Late'
+            if change=='moved':field.is_['label']='Rate'
+            if change=='removed':win.rows.remove(a)
+        def correct():
+            if change in ("cleared", "unknown"):
+                note.is_["value"] = None
+            if change=='swapped':
+                a.is_['selected']=False
+                z.is_['selected']=True
+        a.on=open_row
+        note.on=correct
+        def plan(m,t):
+            if m.turn>1:return [dict(do='fail',say='Stopped')]
+            return [click(m.id("Amber")),put(m.id("Units"),"3"),put(m.id("Delivery note"),""),click(m.id("Save")),dict(do="look")]
+        own, read = knobs.own, knobs.text_of
+        try:
+            if change in ("cleared", "unknown"):
+                knobs.own = lambda w, row, kind: 123 if row.get("label") == "Delivery note" else None
+                knobs.text_of = lambda handle: "" if change == "cleared" else "Late"
+            r,m=job(p,"Set Amber to three units, clear the delivery note and save",p.open(win),plan)
+        finally:
+            knobs.own, knobs.text_of = own, read
+        acts=[t[2] for t in p.log if t[1] in ('set_value','click')]
+        expected = ["Amber"]
+        if change in ("", "swapped", "cleared", "unknown"):
+            expected.extend(["Units", "Delivery note"])
+        if change in ("", "cleared"):
+            expected.append("Save")
+        check(f"edit only the selected record: {change or 'stable'}",
+              acts == expected and (change in ("", "cleared") or r["status"] == "unproven"), p.log)
+
+
 def save_edits():
     global pc
     for fault in ("", "reset", "error", "account", "selector", "footer", "radio", "owner", "client"):
@@ -533,6 +635,9 @@ if __name__ == "__main__":
     checkbox_identity()
     choices_then_press()
     save_edits()
+    record_edits()
+    mirrored_checks()
+    restore_quantity()
     tick_after_edits()
     for name, (do, bads) in CASES.items():
         for bad in bads:

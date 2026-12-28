@@ -982,6 +982,8 @@ def checkbox_form(window, index, *, planned=None, pressed=None, previous=None):
         item.pop("focused", None)
         if i == pressed and i != index and r["role"] == "CheckBox" and type(r.get("selected")) is bool:
             item["selected"] = not r["selected"]
+            if r.get("value") == str(r["selected"]):
+                item["value"] = str(item["selected"])  # some lists expose both representations
         if i in radio:
             item["selected"] = radio[i]
         # A preceding set can still be taking effect in a table. Only
@@ -1004,6 +1006,66 @@ def checkbox_form(window, index, *, planned=None, pressed=None, previous=None):
             item["parent_index"] = positions[parent]
         form.append(item)
     return window.title, positions[index], form
+
+
+def selected_record(window, previous, index, meant):
+    """A list click loads the values of the record to edit. Establish that
+    baseline before typing, not for the first time at Save."""
+    picked = previous.get("id")
+    item = window.rows.get(picked) or {}
+    if item.get("role") != "ListItem" or item.get("seen"):
+        return True
+    def identity(row):
+        return tuple(row.get(k) for k in ("role", "label", "parent_index", "automation_id", "runtime_id"))
+    def context():
+        return (window.title, [(i, identity(r), r.get("value"), r.get("selected")) for i, r in window.rows.items()
+                               if r["role"] in ("Text", "Group", "Header", "TabItem")])
+    def owners(i):
+        parents = {}
+        while (i := window.rows[i].get("parent_index")) is not None:
+            if i in parents or i not in window.rows:
+                return None
+            parents[i] = identity(window.rows[i])
+        return parents
+    field = window.rows.get(index) or {}
+    if (not item.get("label") or not field or twins(window, item) != [picked]
+            or (field.get("role"), field.get("label")) != meant):
+        return False
+    target, original, edit = horizon.target(window), identity(item), identity(field)
+    owner, panel = owners(picked), owners(index)
+    if owner is None or panel is None:
+        return False
+    section = context()
+    selectors = {i: (identity(r), r.get("value"), r.get("options") or getattr(window, "options", {}).get(i) or ())
+                 for i, r in window.rows.items() if r["role"] == "ComboBox" and r.get("value")}
+    # The first record can populate an empty editor that had a default
+    # selection. Require the record's name and a choice in that editor.
+    blanks = {i: identity(r) for i, r in window.rows.items() if i > picked and r["role"] == "Edit"
+              and not r.get("value") and not r.get("is_password")}
+    window.read()
+    current = window.rows.get(picked) or {}
+    def same_selector(i, key, value, options):
+        row = window.rows.get(i) or {}
+        if identity(row) != key:
+            return False
+        if row.get("value") == value:
+            return True
+        if (not options or value != options[0] or row.get("value") not in options
+                or (row.get("options") or getattr(window, "options", {}).get(i)) != options
+                or re.search(r"(?i)\b(account|profile|workspace|user|organization|tenant)\b", row.get("label") or "")):
+            return False
+        for j, original_field in blanks.items():
+            if j < i and j in window.rows and identity(window.rows[j]) == original_field:
+                name = str(window.rows[j].get("value") or "").strip()
+                if name and re.match(re.escape(name) + r"(?:$|[,;:|]|\s+[-–—])", item["label"]):
+                    return True
+        return False
+    return (horizon.current_rows(window) and horizon.target(window) == target
+            and picked in window.rows and index in window.rows and owners(picked) == owner and owners(index) == panel
+            and section == context()
+            and all(same_selector(i, *expected) for i, expected in selectors.items())
+            and identity(current) == original and current.get("selected") is True
+            and twins(window, current) == [picked] and identity(window.rows.get(index) or {}) == edit)
 
 
 def native_edit_save(window, step, form, filled):
@@ -1055,6 +1117,20 @@ def native_edit_save(window, step, form, filled):
 
     original = identity(index, filled)
 
+    def matches(row, text):
+        value = row.get("value")
+        if value is not None:
+            return proof.same_value(text, value)
+        # Some native edits omit the value when cleared. Confirm the
+        # empty string on the actual edit rather than trusting a missing value.
+        if text == "" and not row.get("is_password"):
+            try:
+                handle = knobs.own(window, row, "edit")
+                return bool(handle and knobs.text_of(handle) == "")
+            except (ValueError, OSError):
+                pass
+        return False
+
     def recheck(resolved):
         try:
             window.read()
@@ -1065,8 +1141,7 @@ def native_edit_save(window, step, form, filled):
         current = window.rows.get(at)
         if (not original or not horizon.current_rows(window) or not current
                 or current.get("enabled") is False or current.get("seen") or identity(at) != original
-                or any(k not in boxes or boxes[k].get("value") is None
-                       or not proof.same_value(text, boxes[k]["value"]) for k, text in edits.items())):
+                or any(k not in boxes or not matches(boxes[k], text) for k, text in edits.items())):
             raise CountChanged("The form changed before I could save it. Please check the fields.")
         if any(r["role"] == "Text" and re.match(r"(?i)^\s*error\s*:(?!\s*(?:none|0)\s*$)", r.get("label") or "")
                for r in window.rows.values()):
@@ -1075,9 +1150,9 @@ def native_edit_save(window, step, form, filled):
     return recheck
 
 
-def after_choice(window, index, previous, filled):
+def after_choice(window, index, previous, filled, *, number=False):
     """A dropdown can put dependent fields back to their defaults. Read that
-    transition before restoring a radio choice, never during a highlight."""
+    transition before restoring a radio choice or a number, never during a highlight."""
     rows = window.rows
     choice = previous.get("id")
     field = rows.get(choice) or {}
@@ -1113,6 +1188,22 @@ def after_choice(window, index, previous, filled):
             return False
     if current == expected:
         return True
+    if number:
+        # A changed dropdown can clear a check together with a numeric
+        # default. Only accept the pair before restoring that exact number.
+        if (rows[index].get("value") == window.rows[index].get("value")
+                or not knobs.number_edit(window, window.rows[index])):
+            return False
+        cleared = 0
+        for i, old, new in zip(list(rows)[-len(current[2]):], expected[2], current[2]):
+            if old == new or i == index and dict(old, value=new.get("value")) == new:
+                continue
+            if (old["role"] != "CheckBox" or not old.get("label") or old.get("enabled") is False
+                    or old.get("selected") is not True or dict(old, selected=False) != new
+                    or sections[i] != sections[index] or (window.at["window_id"], i) in filled):
+                return False
+            cleared += 1
+        return cleared <= 1
     # The old selection must be the very one we are restoring. Only its
     # own group, cleared checks and native number controls may have reset.
     undo = radio_change(window.rows, index)
@@ -4474,6 +4565,22 @@ class TerpPilot:
                         meant = knew or (self.saw[1].get(step.get("id")) if self.saw[0] == self.window.at["window_id"] else None)
                         if meant is None and (row := self.window.rows.get(step.get("id"))):       # before anything is read anew, which can move the numbers
                             meant = row["role"], row.get("label")
+                        if (step["do"] == "set" and meant and meant[0] == "Edit"
+                                and isinstance(self.window, Window) and not hasattr(self.window, "tap") and self.window.old
+                                and self.steps and self.steps[-1]["do"] == "click"
+                                and not selected_record(self.window, self.steps[-1], step.get("id"), meant)):
+                            return finish("unproven", "I couldn't confirm the selected record before editing.")
+                        if (step["do"] == "set" and meant and meant[0] in ("Edit", "Spinner")
+                                and isinstance(self.window, Window) and not hasattr(self.window, "tap")
+                                and self.steps and self.steps[-1]["do"] == "set"
+                                and (self.window.rows.get(self.steps[-1].get("id")) or {}).get("role") == "ComboBox"
+                                and (number := self.window.rows.get(step.get("id")))
+                                and number.get("value") and number.get("value") == str(step.get("value"))
+                                and re.search(r"(?i)\b(?:keep|preserve|leave|stays?|remains?|unchanged|as before)\b", self.goal)
+                                and not re.search(r"(?i)\b(?:untick|uncheck|clear|disable|off|remove|without)\b", self.goal)
+                                and not step.get("add") and knobs.number_edit(self.window, number)
+                                and not after_choice(self.window, step["id"], self.steps[-1], self.filled, number=True)):
+                            return finish("unproven", "The form changed before I could restore the number.")
                         # A directional set can refresh an old view inside ticked().
                         # Do not let that refresh silently select a different form.
                         if (step["do"] in ("click", "set") and meant and meant[0] == "RadioButton"
