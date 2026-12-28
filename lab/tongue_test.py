@@ -192,6 +192,12 @@ SAID["fr"].update({"Ouvre Discord. «Ouvre Spotify»": [], "Ouvre Discord puis �
                    "Ouvre 'Discord' puis ouvre Spotify": ["open Discord", "open Spotify"],
                    "Ouvre Discord puis écris à Sam ‘Bonjour, puis ouvre Spotify’": ["open Discord", "écris à Sam ‘Bonjour, puis ouvre Spotify’"]})
 SAID["de"].update({"„Spotify“ öffnen und nach unten scrollen": ["open Spotify", "scroll down"], "Spotify „öffnen“": [], "Öffne Discord. „Öffne Spotify“": []})
+# his own things: in the search box of the page in front they would be shown to strangers. The brain knows where to look
+for c, some in dict(es="Busca facturas de la luz en Documentos|Busca a Juan Pérez en contactos|Busca contrato de alquiler en OneDrive|Busca contraseñas en Notas|Busca facturas en el WhatsApp|Busca correos de Marta",
+                    fr="Cherche factures EDF dans WhatsApp|Cherche factures EDF sur l'ordinateur|Cherche rendez-vous dentiste dans l'agenda|Cherche code wifi dans les notes|Cherche des mails de Marie",
+                    pt="Procura fatura da luz no computador|Procura fatura da luz no WhatsApp|Procura fotos do casamento nas fotos|Procura contrato na área de trabalho|Procura emails do João",
+                    it="Cerca bolletta della luce nel computer|Cerca bolletta della luce su Drive|Cerca Mario Rossi in rubrica|Cerca password del wifi nelle note|Cerca email di Marta").items(): SAID[c].update({x: [] for x in some.split("|")})
+for c, x, what in (("es", "Busca hoteles en la playa", "hoteles en la playa"), ("fr", "Cherche des vols pour Oslo", "des vols pour Oslo"), ("pt", "Procura hotéis na praia", "hotéis na praia"), ("it", "Cerca ristoranti nel centro", "ristoranti nel centro")): SAID[c][x] = ["search for " + what]
 SAID["ar"] = {"اِبْحَثْ عَنْ «قط ثم افتح Spotify»": ["search for قط ثم افتح Spotify"], "اِبْحَثْ عَنْ «قط» ثم افتح Spotify": ["search for قط", "open Spotify"]}
 SAID["zh"] = {"搜索「钢琴。打开Spotify」": ["search for 钢琴.打开Spotify"], "搜索『钢琴』然后打开Spotify": ["search for 钢琴", "open Spotify"], "「打开Spotify」": []}
 for c, said in SAID.items():
