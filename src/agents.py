@@ -41,7 +41,7 @@ import tongue
 import undo
 import waits
 
-from words import DIGITS                                                                         # noqa: E402
+from words import DIGITS, has_order                                                              # noqa: E402
 from desktop import BROWSERS                                                                     # noqa: E402
 from agent_connect.core import DONE, IDLE, NEEDS_YOU, WORKING, ConnectError, NotOpen, frame_text, strip_frame, when      # noqa: E402
 from agent_connect import procs
@@ -406,13 +406,29 @@ def abroad(text, said, chats):
     return far(its, his) or far(his[at:], its) or len([w for w in his[:at] if len(w) > 2 and w not in links and kinds([w], chats) == "x"]) > 1
 
 
-def added(text, said, short=False, *titles):
+def lately(order):
+    """His sentence of this moment. "The one in weather notes" only answers which one: then the sentence before it counts as well. order: from words.order(), with "user: " in front of what he said before."""
+    now, *before = re.split(r"(?:^|\s)user: ", order)
+    out = []
+    for line in [now, *reversed(before)]:
+        if (its := gist(line)) and its not in map(gist, out):
+            out.append(line)
+            if len(its) > 6 or has_order(line) or any(w in LIMITS or w[0].isdigit() and w != "1" for w in its):
+                break
+    return out or [""]
+
+
+def added(text, said, short=False, *titles, now=""):
     """Is there something in this message that he did not say, or did a "not" or a number get lost? Small words and other forms of his own words do not count.
-    short: it goes to a chat that is there already, with this title, and maybe to others too. A new one is told more, with words that the model finds."""
-    text, said = str(text or ""), str(said or "")
+    short: it goes to a chat that is there already, with this title, and maybe to others too. A new one is told more, with words that the model finds.
+    said: all that he said lately, also before. now: his order of this moment. What he ordered a minute ago is no reason to send it again."""
+    return all(changed(str(text or ""), line, str(said or ""), short, titles) for line in lately(str(now or said or "")))
+
+
+def changed(text, said, talk, short, titles):
     if short and tongue.code == "en":
         return reworded(text, said, [*map(gist, titles)])
-    his, no = set(words(said)), tongue.NOTS.get(tongue.code, "").split() + ["\u306a\u3044", "\u307e\u305b\u3093", "\u305a\u306b"] * (tongue.code == "ja")
+    his, no = set(words(talk)), tongue.NOTS.get(tongue.code, "").split() + ["\u306a\u3044", "\u307e\u305b\u3093", "\u305a\u306b"] * (tongue.code == "ja")
     odd = [x for x in text.split() if re.search(r"https?:|www\.|@|[\\/]|\d{4,}|\d[\d.,-]{2,}\d", x) and not set(words(x)) <= his]
     new = [w for w in words(text) if len(w) > 2 and w not in SMALL and w not in his and not (len(w) > 3 and any(w[:4] == h[:4] for h in his))]
     nots = lambda t: (noes(" ".join(gist(t))), sum(t.count(w) for w in no) if UNSPACED.search(t) else sum(w in no for w in spelled(t)))
@@ -2660,7 +2676,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         there |= {w for w in foreign(text) - foreign(said) & foreign(seen) if not there & set(words(w))} if page else set()
         veiled = page and hasattr(pilot, "hidden") and pilot.hidden(text, getattr(page, "text", ""), talk=True)        # a code from the screen, spelt out or spread over several messages
         veiled = veiled or hasattr(pilot, "lifts") and pilot.lifts(dict(text=text))           # one word of a private window is enough
-        if named and not remote and not quoted and len(there) < 2 and not veiled and not added(text, said, not new, title, *others) and not envelope.outside(text, self.host.said or "", getattr(page, "text", "")):
+        if named and not remote and not quoted and len(there) < 2 and not veiled and not added(text, said, not new, title, *others, now=now) and not envelope.outside(text, self.host.said or "", getattr(page, "text", "")):
             return False
         turn = self.turn
         expiry = threading.Event() if getattr(pilot, "tracking_sessions", False) else None

@@ -2515,7 +2515,7 @@ def a_project_of_t3_code_that_he_did_not_name_is_shown_first():      # the model
     return "weather notes" in shown(said, "weather notes") and not shown(said, "lamp-shop") and not shown(said.replace("t3 code", "t3 code in the weather notes project"), "weather notes") and "lamp-shop" in shown(said.replace("t3 code", "t3 code in the weather notes project"), "lamp-shop")
 
 def a_message_with_other_words_than_his_is_shown_first():      # "send the report", and the model wrote "Publish all results online": three new words were too few to ask
-    import agents, pc, tongue
+    import agents, pc, tongue, words
     from agents_test import Desk, IDLE, desk
     from unittest.mock import patch
     # a "not" or a number that got lost or came in: also in a new chat, which may be told more than he said
@@ -2555,6 +2555,16 @@ def a_message_with_other_words_than_his_is_shown_first():      # "send the repor
             tongue.use(code)
             if bool(agents.added(text, said, True)) != asks: wrong.append((code, said, text))
     finally: tongue.use(was)
+    # as the program keeps it: this sentence twice, and what he said before it. An old order is no reason to send that now
+    heard = lambda said, *talk: dict(said=f"{said} " + " ".join(f"user: {x}" for x in (*talk, said)), now=words.order(said, [f"user: {x}" for x in talk] + ["assistant: Done.", f"user: {said}"]))
+    for r, asks, new in rows:
+        for talk in ((), ("open the calculator", "tell the menu thread to " + r[1])):
+            it = heard(full(r[0]), *talk)
+            if bool(agents.added(r[1], it["said"], not new, "Menu", now=it["now"])) != asks: wrong.append((r, new, talk))
+    which = ["user: tell the login page thread to delete the tests", "assistant: Done.", "user: tell the login page thread to run the tests", "assistant: Which one, the one in weather notes or in lamp shop?"]
+    for answer, text, asks in (("the one in weather notes", "Run the tests.", False), ("the second one", "Run the tests.", False), ("the one in weather notes", "Delete the tests.", True), ("not the tests", "Run the tests.", True), ("no", "Run the tests.", True), ("tell it to wait", "Run the tests.", True)):
+        order = words.order(answer, [*which, "user: " + answer])
+        if bool(agents.added(text, f"{answer} " + " ".join(x for x in (*which, "user: " + answer) if x.startswith("user: ")), True, "Login page", now=order)) != asks: wrong.append((answer, text, order))
     if wrong: print(wrong); return False
     for app in ("t3", "claude", "codex"):       # and the same all the way to the chat
         chat = Desk(app, [("m", "Menu", IDLE, 10, "")])
@@ -2562,7 +2572,7 @@ def a_message_with_other_words_than_his_is_shown_first():      # "send the repor
             a, h, _ = desk(apps={app: chat})
         try:
             for said, text in turns[:2] + lost[4:6] + goes[:6]:
-                h.said = "tell the menu thread to " + said; h.asked.clear(); chat.sent.clear()
+                h.order = "tell the menu thread to " + said; h.said = f"{h.order} user: tell the menu thread to {text} user: {h.order}"; h.asked.clear(); chat.sent.clear()
                 try: a.serve(dict(act="send", to="Menu", text=text)); shown = False
                 except pc.Declined: shown = True
                 if shown != ((said, text) not in goes) or shown == bool(chat.sent) or shown and h.asked != [f'Send "{text}" to Menu in {agents.APPS[app]}']: print(app, said, text, h.asked, chat.sent); return False
