@@ -1,0 +1,118 @@
+name: linux
+on:
+  push:
+    branches: [main, next]
+    paths: ['linux/**', .github/workflows/linux.yml]
+  pull_request:
+    paths: ['linux/**', .github/workflows/linux.yml]
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: false                    # a run that has begun may end: with one push after the other there would never be a result
+permissions:
+  contents: read
+jobs:
+  ubuntu:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: linux
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq
+      - name: Every package that the installer may ask for is there, by that name
+        run: sudo apt-get install -y --no-install-recommends $(./install.sh --list) python3-pytest python3-pyflakes shellcheck desktop-file-utils
+      # The distribution's Python, not the one GitHub puts in front of it: only that one sees the desktop's libraries
+      - run: /usr/bin/python3 lab/check.py
+      - name: The installer, as somebody runs it at home
+        run: |
+          dbus-run-session -- ./install.sh --brain none --voice none --yes || echo "It ends with 1 because there is no desktop here"
+          ~/.local/bin/terppilot version
+          ~/.local/bin/terppilot doctor --json > /tmp/doctor.json || true
+          /usr/bin/python3 -c "import json; rows = json.load(open('/tmp/doctor.json'))['checks']; bad = [r for r in rows if r['needed'] and not r['ok'] and r['name'] != 'A desktop to work in']; print(rows); assert not bad, bad"
+          ./remove.sh --yes --mine
+          test ! -e ~/.local/share/terppilot
+
+  distributions:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: Fedora, image: 'fedora:latest', first: dnf install -y findutils diffutils, more: python3-pytest python3-pyflakes ShellCheck desktop-file-utils procps-ng git-core, with: dnf install -y}
+          - {name: Arch, image: 'archlinux:latest', first: 'pacman -Syu --noconfirm diffutils', more: python-pytest python-pyflakes shellcheck desktop-file-utils procps-ng git hyprland util-linux, with: pacman -S --needed --noconfirm}
+          - {name: Debian 12, image: 'debian:12', first: apt-get update, more: python3-pytest python3-pyflakes shellcheck desktop-file-utils procps git, with: apt-get install -y --no-install-recommends}
+          - {name: Debian 13, image: 'debian:13', first: apt-get update, more: python3-pytest python3-pyflakes shellcheck desktop-file-utils procps git, with: apt-get install -y --no-install-recommends}
+          - {name: openSUSE Tumbleweed, image: 'opensuse/tumbleweed:latest', first: zypper --non-interactive install findutils diffutils tar gzip, more: python3-pytest python3-pyflakes ShellCheck desktop-file-utils procps git-core, with: zypper --non-interactive install --no-recommends, soft: true}
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    continue-on-error: ${{ matrix.soft || false }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: ${{ matrix.first }}
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: What the installer would do, on each kind of desktop
+        run: |
+          cd linux
+          XDG_CURRENT_DESKTOP=GNOME WAYLAND_DISPLAY=w ./install.sh --dry-run --brain none
+          XDG_CURRENT_DESKTOP=KDE WAYLAND_DISPLAY=w ./install.sh --dry-run --brain none
+          XDG_CURRENT_DESKTOP=sway WAYLAND_DISPLAY=w ./install.sh --dry-run --brain none
+          XDG_CURRENT_DESKTOP=XFCE DISPLAY=:9 ./install.sh --dry-run --brain none | tee /tmp/said
+          if grep "does not have" /tmp/said; then echo "::error::packages.txt has a name that this distribution does not know"; exit 1; fi
+      - name: Every package on the list is there, by that name
+        run: ${{ matrix.with }} $(linux/install.sh --list) ${{ matrix.more }}
+      - run: cd linux && /usr/bin/python3 lab/check.py
+      - name: Validate press, release and rebind with Hyprland itself
+        if: matrix.name == 'Arch'
+        run: runuser -u nobody -- /usr/bin/python3 -B linux/lab/hypr_config.py
+      - name: The installer, whole
+        run: |
+          cd linux
+          export HOME=/tmp/somebody; mkdir -p $HOME
+          ./install.sh --brain none --voice none --yes || echo "It ends with 1 because there is no desktop here"
+          $HOME/.local/bin/terppilot version
+          ./remove.sh --yes --mine
+
+  live:
+    name: On virtual desktops
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: linux
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq
+      - run: >
+          sudo apt-get install -y --no-install-recommends $(./install.sh --list) python3-pytest python3-pyflakes
+          xvfb openbox xfwm4 x11-utils x11-xserver-utils xterm sway foot kwin-wayland kwin-x11 kcalc kate gnome-calculator gir1.2-gtk-4.0 gir1.2-gtksource-5 python3-pyqt5 xwayland dbus-x11 fonts-dejavu-core
+      - run: /usr/bin/python3 lab/check.py live
+
+  gnome:
+    name: On GNOME without a screen
+    runs-on: ubuntu-24.04
+    continue-on-error: true                     # new here: it may not hold anybody up yet
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: linux
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq
+      - run: sudo apt-get install -y --no-install-recommends $(./install.sh --list) python3-pytest gnome-shell gnome-calculator gnome-text-editor gedit xdg-desktop-portal-gnome fonts-dejavu-core
+      - run: /usr/bin/python3 lab/check.py live gnome

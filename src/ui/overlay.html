@@ -11,9 +11,11 @@
        {t:"draw", op:"gone", screen, ids:[...] or "*"}
        {t:"draw", op:"touch", screen, rect:[x, y, w, h], tone, hold}     {t:"draw", op:"untouch", screen}     what is about to be pressed; not a drawing
        {t:"draw", op:"digits", screen, seq, size, marks:[[n, x, y]], lines:[[x, y, x, y]]}     the small numbers of digits.py, always all of them; none takes them away
+       {t:"draw", op:"dwell", screen, x, y, ms, done, tone}     the ring of dwell.py around a resting pointer: full after ms. 0 takes it away, done lets it flash first
        {t:"draw", op:"here", at:{screen: [x, y, w, h]}}     where each monitor lies among the others
        {t:"draw", k:"cursor", x, y, down}     in the pixels of all monitors together: a pointer that glides along while a hand works in the background
-  out  "draw ready" (connected), "draw done" {seq, n} (these shapes are in place), "digits done" {seq}, "draw empty" (nothing left: the window may hide)
+       {t:"captions", screen, lines:[[text, dim], ...], wide, size, up}     the words of what plays, from captions.py. No lines: they go
+  out  "draw ready" (connected), "draw done" {seq, n} (these shapes are in place), "digits done" {seq}, "draw empty" (nothing left: the window may hide), "captions shown"
 -->
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; pointer-events: none; }
@@ -24,19 +26,26 @@
   text.math { font-family: "Cambria Math", Cambria, serif; }
   text.it { font-family: Cambria, "Cambria Math", serif; font-style: italic; }
   .group { transition: opacity .15s linear; }
+  .cover:not(.away) { transition: none; }       /* there at once when its word scrolls into view */
   .away { opacity: 0; }
   #digits text { font-weight: 700; font-variant-numeric: tabular-nums; fill: #b6ff3b; stroke: #10130a; stroke-linejoin: round; paint-order: stroke; }
   #digits path { fill: none; }
   #touch rect { fill: none; }
-  #touch .once { animation: touched .42s linear forwards; }
-  @keyframes touched { 0%, 62% { opacity: 1; animation-timing-function: ease-out; } 100% { opacity: 0; } }
+  #touch .once { animation: touched .6s linear forwards; }          /* nothing waits for it, and the next touch takes its place */
+  @keyframes touched { 0%, 70% { opacity: 1; animation-timing-function: ease-out; } 100% { opacity: 0; } }
   #touch .pointer { transition: transform 60ms linear, opacity 90ms ease-out; }
   #touch .pointer.off { opacity: 0; transition: transform 60ms linear, opacity .3s cubic-bezier(.6, 0, .8, .7); }     /* hardly dims in the short gap between two strokes */
-  @media (prefers-reduced-motion: reduce) { #touch .pointer { transition: none; } }
+  #words { position: fixed; left: 50%; transform: translateX(-50%); color: #fff; line-height: 1.36; text-align: start; white-space: pre; transition: bottom .18s ease-out;
+    font-family: "Segoe UI Variable Text", "Segoe UI", sans-serif; text-shadow: 0 0 2px rgba(0,0,0,.95), 0 1px 3px rgba(0,0,0,.85), 0 0 9px rgba(0,0,0,.6); }
+  #words div { min-height: 1.36em; }          /* both lines keep their place, so nothing moves when the second one begins */
+  #words .dim { color: #d3d5cd; }
+  @media (prefers-reduced-motion: reduce) { #words { transition: none; } #touch .pointer { transition: none; } }
 </style>
 <svg id="ink" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg>
 <svg id="digits" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg>
+<svg id="dwell" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg>
 <svg id="touch" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg>
+<div id="words" aria-hidden="true"></div>
 <script>
 "use strict";
 const ask = new URLSearchParams(location.search), screenNo = Number(ask.get("screen") || 0), S = Number(ask.get("scale")) || devicePixelRatio || 1;
@@ -44,7 +53,7 @@ const TONES = { lime: "#b6ff3b", white: "#f4f6ee", amber: "#ffb224", red: "#ff61
 const EDGE = { lime: "#31480a", white: "#20221d", amber: "#5a3a00", red: "#5e130d", blue: "#123256", violet: "#2f1f5c", grey: "#23251f", ink: "none" };      // the rim that keeps each ink readable on white
 const PLATE = "rgb(10,11,9)", CASE = "rgba(9,10,8,.85)", NS = "http://www.w3.org/2000/svg";
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
-const root = document.querySelector("#ink"), finger = document.querySelector("#touch"), counted = document.querySelector("#digits"), groups = new Map(), jobs = new Set();
+const root = document.querySelector("#ink"), finger = document.querySelector("#touch"), counted = document.querySelector("#digits"), dwelt = document.querySelector("#dwell"), groups = new Map(), jobs = new Set();
 let ticking = 0, socket = null;
 for (const f of ["hand", "clean", "loud", "code"]) document.fonts.load(`20px ${f}`);
 
@@ -54,7 +63,7 @@ const make = (tag, attrs, parent) => {
   if (parent) parent.append(e);
   return e;
 };
-const fitView = () => { for (const e of [root, finger, counted]) e.setAttribute("viewBox", `0 0 ${innerWidth * S} ${innerHeight * S}`); };
+const fitView = () => { for (const e of [root, finger, counted, dwelt]) e.setAttribute("viewBox", `0 0 ${innerWidth * S} ${innerHeight * S}`); };
 addEventListener("resize", () => { fitView(); clearTimeout(settled); settled = setTimeout(() => say({ t: "draw ready", again: true }), 300); });
 let settled = 0;
 fitView();
@@ -170,7 +179,7 @@ const DRAW = {
     const rect = (d, down, more) => rows.push([make("rect", { ...at(d), y: p.y - d + down, ...more }, all), d, down]);
     if (p.kind === "board") for (let i = 7; i; i--) rect(3.4 * i * S, 7 * S, { fill: "rgba(0,0,0,.026)" });
     rect(0, 0, { fill: PLATE });
-    rect(-S / 2, 0, { fill: "none", stroke: "rgba(255,255,255,.13)", "stroke-width": S });
+    rect(-S / 2, 0, { fill: "none", stroke: p.c ? TONES[p.c] : "rgba(255,255,255,.13)", "stroke-width": p.c ? 2 * S : S });
     p.lay = (x, y, w, h) => { for (const [e, d, down] of rows) for (const [k, v] of [["x", x - d], ["y", y - d + down], ["width", w + 2 * d], ["height", h + 2 * d]]) e.setAttribute(k, v); };
     return t => { const k = ease(t); all.setAttribute("opacity", k); all.setAttribute("transform", t < 1 ? `translate(0 ${R((1 - k) * 7 * S)})` : ""); };
   },
@@ -226,7 +235,7 @@ function add(m) {
   let n = 0;
   if (window.shell) shell.show();             // the window is hidden while there is nothing on it
   for (const s of m.groups) {
-    const old = groups.get(s.id), g = make("g", { class: "group" });
+    const old = groups.get(s.id), g = make("g", { class: s.parts[0]?.kind === "cover" ? "group cover" : "group" });
     put(g, s.dx || 0, s.dy || 0, s.show);
     if (s.under) root.prepend(g); else if (old && (m.still || m.glide)) old.after(g); else root.append(g);
     if (old) old.remove();
@@ -258,18 +267,55 @@ function digits(m) {
   if (m.marks.length && window.shell) shell.show();
   counted.replaceChildren();
   const d = m.lines.map(q => `M${q[0]} ${q[1]}L${q[2]} ${q[3]}`).join("");
-  if (d) for (const [wide, stroke, a] of [[3, "#10130a", .4], [1, TONES.lime, .75]]) make("path", { d, stroke, "stroke-width": wide * S, "stroke-opacity": a }, counted);
-  for (const [n, x, y] of m.marks) make("text", { x, y, "font-size": m.size * S, "stroke-width": 3 * S }, counted).textContent = n;
+  if (d) for (const [wide, stroke, a] of [[3, "#10130a", .7], [1.2, TONES.lime, .9]]) make("path", { d, stroke, "stroke-width": wide * S, "stroke-opacity": a }, counted);
+  const small = crowd(m.marks, m.size * S);
+  m.marks.forEach(([n, x, y], i) => { make("text", { x, y, "font-size": R(m.size * S * small[i]), "stroke-width": R(3 * S * small[i]) }, counted).textContent = n; });
   say({ t: "digits done", seq: m.seq });
   if (!m.marks.length) empty();
+}
+/* how much smaller each number is written: where two on one line would run into each other, both give way, so that 43 44 never reads 4344 */
+function crowd(marks, size) {
+  const small = marks.map(() => 1), row = marks.map((q, i) => [q[1], q[2], .633 * size * String(q[0]).length, i]).sort((a, b) => a[0] - b[0]);
+  row.forEach(([x, y, wide, i], a) => {
+    for (let b = a + 1; b < row.length && row[b][0] - x < wide + 1.5 * S; b++) {
+      if (Math.abs(row[b][1] - y) > .6 * size) continue;
+      const k = Math.max(.7, (row[b][0] - x - 1.5 * S) / wide), j = row[b][3];
+      small[i] = Math.min(small[i], k); small[j] = Math.min(small[j], k);
+    }
+  });
+  return small;
+}
+// ---- the ring around a pointer that rests and is about to click
+function dwell(m) {
+  const old = dwelt.firstElementChild;
+  if (!m.ms && !(m.done && old)) { dwelt.replaceChildren(); return rest(); }
+  if (m.done) {
+    old.lastElementChild.style.strokeDashoffset = 0;
+    old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 260, easing: "ease-in", fill: "forwards" }).onfinish = () => { old.remove(); rest(); };
+    return;
+  }
+  if (window.shell) shell.show();
+  dwelt.replaceChildren();
+  const g = make("g", { transform: `translate(${m.x} ${m.y}) rotate(-90)` }, dwelt), ring = (stroke, wide, a) => make("circle", { r: 18 * S, fill: "none", stroke, "stroke-width": wide * S, "stroke-opacity": a }, g);
+  ring("#10130a", 6, .55);
+  const full = ring(TONES[m.tone] || TONES.lime, 3.5, 1);
+  full.setAttribute("pathLength", 1);
+  full.style.strokeDasharray = "1 1";
+  full.animate([{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], { duration: m.ms, fill: "forwards" });       // that it fills is what it is for, so also where movement is unwanted
 }
 // ---- the signature: what is about to be pressed, outlined
 function touch(m) {
   const [x, y, w, h] = m.rect, tone = TONES[m.tone] || TONES.lime, g = make("g", { class: m.hold ? "hold" : "once" });
-  const line = (out, width, stroke, a) => make("rect", { x: x - out * S, y: y - out * S, width: w + 2 * out * S, height: h + 2 * out * S, rx: Math.min(4 + out, 40) * S, stroke, "stroke-width": width * S, "stroke-opacity": a }, g);
-  for (const [out, width, a] of [[13, 6, .03], [10, 6, .06], [7.5, 5, .11]]) line(out, width, tone, a);
-  line(5, 3.6, "#12160a", .38);               // so that it is seen on white too
-  line(5, 2, tone, 1);
+  const near = Math.min(5, Math.max(2, Math.min(w, h) / (6 * S))), body = m.hold ? 3 : 2, W = innerWidth * S, H = innerHeight * S;       // close round a small thing, or it lies on its neighbours
+  const line = (more, width, stroke, a) => {
+    const out = (near + more) * S, in_ = more ? -out : (body / 2 + 1) * S;          // the line itself stays on the screen, so a thing in a corner has four sides too
+    const l = Math.max(x - out, in_), t = Math.max(y - out, in_), wide = Math.min(x + w + out, W - in_) - l, high = Math.min(y + h + out, H - in_) - t;
+    make("rect", { x: l, y: t, width: Math.max(0, wide), height: Math.max(0, high), rx: Math.min(4 + near + more, 40) * S, stroke, "stroke-width": width * S, "stroke-opacity": a }, g);
+  };
+  for (const [more, width, a] of [[8, 6, .03], [5, 6, .06], [2.5, 5, .11]]) line(more, width, tone, a);
+  line(0, body + 2, "#12160a", .75);          // so that it is seen on white, on lime and on a picture too
+  line(0, body, tone, 1);                     // thicker while a question is open
+  if (window.shell) shell.show();             // the "draw empty" of the touch before may still be on its way, and it hides the window
   finger.querySelector(".once, .hold")?.remove();
   finger.append(g);
   if (!m.hold) g.onanimationend = () => { if (g.isConnected) untouch(); };
@@ -297,7 +343,7 @@ function point(m) {
     const id = "halo", halo = make("radialGradient", { id }, pointer);
     for (const [at, a] of [[0, .5], [.45, .16], [1, 0]]) make("stop", { offset: at, "stop-color": TONES.lime, "stop-opacity": a }, halo);
     make("circle", { cx: 5 * S, cy: 7 * S, r: 24 * S, fill: `url(#${id})` }, pointer);
-    make("path", { d: "M0 0 L0 19.2 Q0 20.6 1.1 19.7 L5.3 15.9 Q5.9 15.4 6.7 15.4 L12.6 15.2 Q14 15.1 13 14.1 L1.2 .9 Q.4 0 0 0 Z", transform: `scale(${1.25 * S})`, fill: TONES.lime, stroke: "#10130a", "stroke-width": 1.5, "stroke-linejoin": "round", "paint-order": "stroke" }, pointer);
+    make("path", { d: "M0 0 L0 19.2 Q0 20.6 1.1 19.7 L5.3 15.9 Q5.9 15.4 6.7 15.4 L12.6 15.2 Q14 15.1 13 14.1 L1.2 .9 Q.4 0 0 0 Z", transform: `scale(${1.25 * S})`, fill: TONES.lime, stroke: "#10130a", "stroke-width": 2.2, "stroke-linejoin": "round", "paint-order": "stroke" }, pointer);
     pointer.style.transform = to;
     finger.append(pointer);
   }
@@ -312,7 +358,38 @@ function leave() {
   p.classList.add("off");
   lost = setTimeout(leave, 320);
 }
+// ---- captions: at the bottom, over the taskbar and over the bar
+const words = document.querySelector("#words");
+let caption = null, told = false, below = 0, bar = null;
+if (window.shell) shell.on(m => { if (m.do === "room") { below = m.below; bar = m.bar; stand(); } });
+function write(m) {
+  if (m.screen !== screenNo || !m.lines.length) {
+    if (!caption) return;
+    caption = null; told = false; words.replaceChildren();
+    if (window.shell) shell.room(false);
+    return rest();
+  }
+  if (!caption && window.shell) { shell.show(); shell.room(true); }
+  caption = m;
+  while (words.childElementCount > 2) words.lastChild.remove();
+  while (words.childElementCount < 2) { const d = document.createElement("div"); d.dir = "auto"; words.append(d); }
+  [...words.children].forEach((d, i) => { const [text, dim] = m.lines[i] || ["", false]; if (d.textContent !== text) d.textContent = text; d.className = dim ? "dim" : ""; });
+  stand();
+  if (!told) { told = true; say({ t: "captions shown" }); }
+}
+function stand() {
+  if (!caption) return;
+  const em = Math.min(Math.max(16, .019 * innerHeight) * caption.size, .92 * innerWidth / (.52 * caption.wide)), wide = .52 * caption.wide * em, high = 2 * 1.36 * em, gap = .018 * innerHeight;
+  let up = Math.min(below + 1.5 * gap + caption.up * innerHeight, innerHeight - high - gap);
+  const x = (innerWidth - wide) / 2, top = bar && innerHeight - bar.y;
+  if (bar && x < bar.x + bar.w + 12 && bar.x - 12 < x + wide && up < top + gap && up + high > top - bar.h - gap)       // where the bar is: over it, and when it is open wide, at the top of the screen
+    up = top + gap + high < .66 * innerHeight ? top + gap : innerHeight - high - 2 * gap;
+  Object.assign(words.style, { fontSize: em + "px", width: wide + "px", bottom: up + "px" });
+}
+addEventListener("resize", stand);
+
 function take(m) {
+  if (m.t === "captions") return write(m);
   if (m.t !== "draw") return;
   if (m.k === "cursor") return point(m);
   if (m.op === "here") { here = m.at[screenNo] || here; return; }
@@ -320,19 +397,20 @@ function take(m) {
   if (m.op === "add") add(m);
   else if (m.op === "gone") gone(m.ids);
   else if (m.op === "digits") digits(m);
+  else if (m.op === "dwell") dwell(m);
   else if (m.op === "touch") touch(m);
   else if (m.op === "untouch") { if (finger.childElementCount) untouch(); }
   else if (m.op === "move") for (const [id, dx, dy, show] of m.moves) { const g = groups.get(id); if (g) put(g, dx, dy, show); }
   else if (m.op === "tone") for (const id of m.ids) groups.get(id)?.querySelectorAll("[data-tone]").forEach(e => { if (e.tagName !== "text") { e.style.fill = TONES[m.tone]; if (e.getAttribute("stroke")) e.setAttribute("stroke", EDGE[m.tone]); } });
 }
 let resting = 0;                              // the window stays a moment after a touch: the next press is usually near, and showing it again costs frames
-const empty = () => { if (!groups.size && !root.childElementCount && !finger.childElementCount && !counted.childElementCount && performance.now() >= resting) { say({ t: "draw empty" }); if (window.shell) shell.hide(); } };
+const empty = () => { if (!groups.size && !root.childElementCount && !finger.childElementCount && !counted.childElementCount && !caption && !dwelt.childElementCount && performance.now() >= resting) { say({ t: "draw empty" }); if (window.shell) shell.hide(); } };
 const say = m => { if (socket && socket.readyState === 1) socket.send(JSON.stringify({ ...m, screen: screenNo })); };
 function connect(wait = 250) {
   socket = new WebSocket(`ws://${location.host}/live?k=${encodeURIComponent(ask.get("k"))}&role=overlay&screen=${screenNo}`);
   socket.onopen = () => { wait = 250; say({ t: "draw ready", w: innerWidth * S, h: innerHeight * S }); };
   socket.onmessage = e => take(JSON.parse(e.data));
-  socket.onclose = () => { finger.replaceChildren(); counted.replaceChildren(); pointer = null; gone([...groups.keys()]); setTimeout(connect, wait, Math.min(4000, wait * 2)); };
+  socket.onclose = () => { write({ lines: [] }); finger.replaceChildren(); counted.replaceChildren(); dwelt.replaceChildren(); pointer = null; gone([...groups.keys()]); setTimeout(connect, wait, Math.min(4000, wait * 2)); };
 }
 if (ask.get("k")) connect();
 </script>

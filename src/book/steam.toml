@@ -1,0 +1,69 @@
+# The addresses are from the store's own menu code, which SteamDatabase keeps a public copy of.
+name = "Steam"
+says = ["steam", "steam store"]
+exe = ["steam.exe", "steamwebhelper.exe"]
+site = ["store.steampowered.com", "steamcommunity.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/SteamDatabase/SteamTracking/master/store.steampowered.com/public/javascript/applications/store/main.js",
+  "https://raw.githubusercontent.com/SteamDatabase/SteamTracking/master/Random/SsrRoutes.txt",
+  "https://raw.githubusercontent.com/SteamDatabase/SteamTracking/master/urls.txt",
+]
+note = "The library is only in the app: to play or install a game use the app, not the site. A browser may be signed out although the app is signed in. /wishlist/?min_discount=any shows what is on sale from the wishlist."
+
+[[place]]
+say = ["wishlist", "wish list"]
+url = "https://store.steampowered.com/wishlist/"
+
+[[place]]
+say = ["wishlist sales", "wishlist deals", "wishlist discounts"]
+url = "https://store.steampowered.com/wishlist/?min_discount=any"
+
+[[place]]
+say = ["specials", "sales", "deals"]
+url = "https://store.steampowered.com/specials/"
+
+[[place]]
+say = ["top sellers", "best sellers"]
+url = "https://store.steampowered.com/charts/topsellers"
+
+[[place]]
+say = ["most played games", "most played"]
+url = "https://store.steampowered.com/charts/mostplayed"
+
+[[place]]
+say = ["charts"]
+url = "https://store.steampowered.com/charts/"
+
+[[place]]
+say = ["new releases"]
+url = "https://store.steampowered.com/explore/new/"
+
+[[place]]
+say = ["upcoming games", "upcoming releases"]
+url = "https://store.steampowered.com/explore/upcoming"
+
+[[place]]
+say = ["points shop"]
+url = "https://store.steampowered.com/points/"
+
+[[place]]
+say = ["news"]
+url = "https://store.steampowered.com/news/"
+
+[[place]]
+say = ["cart", "shopping cart"]
+url = "https://store.steampowered.com/cart/"
+
+[[place]]
+say = ["preferences", "store preferences"]
+url = "https://store.steampowered.com/account/preferences/"
+
+[[place]]
+say = ["community market", "market"]
+url = "https://steamcommunity.com/market/"
+
+[[find]]
+say = ["games", "store"]
+url = "https://store.steampowered.com/search/?term={}"
+main = true

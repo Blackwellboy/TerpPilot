@@ -1,0 +1,25 @@
+name = "Udemy"
+says = ["udemy"]
+site = ["udemy.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/tonhowtf/omniget/HEAD/src/lib/global/platform-visuals.ts",
+  "https://raw.githubusercontent.com/bittricky/userscripts/HEAD/udemy-courses-export/README.md",
+  "https://raw.githubusercontent.com/LucaLyon1/resources/HEAD/README.md",
+  "https://raw.githubusercontent.com/4hund3rbird/Python-Bootcamp/HEAD/Python%20Bootcamp/Online%20Courses%20-%20Learn%20Anything%2C%20On%20Your%20Schedule%20_%20Udemy.html",
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://raw.githubusercontent.com/karlhorky/learn-to-program/HEAD/README.md",
+]
+
+[[place]]
+say = ["courses", "learning", "learning page"]
+url = "https://www.udemy.com/home/my-courses/learning/"
+
+[[place]]
+say = ["wishlist", "wish list"]
+url = "https://www.udemy.com/home/my-courses/wishlist/"
+
+[[find]]
+say = ["courses"]
+url = "https://www.udemy.com/courses/search/?q={}"
+main = true

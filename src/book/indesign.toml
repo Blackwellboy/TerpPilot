@@ -1,0 +1,50 @@
+name = "InDesign"
+exe = ["indesign.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/microsoft/PowerToys/main/src/modules/ShortcutGuide/ShortcutGuide.Ui/Assets/ShortcutGuide/Manifests/Adobe.InDesign.en-US.yml"]
+note = "While a text has the cursor, letters are typed; otherwise single letters are tools: v selection, a direct selection, t type, w preview. A picture sits in a frame: the selection tool moves the frame, the direct selection tool the picture in it. A red plus at a frame means that text does not fit. Ctrl+shift+k is all caps here."
+
+[[do]]
+say = ["go to a page", "jump to a page", "go to a page number"]
+keys = "ctrl+j"
+told = "Opened the box for a page number"
+
+[[do]]
+say = ["add a page at the end", "add a new page at the end"]
+keys = "ctrl+shift+p"
+told = "Added a page after the last one"
+
+[[do]]
+say = ["show the character panel", "open the character panel"]
+keys = "ctrl+t"
+told = "Opened the Character panel"
+
+[[do]]
+say = ["show the paragraph panel", "open the paragraph panel"]
+keys = "ctrl+alt+t"
+told = "Opened the Paragraph panel"
+
+[[do]]
+say = ["show the tabs panel", "open the tabs panel"]
+keys = "ctrl+shift+t"
+told = "Opened the Tabs panel"
+
+[[do]]
+say = ["show the keep options", "open the keep options"]
+keys = "ctrl+alt+k"
+told = "Opened the keep options"
+
+[[do]]
+say = ["show the paragraph rules", "open the paragraph rules"]
+keys = "ctrl+alt+j"
+told = "Opened the paragraph rules"
+
+[[do]]
+say = ["show the justification settings", "open the justification settings"]
+keys = "ctrl+alt+shift+j"
+told = "Opened the justification settings"
+
+[[do]]
+say = ["select all guides", "select all the guides"]
+keys = "ctrl+alt+g"
+told = "Selected all guides"

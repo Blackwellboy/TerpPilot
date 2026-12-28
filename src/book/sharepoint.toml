@@ -1,0 +1,22 @@
+# Every company has a host of its own, so the addresses are paths there, and work while SharePoint is in front.
+# Not all of sharepoint.com: /personal on NAME-my.sharepoint.com is OneDrive.
+name = "SharePoint"
+says = ["sharepoint", "share point"]
+site = ["sharepoint.com/sites", "sharepoint.com/teams", "sharepoint.com/SitePages", "sharepoint.com/_layouts/15/sharepoint.aspx", "sharepoint.com/_layouts/15/search.aspx"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/MicrosoftDocs/OfficeDocs-SharePoint-PowerShell/main/sharepoint/sharepoint-ps/Microsoft.Online.SharePoint.PowerShell/Invoke-SPOSiteSwap.md",
+  "https://raw.githubusercontent.com/cloudflare/cloudflare-os/main/packages/gatekeeper-microsoft/README.md",
+  "https://raw.githubusercontent.com/pnp/cli-microsoft365/main/src/m365/viva/commands/connections/connections-app-create.ts",
+  "https://raw.githubusercontent.com/pnp/List-Formatting/master/view-samples/search-page-link-tiles/search-page-link-tiles.json",
+]
+note = "Keep the company's host. /_layouts/15/search.aspx?q=WORDS on the host searches all sites. Behind the address of one site, such as /sites/NAME, the same path with /siteall before the ? searches only there: /sites/NAME/_layouts/15/search.aspx/siteall?q=WORDS. A search shows only what the user may open."
+
+[[place]]
+say = ["start page", "home", "sites", "site list"]
+here = "/_layouts/15/sharepoint.aspx"
+
+[[find]]
+say = ["everything", "all sites", "files"]
+here = "/_layouts/15/search.aspx?q={}"
+main = true

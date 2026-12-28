@@ -1,0 +1,19 @@
+name = "Vimeo"
+says = ["vimeo"]
+site = ["vimeo.com"]
+tried = false
+sources = ["https://github.com/kagisearch/bangs/blob/main/data/bangs.json", "https://github.com/yt-dlp/yt-dlp/blob/master/yt_dlp/extractor/vimeo.py", "https://github.com/DIYgod/RSSHub/blob/master/lib/routes/vimeo/category.ts", "https://github.com/zenahirsch/vimeo-cli/blob/master/lib/add/add_watchlater.js", "https://github.com/Purfview/IMDb-Scout-Mod/blob/master/IMDb_Scout_Mod.user.js"]
+note = "vimeo.com/NAME/videos has the videos of a person, /NAME/likes what they liked, /channels/NAME a channel, /categories/documentary/videos a category."
+
+[[place]]
+say = ["watch later", "watch later list"]
+url = "https://vimeo.com/watchlater"
+
+[[place]]
+say = ["staff picks"]
+url = "https://vimeo.com/channels/staffpicks"
+
+[[find]]
+say = ["videos"]
+main = true
+url = "https://vimeo.com/search?q={}"

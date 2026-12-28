@@ -1,0 +1,58 @@
+name = "Google Drive"
+says = ["google drive", "gdrive"]
+site = ["drive.google.com"]
+tried = false
+sources = ["https://github.com/nwjs/chromium.src/blob/HEAD/chrome/browser/ash/file_manager/file_manager_string_util.cc", "https://github.com/cliffordfajardo/cato/blob/HEAD/app/plugins/fallback-web-searches/index.js", "https://support.google.com/drive/answer/2563044?hl=en&co=GENIE.Platform%3DDesktop", "https://support.google.com/drive/answer/2375114?hl=en", "https://www.makeuseof.com/how-to-search-google-drive-google-chrome-address-bar/"]
+note = "Search by address: drive.google.com/drive/u/0/search?q=WORDS (keep the /u/ number in front), with title:, owner:me, type:folder, before:2026-01-31 or after:. Shortcuts work on the selected items: check that it is the right file. Delete and # remove it."
+
+[[place]]
+say = ["storage", "storage page", "biggest files", "largest files"]
+url = "https://drive.google.com/drive/u/0/quota"
+
+[[place]]
+say = ["starred files", "starred items", "starred"]
+url = "https://drive.google.com/drive/u/0/search?q=is:starred"
+
+[[find]]
+say = ["files", "everything"]
+main = true
+url = "https://drive.google.com/drive/u/0/search?q={}"
+
+[[find]]
+say = ["folders"]
+url = "https://drive.google.com/drive/u/0/search?q=type:folder%20{}"
+
+[[find]]
+say = ["documents", "docs"]
+url = "https://drive.google.com/drive/u/0/search?q=type:document%20{}"
+
+[[find]]
+say = ["spreadsheets", "sheets"]
+url = "https://drive.google.com/drive/u/0/search?q=type:spreadsheet%20{}"
+
+[[find]]
+say = ["presentations", "slides"]
+url = "https://drive.google.com/drive/u/0/search?q=type:presentation%20{}"
+
+[[find]]
+say = ["pdfs", "pdf files"]
+url = "https://drive.google.com/drive/u/0/search?q=type:pdf%20{}"
+
+[[find]]
+say = ["videos"]
+url = "https://drive.google.com/drive/u/0/search?q=type:video%20{}"
+
+[[do]]
+say = ["preview the selected file", "preview this file", "preview the file"]
+keys = "ctrl+alt+p"
+told = "Opened the preview"
+
+[[do]]
+say = ["copy the link to this file", "copy the file link", "copy the link of the selected file"]
+keys = "ctrl+alt+l"
+told = "Copied the link of the selected file"
+
+[[do]]
+say = ["move the selected file", "move the selected files", "move the selected items"]
+keys = "ctrl+alt+m"
+told = "Opened the box to choose a folder"

@@ -22,7 +22,7 @@ def bench(path):
 def calls(path):
     """The log of a call. A question without a request before it comes from work in the background."""
     now = dict(requests=0, asked=[], needless=0, ms=[], quick=0)
-    for line in path.read_text("utf-8", "replace").splitlines():
+    for line in path.read_text("utf-8", "replace").split("\n"):
         try: m = json.loads(line)
         except ValueError: continue                 # the last line of a call that broke off
         kind = m.get("kind")

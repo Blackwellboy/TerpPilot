@@ -1,0 +1,52 @@
+name = "Medium"
+says = ["medium com", "medium site", "medium website"]
+site = ["medium.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/computer-agent-labs/dew/HEAD/Sources/DewCore/Search/AppScopes%2BMore.swift",
+  "https://raw.githubusercontent.com/muneer78/misc/HEAD/web/extract-medium-lists.py",
+  "https://raw.githubusercontent.com/mrmps/pdfchatbot/HEAD/previous-articles.md",
+  "https://raw.githubusercontent.com/RobertPollum/obsidian-metadata-link-parser-test-vault/HEAD/test-vault/Robert-Vault/RSS/Medium/Medium%20Staff/Writer%20Newsletter-%20How%20to%20get%20your%20story%20featured%20by%20publication%20editors.md",
+  "https://raw.githubusercontent.com/eunomia-bpf/eunomia.dev/HEAD/.agents/skills/medium-publisher/SKILL.md",
+  "https://raw.githubusercontent.com/arda-tuz/axi-any-website/HEAD/tools/medium-axi/src/features/notifications/commands.ts",
+  "https://raw.githubusercontent.com/vierisid/jarvis/main/webapp-templates/medium.yaml",
+  "https://raw.githubusercontent.com/liyown/ai-trend-publish/HEAD/apps/extension/src/drivers/editor-platforms.ts",
+  "https://raw.githubusercontent.com/WillKoehrsen/Data-Analysis/HEAD/medium/readme.md",
+  "https://raw.githubusercontent.com/virgs/medium-next-gen-stats/HEAD/README.md",
+  "https://raw.githubusercontent.com/jdm-contrib/jdm/master/_data/sites.json",
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+]
+note = "Signed out, medium.com/me/stories/drafts shows an empty list: look for Sign in before saying there are no drafts. Drafts save themselves. /tag/TOPIC lists a topic (small letters and hyphens), /@NAME an author."
+
+[[place]]
+say = ["library", "reading lists", "lists"]
+url = "https://medium.com/me/lists"
+
+[[place]]
+say = ["reading history"]
+url = "https://medium.com/me/lists/reading-history"
+
+[[place]]
+say = ["notifications"]
+url = "https://medium.com/me/notifications"
+
+[[place]]
+say = ["drafts", "draft stories"]
+url = "https://medium.com/me/stories/drafts"
+
+[[place]]
+say = ["stats", "story stats"]
+url = "https://medium.com/me/stats"
+
+[[place]]
+say = ["settings", "account settings"]
+url = "https://medium.com/me/settings"
+
+[[place]]
+say = ["story editor", "new story"]
+url = "https://medium.com/new-story"
+
+[[find]]
+say = ["stories", "articles", "posts"]
+url = "https://medium.com/search?q={}"
+main = true

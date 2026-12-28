@@ -1,0 +1,10 @@
+name = "Yahoo Finance"
+says = ["yahoo finance"]
+site = ["finance.yahoo.com"]
+tried = false
+sources = ["https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json", "https://raw.githubusercontent.com/ranaroussi/yfinance/main/yfinance/base.py"]
+note = "finance.yahoo.com/quote/AAPL, /chart/AAPL and /calendar/earnings?symbol=AAPL take a ticker symbol, not a company name. If the symbol is not certain, use the site's search."
+
+[[find]]
+say = ["quotes", "ticker quotes"]
+url = "https://finance.yahoo.com/quote/{}"

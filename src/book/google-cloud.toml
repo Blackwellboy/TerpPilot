@@ -1,0 +1,50 @@
+name = "Google Cloud"
+says = ["google cloud", "google cloud console", "google cloud platform", "gcp"]
+site = ["console.cloud.google.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/google-gemini/gemini-cli/main/docs/cli/telemetry.md",
+  "https://raw.githubusercontent.com/google/adk-docs/main/docs/deploy/cloud-run.md",
+  "https://raw.githubusercontent.com/google/adk-docs/main/docs/deploy/agent-runtime/deploy.md",
+  "https://raw.githubusercontent.com/googleworkspace/cli/main/README.md",
+  "https://raw.githubusercontent.com/googlemaps/google-maps-services-python/master/README.md",
+  "https://raw.githubusercontent.com/hashicorp/terraform-provider-google/main/website/docs/guides/getting_started.html.markdown",
+  "https://raw.githubusercontent.com/GoogleCloudPlatform/generative-ai/main/setup-env/README.md",
+]
+note = "Nearly every page shows one project only. If something seems to be missing, check the project named at the top and say which one it is. ?project=PROJECT_ID behind an address opens it for that project; the ID can differ from the name."
+
+[[place]]
+say = ["logs", "logs explorer"]
+url = "https://console.cloud.google.com/logs/"
+
+[[place]]
+say = ["metrics", "metrics explorer"]
+url = "https://console.cloud.google.com/monitoring/metrics-explorer"
+
+[[place]]
+say = ["traces", "trace explorer"]
+url = "https://console.cloud.google.com/traces/list"
+
+[[place]]
+say = ["cloud run", "cloud run services"]
+url = "https://console.cloud.google.com/run"
+
+[[place]]
+say = ["credentials", "api credentials"]
+url = "https://console.cloud.google.com/apis/credentials"
+
+[[place]]
+say = ["oauth consent screen", "consent screen"]
+url = "https://console.cloud.google.com/apis/credentials/consent"
+
+[[place]]
+say = ["service accounts"]
+url = "https://console.cloud.google.com/iam-admin/serviceaccounts"
+
+[[place]]
+say = ["projects", "project list", "resource manager"]
+url = "https://console.cloud.google.com/cloud-resource-manager"
+
+[[place]]
+say = ["project settings", "project details"]
+url = "https://console.cloud.google.com/iam-admin/settings"

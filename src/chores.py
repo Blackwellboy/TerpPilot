@@ -19,7 +19,7 @@ import space
 import tidy
 import undo
 from pilot import No, Unsure
-from pc import Trouble
+from pc import Trouble, barred, patient
 from system import KINDS, listed, size, until
 
 MB, SIDE, HANDS, SEEN = 1e6, 2048, 4, 8      # a picture to send: at most this big, and this many dots along its longer side. How many are made at once. How many found files he was told by name
@@ -42,7 +42,12 @@ def by_windows(path):
                 v.got.append(p)
                 return p
             maker = new(c.WinDLL("ole32").CoCreateInstance, guid("cacaf262-9370-4615-a13b-9f5539da4c0a"), None, 1, guid("ec5ec8a9-c395-4314-9c77-54d7a935ff70"))
-            first = v.get(v.get(maker, 3, c.c_wchar_p(str(path)), None, c.c_uint32(0x80000000), c.c_uint32(0)), 13, c.c_uint32(0))
+            decoder = v.get(maker, 3, c.c_wchar_p(str(path)), None, c.c_uint32(0x80000000), c.c_uint32(0))
+            frames = c.c_uint32()
+            v.call(decoder, 12, c.byref(frames))   # IWICBitmapDecoder.GetFrameCount, before GetFrame(0)
+            if frames.value != 1:
+                raise Trouble("Windows could not read this as a single picture. I won't leave out pages")
+            first = v.get(decoder, 13, c.c_uint32(0))
             plain = new(c.WinDLL("windowscodecs").WICConvertBitmapSource, guid("6fddc324-4e03-4bfe-b185-3d77768dc90d"), first)
             w, h = c.c_uint32(), c.c_uint32()
             v.call(plain, 3, c.byref(w), c.byref(h))
@@ -59,14 +64,14 @@ def by_windows(path):
     return im
 
 
-def opened(path, side=0):
+def opened(path, side=0, single=False):
     """The pages of a picture, upright, in the colors every screen shows, no longer than side. Only a scan has several."""
     from PIL import Image, ImageOps, JpegImagePlugin
     if tidy.away(path):
         raise Trouble("it is only in the cloud; open it once, then it is here")
     windows = False
     try:
-        im = Image.open(path)
+        im = Image.open(path, formats=tidy.OPENS)
     except Image.UnidentifiedImageError:
         im, windows = by_windows(path), True
     except Image.DecompressionBombError:        # 200 megapixels, as some phones make them. Read smaller it is no trouble
@@ -74,7 +79,10 @@ def opened(path, side=0):
             raise Trouble("it has too many dots for me")
         im = JpegImagePlugin.JpegImageFile(path)
     with im:
-        for n in range(getattr(im, "n_frames", 1) if im.format == "TIFF" else 1):
+        pages = im.n_frames if im.format == "TIFF" else 1
+        if single and pages > 1:
+            raise Trouble("it has several pages. I can put them all into one PDF")
+        for n in range(pages):
             if n:
                 im.seek(n)
             elif side and im.format == "JPEG":
@@ -125,7 +133,7 @@ def moves(path):
     """A GIF and the like. A small copy of it would be one still picture."""
     from PIL import Image
     try:
-        with Image.open(path) as im:
+        with Image.open(path, formats=tidy.OPENS) as im:
             return im.format in ("GIF", "WEBP", "PNG", "AVIF") and getattr(im, "n_frames", 1) > 1
     except (*WRONG, Image.DecompressionBombError):
         return False                            # whoever reads it says what is wrong with it
@@ -135,7 +143,7 @@ def smaller(path, most=MB, side=SIDE):
     """The same picture in at most so many bytes: (them, the ending). Nothing when that would gain nothing. Where it was taken stays out of it."""
     if moves(path):
         raise Trouble("it moves, and I can only make still pictures smaller")
-    im = next(opened(path, side))
+    im = next(opened(path, side, single=True))
     kind = "PNG" if im.mode == "RGBA" else "JPEG"
     for _ in range(12):
         data = packed(im, kind)
@@ -153,7 +161,7 @@ NOTES = {0x10e, 0x10f, 0x110, 0x131, 0x132, 0x13b, 0x8298, 0x8769, 0x8825}     #
 def another(path, kind):
     """The same picture as another kind of file, with all its dots and the camera's notes: (bytes, ending)."""
     from PIL import Image
-    im, notes = next(opened(path)), tidy.exif(path)
+    im, notes = next(opened(path, single=True)), tidy.exif(path)
     for x in set(notes) - NOTES:                # which way up it was, and how big: it stands upright now. And in a TIFF, where in that file its dots lie, or a whole Photoshop picture
         del notes[x]
     if len(notes.tobytes()) > 65_000:           # more than fits into a JPG
@@ -176,6 +184,8 @@ def pdf(paths, out, stopped=lambda: False):
         had = len(pages)
         try:
             for im in opened(path, 2600):       # 220 dots per inch on paper
+                if stopped():
+                    break
                 (w, h), data = im.size, packed(flat(im), "JPEG")
                 x, y = (n * PAGE / max(w, h) for n in (w, h))
                 picture = add(b"<</Type/XObject/Subtype/Image/Width %d/Height %d/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length %d>>" % (w, h, len(data)), data)
@@ -184,6 +194,8 @@ def pdf(paths, out, stopped=lambda: False):
                 pages.append(add(b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 %.2f %.2f]/Resources<</XObject<</P %d 0 R>>>>/Contents %d 0 R>>" % (x, y, picture, text)))
         except WRONG as e:
             bad.append((path, reason(e) + (f", from page {len(pages) - had + 1} on" if len(pages) > had else "")))
+    if stopped():                               # also while reading the last picture
+        raise Trouble("stopped, so there is no PDF")
     first = []
     for body in (b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Count %d/Kids[%s]>>" % (len(pages), b" ".join(b"%d 0 R" % p for p in pages))):
         first.append(out.tell())
@@ -410,13 +422,16 @@ class Chores:
                         undo.folder(self.host, made)
                     to = tidy.free(os.path.join(made or base, Path(path).stem + tag * (not made) + got[1]), taken)
                     write(to, lambda f: f.write(got[0]))
-                    os.utime(to, (time.time(), os.path.getmtime(path)))         # so it stays where it belongs in a folder sorted by date
+                    try:
+                        os.utime(to, (time.time(), os.path.getmtime(path)))     # so it stays where it belongs in a folder sorted by date
+                    except OSError:
+                        pass                    # the copy is there even if its date cannot be set
                     new.append(to)
                     of.append(path)
                 except OSError as e:
                     self.halt = True            # the next one would not fit either
                     if not new:
-                        raise Trouble(f"I cannot put a file into {os.path.basename(base) or base}: {reason(e, 'write there')}")
+                        raise Trouble(barred(e, os.path.join(base, "~")) or f"I cannot put a file into {os.path.basename(base) or base}: {reason(e, 'write there')}")
                     bad.append((path, reason(e, "write there")))
         return new, of, bad, os.path.basename(made)
 
@@ -481,7 +496,7 @@ class Chores:
         try:
             n, bad = write(to, fill)
         except OSError as e:
-            raise Trouble(f"I cannot put a file into {os.path.basename(os.path.dirname(to)) or to}: {reason(e, 'write there')}")
+            raise Trouble(barred(e, to) or f"I cannot put a file into {os.path.basename(os.path.dirname(to)) or to}: {reason(e, 'write there')}")
         self.ready([to], "the PDF")
         return self.tell(paths, [to], bad, "", f"One PDF with {n} page{'s' * (n != 1)}, {size(os.path.getsize(to))}")
 
@@ -573,7 +588,7 @@ def is_picture(path):
 
 def write(to, fill):
     """A new file, whole or not at all, and never over one that is there. Gives what fill gives."""
-    part = f"{to}.part"
+    part = tidy.free(f"{to}.part")              # one that a crash left behind must not keep this name shut for good
     with open(part, "xb") as f:
         try:
             back = fill(f)
@@ -582,7 +597,7 @@ def write(to, fill):
             os.remove(part)
             raise
     try:
-        os.rename(part, to)                     # Windows refuses when somebody has taken the name meanwhile
+        patient(lambda: os.rename(part, to))                     # Windows refuses when somebody has taken the name meanwhile
     except OSError:
         os.remove(part)
         raise

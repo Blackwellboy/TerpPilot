@@ -1,0 +1,41 @@
+name = "IMDb"
+says = ["imdb"]
+site = ["imdb.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://raw.githubusercontent.com/DIYgod/RSSHub/master/lib/routes/imdb/chart.tsx",
+]
+
+[[place]]
+say = ["top movies", "top 250", "top 250 movies"]
+url = "https://www.imdb.com/chart/top/"
+
+[[place]]
+say = ["popular movies", "most popular movies"]
+url = "https://www.imdb.com/chart/moviemeter/"
+
+[[place]]
+say = ["top shows", "top tv shows", "top 250 tv shows"]
+url = "https://www.imdb.com/chart/toptv/"
+
+[[place]]
+say = ["popular shows", "popular tv shows", "most popular tv shows"]
+url = "https://www.imdb.com/chart/tvmeter/"
+
+[[find]]
+say = ["titles", "movies", "everything"]
+url = "https://www.imdb.com/find?s=all&q={}"
+main = true
+
+[[find]]
+say = ["people", "names", "actors"]
+url = "https://www.imdb.com/find?s=nm&q={}"
+
+[[find]]
+say = ["shows", "tv shows", "tv series"]
+url = "https://www.imdb.com/search/title?title_type=tv_series&title={}"
+
+[[find]]
+say = ["keywords"]
+url = "https://www.imdb.com/find?s=kw&q={}"

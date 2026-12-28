@@ -1,0 +1,39 @@
+name: add-ons
+# Every add-on that comes with TerpPilot, and every example, goes through the same check that its author runs. On Linux as well, because an add-on can be written there.
+on:
+  push:
+    branches: [main, next]
+    paths: ['addons/**', 'kit/**', 'src/extras.py', 'src/sites.py', 'src/fence.py', 'src/options.py', 'docs/GALLERY.md', '.github/workflows/addons.yml']
+  pull_request:
+    paths: ['addons/**', 'kit/**', 'src/extras.py', 'src/sites.py', 'src/fence.py', 'src/options.py', 'docs/GALLERY.md', '.github/workflows/addons.yml']
+concurrency:
+  group: addons-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
+env:
+  PYTHONUTF8: '1'
+jobs:
+  check:
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - if: runner.os == 'Windows'
+        run: pip install -r lab/requirements.txt
+      - name: The loader and the kit
+        run: python lab/kit_test.py
+      - name: The page that lists them is up to date
+        run: python kit/gallery.py --check
+      # Last, because it runs what a contributor wrote, and that could change what a step after it says
+      - name: Each add-on
+        run: python kit/kit.py check all

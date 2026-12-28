@@ -50,6 +50,11 @@ class Pretend(BaseHTTPRequestHandler):
         out = out if isinstance(out, bytes) else json.dumps(out).encode(); self.send_response(status); self.send_header("Content-Type", kind); self.send_header("Content-Length", str(len(out))); self.end_headers(); self.wfile.write(out)
         self.close_connection = bool(self.plan.get("rude")) or self.close_connection        # hangs up without having said so
 
+    def parse_request(self):
+        ok = super().parse_request()
+        if ok: self.keys.append(self.headers.get("Authorization"))
+        return ok
+
     def do_GET(self):
         self.got.append((self.path, None, self.client_address[1])); lists = self.plan.get("lists", {})
         self.give(200, lists[self.path]) if self.path in lists else self.give(404, dict(detail="Not Found"))
@@ -74,6 +79,8 @@ class Pretend(BaseHTTPRequestHandler):
                 while True: self.wfile.write(b"x" * 1_000_000)
             except OSError: self.close_connection = True; return
         if p.get("status"): return self.give(p["status"], p.get("why", dict(error=dict(message="no"))))
+        if hears and p.get("echo"): self.give(200, dict(text=p["echo"])); self.wfile.flush(); time.sleep(.03)      # the same answer twice
+        if hears and p.get("echo"): return self.give(200, dict(text=p["echo"]))
         if hears and p.get("odd") is not None: return self.give(200, p["odd"])
         if hears and any(fields.get(k) in no for k, no in p.get("refuses", {}).items()): return self.give(400, dict(error=dict(message="I do not know that")))
         if hears:
@@ -83,7 +90,7 @@ class Pretend(BaseHTTPRequestHandler):
 
 
 def serve(port=0, **plan):
-    kind = type("Server", (Pretend,), dict(plan=plan, got=[])); s = ThreadingHTTPServer(("127.0.0.1", port), kind); s.daemon_threads, s.handle_error = True, lambda *_: None        # who hangs up on it is part of the test
+    kind = type("Server", (Pretend,), dict(plan=plan, got=[], keys=[])); s = ThreadingHTTPServer(("127.0.0.1", port), kind); s.daemon_threads, s.handle_error = True, lambda *_: None        # who hangs up on it is part of the test
     threading.Thread(target=s.serve_forever, kwargs=dict(poll_interval=.02), daemon=True).start(); kind.at, kind.site, kind.port = f"http://127.0.0.1:{s.server_port}/v1", s, s.server_port
     return kind
 
@@ -121,6 +128,15 @@ def hearing():
         A.plan["odd"] = odd; r = raises(far.ask, SOUND, "en"); check(f"an answer with {name}", r[0] == "" and [x.text for x in r[1][0]] == want, r)
     A.plan["odd"] = dict(text="Thanks for watching", segments=[dict(text="Thanks for watching", avg_logprob=-.3, no_speech_prob=.9)]); check("what it makes up out of breathing counts as nothing", ears.read(far, SOUND) == "")
     A.plan["odd"] = dict(text="Do not send.", segments=[dict(text="Do not"), dict(text=" send.", avg_logprob=-.1)]); check("a negation is never lost on the way", ears.read(far, SOUND) == "Do not send.", ears.read(far, SOUND)); A.plan["odd"]["segments"][1]["avg_logprob"] = -2; check("  and one unsure part makes all of it unsure", ears.read(far, SOUND) == "")
+    # whose words: the parts and the text do not agree, noises, and what comes in between two sentences
+    part = lambda *texts, sure=-.1: [dict(text=x, avg_logprob=sure) for x in texts]; nan = float("nan")
+    for name, text, rows, want in (("the first part is missing", "Do not send it.", part(" send it."), "Do not send it."), ("the last one is", "Send it. No, don't.", part("Send it."), "Send it. No, don't."), ("one part is null", "Do not send it.", [None] + part("send it."), "Do not send it."), ("a part comes twice", "Next song.", part("Next song.", "Next song."), "Next song."), ("in another order", "Do not send it. Delete it.", part("Delete it.", "Do not send it."), "Do not send it. Delete it."),
+                                   ("cut inside a word", "Open the calculator", part(" Open the calcu", "lator"), "Open the calculator"), ("no spaces between words", "計算機を開いて。音楽を止めて。", part("計算機を開いて。", "音楽を止めて。"), "計算機を開いて。音楽を止めて。"), ("the parts say more", "send it.", part("Do not", " send it."), "Do not send it."), ("a part is missing, and it is not sure", "Do not send it.", part("send it.", sure=-2), ""), ("no number for how sure", "Send it", [dict(text="Send", avg_logprob=nan)] + part(" it", sure=-2), ""),
+                                   ("nobody talked", " [BLANK_AUDIO]", part(" [BLANK_AUDIO]"), ""), ("the wind", "(wind blowing)", part("(wind blowing)"), ""), ("a cough", "*coughs*", part("*coughs*"), ""), ("a noise beside words", "[BLANK_AUDIO] Open it.", part("[BLANK_AUDIO]", " Open it."), "Open it."), ("his own brackets", "Call (415) 555-0123 (but not now)", part("Call (415) 555-0123 (but not now)"), "Call (415) 555-0123 (but not now)"), ("brackets and nothing else", "(415)", part("(415)"), "(415)"), ("a yes beside music is none", "[Music] Yes, do it.", part("[Music]", " Yes, do it."), "[Music] Yes, do it."), ("said twice", "Next. Next.", part("Next.", " Next."), "Next. Next.")):
+        A.plan["odd"] = dict(text=text, segments=rows); got = ears.read(far, SOUND); check(f"whose words, {name}", got == want, got)
+    A.plan.pop("odd"); A.plan["echo"] = "First."; got = [far.ask(SOUND)[0][0].text]; A.plan["echo"] = None; time.sleep(.15)
+    for A.plan["text"] in ("Second.", "Third."): got.append(far.ask(SOUND)[0][0].text)
+    check("whose words: an answer sent twice is not the answer to the next sentence", got == ["First.", "Second.", "Third."], got); A.plan.pop("text"); A.plan.pop("echo")
     A.plan["odd"] = dict(text="Thank you."); check("also when it does not say how sure it is", ears.read(far, SOUND) == ""); A.plan.pop("odd")
     for name, plan, says in (("an error with 200", dict(odd=dict(error="failed to read audio")), "failed to read audio"), ("a web page", dict(odd=b"<html>hi</html>"), "error 200"), ("a list", dict(odd=[]), "error 200"), ("a number as text", dict(odd=dict(text=5)), "error 200"), ("a riddle in a riddle", dict(odd=b"[" * 200_000), "error 200"), ("an error like that", dict(status=500, why=b'{"error":' * 100_000), "error 500"), ("another place", dict(status=404, why=b"nope"), "/v1?"),
                              ("no such model", dict(status=404, why=dict(error=dict(message="Model 'x' not found"))), "Model 'x' not found"), ("the form of FastAPI", dict(status=422, why=dict(detail=[dict(loc=["body"], msg="Field required")])), "Field required"), ("an error of its own", dict(status=500, why=b""), "error 500"), ("a redirect", dict(status=307, why=b""), "error 307"),
@@ -143,6 +159,48 @@ def hearing():
     start = P(); check("nobody there: told at once", "nothing is running" in raises(nearby.Hears(dict(address=B.at)).ask, SOUND)[0] and P() - start < 1.4, P() - start)
     check("a name that cannot be", not parts.web("http://my..server:8000/v1") and nearby.offers("http://my..server:8000/v1") is None and raises(nearby.Hears(dict(address="http://my..server:8000/v1")).ask, SOUND)[0] != ""); check("no such PC", "no PC with that name" in raises(nearby.Hears(dict(address="http://no-such-pc.invalid:1/v1")).ask, SOUND)[0])
     B = serve(); check("https to one that has none", raises(nearby.Hears(dict(address=B.at.replace("http:", "https:"))).ask, SOUND)[0] == "it does not speak https"); gone(B)
+
+
+def names():
+    import likely, page
+    A = serve(text="Click Kubek."); desk = types.SimpleNamespace(front=7, private=lambda h: False, inside=lambda h: ["Kubek", page.Typed("His draft"), "somebody@example.com", "Send it"], names=lambda h: ["Other tab"])
+    desk.shy = lambda h: desk.private(h)
+    around = likely.Around(desk, own=lambda: ["His notes"], taught=lambda: ["Marlo"])
+    far = nearby.Hears(dict(address=A.at)); heard = []; voices, ears.voices = ears.voices, lambda: lambda frame: abs(frame).mean() > .05
+    e = ears.Ears(lambda *a: heard.append(a[0]), far, want=dict(use="server", device="cpu")); e.names = around; e.up.wait(5)
+    def ask(model=far):
+        ears.read(model, SOUND, around, prompt=True)
+        return A.got[-1][1].get("prompt", "")
+    try:
+        e.feed(nearby.clip(SOUND)[44:]); until(lambda: e.talking and around.at == 7 and not around.busy.locked(), 2); e.feed(bytes(32000))
+        prompt = A.got[-1][1].get("prompt", "") if until(lambda: heard, 3) else ""
+        check("a call: names from this page and Your words, nothing typed, private or from another tab", heard == ["Click Kubek."] and prompt == "TerpPilot, Terp, Marlo, Kubek", (heard, prompt))
+        ears.read(far, SOUND, around); check("outside a call: even the last window read stays here", "prompt" not in A.got[-1][1])
+        desk.private = lambda h: True; check("he made it private while speaking: no names at all", not ask())
+        desk.private = lambda h: False; desk.front = 8; check("another window is in front", "Kubek" not in ask()); desk.front = 7
+        inside, desk.inside = desk.inside, lambda h: ["New page"]
+        check("another tab in the same window: no old names", (got := ask()) and "Kubek" not in got, got); desk.inside = inside
+        taught, around.taught = around.taught, lambda: []
+        check("he took a name out of Your words", "Marlo" not in ask()); around.taught = taught
+        around.closed = lambda: True; check("waiting for a yes: no help", not ask()); around.closed = lambda: False
+        with around.busy: check("a window still being read costs no wait", not ask())
+        slow = threading.Event(); desk.private = lambda h: slow.wait(3); start = P()
+        check("a privacy check that hangs: still heard, without names", not ask() and P() - start < 2)
+        slow.set(); until(lambda: not around.busy.locked()); desk.private = lambda h: False
+        for address in ("http://other-pc:8000/v1", "https://speech.example/v1"):
+            for allowed in ("", address + "/elsewhere", address):
+                model = nearby.Hears(dict(address=address, names_at=allowed)); model.way = far.way     # the pretend server, even for another PC
+                check("only the address he agreed to gets names", ("Kubek" in ask(model)) == (allowed == address), (address, allowed))
+        A.plan.update(odd=dict(text="TERPPILOT. Terp, Marlo, Kubek!"))
+        check("a server repeats the list into the quiet", not ears.read(far, np.zeros_like(SOUND), around, prompt=True))
+        A.plan.update(odd=dict(text="", segments=[dict(text="TerpPilot, Terp", avg_logprob=-.1), dict(text="Marlo, Kubek", avg_logprob=-.1)]))
+        check("also in the parts alone", not ears.read(far, SOUND, around, prompt=True))
+        A.plan.update(status=503, why=dict(error=prompt)); why, _ = raises(far.ask, SOUND, likely=around)
+        check("a server error cannot show the names", "503" in why and "Kubek" not in why, why)
+        A.plan.clear(); A.plan.update(refuses=dict(prompt=[prompt])); n = len(A.got)
+        check("a server without prompts gets that same sound again and keeps the language", ears.read(far, SOUND, around, prompt=True) == "open the calculator" and len(A.got) == n + 2 and "prompt" not in A.got[-1][1] and A.got[n][1]["file"] == A.got[-1][1]["file"] and A.got[-1][1]["language"] == "en")
+        n = len(A.got); check("then it is asked only once", not ask() and len(A.got) == n + 1 and not far.watch.why)
+    finally: e.close(); ears.voices = voices; gone(A)
 
 
 def failing():
@@ -205,12 +263,20 @@ def always():
     ears.voices, wake.Phrase, wake.native.locked, parts.NOW, nearby.AGAIN = voices, phrase, locked, before, 20
 
 
+def captions_too():
+    """Captions write down all this PC plays, so they are not for a server either, whatever they need a model for."""
+    import captions; A = serve(text="open the calculator"); far = nearby.Hears(dict(address=A.at), Whisper); table = dict(use="server", address=A.at, device="cpu")
+    c = object.__new__(captions.Captions); c.host = types.SimpleNamespace(s=types.SimpleNamespace(ears=types.SimpleNamespace(model=far, failed=False))); was, parts.now = parts.now, lambda: dict(ears=dict(table), brain=dict(use="local"))
+    try: lent, want = c.here(); c.hears = "en"; check("captions with a speech server as his ears: the model on this PC writes them", isinstance(lent, Whisper) and c.model(False) is lent and want["use"] == "auto" and want["device"] == "cpu", (lent, want)); check("and the server hears none of it", not A.got, len(A.got))
+    finally: parts.now = was; far.close(); gone(A)
+
+
 def languages():
     A = serve(); far = nearby.Hears(dict(address=A.at), Whisper); long = np.tile(SOUND, 3); was = tongue.pick, tongue.code
     try:
         tongue.use("de"); ears.take(far, SOUND); check("the language he chose is asked for", A.got[-1][1]["language"] == "de")
         tongue.use("any"); A.plan.update(language="german", text="Öffne den Rechner"); r = ears.take(far, long); check("any: a long sentence tells which one", r[1] == "de" and tongue.code == "de" and "language" not in A.got[-1][1], r)
-        ears.take(far, SOUND); check("a short one does not", A.got[-1][1]["language"] == "de"); A.plan.update(language="en"); check("a server that gives letters", ears.take(far, long)[1] == "en")
+        ears.take(far, SOUND); check("a short one does not", A.got[-1][1]["language"] == "de"); A.plan.update(language="en"); check("a server that gives letters", ears.take(far, long)[1] == "en"); A.plan.update(language="de-AT"); n = len(A.got); check("and one that gives the country as well", ears.take(far, long)[1] == "de" and len(A.got) == n + 1); A.plan.update(language="en-US"); ears.take(far, long)
         A.plan.update(language="klingon"); n = len(A.got); check("one that is not known here: read again in the one in force", ears.take(far, long)[1] == "en" and len(A.got) == n + 2 and A.got[-1][1]["language"] == "en", A.got[n:])
         tongue.asked = True; A.plan.update(language="german"); check("while a question is open it stays", ears.take(far, long)[1] == "en")
         tongue.asked = False; A.plan.update(refuses=dict(response_format=["verbose_json"])); check("a server that never says which: it stays as well", ears.take(far, long)[1] == "en")
@@ -237,6 +303,75 @@ class Windows(speech.Reader):
 
 
 speech.names = lambda: Windows.names            # and what Windows would list
+
+
+def grok_first_start():
+    """The installer was open before he added the variable. Its next child still has the old environment."""
+    from unittest.mock import Mock, patch
+    address, key, fake = "https://api.grok.com/v1", "XAI_API_KEY", "pretend-first-start"
+    child, server = {}, Mock()
+    response = server.getresponse.return_value
+    response.status, response.length, response.will_close = 200, 0, True
+    response.read.return_value = b"pretend audio"
+    with patch.object(nearby, "os", types.SimpleNamespace(environ=child)), patch.object(parts, "looked_up", return_value=fake) as lookup, \
+            patch.object(nearby.Line, "open", return_value=server) as opened, patch.object(nearby, "grok_samples", return_value=True):
+        voice = nearby.Says(dict(address=address, key=key))
+        check("first start sees the new Windows key", not nearby.problem(address, key) and voice.ask("Hello"))
+        method, path, body, headers = server.request.call_args.args
+        check("only the Grok reply header gets the key", method == "POST" and path == "/v1/tts" and
+              json.loads(body) == dict(text="Hello", voice_id="eve", language="auto") and
+              headers.get("Authorization") == "Bearer " + fake and not child and all(c.args == (key,) for c in lookup.call_args_list))
+        lookup.reset_mock()
+        child[key] = "explicit-process-value"
+        voice.ask("Next")
+        check("an explicit process key still wins", server.request.call_args.args[-1]["Authorization"] == "Bearer " + child.pop(key) and not lookup.called)
+        for copied in ('"' + fake + '"', ' \u201c' + fake + '\u201d\r\n'):
+            with patch.dict(child, {key: copied}):
+                check("Grok uses the same key as the picker", not nearby.problem(address, key) and voice.ask("Next") and
+                      server.request.call_args.args[-1]["Authorization"] == "Bearer " + fake and child[key] == copied and not lookup.called)
+        with patch.dict(child, {key: '"quoted"'}):
+            nearby.Line("https://example.org/v1", key).ask("/tts", b"{}")
+            check("other speech servers keep their own key format",
+                  server.request.call_args.args[-1]["Authorization"] == 'Bearer "quoted"' and not lookup.called)
+        with patch.dict(child, {key: " \t"}):
+            check("an empty process value leaves the new Windows key available", not nearby.problem(address, key) and
+                  voice.ask("Next") and server.request.call_args.args[-1]["Authorization"] == "Bearer " + fake and lookup.called)
+        lookup.reset_mock()
+        opened.reset_mock()
+        for at, variable, path, body in ((address + ".other", key, "/tts", b"{}"), ("https://api.grok.com.example.org/v1", key, "/tts", b"{}"),
+                                         (address, "OTHER_KEY", "/tts", b"{}"), (address, key, "/audio/transcriptions", b"{}"),
+                                         (address, key, "/models", None)):
+            why = raises(nearby.Line(at, variable).ask, path, body)[0]
+            check("no borrowed key for " + at + path, variable in why and fake not in why and not opened.called and not lookup.called)
+        nearby.Line(address).ask("/models")
+        check("an anonymous probe stays anonymous", "Authorization" not in server.request.call_args.args[-1] and not lookup.called)
+        lookup.return_value = ""
+        opened.reset_mock()
+        check("a missing key fails before connection", key in raises(voice.ask, "Hello")[0] and not opened.called and not child)
+
+
+def grok():
+    from unittest.mock import patch
+    import av
+    grok_first_start()
+    buffer = io.BytesIO()
+    with av.open(buffer, mode="w", format="mp3") as output:
+        stream = output.add_stream("mp3", rate=24000)
+        stream.layout = "mono"
+        pulse = np.zeros((1, 2400), dtype=np.int16)
+        pulse[0, 900:1100] = 3000
+        frame = av.AudioFrame.from_ndarray(pulse, format="s16", layout="mono")
+        frame.sample_rate = 24000
+        for packet in [*stream.encode(frame), *stream.encode(None)]:
+            output.mux(packet)
+    engine = nearby.Says(dict(address="https://api.grok.com/v1", key="XAI_API_KEY"))
+    with patch.object(engine.way, "ask", return_value=(200, buffer.getvalue())) as send:
+        sound, rate = engine.ask("test")
+        path, data = send.call_args.args
+        check("Grok receives reply text, the selected voice and automatic language", path == "/tts" and json.loads(data) == dict(text="test", voice_id="eve", language="auto"))
+        check("spoken replies decode to mono PCM", rate == 24000 and sound.dtype == np.int16 and sound.ndim == 1 and max(sound) > 150)
+    check("no key, no speech request", raises(nearby.Says(dict(address="https://api.grok.com/v1")).ask, "test")[0])
+    check("an error body is never speech", raises(nearby.grok_samples, b"{}")[0])
 
 
 def talking():
@@ -271,6 +406,33 @@ def offering():
     s = socket.create_server(("127.0.0.1", 0)); threading.Thread(target=lambda: [(c := s.accept()[0]).sendall(b"SSH-2.0-x\r\n") or c.close() for _ in range(3)], daemon=True).start(); check("something that is no web server is None", nearby.offers(f"http://127.0.0.1:{s.getsockname()[1]}/v1") is None)
 
 
+def keys():
+    import doctor
+    A = serve(); key, secret = "TEST_SPEECH_KEY", "only-a-pretend-password"; want = dict(address=A.at, key=key)
+    hear, say = nearby.Hears(want), nearby.Says(want)
+    try:
+        os.environ[key] = secret
+        hear.ask(SOUND); say.ask("Hello")
+        check("the key goes to both speech services, only in a header", A.keys == ["Bearer " + secret] * 2 and secret not in str(A.got))
+        A.plan.update(status=401, why=dict(detail="bad key " + secret)); n = len(A.got); r = raises(hear.ask, SOUND, "en")[0]
+        check("a refused key: no second try, and no key in the message", len(A.got) == n + 1 and "key" in r and secret not in r)
+        A.plan.update(status=500); r = raises(say.ask, "Hello")[0]; check("another mistake cannot give away the key either", r and secret not in r)
+        A.plan.update(status=200); r = raises(say.ask, "Hello")[0]; check("a mistake in place of the sound cannot give away the key either", r and secret not in r)
+        n = len(A.got); os.environ.pop(key)
+        check("no key: told which variable, and nothing sent", key in raises(hear.ask, SOUND)[0] and len(A.got) == n)
+        os.environ[key] = secret + "\r\nMore: x"; check("a key with a line break stays here", key in raises(say.ask, "Hello")[0] and len(A.got) == n)
+        os.environ[key] = secret
+        far = dict(want, address="http://other-pc:8000/v1"); one = nearby.Says(far); one.way.open = lambda: (_ for _ in ()).throw(AssertionError("went out"))
+        check("no key leaves the PC over plain http", "https://" in raises(one.ask, "Hello")[0])
+        for table in ("ears", "voice"):
+            r = raises(parts.read, said={table: dict(want, key="sk-" + secret)})[0]
+            check(f"[{table}] refuses the key itself", "variable" in r and secret not in r)
+        doctor.SHORT = True; doctor.rows.clear(); doctor.speech_keys(parts.read(said=dict(ears=dict(far, use="server"), voice=dict(want, use="local", engine="server", key="MISSING_SPEECH_KEY"))))
+        check("the check says to use https and which key is missing", len(doctor.rows) == 2 and "https://" in str(doctor.rows) and "MISSING_SPEECH_KEY" in str(doctor.rows) and secret not in str(doctor.rows))
+    finally:
+        hear.close(); say.close(); gone(A); os.environ.pop(key, None)
+
+
 def setup():
     import tomllib
     s = lambda t: parts.read(said=tomllib.loads(t)); home = '[brain]\nuse = "local"\nmodel = "q"\n'; far = '\naddress = "http://nas:9080/v1"\n'; here = '\naddress = "http://127.0.0.1:9080/v1"\n'
@@ -279,6 +441,8 @@ def setup():
     ears_far, voice_far = home + '[voice]\nuse = "local"\n[ears]\nuse = "server"' + far, home + '[voice]\nuse = "local"\nengine = "server"' + far
     check("a server on this PC keeps everything here", parts.stays(s(ears_far.replace("nas", "127.0.0.1"))) and "leaves this PC" in parts.leaves(s(ears_far.replace("nas", "localhost"))))
     check("another PC that hears is named", not parts.stays(s(ears_far)) and "Your voice goes to your speech server, nas." in parts.leaves(s(ears_far)) and "stays on this PC. If" not in parts.leaves(s(ears_far)), parts.leaves(s(ears_far)))
+    told = s(ears_far + 'names_at = "http://nas:9080/v1"\n')
+    check("the names that go with his voice are mentioned only where he chose them", "Your words" in parts.leaves(told) and "Your words" not in parts.leaves(s(ears_far)))
     check("and so when he asks aloud", "nas" in privacy.leaves(s(ears_far)) and "Nothing" not in privacy.leaves(s(ears_far)), privacy.leaves(s(ears_far)))
     check("one that talks as well", not parts.stays(s(voice_far)) and "Your voice stays on this PC. What it says aloud goes to your speech server, nas, to be spoken." in parts.leaves(s(voice_far)), parts.leaves(s(voice_far)))
     check("with the live voice both hear him", "goes to OpenAI" in parts.leaves(s('[ears]\nuse = "server"' + far)) and "speech server, nas, as well" in parts.leaves(s('[ears]\nuse = "server"' + far))); check("typing only: what he dictates", "What you dictate goes to your speech server, nas" in parts.leaves(s(home + '[voice]\nuse = "none"\n[ears]\nuse = "server"' + far)))
@@ -302,7 +466,7 @@ def page():
         nearby.REACH = .4                       # Windows takes two seconds to say that nobody is there
         put('# mine\n[voice]\nuse = "local"   # he likes this one\nname = "Mark"\n\n[ears]\ndevice = "cpu"\n'); m = ask(do="look"); check("without a server there is no row", m["speech"] == dict(ears=[], voice=[]), m["speech"]); check("what is free on the card is there", m["card"] == [20.5, 24] and (card() is None or 0 <= card()[0] <= card()[1]), (m["card"], card()))
         m = ask(do="address", what="ears", id=f" 127.0.0.1:{A.port} "); check("typed the way people do: found, with the models that hear", (row(m)["models"], row(m)["fix"], row(m)["on"], m["last"]) == (["whisper-1", "parakeet"], "", False, {}) and not m["speech"]["voice"], m["speech"]); check("looking changes nothing", "address" not in text())
-        for typed, says in (("http://127.0.0.1:9", "Nothing answers"), ("file:///c:/x", "not an address"), ("http://a b", ""), ("http://127.0.0.1:99999", "Nothing answers"), ("http://", "not an address"), ("x" * 3000, "")): m = ask(do="address", what="ears", id=typed); check(f"typed wrong: {typed[:24]!r}", m["last"].get("wrong") and says in m["last"]["wrong"] and len(m["speech"]["ears"]) == 1 and m["doing"] is None, m["last"])
+        for typed, says in (("http://127.0.0.1:9", "Nothing answers"), ("file:///c:/x", "not an address"), ("http://a b", "not an address"), ("http://127.0.0.1:99999", "not an address"), ("http://@127.0.0.1", "not an address"), ("http://127.0.0.1/v1#other", "not an address"), ("http://", "not an address"), ("x" * 3000, "")): m = ask(do="address", what="ears", id=typed); check(f"typed wrong: {typed[:24]!r}", m["last"].get("wrong") and says in m["last"]["wrong"] and len(m["speech"]["ears"]) == 1 and m["doing"] is None, m["last"])
         m = ask(do="try", what="ears", id=a, model="parakeet"); check("trying: what it heard and how long it took", m["tried"]["ears " + a]["said"] == "open the calculator" and m["tried"]["ears " + a]["ms"] >= 0 and A.got[-1][1]["model"] == "parakeet" and now()["ears"]["use"] == "auto", m["tried"])
         m = use("ears", model="parakeet"); check("choosing: in force, in the file, and his notes stay", now()["ears"] == dict(device="cpu", address=A.at, model="parakeet", use="server") and parts.now()["ears"]["use"] == "server" and m["ears"] == "server" and row(m)["on"] and "# mine" in text() and "# he likes this one" in text(), text())
         use("ears", model="para\x7fkeet\n[brain]"); check("nothing odd gets into the file through a name", now()["ears"]["model"] == "parakeet[brain]"); use("ears", model="parakeet")
@@ -424,7 +588,7 @@ def window():
 
 
 if __name__ == "__main__":
-    for part in [globals()[n] for n in sys.argv[1:] if n in globals()] or (hearing, failing, always, languages, sounds, talking, offering, setup, page):
+    for part in [globals()[n] for n in sys.argv[1:] if n in globals()] or (hearing, names, failing, always, captions_too, languages, sounds, talking, grok, offering, keys, setup, page):
         start = P()
         try: part()
         except Exception as e:

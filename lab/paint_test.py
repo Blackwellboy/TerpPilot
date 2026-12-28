@@ -122,13 +122,23 @@ try:
     check("a picture is drawn beside it, step by step", not said and changed.sum() > 200, (said, int(changed.sum())))
     check("and nothing of it is on what was there", not changed[was.min(2) < 200].any(), int(changed[was.min(2) < 200].sum()))
     said = undo.take(me, dict(do="undo"))
+    pen.still(h, page_)             # let Paint finish the previous undo before placing the next drawing
     check("undo that takes the picture off, and leaves the rest", said and said[0] and (np.abs(look("6-undone", page_) - was).max(2) > 60).sum() < 40, said)
 
-    tries(pen.paint, window, "a cat")
+    previous = me.past.count
+    said = tries(pen.paint, window, "a cat")
+    cat = look("6-cat-again", page_)
+    changed = (np.abs(cat - was).max(2) > 60) & page_.free()
+    jobs = me.past.jobs()
+    check("the second cat is on the page and has its own undo", said is None and changed.sum() > 200 and jobs and jobs[0][0].kind == "drawing" and jobs[0][0].n > previous,
+          (said, int(changed.sum()), previous, me.past.count))
     his(lambda d, w, h_: d.rectangle((w - 40, h_ - 30, w - 20, h_ - 20), fill=(0, 0, 0, 255)), "7-his")
     was = look("8-before", page_)
+    mark = (was.max(2) < 60) & (np.abs(was - cat).max(2) > 60) & page_.free()
+    check("his black mark is visible after the second cat", mark.sum() > 40, int(mark.sum()))
     said = undo.take(me, dict(do="undo"))
-    check("what he drew after that is not taken away with it, and he hears why", said and not said[0] and "changed" in said[1] and (np.abs(look("9-left", page_) - was).max(2) > 60).sum() < 40, said)
+    left = look("9-left", page_)
+    check("what he drew after that is not taken away with it, and he hears why", said and not said[0] and "changed" in said[1] and (np.abs(left - was).max(2) > 60).sum() < 40, said)
     undo.take(me, dict(do="undo"))
 
     # enlarged: what is pasted is enlarged with the page, and the page is larger than the window

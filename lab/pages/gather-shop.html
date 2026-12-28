@@ -1,0 +1,25 @@
+<!doctype html><html lang=en><meta charset=utf-8><title>lamps - Copperlane</title>
+<style>body{margin:0;font:15px sans-serif}header{position:sticky;top:0;background:#222;color:#fff;padding:12px;z-index:5;display:flex;gap:20px}header a{color:#fff}.w{display:flex}aside{width:180px;padding:12px}
+.g{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;flex:1;padding:12px}.c{border:1px solid #ddd;padding:8px}.c .pic{display:block;height:90px;background:#eee}.c h2{font-size:15px;margin:6px 0}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}s{color:#777}.ad{font-size:11px;color:#777}
+nav.p{display:flex;gap:6px;margin:20px 0 40px 400px}nav.p>*{min-width:34px;height:34px;text-align:center}</style>
+<header><b>Copperlane</b><a href="/cart">Cart (1)</a><a href="/sale">Sale</a><input aria-label="Search" value="lamp"></header>
+<div class=w><aside><b>Brand</b><br><label><input type=checkbox>Norrby</label><br><label><input type=checkbox>Quill</label></aside><div class=g id=g></div></div><nav class=p id=p aria-label="Pages of results"></nav>
+<script>
+/* gather-shop.html?q=lamp&page=2. The cheapest of all is on page 4, the best rated on page 2. The same advert is on every page. &wall=5: from page 5 on he has to sign in. &app=1: buttons that change the page in place, its address stays, and only the numbers around the page show. */
+let at = 1; const did = [], q = new URLSearchParams(location.search), app = q.get('app'), last = 6, wall = +(q.get('wall') || 0); at = +(q.get('page') || 1);
+const to = n => { const x = new URLSearchParams(q); x.set('page', n); return location.pathname + '?' + x };
+const kinds = ['Desk Lamp', 'Floor Lamp', 'Wall Light', 'Reading Lamp', 'Ceiling Lamp', 'Night Light', 'Clamp Lamp'], makers = ['Norrby', 'Quill', 'Tamsin', 'Harrow', 'Pennant', 'Rusk'];
+const card = ([n, price, was, stars, votes, ad], i) => { const href = `${ad ? '/aclk?pos=' + at + '&url=' : ''}/${n.replace(/ /g, '-')}/dp/L${ad ? 9000 : at * 100 + i}`;
+  return `<div class=c><a class=pic href="${href}"><img alt="" width=90 height=90></a>${ad ? '<div class=ad>Sponsored</div>' : ''}<h2><a href="${href}"><span>${n}</span></a></h2><div><span class=sr>${stars} out of 5 stars</span> <a href="${href}#reviews">${votes}</a></div><div><span>$${price}</span> ${was ? `<s>$${was}</s>` : ''}</div><button onclick="did.push('cart')">Add to cart</button></div>` };
+const link = (n, text) => app ? `<button onclick="turn(${n})">${text}</button>` : `<a href="${to(n)}">${text}</a>`;
+function turn(n) { did.push('page ' + n); at = n; setTimeout(draw, 200) }
+function draw() {
+  if (app) document.querySelector('aside').innerHTML = '<b>Lamps</b>';       // trail.py leaves a page with filters and buttons for its pages alone when it is not sure of the list
+  if (wall && at >= wall) { document.title = 'Sign in - Copperlane'; document.body.innerHTML = '<h1>Sign in to see more</h1><label>Email <input type=email></label><label>Password <input type=password></label><button onclick="did.push(\'sign in\')">Sign in</button>'; return }
+  const some = kinds.map((k, i) => [`${makers[(at + i) % 6]} ${k} ${at}${i}`, (40 + ((at * 37 + i * 23) % 60)).toFixed(2), i % 3 ? 0 : '129.00', (3.6 + ((at * 3 + i * 5) % 10) / 10).toFixed(1), 20 + at * 10 + i]);
+  if (at == 4) some[5] = ['Rusk Night Light Mini', '12.50', 0, '4.1', 88]; if (at == 2) some[2] = ['Harrow Wall Light Brass', '85.00', 0, '4.9', '1,204'];
+  g.innerHTML = [['Quill Studio Lamp Pro', '89.00', 0, '4.0', 310, 1], ...some].map(card).join('');
+  let h = at > 1 ? link(at - 1, '‹ Previous') : ''; for (let n = 1; n <= last; n++) if (!app || n == 1 || Math.abs(n - at) < 2) h += n == at ? `<span>${n}</span>` : link(n, n); p.innerHTML = h + (at < last ? link(at + 1, 'Next ›') : '');
+}
+draw();
+</script></html>

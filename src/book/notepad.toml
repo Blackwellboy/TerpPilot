@@ -1,0 +1,41 @@
+# Notepad of Windows 11. The keys are the ones Microsoft lists for it in PowerToys' Shortcut Guide.
+name = "Notepad"
+exe = ["notepad.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/microsoft/PowerToys/main/src/modules/ShortcutGuide/ShortcutGuide.Ui/Assets/ShortcutGuide/Manifests/+WindowsNT.Notepad.en-US.yml"]
+note = "One window can hold several tabs: check which file is in front before typing. ctrl+e searches the web with Bing for the selected text, so it leaves the PC. ctrl+shift+w closes the window with all tabs."
+
+[[do]]
+say = ["go to a line", "go to a line number", "jump to a line"]
+keys = "ctrl+g"
+told = "Opened go to line"
+
+[[do]]
+say = ["open find and replace", "find and replace", "replace some text"]
+keys = "ctrl+h"
+told = "Opened find and replace"
+
+[[do]]
+say = ["find some text", "search this file", "search in this file"]
+keys = "ctrl+f"
+told = "Opened the search"
+
+[[do]]
+say = ["find the next match", "go to the next match", "next match"]
+keys = "f3"
+told = "Went to the next match"
+
+[[do]]
+say = ["find the previous match", "go to the previous match", "previous match"]
+keys = "shift+f3"
+told = "Went to the previous match"
+
+[[do]]
+say = ["open a new notepad window", "open another notepad window"]
+keys = "ctrl+shift+n"
+told = "Opened a new Notepad window"
+
+[[do]]
+say = ["save this as a new file", "save it under another name", "save under a new name"]
+keys = "ctrl+shift+s"
+told = "Opened Save as"

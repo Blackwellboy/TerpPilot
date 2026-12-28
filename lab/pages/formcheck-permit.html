@@ -1,0 +1,14 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Error: Apply for a mooring permit</title>
+<style>body{font:18px sans-serif;margin:0 0 300px 80px;width:640px}.sum{border:4px solid #b00;padding:16px;margin:20px 0}.g{margin:0 0 30px}.bad{border-left:4px solid #b00;padding-left:14px}.e{color:#b00;font-weight:700;margin:4px 0}.h{color:#666;margin:2px 0 8px}input[type=text]{display:block;width:300px;height:32px}.d{display:inline-block;margin-right:16px}.d input{width:60px!important}.v{position:absolute;width:1px;height:1px;overflow:hidden}</style>
+<!-- As public offices build their forms: a summary on top, each message between the name and the box, nothing starred because everything is needed. -->
+<p>Step 2 of 4</p><h1>About you and your boat</h1>
+<div class="sum" role="alert"><h2>There is a problem</h2><ul><li><a href="#name">Enter your full name</a></li><li><a href="#dob-d">Date of birth must include a year</a></li><li><a href="#kind">Select what kind of boat you have</a></li></ul></div>
+<form novalidate>
+<div class="g bad"><label for="name">Full name</label><p class="e" id="ne"><span class="v">Error:</span> Enter your full name</p><input type="text" id="name" aria-describedby="ne"></div>
+<fieldset class="g bad" style="border-width:0 0 0 4px"><legend>Date of birth</legend><div class="h">For example, 27 3 1987</div><p class="e"><span class="v">Error:</span> Date of birth must include a year</p>
+<div class="d"><label>Day<input type="text" id="dob-d" value="4"></label></div><div class="d"><label>Month<input type="text" id="dob-m" value="11"></label></div><div class="d"><label>Year<input type="text" id="dob-y" aria-invalid="true"></label></div></fieldset>
+<fieldset class="g bad" id="kind" style="border-width:0 0 0 4px"><legend>What kind of boat do you have?</legend><p class="e"><span class="v">Error:</span> Select what kind of boat you have</p>
+<p><label><input type="radio" name="k"> Sailing boat</label></p><p><label><input type="radio" name="k"> Motor boat</label></p><div class="h">With an engine of more than 5 hp</div><p><label><input type="radio" name="k"> Rowing boat</label></p></fieldset>
+<div class="g"><label for="tel">Telephone number (optional)</label><input type="text" id="tel"></div>
+<button onclick="did.push('sent');return false">Save and continue</button></form><p><a href="#back">Go back</a></p>
+<script>var did=[]</script></html>

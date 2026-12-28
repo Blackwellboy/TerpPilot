@@ -1,0 +1,41 @@
+# The same in 1.0 and 1.1. The views themselves are on bare digits, which do not work here.
+name = "FreeCAD"
+exe = ["freecad.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/FreeCAD/FreeCAD/1.1.0/src/Gui/CommandView.cpp", "https://raw.githubusercontent.com/FreeCAD/FreeCAD/1.1.0/src/Gui/CommandDoc.cpp", "https://raw.githubusercontent.com/FreeCAD/FreeCAD/1.0.0/src/Gui/CommandView.cpp", "https://raw.githubusercontent.com/FreeCAD/FreeCAD/1.1.0/src/Mod/Sketcher/Gui/ViewProviderSketch.cpp"]
+note = "With the 3D view in focus single digits turn it: 0 isometric, 1 front, 2 top, 3 right, 4 rear, 5 bottom, 6 left; v and then f fits all. Space hides or shows the selection. In a sketch escape stops the tool, and once more leaves the sketch. f5 recomputes the model."
+
+[[do]]
+say = ["go to the home view", "show the home view", "back to the home view"]
+keys = "home"
+told = "Went to the home view"
+
+[[do]]
+say = ["rotate the view left", "turn the view left"]
+keys = "shift+left"
+told = "Turned the view by 90 degrees counter-clockwise"
+
+[[do]]
+say = ["rotate the view right", "turn the view right"]
+keys = "shift+right"
+told = "Turned the view by 90 degrees clockwise"
+
+[[do]]
+say = ["use box zoom", "start the box zoom", "zoom to a box"]
+keys = "ctrl+b"
+told = "Started the box zoom"
+
+[[do]]
+say = ["store this view", "store the working view", "remember this view"]
+keys = "shift+end"
+told = "Stored this view"
+
+[[do]]
+say = ["recall the stored view", "recall the working view", "go back to the stored view"]
+keys = "end"
+told = "Went back to the stored view"
+
+[[do]]
+say = ["export the selected object", "export the selection", "export this part"]
+keys = "ctrl+e"
+told = "Opened the export window"

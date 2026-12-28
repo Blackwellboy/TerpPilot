@@ -34,7 +34,7 @@ class Addon:
 
     def __init__(self, host):
         self.host, self.past, self.found, self.seen, self.over = host, collections.deque(maxlen=KEEP), [], None, threading.Event()
-        self.file = host.data / "kept.json"
+        self.file, self.did = host.data / "kept.json", False
         self.kept = json.loads(self.file.read_text("utf-8")) if self.file.is_file() else {}
         threading.Thread(target=self.watch, daemon=True).start()
 
@@ -68,6 +68,7 @@ class Addon:
         act = str(step.get("act") or "find")
         if act not in ("find", "take", "keep", "drop", "clear"):
             raise RuntimeError(f"clips cannot {act}")
+        self.did = False
         return getattr(self, act)(step)
 
     def find(self, step):
@@ -91,6 +92,7 @@ class Addon:
             text = fits[0][1]
         else:
             raise RuntimeError("say which one: a number, a kind, a word in it or a kept name")
+        self.did = True
         clipboard.put(text)
         return f"On the clipboard: {short(text)}" + f" Only its first {LONG:,} letters; I do not remember more of one text." * (len(text) == LONG)
 
@@ -128,11 +130,13 @@ class Addon:
     def clear(self, step):
         if not self.host.approve(f"Forget the {len(self.past)} copied texts"):
             return "Nothing was forgotten."
+        self.did = True
         self.past.clear()
         self.found = []
         return "Forgotten. What is on the clipboard now is still there."
 
     def save(self, kept):
+        self.did = True
         new = self.file.with_suffix(".new")     # written beside it first, so a crash never leaves half a file
         new.write_text(json.dumps(kept, ensure_ascii=False, indent=1), "utf-8")
         new.replace(self.file)
@@ -145,6 +149,9 @@ class Addon:
 
     def around(self):
         return f"Kept texts: {', '.join(list(self.kept)[:20])}" if self.kept else ""
+
+    def way_back(self, step):
+        return None if self.did else {}         # {}: it only looked, or the user said no, so "undo that" is about what was done before it
 
     def told(self, step):
         return dict(find="Looked through what you copied", take="Put it back on the clipboard", keep=f"Kept as {step.get('name')}", drop=f"Dropped {step.get('name')}", clear="Forgot what you copied").get(step.get("act"), "Clips")

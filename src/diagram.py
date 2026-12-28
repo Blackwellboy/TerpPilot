@@ -204,7 +204,7 @@ class Sizes:
         n.cw, n.ch = max([k.w for k in n.kids], default=100), max([k.h for k in n.kids], default=60)
         n.step = max([66] + [self.label(e).w + 48 for e in self.arrows if e["text"] and any(k.id == e["a"] for k in n.kids)])
         rows = math.ceil(many / n.many)
-        n.w, n.h = min(many, n.many) * n.cw + (min(many, n.many) - 1) * n.step, rows * n.ch + (rows - 1) * 66
+        n.w, n.h = min(many, n.many) * n.cw + max(0, min(many, n.many) - 1) * n.step, rows * n.ch + max(0, rows - 1) * 66
 
     def size_yes(self, n):
         n.text = Words(n.title, 20, 300 * self.room, "ink", align="left")
@@ -338,6 +338,9 @@ class Sizes:
         self.spread(n, (-c.w / 2, -c.h / 2, c.w / 2, c.h / 2), 26, 62, 1.65)
 
     def size_timeline(self, n):
+        for k in n.kids:
+            if not hasattr(k, "when"):          # "2019: Founded" without its "at", or a card: it stands on the line all the same
+                k.when = Words(next((v for v in k.words[:1] if re.search(r"\d", v)), ""), 25, 400, self.tone(k, "blue"))
         n.two = len(n.kids) > 4
         self.even(n.kids, True, 2.6)
         slot = max([max(k.w, k.when.w) for k in n.kids], default=100)
@@ -1142,6 +1145,9 @@ class Picture(Sizes, Places, Pens):
                 n.flags -= {"row"}
         self.other, self.room, self.parts, self.stage, self.group, self.serial = other, room, [], 0, None, 0
         self.solid, self.words, self.anchors = [], [], {}               # what arrows go around; where words are; what arrows are tied to
+        for n in self.top.all():                # a yes, a no or an item has no name of its own, but the arrows from step to step need one
+            for i, k in enumerate(n.kids if n.kind == "steps" else ()):
+                k.id = k.id or f"{n.id} {i + 1}"
         self.by = {n.id: n for n in self.top.all() if n.id}
         self.arrows = [e for e in (dict(e, a=self.who(e["a"]), b=self.who(e["b"])) for e in self.arrows) if e["a"] and e["b"] and e["a"] != e["b"]]
         self.settle(self.top)
@@ -1343,7 +1349,7 @@ def make(script, shape=1.72):
     for how in tries:
         p = Picture(script, *how)
         extra = extra or 60 + 60 * bool(p.extra["title"]) + 34 * bool(p.extra["sub"]) + 40 * bool(p.extra["key"])       # what stands above and below
-        w, h = max(p.top.w, wide(p.extra["title"], TITLE) if p.extra["title"] else 0), p.top.h + extra
+        w, h = max(1, p.top.w, wide(p.extra["title"], TITLE) if p.extra["title"] else 0), p.top.h + extra         # a cycle or a row with nothing in it has no width
         room, fold, turn, other = (how + (False,) * 3)[:4]
         bad = max(0, math.log(1.3 * max(w / 1505, h / 860))) + .25 * abs(math.log(w / h / shape)) + .06 * (room != 1) + .15 * fold + .1 * turn + .08 * other
         if len(how) == 1 and room == 1:

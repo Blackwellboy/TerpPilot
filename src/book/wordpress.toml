@@ -1,0 +1,20 @@
+# Only sites at NAME.wordpress.com/wp-admin: WordPress on a domain of its own cannot be told from any other site.
+name = "WordPress"
+site = ["wordpress.com/wp-admin"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/WordPress/gutenberg/trunk/packages/editor/src/components/global-keyboard-shortcuts/register-shortcuts.tsx",
+  "https://raw.githubusercontent.com/WordPress/gutenberg/trunk/packages/editor/src/components/global-keyboard-shortcuts/index.ts",
+  "https://raw.githubusercontent.com/WordPress/gutenberg/trunk/packages/commands/src/components/command-menu.tsx",
+  "https://raw.githubusercontent.com/WordPress/gutenberg/trunk/packages/format-library/src/link/index.tsx",
+  "https://raw.githubusercontent.com/WordPress/WordPress/master/wp-admin/menu.php",
+  "https://raw.githubusercontent.com/WordPress/WordPress/master/wp-admin/edit.php",
+  "https://raw.githubusercontent.com/WordPress/WordPress/master/wp-includes/script-loader.php",
+]
+note = "Under the site's own /wp-admin/: edit.php posts (?s=WORDS searches them), edit.php?post_type=page pages, post-new.php a new post, upload.php media, edit-comments.php comments. On a published post ctrl+s puts the change live at once. ctrl+k opens or closes the command palette, but makes a link while text is selected."
+
+[[do]]
+say = ["toggle the code editor", "switch between visual and code editor"]
+keys = "ctrl+shift+alt+m"
+told = "Switched the editor"
+toggle = true

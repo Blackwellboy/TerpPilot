@@ -17,14 +17,17 @@ from ctypes import wintypes as w
 import comtypes
 import numpy as np
 
+import access
 import envelope
 import gaming
 import native
+import veil
 import page
 import pc
 import privacy
 import reflex
 import scene
+import sent
 import tongue
 import undo
 import words
@@ -45,7 +48,7 @@ UP = (r"(?:ever )?(?:comes? (?:back )?up|shows? up|pops? up|turns? up|appears?|c
       r"(?: (?:again|anywhere|somewhere|on (?:the|my) (?:screen|page)|in any (?:app|window|program)))*")
 SEEN = rf"{WHEN} (?:(?:i|we) (?:see|get|hit|run into|come across|read) (?P<a>.{{2,160}}?)(?: again| anywhere)*|(?P<b>.{{2,160}}?) {UP}|(?:(?:i'm|i am) (?:back )?(?:on|in)|i (?:open|visit|go (?:back )?to|come back to|use)) (?P<c>.{{2,80}}?)(?: again)?)"
 TELL = r"(?:please )?(?:(?:remind|tell|warn) me|let me know|(?:put up|show|show me|leave me) (?:a|the) (?:sticky )?note)(?:,? (?:that says|which says|saying|that|to|about|of)\b)?[\s:,]+"
-PIN = [re.compile(rf"(?is){LEAD}{x}[\s.!]*") for x in (
+PIN = [re.compile(rf"(?is){LEAD}{x}[\s.!]*+") for x in (
     rf"{SEEN}[\s,:]+(?:then )?(?:{TELL}|(?=the (?:fix|answer|solution|cause|reason|trick) (?:is|was)\b))(?P<note>.+?)",
     rf"remind me(?: (?:that|to|about|of))? (?P<note>.+?),? {SEEN}",
     r"(?:(?:stick|pin) (?:a|this) (?:sticky )?note|(?:put|leave) a sticky note) (?:on|onto|to|next to|beside|by) (?P<b>.{2,160}?)[\s,]*(?: (?:saying|that says|which says)\b|:)[\s:,]*(?P<note>.+?)")]
@@ -123,6 +126,7 @@ class Pins:
     def __init__(self, host):
         self.host, self.path, self.lock = host, host.data / "memory" / "pins.json", threading.RLock()
         self.pins, self.off, self.wants, self.n = [], False, {}, 0
+        self.anyway = False                     # he wants them although others can see his screen, until that is over
         self.notes, self.mute, self.armed, self.hooks = [], {}, 0, []
         self.hwnd, self.due, self.again, self.eye, self.last, self.calm, self.checked, self.moved = None, 0.0, 0.0, None, None, 0, 0.0, -9.0
         self.purse, self.took, self.last_look = PURSE, 9.0, 0.0
@@ -133,15 +137,18 @@ class Pins:
 
     def load(self):
         try:
-            kept = json.loads(self.path.read_text("utf-8-sig"))
+            if (raw := pc.bytes_of(self.path)) is None:         # tries for a moment: a virus scanner looks at it just when the PC starts
+                return True
+            kept = json.loads(raw.decode("utf-8-sig"))
             good = [x for x in kept["pins"] if isinstance(x, dict) and all(isinstance(x.get(n), str) and x[n].strip() for n in ("on", "note")) and x.get("kind") in KINDS]
             self.off, self.pins = kept.get("off") is True, [dict({n: x[n] for n in ("kind", "on", "note", "title", "app", "url") if isinstance(x.get(n), str)}, id=i, at=x["at"] if isinstance(x.get("at"), (int, float)) else 0) for i, x in enumerate(good, 1)]
-        except FileNotFoundError:
-            pass
-        except OSError:
+        except Trouble:
             return False
-        except (ValueError, KeyError, TypeError, AttributeError):       # he may have broken it while editing, and may want to repair it
-            pc.aside(self.path)
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            try:
+                self.path.rename(self.path.with_name("pins.unreadable.json"))   # Windows refuses to overwrite a previous recovery copy
+            except OSError:
+                return False
         return True
 
     # ---- what he says ------------------------------------------------------
@@ -150,7 +157,7 @@ class Pins:
         said = reflex.plain(text)
         if self.pins and (m := HIDE.fullmatch(said)):
             return Sure(do="pin", act="hide one" if m["one"] else "hide") if not m["one"] or self.showing() else None
-        for act, there, rule in (("show", self.off and self.pins, SHOW), ("list", self.pins or "sticky" in said, LIST)):
+        for act, there, rule in (("show", self.hid() and self.pins, SHOW), ("list", self.pins or "sticky" in said, LIST)):
             if there and rule.fullmatch(said) and ("sticky" in said or not self.quick_notes()):
                 return Sure(do="pin", act=act)
         if m := DROP.fullmatch(said):
@@ -160,7 +167,7 @@ class Pins:
         m = next((m for m in (r.fullmatch(raw) for r in PIN) if m), None)
         if not m:
             return None
-        goal = reflex.parts(reflex.gist(getattr(self.host.terppilot, "goal", "") or ""))
+        goal = reflex.parts(reflex.gist(reflex.smooth(getattr(self.host.terppilot, "goal", "") or "")))
         if len(reflex.parts(raw)) > 1 or len(goal) > 1 and text in goal:       # "... and open the invoice": the brain sees all of it
             return None
         note, spot = one(m["note"]).strip(" \"'.,!"), m.groupdict()
@@ -208,6 +215,7 @@ class Pins:
     # ---- orders ------------------------------------------------------------
     def serve(self, step, window=None):
         if isinstance(step, Sure):              # only his own words show and hide them. A page may want to see what he hid
+            self.anyway = step["act"] == "show" or self.anyway and step["act"] != "hide"
             return self.tell() if step["act"] == "list" else self.away() if step["act"] == "hide one" else self.switch(step["act"] == "hide", True)
         step.pop("act", None)                   # a planner's word for it says nothing
         note = one(step.get("note")).strip(" \"'")
@@ -233,8 +241,8 @@ class Pins:
             x["id"] = 1 + max((y["id"] for y in self.pins), default=0)
             self.keep(self.pins + [x], self.off and bool(self.pins))         # hidden ones stay hidden: somebody may be looking at his screen
         undo.note(self.host, "note", f"The note on {short(x['on'], 60)} is off again.", lambda: self.keep([y for y in self.pins if y["id"] != x["id"]]))
-        if self.off:
-            return 'I kept it. Your sticky notes are hidden, "show my sticky notes" brings them back.'
+        if self.hid():
+            return 'I kept it. Your sticky notes are hidden, "show my sticky notes" brings them back.' if self.off else f"I kept it. It stays hidden while {veil.why(self.host)}."
         self.at_once()
         if x["id"] in [y["id"] for y in self.showing()]:
             return None                         # he sees it
@@ -255,6 +263,8 @@ class Pins:
         hwnd = window.at["window_id"]
         if shut := gaming.closed(hwnd):
             raise Trouble(shut)
+        if sent.BOOK.shut(hwnd):
+            raise Trouble("this is a private window, and a note would write down what is in it")
         if kind == "page":
             eye, program = Eye(hwnd).read(), privacy.program(owner(hwnd))
             if what in ("app", "program"):
@@ -298,6 +308,16 @@ class Pins:
             self.keep([x for x in self.pins if x not in hit])
         undo.note(self.host, "note", f"the note on {short(hit[0]['on'], 60)}", lambda: self.keep(self.pins + [x for x in hit if x not in self.pins]))
 
+    def hid(self):
+        """He put them away, or others can see his screen now."""
+        return self.off or bool(veil.why(self.host)) and not self.anyway
+
+    def watched(self, why):
+        """Others began to see his screen, or that is over."""
+        self.anyway = False
+        self.begin()                            # its thread takes them down, or brings them back
+        self.list()
+
     def away(self):
         """"Hide that note": from this page, for ten minutes."""
         with self.lock:
@@ -326,7 +346,7 @@ class Pins:
         if not self.pins:
             return "None. Say: whenever Maria Lopez comes up, remind me she pays cash."
         more = len(self.pins) - 5
-        return " ".join(f"{short(x['on'], 60)}: {x['note']}." for x in self.pins[-5:]) + (f" And {more} more, in the panel under Memory." if more > 0 else "") + (" They are hidden now." if self.off else "")
+        return " ".join(f"{short(x['on'], 60)}: {x['note']}." for x in self.pins[-5:]) + (f" And {more} more, in the panel under Memory." if more > 0 else "") + (" They are hidden now." if self.hid() else "")
 
     def told(self, step):
         return ({"hide": 'Hid your sticky notes. "Show my sticky notes" brings them back', "hide one": "Hid that note", "show": "Your sticky notes are back", "list": "Your sticky notes"}.get(step.get("act")) or
@@ -340,12 +360,27 @@ class Pins:
     def lately(self, since):
         """He wants everything from then on forgotten. Gives the file, if another program holds it."""
         with self.lock:
+            if self.unread:                      # the file was held at the start, so the empty list says nothing
+                self.unread = not self.load()
+                if self.unread:
+                    return [self.path.name]
+                self.begin()
+            held = []
+            if since:                           # a full wipe removes the memory folder itself
+                recovery = self.path.with_name("pins.unreadable.json")
+                try:
+                    if recovery.stat().st_mtime >= since:
+                        held.append(recovery.name)       # no way to tell which notes it still contains
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    held.append(recovery.name)
             if any(x.get("at", 0) >= since for x in self.pins):
                 try:
                     self.keep([x for x in self.pins if x.get("at", 0) < since])
                 except Trouble:
-                    return [self.path.name]
-        return []
+                    held.append(self.path.name)
+        return held
 
     def stop(self):
         pass                                    # "stop" ends what is being done. The notes are his
@@ -373,7 +408,7 @@ class Pins:
         self.list()
 
     def list(self):
-        self.host.push(t="pin", do="list", off=self.off, pins=[dict(id=x["id"], on=x["on"], note=x["note"]) for x in self.pins[::-1]])
+        self.host.push(t="pin", do="list", off=self.hid(), pins=[dict(id=x["id"], on=x["on"], note=x["note"]) for x in self.pins[::-1]])
 
     def clicked(self, d):
         """His own click in the panel, so nothing is asked. Or a drawing page that lost what was on it."""
@@ -389,6 +424,7 @@ class Pins:
             elif d.get("do") == "change" and hit and one(d.get("to")):
                 self.keep([dict(x, note=one(d["to"])) if x in hit else x for x in self.pins])
             elif d.get("do") in ("hide", "show"):
+                self.anyway = d["do"] == "show"
                 self.switch(d["do"] == "hide")
             else:
                 self.list()
@@ -398,7 +434,7 @@ class Pins:
         """The thread is only there while there is something to wait for."""
         with self.lock:
             self.asked += 1
-            if self.pins and not self.off and not self.closed and not self.thread:
+            if self.pins and not self.hid() and not self.closed and not self.thread:
                 self.thread = threading.Thread(target=self.loop, daemon=True, name="pins")
                 self.thread.start()
         k.SetEvent(self.wake)
@@ -416,7 +452,7 @@ class Pins:
         front = hook(3, 3, None, self.call, 0, 0, 0)    # another window came to the front
         while True:
             with self.lock:
-                if not self.pins or self.off or self.closed:
+                if not self.pins or self.hid() or self.closed:
                     self.disarm()
                     unhook(front)
                     self.gone(list(self.notes))
@@ -544,8 +580,7 @@ class Pins:
     def spots(self, eye, want):
         """Where these words stand in the window, the first few places. Those out of sight count too: the note is there when he gets to them."""
         a, out = page.client(), []
-        docs = eye.root.FindAll(4, a.document)
-        docs = [docs.GetElement(i) for i in range(min(docs.Length, 12))]
+        docs = page.pages_in(eye.root, eye.hwnd)
         if eye.web and len(docs) > 1:                   # his first: a tab behind and the developer tools are pages as well
             his = page.showing(eye.root, eye.hwnd)
             docs.sort(key=lambda d: not a.CompareElements(d, his))
@@ -574,7 +609,7 @@ class Pins:
         out, end = [], time.monotonic() + .5
         try:
             all_ = el.GetCurrentPattern(10014).QueryInterface(page.U.IUIAutomationTextPattern).DocumentRange
-            said = all_.GetText(300_000).replace("\ufffc", "\n")
+            said = page.paragraphs(all_, 300_000).replace("\ufffc", "\n")
             for whole, text in dict.fromkeys((len(m[0]), " ".join(max(m[0].splitlines(), key=len).split())) for m in want.rule.finditer(said)):       # as they are written there, or the longest piece
                 left = all_.Clone()
                 while len(out) < SPOTS and time.monotonic() < end and (hit := left.FindText(text, False, True)):
@@ -582,7 +617,7 @@ class Pins:
                         near, more = spot.Clone(), whole - len(text) + 2
                         near.MoveEndpointByUnit(0, 0, -more)
                         near.MoveEndpointByUnit(1, 0, more)
-                        if want.rule.search(near.GetText(-1).replace("\ufffc", "\n")):
+                        if want.rule.search(page.paragraphs(near).replace("\ufffc", "\n")):
                             out.append(Glue(eye.hwnd, [], words=spot, doc=doc))
                             out[-1].near = near
                     left.MoveEndpointByRange(0, hit, 1)
@@ -595,7 +630,7 @@ class Pins:
         """Do the words still stand where the note is? A label can be given to the next customer."""
         g = n.glue
         try:
-            return n.want is None or any(map(n.want.find, [g.near.GetText(1000).replace("\ufffc", "\n")] if g.words is not None else [g.el.CurrentName or "", str(g.el.GetCurrentPropertyValue(page.VALUE) or "")]))
+            return n.want is None or any(map(n.want.find, [page.paragraphs(g.near, 1000).replace("\ufffc", "\n")] if g.words is not None else [g.el.CurrentName or "", str(g.el.GetCurrentPropertyValue(page.VALUE) or "")]))
         except (comtypes.COMError, ValueError):
             return False
 
@@ -699,7 +734,7 @@ class Pins:
 # ---- what it looks like --------------------------------------------------------
 def slip(rects, notes, at, hwnd, others=()):
     """A thin line under the words, and a small note where the window is empty: (parts, box of the note). In the pixels of that monitor."""
-    pen = scene.Scene(dict(screen=(0, 0, at["w"], at["h"])), at["scale"])
+    pen = scene.Scene(dict(screen=(0, 0, at["w"], at["h"])), at["scale"], large=access.large())
     e, size = pen.e, 14 * pen.e
     rows = [r for text in notes for r in scene.wrap(text, size, 270 * e, 500)]
     if len(rows) > 6:

@@ -1,0 +1,62 @@
+name = "Facebook"
+says = ["facebook"]
+site = ["facebook.com"]
+tried = false
+sources = ["https://raw.githubusercontent.com/ahnafnafee/impulse-social/HEAD/src/browser.rs", "https://raw.githubusercontent.com/Useful-Scripts-Extension/useful-script/HEAD/popup/recommend.js", "https://raw.githubusercontent.com/keon/browser-control/HEAD/skills/domain-skills/facebook/groups.md", "https://raw.githubusercontent.com/jackwener/OpenCLI/HEAD/clis/facebook/marketplace-listings.js", "https://raw.githubusercontent.com/sss97133/nuke/HEAD/scripts/fb-scrape-saved.ts", "https://raw.githubusercontent.com/CALEBPOTZ/FBM-app/HEAD/app/src/main/assets/js/side-nav.js", "https://raw.githubusercontent.com/hieu-lee/facebook-cli/HEAD/src/ops.rs", "https://raw.githubusercontent.com/yushui2022/Moltskin-Browser/HEAD/moltskin/site_adapters/urls.py", "https://raw.githubusercontent.com/mobeigi/fb2cal/HEAD/README.md", "https://raw.githubusercontent.com/bouiboui/facebook-saved/HEAD/manifest.json", "https://raw.githubusercontent.com/derberg/leszy.run/HEAD/.claude/skills/auditing-event-data/SKILL.md"]
+note = "www.facebook.com/groups/NAME?sorting_setting=CHRONOLOGICAL shows a group's newest posts first; take NAME from the page's address. Posts that scrolled away leave the page, so read as you go. Long posts are cut until See more is clicked."
+
+[[place]]
+say = ["marketplace"]
+url = "https://www.facebook.com/marketplace/"
+
+[[place]]
+say = ["selling page", "marketplace selling page"]
+url = "https://www.facebook.com/marketplace/you/selling/"
+
+[[place]]
+say = ["saved listings", "saved marketplace items"]
+url = "https://www.facebook.com/marketplace/you/saved/"
+
+[[place]]
+say = ["groups feed", "group posts"]
+url = "https://www.facebook.com/groups/feed/"
+
+[[place]]
+say = ["groups", "joined groups", "group list"]
+url = "https://www.facebook.com/groups/joins/"
+
+[[place]]
+say = ["events"]
+url = "https://www.facebook.com/events/"
+
+[[place]]
+say = ["birthdays", "friends birthdays"]
+url = "https://www.facebook.com/events/birthdays/"
+
+[[place]]
+say = ["memories"]
+url = "https://www.facebook.com/memories/"
+
+[[place]]
+say = ["saved", "saved items", "saved posts"]
+url = "https://www.facebook.com/saved"
+
+[[place]]
+say = ["notifications"]
+url = "https://www.facebook.com/notifications/"
+
+[[find]]
+say = ["marketplace"]
+url = "https://www.facebook.com/marketplace/search/?query={}"
+
+[[find]]
+say = ["groups"]
+url = "https://www.facebook.com/search/groups/?q={}"
+
+[[find]]
+say = ["people"]
+url = "https://www.facebook.com/search/people/?q={}"
+
+[[find]]
+say = ["events"]
+url = "https://www.facebook.com/search/events?q={}"

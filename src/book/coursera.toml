@@ -1,0 +1,31 @@
+name = "Coursera"
+says = ["coursera"]
+site = ["coursera.org"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/nwolke/coursera-mcp/HEAD/README.md",
+  "https://raw.githubusercontent.com/rajdhakad9826/coursera-scraper/HEAD/session_manager.py",
+  "https://raw.githubusercontent.com/Willie-Conway/Willie-Conway/HEAD/README.md",
+  "https://raw.githubusercontent.com/williamortiz/portfolio2026/HEAD/src/data/resume.tsx",
+  "https://raw.githubusercontent.com/jdm-contrib/jdm/master/_data/sites.json",
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://raw.githubusercontent.com/viperrcrypto/PocketWatch/HEAD/src/lib/finance/cancel-links.ts",
+  "https://raw.githubusercontent.com/tensorflow/tensorflow/HEAD/README.md",
+]
+
+[[place]]
+say = ["courses", "learning", "learning page"]
+url = "https://www.coursera.org/my-learning"
+
+[[place]]
+say = ["certificates"]
+url = "https://www.coursera.org/my-learning?myLearningTab=CERTIFICATES"
+
+[[place]]
+say = ["settings", "account settings"]
+url = "https://www.coursera.org/account-settings"
+
+[[find]]
+say = ["courses"]
+url = "https://www.coursera.org/search?query={}"
+main = true

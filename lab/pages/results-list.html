@@ -1,0 +1,9 @@
+<!doctype html><html lang=de><meta charset=utf-8><title>Fahrrad - Kleinmarkt</title>
+<style>body{margin:0;font:15px sans-serif;width:900px}li{list-style:none;display:flex;gap:14px;border-bottom:1px solid #ccc;padding:12px 0}.i{width:140px;height:100px;background:#ddd}.r{margin-left:auto;text-align:right;width:180px}</style>
+<nav><a href="/">Start</a> <a href="/hilfe">Hilfe</a> <a href="/neu">Neue Anzeigen</a></nav><h1>Fahrrad (7 Treffer)</h1>
+<ul id=l></ul>
+<script>
+const did=[],T=[['Trekkingrad Morholt 28 Zoll','1.299,99 €','Berlin','4,7 von 5 Sternen','(1.204)','Kostenloser Versand',1],['Kinderrad blau, 16 Zoll','45,00 €','Hamburg','','','+ 6,90 € Versand'],['Rennrad Alu, Größe 56','UVP 899,00 €|649,00 €','Köln','4,2 von 5 Sternen','(88)','Versandkostenfrei'],['Klapprad fast neu','120 €','Bonn','3,9 von 5 Sternen','(12)','Nur Abholung'],['Lastenrad gebraucht','2.150 €','Leipzig','4,9 von 5 Sternen','(5)','Nur Abholung'],['Damenrad mit Korb','89,50 €','Essen','','','Kostenloser Versand'],['E-Bike Akku 500 Wh','ab 199,- €','Mainz','4,0 von 5 Sternen','(301)','+ 4,90 € Versand']];
+const at=(n,i)=>`/anzeige/${n.toLowerCase().replace(/[^a-z0-9]+/g,'-')}/${88000+i}`;
+l.innerHTML=T.map(([n,p,o,s,r,v,ad],i)=>`<li><a href="${at(n,i)}"><div class=i></div></a><div><h2><a href="${at(n,i)}">${n}</a></h2>${ad?'<small>Anzeige</small>':''}<p>${o} · <span>vor ${i+2} Std.</span></p>${s?`<p><span role=img aria-label="${s}">★★★★☆</span> <span>${r}</span></p>`:''}</div><div class=r>${p.split('|').map(x=>`<div>${x}</div>`).join('')}<small>${v}</small></div></li>`).join('');
+</script>

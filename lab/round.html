@@ -1,0 +1,18 @@
+<!doctype html><meta charset="utf-8"><title>Orders</title><style>body{font:16px sans-serif}li{margin:4px}</style>
+<h1>Orders waiting</h1><p id=clock></p><p id=page></p><ul id=list></ul><button id=take>Take the first one</button> <button id=next>Next</button><p id=say></p>
+<script>
+// ?kind= what a press on Next does, after ?d= milliseconds. No sign that it is at work, unless kind is "loading". See round_test.py
+const q=new URLSearchParams(location.search), kind=q.get('kind'), d=+q.get('d'), $=id=>document.getElementById(id);
+let at=+q.get('at')||1; window.log=[];
+const head=()=>$('page').textContent='Page '+'one two three four five six'.split(' ')[at-1], rows=()=>$('list').innerHTML=Array.from({length:12},(_,i)=>`<li>Order ${at}${String(i).padStart(3,'0')} for ${['Maya','Theo','Ines'][i%3]} <button>Open</button></li>`).join('');
+head(); rows();
+$('next').onclick=()=>{ log.push('next'); at++; const go=()=>{head();rows();$('say').textContent=''};
+  if(kind=='nothing') return at--;
+  if(kind=='leaves') return location.href=`/slow?d=${d}&kind=leaves&at=${at}`;
+  if(kind=='thanks') return setTimeout(()=>document.body.innerHTML='<h1>Thank you</h1><p>Order 2000 is yours.</p>',d);
+  if(kind=='halves') head(); if(kind=='loading') $('say').textContent='Loading...';
+  setTimeout(go,d) };
+$('take').onclick=()=>{log.push('took '+$('list').firstChild.textContent.slice(6,10)); $('say').textContent='Taken'};
+const live=q.get('live'), tick=()=>$('clock').textContent=live=='clock'?'It is '+new Date().toLocaleTimeString():'Watching: '+'abcdefghij'[Math.random()*10|0];
+if(live) setInterval(tick,live=='clock'?1000:60);
+</script>

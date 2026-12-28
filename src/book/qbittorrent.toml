@@ -1,0 +1,30 @@
+name = "qBittorrent"
+exe = ["qbittorrent.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/qbittorrent/qBittorrent/v5_0_x/src/gui/mainwindow.cpp", "https://raw.githubusercontent.com/qbittorrent/qBittorrent/master/src/gui/mainwindow.cpp", "https://raw.githubusercontent.com/qbittorrent/qBittorrent/master/src/gui/transferlistwidget.cpp", "https://raw.githubusercontent.com/qbittorrent/qBittorrent/v5_0_x/src/base/preferences.cpp"]
+note = "ctrl+s starts and ctrl+p stops the selected torrents, with shift the whole session. The search tab looks for new torrents on the web; the filter box above the list only filters the user's own."
+
+[[do]]
+say = ["add a torrent file", "open a torrent file"]
+keys = "ctrl+o"
+told = "Opened the box to choose a torrent file"
+
+[[do]]
+say = ["add a torrent link", "add a magnet link", "add a torrent from a link"]
+keys = "ctrl+shift+o"
+told = "Opened the box for torrent links"
+
+[[do]]
+say = ["filter my torrents", "filter the torrents", "search my torrents"]
+keys = "ctrl+f"
+told = "Went to the filter box"
+
+[[do]]
+say = ["show the statistics", "open the statistics", "show my torrent statistics"]
+keys = "ctrl+i"
+told = "Opened the statistics"
+
+[[do]]
+say = ["create a torrent", "make a new torrent", "open the torrent creator"]
+keys = "ctrl+n"
+told = "Opened the torrent creator"

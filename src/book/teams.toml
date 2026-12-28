@@ -1,0 +1,25 @@
+name = "Microsoft Teams"
+exe = ["ms-teams.exe"]
+tried = false
+sources = ["https://support.microsoft.com/en-us/accessibility/teams/keyboard-shortcuts-for-microsoft-teams", "https://support.microsoft.com/en-us/topic/use-shortcuts-from-other-apps-in-microsoft-teams-ee332652-cefc-4b68-94d9-a8e1c391ac47"]
+note = "In the expanded message box ctrl+enter sends. The order of the app bar differs per person: click Chat, Calendar or Teams by its name, not ctrl+1 to ctrl+9."
+
+[[do]]
+say = ["jump to a chat", "jump to a channel", "go to a chat or channel"]
+keys = "ctrl+g"
+told = "Opened the box to go to a chat or channel"
+
+[[do]]
+say = ["start a new chat", "write a new chat"]
+keys = "ctrl+n"
+told = "Started a new chat"
+
+[[do]]
+say = ["find in this chat", "search this chat", "search in this channel"]
+keys = "ctrl+f"
+told = "Opened the search in this chat"
+
+[[do]]
+say = ["expand the message box", "expand the compose box", "make the message box bigger"]
+keys = "ctrl+shift+x"
+told = "Expanded the message box"

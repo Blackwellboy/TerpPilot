@@ -1,0 +1,38 @@
+name = "PyPI"
+says = ["pypi"]
+site = ["pypi.org"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://raw.githubusercontent.com/pypi/warehouse/main/warehouse/routes.py",
+]
+note = "pypi.org/project/NAME/ is a project, /project/NAME/VERSION/ one version. The user's own are under /manage/projects/, with /manage/project/NAME/releases/ for one."
+
+[[place]]
+say = ["projects", "own projects"]
+url = "https://pypi.org/manage/projects/"
+
+[[place]]
+say = ["account settings"]
+url = "https://pypi.org/manage/account/"
+
+[[place]]
+say = ["organizations"]
+url = "https://pypi.org/manage/organizations/"
+
+[[place]]
+say = ["trusted publishers", "publishing settings"]
+url = "https://pypi.org/manage/account/publishing/"
+
+[[place]]
+say = ["statistics", "stats"]
+url = "https://pypi.org/stats/"
+
+[[place]]
+say = ["classifiers"]
+url = "https://pypi.org/classifiers/"
+
+[[find]]
+main = true
+say = ["packages", "projects"]
+url = "https://pypi.org/search/?q={}"

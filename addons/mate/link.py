@@ -34,6 +34,14 @@ class Link:
             self.goal, self.asked = (dict(more, id=self.id), 0.0) if t == "goal" else (None, time.monotonic())
             self.out.put(dict(more, t=t, id=self.id))
 
+    def tell(self, id, **more):
+        """Something about the goal that is running. It stays the same goal, and nothing is said about one that is over."""
+        with self.lock:
+            if self.out is not None and self.goal and self.goal["id"] == id:
+                self.out.put(dict(more, t="tell", id=id))
+                return True
+        return False
+
     def leave(self, wait=0):
         """It goes, and nothing it still says counts."""
         with self.lock:

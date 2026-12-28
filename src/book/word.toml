@@ -1,0 +1,57 @@
+name = "Word"
+exe = ["winword.exe"]
+tried = false
+sources = ["https://support.microsoft.com/en-us/office/keyboard-shortcuts-in-word-95ef89dd-7142-4b50-afb2-f762f663ceb2", "https://raw.githubusercontent.com/microsoft/PowerToys/main/src/modules/ShortcutGuide/ShortcutGuide.Ui/Assets/ShortcutGuide/Manifests/Microsoft.Word.en-US.yml"]
+note = "Some keys mean something else here: ctrl+enter puts in a page break, ctrl+m indents the paragraph, ctrl+e centers it, ctrl+d opens the font window. ctrl+f opens the navigation pane at the side; shift+f4 repeats the last find. To reach a page or a bookmark: ctrl+g. alt+shift+c takes a split window away again."
+
+[[do]]
+say = ["search this document", "find something in this document", "open the navigation pane"]
+keys = "ctrl+f"
+told = "Opened the search in the navigation pane"
+
+[[do]]
+say = ["find and replace", "open find and replace"]
+keys = "ctrl+h"
+told = "Opened find and replace"
+
+[[do]]
+say = ["go to a page", "jump to a page", "open the go to box"]
+keys = "ctrl+g"
+told = "Opened the go to box"
+
+[[do]]
+say = ["go to my last edit", "jump to my last edit", "go back to my last edit"]
+keys = "shift+f5"
+told = "Went to the last edit"
+
+[[do]]
+say = ["open the thesaurus", "show me synonyms", "find a synonym"]
+keys = "shift+f7"
+told = "Opened the thesaurus"
+
+[[do]]
+say = ["open the translator", "open the translator pane"]
+keys = "alt+shift+f7"
+told = "Opened the translator"
+
+[[do]]
+say = ["toggle track changes", "toggle change tracking"]
+keys = "ctrl+shift+e"
+told = "Switched change tracking"
+toggle = true
+
+[[do]]
+say = ["insert a footnote", "add a footnote", "add a footnote here"]
+keys = "ctrl+alt+f"
+told = "Added a footnote"
+
+[[do]]
+say = ["switch to print layout", "go back to print layout"]
+keys = "ctrl+alt+p"
+told = "Switched to print layout"
+
+[[do]]
+say = ["toggle the paragraph marks", "toggle the nonprinting characters"]
+keys = "ctrl+shift+8"
+told = "Switched the paragraph marks"
+toggle = true

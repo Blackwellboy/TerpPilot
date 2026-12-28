@@ -1,0 +1,1397 @@
+# Polish. The comment at the top of ../languages.toml explains every list, README.md here the rest.
+
+[pl]
+ordinary = ["para", "parę"]
+before = ["najpierw", "przedtem", "wcześniej"]
+name = "Polski"
+english = "Polish"
+windows = 0x15
+opens = ["możesz mi", "mógłbyś", "mógłbyś mi", "mogłabyś", "mogłabyś mi", "czy możesz mi", "czy mógłbyś", "czy mógłbyś mi", "czy mogłabyś", "czy mogłabyś mi", "czy możesz"]
+please = ["proszę", "proszę cię", "bardzo proszę", "poproszę", "hej", "terp", "ok", "okej", "dobra", "no dobra", "weź", "możesz", "możesz mi", "mógłbyś", "mogłabyś", "mógłbyś mi", "mogłabyś mi",
+    "czy możesz", "czy mógłbyś", "czy mogłabyś", "czy mógłbyś mi", "czy mogłabyś mi", "czy możesz mi", "teraz", "już", "to teraz", "szybko", "szybciutko", "i", "dzięki", "dziękuję", "z łaski swojej",
+    "bądź tak miły i", "bądź tak miła i"]
+calls = ["hej", "ej", "cześć", "halo", "hello", "ok", "okej", "słuchaj"]
+yes = ["tak", "zrób to", "potwierdzam", "tak wyślij", "tak wyślij to", "tak zrób to", "tak usuń", "tak usuń to", "tak skasuj", "tak skasuj to", "tak dawaj", "tak śmiało", "tak oczywiście", "tak jasne",
+    "jasne że tak", "oczywiście że tak", "pewnie że tak",
+    "tak na pewno", "tak zgadzam się", "tak możesz to zrobić", "tak możesz wysłać", "tak wyślij teraz", "tak zrób to teraz", "zrób to teraz", "tak kontynuuj", "tak kup",
+    "tak zamów", "tak jak najbardziej"]
+no = ["nie", "nic", "nigdy", "żaden", "żadna", "żadne", "żadnym", "stop", "stój", "czekaj", "poczekaj", "zaczekaj", "chwila", "chwilę", "chwileczkę", "moment", "ale", "anuluj", "zostaw", "odpuść", "zapomnij",
+    "przestań", "przerwij", "wstrzymaj", "wstrzymaj się", "lepiej", "jeszcze", "później", "potem", "tylko", "jednak", "raczej", "oprócz", "prócz", "poza",
+    "zaraz", "chwilka", "chwilkę", "chwilunia", "momencik", "sekunda", "sekundę", "sekundka", "sekundkę",
+    "minutka", "minutkę", "minutę", "nieee", "niee", "ne", "niekoniecznie", "nieprawda", "źle",
+    "błąd", "pomyłka", "bez", "najpierw", "zanim", "dopiero", "jutro", "lecz", "bynajmniej",
+    "skądże", "ależ skąd", "gdzie tam", "broń boże", "boże broń", "ani", "wykluczone", "odmawiam", "rezygnuję",
+    "rozmyśliłem się", "rozmyśliłam się", "zmieniłem zdanie", "zmieniłam zdanie", "żadnych", "żadnego", "żadnej", "żadną", "daj spokój",
+    "wstrzymajmy", "poczekajmy", "poczekajcie", "czekajcie", "zaczekajcie", "w życiu", "po moim trupie", "za drogo", "cofnij",
+    "cofam", "hola", "zły", "zła", "inny", "inna", "inne", "inaczej", "zrób to tak",
+    "tak to", "teraz tak", "tak szybko", "już tak", "tak już", "i tak", "hej tak", "możesz tak", "weź tak", "tak weź"]
+stop = ["stop", "stój", "przestań", "przestań to robić", "przestań z tym", "przestać", "przerwij", "przerwij to", "przerwać", "zatrzymaj", "zatrzymaj to", "zatrzymaj się", "zatrzymaj wszystko", "anuluj",
+    "anuluj to", "anuluj wszystko", "anulować", "zostaw", "zostaw to", "odpuść", "odpuść to", "daj spokój", "daj temu spokój", "zapomnij o tym", "nieważne", "nieistotne", "dość", "dosyć", "dość tego",
+    "stop natychmiast", "natychmiast stop", "natychmiast przestań", "przestań natychmiast", "w tej chwili przestań", "przestań w tej chwili",
+    "przestańcie", "skończ", "skończ już", "skończ to", "skończ z tym", "kończ", "kończ już", "nie rób tego", "nic nie rób",
+    "nic już nie rób", "nie klikaj", "nie klikaj tego", "przestań klikać", "przestań pisać", "przerwij wszystko", "przerwij natychmiast", "natychmiast przerwij", "zatrzymaj się natychmiast",
+    "zostaw to w spokoju", "zapomnij", "dosyć tego", "zastopuj", "stopuj", "wstrzymaj się", "odwołaj to", "rzuć to", "nie rób"]
+sounds = ["o", "oj", "ojej", "och", "ach", "ej", "e", "eee", "y", "yy", "yyy", "um", "hm", "hmm", "no", "o nie", "no nie", "oj nie", "oh", "ah", "boże", "o boże", "mój boże", "matko", "o matko", "jezu", "o jezu",
+    "rany", "o rany", "kurczę", "kurde", "cholera", "kurwa", "ups", "sorry", "sorki", "przepraszam", "wybacz", "chwila", "chwileczkę", "moment", "momencik", "sekunda", "czekaj czekaj",
+    "ja pierdolę", "ja pierdzielę", "o kurwa", "kurna", "o kurde", "o cholera", "matko boska", "jezus maria", "o jezus",
+    "jezus", "psiakrew"]
+agrees = ["czemu nie?", "dlaczego nie?", "czemu by nie?", "nie ma sprawy", "nie ma problemu", "żaden problem", "bez problemu", "nie widzę przeszkód"]
+instead = ["chodziło mi o", "chodzi mi o", "miałem na myśli", "miałam na myśli", "mam na myśli", "raczej ten", "raczej ta", "raczej to", "raczej do", "raczej tamten", "raczej tamta", "tamten", "tamta", "tamto",
+    "tamtą", "tamtego", "tamtej", "ten drugi", "ta druga", "to drugie", "tę drugą", "tego drugiego", "tej drugiej", "ten pierwszy", "ta pierwsza", "to pierwsze", "tę pierwszą", "ten ostatni", "ta ostatnia",
+    "to ostatnie", "ten następny", "ta następna", "ten poprzedni", "ta poprzednia", "ten na górze", "ten na dole", "ta na górze", "ta na dole", "ten z", "ta z", "to z", "ten od", "ta od", "ten czerwony",
+    "ten niebieski", "ten zielony", "ten nowy", "ten stary", "ten większy", "ten mniejszy", "ten po lewej", "ten po prawej", "ta po lewej", "ta po prawej", "to po lewej", "to po prawej", "drugi", "druga",
+    "drugie", "drugą", "pierwszy", "pierwsza", "pierwsze", "pierwszą", "trzeci", "trzecia", "trzecie", "trzecią", "następny", "następna", "następną", "poprzedni", "poprzednia", "poprzednią", "inny", "inna",
+    "inne", "inną", "innego", "innej", "tylko ten", "tylko ta", "tylko te", "tylko tę", "tylko pierwszy", "tylko pierwszą", "do", "dla", "na tym drugim", "na tej drugiej", "w tym drugim", "w tej drugiej",
+    "oba", "obie", "oboje"]
+go = ["czy mam to zrobić"]
+risky = ["zawsze zezwalaj", "wyślij", "wyślij teraz", "usuń", "skasuj", "usuwam", "opublikuj", "publikuj", "kup", "kupuję", "kupuj", "zapłać", "płacę", "zapłacę", "zamów", "zamawiam", "sprzedaj", "wystaw na sprzedaż", "przelej",
+    "wypłać", "wpłać", "opłać", "doładuj", "dopłać", "postaw zakład", "odinstaluj", "nadpisz", "zastąp", "zamień wszystko", "zamień wszystkie", "porzuć", "opróżnij", "wyloguj", "wyloguj się",
+    "zamknij system", "wyłącz komputer", "uruchom ponownie", "uruchom mimo to", "uruchom jako administrator", "dezaktywuj", "autoryzuj", "upoważnij", "unieważnij", "cofnij dostęp", "odbierz dostęp",
+    "wycofaj zgodę", "przenieś do kosza", "do kosza", "wyczyść dane", "wyczyść dane przeglądania", "wyczyść czat", "wyczyść rozmowę", "wyczyść pamięć", "wyczyść kosz", "wyczyść schowek",
+    "przywróć ustawienia", "przywróć domyślne", "zakończ zadanie", "zakończ proces", "anuluj zamówienie", "anuluj rezerwację", "anuluj wizytę", "anuluj abonament", "zamknij konto", "zamknij rachunek",
+    "wypowiedz umowę", "rozwiąż umowę", "podpisz umowę", "wyjdź z grupy", "wyjdź z serwera", "zrezygnuj z", "wyłącz ochronę", "wyłącz zaporę", "wyłącz zabezpieczenia", "wyłącz antywirus",
+    "rozpocznij transmisję", "rozpocznij transmisję na żywo", "transmituj na żywo", "przekaż darowiznę",
+    "wysłać", "wysyłam", "wyślę", "zaplanuj wysłanie", "zaplanuj wysyłkę", "zaplanuj wysyłanie", "prześlij dalej", "przekaż dalej", "usunąć",
+    "skasować", "kasuj", "kasuję", "wykasuj", "potwierdź usunięcie", "trwałe usunięcie", "opublikować", "zaplanuj publikację", "kupić",
+    "zapłacić", "zamówić", "sprzedać", "płać", "spłać", "spłacam", "opłacam", "wpłacam", "wypłacam",
+    "przelewam", "sfinalizuj", "finalizuj", "realizuj przelew", "realizuj zamówienie", "realizuj płatność", "zrealizuj zamówienie", "zrealizuj płatność", "wykup",
+    "wykupuję", "zakup teraz", "załóż lokatę", "zerwij lokatę", "weź pożyczkę", "weź kredyt", "zaciągnij pożyczkę", "zasil konto", "zastrzeż",
+    "przedłuż umowę", "przedłuż subskrypcję", "odnów subskrypcję", "rozpocznij okres próbny", "rozpocznij bezpłatny okres próbny", "rozpocznij darmowy okres próbny", "wypróbuj za darmo", "wypróbuj bezpłatnie", "nadaj paczkę",
+    "nadaj przesyłkę", "otwórz skrytkę", "otwórz paczkomat", "odwołaj wizytę", "odwołaj spotkanie", "odwołaj rezerwację", "odwołaj zamówienie", "wejdź na żywo", "przekaż na żywo",
+    "zacznij transmisję", "wylogować się", "wylogować", "wyrejestruj", "wyłącz konto", "zawieś konto", "przekaż własność", "zamknij komputer", "zrestartuj",
+    "restartuj", "resetuj komputer", "zresetuj komputer", "zresetuj ustawienia", "resetuj ustawienia", "zresetuj hasło", "wymuś zatrzymanie", "wymuś zamknięcie", "wyczyść dysk",
+    "wyczyść koszyk", "wyczyść listę", "odinstalować", "zainstalować", "przywróć kopię zapasową", "zakończ dla wszystkich", "zakończ spotkanie dla wszystkich", "zakończ ofertę", "rezygnuję z",
+    "zagłosuj", "oddaj głos", "zawsze pozwalaj", "obowiązkiem zapłaty", "obowiązek zapłaty"]
+first = ["=potwierdź", "potwierdzam", "potwierdź i", "zatwierdź", "zatwierdzam", "udostępnij", "odpowiedz", "=prześlij", "prześlij odpowiedź", "prześlij formularz", "=przekaż", "zainstaluj", "instaluj",
+    "zaktualizuj teraz", "aktualizuj teraz", "zaktualizuj i", "aktualizuj i", "=uruchom", "uruchom teraz", "=zresetuj", "=resetuj", "=formatuj", "=sformatuj", "zezwól", "zezwalaj", "zezwalam", "pozwól",
+    "udziel", "przyznaj", "akceptuj", "zaakceptuj", "akceptuję", "zgadzam się", "wyrażam zgodę", "ufaj", "zaufaj", "subskrybuj", "zasubskrybuj", "zapisz się", "złóż", "wesprzyj", "podaruj", "podpisz",
+    "podpisuję", "rezerwuję", "=wyłącz", "kosz", "=zadzwoń", "zadzwoń teraz", "postuj", "podaj dalej", "dodaj do chrome", "dodaj rozszerzenie", "kontynuuj z", "kontynuuj przez", "zaloguj się przez",
+    "zaloguj się z", "zaloguj się kontem", "licytuj", "zalicytuj",
+    "wystaw", "zarezerwuj", "rezerwuj teraz", "aktywuj", "umów wizytę", "=odwołaj", "=zrezygnuj", "=rezygnuję", "=zakup",
+    "=wykonaj", "=zaktualizuj", "=aktualizuj", "zaktualizuj wszystko", "aktualizuj wszystko", "=uśpij", "=hibernuj", "wyrzuć",
+    "wymaż", "zniszcz", "wyłącz teraz", "odłącz konto", "wyraź zgodę", "przyjmij", "wspieram", "wspomóż",
+    "dorzuć się", "=skomentuj", "=połącz", "=połączenie wideo", "=połączenie głosowe", "=rozmowa wideo", "=rozmowa głosowa", "rozpocznij połączenie", "rozpocznij rozmowę",
+    "potwierdź odbiór", "zwróć towar", "zwróć produkt", "przejmij kontrolę", "dodaj ogłoszenie", "=przejdź do płatności", "=przejdź do kasy", "=do kasy", "=zgoda", "=przelew", "=dodaj post", "=zamień"]
+link = ["usuń", "skasuj", "wypisz się", "anuluj subskrypcję", "zrezygnuj z subskrypcji", "zrezygnuj z newslettera", "wyloguj", "wyloguj się", "kup teraz", "kupuję i płacę", "zapłać", "zapłać teraz", "zamawiam",
+    "złóż zamówienie", "potwierdzam", "dezaktywuj", "zamknij konto",
+    "opłać", "opłać teraz", "kupuję", "anuluj zamówienie", "anuluj rezerwację", "odwołaj wizytę", "wypisz mnie", "zrezygnuj z otrzymywania"]
+and = ["i potem", "i następnie", "a potem", "a następnie", "a później", "i wtedy", "potem", "następnie", "oraz", "i"]
+the = ["na", "w", "tego", "tej", "tych", "mój", "moja", "moje", "mojego", "mojej", "moją", "moich", "mojemu", "swój", "swoją", "swoje", "swojego", "jakiś", "jakąś", "jakieś"]
+orders = ["otwórz", "otwieraj", "otworzyć", "odpal", "odpalić", "uruchom", "uruchomić", "zamknij", "zamykaj", "zamknąć", "włącz", "włączyć", "wyłącz", "wyłączyć", "puść", "puszczaj", "puścić", "odtwórz",
+    "odtwarzaj", "odtworzyć", "graj", "zagraj", "zatrzymaj", "zatrzymać", "zapauzuj", "wstrzymaj", "wstrzymać", "wznów", "wznowić", "szukaj", "szukać", "poszukaj", "poszukać", "wyszukaj", "wyszukać",
+    "znajdź", "znaleźć", "wygoogluj", "wygugluj", "idź", "pójdź", "przejdź", "przejść", "wejdź", "wejść", "wróć", "wrócić", "cofnij", "cofnąć", "przełącz", "przełączyć", "kliknij", "klikaj", "kliknąć",
+    "naciśnij", "nacisnąć", "wciśnij", "wcisnąć", "stuknij", "przewiń", "przewijaj", "przewinąć", "scrolluj", "zjedź", "napisz", "napisać", "pisz", "wpisz", "wpisać", "zapisz", "zapisać", "wyślij", "wysłać",
+    "prześlij", "przesłać", "przekaż", "odpisz", "odpisać", "odpowiedz", "odpowiedzieć", "usuń", "usunąć", "skasuj", "skasować", "wykasuj", "dodaj", "dodać", "dopisz", "stwórz", "stworzyć", "utwórz",
+    "utworzyć", "zrób", "zrobić", "przygotuj", "narysuj", "narysować", "przenieś", "przenieść", "przesuń", "przesunąć", "kopiuj", "skopiuj", "skopiować", "wklej", "wkleić", "wytnij", "pokaż", "pokazać",
+    "ukryj", "ukryć", "schowaj", "przeczytaj", "przeczytać", "czytaj", "powiedz", "powiedzieć", "wyjaśnij", "wyjaśnić", "wytłumacz", "streść", "podsumuj", "przetłumacz", "przetłumaczyć", "sprawdź",
+    "sprawdzić", "policz", "oblicz", "popraw", "poprawić", "zmień", "zmienić", "ustaw", "ustawić", "nastaw", "nastawić", "podgłośnij", "pogłośnij", "przycisz", "ścisz", "wycisz", "zaznacz", "zaznaczyć",
+    "wybierz", "wybrać", "pobierz", "pobrać", "ściągnij", "zainstaluj", "odinstaluj", "wydrukuj", "drukuj", "opublikuj", "udostępnij", "kup", "kupić", "zamów", "zadzwoń", "przypomnij", "przypominaj",
+    "zapamiętaj", "zanotuj", "obudź", "odśwież", "odświeżyć", "minimalizuj", "zminimalizuj", "zmaksymalizuj", "obróć", "podświetl", "daj", "uporządkuj", "posprzątaj", "opisz", "porównaj", "nagraj", "anuluj"]
+asks = ["co", "czego", "czym", "czemu", "kto", "kogo", "komu", "kim", "jak", "jaki", "jaka", "jakie", "jakiego", "jakiej", "jaką", "kiedy", "gdzie", "dokąd", "skąd", "dlaczego", "po co", "ile", "ilu", "który",
+    "która", "które", "którą", "którego", "której", "czy", "czyj", "czyja", "czyje", "powiedz", "przeczytaj", "czytaj", "wyjaśnij", "wytłumacz", "opisz", "streść", "podsumuj", "sprawdź", "policz"]
+tells = ["ja", "jestem", "jesteśmy", "mam", "mamy", "my", "myślę", "chyba", "właściwie", "wydaje mi się", "to jest", "to był", "to była", "to było", "to źle", "on", "ona", "oni", "mój", "moja", "moje", "moi",
+    "wczoraj", "byłem", "byłam", "okazuje się", "w sumie", "w porządku", "na razie", "na pewno", "na szczęście"]
+points = ["to", "tego", "temu", "tym", "ten", "ta", "te", "tę", "tą", "tej", "tych", "tutaj", "tu", "tam", "zaznaczone", "zaznaczony", "zaznaczoną", "zaznaczonego", "zaznaczony tekst", "wybrane", "podświetlone",
+    "kursor", "kursorem", "myszka", "myszką", "pod myszką", "ponownie"]
+more = ["do", "na", "w", "we", "z", "ze", "od", "dla", "o", "po", "przez", "pod", "nad", "przy", "za", "u", "bez", "i", "a", "oraz", "albo", "lub", "ale", "że", "żeby", "aby", "bo", "ponieważ", "jeśli",
+    "jeżeli", "gdy", "kiedy", "który", "która", "które", "mój", "moja", "moje", "moją", "mojego", "mojej", "ten", "tę", "nowy", "nową", "mi", "e", "eee", "y", "yy", "yyy", "nazwie", "czyli"]
+nothing = ["dziękuję", "dziękuję bardzo", "dziękuję za uwagę*", "dziękuję za oglądanie*", "dziękuję za obejrzenie*", "dziękuję państwu*", "dzięki za oglądanie*", "dzięki za obejrzenie*", "dzięki za uwagę*",
+    "napisy stworzone*", "napisy wykonane*", "napisy by*", "napisy tłumaczenie*", "zdjęcia i montaż*", "zapraszam do subskrypcji*", "zapraszam do subskrybowania*", "zapraszam na kolejny*",
+    "do zobaczenia w następnym*", "do zobaczenia w kolejnym*", "nie zapomnij zasubskrybować*", "nie zapomnijcie zasubskrybować*", "wszelkie prawa zastrzeżone*"]
+line = ["nowa linia", "nowa linijka", "nowy wiersz", "następna linijka", "od nowej linii", "od nowej linijki", "od nowego wiersza"]
+paragraph = ["nowy akapit", "następny akapit", "od nowego akapitu"]
+edits = ["[trochę |bardziej |mniej ](krócej|krótszy|dłużej|dłuższy|uprzejmiej|grzeczniej|formalnie|formalny|oficjalnie|luźniej|prościej|jaśniej|konkretniej|profesjonalnie)",
+    "(zrób|napisz|sformułuj|przerób) (to|ten tekst|tekst) (krócej|dłużej|uprzejmiej|grzeczniej|bardziej|mniej|trochę|luźniej|prościej|jaśniej|inaczej|od nowa|na|jako|po)",
+    "(skróć|wydłuż|uprość|popraw|przetłumacz|przeredaguj|streść|rozwiń|ulepsz) [to|ten tekst|tekst|błędy|literówki|ortografię|pisownię|interpunkcję|to na|to po]",
+    "(po|na) (angielsku|angielski|niemiecku|niemiecki|polsku|polski|hiszpańsku|hiszpański|francusku|francuski|włosku|włoski|ukraińsku|ukraiński)", "(jako lista|jako listę|w punktach)"]
+
+# names of programs and sites the way they are declined and spelt by ear: "otwórz Discorda", "na jutubie"
+amid = ["proszę", "proszę cię", "może", "szybko"]
+some = ["trochę", "kilka", "parę", "odrobinę"]
+through = ["dalej", "idź dalej", "możesz iść dalej", "lecimy dalej", "kontynuuj", "możesz kontynuować", "gotowe", "już gotowe", "zrobione", "już zrobione", "załatwione", "skończone", "skończyłem", "skończyłam", "już skończyłem", "już skończyłam", "zrobiłem to", "zrobiłam to", "zalogowałem się", "zalogowałam się", "już się zalogowałem", "już się zalogowałam", "jestem zalogowany", "jestem zalogowana", "zalogowany", "zalogowana", "po wszystkim"]
+refers = ["=to", "=ten", "=tę", "=tą", "=te", "=tego", "=go", "=ją", "=je", "=oba", "=obie", "wszystko", "wszystkie", "to samo", "resztę", "reszta", "składniki", "składników"]
+unsung = ["mój", "moja", "moje", "moją", "mojego", "mojej", "moich", "następny", "następna", "następną", "następne", "kolejny", "kolejną", "kolejne", "poprzedni", "poprzednią", "poprzednie", "ostatni", "ostatnią", "ostatnie", "najnowszy", "najnowszą", "najnowsze", "pierwszy", "pierwszą", "pauza", "pauzę", "lajka", "komentarz", "napisy", "film", "filmy", "filmik", "filmiki", "wideo", "odcinek", "serial", "reklamę", "dźwięk", "głos", "ekran", "tryb", "budzik", "alarm", "minutnik", "timer", "playlistę", "nagranie", "plik", "wiadomość", "maila", "klawisz", "przycisk", "myszkę", "mysz", "światło", "losowo", "losowe", "powtarzanie", "shuffle", "grę", "gra", "coś", "mnie", "go", "ją", "je", "na", "w", "ze mną", "od początku", "od nowa", "dalej", "głośniej", "ciszej"]
+wrong = ["błąd", "błędy", "błędny", "błędna", "błędne", "błędu", "nieprawidłowy", "nieprawidłowa", "nieprawidłowe", "niepoprawny", "niepoprawna", "niepoprawne", "nieważny", "nieważne", "nie udało się", "nie powiodło się", "niepowodzenie", "nie (można|możesz|możemy|znaleziono|wolno|zapisano|wysłano|istnieje|działa)", "nie jest (dozwolone|możliwe|dostępne|prawidłowy|prawidłowe)", "niedozwolone", "niedostępny", "niedostępna", "niedostępne", "spróbuj (ponownie|później|jeszcze raz)", "spróbować ponownie", "(zbyt|za) (wiele|dużo|szybko|często|krótkie|długie|krótki|długi)", "limit", "przekroczono", "wymagany", "wymagana", "wymagane", "obowiązkowe", "musi", "musisz", "muszą", "zablokowany", "zablokowana", "zablokowane", "odmowa dostępu", "brak dostępu", "brak uprawnień", "odrzucono", "wygasł", "wygasła", "wygasło", "coś poszło nie tak", "już istnieje", "już (zarejestrowany|zarejestrowana|zajęty|zajęta|zajęte|zaproszony|zaproszona|używany|używane)", "jest już (zajęty|zajęta|zajęte|używany|używane|w użyciu)"]
+here = ["tutaj", "tu", "na tej", "w tym", "w tej", "na tym"]
+
+[pl.names]
+"youtuba" = "YouTube"
+"youtubie" = "YouTube"
+"youtube'a" = "YouTube"
+"youtube'ie" = "YouTube"
+"youtubowi" = "YouTube"
+"jutub" = "YouTube"
+"jutuba" = "YouTube"
+"jutubie" = "YouTube"
+"jutjub" = "YouTube"
+"jutjuba" = "YouTube"
+"jutjubie" = "YouTube"
+"googla" = "Google"
+"googlu" = "Google"
+"googlach" = "Google"
+"google'a" = "Google"
+"google'u" = "Google"
+"gugle" = "Google"
+"gugla" = "Google"
+"guglu" = "Google"
+"twittera" = "Twitter"
+"twitterze" = "Twitter"
+"reddita" = "Reddit"
+"reddicie" = "Reddit"
+"githuba" = "GitHub"
+"githubie" = "GitHub"
+"twitcha" = "Twitch"
+"twitchu" = "Twitch"
+"amazona" = "Amazon"
+"amazonie" = "Amazon"
+"facebooka" = "Facebook"
+"facebooku" = "Facebook"
+"fejsa" = "Facebook"
+"fejsie" = "Facebook"
+"fejs" = "Facebook"
+"fejsbuk" = "Facebook"
+"fejsbuka" = "Facebook"
+"fejsbuku" = "Facebook"
+"instagrama" = "Instagram"
+"instagramie" = "Instagram"
+"insta" = "Instagram"
+"messengera" = "Messenger"
+"messengerze" = "Messenger"
+"whatsappa" = "WhatsApp"
+"whatsappie" = "WhatsApp"
+"telegrama" = "Telegram"
+"telegramie" = "Telegram"
+"discorda" = "Discord"
+"discordzie" = "Discord"
+"diskorda" = "Discord"
+"diskord" = "Discord"
+"tiktoka" = "TikTok"
+"tiktoku" = "TikTok"
+"linkedina" = "LinkedIn"
+"linkedinie" = "LinkedIn"
+"spotifaja" = "Spotify"
+"spotifaju" = "Spotify"
+"spotifaj" = "Spotify"
+"spotifya" = "Spotify"
+"netflixa" = "Netflix"
+"netfliksa" = "Netflix"
+"netflixie" = "Netflix"
+"netfliksie" = "Netflix"
+"slacka" = "Slack"
+"slacku" = "Slack"
+"gmaila" = "Gmail"
+"gmailu" = "Gmail"
+"chroma" = "Chrome"
+"chromie" = "Chrome"
+"chrome'a" = "Chrome"
+"firefoxa" = "Firefox"
+"firefoksa" = "Firefox"
+"edge'a" = "Edge"
+"worda" = "Word"
+"wordzie" = "Word"
+"excela" = "Excel"
+"excelu" = "Excel"
+"eksela" = "Excel"
+"powerpointa" = "PowerPoint"
+"powerpoincie" = "PowerPoint"
+"outlooka" = "Outlook"
+"outlooku" = "Outlook"
+"teamsy" = "Teams"
+"teamsów" = "Teams"
+"teamsach" = "Teams"
+"zooma" = "Zoom"
+"zoomie" = "Zoom"
+"skype'a" = "Skype"
+"skajpa" = "Skype"
+"steama" = "Steam"
+"steamie" = "Steam"
+"photoshopa" = "Photoshop"
+"painta" = "Paint"
+"paincie" = "Paint"
+"notiona" = "Notion"
+"obsa" = "OBS"
+"messa" = "Messenger"
+"wikipedię" = "Wikipedia"
+"wikipedii" = "Wikipedia"
+"terppilota" = "TerpPilot"
+"przeglądarka" = "browser"
+"przeglądarkę" = "browser"
+"przeglądarki" = "browser"
+"menedżer zadań" = "task manager"
+"menadżer zadań" = "task manager"
+"menedżera zadań" = "task manager"
+"menadżera zadań" = "task manager"
+"kalkulator" = "calculator"
+"kalkulatora" = "calculator"
+"notatnik" = "notepad"
+"notatnika" = "notepad"
+"eksplorator plików" = "file explorer"
+"eksploratora plików" = "file explorer"
+"youtube'em" = "YouTube"
+"youtubem" = "YouTube"
+"facebookiem" = "Facebook"
+"fejsem" = "Facebook"
+"discordem" = "Discord"
+"googlem" = "Google"
+"gmailem" = "Gmail"
+"spotifajem" = "Spotify"
+"nową kartę" = "new tab"
+"nową zakładkę" = "new tab"
+"nowe okno" = "new window"
+"ustawień" = "Ustawienia"
+"kalendarza" = "Kalendarz"
+"pocztę" = "Poczta"
+"poczty" = "Poczta"
+
+[pl.wants]
+routine = ["(gdy|kiedy|jak|jeśli) [tylko |ja ](powiem|mówię)", "(zawsze|za każdym razem|ilekroć) [gdy|kiedy|jak]", "rutyn*", "(tryb|trybu|trybem)", "(makro|makra)", "(skrót|skróty|skrótu)", "nazwij (to|go|ją)",
+    "(zapisz|zapisać|zapamiętaj|zapamiętać)", "(dodaj|dodać|dopisz|dorzuć|dołóż)", "(usuń|usunąć|skasuj|skasować|wykasuj|wyrzuć|zapomnij)", "(zmień|zmienić|edytuj|zmodyfikuj)",
+    "(stwórz|stworzyć|utwórz|utworzyć)", "(skonfiguruj|skonfigurować)", "(naucz|nauczyć) się", "(nauczę|uczę|pokażę) cię", "zamiast"]
+watch = ["(daj|dawaj|dać) (mi |nam |)znać", "(powiedz|mów|powiesz) (mi|nam)", "(powiadom|powiadamiaj|zawiadom|zawiadamiaj|poinformuj|informuj|ostrzeż|ostrzegaj|obudź|zawołaj|uprzedź) (mnie|nas)",
+    "(mnie|nas) (powiadom|powiadomić|powiadamiać|ostrzec|poinformować|zawiadomić)", "(przypomnij|przypominaj) mi",
+    "(każdy|każdego|każdej|każdym) [nowy |nowego |nowej |nowym ](mail|mailu|maila|wiadomość|wiadomości|sms|smsie)", "(obserwuj|obserwować|monitoruj|monitorować|śledź|śledzić|pilnuj|pilnować)",
+    "(miej|mieć) [to |ją |go |](oko|na oku)", "(uważaj|uważać) na", "(powiedz|mów) coś", "(kiedy|gdy)", "jak tylko", "jak (się|skończy|przyjdzie|napisze|odpisze|zadzwoni)",
+    "(poczekaj|zaczekaj|czekaj|czekać|poczekać) (aż|na|do)", "(przestań|przestać|zapomnij|anuluj|anulować|zatrzymaj|przerwij)"]
+told = ["(powiedz|mów|powiesz) (mi|nam)", "(daj|dawaj|dać) (mi |nam |)znać", "(powiedz|mów) coś"]
+event = ["(czy|jeśli|jeżeli)", "(zanim|dopóki|aż)", "(ktoś|ktokolwiek|kogoś)"]
+keep = ["(zapamiętaj|zapamiętać|pamiętaj|zanotuj|zanotować|notuj|odnotuj)", "zapisz (sobie|że)", "nie (zapomnij|zapominaj)", "(miej|mieć) (na uwadze|w pamięci)", "(weź|wziąć) pod uwagę",
+    "(żebyś wiedział*|wiedz że)"]
+drop = ["(zapomnij|zapomnieć|usuń|usunąć|skasuj|skasować|wykasuj|wymaż|wyrzuć|wykreśl|zdejmij|odklej)", "(pozbądź|pozbyć) się", "nie (potrzebuję|chcę) już",
+    "(już|więcej) nie (potrzebuję|chcę|potrzebna|potrzebne)"]
+lesson = ["(patrz|popatrz|spójrz|zobacz|przyjrzyj się|obserwuj|naśladuj|nagraj|nagrywaj)", "jak [ja |to |ja to ](robię|zrobię|się robi|się to robi)", "(pokażę|pokazuję|pokaże) (ci|tobie)", "(naucz|ucz) się",
+    "(tak jak ja|tak samo jak ja|po mnie)", "lekcj*"]
+schedule = ["{n} (stycznia|lutego|marca|kwietnia|maja|czerwca|lipca|sierpnia|września|października|listopada|grudnia)", "(każdy|każdą|każde|każdego|każdej)",
+    "co {n} (sekund|sekundy|minut|minuty|godzin|godziny|dni|tygodnie|tygodni)", "co (minutę|godzinę|dzień|tydzień|miesiąc|kwadrans|pół godziny|parę minut|kilka minut|chwilę|rano|wieczór|noc)",
+    "(codziennie|cotygodniowo|co tydzień|cogodzinnie)", "(dzień roboczy|dni robocze|dni powszednie|w tygodniu)", "(weekend|weekendy|weekendu)", "(jutro|pojutrze|jutra)",
+    "(dziś|dzisiaj) (wieczorem|w nocy|po południu|o)", "(później|za chwilę|za jakiś czas)", "(zaplanuj|zaplanować|harmonogram*)",
+    "(za|po) {n} (sekundę|sekundy|sekund|minutę|minuty|minut|minutach|godzinę|godziny|godzin|godzinach|dzień|dni|dniach|tydzień|tygodnie|tygodni)",
+    "(za|po) (sekundę|minutę|godzinę|dzień|tydzień|miesiąc|pół godziny|półtorej godziny|kwadrans|parę minut|kilka minut|parę godzin|kilka godzin)", "(o|od|przed|po|około|koło) {n}",
+    "(o|przed|po|około) (północy|północ|południu|południem|południe|godzinie)",
+    "(w|we|na|w następny|w następną|w przyszły|w przyszłą|w ten|w tę) (poniedziałek|wtorek|środę|czwartek|piątek|sobotę|niedzielę)", "(poniedziałki|wtorki|środy|czwartki|piątki|soboty|niedziele)",
+    "(poniedziałkami|wtorkami|środami|czwartkami|piątkami|sobotami|niedzielami)", "(rano|wieczorem|po południu|w południe|w nocy|nad ranem|wieczorami|rankiem)",
+    "(anuluj|anulować|zatrzymaj|przerwij|usuń|usunąć|skasuj|skasować|wykasuj)", "(przestań|przestać)"]
+not = ["(dziś|dzisiaj|wczoraj) rano", "wczoraj (wieczorem|w nocy|po południu|o {n})", "dzień dobry"]
+that = ["że", "iż", "żeby", "aby"]
+beside = ["sobie", "mi", "proszę", "to", "dobrze", "na przyszłość"]
+lead = ["proszę", "proszę cię", "możesz", "czy możesz", "mógłbyś", "mogłabyś", "czy mógłbyś", "czy mogłabyś", "i", "a", "weź", "to", "dobra", "okej", "no i"]
+mine = ["muszę", "musi", "musimy", "powinienem", "powinnam", "powinien", "powinna", "powinniśmy", "mam", "miałem", "miałam", "próbuję", "staram się", "nie mogę", "nie umiem", "trudno", "łatwo"]
+never = ["nie zapomnij", "nie zapominaj", "nie zapomnieć", "żebyś nie zapomniał", "żebyś nie zapomniała", "nie usuwaj", "nie kasuj"]
+
+[pl.presses]
+backs = ["anuluj", "anulować", "wstecz", "wróć", "powrót", "zachowaj"]
+pushes = ["nacisnąć", "naciskam", "kliknąć", "klikam"]
+on = ["(dalej|kontynuuj|kontynuuję|następny|następna|następne)", "(gotowe|zakończ|zastosuj|start|uruchom|zapisz|rozumiem|jestem pewien|jestem pewna)"]         # buttons that only go on, or say yes without saying to what
+unsubscribe = ["wypisz mnie", "zrezygnuj z otrzymywania", "zrezygnuj z newslettera", "odsubskrybuj", "zakończ subskrypcję", "rezygnuję z subskrypcji", "nie chcę otrzymywać"]
+block = ["zbanuj", "wyrzuć z grupy", "wyrzuć z serwera", "usuń z grupy", "dodaj do czarnej listy"]
+leave = ["wyjdź z grupy", "wyjdź z kanału", "wyjdź z serwera", "wyjdź z czatu", "wyjdź z rozmowy", "opuszczam grupę", "wypisz się z grupy"]
+unfriend = ["usuń znajomego", "usuń znajomą", "usuń z grona znajomych"]
+decline = ["odrzucam", "odmawiam"]
+cancel = ["odwołaj", "unieważnij"]
+ask = ["zaobserwuj", "dołącz do grupy", "dodaj do znajomych"]
+# whole harmless labels with a held word in them
+spares = ["opuść stronę", "opuść pełny ekran", "opuść tryb pełnoekranowy", "blokuj reklamy", "blokowanie reklam", "blokuj wyskakujące okienka", "jak usunąć", "jak skasować", "jak wysłać", "jak zapłacić", "jak kupić", "jak zamówić", "jak sprzedać", "jak odinstalować", "co kupić", "gdzie kupić", "możesz zapłacić"]
+say_unsubscribe = ["(wypisz|wypisać|wypisuj) (mnie|się|nas)", "(anuluj|anulować|zakończ|wycofaj) [moją |tę |tą |swoją ]subskrypcję", "(zrezygnuj|zrezygnować) z [tej |mojej |tego ](subskrypcji|newslettera|biuletynu)",
+    "(odsubskrybuj|odsubskrybować)"]
+say_block = ["(zablokuj|blokuj|zablokować|blokować)"]
+say_leave = ["(opuść|opuścić|opuszczam)", "(wyjdź|wyjść|wypisz mnie|wypisz się|odejdź) z [tej |tego ](grupy|kanału|serwera|czatu|rozmowy|zespołu|społeczności|spotkania|połączenia)"]
+say_unfriend = ["(usuń|usunąć|wyrzuć|wyrzucić|skasuj) [go |ją |ich |tę osobę ](ze|z grona) znajomych", "ze znajomych"]
+nouns = ["grupa", "grupę", "grupy", "serwer", "serwera", "kanał", "kanału", "czat", "czatu", "rozmowa", "rozmowę", "rozmowy", "konwersację", "społeczność", "społeczności", "spotkanie", "spotkania", "połączenie",
+    "pokój", "zespół", "zespołu", "organizację", "przestrzeń", "klub", "listę", "użytkownik", "użytkownika", "konto", "kontakt", "osoba", "osobę", "profil", "nadawca", "nadawcę", "numer", "newsletter",
+    "newslettera", "maile", "wiadomości", "wszystkich", "wszystko"]
+writes = ["napisz", "napisać", "pisz", "wpisz", "wpisać", "dopisz", "powiedz", "powiedzieć", "szukaj", "poszukaj", "wyszukaj", "wyszukać", "znajdź", "wygoogluj", "przeczytaj", "czytaj", "odpisz", "odpowiedz",
+    "przekaż", "zapytaj", "spytaj", "wyjaśnij", "wytłumacz", "przetłumacz", "zanotuj", "zapisz"]
+never = ["nie", "nigdy", "bez", "jak", "dlaczego", "czemu", "po co", "jeśli", "jeżeli", "gdyby", "kiedy", "co się stanie", "czy mogę", "czy można", "czy da się", "czy mam", "czy powinienem", "czy powinnam",
+    "czy warto", "czy on", "czy ona", "czy ktoś", "(zakaz|zabronione|zabrania się|unikaj|unikajcie|nie wolno|zamiast)", "czy zablokować", "mam", "przestań", "ani"]
+
+[pl.numbers]
+words = ["zero", "jeden", "dwa", "trzy", "cztery", "pięć", "sześć", "siedem", "osiem", "dziewięć", "dziesięć", "jedenaście", "dwanaście", "trzynaście", "czternaście", "piętnaście", "szesnaście", "siedemnaście",
+    "osiemnaście", "dziewiętnaście", "dwadzieścia"]
+# the hours as they are said: siódma, o siódmej, na siódmą
+more = { "jedna" = 1, "jedną" = 1, "jedno" = 1, "dwie" = 2, "pół godziny" = 30, "sto" = 100, "dwadzieścia jeden" = 21, "dwadzieścia dwa" = 22, "dwadzieścia trzy" = 23, "dwadzieścia cztery" = 24, "dwadzieścia pięć" = 25, "dwadzieścia sześć" = 26, "dwadzieścia siedem" = 27, "dwadzieścia osiem" = 28, "dwadzieścia dziewięć" = 29, "dwadzieścia dwie" = 22, "trzydzieści" = 30, "trzydzieści jeden" = 31, "trzydzieści dwa" = 32, "trzydzieści trzy" = 33, "trzydzieści cztery" = 34, "trzydzieści pięć" = 35, "trzydzieści sześć" = 36, "trzydzieści siedem" = 37, "trzydzieści osiem" = 38, "trzydzieści dziewięć" = 39, "trzydzieści dwie" = 32, "czterdzieści" = 40, "czterdzieści jeden" = 41, "czterdzieści dwa" = 42, "czterdzieści trzy" = 43, "czterdzieści cztery" = 44, "czterdzieści pięć" = 45, "czterdzieści sześć" = 46, "czterdzieści siedem" = 47, "czterdzieści osiem" = 48, "czterdzieści dziewięć" = 49, "czterdzieści dwie" = 42, "pięćdziesiąt" = 50, "pięćdziesiąt jeden" = 51, "pięćdziesiąt dwa" = 52, "pięćdziesiąt trzy" = 53, "pięćdziesiąt cztery" = 54, "pięćdziesiąt pięć" = 55, "pięćdziesiąt sześć" = 56, "pięćdziesiąt siedem" = 57, "pięćdziesiąt osiem" = 58, "pięćdziesiąt dziewięć" = 59, "pięćdziesiąt dwie" = 52, "sześćdziesiąt" = 60, "sześćdziesiąt jeden" = 61, "sześćdziesiąt dwa" = 62, "sześćdziesiąt trzy" = 63, "sześćdziesiąt cztery" = 64, "sześćdziesiąt pięć" = 65, "sześćdziesiąt sześć" = 66, "sześćdziesiąt siedem" = 67, "sześćdziesiąt osiem" = 68, "sześćdziesiąt dziewięć" = 69, "sześćdziesiąt dwie" = 62, "siedemdziesiąt" = 70, "siedemdziesiąt jeden" = 71, "siedemdziesiąt dwa" = 72, "siedemdziesiąt trzy" = 73, "siedemdziesiąt cztery" = 74, "siedemdziesiąt pięć" = 75, "siedemdziesiąt sześć" = 76, "siedemdziesiąt siedem" = 77, "siedemdziesiąt osiem" = 78, "siedemdziesiąt dziewięć" = 79, "siedemdziesiąt dwie" = 72, "osiemdziesiąt" = 80, "osiemdziesiąt jeden" = 81, "osiemdziesiąt dwa" = 82, "osiemdziesiąt trzy" = 83, "osiemdziesiąt cztery" = 84, "osiemdziesiąt pięć" = 85, "osiemdziesiąt sześć" = 86, "osiemdziesiąt siedem" = 87, "osiemdziesiąt osiem" = 88, "osiemdziesiąt dziewięć" = 89, "osiemdziesiąt dwie" = 82, "dziewięćdziesiąt" = 90, "dziewięćdziesiąt jeden" = 91, "dziewięćdziesiąt dwa" = 92, "dziewięćdziesiąt trzy" = 93, "dziewięćdziesiąt cztery" = 94, "dziewięćdziesiąt pięć" = 95, "dziewięćdziesiąt sześć" = 96, "dziewięćdziesiąt siedem" = 97, "dziewięćdziesiąt osiem" = 98, "dziewięćdziesiąt dziewięć" = 99, "dziewięćdziesiąt dwie" = 92, "pierwsza" = 1, "pierwszej" = 1, "pierwszą" = 1, "druga" = 2, "drugiej" = 2, "drugą" = 2, "trzecia" = 3, "trzeciej" = 3, "trzecią" = 3, "czwarta" = 4, "czwartej" = 4, "czwartą" = 4, "piąta" = 5, "piątej" = 5, "piątą" = 5, "szósta" = 6, "szóstej" = 6, "szóstą" = 6, "siódma" = 7, "siódmej" = 7, "siódmą" = 7, "ósma" = 8, "ósmej" = 8, "ósmą" = 8, "dziewiąta" = 9, "dziewiątej" = 9, "dziewiątą" = 9, "dziesiąta" = 10, "dziesiątej" = 10, "dziesiątą" = 10, "jedenasta" = 11, "jedenastej" = 11, "jedenastą" = 11, "dwunasta" = 12, "dwunastej" = 12, "dwunastą" = 12, "trzynasta" = 13, "trzynastej" = 13, "trzynastą" = 13, "czternasta" = 14, "czternastej" = 14, "czternastą" = 14, "piętnasta" = 15, "piętnastej" = 15, "piętnastą" = 15, "szesnasta" = 16, "szesnastej" = 16, "szesnastą" = 16, "siedemnasta" = 17, "siedemnastej" = 17, "siedemnastą" = 17, "osiemnasta" = 18, "osiemnastej" = 18, "osiemnastą" = 18, "dziewiętnasta" = 19, "dziewiętnastej" = 19, "dziewiętnastą" = 19, "dwudziesta" = 20, "dwudziestej" = 20, "dwudziestą" = 20, "dwudziesta pierwsza" = 21, "dwudziestej pierwszej" = 21, "dwudziestą pierwszą" = 21, "dwudziesta druga" = 22, "dwudziestej drugiej" = 22, "dwudziestą drugą" = 22, "dwudziesta trzecia" = 23, "dwudziestej trzeciej" = 23, "dwudziestą trzecią" = 23, "dwudziesta czwarta" = 24, "dwudziestej czwartej" = 24, "dwudziestą czwartą" = 24 }
+
+[pl.do]
+"press enter" = ["(naciśnij|wciśnij) [klawisz ]enter"]
+"press tab" = ["(naciśnij|wciśnij) klawisz tab", "(naciśnij|wciśnij) tabulator"]
+"press escape" = ["(naciśnij|wciśnij) [klawisz ]escape"]
+"page down" = ["[jedną ]stronę w dół", "przewiń [o ]stronę w dół"]
+"page up" = ["[jedną ]stronę w górę", "przewiń [o ]stronę w górę"]
+"scroll right" = ["przewiń w prawo"]
+"scroll left" = ["przewiń w lewo"]
+"select all" = ["zaznacz wszystko"]
+"copy that" = ["skopiuj (to|tamto)", "kopiuj to"]
+paste = ["wklej [to|tutaj|to tutaj]"]
+"next field" = ["następne pole", "(przejdź|idź) do następnego pola"]
+"previous field" = ["poprzednie pole", "(przejdź|idź) do poprzedniego pola"]
+"bigger numbers" = ["większe (numery|numerki)", "powiększ (numery|numerki)"]
+"smaller numbers" = ["mniejsze (numery|numerki)", "zmniejsz (numery|numerki)"]
+"right click {n}" = ["kliknij prawym [przyciskiem ][myszy ][na |w ][numer ]{n}"]
+"close the duplicate tabs" = ["zamknij [wszystkie ](zduplikowane|powtórzone|podwójne) (karty|zakładki)"]
+"close all the {x} tabs" = ["zamknij wszystkie (karty|zakładki) {x}"]
+"next page" = ["[przejdź |idź ][na |do ](następnej strony|następną stronę)", "następna strona"]
+"previous page" = ["[przejdź |idź |wróć ][na |do ](poprzedniej strony|poprzednią stronę)", "poprzednia strona"]
+"go to page {n}" = ["(przejdź|idź) (do strony|na stronę) {n}", "strona {n}"]
+"load more" = ["(załaduj|wczytaj|pokaż) więcej [wyników|produktów]"]
+"back to the results" = ["[wróć |wracaj ](do wyników|do wyników wyszukiwania)"]
+"what's the cheapest one" = ["(który|która|które) [z nich |tu ]jest (najtańszy|najtańsza|najtańsze)", "najtańszy"]
+"what's the best rated one" = ["(który|która|które) [z nich ](jest najlepiej oceniany|jest najlepiej oceniana|ma najlepsze oceny|ma najlepsze opinie)"]
+"open the cheapest one" = ["otwórz (najtańszy|najtańszą|najtańsze)"]
+"open the best rated one" = ["otwórz (najlepiej oceniany|najlepiej ocenianą|najlepiej oceniane)"]
+"sort by price" = ["(posortuj|sortuj) [wyniki ](według ceny|po cenie)"]
+"cheapest first" = ["(najtańsze|od najtańszych) [najpierw|na górze]"]
+"most expensive first" = ["(najdroższe|od najdroższych) [najpierw|na górze]"]
+"best rated first" = ["najlepiej oceniane [najpierw|na górze]", "(posortuj|sortuj) (według ocen|po ocenach)"]
+"newest first" = ["(najnowsze|od najnowszych) [najpierw|na górze]"]
+"clear all filters" = ["(wyczyść|usuń|skasuj) wszystkie filtry"]
+"search this site for {words}" = ["(szukaj|poszukaj|wyszukaj) (na tej stronie internetowej|na tej witrynie|w tym sklepie) {words}"]
+"find {words} on this page" = ["(znajdź|szukaj|poszukaj) na tej stronie {words}", "znajdź {words} na tej stronie"]
+"what's missing in this form" = ["czego brakuje w (tym formularzu|formularzu)", "co muszę [tu |tutaj ]jeszcze wypełnić"]
+"why won't this page load" = ["(dlaczego|czemu) (ta strona|strona) się nie ładuje"]
+"is this site down" = ["czy (ta strona|strona) (nie działa|leży|padła)"]
+"check this order" = ["sprawdź (to zamówienie|zamówienie) [zanim zapłacę]"]
+"what's in my cart" = ["co (jest|mam) w (koszyku|moim koszyku)"]
+"are there any hidden fees" = ["czy są [tu |tutaj |jakieś ]ukryte (opłaty|koszty)"]
+"how many tabs do i have open" = ["ile (kart|zakładek) (mam otwartych|jest otwartych)"]
+"close the other tabs" = ["zamknij (inne|pozostałe|wszystkie inne|wszystkie pozostałe) (karty|zakładki)"]
+"go to {site}" = ["szukaj (na|w) {site}"]
+"remind me in {n} hours to {words}" = ["przypomnij mi za {n} (godzinę|godziny|godzin) [o |żeby ]{words}"]
+"close the {x} tab" = ["zamknij kartę [z ]{x}"]
+"this is a game" = ["to [jest ]gra"]
+"this is not a game" = ["to nie [jest ]gra", "to nie jest żadna gra"]
+"how much health do i have" = ["ile [ja ]mam [jeszcze ](życia|zdrowia|punktów życia|hp)", "ile [jeszcze ]zostało mi (życia|zdrowia)", "ile (życia|zdrowia|hp) mi zostało"]
+"how much money do i have" = ["ile [ja ]mam [jeszcze ](pieniędzy|kasy|złota|forsy)"]
+"what's the score" = ["jaki [jest |mamy ]wynik", "ile jest w meczu"]
+"when do i respawn" = ["kiedy się (odrodzę|odradzam|zrespię)", "za ile się (odrodzę|odradzam|zrespię)"]
+"tell me when i respawn" = ["(powiedz mi|daj [mi ]znać) (kiedy|gdy|jak) się (odrodzę|zrespię)"]
+"go back" = ["wróć", "wstecz", "cofnij się [o stronę]", "wrócić do poprzedniej strony", "cofnij się do poprzedniej strony", "idź wstecz", "wróć się", "z powrotem"]
+"go forward" = ["(idź|przejdź) (dalej|do przodu|naprzód)", "do przodu"]
+"refresh" = ["(odśwież|odświeżyć|przeładuj|przeładować) [stronę|tę stronę|kartę|to]", "(załaduj|wczytaj) stronę (ponownie|jeszcze raz|od nowa)"]
+"show numbers" = ["(pokaż|pokazać|wyświetl|włącz) [mi ](numery|numerki|cyferki)"]
+"hide numbers" = ["(ukryj|ukryć|schowaj|wyłącz) (numery|numerki|cyferki)"]
+"grid" = ["(pokaż|włącz|wyświetl) siatkę", "siatka"]
+"scroll down" = ["(przewiń|przewinąć|zjedź|zjechać|scrolluj|przesuń|zescrolluj) [trochę |jeszcze |jeszcze trochę |troszkę |kawałek ](w dół|niżej)", "(zjedź|przewiń) (trochę|kawałek)",
+    "[trochę |jeszcze |jeszcze trochę |troszkę ]niżej", "[trochę |jeszcze ]w dół", "przewiń (niżej|w dół) (trochę|jeszcze)"]
+"scroll up" = ["(przewiń|przewinąć|wjedź|podjedź|scrolluj|przesuń|zescrolluj) [trochę |jeszcze |jeszcze trochę |troszkę |kawałek ](w górę|do góry|wyżej)", "[trochę |jeszcze |jeszcze trochę |troszkę ]wyżej",
+    "[trochę |jeszcze ](w górę|do góry)"]
+"scroll to the top" = ["[(przewiń|zjedź|wjedź|wróć|idź|przejdź|scrolluj) ](na samą górę|na górę [strony]|na sam początek|na początek [strony]|do początku [strony]|na szczyt strony)", "wróć do góry"]
+"scroll to the bottom" = ["[(przewiń|zjedź|idź|przejdź|scrolluj) ](na sam dół [strony]|na dół [strony]|na sam koniec|na koniec [strony]|do końca [strony])"]
+"keep scrolling" = ["(przewijaj|scrolluj) [dalej|cały czas|sam|powoli|bez przerwy]", "(przewijaj|scrolluj) (aż|dopóki nie) powiem (stop|dość|przestań)"]
+"faster" = ["[trochę ]szybciej", "przyspiesz [trochę]"]
+"slower" = ["[trochę ]wolniej", "zwolnij [trochę]"]
+"that's enough" = ["wystarczy", "starczy", "tyle wystarczy", "to wystarczy", "[tu|tutaj] jest dobrze", "tu dobrze"]
+"next song" = ["(następna|kolejna) (piosenka|melodia)", "następny (utwór|kawałek)", "(puść|włącz|odtwórz|daj) (następną|kolejną) (piosenkę|melodię)", "(puść|włącz|odtwórz|daj) (następny|kolejny) (utwór|kawałek)",
+    "(pomiń|przewiń|przeskocz) (tę |)piosenkę", "(pomiń|przeskocz) (ten |)utwór"]
+"previous song" = ["poprzednia piosenka", "poprzedni utwór", "(puść|włącz|odtwórz|daj|wróć do) (poprzednią piosenkę|poprzedni utwór|poprzedniej piosenki)"]
+"pause" = ["pauza", "(zapauzuj|spauzuj|zapauzować|wstrzymaj|wstrzymać) [to|muzykę|piosenkę|film|wideo|filmik|odtwarzanie|utwór|podcast]",
+    "(zatrzymaj|zatrzymać) [tę |ten |to ](muzykę|piosenkę|film|wideo|filmik|odtwarzanie|utwór|podcast)", "(zrób|daj|włącz) pauzę"]
+"resume" = ["(wznów|wznowić|odpauzuj) [to|muzykę|piosenkę|film|wideo|filmik|odtwarzanie|utwór|podcast]", "(graj|odtwarzaj|puść) dalej", "kontynuuj (odtwarzanie|muzykę|film)", "puść [to ]dalej"]
+"mute" = ["(wycisz|wyciszyć) [to|dźwięk|muzykę|film|wszystko|komputer]", "(wyłącz|wyłączyć) dźwięk", "bez dźwięku"]
+"unmute" = ["(włącz|włączyć|przywróć) [z powrotem |znowu ]dźwięk", "(wyłącz|cofnij) wyciszenie", "odcisz"]
+"volume up" = ["(podgłośnij|podgłośnić|pogłośnij|pogłośnić|zgłośnij) [to |trochę |to trochę ][dźwięk|muzykę|głośność|głos|film|to] [trochę|bardziej]", "(to|muzykę) [trochę ](podgłośnić|pogłośnić)",
+    "(zrób|daj|puść) [to |muzykę ][trochę ]głośniej", "(muzyka|muzykę|dźwięk) [trochę ]głośniej", "[trochę |jeszcze ]głośniej", "(zwiększ|zwiększyć) głośność [trochę]"]
+"volume down" = ["(przycisz|przyciszyć|ścisz|ściszyć) [to |trochę |to trochę ][dźwięk|muzykę|głośność|głos|film|to] [trochę|bardziej]", "(to|muzykę) [trochę ](ściszyć|przyciszyć)",
+    "(zrób|daj|puść) [to |muzykę ][trochę ]ciszej", "(muzyka|muzykę|dźwięk) [trochę ]ciszej", "[trochę |jeszcze ]ciszej", "(zmniejsz|zmniejszyć) głośność [trochę]"]
+"volume to {n}" = ["[(ustaw|ustawić|daj|zmień|zrób|podgłośnij|ścisz|przycisz|zwiększ|zmniejsz) ]głośność (na|do) {n} [procent|procenta|procentów]", "głośność {n} [procent]",
+    "(podgłośnij|ścisz|przycisz) (na|do) {n} [procent|procentów]"]
+"minimize" = ["(zminimalizuj|zminimalizować|minimalizuj) [to|okno|to okno]", "(schowaj|zwiń) (okno|to okno)"]
+"maximize" = ["(zmaksymalizuj|zmaksymalizować|maksymalizuj) [to|okno|to okno]", "powiększ (okno|to okno)"]
+"full screen" = ["[(włącz|włączyć|daj|zrób|przejdź na|przejdź w|pokaż) ][to |film |wideo ](pełny ekran|pełen ekran)",
+    "[(włącz|daj|pokaż|puść|zrób) ][to |film |wideo ]na (pełny ekran|pełen ekran|cały ekran|pełnym ekranie|całym ekranie)", "tryb pełnoekranowy"]
+"exit full screen" = ["(wyłącz|wyłączyć|zamknij|zakończ|opuść) (pełny ekran|tryb pełnoekranowy)", "(wyjdź|wyjść) z (pełnego ekranu|trybu pełnoekranowego)"]
+"undo" = ["(cofnij|cofnąć) [to|ostatnią zmianę|tę zmianę|ostatnią rzecz]", "odkręć to", "przywróć jak było"]
+"close this tab" = ["(zamknij|zamykaj|zamknąć) (tę |tą |bieżącą |)(kartę|zakładkę)"]
+"next tab" = ["(następna|kolejna) (karta|zakładka)", "(przejdź|idź|przełącz|przełącz się) (do|na) (następnej|następną|kolejnej|kolejną) (karty|kartę|zakładki|zakładkę)"]
+"previous tab" = ["poprzednia (karta|zakładka)", "(przejdź|idź|wróć|przełącz|przełącz się) (do|na) (poprzedniej|poprzednią) (karty|kartę|zakładki|zakładkę)"]
+"play the first one" = ["(puść|włącz|odtwórz|otwórz|odpal) [ten |tę |to ](pierwszy|pierwszą|pierwsze|pierwszy film|pierwszy filmik|pierwszą piosenkę|pierwsze wideo)"]
+"play the second one" = ["(puść|włącz|odtwórz|otwórz|odpal) [ten |tę |to ](drugi|drugą|drugie|drugi film|drugi filmik|drugą piosenkę|drugie wideo)"]
+"move it to the other screen" = ["(przenieś|przenieść|przesuń|przerzuć|daj) (to|okno|to okno|je) na (drugi|inny|drugim) (ekran|monitor)"]
+"take a screenshot" = ["(zrób|zrobić|wykonaj) [mi ](zrzut ekranu|zrzut|screena|screenshota|screenshot|screen|skrina)", "zrzut ekranu", "screenshot"]
+"show the desktop" = ["(pokaż|pokazać) [mi ]pulpit", "(zminimalizuj|minimalizuj) wszystko", "(zminimalizuj|zwiń|schowaj) wszystkie okna"]
+"search {site} for {words}" = ["(szukaj|szukać|poszukaj|poszukać|wyszukaj|wyszukać|znajdź|znaleźć) [mi ](na|w) {site} {words}", "(szukaj|szukać|poszukaj|poszukać|wyszukaj|wyszukać|znajdź|znaleźć) [mi ]{words} (na|w) {site}"]
+"search google for {words}" = ["(wygoogluj|wygooglaj|wygugluj|zgoogluj) [mi ]{words}", "wygugluj {words}", "wyszukaj w google {words}"]
+"search for {words}" = ["(szukaj|szukać|poszukaj|poszukać|wyszukaj|wyszukać) [mi ]{words}", "(szukaj|szukać|poszukaj|poszukać|wyszukaj|wyszukać) [mi ](w internecie|w sieci|w necie) {words}", "(szukaj|szukać|poszukaj|poszukać|wyszukaj|wyszukać) [mi ]{words} (w internecie|w sieci|w necie)"]
+"set a timer for {n} seconds" = ["(ustaw|ustawić|nastaw|nastawić|włącz|włączyć|uruchom|zrób|daj) [mi ](minutnik|timer|stoper) na {n} (sekundę|sekundy|sekund)", "(minutnik|timer) [na] {n} (sekundy|sekund)",
+    "odliczaj {n} (sekundy|sekund)"]
+"set a timer for {n} minutes" = ["(ustaw|ustawić|nastaw|nastawić|włącz|włączyć|uruchom|zrób|daj) [mi ](minutnik|timer|stoper) na {n} [minutę|minuty|minut]", "(minutnik|timer) [na] {n} [minutę|minuty|minut]",
+    "odliczaj {n} (minuty|minut)"]
+"set a timer for {n} hours" = ["(ustaw|ustawić|nastaw|nastawić|włącz|włączyć|uruchom|zrób|daj) [mi ](minutnik|timer|stoper) na {n} (godzinę|godziny|godzin)", "(minutnik|timer) [na] {n} (godzinę|godziny|godzin)"]
+"set a timer for {n} minutes for {words}" = ["(ustaw|ustawić|nastaw|nastawić|włącz|włączyć|uruchom|zrób|daj) [mi ](minutnik|timer|stoper) na {n} (minutę|minuty|minut) (na|do|dla) {words}",
+    "(minutnik|timer) na {n} (minutę|minuty|minut) (na|do|dla) {words}"]
+"wake me at {n}" = ["(obudź|obudzić|zbudź) mnie o [godzinie ]{n} [00]"]
+"set an alarm for {n}" = ["(ustaw|ustawić|nastaw|nastawić|włącz|zrób|daj) [mi ](budzik|alarm) na [godzinę ]{n} [00]", "(budzik|alarm) na [godzinę ]{n} [00]"]
+"remind me in {n} minutes to {words}" = ["(przypomnij|przypomnieć) mi za {n} (minutę|minuty|minut) [o tym] [żeby|aby|by|o|że] {words}", "za {n} (minutę|minuty|minut) przypomnij mi [żeby|aby|by|o|że] {words}"]
+"close {x}" = ["(zamknij|zamykaj|zamknąć) [mi |proszę ][okno |program |aplikację ]{x}", "(zamknij|zamykaj|zamknąć) (okno) z {x}"]
+"click {x}" = ["(kliknij|kliknąć|klikaj|naciśnij|nacisnąć|wciśnij|wcisnąć|stuknij) [w |na |przycisk |w przycisk |na przycisk |ikonę |link |w link |przycisk z napisem ]{x}"]
+"go to {x}" = ["(przejdź|przejść|idź|pójdź|wejdź|wejść|wróć|wrócić|przełącz się|przełącz) (do|na) [karty |kartę |zakładki |zakładkę |okna |okno |strony |stronę ]{x}", "(wejdź|wejść) w {x}"]
+"open {x}" = ["(otwórz|otwieraj|otworzyć|odpal|odpalić|uruchom|uruchomić) [mi |proszę ][program |aplikację |stronę |kartę |zakładkę ]{x}"]
+"be quiet" = ["cisza", "(bądź|siedź) cicho", "cicho [bądź]", "zamknij się", "zamilcz", "nic nie mów", "nie (mów|odzywaj się|gadaj)", "tryb cichy", "przymknij się", "zamknij (dziób|mordę|gębę|buzię|jadaczkę)", "stul (dziób|pysk)", "ucisz się"]
+"you can talk again" = ["możesz (znowu |już |znów |)(mówić|gadać|się odzywać)", "mów znowu", "odezwij się"]
+"hold on a second" = ["(chwila|chwilę|chwilkę|chwileczkę|moment|momencik|sekunda|sekundę|sekundkę|minutka)", "(poczekaj|zaczekaj|czekaj) (chwilę|chwilkę|chwileczkę|moment|momencik|sekundę|sekundkę|minutę)",
+    "daj mi (chwilę|chwilkę|sekundę|moment|minutę)"]
+"say that again" = ["(powtórz|powtórzyć) [to|to jeszcze raz|jeszcze raz|ostatnie]", "powiedz [to ]jeszcze raz", "co (powiedziałeś|powiedziałaś|mówiłeś|mówiłaś)"]
+"go on" = ["(mów|opowiadaj|czytaj) dalej", "kontynuuj", "co (chciałeś|chciałaś) powiedzieć", "a (co z resztą|reszta)", "dokończ [to ]co (mówiłeś|mówiłaś)"]
+"i'm back" = ["już jestem", "[już ](wróciłem|wróciłam)", "[już ]jestem z powrotem", "jestem znowu"]
+"type everything i say" = ["(pisz|zapisuj|wpisuj|notuj) [wszystko ][to ]co (mówię|powiem)", "dyktowanie", "(włącz|zacznij|rozpocznij) dyktowanie", "tryb dyktowania", "(będę|chcę) (dyktować|dyktował|dyktowała)", "dyktuję"]
+"done" = ["gotowe", "skończone", "(skończyłem|skończyłam)", "koniec [dyktowania]", "(zakończ|wyłącz|skończ) dyktowanie", "to (wszystko|koniec)"]
+"scratch that" = ["(usuń|usunąć|skasuj|wykasuj|wykreśl|wymaż) (to|ostatnie|to ostatnie|ostatnie zdanie|ostatnie słowa)"]
+"you do the rest" = ["[teraz ](zrób|dokończ) [ty ]resztę", "[teraz ]ty (zrób|dokończ) resztę", "resztę (zrób|dokończ) ty", "(zrób|dokończ) pozostałe"]
+"watch me do the first one" = ["ja zrobię (pierwszy|pierwszą|pierwsze) a ty (resztę|zrób resztę|zrobisz resztę)", "(patrz|zobacz|popatrz) jak robię (pierwszy|pierwszą|pierwsze)"]
+"hang up" = ["do widzenia", "do zobaczenia", "do jutra", "do usłyszenia", "na razie", "pa [pa]", "dobranoc", "rozłącz [się]", "(zakończ|skończ) rozmowę", "koniec rozmowy", "wyłącz się", "przestań słuchać"]
+"check this before i send it" = ["sprawdź (to|tego maila|ten mail|tę wiadomość|mojego maila|moją wiadomość) zanim (to |go |ją |)wyślę", "sprawdź (to|tego maila|ten mail|tę wiadomość|mojego maila|moją wiadomość) przed wysłaniem",
+    "(czy |)(są|mam) [tu |tutaj |jakieś ]błędy w (tym|tym mailu|tej wiadomości|moim mailu|mojej wiadomości)", "(czy |)mogę to [już |tak ]wysłać", "czy to [już ]można [tak ]wysłać"]
+"wake me {when}" = ["(obudź|obudzić|zbudź) mnie {when}", "{when} (obudź|zbudź) mnie"]
+"set an alarm for {when}" = ["(ustaw|ustawić|nastaw|nastawić|włącz|zrób|daj) [mi ](budzik|alarm) {when}", "(budzik|alarm) {when}"]
+"remind me {when} to {words}" = ["(przypomnij|przypomnieć) mi {when} (o tym żeby|o tym że|żeby|aby|by|o|że) {words}", "{when} przypomnij mi (o tym żeby|o tym że|żeby|aby|by|o|że) {words}"]
+snooze = ["drzemka", "(włącz|włączyć|ustaw|daj) drzemkę", "(przypomnij mi|obudź mnie) (później|trochę później)"]
+"{n} more minutes" = ["jeszcze {n} (minutę|minuty|minut|minutek)", "{n} (minutę|minuty|minut) (dłużej|więcej)", "przypomnij mi (znowu|ponownie|jeszcze raz) za {n} (minutę|minuty|minut)"]
+"wake me in {n} minutes" = ["(obudź|obudzić|zbudź) mnie za {n} (minutę|minuty|minut)", "za {n} (minutę|minuty|minut) (obudź|zbudź) mnie"]
+"turn off the alarm" = ["(wyłącz|wyłączyć|zatrzymaj|zatrzymać) [ten ](budzik|alarm)"]
+"add {items} to my shopping list" = ["(dodaj|dodać|dopisz|dopisać|dorzuć|wrzuć) {items} do [mojej |naszej ]listy zakupów", "(wpisz|wpisać|zapisz|zapisać|wrzuć|dopisz) {items} na [moją |naszą ]listę zakupów", "(dodaj|dodać|dopisz|dopisać|dorzuć) do [mojej |naszej ]listy zakupów {items}"]
+"take {items} off my shopping list" = ["(usuń|usunąć|skreśl|skreślić|wykreśl|wykreślić|skasuj|zdejmij) {items} z [mojej |naszej ]listy zakupów", "(usuń|usunąć|skreśl|skreślić|wykreśl|wykreślić|skasuj) z [mojej |naszej ]listy zakupów {items}"]
+"what's on my shopping list" = ["co (jest|mam|mamy) na [mojej |naszej ]liście zakupów", "(pokaż|pokazać|przeczytaj|przeczytać|czytaj) [mi ][moją |naszą ]listę zakupów", "co (mam|muszę|mamy|musimy) kupić"]
+"clear my shopping list" = ["(wyczyść|wyczyścić|opróżnij|opróżnić) [moją |naszą |całą ]listę zakupów", "(usuń|usunąć|skreśl|skreślić|wykreśl|skasuj) wszystko z [mojej |naszej ]listy zakupów"]
+"put this window on the left" = ["[to ]okno (w lewo|na lewo|po lewej|na lewą stronę)", "(przesuń|przenieś|przyciągnij|ustaw|daj) [to ]okno (w lewo|na lewo|po lewej [stronie]|na lewą (stronę|połowę) [ekranu])"]
+"put this window on the right" = ["[to ]okno (w prawo|na prawo|po prawej|na prawą stronę)", "(przesuń|przenieś|przyciągnij|ustaw|daj) [to ]okno (w prawo|na prawo|po prawej [stronie]|na prawą (stronę|połowę) [ekranu])"]
+"dark mode on" = ["[(włącz|włączyć|ustaw|daj|przełącz na|przejdź na) ](tryb ciemny|ciemny tryb)"]
+"light mode" = ["[(włącz|włączyć|ustaw|daj|przełącz na|przejdź na) ](tryb jasny|jasny tryb)", "(wyłącz|wyłączyć) (tryb ciemny|ciemny tryb)"]
+"mute my mic" = ["(wycisz|wyciszyć|wyłącz|wyłączyć) [mi |mój ](mikrofon|mikrofonu)"]
+"unmute my mic" = ["(włącz|włączyć) [z powrotem |znowu |mój |mi ]mikrofon", "(odcisz|odciszyć) [mój ]mikrofon", "(wyłącz|cofnij) wyciszenie mikrofonu"]
+"open my newest download" = ["(otwórz|otworzyć|pokaż) [mi ](ostatni|najnowszy|ostatnio) pobrany plik", "(otwórz|otworzyć|pokaż) [mi ][moje ](ostatnie|najnowsze) pobranie", "(otwórz|otworzyć) to co (ostatnio pobrałem|ostatnio pobrałam|się ostatnio pobrało)"]
+"lock the pc" = ["(zablokuj|zablokować) [mój |mi ](komputer|pc|ekran|laptop|laptopa)"]
+"empty the recycle bin" = ["(opróżnij|opróżnić|wyczyść|wyczyścić) kosz"]
+"restart the pc" = ["(zrestartuj|zrestartować|zresetuj) [mój |ten ](komputer|pc|laptop|laptopa)", "(uruchom|uruchomić) ponownie [mój |ten ](komputer|pc|laptop|laptopa)", "(uruchom|uruchomić) [mój |ten ](komputer|pc|laptop|laptopa) ponownie"]
+"shut down the pc" = ["(wyłącz|wyłączyć|zamknij) [mój |ten ](komputer|pc|laptop|laptopa)"]
+"summarize this" = ["(streść|streścić|podsumuj|podsumować) [mi ][krótko ](to|tę stronę|ten tekst|ten artykuł)", "o czym (jest ta strona|jest ten tekst|jest ten artykuł|to jest)"]
+"what's the weather" = ["jaka [jest |będzie ][dziś |dzisiaj ]pogoda", "jaka [jest |będzie ]pogoda (dziś|dzisiaj)", "pogoda [na dziś|na dzisiaj|dziś|dzisiaj]", "prognoza pogody"]
+"what's the weather tomorrow" = ["jaka [jest |będzie ]jutro pogoda", "jaka [jest |będzie ]pogoda [na ]jutro", "jaka pogoda będzie jutro", "[prognoza ](pogoda|pogody) [na ]jutro"]
+"clip that" = ["(zrób|zrobić|nagraj|zapisz) [z tego ](klip|klipa)", "(zrób|nagraj|zapisz) (klip|klipa) z tego", "(sklipuj|zklipuj) to"]
+"go live" = ["(rozpocznij|rozpocząć|zacznij|uruchom|włącz|odpal) [mój |moją ](stream|streama|transmisję|transmisję na żywo|live'a)", "(wejdź|wejść) na (żywo|live'a)"]
+"end the stream" = ["(zakończ|zakończyć|skończ|zatrzymaj|wyłącz) [mój |moją |tę |ten ](stream|streama|transmisję|transmisję na żywo|live'a)"]
+"switch to the {x} scene" = ["przełącz [się ]na scenę {x}", "(zmień|zmienić|przełącz|przełączyć) scenę na {x}", "(pokaż|daj|włącz|ustaw) scenę {x}", "scena {x}"]
+"follow this video with me" = ["(przejdź|przejdźmy|przerób|przeróbmy|zrób|zróbmy) ze mną ten (film|filmik|poradnik|tutorial)", "(przejdź|przejdźmy) ze mną przez ten (film|filmik|poradnik|tutorial)", "(poprowadź|prowadź|przeprowadź) mnie [krok po kroku ]przez ten (film|filmik|poradnik|tutorial)"]
+"free up space" = ["(zwolnij|zwolnić) [trochę |mi ](miejsce|miejsca) [na dysku]", "(zrób|zrobić) [mi |trochę |więcej ](miejsce|miejsca) na dysku", "(odzyskaj|odzyskać) miejsce [na dysku]"]
+"play some music" = ["(puść|puścić|zagraj|graj|włącz|włączyć|odtwórz) [mi ][jakąś |trochę ](muzykę|muzyki)", "(puść|zagraj|włącz) [mi ](coś do słuchania|jakąś muzyczkę)"]
+"play {x} on spotify" = ["(puść|puścić|zagraj|graj|włącz|włączyć|odtwórz|odtwarzaj) [mi |trochę ]{x} (na|w|przez|ze) (spotify|spotifaju|spotifaj)", "(na|w) (spotify|spotifaju) (puść|zagraj|włącz|odtwórz) [mi ]{x}"]
+"be quiet for {n} minutes" = ["(bądź|siedź) cicho [przez ]{n} (minutę|minuty|minut)", "(nic nie mów|nie odzywaj się) przez {n} (minutę|minuty|minut)", "cisza (na|przez) {n} (minutę|minuty|minut)"]
+"be quiet for {n} hours" = ["(bądź|siedź) cicho [przez ]{n} (godzinę|godziny|godzin)", "(nic nie mów|nie odzywaj się) przez {n} (godzinę|godziny|godzin)", "cisza (na|przez) {n} (godzinę|godziny|godzin)"]
+"be silent from now on" = ["od teraz (cisza|bądź cicho|siedź cicho|bez dźwięku|nic nie mów)", "(bądź|siedź) od teraz cicho", "(bądź|siedź) cicho od teraz", "(włącz|włączyć) (tryb cichy|cichy tryb)"]
+"play {x}" = ["(puść|puścić|zagraj|graj|odtwórz|odtworzyć|odtwarzaj) [mi |trochę ]{x}"]
+"is there a new version of you" = ["[czy ](jest|wyszła) [już ][jakaś ]nowa wersja [ciebie|terppilota]", "[czy ]masz [już ][jakąś ](nową wersję|aktualizację)", "[czy ]jest [dla ciebie |jakaś ]aktualizacja [dla ciebie|terppilota]", "(jaką masz wersję|jaka to wersja|którą masz wersję)"]
+"what's new in this version" = ["co [jest |mamy ]nowego w (tej|nowej|najnowszej) wersji", "co się zmieniło w (tej|nowej|najnowszej) wersji"]
+"update yourself" = ["(zaktualizuj|zaktualizować|aktualizuj) (się|siebie|terppilota)", "(pobierz|ściągnij|zainstaluj) swoją nową wersję", "(pobierz|ściągnij|zainstaluj) nową wersję terppilota"]
+"cover the important words and test me" = ["(zakryj|zasłoń|ukryj) (ważne|najważniejsze) słowa i (przepytaj mnie|odpytaj mnie|mnie przepytaj|mnie odpytaj)"]
+"quiz me" = ["(przepytaj|przepytać|odpytaj|odpytać|przetestuj) mnie [z tego]"]
+"test me on what i missed" = ["(przepytaj|odpytaj) mnie z (moich błędów|tego czego nie wiedziałem|tego czego nie wiedziałam)", "powtórz (moje błędy|ze mną moje błędy)"]
+"give me a hint" = ["(daj|podaj) [mi ][jakąś |małą ](wskazówkę|podpowiedź)", "podpowiedz [mi]", "(wskazówka|podpowiedź)"]
+"i don't know" = ["nie wiem [tego]", "nie mam [zielonego ]pojęcia", "nie pamiętam [tego]"]
+"skip the ad" = ["pomiń reklamę", "przewiń reklamę"]
+"skip ahead {n} seconds" = ["przewiń [o ]{n} (sekund|sekundy) do przodu", "{n} (sekund|sekundy) do przodu"]
+"rewind {n} seconds" = ["(cofnij|przewiń) [o ]{n} (sekund|sekundy) do tyłu", "cofnij o {n} (sekund|sekundy)"]
+"start the video over" = ["(odtwórz|puść) (film|wideo) od początku", "(film|wideo) od początku"]
+"volume to 100" = ["[ustaw ]głośność na (maksimum|maksa)", "głośność na (pełną|cały regulator)"]
+"set a timer for half an hour" = ["(ustaw|nastaw) (minutnik|timer) na pół godziny", "(minutnik|timer) na pół godziny"]
+"set a timer for 90 minutes" = ["(ustaw|nastaw) (minutnik|timer) na półtorej godziny", "(minutnik|timer) na półtorej godziny"]
+"remind me in 30 minutes to {words}" = ["przypomnij mi za pół godziny [o |żeby ]{words}"]
+"cancel the timer" = ["(anuluj|wyłącz|zatrzymaj|skasuj) (minutnik|timer)"]
+"how long is left on the timer" = ["ile (zostało|czasu zostało) na (minutniku|timerze)", "ile jeszcze na (minutniku|timerze)"]
+"turn off my camera" = ["wyłącz [moją ](kamerę|kamerkę)"]
+"turn on my camera" = ["włącz [moją ](kamerę|kamerkę)"]
+"leave the call" = ["opuść rozmowę", "opuść spotkanie", "opuść połączenie", "zakończ spotkanie", "zakończ połączenie"]
+
+[pl.says]
+"I asked Hermes to stop. Work already done may remain." = "Do agenta Hermes wysłano prośbę o zatrzymanie pracy. Efekty dotychczasowej pracy mogą pozostać."
+"Hermes is still working." = "Hermes nadal pracuje."
+"Hermes had already finished." = "Hermes już skończył."
+"There is no active Hermes turn here to stop." = "Hermes nie wykonuje tu teraz żadnego zadania, które można zatrzymać."
+"You have a reminder." = "Masz przypomnienie."
+"While others saw your screen: {}" = "Gdy inni widzieli twój ekran: {}"
+"This comes from your phone." = "To przyszło z twojego telefonu."
+"Asked from the phone {}." = "Pytanie z telefonu {}."
+"That's a game, and I never press or type in one. If it isn't, say: this is not a game." = "To jest gra, a w grach niczego nie naciskam ani nie piszę. Jeśli to nie gra, powiedz: to nie jest gra."
+"{} is a game now. I leave it alone." = "„{}” to teraz gra. Nie ruszam jej."
+"{} is not a game. I work in it as usual." = "„{}” to nie gra. Pracuję tam jak zwykle."
+"You have {} health." = "Masz {} zdrowia."
+"You are back." = "Znowu jesteś w grze."
+"You are alive." = "Żyjesz."
+"You are dead until the next round." = "Nie żyjesz do następnej rundy."
+"You lead {} to {}, in round {}." = "Prowadzicie {} do {}, runda {}."
+"You are behind, {} to {}, in round {}." = "Przegrywacie {} do {}, runda {}."
+"It is {} all, in round {}." = "Remis, po {}, runda {}."
+"Okay, I go on leaving it alone." = "Dobrze, dalej tego nie ruszam."
+"That did not work: {}." = "To się nie udało: {}."
+"That did not work: it does not scroll any further that way." = "W tę stronę nie da się już dalej przewinąć."
+"On it." = "Już się robi."
+"Working on it." = "Pracuję nad tym."
+"Bear with me." = "Jeszcze chwilka."
+"Nearly there." = "Prawie gotowe."
+"Let me check." = "Już sprawdzam."
+"Looking it up." = "Już szukam."
+"One sec, checking." = "Sekunda, sprawdzam."
+"Hmm, let me think." = "Hmm, niech pomyślę."
+"Good question. Give me a second." = "Dobre pytanie. Daj mi sekundę."
+"Let me think about that." = "Muszę się chwilę zastanowić."
+"It's all typed in and ready on {}. It says: \"{}\" Should I press {}?" = "Wszystko jest wpisane, miejsce: {}. Treść: \"{}\" Chcę nacisnąć: {}. Czy mam to zrobić?"
+"It's all typed in and ready. It says: \"{}\" Should I press {}?" = "Wszystko jest wpisane. Treść: \"{}\" Chcę nacisnąć: {}. Czy mam to zrobić?"
+"Should I send \"{}\" in {}?" = "Chcę wysłać \"{}\", miejsce: {}. Czy mam to zrobić?"
+"Should I type \"{}\" in {}?" = "Chcę wpisać \"{}\", miejsce: {}. Czy mam to zrobić?"
+"It says: {} Should I press {}?" = "Jest tam napisane: {} Chcę nacisnąć: {}. Czy mam to zrobić?"
+"Should I press {}?" = "Chcę nacisnąć: {}. Czy mam to zrobić?"
+"Should I open {}?" = "Chcę otworzyć: {}. Czy mam to zrobić?"
+"This is not in your request: {}." = "Tego nie ma w twoim poleceniu: {}."
+"{}. Should I?" = "{}. Czy mam to zrobić?"
+"{}. Should I let it do that?" = "{}. Czy mam to zrobić?"
+"{} wants something." = "{} czegoś chce."
+"Something changed there meanwhile." = "W międzyczasie coś się tam zmieniło."
+"That was quick. Read it first, and then yes once more." = "Szybko poszło. Najpierw to przeczytaj, a potem powiedz tak jeszcze raz."
+"Stopped. {} step had already run." = "Zatrzymane. Wykonany wcześniej krok: {}."
+"Stopped. {} steps had already run." = "Zatrzymane. Kroki wykonane wcześniej: {}."
+"Stopped before I changed anything." = "Zatrzymane, zanim cokolwiek się zmieniło."
+"Stopped in the middle of a step, so part of it may be there." = "Zatrzymane w połowie kroku, więc część mogła już zostać zrobiona."
+"Stopped in the middle of a step, so part of it may be there. Say undo that and I take it back." = "Zatrzymane w połowie kroku, więc część mogła już zostać zrobiona. Powiedz cofnij to, a wszystko wróci."
+"I did not do it: {}. Nothing was sent or changed." = "Niezrobione: {}. Nic nie zostało wysłane ani zmienione."
+"Okay, I left that page alone." = "Dobrze, ta strona nie została otwarta."
+"I did not do it: {}. What I had done before that stays." = "Niezrobione: {}. To, co było zrobione wcześniej, zostaje."
+"I did not do it: Press {}." = "Nie zostało naciśnięte: {}."
+"I did not do it: Send {} in {}." = "Nie zostało wysłane: {}, miejsce: {}."
+"I did not do it: Open {}." = "Nie zostało otwarte: {}."
+"I did not do it: {}." = "Niezrobione: {}."
+"Nothing was sent, but it still has what I filled in: {}." = "Nic nie zostało wysłane, ale wpisane dane nadal tam są: {}."
+"What I had done before that stays, and so does what I filled in: {}." = "To, co było zrobione wcześniej, zostaje, podobnie jak wpisane dane: {}."
+"a password" = "hasło"
+"Something broke on my side, so I stopped. If you do not see it done, ask me once more." = "Coś poszło nie tak po mojej stronie, więc przerywam. Jeśli nie widzisz efektu, poproś mnie jeszcze raz."
+"Something broke on my side after {} step, so I stopped. Tell me what is still missing." = "Coś poszło nie tak po mojej stronie (wykonany krok: {}), więc przerywam. Powiedz mi, czego jeszcze brakuje."
+"Something broke on my side after {} steps, so I stopped. Tell me what is still missing." = "Coś poszło nie tak po mojej stronie (wykonane kroki: {}), więc przerywam. Powiedz mi, czego jeszcze brakuje."
+"Okay, I left it as it was." = "Dobrze, wszystko zostaje tak, jak było."
+"I could not press {}: {}." = "Nie udało się nacisnąć „{}”: {}."
+"I could not fill in {}: {}." = "Nie udało się wypełnić „{}”: {}."
+"I could not choose {}: {}." = "Nie udało się wybrać „{}”: {}."
+"I could not do one of the steps: {}." = "Nie udało się wykonać jednego z kroków: {}."
+"The step before it went through." = "Poprzedni krok się udał."
+"The {} steps before it went through." = "Poprzednie kroki się udały, było ich {}."
+"Do that one yourself, or tell me another way." = "Zrób to samodzielnie albo podaj mi inny sposób."
+"it is not there any more" = "już tego tam nie ma"
+"the window changed while I was asking you" = "okno się zmieniło, zanim padła odpowiedź"
+"{} cannot be pressed right now" = "„{}” nie da się teraz nacisnąć"
+"the program did not take it" = "program tego nie przyjął"
+"the program did not answer in time" = "program nie odpowiedział na czas"
+"I did not get that step right" = "ten krok się nie udał"
+"The program did not answer in time, so I cannot tell whether that went through. If you do not see it done, ask me once more." = "Program nie odpowiedział na czas, więc nie wiem, czy to się udało. Jeśli nie widzisz efektu, poproś mnie jeszcze raz."
+"I found no way to do the rest. Say it in other words, or tell me what to press." = "Nie znam sposobu na resztę. Powiedz to innymi słowami albo powiedz mi, co nacisnąć."
+"nothing changed there" = "nic się tam nie zmieniło"
+"no window is open in front" = "na wierzchu nie ma otwartego okna"
+"the cursor is in no box" = "kursor nie stoi w żadnym polu"
+"that is a game, and I never press or type in one" = "to jest gra, a w grach niczego nie naciskam ani nie piszę"
+"Windows did not let me" = "Windows na to nie pozwolił"
+"Windows could not move {}" = "system Windows nie mógł przenieść {}"
+"Windows could not copy {}" = "system Windows nie mógł skopiować {}"
+"Windows could not move {}. {} of {} finished ({} moved, {} copied)" = "system Windows nie mógł przenieść {}. ukończono {} z {} (przeniesiono: {}, skopiowano: {})"
+"Windows could not copy {}. {} of {} finished ({} moved, {} copied)" = "system Windows nie mógł skopiować {}. ukończono {} z {} (przeniesiono: {}, skopiowano: {})"
+"you said stop. {} of {} finished ({} moved, {} copied)" = "zatrzymano na Twoją prośbę. ukończono {} z {} (przeniesiono: {}, skopiowano: {})"
+"I pressed {}, but the window says: {}" = "Przycisk „{}” został naciśnięty, ale w oknie jest napisane: {}"
+"I pressed {}, and the window says: {}" = "Przycisk „{}” został naciśnięty, a w oknie jest napisane: {}"
+"I pressed {}, but nothing in the window changed, so I cannot tell whether it worked." = "Przycisk „{}” został naciśnięty, ale w oknie nic się nie zmieniło, więc nie wiem, czy to zadziałało."
+"I chose {}, and in the menu it has a tick now." = "Wybrane: {}. W menu jest to teraz zaznaczone."
+"I chose {}, and in the menu its tick is gone now." = "Wybrane: {}. W menu nie jest to już zaznaczone."
+"I pressed {}, and the window closed after that, so I cannot look there any more." = "Przycisk „{}” został naciśnięty, a potem okno się zamknęło, więc nie mogę już tam zajrzeć."
+"I found no way to do that, so I changed nothing. Say it in other words, or tell me what to press." = "Nie znam na to sposobu, więc nic się nie zmieniło. Powiedz to innymi słowami albo powiedz mi, co nacisnąć."
+"I pressed {}, but {}." = "Przycisk „{}” został naciśnięty, ale {}."
+"I chose {}, but {}." = "Wybrane: {}, ale {}."
+"I did it, but {}." = "Zrobione, ale {}."
+"I do not see {} anywhere" = "nigdzie nie widzę {}"
+"{} is still there" = "{} nadal tam jest"
+"it is not the page I expected" = "to nie jest strona, która miała się otworzyć"
+"{} is still off" = "opcja „{}” jest nadal wyłączona"
+"{} is still on" = "opcja „{}” jest nadal włączona"
+"{} says {} and not {}" = "w polu „{}” jest {}, a nie {}"
+"I cannot see that it changed anything" = "nie widzę, żeby coś się zmieniło"
+"It says {} now." = "Teraz jest tam napisane: {}."
+"Tell me if that is not what you wanted." = "Powiedz mi, jeśli nie o to chodziło."
+"I did it." = "Zrobione."
+"The window does not show it, though." = "W oknie jednak tego nie widać."
+"Click into the box first" = "Najpierw kliknij w pole"
+"Dictating" = "Dyktowanie"
+"Say \"done\" to end" = "Powiedz „gotowe”, aby zakończyć"
+"Let go to type it" = "Puść, a tekst się wpisze"
+"Press the key again to end" = "Naciśnij klawisz jeszcze raz, aby zakończyć"
+"Done. {} word typed" = "Gotowe. Wpisano {} słowo"
+"Done. {} words typed" = "Gotowe. Liczba wpisanych słów: {}"
+"Was that you? Say it again, a little louder." = "Czy to twój głos? Powiedz to jeszcze raz, trochę głośniej."
+"Only the key counts for a yes. Press {} when Yes is marked." = "Jako „tak” liczy się tylko klawisz. Naciśnij {}, gdy zaznaczone jest Yes."
+"A spoken yes does not count here. Rest the mouse on Yes." = "Tutaj powiedziane „tak” się nie liczy. Przytrzymaj mysz nad Yes."
+"I heard the screen reader there. Say it again when it is quiet." = "Słychać było czytnik ekranu. Powtórz, kiedy ucichnie."
+"I cannot tell you from the screen reader. Press {}, then Alt + Y for yes." = "Nie odróżniam twojego głosu od czytnika ekranu. Naciśnij {}, a potem Alt + Y, aby potwierdzić."
+"{} is running, so it reads and I stay quiet" = "{} działa i czyta na głos, więc ja milczę"
+"{} belongs to another program, so the key stays {}" = "{} należy do innego programu, więc klawisz to nadal {}"
+"Somebody else can be heard on this PC, so this one needs a click." = "Na tym komputerze słychać kogoś jeszcze, więc tutaj potrzebne jest kliknięcie."
+"The window this was for is gone, so I did nothing." = "Okna, którego to dotyczyło, już nie ma, więc nic się nie stało."
+"You wanted {} at {}. I was closed then, or the PC was asleep." = "W planie było: {}, godzina {}. Program TerpPilot był wtedy zamknięty albo komputer był uśpiony."
+"{} was due at {}. I was closed then, or the PC was asleep." = "{}: termin minął o {}. Program TerpPilot był wtedy zamknięty albo komputer był uśpiony."
+"Okay, {}." = "Dobrze, {}."
+"Done: {}." = "Gotowe: {}."
+"{} is open already." = "Już otwarte: {}."
+"{}: time's up." = "{}: czas minął."
+"Quiet. Still working" = "Cicho. Pracuję dalej"
+"Talking again" = "Znowu mówię"
+"Listening" = "Słucham"
+"On hold. Say \"I'm back\"" = "Czekam. Powiedz „już jestem”"
+"Dictating. Say \"done\" to end" = "Dyktowanie. Powiedz „gotowe”, aby zakończyć"
+"Took that back" = "Cofnięte"
+"Stopped scrolling" = "Przewijanie zatrzymane"
+"Your turn" = "Twoja kolej"
+"Your turn: type your password." = "Twoja kolej: wpisz swoje hasło."
+"Your turn: type in the code." = "Twoja kolej: wpisz kod."
+"Your turn: show that you are human." = "Twoja kolej: potwierdź, że jesteś człowiekiem."
+"Your turn: confirm it on your phone." = "Twoja kolej: potwierdź to na telefonie."
+"Your turn: sign in." = "Twoja kolej: zaloguj się."
+"Your turn: do your part here, then say done." = "Twoja kolej: zrób tu swoją część, a potem powiedz gotowe."
+"Your turn: Windows asks whether to allow this, and only you can say yes or no." = "Twoja kolej: Windows pyta, czy na to pozwolić, i tylko ty możesz odpowiedzieć tak lub nie."
+"Your turn: this window runs as administrator, so only you can press anything in it. Say done when I should go on." = "Twoja kolej: to okno działa jako administrator, więc tylko ty możesz w nim cokolwiek nacisnąć. Powiedz gotowe, kiedy mam kontynuować."
+"Your turn: this program asks something, and only you can answer it there." = "Twoja kolej: ten program o coś pyta i tylko ty możesz tam odpowiedzieć."
+"Something else needs you now, so I let that one go." = "Teraz potrzebuje cię coś innego, więc tamto odpuszczam."
+"I waited ten minutes and let it go. Ask me again if you still want it." = "Czekam już dziesięć minut, więc to odpuszczam. Poproś mnie jeszcze raz, jeśli nadal tego chcesz."
+"The page I waited for is closed, so I let it go." = "Strona, na którą czekam, jest zamknięta, więc to odpuszczam."
+"Stopped. I do not wait for it any more." = "Zatrzymane. Już na to nie czekam."
+"You wrote {}, but that day is a {}." = "W tekście jest „{}”, ale ten dzień to {}."
+"The day {} does not exist." = "Dzień {} nie istnieje."
+"The total {} does not fit the numbers above it." = "Suma {} nie zgadza się z liczbami powyżej."
+"The total says {}, but it adds up to {}." = "Jako suma podane jest {}, ale wychodzi {}."
+"The sum {} makes {}, not {}." = "Działanie {} daje {}, a nie {}."
+"You wrote {}, but the number says {}." = "Słownie jest „{}”, ale liczba to {}."
+"It starts with {}, but it goes to {}." = "Na początku jest „{}”, ale adresatem jest {}."
+"You mention an attachment, but nothing is attached." = "Wspominasz o załączniku, ale nic nie jest załączone."
+"{} still has to be filled in." = "Trzeba jeszcze uzupełnić: {}."
+"The word {} stands there twice." = "Słowo „{}” stoi tam dwa razy."
+"The address {} looks mistyped." = "Adres {} wygląda na błędnie wpisany."
+"The subject is empty." = "Temat jest pusty."
+"It says {} in one place and {} in another." = "W jednym miejscu jest {}, a w innym {}."
+"You wrote {}, that should be {}." = "Jest „{}”, a powinno być „{}”."
+"And one more." = "I jeszcze jedno."
+"And {} more." = "I jeszcze {}."
+"Click into the text you are writing first, then ask me again." = "Najpierw kliknij w tekst, który piszesz, a potem poproś mnie jeszcze raz."
+"Dates, sums and names look right, but I could not check the spelling." = "Daty, sumy i nazwiska wyglądają dobrze, ale nie udało się sprawdzić pisowni."
+"I could not check the spelling." = "Nie udało się sprawdzić pisowni."
+"I found no mistakes." = "Nie widzę żadnych błędów."
+"I found no mistakes, but I only checked the spelling of the first part. The rest was too long." = "Nie widzę żadnych błędów, ale pisownia jest sprawdzona tylko w pierwszej części. Reszta była za długa."
+"I only checked part of the text. The rest was too long." = "Sprawdzona została tylko część tekstu. Reszta była za długa."
+"Saving..." = "Zapisuję..."
+"It is saved now." = "Teraz jest zapisane."
+"It was not saved." = "Nie zostało zapisane."
+"It was not saved: {}." = "Nie zostało zapisane: {}."
+"It was not saved after all: {}." = "Jednak nie zostało zapisane: {}."
+"I pressed {}, and nothing shows whether it worked." = "Przycisk „{}” został naciśnięty, ale nic nie pokazuje, czy to zadziałało."
+"I chose {}, and nothing shows whether it worked." = "Wybrane: {}, ale nic nie pokazuje, czy to zadziałało."
+"The file on the disk is still the old one: {}." = "Plik na dysku to nadal ten stary: {}."
+"The window still marks it as not saved." = "Okno nadal pokazuje, że to nie jest zapisane."
+"Only a part of it is in the file." = "W pliku jest tylko część tego."
+"The program ended with an error." = "Program zakończył się błędem."
+"After the page was loaded again the old text is there." = "Po ponownym wczytaniu strony jest tam stary tekst."
+"Type \"done\" to end" = "Wpisz „gotowe”, aby zakończyć"
+"Silent from now on: no microphone, no sound." = "Od teraz cisza: bez mikrofonu, bez dźwięku."
+"Press {} and type." = "Naciśnij {} i pisz."
+"Type to me." = "Pisz do mnie."
+"“Talk to me again” ends it." = "„Mów znowu” to kończy."
+"Alarms will only show, not ring." = "Budziki będą tylko widoczne, nie zadzwonią."
+"Silent is on, so the microphone stays shut." = "Tryb cichy jest włączony, więc mikrofon pozostaje wyłączony."
+"The microphone and the sounds are back." = "Mikrofon i dźwięki znowu działają."
+"Yes, {} is out, and you are on {}. Type \"what's new\" or \"update yourself\"." = "Tak, jest już wersja {}, a ty masz {}. Wpisz „co nowego w tej wersji” albo „zaktualizuj się”."
+"Your turn: do your part here, then type done." = "Twoja kolej: zrób tu swoją część, a potem wpisz gotowe."
+"Yes, {} is out, and you are on {}. Say \"what's new\" or \"update yourself\"." = "Tak, jest już wersja {}, a ty masz {}. Powiedz „co nowego w tej wersji” albo „zaktualizuj się”."
+"You are on {}, and that is the newest." = "Masz wersję {} i to jest najnowsza."
+"Okay, I stay on {}." = "Dobrze, zostaję przy wersji {}."
+"{} is here and passed its check. I close now and come back as {}." = "Wersja {} jest pobrana i przeszła kontrolę. Zamykam się teraz i wracam jako {}."
+"I'm on {} now." = "Działam teraz w wersji {}."
+"The update to {} did not work: {}. I'm on {} again, and nothing of yours has changed." = "Aktualizacja do wersji {} się nie udała: {}. Znowu działam w wersji {} i nic twojego się nie zmieniło."
+"I am at it already." = "Już nad tym pracuję."
+"I did not do it: Press {}. Nothing was sent or changed." = "Nie zostało naciśnięte: {}. Nic nie zostało wysłane ani zmienione."
+"I did not do it: Press {}. What I had done before that stays." = "Nie zostało naciśnięte: {}. To, co było zrobione wcześniej, zostaje."
+"I did not do it: Send {} in {}. Nothing was sent or changed." = "Nie zostało wysłane: {}, miejsce: {}. Nic nie zostało wysłane ani zmienione."
+"I did not do it: Send {} in {}. What I had done before that stays." = "Nie zostało wysłane: {}, miejsce: {}. To, co było zrobione wcześniej, zostaje."
+"I did not do it: Open {}. Nothing was sent or changed." = "Nie zostało otwarte: {}. Nic nie zostało wysłane ani zmienione."
+"I did not do it: Open {}. What I had done before that stays." = "Nie zostało otwarte: {}. To, co było zrobione wcześniej, zostaje."
+"nothing was deleted" = "nic nie zostało usunięte"
+"nothing was moved or copied" = "niczego nie przeniesiono ani nie skopiowano"
+"I cannot show those paths exactly for approval, so I left the files in place" = "nie mogę pokazać dokładnych ścieżek do zatwierdzenia, więc pliki zostały na miejscu"
+"two files would have the same name there, so I left them in place" = "dwa pliki miałyby tam tę samą nazwę, więc zostały na miejscu"
+"too many files to show together for approval, so please choose fewer at once" = "plików jest zbyt wiele, by wyświetlić je razem do zatwierdzenia. Wybierz mniej plików naraz"
+"nothing was changed" = "nic nie zostało zmienione"
+"nothing was pasted" = "nic nie zostało wklejone"
+"nothing was sent" = "nic nie zostało wysłane"
+"nothing was saved" = "nic nie zostało zapisane"
+"it was not opened" = "to nie zostało otwarte"
+"Okay, {} minutes." = "Dobrze, {} min."
+"Okay, 1 minute." = "Dobrze, 1 minuta."
+"Okay, {} hours." = "Dobrze, {} godz."
+"Okay, 1 hour." = "Dobrze, 1 godzina."
+"Okay, {} seconds." = "Dobrze, {} sek."
+"Okay, 1 second." = "Dobrze, 1 sekunda."
+"Okay, {} seconds, for {}." = "Dobrze, {} sek., na: {}."
+"Okay, 1 second, for {}." = "Dobrze, 1 sekunda, na: {}."
+"Okay, {} hours, for {}." = "Dobrze, {} godz., na: {}."
+"Okay, 1 hour, for {}." = "Dobrze, 1 godzina, na: {}."
+"Okay, 1 minute, for {}." = "Dobrze, 1 minuta, na: {}."
+"Okay, in {} seconds I'll remind you to {}." = "Dobrze, za {} sek. przypomnę ci: {}."
+"Okay, in 1 second I'll remind you to {}." = "Dobrze, za 1 sekundę przypomnę ci: {}."
+"Okay, {} minutes, for {}." = "Dobrze, {} min, na: {}."
+"Okay, again at {}." = "Dobrze, jeszcze raz o {}."
+"Time to {}." = "Przypomnienie: {}."
+"Reminder: {}." = "Przypomnienie: {}."
+"It's {}." = "Jest {}."
+"It's {}. Time to {}." = "Jest {}. Przypomnienie: {}."
+"Nothing answers at {}. I go on when it is back." = "Brak odpowiedzi: {}. Będę kontynuować, gdy połączenie wróci."
+"{} cannot be reached. I go on when it is back." = "Brak połączenia: {}. Będę kontynuować, gdy wróci."
+"Nothing answers at your model server. I go on when it is back." = "Twój serwer modeli nie odpowiada. Będę kontynuować, gdy połączenie wróci."
+"Your model server cannot be reached. I go on when it is back." = "Twój serwer modeli nie odpowiada. Będę kontynuować, gdy połączenie wróci."
+"It is back. Going on" = "Połączenie wróciło. Kontynuuję."
+"Nobody answered, so {}" = "Nikt nie odpowiedział. {}"
+"It's 1:{}." = "Jest 1:{}."
+"It's 1:{}. Time to {}." = "Jest 1:{}. Przypomnienie: {}."
+"I only opened {}, and chose nothing in it." = "Tylko otwarte: {}. Nic tam nie zostało wybrane."
+"I am not sure that was you, so this one needs a click." = "Nie mam pewności, że to twój głos, więc tutaj potrzebne jest kliknięcie."
+"You are live, so this one needs a click." = "Trwa twoja transmisja na żywo, więc tutaj potrzebne jest kliknięcie."
+"Opening {}" = "Otwieram: {}"
+"Switching to {}" = "Przełączam na: {}"
+"Searching for {}" = "Szukam: {}"
+"Quiet until {}" = "Cisza do {}"
+"Should I press {} on each of these {}?" = "Chcę nacisnąć {} przy każdym z tych elementów, jest ich {}. Czy mam to zrobić?"
+"Should I press {} on this one?" = "Chcę nacisnąć {} przy tym jednym. Czy mam to zrobić?"
+"Should I press each of these {}?" = "Chcę nacisnąć każdy z tych elementów, jest ich {}. Czy mam to zrobić?"
+"Should I press {} for each of these {} rows?" = "Chcę nacisnąć {} dla każdego z tych wierszy, jest ich {}. Czy mam to zrobić?"
+"Should I press {} for this row?" = "Chcę nacisnąć {} dla tego wiersza. Czy mam to zrobić?"
+"Should I press {} for each of these {}?" = "Chcę nacisnąć {} dla każdego z tych elementów, jest ich {}. Czy mam to zrobić?"
+"Should I press {} for this one?" = "Chcę nacisnąć {} dla tego jednego. Czy mam to zrobić?"
+", then " = ", potem "
+"and {} more, all on your screen" = "i jeszcze {}, wszystkie są na twoim ekranie"
+"It asks: {}" = "Pojawia się pytanie: {}"
+"From {}:" = "Z {}:"
+"Rows {} to {} of {}. I ask again before the next ones" = "Wiersze od {} do {} z {}. Przed następnymi zapytam jeszcze raz"
+"The form does not empty itself, so I type over what is in it" = "Formularz sam się nie czyści, więc wpisuję w miejsce tego, co w nim jest"
+"Always the same: {}" = "Zawsze tak samo: {}"
+"Left out: {}" = "Pominięte: {}"
+"Should I press enter in {}, after {}?" = "Chcę nacisnąć Enter, miejsce: {}, po: {}. Czy mam to zrobić?"
+"Should I type \"{}\" in {}, where a new line may send it?" = "Chcę wpisać \"{}\", miejsce: {}, a nowa linia może to tam wysłać. Czy mam to zrobić?"
+"Should I type \"{}\" in {}, where a new line can send it?" = "Chcę wpisać \"{}\", miejsce: {}, a nowa linia potrafi to tam wysłać. Czy mam to zrobić?"
+"Should I send \"{}\" to {}?" = "Chcę wysłać \"{}\", odbiorca: {}. Czy mam to zrobić?"
+"Should I send this to {}?" = "Chcę to wysłać, odbiorca: {}. Czy mam to zrobić?"
+"Should I send this in {}? It is long and all of it is on your screen. It starts: \"{}...\" Should I send it?" = "Chcę to wysłać, miejsce: {}. Tekst jest długi i cały widać na twoim ekranie. Zaczyna się tak: \"{}...\". Czy mam to zrobić?"
+"Should I send this to {}? It is long and all of it is on your screen. It starts: \"{}...\" Should I send it?" = "Chcę to wysłać, odbiorca: {}. Tekst jest długi i cały widać na twoim ekranie. Zaczyna się tak: \"{}...\". Czy mam to zrobić?"
+"Should I type this in {}? It is long and all of it is on your screen. It starts: \"{}...\" Should I type it?" = "Chcę to wpisać, miejsce: {}. Tekst jest długi i cały widać na twoim ekranie. Zaczyna się tak: \"{}...\". Czy mam to zrobić?"
+"Should I run this in {}? It is long and all of it is on your screen. It starts: \"{}...\" Should I run it?" = "Chcę to uruchomić, miejsce: {}. Tekst jest długi i cały widać na twoim ekranie. Zaczyna się tak: \"{}...\". Czy mam to zrobić?"
+"Should I type your saved text {} here?" = "Chcę wpisać tutaj twój zapisany tekst {}. Czy mam to zrobić?"
+"Should I run \"{}\" in {}?" = "Chcę uruchomić \"{}\", miejsce: {}. Czy mam to zrobić?"
+"Should I run {}?" = "Chcę uruchomić: {}. Czy mam to zrobić?"
+"Should I open {}, which can sign you out?" = "Chcę otworzyć: {}, a to może cię wylogować. Czy mam to zrobić?"
+"Should I open {} with {} in the address?" = "Chcę otworzyć: {}, a w adresie jest: {}. Czy mam to zrobić?"
+"It says: {}. {}. Should I?" = "Jest tam napisane: {}. {}. Czy mam to zrobić?"
+"It is long and all of it is on your screen" = "Tekst jest długi i cały widać na twoim ekranie"
+"Yes, do it" = "Tak, zrób to"
+"No, leave it" = "Nie, zostaw to"
+"Okay, I'll remind you at {} to {}." = "Dobrze, przypomnę ci o {}: {}."
+"Okay, I'll remind you at {} tomorrow to {}." = "Dobrze, przypomnę ci jutro o {}: {}."
+"Okay, I'll remind you every day at {} to {}." = "Dobrze, będę ci przypominać codziennie o {}: {}."
+"Okay, the alarm rings at {}." = "Dobrze, budzik zadzwoni o {}."
+"Okay, the alarm rings at {} tomorrow." = "Dobrze, budzik zadzwoni jutro o {}."
+"Okay, the alarm rings every day at {}." = "Dobrze, budzik będzie dzwonić codziennie o {}."
+"Okay, the alarm rings every weekday at {}." = "Dobrze, budzik będzie dzwonić w każdy dzień roboczy o {}."
+"Added {} to your shopping list." = "Dodane do twojej listy zakupów: {}."
+"Added {} to your to-do list." = "Dodane do twojej listy zadań: {}."
+"Already on your shopping list: {}." = "Już jest na twojej liście zakupów: {}."
+"Took {} off your shopping list." = "Skreślone z twojej listy zakupów: {}."
+"Took {} off your shopping list. Nothing is left on it." = "Skreślone z twojej listy zakupów: {}. Teraz lista jest pusta."
+"Not on your shopping list: {}." = "Nie ma na twojej liście zakupów: {}."
+"Yes, on your shopping list: {}." = "Tak, jest na twojej liście zakupów: {}."
+"No, not on your shopping list: {}." = "Nie, tego nie ma na twojej liście zakupów: {}."
+"{} things on your shopping list: {}." = "Na twojej liście zakupów ({}): {}."
+"1 thing on your shopping list: {}." = "Na twojej liście zakupów jest 1 rzecz: {}."
+"There is nothing on your shopping list." = "Na twojej liście zakupów nic nie ma."
+"Cleared your shopping list." = "Twoja lista zakupów jest teraz pusta."
+"Okay, I left your shopping list alone." = "Dobrze, twoja lista zakupów zostaje bez zmian."
+"you said no" = "twoja odpowiedź to nie"
+"you said no, so nothing was changed" = "twoja odpowiedź to nie, więc nic nie zostało zmienione"
+"OBS is not open" = "OBS nie jest otwarty"
+"{} is not open in a window of its own; it may be a tab in the background" = "{} nie ma otwartego własnego okna; może to być karta w tle"
+"there is no window {}" = "nie ma okna {}"
+"Okay, in {} minutes I'll remind you to {}." = "Dobrze, za {} min przypomnę ci: {}."
+"Okay, in 1 minute I'll remind you to {}." = "Dobrze, za 1 minutę przypomnę ci: {}."
+"Okay, in {} hours I'll remind you to {}." = "Dobrze, za {} godz. przypomnę ci: {}."
+"Okay, in 1 hour I'll remind you to {}." = "Dobrze, za 1 godzinę przypomnę ci: {}."
+"Added {} and {} to your shopping list." = "Dodane do twojej listy zakupów: {} i {}."
+"{} things on your shopping list: {} and {}." = "Na twojej liście zakupów ({}): {} i {}."
+"the message is in English: {}" = "komunikat jest po angielsku: {}"
+"All covers are off." = "Wszystko jest już odkryte."
+"It begins with {}." = "Zaczyna się na {}."
+"It is {}." = "To {}."
+"No, it is {}." = "Nie, to {}."
+"Okay, that counts." = "Dobrze, zaliczone."
+"Right." = "Zgadza się."
+"Say test me on what I missed, tomorrow or whenever you like." = "Powiedz „przepytaj mnie z moich błędów”, jutro albo kiedy chcesz."
+"That was it: {} of {}." = "To już wszystko: {} z {}."
+"There is nothing to repeat." = "Nie ma nic do powtórzenia."
+"There is too little text here for a test." = "Jest tu za mało tekstu na test."
+"{} words are covered. Say one, and its cover goes." = "Zakryte słowa: {}. Powiedz jedno z nich, a się odsłoni."
+"Number {}." = "Numer {}."
+blank = "luka"
+"I cannot cover anything in this window, so I only ask." = "W tym oknie nie mogę niczego zakryć, więc tylko pytam."
+"The PC was asleep at {}, when this was due: {}. Should I do it now?" = "Komputer był uśpiony o {}, a wtedy było w planie: {}. Czy mam to zrobić?"
+"I was closed at {}, when this was due: {}. Should I do it now?" = "Program TerpPilot był zamknięty o {}, a wtedy było w planie: {}. Czy mam to zrobić?"
+"This was for {}, it is {} now: {}. Should I still do it?" = "To było na {}, a teraz jest {}: {}. Czy mam to zrobić?"
+"After something I watched for you wanted this: {}. Should I do it now?" = "To miało się stać po czymś, na co dla ciebie czekam: {}. Czy mam to zrobić?"
+"The PC was asleep, so {} things were not done: {}. Should I do that now?" = "Komputer był uśpiony, więc te rzeczy nie zostały zrobione ({}): {}. Czy mam to zrobić?"
+"I was closed, so {} things were not done: {}. Should I do that now?" = "Program TerpPilot był zamknięty, więc te rzeczy nie zostały zrobione ({}): {}. Czy mam to zrobić?"
+"{} things are late: {}. Should I do that now?" = "Spóźnione rzeczy ({}): {}. Czy mam to zrobić?"
+"Page {}." = "Strona {}."
+"Page {} of {}." = "Strona {} z {}."
+"Page {}, the last one." = "Strona {}, ostatnia."
+"The next page." = "Następna strona."
+"The page before." = "Poprzednia strona."
+"This is page {} already." = "To już jest strona {}."
+"These are the results." = "To są wyniki."
+"Back at the results." = "Z powrotem przy wynikach."
+"this is the last page" = "to jest ostatnia strona"
+"this is the first page" = "to jest pierwsza strona"
+"there are only {} pages" = "liczba stron to tylko {}"
+"there are no more, this is the last page" = "więcej nie ma, to ostatnia strona"
+"there is no web page in front" = "na wierzchu nie ma strony internetowej"
+"there is no browser in front" = "na wierzchu nie ma przeglądarki"
+"I see no form on this page" = "nie widzę formularza na tej stronie"
+"1 tab is open in this window." = "W tym oknie otwarta jest 1 karta."
+"{} tabs are open in this window." = "Otwarte karty w tym oknie: {}."
+"Still on it, one step is done." = "Nadal nad tym pracuję, jeden krok gotowy."
+"Still on it, {} steps are done." = "Nadal nad tym pracuję, gotowe kroki: {}."
+"ChatGPT cannot be reached, so this call uses this PC's own voice." = "ChatGPT jest nieosiągalny, więc ta rozmowa używa własnego głosu tego komputera."
+"Your plan's live voice is used up for now, so this call uses this PC's own voice." = "Głos na żywo z twojego planu na razie się wyczerpał, więc ta rozmowa używa własnego głosu tego komputera."
+
+[pl.cards]
+"Send to Hermes in T3 Code" = "Wysłać do agenta Hermes w T3 Code"
+"Send to Hermes Agent" = "Wysłać do aplikacji Hermes Agent"
+"Start a Hermes thread in T3 Code" = "Rozpocząć nowy wątek z agentem Hermes w T3 Code"
+"Start a chat in Hermes Agent" = "Rozpocząć czat w aplikacji Hermes Agent"
+"Stop Hermes in {}" = "Zatrzymać agenta Hermes w {}"
+"Send excerpts from {} to your model for a summary" = "Przesłać twojemu modelowi fragmenty z {} do podsumowania"
+"Send excerpts from {} since you last wrote there to your model for a summary" = "Przesłać twojemu modelowi fragmenty z {} od twojej ostatniej wiadomości w każdym czacie do podsumowania"
+"Send excerpts from all your agents' chats {} to your model for a summary" = "Przesłać twojemu modelowi fragmenty ze wszystkich czatów twoich agentów {} do podsumowania"
+"Send excerpts from all your agents' chats since you last wrote there to your model for a summary" = "Przesłać twojemu modelowi fragmenty ze wszystkich czatów twoich agentów od twojej ostatniej wiadomości w każdym czacie do podsumowania"
+"Go on with the routine" = "Kontynuować rutynę"
+"Pause the routine" = "Wstrzymać rutynę"
+"Forget the last run" = "Zapomnieć ostatnie uruchomienie"
+"Start the last run over" = "Zacząć ostatnie uruchomienie od nowa"
+"Leave out a step and go on with the last run" = "Pominąć krok i kontynuować ostatnie uruchomienie"
+"Go on with the last run" = "Kontynuować ostatnie uruchomienie"
+"Take this out of {}" = "Usunąć to z: {}"
+"Forget this note about {}" = "Zapomnieć tę notatkę na temat: {}"
+"Forget these {} notes about {}" = "Zapomnieć te notatki ({}) na temat: {}"
+"Forget what I learned from you" = "Zapomnieć to, czego się od ciebie uczę"
+"Start a lesson of {} steps from a file" = "Rozpocząć lekcję z pliku, liczba kroków: {}"
+"Save a lesson of {} steps as a file" = "Zapisać lekcję jako plik, liczba kroków: {}"
+"Listen to what this PC plays, {}" = "Słuchać tego, co odtwarza ten komputer, {}"
+"Listen {} as well" = "Słuchać także, {}"
+"Switch on Java's bridge, so that I can work in Java programs" = "Włączyć mostek Javy, co pozwoli mi pracować w programach Java"
+"Switch off Java's bridge" = "Wyłączyć mostek Javy"
+"Leave the {} call" = "Opuścić rozmowę: {}"
+"Put the picture {} into {} as your signature" = "Wstawić obraz {} do {} jako twój podpis"
+"Take back the last change in {}" = "Cofnąć ostatnią zmianę, miejsce: {}"
+"Type your saved text {} here" = "Wpisać tutaj twój zapisany tekst {}"
+"Open {} with {} in the address" = "Otworzyć {}, a w adresie jest: {}"
+"Press {}, then {} on each of these {}" = "Nacisnąć {}, potem {} przy każdym z tych elementów (jest ich {})"
+"Press {} on each of these {}" = "Nacisnąć {} przy każdym z tych elementów (jest ich {})"
+"Press {}, then {} on this one" = "Nacisnąć {}, potem {} przy tym jednym"
+"Press {} on this one" = "Nacisnąć {} przy tym jednym"
+"Press each of these {}, then {}" = "Nacisnąć każdy z tych elementów (jest ich {}), potem {}"
+"Press each of these {}" = "Nacisnąć każdy z tych elementów (jest ich {})"
+"Press this one, then {}" = "Nacisnąć ten jeden, potem {}"
+"Press this one" = "Nacisnąć ten jeden"
+"Put {} in the Recycle Bin, {}; one of each stays" = "Przenieść do kosza: {}, {}; po jednym z każdych zostaje"
+"Put one small file into {}'s folder, so that the game tells me your health, {} and score" = "Umieścić jeden mały plik w folderze gry {}, żeby gra podawała mi twoje zdrowie, {} i wynik"
+"Hold {} down for {} s, which presses it again and again" = "Trzymać wciśnięte: {}, przez {} s, co naciska to raz za razem"
+"Hold {} down until you say stop, which presses it again and again" = "Trzymać wciśnięte: {}, aż powiesz stop, co naciska to raz za razem"
+"Move your own mouse for this" = "Poruszać przy tym twoją własną myszą"
+"Put the formula \"{}\" into the table, and {} more cells" = "Wpisać do tabeli formułę \"{}\" i jeszcze tyle innych komórek: {}"
+"Let it look at your windows and work in them" = "Pozwolić temu programowi oglądać twoje okna i w nich pracować"
+"Let it look at your windows and work in them, until it closes" = "Pozwolić temu programowi oglądać twoje okna i w nich pracować, dopóki się nie zamknie"
+"Move {} things to the Recycle Bin" = "Przenieść do kosza rzeczy: {}"
+"Move {} files to the Recycle Bin" = "Przenieść do kosza pliki: {}"
+"Move {} from {} to the Recycle Bin" = "Przenieść {} z {} do kosza"
+"Move {} to the Recycle Bin" = "Przenieść do kosza: {}"
+"Put {} in the Recycle Bin, {}" = "Przenieść do kosza: {}, {}"
+"Empty the Recycle Bin: {}, {}" = "Opróżnić kosz: {}, {}"
+"Take {} out of the Recycle Bin" = "Wyjąć z kosza: {}"
+"Restart the PC" = "Uruchomić komputer ponownie"
+"Shut the PC down" = "Wyłączyć komputer"
+"Put the PC to sleep" = "Uśpić komputer"
+"Turn the screen off" = "Wyłączyć ekran"
+"Force {} to close" = "Wymusić zamknięcie: {}"
+"Replace {} in {}" = "Zastąpić {}, miejsce: {}"
+"Replace {}" = "Zastąpić: {}"
+"Rename {} files" = "Zmienić nazwy plików, liczba plików: {}"
+"Rename {} files in {}" = "Zmienić nazwy plików, liczba plików: {}, miejsce: {}"
+"Rename 1 file" = "Zmienić nazwę 1 pliku"
+"Rename {} to {}" = "Zmienić nazwę {} na {}"
+"Move {} to {}" = "Przenieść {} do {}"
+"Copy {} to {}" = "Skopiować {} do {}"
+"Transfer to {} ({} to move, {} to copy)" = "Przesłać do {} (do przeniesienia: {}, do skopiowania: {})"
+"Move" = "Przenieś"
+"Copy" = "Kopiuj"
+"Copy \"{}\"" = "Skopiować \"{}\""
+"Tidy {}: {}" = "Uporządkować {}: {}"
+"Put back {}" = "Odłożyć z powrotem: {}"
+"Keep the screen like this" = "Zostawić ekran tak, jak jest"
+"Forget the window layout {}" = "Zapomnieć układ okien {}"
+"Replace the window layout {}" = "Zastąpić układ okien {}"
+"Turn your microphone off" = "Wyłączyć twój mikrofon"
+"Turn your microphone on or off" = "Włączyć lub wyłączyć twój mikrofon"
+"Record your screen" = "Nagrywać twój ekran"
+"Turn {} off" = "Wyłączyć: {}"
+"Turn {} on" = "Włączyć: {}"
+"Change this Windows setting" = "Zmienić to ustawienie systemu Windows"
+"Change {} Windows settings" = "Zmienić ustawienia systemu Windows, liczba ustawień: {}"
+"Let {} start with Windows again" = "Pozwolić znowu, by {} uruchamiał się z systemem Windows"
+"Stop {} from starting with Windows" = "Nie pozwalać, by {} uruchamiał się z systemem Windows"
+"Install {}" = "Zainstalować: {}"
+"Remove {}" = "Odinstalować: {}"
+"Update {}" = "Zaktualizować: {}"
+"Install {} programs. A yes also accepts their licences" = "Zainstalować programy, liczba programów: {}. Odpowiedź „tak” oznacza też zgodę na ich licencje"
+"Update {} programs. A yes also accepts their licences. What may close if it is open" = "Zaktualizować programy, liczba programów: {}. Odpowiedź „tak” oznacza też zgodę na ich licencje. Te, które są otwarte, mogą się zamknąć"
+"Remove {} programs. " = "Odinstalować programy, liczba programów: {}"
+"Go live in OBS" = "Rozpocząć transmisję na żywo w OBS"
+"End the stream in OBS" = "Zakończyć transmisję w OBS"
+"Switch OBS to {}" = "Przełączyć OBS na {}"
+"Show {} in OBS" = "Pokazać {} w OBS"
+"Hide {} in OBS" = "Ukryć {} w OBS"
+"Mute {} in OBS" = "Wyciszyć {} w OBS"
+"Unmute {} in OBS" = "Wyłączyć wyciszenie {} w OBS"
+"Start the replay buffer in OBS" = "Uruchomić bufor powtórek w OBS"
+"Stop the replay buffer in OBS" = "Zatrzymać bufor powtórek w OBS"
+"Save the last moments of your screen as a clip" = "Zapisać ostatnie chwile z twojego ekranu jako klip"
+"Clear {}, {}" = "Wyczyścić: {}, {}"
+"Add to your shopping list" = "Dodać do twojej listy zakupów"
+"Add to your to-do list" = "Dodać do twojej listy zadań"
+"Add to your {} list" = "Dodać do twojej listy {}"
+"Add to your notes" = "Dodać do twoich notatek"
+"Add to {}" = "Dodać do {}"
+"Take off your shopping list" = "Usunąć z twojej listy zakupów"
+"Take off your to-do list" = "Usunąć z twojej listy zadań"
+"Take off your {} list" = "Usunąć z twojej listy {}"
+"Take off your notes" = "Usunąć z twoich notatek"
+"Change {} on your shopping list" = "Zmienić {} na twojej liście zakupów"
+"Change {} on your to-do list" = "Zmienić {} na twojej liście zadań"
+"Change {} on your {} list" = "Zmienić {} na twojej liście {}"
+"Change {} on your notes" = "Zmienić {} w twoich notatkach"
+"Take this off the schedule" = "Usunąć to z harmonogramu"
+"Take this off the schedule, {}" = "Usunąć to z harmonogramu, {}"
+"Delete the routine {}" = "Usunąć rutynę {}"
+"Start {}: {}" = "Uruchomić {}: {}"
+"Start {}" = "Uruchomić: {}"
+"Save {}" = "Zapisać: {}"
+"Change {}" = "Zmienić: {}"
+"Put {} back to what it was" = "Przywrócić poprzedni stan: {}"
+"When {}, do this" = "Kiedy {}, zrobić to"
+"Tell you when {}" = "Dać ci znać, kiedy {}"
+"Every day at {}, do this" = "Codziennie o {} robić to"
+"Every {} minutes, do this" = "Robić to co {} min"
+"Today at {}, do this" = "Dzisiaj o {} zrobić to"
+"Tomorrow at {}, do this" = "Jutro o {} zrobić to"
+"Remember this" = "Zapamiętać to"
+"Remember \"{}\"" = "Zapamiętać \"{}\""
+"Forget \"{}\"" = "Zapomnieć \"{}\""
+"Write down for whoever builds me \"{}\"" = "Zapisać dla osób, które mnie tworzą: \"{}\""
+"Drop the timer \"{}\"" = "Usunąć minutnik \"{}\""
+"Set an alarm for \"{}\"" = "Ustawić budzik: \"{}\""
+"Set a timer for \"{}\"" = "Ustawić minutnik: \"{}\""
+"Forget everything I know about you" = "Zapomnieć wszystko, co o tobie wiem"
+"Delete everything I have on you" = "Usunąć wszystko, co mam na twój temat"
+"Forget {}" = "Zapomnieć: {}"
+"Let me look at {} again" = "Pozwolić mi znowu patrzeć na: {}"
+"Look for \"{}\" on {}" = "Wyszukać \"{}\", miejsce: {}"
+"Look up the weather in \"{}\"" = "Sprawdzić pogodę dla miejscowości \"{}\""
+"Ask Open-Meteo.com for the weather" = "Zapytać Open-Meteo.com o pogodę"
+"Do that with all {} pictures in {}" = "Zrobić to ze wszystkimi obrazami (jest ich {}), miejsce: {}"
+"Do that with all {} files" = "Zrobić to ze wszystkimi plikami (jest ich {})"
+"Save it as {} in {}" = "Zapisać jako {}, miejsce: {}"
+"Save it as {}" = "Zapisać jako {}"
+"Choose the folder {} for {}" = "Wybrać folder {}, cel: {}"
+"Choose {} for {}" = "Wybrać {}, cel: {}"
+"Answer yes in {}" = "Odpowiedzieć „tak”, miejsce: {}"
+"Put a note on {}" = "Przyczepić notatkę do: {}"
+"Read {}" = "Przeczytać: {}"
+"Use your skill {}" = "Użyć twojej umiejętności {}"
+"Drop {} on {} in {}" = "Upuścić {} na {}, miejsce: {}"
+"Replace your saved text {}" = "Zastąpić twój zapisany tekst {}"
+"Delete your saved text {}" = "Usunąć twój zapisany tekst {}"
+"Replace what is in {}" = "Zastąpić to, co jest w: {}"
+"{} is yours to fill in. Then I go on" = "To pole wypełniasz samodzielnie: {}. Potem kontynuuję"
+"Press and type in this window from now on, although it looks like a game. An anti-cheat can take that for cheating" = "Od teraz naciskać i pisać w tym oknie, chociaż wygląda jak gra. System anti-cheat może to uznać za oszukiwanie"
+"Put the formula \"{}\" into the table" = "Wpisać do tabeli formułę \"{}\""
+"Paste the copied text, {} lines, into {}" = "Wkleić skopiowany tekst (wiersze: {}), miejsce: {}"
+"Paste the copied text, 1 line, into {}" = "Wkleić skopiowany tekst (1 wiersz), miejsce: {}"
+"Paste the copied text, {} lines, into {} and press enter" = "Wkleić skopiowany tekst (wiersze: {}), miejsce: {}, i nacisnąć Enter"
+"Paste the copied text, {} lines, into {} and press enter, and press Enter {} more times" = "Wkleić skopiowany tekst (wiersze: {}), miejsce: {}, i nacisnąć Enter, a potem nacisnąć Enter jeszcze {} razy"
+"Paste the copied text, {} lines, into {} and press enter, and press Enter 1 more time" = "Wkleić skopiowany tekst (wiersze: {}), miejsce: {}, i nacisnąć Enter, a potem nacisnąć Enter jeszcze 1 raz"
+"Paste the copied text, {} lines, into {}, and press Enter {} more times" = "Wkleić skopiowany tekst (wiersze: {}), miejsce: {}, i nacisnąć Enter jeszcze {} razy"
+"Paste the copied text, {} lines, into {}, and press Enter 1 more time" = "Wkleić skopiowany tekst (wiersze: {}), miejsce: {}, i nacisnąć Enter jeszcze 1 raz"
+"Set {} to {}" = "Ustawić {} na {}"
+"Turn your microphone on in {}" = "Włączyć twój mikrofon, miejsce: {}"
+"Turn your camera on in {}" = "Włączyć twoją kamerę, miejsce: {}"
+"Leave the {} meeting you are the host of, without ending it" = "Opuścić spotkanie, które prowadzisz ({}), bez kończenia go"
+"End the {} call for everybody in it" = "Zakończyć rozmowę ({}) dla wszystkich jej uczestników"
+"Let Windows start TerpPilot by itself {}, if it is closed then" = "Pozwolić, by Windows sam uruchamiał TerpPilot {}, jeśli program będzie wtedy zamknięty"
+"Update TerpPilot from {} to {}" = "Zaktualizować TerpPilot z wersji {} do {}"
+"Back up {} to {}, {}" = "Tworzyć kopię zapasową: {}, miejsce kopii: {}, {}"
+"Back up {} to {}, {}, now" = "Tworzyć kopię zapasową: {}, miejsce kopii: {}, {}, i to od razu"
+"Stop backing up {}" = "Przestać tworzyć kopię zapasową: {}"
+"Delete {} emails" = "Usunąć maile, liczba maili: {}"
+"Delete 1 email" = "Usunąć 1 maila"
+"Unsubscribe from these {} senders" = "Zrezygnować z subskrypcji tych nadawców (jest ich {})"
+"Unsubscribe from {}" = "Zrezygnować z subskrypcji: {}"
+"Add \"{}\" to your {} calendar" = "Dodać \"{}\" do twojego kalendarza {}"
+"Add \"{}\" to your {} calendar a second time" = "Dodać \"{}\" do twojego kalendarza {} po raz drugi"
+"Start an agent" = "Uruchomić agenta"
+"Tell {}" = "Wydać polecenie, odbiorca: {}"
+"Change your {} title and category" = "Zmienić tytuł i kategorię twojej transmisji, serwis: {}"
+"Change your {} title" = "Zmienić tytuł twojej transmisji, serwis: {}"
+"Change your {} category" = "Zmienić kategorię twojej transmisji, serwis: {}"
+"Change the {} title and category of {}" = "Zmienić tytuł i kategorię, serwis: {}, kanał: {}"
+"Change the {} title of {}" = "Zmienić tytuł, serwis: {}, kanał: {}"
+"Change the {} category of {}" = "Zmienić kategorię, serwis: {}, kanał: {}"
+"Put back {} files that {} moved" = "Odłożyć z powrotem pliki ({}), przeniesione przez: {}"
+"Put back 1 file that {} moved" = "Odłożyć z powrotem 1 plik, przeniesiony przez: {}"
+"Save the captions in Downloads" = "Zapisać napisy w folderze Pobrane"
+"Save the skill {}" = "Zapisać umiejętność {}"
+"Replace the skill {}" = "Zastąpić umiejętność {}"
+"Start Windows' print service" = "Uruchomić usługę drukowania systemu Windows"
+"Start Windows' Wi-Fi service" = "Uruchomić usługę Wi-Fi systemu Windows"
+"Start Windows' {}" = "Uruchomić w systemie Windows: {}"
+"Set {} back to online" = "Przełączyć {} z powrotem na tryb online"
+"Let {} print again" = "Pozwolić, by {} znowu drukowała"
+"Start the print service again" = "Uruchomić ponownie usługę drukowania"
+"Make {} the usual printer" = "Ustawić {} jako domyślną drukarkę"
+"Switch that proxy off" = "Wyłączyć ten serwer proxy"
+"Switch the Wi-Fi card on" = "Włączyć kartę Wi-Fi"
+"Empty the list of names Windows keeps" = "Wyczyścić listę nazw, którą przechowuje Windows"
+"Stop Windows from switching the Wi-Fi card off" = "Nie pozwalać, by Windows wyłączał kartę Wi-Fi"
+"Switch to the balanced plan" = "Przełączyć na zrównoważony plan zasilania"
+"Let {} go behind everything else" = "Pozwolić, by {} ustępował wszystkiemu innemu"
+"Have Windows download it again" = "Kazać systemowi Windows pobrać to jeszcze raz"
+"Switch the sound on" = "Włączyć dźwięk"
+"Turn {} up again" = "Znowu podgłośnić: {}"
+"Start the Wi-Fi card again" = "Uruchomić ponownie kartę Wi-Fi"
+"Start the network card again" = "Uruchomić ponownie kartę sieciową"
+"Set the volume to {} percent" = "Ustawić głośność na {} procent"
+"Open the email" = "Otworzyć maila"
+"Open the email{}" = "Otworzyć maila{}"
+"Write a reply, without sending it" = "Napisać odpowiedź, bez wysyłania jej"
+"Still do this" = "Mimo to zrobić to"
+"Do these {} now" = "Zrobić teraz te rzeczy (jest ich {})"
+"Close this tab" = "Zamknąć tę kartę"
+"Close these {} tabs" = "Zamknąć te karty: {}"
+"Press {}, where the mouse rested" = "Nacisnąć {}, tam gdzie zatrzymała się mysz"
+"Press what the mouse rested on, in a private window" = "Nacisnąć to, na czym zatrzymała się mysz, w oknie prywatnym"
+"Search Google for \"{}\", only on {}, because the site shows no search of its own" = "Szukać w Google \"{}\", tylko na {}, bo strona nie pokazuje własnej wyszukiwarki"
+"Search {} for \"{}\"" = "Szukać na {} \"{}\""
+"Type “{}” here" = "Wpisać tutaj „{}”"
+"Type what you dictated last here" = "Wpisać tutaj to, co ostatnio podyktowano"
+"Put a chapter into the recording: {}" = "Wstawić rozdział do nagrania: {}"
+"Put a chapter into the recording" = "Wstawić rozdział do nagrania"
+"Copy a table with the formula \"{}\" in it" = "Skopiować tabelę z formułą \"{}\""
+
+[pl.about]
+"Hermes can use its own tools in this folder." = "Hermes może używać własnych narzędzi w tym folderze."
+"Work already done will remain" = "Efekty dotychczasowej pracy zostaną zachowane"
+"Corrections: {}" = "Poprawki: {}"
+"Quick ways: {}" = "Szybkie sposoby: {}"
+"What you told me to remember stays" = "Zostaje to, co mam pamiętać na twoją prośbę"
+"What I noticed you ask for often goes too, and that part cannot come back" = "Zniknie też wiedza o tym, o co często prosisz, i tej części nie da się przywrócić"
+"the ways and corrections I learned, and what else is in memory.md" = "poznane przeze mnie sposoby i poprawki oraz reszta z memory.md"
+"Other people on a call are heard too. It stays in memory, and is gone when you stop it. While you talk with me, the voice you use gets the sentence with that word" = "Słychać też inne osoby w rozmowie. To zostaje w pamięci operacyjnej i znika, gdy to zatrzymasz. Kiedy ze mną rozmawiasz, używany głos dostaje zdanie z tym słowem"
+"One line in .accessibility.properties in your user folder. It counts for every Java program you start after that. One that comes with a cut-down Java may refuse to start until you say: switch Java's bridge off" = "Jeden wiersz w .accessibility.properties w twoim folderze użytkownika. Dotyczy każdego programu Java, który potem uruchomisz. Program z okrojoną Javą może się nie uruchomić, dopóki nie powiesz: switch Java's bridge off"
+"At {}. The picture is in {}" = "Pozycja: {}. Obraz jest w {}"
+"A double click opens it" = "Otwiera to podwójne kliknięcie"
+"They are gone for good, also for undo" = "Znikną na zawsze, nawet cofnięcie ich nie przywróci"
+"Open apps are asked to close first" = "Otwarte programy najpierw dostaną prośbę o zamknięcie"
+"It is not responding" = "Nie odpowiada"
+"Anything unsaved in it is lost" = "Wszystko, co nie jest w nim zapisane, przepadnie"
+"The old one goes to the Recycle Bin" = "Stary trafi do kosza"
+"This file is a program" = "Ten plik to program"
+"Without a yes it goes back to how it was" = "Bez odpowiedzi „tak” wróci poprzedni stan"
+"It becomes {}" = "Nowa nazwa to {}"
+"Headphones, mice and keyboards on Bluetooth stop working, and so does the microphone if it is one of them" = "Słuchawki, myszy i klawiatury na Bluetooth przestaną działać, a mikrofon też, jeśli do nich należy"
+"Without a cable the PC is offline then, and most of what I do needs the internet" = "Bez kabla komputer będzie wtedy offline, a większość tego, co robię, wymaga internetu"
+"It stays installed, and you can still open it yourself" = "Pozostanie zainstalowany i nadal możesz go samodzielnie otworzyć"
+"{}. Its settings may go with it" = "{}. Razem z nim mogą zniknąć jego ustawienia"
+"{}. A yes also accepts its licence" = "{}. Odpowiedź „tak” oznacza też zgodę na licencję"
+"{}. A yes also accepts its licence, {}" = "{}. Odpowiedź „tak” oznacza też zgodę na licencję, {}"
+"{}. A yes also accepts its licence. It may close if it is open" = "{}. Odpowiedź „tak” oznacza też zgodę na licencję. Jeśli program jest otwarty, może się zamknąć"
+"{}. A yes also accepts its licence, {}. It may close if it is open" = "{}. Odpowiedź „tak” oznacza też zgodę na licencję, {}. Jeśli program jest otwarty, może się zamknąć"
+"the ways and corrections I learned" = "poznane przeze mnie sposoby i poprawki"
+"{}. It cannot be undone" = "{}. Tego nie da się cofnąć"
+"It goes out of every log and cannot be undone" = "Zniknie to ze wszystkich dzienników i nie da się tego cofnąć"
+"It is on your private list" = "Jest na twojej prywatnej liście"
+"That name goes to Open-Meteo.com" = "Ta nazwa trafi do Open-Meteo.com"
+"A service outside this PC. It gets the town and nothing else" = "Usługa spoza tego komputera. Dostaje nazwę miejscowości i nic więcej"
+"{} is already there and would be replaced" = "{} już tam jest i zostanie zastąpiony"
+"{} is already there and may be replaced" = "{} już tam jest i może zostać zastąpiony"
+"I cannot see which folder this is, so an older file of that name could be replaced" = "Nie widzę, który to folder, więc starszy plik o tej nazwie może zostać zastąpiony"
+"A file of this kind is a program" = "Plik tego rodzaju to program"
+"The copies go into {}" = "Kopie trafią do {}"
+"Nothing you have there is deleted, and of a file that changes the version before is kept" = "Nic, co tam masz, nie zostanie usunięte, a gdy plik się zmieni, poprzednia wersja zostaje"
+"It also runs while TerpPilot is closed" = "Działa to także wtedy, gdy TerpPilot jest zamknięty"
+"Until now it was {}" = "Do tej pory było: {}"
+"It is the same disk, so this does not help if that disk breaks" = "To ten sam dysk, więc nie pomoże, jeśli ten dysk się zepsuje"
+"The copies that are there stay" = "Istniejące kopie zostają"
+"It takes a minute or two" = "To potrwa minutę lub dwie"
+"{}, and I start again by myself" = "{} i uruchomię się ponownie bez twojej pomocy"
+"The video or file I am still making stops, and you have to ask for it again" = "Film lub plik, nad którym jeszcze pracuję, zostanie przerwany i trzeba będzie poprosić o niego ponownie"
+"The program I am on now finishes, but the others I have not begun stay as they are, and you have to ask for them again" = "Program, nad którym teraz pracuję, zostanie dokończony, ale pozostałe, jeszcze nierozpoczęte, zostaną bez zmian i trzeba będzie poprosić o nie ponownie"
+"Your settings, history and add-ons stay" = "Twoje ustawienia, historia i dodatki zostają"
+"If {} does not come up, {} comes back" = "Jeśli {} się nie uruchomi, wróci {}"
+
+[pl.gaps]
+"for {}" = "czekając na: {}"
+"and keep the last minute" = "i zachowywać ostatnią minutę"
+"{} things" = "rzeczy: {}"
+"1 thing" = "1 rzecz"
+"your shopping list" = "twoja lista zakupów"
+"your to-do list" = "twoja lista zadań"
+"your {} list" = "twoja lista {}"
+"your notes" = "twoje notatki"
+"the terminal" = "terminal"
+"every day at {}" = "codziennie o {}"
+"every weekday at {}" = "w każdy dzień roboczy o {}"
+"every Saturday and Sunday at {}" = "w każdą sobotę i niedzielę o {}"
+"every Monday at {}" = "w każdy poniedziałek o {}"
+"every Tuesday at {}" = "w każdy wtorek o {}"
+"every Wednesday at {}" = "w każdą środę o {}"
+"every Thursday at {}" = "w każdy czwartek o {}"
+"every Friday at {}" = "w każdy piątek o {}"
+"every Saturday at {}" = "w każdą sobotę o {}"
+"every Sunday at {}" = "w każdą niedzielę o {}"
+"every hour" = "co godzinę"
+"every {} hours" = "co {} godz."
+"every minute" = "co minutę"
+"every {} minutes" = "co {} min"
+"Your call ends" = "Twoja rozmowa się zakończy"
+"I close for a moment" = "Zamknę się na chwilę"
+"Your call ends, background agents that are still working stop" = "Twoja rozmowa się zakończy, pracujący jeszcze w tle agenci zostaną zatrzymani"
+"I close for a moment, background agents that are still working stop" = "Zamknę się na chwilę, pracujący jeszcze w tle agenci zostaną zatrzymani"
+"on weekdays at {}" = "w dni robocze o {}"
+"on weekends at {}" = "w weekendy o {}"
+once = "raz"
+"the agent" = "agent"
+
+[pl.when]
+at = ["o godzinie", "na godzinę", "o godz", "na", "około", "koło"]
+left = ["w południe", "w nocy", "o północy", "na północ", "godziny", "godzinie", "dnia", "w przyszły", "w przyszłą", "w następny", "w następną", "za tydzień", "w weekend", "przed południem", "przed", "po"]
+months = ["stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września", "października", "listopada", "grudnia"]
+am = ["rano", "z rana", "nad ranem", "przed południem"]
+pm = ["po południu"]
+evening = ["wieczorem"]
+week = ["poniedziałek", "wtorek", "środę|środa", "czwartek", "piątek", "sobotę|sobota", "niedzielę|niedziela"]
+on = ["w {d}", "we {d}", "{d}", "w ten {d}", "w tę {d}", "w najbliższy {d}", "w najbliższą {d}"]
+every = ["w każdy {d}", "w każdą {d}", "każdy {d}", "każdą {d}", "co {d}"]
+
+[pl.when.clock]
+"0" = ["{h} {m}", "{h} zero {m}", "{h}", "o {h} {m}", "o {h} zero {m}", "o {h}"]
+"15" = ["kwadrans po {h}", "o kwadrans po {h}"]
+"-15" = ["za kwadrans {h}", "o za kwadrans {h}"]
+"-30" = ["wpoł do {h}", "wpół do {h}", "w pół do {h}", "pół do {h}", "o wpoł do {h}", "o wpół do {h}", "o w pół do {h}", "o pół do {h}"]
+"-m" = ["za {m} {h}", "za {m} minut {h}", "o za {m} {h}", "o za {m} minut {h}"]
+m = ["{m} po {h}", "{m} minut po {h}", "o {m} po {h}", "o {m} minut po {h}"]
+
+[pl.when.days]
+today = ["dziś", "dzisiaj"]
+tomorrow = ["jutro"]
+"the day after tomorrow" = ["pojutrze"]
+"tomorrow morning" = ["jutro rano", "jutro z rana"]
+"tomorrow evening" = ["jutro wieczorem"]
+tonight = ["dziś wieczorem", "dzisiaj wieczorem"]
+"every day" = ["codziennie", "każdego dnia", "co dzień", "dzień w dzień"]
+"every morning" = ["co rano", "każdego ranka", "codziennie rano"]
+"every evening" = ["co wieczór", "każdego wieczoru", "codziennie wieczorem"]
+"every weekday" = ["w dni robocze", "w dni powszednie", "w każdy dzień roboczy", "w każdy dzień powszedni", "każdego dnia roboczego", "od poniedziałku do piątku"]
+"every weekend" = ["w weekendy", "w każdy weekend", "co weekend"]
+"every monday" = ["w poniedziałki"]
+"every tuesday" = ["we wtorki"]
+"every wednesday" = ["w środy"]
+"every thursday" = ["w czwartki"]
+"every friday" = ["w piątki"]
+"every saturday" = ["w soboty"]
+"every sunday" = ["w niedziele"]
+
+[pl.quiz]
+hint = ["[daj mi ](podpowiedź|wskazówkę)", "pierwsza litera"]
+show = ["następne [pytanie]", "nie wiem", "nie pamiętam", "poddaję się", "(jaka jest|podaj) odpowiedź", "nie mam pojęcia"]
+again = ["(jeszcze raz|powtórz)", "powtórz pytanie"]
+counts = ["(tak|to) powiedziałem", "tak powiedziałam", "to się liczy", "miałem rację", "miałam rację"]
+wait = ["daj mi pomyśleć", "(chwileczkę|momencik)", "zastanawiam się"]
+over = ["(zakończ|skończ) (test|quiz)", "koniec pytań", "wystarczy pytań"]
+
+# what the bar says in the first minutes
+[pl.bar]
+"Switch it on there, then press Talk" = "Włącz to tam, a potem naciśnij Rozmowa"
+"That did not start. Try once more" = "Nie udało się uruchomić. Spróbuj jeszcze raz"
+"Your plan's voice is used up. Choose another one" = "Głos z twojego planu się wyczerpał. Wybierz inny"
+"Codex is missing. Choose another voice" = "Brakuje Codex. Wybierz inny głos"
+"The model took too long" = "Model potrzebował za dużo czasu"
+"The model gave no answer" = "Model nie odpowiedział"
+"Waking up" = "Budzę się"
+"Loading your model" = "Ładuję twój model"
+"The first time takes longest" = "Pierwszy raz trwa najdłużej"
+"Not ready yet. Press Enter again in a moment." = "Jeszcze nie gotowe. Za chwilę naciśnij Enter ponownie."
+"I start as soon as I am ready" = "Zacznę, gdy tylko będę gotowy"
+"Waiting for the internet" = "Czekam na internet"
+"Try anyway" = "Spróbuj mimo to"
+"No answer from {}. Hotel Wi-Fi? Sign in to it" = "{} nie odpowiada. Wi-Fi w hotelu? Zaloguj się"
+"Check the date and time" = "Sprawdź datę i godzinę"
+"No safe way to {}. Hotel Wi-Fi? Sign in to it" = "Brak bezpiecznej drogi do {}. Wi-Fi w hotelu? Zaloguj się"
+"Sign in to your network" = "Zaloguj się do swojej sieci"
+"Do that in the browser. Then I start" = "Zrób to w przeglądarce. Potem zacznę"
+"Waiting for {}" = "Czekam: {}"
+"Start {}" = "Uruchom {}"
+"your model" = "twój model"
+"the one at {}" = "ten pod {}"
+"Could not start" = "Nie udało mi się uruchomić"
+"The setup file has a mistake" = "W pliku ustawień jest błąd"
+"TerpPilot stopped" = "TerpPilot się zatrzymał"
+"Open it again from its shortcut" = "Otwórz go ponownie ze skrótu"
+"Claude Code is missing" = "Brakuje Claude Code"
+"Codex is missing" = "Brakuje Codex"
+"Quit me, run install.cmd again, then start me" = "Zamknij mnie, uruchom ponownie install.cmd, a potem mnie"
+"Sign in gets it first. It asks before it installs" = "Zaloguj najpierw to pobierze. Zapyta przed instalacją"
+"Your key is missing" = "Brakuje twojego klucza"
+"Click New there, name it {}" = "Kliknij tam Nowy, nazwa: {}"
+"Set key" = "Ustaw klucz"
+"Sign in to {}" = "Zaloguj się do {}"
+"Sign in first" = "Najpierw się zaloguj"
+"Set your key first" = "Najpierw ustaw klucz"
+"Press {}, then Tab and Enter" = "Naciśnij {}, potem Tab i Enter"
+"For Settings, press {}, then Tab and Enter" = "Do Ustawień: naciśnij {}, potem Tab i Enter"
+"Press Tab, then Enter. What you wrote stays" = "Naciśnij Tab, potem Enter. Twój tekst zostanie"
+"For Settings, press Tab, then Enter. What you wrote stays" = "Do Ustawień: naciśnij Tab, potem Enter. Twój tekst zostanie"
+"Sign in with {}" = "Zaloguj się przez {}"
+"Once, in its own window. Then I start" = "Raz, w osobnym oknie. Potem zacznę"
+"First of two, in its own window. {} is next" = "Pierwsze z dwóch, w osobnym oknie. Potem {}"
+"First of two, in its own window. {} is next, for the voice" = "Pierwsze z dwóch, w osobnym oknie. Potem {}, do głosu"
+"Finish it in its window or your browser. Nothing there? Click again" = "Dokończ to w tym oknie lub w przeglądarce. Nic nie widać? Kliknij ponownie"
+"{} did not open. Click to try again" = "{} się nie otworzył. Kliknij, by spróbować ponownie"
+"It was not finished. Click to try again" = "To nie zostało dokończone. Kliknij, by spróbować ponownie"
+"Sign in to ChatGPT to talk" = "Zaloguj się do ChatGPT, by rozmawiać"
+"Talking needs Codex. Sign in gets it, and asks first" = "Do rozmowy potrzebny jest Codex. Zaloguj go pobierze i najpierw zapyta"
+"Talking needs Codex. Quit me and run install.cmd, or pick another voice in Settings" = "Do rozmowy potrzebny jest Codex. Zamknij mnie i uruchom install.cmd albo wybierz inny głos"
+"{}. Or press {} and type" = "{}. Albo naciśnij {} i pisz"
+"{}. You can type already" = "{}. Pisać możesz już teraz"
+"Codex has an API key now, which costs per use" = "Codex ma teraz klucz API, który kosztuje za każde użycie"
+"Signed in to {}" = "Zalogowano do {}"
+"Click Talk and go on" = "Kliknij Rozmowa i mów dalej"
+"ChatGPT is signed out on this PC. Sign in to Codex, then try again." = "ChatGPT jest wylogowany. Zaloguj się do Codex."
+"Codex is signed in with a key, so this would be billed. Sign in with ChatGPT, then try again." = "Codex używa klucza, to kosztuje dodatkowo. Zaloguj się przez ChatGPT."
+"ChatGPT is signed out. Sign in once, then press Talk." = "ChatGPT jest wylogowany. Zaloguj się i naciśnij Rozmowa."
+"Codex runs on an API key now. Sign in, or each call costs" = "Codex używa teraz klucza API. Zaloguj się, inaczej każda rozmowa kosztuje"
+"Claude is billed to your API key, not to your plan" = "Claude rozlicza się z twojego klucza API, nie z planu"
+Connecting = "Łączę"
+Listening = "Słucham"
+"One moment" = "Chwileczkę"
+Muted = "Mikrofon wyłączony"
+Silent = "Cisza"
+"Hold {} to talk" = "Przytrzymaj {}, by mówić"
+"One second, reconnecting" = "Sekunda, łączę ponownie"
+"Please say that again" = "Powiedz to jeszcze raz"
+"With a clean memory" = "Z pustą pamięcią"
+"The connection is back" = "Połączenie wróciło"
+"Press Talk to go on" = "Naciśnij Rozmowa, by mówić dalej"
+"The connection dropped" = "Połączenie się zerwało"
+"The connection dropped. Press Talk to go on" = "Połączenie się zerwało. Naciśnij Rozmowa, by mówić dalej"
+"The connection dropped. I call back when it is there" = "Połączenie się zerwało. Oddzwonię, gdy wróci"
+"The voice did not connect. Press Talk to try again" = "Głos się nie połączył. Naciśnij Rozmowa ponownie"
+"The voice did not start. Press Talk to try again" = "Głos się nie uruchomił. Naciśnij Rozmowa ponownie"
+"The voice is not ready yet. Wait a moment, then press Talk." = "Głos nie jest jeszcze gotowy. Poczekaj chwilę i naciśnij Rozmowa."
+"Windows blocked the microphone. Allow it in Settings, then try again." = "Windows blokuje mikrofon. Zezwól na niego w Ustawieniach."
+"The microphone is allowed now" = "Mikrofon jest teraz dozwolony"
+"Press {} and talk" = "Naciśnij {} i mów"
+"Click Talk and talk" = "Kliknij Rozmowa i mów"
+"Or press {} and type" = "Albo naciśnij {} i pisz"
+"Or click the keyboard here and type" = "Albo kliknij tutaj klawiaturę i pisz"
+"No microphone found. Plug one in, or press {} and type" = "Nie znaleziono mikrofonu. Podłącz go, albo naciśnij {} i pisz"
+"No microphone found. Plug one in, or click the keyboard here and type" = "Nie znaleziono mikrofonu. Podłącz go, albo kliknij tutaj klawiaturę i pisz"
+"Another program holds the microphone. Close it, then try again." = "Inny program używa mikrofonu. Najpierw go zamknij."
+"Your microphone is silent" = "Twój mikrofon milczy"
+"Is it muted or switched off?" = "Czy jest wyciszony lub wyłączony?"
+"The microphone is gone. Plug one in" = "Mikrofon zniknął. Podłącz inny"
+"Using the other microphone" = "Używam drugiego mikrofonu"
+"Checking the web" = "Sprawdzam w sieci"
+"Looking at it" = "Patrzę na to"
+"Thinking it through" = "Zastanawiam się"
+Stopping = "Przestaję"
+Talk = "Rozmowa"
+Type = "Pisz"
+Send = "Wyślij"
+Stop = "Stop"
+Done = "Gotowe"
+End = "Zakończ"
+"Sign in" = "Zaloguj"
+Settings = "Ustawienia"
+"Tell Terp what to do" = "Powiedz Terpowi, co ma zrobić"
+"Try “{}”" = "Powiedz „{}”"
+"Press {}, then say it" = "Naciśnij {} i mów"
+"Click Talk, then say it" = "Kliknij Rozmowa i mów"
+"Press {} and write it" = "Naciśnij {} i to napisz"
+"Click Type and write it" = "Kliknij Pisz i to napisz"
+"Say “{}”, then that" = "Powiedz „{}”, a potem to"
+"Say “{}”" = "Powiedz „{}”"
+"That’s it. Ask “what can you do?” anywhere." = "To wszystko. Gdziekolwiek zapytaj „co potrafisz?”"
+"Say “keep scrolling” and it moves until you say stop" = "Powiedz „przewijaj dalej”, a będzie się przewijać, aż powiesz stop"
+"You can say that too: click Talk" = "To też możesz powiedzieć: kliknij Rozmowa"
+"Not right? Say “undo that”" = "Coś nie tak? Powiedz „cofnij to”"
+"Say “have an agent do it” and keep working" = "Powiedz „niech zrobi to agent” i pracuj dalej"
+"Shall we speak English?" = "Porozmawiamy po polsku?"
+"That downloads {} once." = "Wymaga to jednego pobrania: {}."
+Yes = "Tak"
+"Yes, download" = "Tak, pobierz"
+"Downloading {}. English until then." = "Pobieram {}. Do tego czasu po angielsku."
+"That did not work. Check the internet connection." = "Nie udało się. Sprawdź połączenie z internetem."
+"Try again" = "Jeszcze raz"
+
+[pl.hello]
+help = ["co (potrafisz|umiesz|możesz) [tu |tutaj |dla mnie ][zrobić]", "co mogę [ci ]powiedzieć", "o co mogę [cię ]zapytać", "pomoc", "pokaż co potrafisz"]
+more = ["co jeszcze", "a co jeszcze", "(więcej|inne) (przykładów|przykłady|pomysłów|pomysły)"]
+new = ["co (mogę|mam) [teraz |tu |tutaj ](powiedzieć|zrobić)", "co teraz", "i co teraz", "jak to działa", "jak działasz", "jak zacząć"]
+around = ["oprowadź mnie [jeszcze raz|ponownie]", "pokaż (wprowadzenie|wskazówki) [jeszcze raz|ponownie]"]
+skip = ["(bez|dość) wskazówek", "pomiń (wskazówki|wprowadzenie)"]
+
+[pl.hello.lines]
+hi = "Cześć, jestem Terp. Powiedz na przykład: {}. Resztę zrobię ja."
+ideas = "Powiedz na przykład „{}”, „{}” albo „{}”. Albo powiedz to po swojemu."
+more = "Możesz też powiedzieć „{}”, „{}” albo „{}”. Albo powiedz to po swojemu."
+around = "Chętnie, trzy rzeczy do wypróbowania, po kolei. Najpierw: „{}”."
+example = "Na przykład: {}. Albo zapytaj, co potrafię."
+easy = "Coś łatwego na początek: „{}”."
+
+[pl.hello.try]
+"open YouTube" = "otwórz YouTube"
+"play the second video" = "włącz drugi film"
+"search for lofi beats" = "szukaj lofi"
+"make it full screen" = "pełny ekran"
+"turn it down a bit" = "ścisz trochę"
+"next song" = "następna piosenka"
+"set a timer for ten minutes" = "ustaw minutnik na dziesięć minut"
+"take a screenshot" = "zrób zrzut ekranu"
+"search for space news" = "szukaj wiadomości o Marsie"
+"search for receipts" = "szukaj paragonów"
+"search for chess" = "szukaj szachów"
+"search for desk lamps" = "szukaj lampek na biurko"
+"type everything I say" = "pisz wszystko, co mówię"
+"what am I looking at?" = "na co patrzę?"
+"what is this video about?" = "o czym jest ten film?"
+"sum up what people say here" = "podsumuj, co ludzie tu mówią"
+"which ones need an answer?" = "które wymagają odpowiedzi?"
+"tell me the top story" = "powiedz mi najważniejszą wiadomość"
+"what is this project for?" = "do czego jest ten projekt?"
+"sum this up in two sentences" = "podsumuj to w dwóch zdaniach"
+"what stands out here?" = "co się tu wyróżnia?"
+"what does this error mean?" = "co oznacza ten błąd?"
+"explain what this code does" = "wyjaśnij, co robi ten kod"
+"what did I miss here?" = "co mnie tu ominęło?"
+"find my last download" = "znajdź mój ostatnio pobrany plik"
+"draw me how a rocket flies" = "narysuj, jak leci rakieta"
+"have an agent compare laptops" = "niech agent porówna laptopy"
+"show me how to turn on dark mode" = "pokaż, jak włączyć tryb ciemny"
+"which of these are about AI?" = "które z nich dotyczą AI?"
+"which of these is best?" = "który z nich jest najlepszy?"
+"explain the formula in this cell" = "wyjaśnij formułę w tej komórce"
+"write hi, but don't send it" = "napisz cześć, ale nie wysyłaj"

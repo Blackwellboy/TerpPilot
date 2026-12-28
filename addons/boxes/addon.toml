@@ -1,0 +1,37 @@
+name = "boxes"
+about = "Ticks or clears all the check boxes in the window in front at once, or those you name. It leaves boxes that agree to something to you."
+author = "TerpPilot"
+version = "0.1"
+
+# It reads the window in front and presses the boxes in it. Each press goes through TerpPilot, which asks where it always asks.
+may = ["windows"]
+# Its test makes pretend windows, so it runs on any PC.
+portable = true
+
+[[try]]
+say = "Tick all the boxes."
+do = "boxes"
+
+[[try]]
+say = "Uncheck everything on this page except the necessary cookies."
+do = "boxes"
+
+[[try]]
+say = "Clear all of these check boxes."
+do = "boxes"
+
+[[try]]
+say = "Tick all the ones that say Monday."
+do = "boxes"
+
+[[try]]
+say = "Tick the box for dark mode."
+do = ""
+
+[[try]]
+say = "Does this phone tick all the boxes for you?"
+do = ""
+
+[[try]]
+say = "Select all and copy it."
+do = ""

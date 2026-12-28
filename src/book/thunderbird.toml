@@ -1,0 +1,28 @@
+# Read from Thunderbird's own source. The window for writing a mail is the same program, so only keys that do the same there, or nothing, are here. A new task is ctrl+d, which the engine does not take.
+name = "Thunderbird"
+exe = ["thunderbird.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/mozilla/releases-comm-central/master/mail/base/content/mainKeySet.inc.xhtml", "https://raw.githubusercontent.com/mozilla/releases-comm-central/master/mail/base/content/messenger.xhtml", "https://raw.githubusercontent.com/mozilla/releases-comm-central/master/mail/locales/en-US/chrome/messenger/messenger.dtd", "https://raw.githubusercontent.com/mozilla/releases-comm-central/master/mail/components/compose/content/MsgComposeCommands.js", "https://raw.githubusercontent.com/mozilla/releases-comm-central/master/calendar/base/content/calendar-keys.inc.xhtml", "https://raw.githubusercontent.com/mozilla/releases-comm-central/master/mail/components/compose/content/messengercompose.xhtml", "https://raw.githubusercontent.com/mozilla/releases-comm-central/master/mail/locales/en-US/chrome/messenger/messengercompose/editorOverlay.dtd"]
+note = "In the main window single letters act at once on the chosen message: a archives it, c marks mail as read, k ignores the thread. Click into a text box and look before typing. The quick filter only narrows the open folder. While writing a mail ctrl+k makes a link and ctrl+shift+b shows Bcc."
+
+[[do]]
+say = ["start a new email", "write a new email", "create a new email", "compose a new email"]
+keys = "ctrl+n"
+told = "Opened a new message"
+
+[[do]]
+say = ["toggle the message pane", "toggle the preview pane"]
+keys = "f8"
+told = "Switched the message pane"
+toggle = true
+
+[[do]]
+say = ["toggle the today pane"]
+keys = "f11"
+told = "Switched the today pane"
+toggle = true
+
+[[do]]
+say = ["show my saved attachments", "open the saved files", "show the saved files"]
+keys = "ctrl+j"
+told = "Opened the list of saved files"

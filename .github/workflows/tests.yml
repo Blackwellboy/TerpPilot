@@ -9,13 +9,14 @@ concurrency:                  # a newer push makes the older run pointless
 permissions:
   contents: read
 jobs:
-  tests:
+  shares:                     # all of it is more than half an hour on one machine, so three share it: lab/check.py says which runs what
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         python: ['3.11', '3.13']
+        share: ['1/3', '2/3', '3/3']
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -23,8 +24,15 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
       - run: pip install -r lab/requirements.txt
-      - run: python lab/check.py
+      - run: python lab/check.py share=${{ matrix.share }}
       - name: File Explorer itself
-        if: always()
+        if: ${{ always() && startsWith(matrix.share, '1/') }}
         timeout-minutes: 5
         run: python lab/explorer_test.py
+  tests:                      # one answer for all the shares
+    needs: shares
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "${{ needs.shares.result }}" = success

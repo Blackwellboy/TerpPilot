@@ -1,0 +1,15 @@
+name = "npm"
+says = ["npm"]
+site = ["npmjs.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://raw.githubusercontent.com/npm/documentation/main/content/packages-and-modules/getting-packages-from-the-registry/searching-for-and-choosing-packages-to-download.mdx",
+  "https://raw.githubusercontent.com/npm/documentation/main/content/integrations/integrating-npm-with-external-services/creating-and-viewing-access-tokens.mdx",
+]
+note = "www.npmjs.com/package/NAME or /package/@SCOPE/NAME is a package. The search lacks deprecated ones, and new ones for up to two weeks. Access tokens are behind the profile picture."
+
+[[find]]
+main = true
+say = ["packages", "modules"]
+url = "https://www.npmjs.com/search?q={}"

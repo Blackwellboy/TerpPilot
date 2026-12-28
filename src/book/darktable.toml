@@ -1,0 +1,78 @@
+# The default shortcuts of darktable 5. Soft proofing and color assessment exist only in the darkroom.
+name = "darktable"
+exe = ["darktable.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/darktable-org/darktable/release-5.2.1/src/gui/gtk.c",
+  "https://raw.githubusercontent.com/darktable-org/darktable/release-5.2.1/src/libs/import.c",
+  "https://raw.githubusercontent.com/darktable-org/darktable/release-5.2.1/src/libs/select.c",
+  "https://raw.githubusercontent.com/darktable-org/darktable/release-5.2.1/src/libs/collect.c",
+  "https://raw.githubusercontent.com/darktable-org/darktable/release-5.2.1/src/libs/image.c",
+  "https://raw.githubusercontent.com/darktable-org/darktable/release-5.2.1/src/libs/export.c",
+  "https://raw.githubusercontent.com/darktable-org/darktable/release-5.2.1/src/libs/tagging.c",
+  "https://raw.githubusercontent.com/darktable-org/darktable/release-5.2.1/src/views/darkroom.c",
+  "https://raw.githubusercontent.com/darktable-org/dtdocs/master/content/overview/sidecar-files/sidecar.md",
+  "https://raw.githubusercontent.com/darktable-org/dtdocs/master/content/overview/user-interface/views.md",
+]
+note = "There is no save: every edit is kept and the raw file never changes. A jpg or tiff comes from the export module in the lighttable; ctrl+e starts that export at once. L opens the lighttable (all pictures), d the darkroom (edit one). Keys differ by view."
+
+[[do]]
+say = ["copy and import photos", "copy and import pictures", "import photos from my camera", "import pictures from my camera"]
+keys = "ctrl+shift+i"
+told = "Opened copy and import"
+
+[[do]]
+say = ["tag this photo", "tag this picture", "tag these photos", "add a tag"]
+keys = "ctrl+t"
+told = "Opened the tag box"
+
+[[do]]
+say = ["invert the selection", "invert my selection"]
+keys = "ctrl+i"
+told = "Inverted the selection"
+
+[[do]]
+say = ["select nothing", "select no photos", "deselect everything"]
+keys = "ctrl+shift+a"
+told = "Selected nothing"
+
+[[do]]
+say = ["go back to the previous collection", "jump back to the previous collection"]
+keys = "ctrl+shift+k"
+told = "Went back to the previous collection"
+
+[[do]]
+say = ["toggle the filmstrip", "switch the filmstrip"]
+keys = "ctrl+f"
+told = "Toggled the filmstrip"
+toggle = true
+
+[[do]]
+say = ["toggle the left panel", "switch the left panel"]
+keys = "ctrl+shift+l"
+told = "Toggled the left panel"
+toggle = true
+
+[[do]]
+say = ["toggle the right panel", "switch the right panel"]
+keys = "ctrl+shift+r"
+told = "Toggled the right panel"
+toggle = true
+
+[[do]]
+say = ["toggle focus peaking", "switch focus peaking"]
+keys = "ctrl+shift+f"
+told = "Toggled focus peaking"
+toggle = true
+
+[[do]]
+say = ["toggle soft proofing", "switch soft proofing"]
+keys = "ctrl+s"
+told = "Toggled soft proofing"
+toggle = true
+
+[[do]]
+say = ["toggle color assessment", "switch color assessment"]
+keys = "ctrl+b"
+told = "Toggled color assessment"
+toggle = true

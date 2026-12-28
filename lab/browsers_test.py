@@ -102,6 +102,13 @@ def trees():
     tile, gx = El(50026, cls="Tile_tile__x App_showAllTile__+R"), El(50000, "Show all files", cls="GxButton")
     check("Opera: its own list of files leads to all files", all_files(El(50032, cls="EasyFilesViewWebPopup", kids=[El(50026, cls="Tile_tile__x"), tile])) is tile and all_files(El(50033, cls="EasyFilesViewGx", kids=[gx, El(50000, "Close this popup", cls="GxButton")])) is gx)
     check("  and nothing is pressed in another window of Opera's", all_files(El(50033, cls="SomethingGx", kids=[gx])) is None)
+    # Two browser windows are waiting for files. One of them has just come to the front.
+    p = pickers.Pickers(Fake(desktop=Fake(front=9, allowed=lambda pid: True)))
+    was = pickers.u, pickers.tops, pickers.file_window
+    pickers.u = Fake(GetWindow=lambda h, _: {9: 6, 8: 5}.get(h), IsWindowEnabled=lambda h: True, GetWindowThreadProcessId=lambda *_: 1)
+    pickers.tops, pickers.file_window = lambda: [9, 8], lambda h: h
+    try: check("an upload goes only to its own window", p.find(Fake(at=dict(window_id=5))) == 8 and p.find(Fake(at=dict(window_id=7))) is None and p.find(None) == 9)
+    finally: pickers.u, pickers.tops, pickers.file_window = was
     # private windows: each browser says it in its own way
     def shut(app, *kids, name="x"):
         was = privacy.program, page.modern, page.wake, time.sleep; privacy.program, page.modern, page.wake, time.sleep = lambda _: app, lambda _: True, lambda _: None, lambda _: None
@@ -114,6 +121,25 @@ def trees():
     field = lambda *more: doc("News", page.VIVALDI + "window.html", El(50021, "", [El(50026, "", [at], cls="UrlField"), *more], cls="toolbar toolbar-mainbar")); badge = El(50026, cls="UrlBar-PrivateWindowIndicator")
     check("Vivaldi: the badge beside its address field", shut("vivaldi.exe", field()) is False and shut("vivaldi.exe", field(badge)) is True); check("  no field to be seen: it counts as private", shut("vivaldi.exe", doc("News", page.VIVALDI + "window.html")) is True)
     check("  a badge on a page he reads says nothing", shut("vivaldi.exe", field(), El(50032, "", [doc("News", "https://news.test/", El(50026, cls="UrlBar-PrivateWindowIndicator"))])) is False)
+    got = [x for x in ("News - Thorium (Incognito)", "News - Thorium (anonym)", "News - Comet (incógnito)", "News - Thorium (Navigation privée)", "News - Thorium (In incognito)", "News - Thorium (Modo anônimo)", "News - Thorium (Navegação anónima)") if not shut("thorium.exe", El(50033, x, cls="BrowserRootView"))]
+    check("a browser made from Chrome that nobody listed: its private window is one", not got, got)
+    got = [x for x in ("News - Thorium", "News - Thorium - Work (Berlin)", "What is incognito? - Thorium", "") if shut("thorium.exe", El(50033, x, cls="BrowserRootView"))] + [x for x in ("Notes (private) - Slack", "Plan (Incognito)") if shut("slack.exe", El(50033, x, cls="RootView"))] + [1] * bool(shut("slack.exe"))
+    check("  its usual one is none, nor is an app that is no browser", not got, got)
+    import outside; was = native.kind, sent.BOOK.shut; native.kind, sent.BOOK.shut = {5: "Chrome_WidgetWin_1", 6: "MozillaWindowClass", 7: "Notepad"}.get, lambda _: True
+    try: got = [outside.Outside.secret(h, "thorium.exe", "News") for h in (5, 6, 7)]
+    finally: native.kind, sent.BOOK.shut = was
+    check("  and other agents do not get to see it", got == [True, True, False], got)
+    # Firefox says it in the title, as Mozilla's own translations put it. The Czech one is there for a Firefox and for a browser made from it
+    def fox(title):
+        was = native.title; native.title = lambda _: title; sent.BOOK.veiled[5] = False            # a window that had another title when it was new
+        def look(_): native.kind = lambda _: "MozillaWindowClass"; return sent.veiled(5), sent.BOOK.shut(5)
+        real, native.u.GetWindowThreadProcessId = native.u.GetWindowThreadProcessId, lambda *_: 1
+        try: return ask(El(50032, title), look)
+        finally: native.title, native.u.GetWindowThreadProcessId = was, real; sent.BOOK.veiled.pop(5, None)
+    says = ("Navegação privada do Mozilla Firefox", "Mozilla Firefox — navegação privativa", "Mozilla Firefox Navegación privada", "Navigation privée de Mozilla Firefox", "Mozilla Firefox Privater Modus", "Mozilla Firefox Navigazione anonima", "Mozilla Firefox — tryb prywatny", "Приватный просмотр Mozilla Firefox",
+            "Приватний перегляд Firefox Developer Edition", "Mozilla Firefox — Yksityinen selaus", "Ιδιωτική περιήγηση Mozilla Firefox", "Anonymní prohlížení Mozilly Firefox", "Anonymní prohlížení — LibreWolf", "Meramban Privat Zen Browser", "Mozilla Firefox - приватно прегледање", "Mozilla Firefox プライベートブラウジング")
+    got = [t for x in says for t in (x, "News — " + x) if fox(t) != (True, True)]; check("Firefox: a private window is one in every language", not got, got)
+    got = [x for x in ("News — Mozilla Firefox", "Mozilla Firefox", "Download Mozilla Firefox — free — Mozilla Firefox", "How to browse with Firefox - a guide — Firefox Nightly", "News — Zen Browser", "News — Ablaze Floorp", "News — LibreWolf", "Mozilla Firefox - Mozilla Thunderbird", "Library") if fox(x) != (False, False)]; check("  and a usual one is none", not got, got)
     # a tab strip behind the page, as with tabs on the side, and a page with tabs of its own
     side = El(50019, "News", cls="EdgeTab"); pane = El(50018, "", [side]); news2 = doc("News", "https://news.test/", El(50019, "Prices", cls="MuiTab-root Tab"))
     check("tabs on the side: the browser's own are found behind the page", ask(El(50032, "News - Brave", [news2, pane]), tabs_of) is pane)
@@ -121,7 +147,59 @@ def trees():
     check("an app window without tabs has none, whatever the page calls its own", ask(El(50032, "News", [news3]), tabs_of) is None)
 
 
+def says():
+    """What a browser writes behind the name of a tab, in the languages this program speaks. The words are those of Chromium's own translations."""
+    b = "\u00a0"; song = "Mi canción: uno - YouTube"
+    loud = [song + x for x in (" - Audio playing", " – Audiowiedergabe", ": reproducción de audio", f"{b}–{b}Lecture audio", " - Riproduzione audio in corso", " - Reprodução de áudio", " – áudio em reprodução", f" – Audiowiedergabe{b}– Teil der Gruppe Musik")]
+    still = [song + x for x in ("", " – stummgeschaltet", ": audio silenciado", f"{b}–{b}Son coupé", " - Audio disattivato", " - Áudio desativado", f"{b}– Teil der Gruppe Musik", ": parte del grupo Música", " – Fait partie du groupe Musique", " - Parte del gruppo Musica", ": parte do grupo Música", f"{b}– angepinnt", ": fijado", " - Épinglée", " (fixada)",
+             " - Video playing in picture-in-picture mode", f" – Vidéo diffusée en mode{b}PIP", " - Inactive tab", f" - Inactive tab - 135{b}MB freed up", f"{b}– Inaktiver Tab{b}– 84{b}MB freigegeben", f"{b}– Hohe Arbeitsspeichernutzung{b}– 1,2{b}GB", " - Desktop content shared", f"{b}: autorisation demandée, appuyez sur F6 pour répondre")]
+    got = [x for x in loud + still if page.tab_name(x) != song] + [x for x in ("Guia inativa em " + song, f"Uso de memoria de {song}: 90{b}MB") if page.tab_name(x) != song]; check("a tab is called what its page is called, whatever the browser adds in his language", not got, got)
+    got = [x for x in loud if not page.sounds(x)], [x for x in still if page.sounds(x)]; check("  and which one makes sound is known in each of them", got == ([], []), got)
+    got = [x for x in ("Android: uso de memoria en apps - Google", "Kurs: Audiowiedergabe in Python - YouTube", "News: Audio", "Contenido compartido: reglas del grupo", "Mein Teil: Gruppe", "") if page.tab_name(x) != x or page.sounds(x)]; check("  a page that only talks of such things keeps its name", not got, got)
+    import surf
+    def level(name): return surf.Surf.level(None, Fake(at=dict(window_id=5), fox=False))
+    def sized(cls):
+        """What a window says whose sign for the size has this class."""
+        rule = lambda p, v: (lambda e: e.CurrentClassName == v) if p == page.CLASS else lambda e: v in e.CurrentName
+        root = El(50032, "News", [El(50000, "Battery: 80%", cls="Other"), El(50000, "Zoom: 125%", cls=cls)]); was = page.client
+        page.client = lambda: Fake(ElementFromHandle=lambda _: root, CreatePropertyCondition=rule, CreatePropertyConditionEx=lambda p, v, _: rule(p, v), CreateAndCondition=lambda x, y: lambda e: x(e) and y(e), CreateOrCondition=lambda x, y: lambda e: x(e) or y(e))
+        try: return level("")
+        finally: page.client = was
+    got = sized("PageActionView"), sized("ZoomView"), sized("Other"); check("the size is found in a newer and in an older Chromium", got == (125, 125, None), got)
+    keys = []; V = Fake(doc=1, fox=False, vivaldi=True, chord=keys.append, at=dict(window_id=5)); S = surf.Surf.__new__(surf.Surf); S.host, S.level, S.notch = None, lambda _: None, lambda *_: keys.append("wheel")
+    try: said = S.zoom(V, "normal")
+    except Exception as e: said = str(e)
+    check("Vivaldi does not tell its size: nobody says that it is at 100 percent, and nothing is turned", "Vivaldi does not say" in str(said) and not keys, (said, keys))
+    was = page.client; got = {}
+    try:
+        for name in ("Zoom: 110%", f"Zoom: 110{b}%", "Zoom : 110\u202f%", "Yakınlaştırma: %110", ""):
+            page.client = lambda: Fake(ElementFromHandle=lambda _: Fake(FindFirst=lambda *_: name and Fake(CurrentName=name)), CreateAndCondition=lambda *_: 0, CreateOrCondition=lambda *_: 0, CreatePropertyConditionEx=lambda *_: 0, CreatePropertyCondition=lambda *_: 0); got[name] = level(name)
+    finally: page.client = was
+    check("how far a page is zoomed is read however his language writes percent", list(got.values()) == [110, 110, 110, 110, None], got)
+
+
+def shuts():
+    """Closing a tab that has no button for it."""
+    def close(*buttons, fox=False, stays=False):
+        P, did = page.Page.__new__(page.Page), []; P.at, P.tabs = dict(window_id=5), []
+        rows = [dict(id=1, label="Mail", selected=True, el=El(50019, "Mail", buttons, cls="Tab")), dict(id=2, label="News", selected=False, el=El(50019, "News", cls="Tab"))]
+        P.__class__ = type("Shown", (page.Page,), dict(fox=fox)); P.chord, P.tap = lambda k: did.append(k), lambda x, y: did.append((x, y))
+        was = page.client, page.tabs; page.client = lambda: Fake(CreatePropertyCondition=lambda *_: lambda e: e.CurrentControlType == 50000); page.tabs = lambda _: rows if stays or not did else rows[1:]
+        try: P.close_tab(); return did, None
+        except pilot.Stop as e: return did, str(e)
+        finally: page.client, page.tabs = was
+    x = El(50000, "Close", cls="TabCloseButton"); x.CurrentBoundingRectangle = Fake(left=10, top=10, right=20, bottom=20)
+    got = close(x); check("a tab is closed with its own button", got == ([(15, 15)], None), got)
+    got = close(); check("a pinned tab has none: it is closed the way a keyboard does it", got == (["ctrl+w"], None), got)
+    loud = El(50000, "Mute tab", cls="AlertIndicatorButton"); loud.CurrentBoundingRectangle = x.CurrentBoundingRectangle
+    got = close(loud); check("  and if it plays, the button for its sound is not taken for that", got == (["ctrl+w"], None), got)
+    got = close(stays=True); check("  once, and nobody says that it is closed while it is still there", got[0] == ["ctrl+w"] and "still open" in str(got[1]), got)
+    got = close(fox=True); check("  a Firefox behind others does not take that", got[0] == [] and got[1], got)
+
+
 patience()
 trees()
+says()
+shuts()
 print(f"browsers: {bad or 'all good'}")
 sys.exit(bool(bad))

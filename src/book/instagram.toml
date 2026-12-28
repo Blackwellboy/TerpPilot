@@ -1,0 +1,34 @@
+name = "Instagram"
+says = ["instagram", "insta"]
+site = ["instagram.com"]
+tried = false
+sources = ["https://raw.githubusercontent.com/ahnafnafee/impulse-social/HEAD/src/browser.rs", "https://raw.githubusercontent.com/julisman/social-lead-agent/HEAD/runbook/PLATFORM_NOTES.md", "https://raw.githubusercontent.com/patmakesapps/LumaKit/HEAD/docs/instagram_tips.md", "https://raw.githubusercontent.com/yushui2022/Moltskin-Browser/HEAD/moltskin/site_adapters/urls.py", "https://raw.githubusercontent.com/nonbili/Nora/HEAD/lib/search.ts", "https://raw.githubusercontent.com/raphaelsalaja/pond/HEAD/apps/desktop/src/main/core/refresh/harvest/instagram/likes.ts", "https://raw.githubusercontent.com/Meuwly/instagram-cleaner/HEAD/README.md", "https://raw.githubusercontent.com/Ujwal223/FocusGram/HEAD/app/src/main/kotlin/com/ujwal/focusgram/app/FocusGramApp.kt", "https://raw.githubusercontent.com/ptjaworski/igplus-extension/HEAD/src/assets/js/content.js"]
+note = "www.instagram.com/NAME/ is a profile, /NAME/reels/ its reels, /explore/tags/WORD/ a hashtag; NAME is the user name, not the display name. Messages from strangers are under requests. Accept there also lets them call and see activity: that is the user's choice."
+
+[[place]]
+say = ["messages", "inbox", "dms", "direct messages"]
+url = "https://www.instagram.com/direct/inbox/"
+
+[[place]]
+say = ["message requests"]
+url = "https://www.instagram.com/direct/requests/"
+
+[[place]]
+say = ["explore", "explore page"]
+url = "https://www.instagram.com/explore/"
+
+[[place]]
+say = ["reels"]
+url = "https://www.instagram.com/reels/"
+
+[[place]]
+say = ["following feed"]
+url = "https://www.instagram.com/?variant=following"
+
+[[place]]
+say = ["liked posts", "likes"]
+url = "https://www.instagram.com/your_activity/interactions/likes/"
+
+[[find]]
+say = ["posts"]
+url = "https://www.instagram.com/explore/search/keyword/?q={}"

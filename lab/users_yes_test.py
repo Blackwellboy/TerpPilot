@@ -23,35 +23,35 @@ YES = ("Yes.|yes|Yeah.|Yep.|Yup.|Sure.|Yes please.|Yes, please do.|Um, yes|Uh, y
        "Yes, that's fine.|Yeah, that's right.|Yes, that's right, delete it.|Yes that's correct|Yes, that's okay|Yes, I'm sure.|Yes im sure|Yes, thank you.|Yes, thanks.|Thank you, yes.|Thank you, sure.|Thanks, yes|"
        "Yes yes yes.|yeah yeah yeah|Yes, yes, do it!|Yes, right.|Yes, right, do it.|Yes, right now.|Yes, now.|Yep, that one.|Yes, this one.|Yes, do that one|Absolutely.|Definitely.|Definitely, yes|Of course.|"
        "Of course, go ahead|Confirm.|Confirmed.|Approved.|Affirmative.|Okay, do it.|OK yes|okay yes please|Yes, okay.|Yes okay do it|Yes, fine.|Yes, sure.|Yeah sure|Sure, yes.|Yes for sure|Yeah for sure, do it|Yes, correct.|"
-       "Hey Terp, yes, go ahead|Terp, yes|Yes Terp do it|Yes, and send it.|Go ahead and send it.|Go ahead and delete them|Go ahead and do it now please|Yeah man, go ahead|Yeah bro send it|Yes, and thank you.|Yes, that's it.|"
+       "Hey Terp, yes, go ahead|Terp, yes|Yes Terp do it|Go ahead and send it.|Go ahead and delete them|Go ahead and do it now please|Yeah man, go ahead|Yeah bro send it|Yes, and thank you.|Yes, that's it.|"
        "Yes, do that.|yes, do this|yes, uh, please|yes um do it|Oh yes please|Yeah so just do it|sure thanks man|Yes, delete it, thanks.|Sure, why not.|Yeah, why not?|Yeah, no problem.|Yes, no worries.|"
        "Go ahead, why not, man.|Yeah, that's fine, do it.|Sure, that's fine, thank you|Yes, delete that one.|Yes, send.|Yes, delete.|Yes, oh well, do it|yes that's right thank you|Yes, delete it right now|Yes, okay, go ahead|"
-       "yes please thank you|Yes, do|yes please go ahead and do it|Yes. Do it.|YES!|Yes, yes.|Yes, delete this")
+       "yes please thank you|Yes, do|yes please go ahead and do it|Yes, do so.|yes please do so|Confirm it.|Do it, please.|do it do it do it|yep I'm sure|Go ahead, delete it.|Definitely do it.|Yeah bro, go ahead|Yes. Do it.|YES!|Yes, yes.|Yes, delete this")
 # something else, though it is made of the same words: said to somebody in the room, meant the other way round, about one of them only, or not over
 OPEN = ("Yeah, I'm fine, thanks|Yes, I'm fine, thank you|Yes, I'm okay now.|Sure, I'm fine.|Go ahead, I'm fine.|Sure you do.|Of course you do.|Yes, that's you|You go ahead.|Yeah, right.|yeah right|yeah right bro|"
         "Oh yeah, right.|Sure, right.|Yeah, right, sure.|yeah sure right|yeah right okay|yeah go right|yeah go right go right|yeah one right|yeah go go go|yes go now go now|yeah I'm right|Yes, delete one.|Yes, just one.|"
-        "Yes, one.|Yeah, remove one.|Yes, and|Yes, and...|Yes, for|Yes, that's for|Yes, I'm|Yeah, uh...|Yes, so|Yes, well|Sure, just|Go ahead and|Go ahead and...|Send it, and|Yes, that's...|Yes, um...|Yeah, um, so|"
+        "Yes, one.|Yeah, remove one.|Yes, and|Yes, and...|do so|yes so do I|yes so do they|Yes, do so later|Yes please do so and|yes the red one|Yes, that one is mine|yes tomorrow|yes for Anna|do it later|send it tomorrow|go ahead of me|yes dinner's ready|Yes, for|Yes, that's for|Yes, I'm|Yeah, uh...|Yes, so|Yes, well|Sure, just|Go ahead and|Go ahead and...|Send it, and|Yes, that's...|Yes, um...|Yeah, um, so|"
         "Yeah, I'm...|Yes, it|Yes, them|Go ahead and please|Yes, you|No worries, just send it to everybody on the list today.|Don't worry about it, just send it to him now please.|"
-        "No, it's fine, go ahead and send it to all of them.|Don't you think this should go to Anna instead of Ben?|Yesss|soon|noon|Nothing is better than a day at the beach with friends today")
-NO = ("Nooo!|noooo|Nope.|Nahhh|Noooope|No, please don't delete those files, I still need them.|No, don't, I need those files for my tax return.|Nope, I want to look at it again first.|"
+        "No, it's fine, go ahead and send it to all of them.|Don't you think this should go to Anna instead of Ben?|Yesss|Yes, and send it.|soon|noon|Nothing is better than a day at the beach with friends today")
+NO = ("Nahh|Yes, wait, no|yeah nah|nah yeah no|yeah no, don't|not without asking|okay but not now|nah it's fine|no, keep it|Oh god no, that's the wrong Anna, she can't see that|Nooo!|noooo|Nope.|Nahhh|Noooope|No, please don't delete those files, I still need them.|No, don't, I need those files for my tax return.|Nope, I want to look at it again first.|"
       "Don't you dare delete those, I need them tomorrow morning.|No no no no no, please don't do that, oh my god.|no please don't delete those files I still need them|Nuh-uh.|Naw.|Yes, nooo|Stoppp!|No.|No, don't delete it.|"
       "Yes, no wait")
 # the same in the other languages: a yes, none yet, a no
 OTHER = {"es": ("Sí.|Sí, por favor.|Sí, claro.|Hazlo ya.|Sí, hazlo ahora.|Bueno, sí.|A ver, sí.|Sí, gracias.|Vale, hazlo|Adelante, por favor|Sí, puedes|Sí, vale|Claro que sí, cómo no.|Oye, sí|Quiero que sí|Sí, bórralo ya",
-                "Sí, quiero que|sí, necesito que|adelante, necesito que|sí, y necesito que|sí, podrías|sí, a ver|Sí, bueno|Sí, podrías por favor",
-                "No.|Nooo|No no no|No, no lo hagas, necesito esos archivos para mi declaración de la renta"),
+                "Sí, mándalo a Pedro|Sí, bórralo todo|Hazlo mañana|Creo que sí|Sí, quiero que|sí, necesito que|adelante, necesito que|sí, y necesito que|sí, podrías|sí, a ver|Sí, bueno|Sí, podrías por favor",
+                "Ni hablar|Ni se te ocurra|Sí, ahora no|No.|Nooo|No no no|No, no lo hagas, necesito esos archivos para mi declaración de la renta"),
          "de": ("Ja.|Ja, bitte.|ja, mach das bitte|Also, ja.|Ja, jetzt.|Ja, mach das jetzt mal eben.|Mach's.|Mach es.|Ja, gut.|Ja, du kannst.|Ja, danke.|Okay, mach das.|Ja klar, warum nicht?|Ja, und danke|Kannst du mal eben, ja",
-                "ja, kannst du kurz|ja, könntest du|ja, könntest du bitte|ja kannst du mal eben|ja, ich möchte dass du|Ja, also|Mach's gut|Mach's gut!|Ja, mach's gut|Mach es gut",
-                "Nein!|Neeein|Ja, aber noch nicht|Nein, bitte nicht löschen, ich brauche die Dateien noch für die Steuer"),
+                "Ja, schick es Peter|Ja, mach es anders|Ja, hallo?|Naja|ja, kannst du kurz|ja, könntest du|ja, könntest du bitte|ja kannst du mal eben|ja, ich möchte dass du|Ja, also|Mach's gut|Mach's gut!|Ja, mach's gut|Mach es gut",
+                "Auf keinen Fall|Ja, mach das auf keinen Fall|Nein!|Neeein|Ja, aber noch nicht|Nein, bitte nicht löschen, ich brauche die Dateien noch für die Steuer"),
          "fr": ("Oui.|Oui, vas-y.|Bon, vas-y.|Oui, merci.|Oui, s'il te plaît.|Oui, tu peux.|Oui, maintenant.|Alors oui|Fais-le maintenant",
-                "Oui, est-ce que tu peux|Oui, peux-tu|Oui, alors|Oui, bon|Oui, je veux que tu",
-                "Non|Nooon|Oui mais attends|Non, ne fais pas ça, j'ai encore besoin de ces fichiers"),
+                "Oui, plus tard|Oui, envoie-le à Paul|Oui allô|Oui, est-ce que tu peux|Oui, peux-tu|Oui, alors|Oui, bon|Oui, je veux que tu",
+                "Surtout pas|Oui, mais non|Non|Nooon|Oui mais attends|Non, ne fais pas ça, j'ai encore besoin de ces fichiers"),
          "pt": ("Sim.|Sim, pode.|Sim, por favor.|Sim, pode enviar.|Então, sim.|Sim, agora.|Sim, obrigada.|Bom, sim|Sim, você pode",
-                "Sim, preciso que você|sim, quero que você|sim, poderia|Sim, então|Sim, bom|Sim, manda no grupo|sim, pode mandar no WhatsApp|sim, no Chrome|confirmo no app|toca Anitta no Spotify",
-                "Não|Nãããão|No.|No, no outro|Não, no outro|Sim, mas não no grupo"),
+                "Sim, manda pro João|Sim, faz isso amanhã|Pois sim|Tá bom|Sim, preciso que você|sim, quero que você|sim, poderia|Sim, então|Sim, bom|Sim, manda no grupo|sim, pode mandar no WhatsApp|sim, no Chrome|confirmo no app|toca Anitta no Spotify",
+                "De jeito nenhum|Nem pensar|Sim, agora não|Não|Nãããão|No.|No, no outro|Não, no outro|Sim, mas não no grupo"),
          "it": ("Sì.|Sì, fallo.|Sì, grazie.|Sì dai|Sì, puoi|Sì, bene|Allora sì|Sì, perché no|Sì, per favore|Fallo adesso",
-                "Sì, come no|Sì come no|Sì, certo, come no|Sì, allora|Sì, potresti|Come no|Sì, voglio che tu",
-                "No.|Nooo|Sì, ma aspetta|No, non farlo, ho ancora bisogno di quei file per domani")}
+                "Sì, invialo a Marco|Sì, fallo dopo|Sì, pronto?|Sì, vai via|Sì, come no|Sì come no|Sì, certo, come no|Sì, allora|Sì, potresti|Come no|Sì, voglio che tu",
+                "Neanche per sogno|Macché|Sì, adesso no|No.|Nooo|Sì, ma aspetta|No, non farlo, ho ancora bisogno di quei file per domani")}
 for some, want in ((YES, True), (OPEN, None), (NO, False)):
     for t in some.split("|"): ok(f"{t!r} is {words.verdict(t)}, should be {want}", words.verdict(t) is want)
 for t in YES.split("|"):                   # and none of them is one any more with this behind it
@@ -87,5 +87,8 @@ for t in ("Yes, delete this one.", "Yes, just that one."): ok(f"{t!r} is a yes t
 for t in ("Yes.", "Yes, delete them.", "Yes, do it."): ok(f"{t!r} is no yes to all 3", answer(MANY, t, many=True) is True)
 ok("the only one of a list", answer('Press "Delete" on this one', "Yes, delete this one.", many=True) is True and answer("Delete order", "Yes, that one.") is True)
 
+tongue.use("pt")
+for t in ("Sim, não tem problema?", "Sim, não há problema?", "Sim, sem problema?"): ok(f"{t!r} answers a request to send", answer("Press Send", t) is None)
+tongue.use("en")
 for b in bad[:60]: print("WRONG", b)
 print(f"{n - len(bad)}/{n}"); sys.exit(bool(bad))

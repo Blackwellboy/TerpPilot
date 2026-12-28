@@ -34,13 +34,62 @@ def plain():
     for name, m in [*GOOD.items(), *TRICKY.items()]:
         check(f"no mistake: {name}", lambda: seen(found(m)) == [] or seen(found(m)), 50)
     check("20 and 20", lambda: len(BAD) == 20 == len(GOOD))
-    told, sheet = [], redpen.Sheet
+    told, sheet, whole = [], redpen.Sheet, redpen.whole
     h = types.SimpleNamespace(private=lambda: None, addons={}, say=lambda t, **k: told.append(t), log=lambda *a, **k: None, s=types.SimpleNamespace(active=None), brain=lambda k: types.SimpleNamespace(ask=lambda q: dict(final='{"none":true}')))
-    for text in ("All of it is fine here. " * 600 + "I did not recieve it.", "All of it is fine here."):
-        redpen.Sheet = lambda w: types.SimpleNamespace(body=1, hwnd=1, read=lambda: slips.Letter(text)); redpen.Redpen(h).serve({}, object())
-    redpen.Sheet = sheet; check("longer than the model gets: it says so", lambda: ["only checked the spelling of the first part" in t for t in told] == [True, False] or told)
+    box = sheet.__new__(sheet); box.hwnd, box.to, box.cc, box.subject = 1, None, None, None
+    box.body = dict(el=types.SimpleNamespace(CurrentBoundingRectangle=types.SimpleNamespace(left=0, top=0, right=800, bottom=400)))
+    redpen.Sheet = lambda w: box; redpen.whole = lambda el: text
+    for text in ("All of it is fine here. " * 600 + "I did not recieve it.", "All of it is fine here.", "A line.\r\n" * 6700 + "2 + 2 = 9", "On Tuesday Tim wrote:\n> Thanks."):
+        redpen.Redpen(h).serve({}, object())
+    check("longer than the model gets: it says so", lambda: "only checked the spelling of the first part" in told[0] and told[1] == "I found no mistakes." or told)
+    check("longer than the other checks get too", lambda: "only checked part of the text" in told[2] or told[2])
+    check("nothing but a quoted letter", lambda: "Click into the text" in told[3] or told[3])
+    text = "Please bring teh blue folder."
+    for reply in ("", "Sorry, I couldn't read it.", '{"quote":"teh","right":', '{"none":false}',
+                  'Sorry, I cannot check it. Use {"none":true} if there are no errors.', '{"none":true}\n{"none":false}'):
+        h.brain = lambda k: types.SimpleNamespace(ask=lambda q: dict(final=reply)); redpen.Redpen(h).serve({}, object())
+        check(f"no usable answer: {reply!r}", lambda: "could not check the spelling" in told[-1] or told[-1])
+    reply = '```json\n{"none": true}\n```'
+    redpen.Redpen(h).serve({}, object())
+    check("a clean answer in a code fence", lambda: told[-1] == "I found no mistakes." or told[-1])
+    from unittest.mock import patch
+    with patch.object(redpen, "threading") as jobs:
+        text = "2 + 2 = 9\n" + "Fine.\n" * 11000
+        pen = redpen.Redpen(h)
+        pen.serve({}, object())
+        check("a local finding does not hide the limit", lambda: "2 + 2" in told[-1] and "only checked part" in told[-1] or told[-1])
+        h.s.asking, pen.quiet, reply = threading.Lock(), lambda *_: True, ""
+        pen.rest(*jobs.Thread.call_args.kwargs["args"])
+        check("spelling failed after a local finding", lambda: told[-1] == "I could not check the spelling." or told[-1])
+        text = "Fine.\n" * 11000
+        redpen.Redpen(h).serve({}, object())
+        check("a short read and no answer", lambda: "only checked part" in told[-1] and "could not check the spelling" in told[-1] or told[-1])
+        text, reply = "I did not recieve it.\n" + "Fine.\n" * 3000, '{"quote":"recieve","right":"receive"}'
+        redpen.Redpen(h).serve({}, object())
+        check("a spelling finding does not hide the limit", lambda: "recieve" in told[-1] and "only checked part" in told[-1] or told[-1])
+    asked = []
+    def stop_during_setup(kind):
+        pen.turn += 1
+        return types.SimpleNamespace(ask=lambda q: asked.append(q) or dict(final='{"none":true}'))
+    h.brain = stop_during_setup
+    check("stop before asking: no draft goes out", lambda: pen.words(slips.Letter("My draft."), [], pen.turn) is None and not asked)
+    redpen.Sheet, redpen.whole = sheet, whole
     L = letter(mail("the the keys\n\nthe the desk")); check("each one where it stands", lambda: [s.at for s in slips.checks(L, TODAY)] == [0])
+    for heading in ("Invoice #3214", "Order 1234", "Invoice no. 174", "Receipt 120", "Reference: 314", "Invoice $8"):
+        note = "= $108" if "$" in heading else "= $100" if "#" in heading or "no." in heading else "?"
+        check(f"what belongs in the sum: {heading}", lambda: [(s.quote, s.note) for s in found(mail(heading + "\nDesk $80\nLamp $20\nTotal $105"))] == [("$105", note)])
+    check("invoice could be an amount instead", lambda: not found(mail("Invoice 40\nShipping $20\nTax $10\nTotal $70")))
+    check("an invoice number included in the total by mistake", lambda: [s.note for s in found(mail("Invoice #3214\nDesk 80\nLamp 20\nTotal 3314"))] == ["= 100"])
+    for amount in ("-5", "- 5", "-$5", "- $5", "$-5", "− 5,00 €", "−£5"):
+        rows = f"Desk 80\nLamp 20\nAdjustment: {amount}\nTotal "
+        check(f"the adjustment comes off: {amount}", lambda: not found(mail(rows + "95")) and [s.note for s in found(mail(rows + "99"))] == ["?"])
     long = mail("Hi Tim,\n\n" + "We talked about the desk, 40 of them, for Monday. Please see the list of 12 May 2027 again.\n" * 600); check("a very long letter in no time", lambda: seen(found(long)) == [], 1500)
+    for text in ("1.25 x 1.25 = 1.5625", "12.5% of 12.5 is 1.5625"): check(f"a result with four digits behind the dot is read to its end: {text}", lambda: seen(found(mail(text))) == [] or seen(found(mail(text))))
+    for text in ("40 l x 1.799 = 71.96", "100 x 1,085 = 108,50", "$1,200 x 1.085 = $1,302", "0.125 x 8 = 1", "10% of 1.250 is 0.125", "Bolts 1.125\nNuts 1.125\nTotal 2.25", "Milk 0.5\nFlour 0.125\nTotal 0.625"):
+        check(f"three digits behind the dot are no thousands: {text!r}", lambda: seen(found(mail(text))) == [] or seen(found(mail(text))))
+    for text, right in {"40 x 1.799 = 72.96": "= 71.96", "1.250 + 1.3 = 2.650": "= 2.550", "Milk 0.500\nFlour 0.125\nTotal 0.675": "= 0.625", "1.000 + 1.000 = 3.000": "= 2.000", "Lamp 1,250\nDesk 2,250\nTotal 3,600": "= 3,500",
+                        "50% of 1,200 is 60": "= 600", "10,000 - 1,200 = 9,680": "= 8,800", "Lamp 10\nDesk 80\nBed 1,500\nTotal 159": "= 1590"}.items():
+        check(f"three digits behind the dot, and still wrong: {text!r}", lambda: [s.note for s in found(mail(text))] == [right] or seen(found(mail(text))))
     for name, some in dict(numbers="123 ", plus="1 + ", words="twenty ", names="Hi Tom Tom ", table="3 x lamp 12.50\nsubtotal 5\n").items():
         check(f"nothing but {name}, 60,000 letters: it does not hang", lambda: found(mail(some * (60_000 // len(some)))) is not None, 4000)
 

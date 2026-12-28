@@ -1,0 +1,43 @@
+name: Add-on
+description: One you would like to have, or one you made
+labels: [add-on]
+body:
+  - type: dropdown
+    id: state
+    attributes:
+      label: How far is it?
+      options: [An idea, I am working on it, It is finished]
+    validations: { required: true }
+  - type: textarea
+    id: say
+    attributes:
+      label: What would you say to it, and what should happen?
+      description: Two or three sentences somebody would really say. One that sounds close but is not meant for it helps too.
+      placeholder: |
+        "How many ounces is 250 grams?" It says 8.82 ounces.
+        Not for it: "Convert this Word document to a PDF."
+    validations: { required: true }
+  - type: textarea
+    id: may
+    attributes:
+      label: What does it have to read, change or send, and why?
+      description: "Plain words are enough. If you made it: one line for each word in its `may` list. [What those mean](https://github.com/OnlyTerp/TerpPilot/blob/main/docs/ADDONS.md#what-the-permissions-hold-back-and-what-not)."
+      placeholder: |
+        sites: api.example.com, to look up the rate. It gets the two currencies and nothing else.
+        speak: it says when it is done.
+    validations: { required: true }
+  - type: input
+    id: link
+    attributes:
+      label: Where is it?
+      description: A link to its folder on GitHub or to your pull request, if there is one.
+      placeholder: https://github.com/OWNER/REPO
+  - type: textarea
+    id: score
+    attributes:
+      label: The score card
+      description: "If it is finished: the last lines of `.venv\\Scripts\\python kit\\kit.py check NAME --live`. That counts towards your plan, and without `--live` is fine too."
+      render: text
+  - type: markdown
+    attributes:
+      value: Please leave out keys, passwords and private text. Somebody reads every line of an add-on before it is merged, and it stays off until a user switches it on.

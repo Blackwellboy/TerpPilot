@@ -1,0 +1,20 @@
+source: google-gemini/gemini-cli, packages/cli/src/ui snapshots, December 2026; put together from several of them
+title: ✋  Action Required (shop)
+----
+ > list the files
+
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ Action Required                                                              │
+│                                                                              │
+│ ?  Shell list directory                                                      │
+│ ╭──────────────────────────────────────────────────────────────────────────╮ │
+│ │ echo "hello"                                                             │ │
+│ │ whoami                                                                   │ │
+│ ╰──────────────────────────────────────────────────────────────────────────╯ │
+│ Allow execution of [Shell]?                                                  │
+│                                                                              │
+│ ● 1. Allow once                                                              │
+│   2. Allow for this session                                                  │
+│   3. No, suggest changes (esc)                                               │
+╰──────────────────────────────────────────────────────────────────────────────╯
+▓

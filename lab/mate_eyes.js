@@ -51,4 +51,63 @@ b.entity.position=new Vec3(-48.5,72,-20.5); me.seen={}; me.place(); const out=me
 { const m=me.me, keep=me.all; me.all=()=>[{x:m.x+1,y:m.y-15,z:m.z}]; me.is=()=>true; const deep=me.find('dirt'), ore=me.find('stone'); me.all=()=>[{x:m.x+1,y:m.y-15,z:m.z},{x:m.x+20,y:m.y-1,z:m.z}]; const far=me.find('dirt'); me.all=keep; delete me.is
 say('dirt deep in the rock is not looked at, stone is',!deep&&ore&&far?.x===m.x+20,{deep,far}) }
 put(-49,71,-26,'oak_leaves'); say('under its feet it digs leaves over firm ground, and nothing else',me.leafy({x:-46,y:70,z:-19})&&!me.leafy({x:-46,y:64,z:-19}),[me.leafy({x:-46,y:70,z:-19}),me.leafy({x:-46,y:64,z:-19})])
-process.exit()
+const full=(n,o)=>{const k=R.blocksByName[n];for(let i=k.minStateId;i<=k.maxStateId;i++){const p=Block.fromStateId(i,0).getProperties();if(Object.entries(o).every(([a,v])=>String(p[a])===String(v)))return i}}
+// ---- the evening: a house on the game's own blocks, and animals that belong to somebody
+{ const {Home}=require('../addons/mate/body/home.js'), h=new Home(b,Vec3), go=(x,y,z)=>{b.entity.position=new Vec3(x+.5,y,z+.5);h.seen={};h.checked=-99;h.place()}
+  const build=(o={})=>{for(let k=0;k<4;k++)for(const a of h.missing()){const p=new Vec3(a.at.x,a.at.y,a.at.z);if(a.do==='dig')w.setBlockStateId(p,0);else if(a.what==='door'){w.setBlockStateId(p,full('oak_door',{half:'lower',open:false}));w.setBlockStateId(p.offset(0,1,0),full('oak_door',{half:'upper',open:false}))}else put(p.x,p.y,p.z,a.what||'cobblestone')}}
+  go(44,65,44); h.house=h.site(h.me); say('a house has room in a meadow',!!h.house,h.house); const need=h.missing(); build(); const st=h.stand(), door=h.spot(h.house,[3,0]); go(st.x,st.y,st.z)
+  say('built, nothing is missing and it is closed',!h.missing().length&&h.housed(),{blocks:need.length,left:h.missing().length}); say('its own walls are not for digging',!h.may(...Object.values(h.spot(h.house,[-1,0])))&&!h.begin({do:'dig',at:h.spot(h.house,[-1,0])}).ok&&h.begin({do:'dig',at:h.spot(h.house,[-1,0])}).done)
+  for(const [half,y] of [['lower',0],['upper',1]])w.setBlockStateId(new Vec3(door.x,door.y+y,door.z),full('oak_door',{half,open:true})); h.checked=-99; say('with the door open it is not',!h.housed()&&h.open(door.x,door.y,door.z)); for(const [half,y] of [['lower',0],['upper',1]])w.setBlockStateId(new Vec3(door.x,door.y+y,door.z),full('oak_door',{half,open:false}))
+  { const c=h.spot(h.house,[0,0]); put(c.x,c.y,c.z,'chest'); h.checked=-99; const his=h.missing().length===0&&h.housed(); put(c.x,c.y,c.z,'cobblestone'); h.placed.add(h.key(c)); const own=h.missing(); put(c.x,c.y,c.z,'air'); h.placed.delete(h.key(c)); say('a chest he puts into the house stays there, and it is still closed; its own cobblestone goes',his&&own.length===1&&own[0].do==='dig',[his,own]) }
+  const wall=h.spot(h.house,[1,2]); put(wall.x,wall.y,wall.z,'air'); h.checked=-99; say('nor with a hole in the wall',!h.housed()&&h.missing().length===1,h.missing()); put(wall.x,wall.y,wall.z,'cobblestone')
+  const way=h.route({near:h.doorstep(),within:.5}); say('out through the door, and through nothing else',way?.some(a=>a.do==='door')&&!way.some(a=>a.do==='dig'),way);
+  { const was=h.house, m={x:20,y:65,z:20}, S=[[1,0],[-1,0],[0,1],[0,-1]]; h.house=null; go(20,65,20); for(const[a,c]of S)for(const y of[65,66])put(20+a,y,20+c,'cobblestone')          // four walls in a meadow: how does the roof hold
+    const one=h.look().open; put(one[0].x,one[0].y,one[0].z,'cobblestone'); const two=h.look().open; put(two[0].x,two[0].y,two[0].z,'cobblestone')
+    say('a roof over its head in the open: first something to hold on to, then the roof',one.length===1&&one[0].y===67&&h.key(one[0])!=='20,67,20'&&h.key(two[0])==='20,67,20'&&!h.look().open.length,[one,two])
+    for(const[a,c]of S)for(const y of[65,66,67])put(20+a,y,20+c,'air'); put(20,67,20,'air'); h.house=was; const st=h.stand(); go(st.x,st.y,st.z) }
+  const old=h.house; h.house=null; const q=h.spot(old,[1,0]); say('no house where somebody has built',h.price(old)===Infinity); h.house=old
+  { go(28,65,-12); b.players={u:{username:'He',entity:{position:new Vec3(30.5,65,-9.5)}}}; put(31,65,-10,'chest'); put(29,65,-10,'chest'); h.seen={}; const two=h.hisChest(); put(29,65,-10,'air'); put(32,65,-10,'chest'); h.seen={}; say('of two chests beside him it takes neither, a big one is one',two?.two===true&&h.hisChest()?.x===31,[two,h.hisChest()]); b.players={} }
+  // animals: 26 blocks from everything that was built
+  for(let x=-64;x<-36;x++)for(let z=36;z<64;z++){put(x,64,z,'grass_block');for(const y of [65,66,67])put(x,y,z,'air')}
+  go(-50,65,50); let n=0; const cow=(x,z,meta={},more={})=>{const m=[];for(const [k,v] of Object.entries(meta))m[h[k]]=v;b.entities={1:{id:++n,name:'cow',position:new Vec3(x+.5,65,z+.5),metadata:m,equipment:[],passengers:[],...more}};return h.prey('meat')}
+  say('a cow in the open is meat',cow(-46,50)?.id===n); say('one with a name is not',!cow(-46,50,{called:'Bella'})&&h.called>0); say('nor a calf',!cow(-46,50,{young:true})&&h.young>0); h.led.add(n+1); say('nor one on a lead',!cow(-46,50)); say('nor a wolf',!cow(-46,50,{},{name:'wolf'}))
+  for(let k=-3;k<=3;k++)for(const [x,z] of [[k,-3],[k,3],[-3,k],[3,k]])put(-46+x,65,50+z,'oak_fence'); h.seen={}; say('nor one inside a fence',!cow(-46,50)); say('but the one outside of it, far from it, is',h.kept({x:-46,y:65,z:50})&&!h.kept({x:30,y:65,z:-50}))
+  b.entities={} }
+// ---- building: what he looks at, and what is a thing and what is ground, on the game's own blocks
+{ const {Home}=require('../addons/mate/body/home.js'), shapes=require('../addons/mate/body/shapes.js'), h=new Home(b,Vec3), at=(x,y,z)=>{b.entity.position=new Vec3(x+.5,y,z+.5);h.seen={};h.place()}
+  for(let x=-64;x<-20;x++)for(let z=20;z<64;z++){put(x,64,z,'grass_block');for(let y=65;y<74;y++)put(x,y,z,'air')}
+  const eyes=(yaw,pitch,x=-40,z=40)=>{b.players={u:{username:'He',entity:{position:new Vec3(x+.5,65,z+.5),yaw:0,headYaw:yaw,pitch}}};return h.gaze()}          // the library: yaw 0 is north, to the left is more; looking down is less than 0
+  at(-45,65,40); for(let y=65;y<68;y++)put(-40,y,30,'oak_planks')
+  let g=eyes(0,-.05); say('sees the post he looks at, and the free place before it',g.at?.x===-40&&g.at.z===30&&g.free.z===31&&g.way[1]===-1,g)
+  g=eyes(-Math.PI/2,-.2); say('and the ground to the east, with the head and not with the body',g.at?.y===64&&g.free.y===65&&g.at.x>-36&&g.at.z===40&&g.way[0]===1,g); say('into the sky he looks at nothing',!eyes(0,1).at)
+  // a hut on grass: floor in the ground, walls, a door, a roof with stairs, a torch
+  const hut=new Map(), set=(x,y,z,n,st)=>{hut.set(x+','+y+','+z,n);w.setBlockStateId(new Vec3(x,y,z),st??id(n))}
+  for(let x=0;x<5;x++)for(let z=0;z<5;z++){if(x%4===0||z%4===0)for(let y=65;y<68;y++)if(!(x===2&&z===0&&y<67))set(-60+x,y,24+z,y===65?'cobblestone':'oak_planks');set(-60+x,68,24+z,x===0?'oak_stairs':'spruce_planks')}
+  set(-58,65,24,'oak_door',full('oak_door',{half:'lower',open:false}));set(-58,66,24,'oak_door',full('oak_door',{half:'upper',open:false}));set(-59,65,25,'torch')
+  const seen=shapes.scan(h,{x:-60,y:66,z:25}), names=k=>seen.filter(c=>c.name===k).length; say('the hut is the hut, without the meadow under it',seen.length===hut.size&&!seen.some(c=>c.y<65),[seen.length,hut.size])
+  const c=shapes.copy(seen); say('its copy has the woods it is made of, one door, and says what it cannot copy',['cobblestone','oak_planks','spruce_planks'].every(n=>c.cells.filter(q=>q.of===n).length>=names(n))&&c.cells.filter(q=>q.of==='door').length===1&&c.left.includes('torch')&&c.left.includes('oak_stairs'),[...new Set(c.cells.map(q=>q.of)),c.left])
+  const roof=shapes.part(seen,'roof'); say('the roof is the top of it',roof.length===25&&roof.every(q=>q.y===68),roof.length)
+  for(let x=-30;x<-26;x++)for(let z=20;z<64;z++){put(x,64,z,'water')} const br=shapes.bridge(h,{a:{x:-33,y:65,z:40},way:[1,0],wide:2,of:'oak_planks'}); say('a bridge goes over all the water',[-30,-29,-28,-27].every(x=>br.filter(q=>q.x===x).length>=2),br.length)
+  b.bag=[Object.assign(new Item(R.itemsByName.spruce_planks.id,9),{slot:36}),Object.assign(new Item(R.itemsByName.oak_planks.id,5),{slot:37})]; h.counted=-1; say('it takes the wood that was asked for, not the bigger heap',h.item('oak_planks')?.name==='oak_planks'&&h.stock('oak_planks')===5&&h.stock('birch_planks')===0)
+  put(33,90,33,'oak_planks'); h.placed.add('33,90,33'); const its=shapes.built(h,{x:33,y:90,z:33})&&h.placed.has('33,90,33'); put(33,90,33,'air'); put(33,90,33,'oak_planks'); say('its own block is taken away, and what stands there next is not its own',its&&!h.placed.has('33,90,33'))
+  b.players={} }
+// ---- a chest, with a game behind it that does what a click does. What broke off in the middle is not done over, only its rest
+const chests=async()=>{
+  const {Home}=require('../addons/mate/body/home.js'), h=new Home(b,Vec3), at={x:3,y:65,z:-3}, thing=(n,c)=>new Item(R.itemsByName[n].id,c), kind=(x,y)=>x&&y&&x.type===y.type; let win, stop=0
+  const into=(x,lo,hi)=>{ for(let i=lo;i<hi&&x.count;i++)if(kind(win.slots[i],x)){const k=Math.min(64-win.slots[i].count,x.count);win.slots[i].count+=k;x.count-=k} for(let i=lo;i<hi;i++)if(x.count&&!win.slots[i]){win.slots[i]=new Item(x.type,x.count);x.count=0} return x.count?x:null }
+  const click=({slot:i,mouseButton,mode})=>{ const l=win.slots, c=win.selectedItem
+    if(mode===1)l[i]=l[i]&&into(l[i],...(i<27?[27,63]:[0,27]))
+    else if(mouseButton){ if(l[i])l[i].count++; else l[i]=new Item(c.type,1); if(!--c.count)win.selectedItem=null }
+    else if(kind(l[i],c)){ l[i].count+=c.count; win.selectedItem=null } else { win.selectedItem=l[i]; l[i]=c } }
+  b._client.write=(name,m)=>{ if(name==='block_place'){ b.currentWindow=win; setImmediate(()=>b.emit('windowOpen',win)) } if(name==='window_click'){ click(m); if(stop&&!--stop)h.cancel(); setImmediate(()=>b.emit('setWindowItems:7')) } }
+  Object.assign(b,{lookAt:async()=>{},swingArm(){},_nextSequence:()=>1,closeWindow(){ if(win.selectedItem)into(win.selectedItem,27,63); win.selectedItem=null; b.currentWindow=null; b.bag=win.slots.slice(27).filter(Boolean) }})
+  const open=(chest,bag)=>{ win={id:7,inventoryStart:27,inventoryEnd:63,slots:Array(63).fill(null),selectedItem:null}; chest.forEach((x,i)=>{win.slots[i]=x}); bag.forEach((x,i)=>{win.slots[30+i]=x}); b.bag=bag; h.counted=-1 }
+  const go=async a=>{ const c=h.begin({at,...a}); await h.last; return c }, inside=n=>win.slots.slice(0,27).reduce((k,x)=>k+(x&&(!n||x.name===n)?x.count:0),0)
+  put(at.x,at.y,at.z,'chest'); b.entity.position=new Vec3(1.5,65,-2.5); h.seen={}; h.place()
+  open([],[thing('cobblestone',30)]); const store={do:'store',what:'cobblestone',n:20,had:h.stock('cobblestone')}; stop=9; const one=await go(store), half=inside(), two=await go(store)
+  say('a chest: broken off in the middle, the second try puts only the rest in',!one.ok&&half>0&&half<20&&two.ok&&two.got===20&&inside()===20&&h.stock('cobblestone')===10,{half,then:inside(),got:two.got,bag:h.stock('cobblestone')})
+  const take={do:'take',what:'cobblestone',n:15,had:h.stock('cobblestone')}; stop=6; await go(take); const mid=inside(), back=await go(take); say('and the same when it takes something out, and what it has not taken yet is back in the chest',mid===8&&back.got===15&&inside()===5&&h.stock('cobblestone')===25,{mid,left:inside(),got:back.got})
+  open(Array.from({length:27},()=>thing('dirt',64)),[thing('cobblestone',9)]); const full=await go({do:'store',what:'cobblestone',n:9,had:9}); say('a full chest: none went in, known after one look',full.ok&&full.got===0&&h.stock('cobblestone')===9,[full.ok,full.got,full.why])
+  open([thing('iron_ingot',5)],[]); const his=await go({do:'take',what:'iron_ingot',n:64,had:0,his:true}); say('of his the last thing stays in it',his.got===4&&inside('iron_ingot')===1,[his.got,inside()])
+}
+chests().catch(e=>say('chests: '+e.stack,false)).then(()=>process.exit())

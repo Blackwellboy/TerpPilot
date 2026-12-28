@@ -1,0 +1,67 @@
+name = "Aseprite"
+exe = ["aseprite.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/aseprite/aseprite/v1.3.14/data/gui.xml",
+  "https://raw.githubusercontent.com/aseprite/aseprite/main/data/gui.xml",
+  "https://raw.githubusercontent.com/aseprite/aseprite/v1.3.14/data/strings/en.ini",
+  "https://raw.githubusercontent.com/aseprite/aseprite/main/src/CMakeLists.txt",
+]
+note = "ctrl+f switches the advanced mode, which hides the menus and the timeline; it does not search. To make a png or gif use Export As, not Save As. ctrl+b makes a brush from the selection; without one, the area has to be drawn next. Single letters choose tools."
+
+[[do]]
+say = ["export the sprite", "export as png", "export as a gif"]
+keys = "ctrl+alt+shift+s"
+told = "Opened Export As"
+
+[[do]]
+say = ["export a sprite sheet", "export the sprite sheet"]
+keys = "ctrl+e"
+told = "Opened the export of a sprite sheet"
+
+[[do]]
+say = ["import a sprite sheet", "import the sprite sheet"]
+keys = "ctrl+i"
+told = "Opened the import of a sprite sheet"
+
+[[do]]
+say = ["open the sprite size", "change the sprite size", "resize the sprite"]
+keys = "ctrl+alt+i"
+told = "Opened the sprite size"
+
+[[do]]
+say = ["open the sprite properties", "show the sprite properties"]
+keys = "ctrl+p"
+told = "Opened the sprite properties"
+
+[[do]]
+say = ["open hue and saturation", "adjust the hue and saturation", "change the hue and saturation"]
+keys = "ctrl+u"
+told = "Opened hue and saturation"
+
+[[do]]
+say = ["invert the selection", "invert my selection"]
+keys = "ctrl+shift+i"
+told = "Inverted the selection"
+
+[[do]]
+say = ["make a new brush", "make a brush from this", "new brush from selection"]
+keys = "ctrl+b"
+told = "Started a new brush"
+
+[[do]]
+say = ["toggle the onion skin", "toggle onion skinning"]
+keys = "f3"
+told = "Switched the onion skin"
+toggle = true
+
+[[do]]
+say = ["toggle the preview", "toggle the preview window"]
+keys = "f7"
+told = "Switched the preview window"
+toggle = true
+
+[[do]]
+say = ["open the keyboard shortcuts", "show the keyboard shortcuts"]
+keys = "ctrl+alt+shift+k"
+told = "Opened the keyboard shortcuts"

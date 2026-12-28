@@ -1,0 +1,77 @@
+# The keys of the panels show a panel and hide it again, so they are toggles.
+name = "Shotcut"
+exe = ["shotcut.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/mltframework/shotcut/master/src/mainwindow.cpp",
+  "https://raw.githubusercontent.com/mltframework/shotcut/master/src/docks/timelinedock.cpp",
+  "https://raw.githubusercontent.com/mltframework/shotcut/master/src/player.cpp",
+]
+note = "Single letters are commands here, such as s to split at the playhead: type only in a field that has the focus. Filters go on the selected clip. With ripple on, a trim or removal also moves the later clips. ctrl+w closes the project, ctrl+d deselects."
+
+[[do]]
+say = ["toggle the timeline panel", "toggle the timeline"]
+keys = "ctrl+5"
+told = "Toggled the timeline"
+toggle = true
+
+[[do]]
+say = ["toggle the filters panel", "toggle the filters"]
+keys = "ctrl+6"
+told = "Toggled the filters"
+toggle = true
+
+[[do]]
+say = ["toggle the playlist panel", "toggle the playlist"]
+keys = "ctrl+4"
+told = "Toggled the playlist"
+toggle = true
+
+[[do]]
+say = ["toggle the properties panel", "toggle the clip properties"]
+keys = "ctrl+2"
+told = "Toggled the properties"
+toggle = true
+
+[[do]]
+say = ["toggle the export panel", "toggle the export settings"]
+keys = "ctrl+9"
+told = "Toggled the export panel"
+toggle = true
+
+[[do]]
+say = ["add a video track", "add another video track", "add a new video track"]
+keys = "ctrl+i"
+told = "Added a video track"
+
+[[do]]
+say = ["add an audio track", "add another audio track", "add a new audio track"]
+keys = "ctrl+u"
+told = "Added an audio track"
+
+[[do]]
+say = ["toggle snapping", "switch snapping", "toggle timeline snapping"]
+keys = "ctrl+p"
+told = "Toggled snapping"
+toggle = true
+
+[[do]]
+say = ["toggle ripple", "toggle ripple mode", "switch ripple mode"]
+keys = "ctrl+r"
+told = "Toggled ripple"
+toggle = true
+
+[[do]]
+say = ["select the next clip"]
+keys = "ctrl+right"
+told = "Selected the next clip"
+
+[[do]]
+say = ["select the previous clip"]
+keys = "ctrl+left"
+told = "Selected the previous clip"
+
+[[do]]
+say = ["set the playhead time", "type a playhead position", "go to a specific time"]
+keys = "ctrl+t"
+told = "Went to the time field"

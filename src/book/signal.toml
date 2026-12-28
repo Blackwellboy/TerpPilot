@@ -1,0 +1,50 @@
+name = "Signal"
+exe = ["signal.exe", "signal beta.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/signalapp/Signal-Desktop/main/ts/components/ShortcutGuide.dom.tsx", "https://raw.githubusercontent.com/signalapp/Signal-Desktop/main/ts/services/addGlobalKeyboardShortcuts.preload.ts", "https://raw.githubusercontent.com/signalapp/Signal-Desktop/main/ts/components/LeftPane.dom.tsx", "https://raw.githubusercontent.com/signalapp/Signal-Desktop/main/ts/components/fun/FunPicker.dom.tsx", "https://raw.githubusercontent.com/signalapp/Signal-Desktop/main/scripts/prepare_beta_build.mts"]
+note = "Enter in the message box sends, shift+enter makes a new line; in the expanded box ctrl+enter sends. Up in an empty box edits the last message sent. ctrl+shift+c closes the chat, ctrl+shift+a archives it."
+
+[[do]]
+say = ["start a new chat", "open a new chat", "start a new conversation"]
+keys = "ctrl+n"
+told = "Opened the list to pick who the new chat is with"
+
+[[do]]
+say = ["search my chats", "search all chats", "search all my chats"]
+keys = "ctrl+f"
+told = "Opened the search"
+
+[[do]]
+say = ["search this chat", "search in this chat", "find in this chat"]
+keys = "ctrl+shift+f"
+told = "Opened the search in this chat"
+
+[[do]]
+say = ["go to the next unread chat", "open the next unread chat", "next unread chat"]
+keys = "alt+shift+down"
+told = "Went to the next unread chat"
+
+[[do]]
+say = ["go to the previous unread chat", "open the previous unread chat", "previous unread chat"]
+keys = "alt+shift+up"
+told = "Went to the previous unread chat"
+
+[[do]]
+say = ["show all media", "open all media", "show the media in this chat"]
+keys = "ctrl+shift+m"
+told = "Opened all media of this chat"
+
+[[do]]
+say = ["open the emoji picker", "show the emoji picker", "show the emojis"]
+keys = "ctrl+shift+j"
+told = "Opened the emoji picker"
+
+[[do]]
+say = ["open the sticker picker", "show the sticker picker", "show my stickers"]
+keys = "ctrl+shift+o"
+told = "Opened the sticker picker"
+
+[[do]]
+say = ["open the gif picker", "show the gif picker", "search for a gif"]
+keys = "ctrl+shift+g"
+told = "Opened the gif picker"

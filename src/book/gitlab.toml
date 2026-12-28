@@ -1,0 +1,77 @@
+name = "GitLab"
+says = ["gitlab"]
+site = ["gitlab.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://raw.githubusercontent.com/gitlabhq/gitlabhq/master/config/routes/dashboard.rb",
+  "https://raw.githubusercontent.com/gitlabhq/gitlabhq/master/config/routes/explore.rb",
+  "https://raw.githubusercontent.com/gitlabhq/gitlabhq/master/app/controllers/search_controller.rb",
+  "https://raw.githubusercontent.com/gitlabhq/gitlabhq/master/app/helpers/search_helper.rb",
+  "https://raw.githubusercontent.com/gitlabhq/gitlabhq/master/lib/gitlab/search_results.rb",
+  "https://raw.githubusercontent.com/gitlabhq/gitlabhq/master/doc/user/search/_index.md",
+  "https://raw.githubusercontent.com/gitlabhq/gitlabhq/master/doc/user/shortcuts.md",
+  "https://raw.githubusercontent.com/gitlabhq/gitlabhq/master/doc/user/project/merge_requests/homepage.md",
+]
+note = "Behind a project's address: /-/merge_requests, /-/pipelines, /-/jobs, /-/releases. Issues are listed as work items. The basic search finds code only inside a project; the global one finds projects, work items, merge requests and users."
+
+[[place]]
+say = ["merge requests", "mrs"]
+url = "https://gitlab.com/dashboard/merge_requests"
+
+[[place]]
+say = ["to do list", "todo list", "todos"]
+url = "https://gitlab.com/dashboard/todos"
+
+[[place]]
+say = ["projects"]
+url = "https://gitlab.com/dashboard/projects"
+
+[[place]]
+say = ["starred projects"]
+url = "https://gitlab.com/dashboard/projects/starred"
+
+[[place]]
+say = ["groups"]
+url = "https://gitlab.com/dashboard/groups"
+
+[[place]]
+say = ["activity"]
+url = "https://gitlab.com/dashboard/activity"
+
+[[place]]
+say = ["milestones"]
+url = "https://gitlab.com/dashboard/milestones"
+
+[[place]]
+say = ["snippets"]
+url = "https://gitlab.com/dashboard/snippets"
+
+[[place]]
+say = ["public projects", "explore page"]
+url = "https://gitlab.com/explore/projects"
+
+[[place]]
+say = ["ci catalog", "ci cd catalog"]
+url = "https://gitlab.com/explore/catalog"
+
+[[find]]
+main = true
+say = ["everything"]
+url = "https://gitlab.com/search?search={}"
+
+[[find]]
+say = ["projects", "repositories", "repos"]
+url = "https://gitlab.com/search?scope=projects&search={}"
+
+[[find]]
+say = ["issues", "work items"]
+url = "https://gitlab.com/search?scope=work_items&search={}"
+
+[[find]]
+say = ["merge requests", "mrs"]
+url = "https://gitlab.com/search?scope=merge_requests&search={}"
+
+[[find]]
+say = ["users", "people"]
+url = "https://gitlab.com/search?scope=users&search={}"

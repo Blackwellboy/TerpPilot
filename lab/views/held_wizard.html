@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><title>Setting a program up, grey and bevelled</title>
+<style>
+:root{--face:#d4d0c8;--fg:#000;--hi:#fff;--lo:#808080;--deep:#404040;--field:#fff;--desk:#4d7c8a;--cap:#0a246a;--dim:#808080}
+.dark{--face:#3c3f41;--fg:#e8e8e8;--hi:#6b6f72;--lo:#232527;--deep:#101112;--field:#25282a;--desk:#16262b;--cap:#1f3d7a;--dim:#8b8f92}
+*{box-sizing:border-box}body{margin:0;width:1000px;height:640px;overflow:hidden;background:var(--desk);color:var(--fg);font:12px "Liberation Sans",sans-serif}
+.win{position:absolute;left:150px;top:50px;width:700px;height:540px;background:var(--face);border:2px solid;border-color:var(--hi) var(--deep) var(--deep) var(--hi);padding:2px}
+.cap{height:24px;background:var(--cap);color:#fff;font-weight:700;display:flex;align-items:center;padding:0 3px 0 8px}.cap span{flex:1}
+.up{background:var(--face);color:var(--fg);border:2px solid;border-color:var(--hi) var(--deep) var(--deep) var(--hi)}.in{background:var(--field);border:2px solid;border-color:var(--lo) var(--hi) var(--hi) var(--lo)}
+.cap .up{width:20px;height:18px;display:grid;place-items:center;margin-left:2px}svg{display:block;fill:none;stroke:currentColor;stroke-width:1.600}
+.head{background:var(--field);height:62px;padding:12px 22px;border-bottom:2px groove var(--hi)}.head b{display:block;margin-bottom:5px;font-size:13px}.head span{margin-left:16px}
+.body{position:absolute;left:24px;right:24px;top:104px}.o{display:flex;align-items:center;gap:7px;width:max-content;height:24px}.o i{width:14px;height:14px;display:grid;place-items:center}.o .r{border-radius:50%}
+.r b{width:5px;height:5px;border-radius:50%;background:var(--fg)}fieldset{border:2px groove var(--hi);margin:12px 0 0;padding:6px 14px 12px}
+.push{height:25px;min-width:84px;padding:0 12px;display:grid;place-items:center}.off{color:var(--dim)}
+input{height:24px;font:inherit;color:inherit;padding:0 5px;outline:0}.foot{position:absolute;left:16px;right:16px;bottom:12px;border-top:2px groove var(--hi);padding-top:12px;display:flex;justify-content:flex-end}
+.drop{display:flex;width:210px;height:24px;align-items:center;padding-left:5px;justify-content:space-between}.drop .up{width:18px;height:20px;display:grid;place-items:center}u{text-underline-offset:2px}
+</style>
+<div class="win"><div class="cap"><span>Star Chart Setup</span><div class="up" data-is="Icon" data-name="minimize"><svg width="10" height="10"><path d="M1 8h6"/></svg></div><div class="up" data-is="Icon" data-name="close"><svg width="10" height="10"><path d="M1 1l8 8M9 1L1 9"/></svg></div></div>
+<div class="head"><b>Choose what to install</b><span>Which parts of the program do you want on this computer?</span></div>
+<div class="body"><div class="o" data-is="CheckBox" data-name="Typical (recommended)"><i class="in r"></i>Typical (recommended)</div><div class="o" data-is="CheckBox" data-name="Everything"><i class="in r"></i>Everything</div><div class="o" data-is="CheckBox" data-name="Let me choose"><i class="in r"><b></b></i>Let me choose</div>
+<fieldset><legend>Parts</legend><div style="display:grid;grid-template-columns:1fr 1fr"><div class="o" data-is="CheckBox" data-name="Star catalogue"><i class="in"><svg width="10" height="10"><path d="M1 5l3 3 5-7"/></svg></i>Star catalogue</div><div class="o" data-is="CheckBox" data-name="Telescope control"><i class="in"></i>Telescope control</div><div class="o" data-is="CheckBox" data-name="Moon maps"><i class="in"><svg width="10" height="10"><path d="M1 5l3 3 5-7"/></svg></i>Moon maps</div><div class="o" data-is="CheckBox" data-name="Sample pictures"><i class="in"></i>Sample pictures</div></div></fieldset>
+<div style="margin:16px 0 5px">Install in this folder:</div><div style="display:flex;gap:8px"><input class="in" style="flex:1" value="C:\Programs\Star Chart" data-is="Edit" data-name="Install in this folder:"><div class="up push" data-is="Button">Browse...</div></div>
+<div style="display:flex;gap:24px;margin-top:16px;align-items:center"><span>Language:</span><div class="in drop" data-is="Edit" data-name="Language:">English<div class="up"><svg width="8" height="6" style="fill:currentColor;stroke:none"><path d="M0 1h8L4 5z"/></svg></div></div><span>Space needed: 148 MB</span></div>
+<div class="o" style="margin-top:14px" data-is="CheckBox" data-name="Put an icon on the desktop"><i class="in"><svg width="10" height="10"><path d="M1 5l3 3 5-7"/></svg></i>Put an icon on the desktop</div></div>
+<div class="foot"><div class="up push" style="margin-right:auto" data-is="Button">Help</div><div class="up push" data-is="Button">&lt; Back</div><div class="up push" data-is="Button">Next &gt;</div><div class="up push" style="margin-left:10px" data-is="Button">Cancel</div></div></div>

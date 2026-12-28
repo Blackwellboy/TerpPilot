@@ -4,6 +4,8 @@
     python lab/aside.py lab/count_test.py page              a practice page and a native table, with the whole session and typed words
     python lab/aside.py lab/count_test.py before            what becomes of the same words without this part
     python lab/aside.py lab/count_test.py calc              the same in LibreOffice
+    python lab/aside.py lab/count_test.py mixed             by voice, with pauses, corrections and a second person who talks beside him
+    python lab/aside.py lab/count_test.py google            the same in a practice page that paints its cells as Google Sheets does
     python lab/aside.py lab/count_test.py spoken            40 lines by each of two Windows voices, through the real ears, with its own voice coming back into the microphone
 
 Everything is computer-made. No microphone, no loudspeaker, and no model but the one that hears. The brain is a stand-in that counts how often it is asked.
@@ -71,12 +73,17 @@ def col(c): return {r[0]: r[-1] for r in c.list.rows if r[-1]}
 def rules():
     R = count.Rows([(i, r[0], []) for i, r in enumerate(stock())]); get = lambda t: [(" ".join(x.name), x.value) for x in count.heard_as(t, R)]
     for text, want in (("Blue mugs, fourteen.", [("blue mugs", 14)]), ("Tea towels, 6, no, 16.", [("tea towels", 16)]), ("Fourteen blue mugs, six tea towels", [("blue mugs", 14), ("tea towels", 6)]), ("Screws 5 mm, 40", [("screws 5 mm", 40)]),
-                       ("a hundred and five", [("", 105)]), ("two dozen", [("", 24)]), ("1,200", [("", 1200)]), ("one four", [("", 14)]), ("napkins, for.", [("napkins", 4)]), ("napkins 14, 6", [("napkins", [14, 6])]), ("Napkins none", [("napkins", 0)])):
+                       ("I counted six large bowls", [("large bowls", 6)]), ("a hundred and five", [("", 105)]), ("two dozen", [("", 24)]), ("1,200", [("", 1200)]), ("one four", [("", 14)]), ("napkins, for.", [("napkins", 4)]), ("napkins 14, 6", [("napkins", [14, 6])]), ("Napkins none", [("napkins", 0)])):
         check(f"{text!r}", get(text) == want, get(text))
     for text, want in (("Napkins five, six", [("napkins", [5, 6])]), ("Napkins five. And two more.", [("napkins", 5), ("", 2)]), ("Napkins five and two more", [("napkins", 5), ("", 2)]), ("Napkins, one, four.", [("napkins", 14)]), ("Napkins two fifty.", [("napkins", 250)])):
         check(f"two counts in one breath are not one number: {text!r}", get(text) == want, get(text))
     shelf = lambda *names: counting([[x, "", ""] for x in names])[0]; c = shelf("Glue sticks", "Three-ring binders", "Two-door cabinet", "Door handles", "Rulers"); said = tell(c, "Three-ring binders, twelve", "Glue sticks, twenty", "2-door cabinet, 4", "two door handles", "five three-ring binders")
     check("a name that begins with a number in letters: that is no count", col(c) == {"Three-ring binders": "12", "Glue sticks": "20", "Two-door cabinet": "4", "Door handles": "2"} and said[0] == "Three-ring binders, twelve." and "Three-ring binders, five, later" in said[-1], (said, col(c))); c.stop()
+    c = shelf("Counted", "Large bowls", "Small bowls"); said = tell(c, "I counted six large bowls"); check("counted is not the row, and it may still be talk", col(c) == {} and said == ["Large bowls, six, later."], (said, col(c))); c.stop()
+    c = shelf("Counted", "Large bowls", "Small bowls"); said = tell(c, "I counted six large bowls, four small bowls")
+    check("each count waits when he may be talking to somebody else", not col(c) and said[0].count("later") == 2, (said, col(c)))
+    said = tell(c, "done", "yes", "yes"); check("each number belongs to the bowls behind it", col(c) == {"Large bowls": "6", "Small bowls": "4"}, (said, col(c))); c.stop()
+    c = shelf("Counted", "Large bowls", "Small bowls"); tell(c, "six large bowls, four small bowls"); check("the counts on their own go straight in", col(c) == {"Large bowls": "6", "Small bowls": "4"}, col(c)); c.stop()
     c = shelf("Glue sticks", "Three-ring binders", "Rulers"); tell(c, "Glue sticks. Three-ring binders, twelve"); check("nor is it the count of the name before it", "Glue sticks" not in col(c), col(c)); c.stop()
     c = shelf("Ring binders", "Three-ring binders", "Tea towels", "Rulers"); said = tell(c, "Three ring binders, twelve", "done", "the first one"); check("ring binders are in the list as well: he is asked which ones he meant", said[0] == "three ring binders, twelve, later." and "Three-ring binders or Ring binders?" in said[1] and col(c) == {"Three-ring binders": "12"}, (said, col(c)))
     c = shelf("Ring binders", "Three-ring binders", "Tea towels", "Rulers"); said = tell(c, "Three ring binders, six tea towels"); check("and nothing is written where each number can be for two names", col(c) == {} and said[0].count("later") == 2, (said, col(c))); c.stop()
@@ -97,9 +104,20 @@ def rules():
     said = tell(c, "Done."); check("done says what is still empty", said == ["6 are in. Screws 8 mm is still empty."] and s.mode == "" and not c.on, said)
     s.terppilot.past.jobs()[0][0].back(); check("undo that: all of it", col(c) == {}, col(c))
 
+    for words in (("No, sixteen",), ("No", "sixteen")):
+        rows = stock(); rows[1][2] = "8"; c, s = counting(rows); said = tell(c, "Blue mugs six", "Red mugs eight", *words, "done")
+        check("a correction of what was there already asks about that cell and leaves the one before alone", col(c) == {"Blue mugs": "6", "Red mugs": "8"} and "Red mugs says eight already" in said[-1], (col(c), said))
+        if c.on: tell(c, "yes")
+        check("and only that one is put right", col(c) == {"Blue mugs": "6", "Red mugs": "16"}, col(c)); c.stop()
+    rows = stock(); rows[1][2] = "8"; c, s = counting(rows); tell(c, "Blue mugs six", "Red mugs eight", "No, napkins")
+    check("a change of name after a number that was there already", col(c) == {"Blue mugs": "6", "Red mugs": "8", "Napkins": "8"}, col(c)); c.stop()
+
+    boxes = count.Rows([(i, x, []) for i, x in enumerate(("Box 1", "Packing Tape", "Flour"))]); got = {t: [(" ".join(x.name).lower(), x.value) for x in count.heard_as(t, boxes)] for t in ("Box 1 0.75", "Flour 1 3/4")}
+    check("the number of a box is no part of its count", got == {"Box 1 0.75": [("box 1", .75)], "Flour 1 3/4": [("flour", 1.75)]}, got)
     rows = stock(); rows[1][2] = "8"; c, s = counting(rows); before = [list(r) for r in rows]
     said = tell(c, "Garden hoses, twelve", "Screws, seven", "Red mugs, fifteen", "Blue mugs, nine hundred", "Napkins 14, 6"); check("nothing that is in doubt is written, and nothing is asked in between", rows == before and all(x.endswith("later.") for x in said) and not c.asking, (rows, said))
     said = tell(c, "Okay, done"); check("the first question", "5 questions. Garden hoses, twelve: that is not in the list. Which row is it?" in said[0], said)
+    said = tell(c, "the last one"); check("no rows to choose from: he is asked again", rows == before and said == ["Garden hoses, twelve: that is not in the list. Which row is it?"], said)
     said = tell(c, "skip it"); check("two rows fit", said == ["Screws, seven: Screws 5 mm or Screws 8 mm?"], said); said = tell(c, "the second one")
     check("a filled cell: what is in it, and what would be", "Screws 8 mm, seven. Red mugs says eight already. Put one five there instead?" in said and rows[1][2] == "8" and rows[4][2] == "7", said)
     said = tell(c, "yes"); check("a yes counts for that one only", rows[1][2] == "15" and rows[0][2] == "" and "Blue mugs, 900? It was ten before." in said[0], (rows, said))
@@ -118,8 +136,20 @@ def rules():
     c, s = counting(stock()); s.voice.talking = True; tell(c, "Blue mugs, fourteen"); s.ears.peak = .02; c.loud = .1; c.listen("mugs one four", time.perf_counter()); c.listen("four", time.perf_counter()); check("its own voice in the microphone is no number", c.phrases.empty() and s.voice.said[-1] == "(goes on)", s.voice.said)
     s.ears.peak = .1; c.listen("tea towels six", time.perf_counter()); check("he talks over it: heard, and the line he cut off is said again", until(lambda: "Blue mugs, one four. Tea towels, six." in s.voice.said, 3), s.voice.said); c.stop()
     c, s = counting(stock()); s.voice.saying = []; c.keep_line(c.rows.all[0], 14); c.hush(); tell(c, "tea towels six"); check("he goes on between the cell and the voice: that number is said too", s.voice.said[-1] == "Blue mugs, one four. Tea towels, six.", s.voice.said); c.stop()
+    row = "Cable tray perforated galvanised, extra heavy duty, from the second shelf, eleven."; c, s = counting(stock()); c.unsaid = {"tray": row}; c.back = row; s.voice.saying = [[1, row[:33], True], [2, row[34:], True]]; c.hush()
+    check("cut off in the second half of a line that is said in two: it was not heard to its end", c.unsaid == {"tray": row}, c.unsaid); c.unsaid = {"a": "Red mugs, two.", "b": "Napkins, six."}; c.back = "Red mugs, two. Napkins, six."; s.voice.saying = [[1, "Red mugs, two.", True], [2, "Napkins, six.", True]]; c.hush(); check("and what was said before it is not said again", c.unsaid == {"b": "Napkins, six."}, c.unsaid); c.stop()
     count.speech.LocalVoice = lambda on, push: made.append(Mouth()) or setattr(made[-1], "start", lambda x: None) or setattr(made[-1], "close", lambda: None) or made[-1]; made = []
     c, s = counting(stock(), alone=False); tell(c, "blue mugs 5"); check("with ChatGPT's voice on the call, this PC's own voice says the numbers", s.mouth is made[0] and made[0].said[-1] == "Blue mugs, five." and not s.voice.said and s.mode == "count", (made[0].said, s.voice.said)); tell(c, "done"); check("and the ears are given back", s.ears.whole is False and s.ears.longest == 1 and s.mode == "")
+    def over(rows, *lines): c, s = counting([["Mugs", "", rows[0]], ["Napkins", "", rows[1]], ["Towels", "", rows[2]], ["Forks", "", rows[3]]]); said = tell(c, "yes", *lines); got = [r[2] for r in c.list.rows], [d.kind for d in c.doubts], said[1:]; return got, c
+    got, c = over(("12,5", "7,5", "3,0", "1.234,5"), "mugs 125", "napkins two more", "towels three point five", "forks two more"); check("a list with decimal commas: read and written that way", got[0] == ["12,5", "9,5", "3,5", "1236,5"] and got[1] == ["big"], got); said = tell(c, "done", "yes"); check("and 125 is not 12,5: it is asked about, and then written", "125? It was 12.5 before" in said[0] and c.list.rows[0][2] == "125" and not c.on, (said, c.list.rows))
+    c.host.terppilot.past.jobs()[0][0].back(); check("and undo puts them back as they were", [r[2] for r in c.list.rows] == ["12,5", "7,5", "3,0", "1.234,5"], c.list.rows)
+    got, c = over(("12.5", "1,200", "3", "4"), "mugs two more", "napkins two more", "towels 1.5"); check("points and thousands as before", got[0] == ["14.5", "1202", "1.5", "4"] and not got[1], got); c.stop()
+    got, c = over(("0.500", "0.250", "0.125", "0.750"), "towels two more"); check("0.125 is no hundred and twenty-five", got[0][2] == "2.125" and not got[1], got); c.stop()
+    got, c = over(("1,200", "850", "3", "4"), "mugs two more", "napkins two more"); check("1,200 where nothing tells which number that is: not added to", got[0] == ["1,200", "852", "3", "4"] and got[1] == ["sum"], got)
+    said = tell(c, "done", "twelve hundred and two"); check("he is asked how many it is, and that goes in", "Mugs says 1,200. How many is it with two more?" in said[0] and c.list.rows[0][2] == "1202" and not c.on, (said, c.list.rows))
+    got, c = over(("1,200", "850", "3", "4"), "mugs 1200", "mugs 1300", "mugs two more"); check("nor is he asked about a number that he said himself", got[0][0] == "1302" and not got[1], got); c.stop()
+    check("Excel and LibreOffice give plain numbers", count.Book.marks == "." and count.amount("1.234", ".") == 1.234 and count.told_text("1.234", ".") == "1.234")
+    Paper.beyond = "The sheet has 2 more rows"; c, s = counting(stock()); c.say = s.voice.said.append; c.into(c.col); check("a sheet with more than this list: said before he begins", s.voice.said[-1] == "Counting into Counted. The sheet has 2 more rows. Go ahead.", s.voice.said); c.stop(); del Paper.beyond
     c, s = counting(stock()); check("its last words in front of his, or its number beside his", [c.his(a, b) for a, b in (("12 red mugs", "Blue mugs, twelve."), ("22. 12.", "Blue mugs, twelve."), ("Napkins 9-10", "Red mugs, nine zero."), ("Blue mugs napkins", "Blue mugs, twelve."))] == ["red mugs", "22", "napkins 10", "napkins"])
     check("and what is his stays", all(c.his(a, b) == a for a, b in (("Blue mugs, fifteen", "Blue mugs, one four."), ("one six", "Blue mugs, one four."), ("red mugs 12", "Blue mugs, twelve."), ("twelve", "Blue mugs, twelve."), ("14 red mugs", "Blue mugs, twelve.")))); c.stop()
     c, s = counting(stock()); tell(c, "blue mugs nine hundred", "done", "no", "9"); check("no, and then the number", col(c) == {"Blue mugs": "9"} and not c.on, (col(c), s.voice.said)); c, s = counting(stock()); tell(c, "blue mugs nine hundred", "napkins 700", "done", "12"); check("a number without a name goes nowhere once he is done", "12" not in [r[2] for r in c.list.rows if r[0] not in ("Blue mugs", "Napkins")], col(c)); c.stop()
@@ -137,7 +167,70 @@ def rules():
     check("a no with 'nothing' or 'that one' in it is no number, and 'yes, that one' is a yes", got == ["8", "8", "15", "18"], got); got = []
     for heads, had in ((["Item", "Counted", "Notes"], "5 "), (["Item", "Counted", "Shelf"], "5 "), (["Item", "Count", "Oct"], "54")): c, s = counting([["Mugs", had[0], ""], ["Jugs", had[1].strip(), ""]], heads=heads); got.append(c.fitting([True] * 3, {})); c.stop()
     check("a list that is filled in part: its own column, or he is asked. A new month beside a full one is still taken", got == [[1], [1, 2], [2]], got)
+
+
+def names():
+    """A name whose number never came, names that sound alike, and words that were for somebody else."""
+    c, s = counting(stock()); said = tell(c, "Blue mugs", "Red mugs, five", "Napkins. Tea towels, six", "Light bulbs", "Screws 5 mm, seven"); check("a name without its number is kept, and nothing else is held up by it", said == ["Blue mugs, later. Red mugs, five.", "Napkins, later. Tea towels, six.", "Screws 5 mm, seven."] and col(c) == {"Red mugs": "5", "Tea towels": "6", "Screws 5 mm": "7"}, (said, col(c)))
+    said = tell(c, "Screws 8 mm", "done"); check("one that waits when he is done as well", "3 questions. Blue mugs: which number?" in said[0], said)
+    said = tell(c, "let me look"); check("what is no number is asked again", c.asking.kind == "number" and "Blue mugs" not in col(c), said); said = tell(c, "fourteen", "skip it", "eight"); check("answered, skipped, and the one that is not in the list is named", col(c)["Blue mugs"] == "14" and "Napkins" not in col(c) and col(c)["Screws 8 mm"] == "8" and "Not in this list, and without a number: light bulbs" in said[-1] and not c.on, (said, col(c)))
+    c, s = counting(stock()); tell(c, "Blue mugs", "Red mugs 5", "Blue mugs 3", "done"); check("he came back to it himself: nothing to ask", not c.on and col(c) == {"Blue mugs": "3", "Red mugs": "5"}, col(c))
+    c, s = counting(stock()); tell(c, "Screws", "Red mugs 5", "done"); check("which row it was is asked with it", c.asking and "Screws: Screws 5 mm or Screws 8 mm, and which number?" in c.voice.said[-1], c.voice.said[-1]); said = tell(c, "the second one"); check("the row first", said == ["Screws 8 mm: which number?"], said); tell(c, "9"); check("and then the number", col(c) == {"Screws 8 mm": "9", "Red mugs": "5"}, col(c))
+    c, s = counting(stock()); tell(c, "Blue mugs", "Red mugs 5"); c.stop(); check("stopped: that name is not lost either", "Not in: Blue mugs without a number" in s.shown[-1], s.shown[-1])
+    c, s = counting(stock()); tell(c, "tea towels six", "red mugs", "no, blue mugs"); check("a name taken back before its number does not move the number of another row", col(c) == {"Tea towels": "6"}, col(c)); tell(c, "14"); check("and the right one gets it", col(c) == {"Tea towels": "6", "Blue mugs": "14"}, col(c)); c.stop()
+
+    some = lambda *names: [[x, "", ""] for x in names]
+    c, s = counting(some("Toast racks", "Cooling racks", "Schmidt", "Maier", "Whisks")); said = tell(c, "Coolin racs four", "racs five", "Schmitt 9", "Meyer 12"); check("other letters, the same sound", col(c) == {"Cooling racks": "4", "Schmidt": "9", "Maier": "12"} and "Maier, twelve." in said and c.doubts[0].kind == "two", (said, col(c))); c.stop()
+    c, s = counting([["Maier", "3a", ""], ["Meyer", "3b", ""], ["Don", "3b", ""], ["Dan", "3a", ""], ["Kim", "3a", ""]]); said = tell(c, "Meyer 12", "Dan four", "Kim 5"); check("two that sound the same: neither is written, however it was spelled", "Meyer" not in col(c) and "Maier" not in col(c), col(c)); check("two that nearly do: it says which one it took", said[1:] == ["Dan, four. Not Don.", "Kim, five."], said)
+    said = tell(c, "done"); check("the question spells them", "Meyer, twelve: Maier, M A I E R, or Meyer, M E Y E R?" in said[0], said); said = tell(c, "Meyer"); check("the name alone is no answer", c.asking and "Meyer" not in col(c), said); tell(c, "the one with M E Y"); check("its letters are", col(c).get("Meyer") == "12" and "Maier" not in col(c), col(c))
+    c, s = counting([["Maier", "Kitchen", ""], ["Meyer", "Garage", ""]]); tell(c, "Meyer garage, 12"); check("another column tells them apart", col(c) == {"Meyer": "12"}, (col(c), c.doubts)); c.take("Maier 7", time.perf_counter(), True); check("typed, its letters count", col(c) == {"Meyer": "12", "Maier": "7"}, col(c)); c.stop()
+    c, s = counting([["Don", "", ""], ["Dan", "", ""], ["Kim", "3b", ""], ["Lea", "3a", ""]]); tell(c, "Dan, twelve"); took = []; c.phrases = Fake(put=lambda x: took.append(x[0])); s.voice.go_on = lambda: None; c.loud = s.ears.peak = .5; now = time.perf_counter()
+    for text in ("Don, twelve", "Dan, twelve", "Dan, twelve, not Don"): c.back = "Dan, twelve. Not Don."; s.voice.saying = [[1, c.back, True]]; c.listen(text, now)
+    check("its own words about the other one do not swallow his number for that", took == ["Don, twelve"], took); c.stop()
+    c, s = counting(stock()); tell(c, "Napkins, ninety"); took = []; c.phrases = Fake(put=lambda x: took.append(x[0])); c.loud = .5
+    for loud in (.2, .5): s.ears.peak = loud; c.back = "Napkins, nine zero."; s.voice.saying = [[1, c.back, True]]; c.listen("Blue mugs 9-0", now)
+    check("his number was drowned by its own voice: only the name counts", took == ["blue mugs", "Blue mugs 9-0"], took); c.stop()
+    c, s = counting(stock()); tell(c, "Red mugs, sixty"); took = []; c.phrases = Fake(put=lambda x: took.append(x[0])); c.loud = s.ears.peak = .5; s.stilled = now
+    for text in ("6.0. Napkins.", "Six zero napkins", "60. Napkins", "6-0", "60", "Napkins, 60", "6.0 kilos"): c.back = "Red mugs, six zero."; s.voice.saying = []; c.listen(text, now + .5)
+    check("the end of its own line, heard late, is no number of his", took == ["Napkins", "napkins", "Napkins", "60", "Napkins, 60", "kilos"], took); took.clear(); c.back = "Red mugs, six zero."; c.listen("6.0. Napkins.", now + 3); check("long after that it is", took == ["6.0. Napkins."], took); c.stop()
+    def after(*lines, gap=.6):
+        """Each one is said a moment after its voice fell silent."""
+        c, s = counting([[x, "", ""] for x in ("Mugs", "Napkins", "Towels", "Forks")]); c.phrases = Fake(put=lambda x: c.take(*x))
+        for text in lines: s.stilled = time.perf_counter(); c.listen(text, s.stilled + gap)
+        c.stop(); return col(c)
+    got = after("Six mugs.", "Six napkins.", "Four towels.", "Nine forks."), after("14 mugs.", "14 napkins.", "20 towels."), after("Mugs six.", "Six more."); check("two equal counts in a row: each one lands in its own row", got == ({"Mugs": "6", "Napkins": "6", "Towels": "4", "Forks": "9"}, {"Mugs": "14", "Napkins": "14", "Towels": "20"}, {"Mugs": "12"}), got)
+    got = after("Mugs 14.", "14. Napkins, three"); check("and with a pause behind it, it is still the end of its own line", got == {"Mugs": "14", "Napkins": "3"}, got)
+    c, s = counting(stock()); tell(c, "Tea towels, six", "No.", "Steam", "Red mugs, five"); check("no, and then a number that nobody understood: asked at the end", col(c) == {"Red mugs": "5"} and [(d.kind, d.row.label) for d in c.doubts] == [("number", "Tea towels")], (col(c), c.doubts)); tell(c, "Napkins, six", "No.", "Sixteen"); check("no, and then the right one", col(c) == {"Red mugs": "5", "Napkins": "16"}, col(c)); c.stop()
+    c, s = counting([["Kim", "3b", ""], ["Lea", "3a", ""], ["Kim", "3a", ""]]); said = tell(c, "Lea 3a, 12", "Kim 3b, 7"); check("a class is no number", col(c) == {"Lea": "12", "Kim": "7"} and not c.doubts, (said, col(c), c.doubts)); c.stop()
+
+    c, s = counting(some("Jan", "Jane", "Cap", "Cape", "Pole", "Pool", "Beds", "Beads")); said = tell(c, "Jan 1", "Jane 2", "Cap 3", "Cape 4", "Pole 5", "Pool 6", "Beds 7", "Beads 8"); check("names that are written nearly alike and sound different are not asked about", list(col(c).values()) == list("12345678"), (col(c), said)); c.stop()
+    c, s = counting(stock()); c.list.rows.insert(0, ["Apples", "1", ""]); c.list.again = c.stop; tell(c, "Tea towels 6"); check("stopped while the row is looked for again: nothing is written after that", col(c) == {} and not c.on, col(c))
+    import gdocs; o = object.__new__(count.Online); o.window, o.key, o.home = Fake(at=dict(window_id=1), url="https://example.com/"), ("x", "spreadsheets", ""), gdocs.Gdocs(Fake()); o.window.read = lambda: o.window; check("another tab is in front of the Google sheet: that is said, and nothing breaks", refuses(o.again))
+
+    c, s = counting(some("Flour 500g", "Sugar 1kg", "Salt")); said = tell(c, "Flour 500 g, 12", "Sugar 1 kg, 3"); check("grams in a name are no class and no count", col(c) == {"Flour 500g": "12", "Sugar 1kg": "3"}, (said, col(c), c.doubts)); c.stop()
     c, s = counting([[x, "", ""] for x in ("Flour 500g", "Coke 2L", "Coke 330ml", "Sugar", "Cable 5 meter 3 mm")]); said = tell(c, "Flour 500 grams, 12", "Coke two liters, five", "Sugar, six kilos", "Cable 5 meters 3 millimeters, 4"); check("grams and liters said in full", col(c) == {"Flour 500g": "12", "Coke 2L": "5", "Sugar": "6", "Cable 5 meter 3 mm": "4"} and not c.doubts, (said, col(c), c.doubts)); c.stop()
+    c, s = counting(stock()); tell(c, "Blue mugs 5", "Red mugs 6", "done"); there, c.there = c.there, lambda row: (_ for _ in ()).throw(pc.Trouble("that sheet is not showing")); back = s.terppilot.past.jobs()[0][0].back; check("undo while the sheet is not showing says so", refuses(back)); c.there = there; back(); check("and the next undo still takes back all of it", col(c) == {}, col(c))
+
+    c, s = counting(stock()); tell(c, "Red mugs, five"); said = tell(c, "Do you have five of the blue mugs?", "six"); check("a customer asks: nothing is written, not even by the next number alone", col(c) == {"Red mugs": "5"} and said == ["Blue mugs, five, later.", "Tea towels, six, later."], (col(c), said))
+    said = tell(c, "Napkins 9", "Crème pots", "Can you hold this", "fourteen"); check("somebody talks between a name and its number: asked, not guessed", col(c) == {"Red mugs": "5", "Napkins": "9"} and c.doubts[-1].kind == "talk" and c.doubts[-1].row.label == "Crème pots", (col(c), said))
+    said = tell(c, "done"); check("asked at the end", "Blue mugs, five: was that for the list?" in said[0], said); tell(c, "no", "nope", "yes"); check("and only a yes puts it in", col(c) == {"Red mugs": "5", "Napkins": "9", "Crème pots": "14"} and not c.on, col(c))
+    counts_and_corrections()
+
+
+def counts_and_corrections():
+    """How people really say it: nothing, dozens and halves, second thoughts, and names with numbers or orders in them. Each on a list of its own; a doubt is worth more than a number in the wrong row."""
+    KIT, SHELF, TOOLS, SHOP = "Blue mugs|Red mugs|Napkins|Forks", "7 Up|5 Gum|Coke|Coke Zero|Pepsi|Milk 2%", "Size 40 screws|10 inch pan|Hammers|WD-40|Pump|Pump 1", "Bread|No sugar cola|Plus size gloves|Correction tape|Wait cards"
+    for names, lines, want, doubts in (
+            (KIT, ["no napkins, twelve forks"], {"Napkins": "0", "Forks": "12"}, 0), (KIT, ["Napkins 3", "there are no forks"], {"Napkins": "3", "Forks": "0"}, 0), (KIT, ["None of the napkins, forks twelve"], {"Napkins": "0", "Forks": "12"}, 0),
+            (KIT, ["Blue mugs 14", "no forks"], {"Blue mugs": "14"}, 1), (KIT, ["Blue mugs 14", "no, forks"], {"Forks": "14"}, 0), (KIT, ["blue mugs, no red mugs, 5"], {"Red mugs": "5"}, 0), (KIT, ["Blue mugs 14", "there are no more"], {"Blue mugs": "14"}, 0),
+            (KIT, ["Forks, two dozen, napkins a dozen and a half"], {"Forks": "24", "Napkins": "18"}, 0), (KIT, ["a half dozen napkins and a couple of forks"], {"Napkins": "6", "Forks": "2"}, 0), (KIT, ["Napkins 5 1/2, forks 2\u00bd"], {"Napkins": "5.5", "Forks": "2.5"}, 0), (KIT, ["Napkins, one oh five"], {"Napkins": "105"}, 0),
+            (KIT, ["Napkins six um seven"], {}, 1), (KIT, ["Napkins ten or twelve"], {}, 1), (KIT, ["Napkins 1 or 4"], {}, 1), (KIT, ["Forks six, oh sorry, seven"], {"Forks": "7"}, 0), (KIT, ["Forks six, my mistake, seven"], {"Forks": "7"}, 0), (KIT, ["Forks, one second, fourteen"], {"Forks": "14"}, 0),
+            (KIT, ["Blue mugs 14", "fifteen, not fourteen"], {"Blue mugs": "15"}, 0), (KIT, ["Blue mugs 14", "it's fifteen, sorry"], {"Blue mugs": "15"}, 0), (KIT, ["Blue mugs 14", "change that to fifteen"], {"Blue mugs": "15"}, 0), (KIT, ["Blue mugs 14", "no, that was red mugs"], {"Red mugs": "14"}, 0), (KIT, ["no, there are five forks"], {"Forks": "5"}, 0),
+            (KIT, ["five boxes of napkins, two bags of forks"], {"Napkins": "5", "Forks": "2"}, 0), (KIT, ["Blue mugs, fourteen boxes, red mugs, two boxes"], {"Blue mugs": "14", "Red mugs": "2"}, 0), (KIT, ["fourteen blue mugs, six"], {}, 1),
+            (SHELF, ["five Coke Zero, six Pepsi"], {"Coke Zero": "5", "Pepsi": "6"}, 0), (SHELF, ["Coke Zero 12, Coke 9"], {"Coke Zero": "12", "Coke": "9"}, 0), (SHELF, ["Coke, zero. Pepsi, four."], {"Coke": "0", "Pepsi": "4"}, 0), (SHELF, ["Coke zero, five Pepsi"], {}, None), (SHELF, ["2% milk, six"], {"Milk 2%": "6"}, 0), (SHELF, ["milk 2 6"], {"Milk 2%": "6"}, 0), (SHELF, ["6 gum, 12"], {}, 1), (SHELF, ["twelve seven up"], {"7 Up": "12"}, 0),
+            (TOOLS, ["Size 50 screws, 12"], {}, 1), (TOOLS, ["8 inch pan, 4"], {}, 1), (TOOLS, ["200 size 40 screws"], {"Size 40 screws": "200"}, 0), (TOOLS, ["six cans of WD-40"], {"WD-40": "6"}, 0), (TOOLS, ["Pump 1, 30, pump, 9"], {"Pump 1": "30", "Pump": "9"}, 0),
+            (SHOP, ["Bread five, no, six"], {"Bread": "6"}, 0), (SHOP, ["Bread five, wait, six"], {"Bread": "6"}, 0), (SHOP, ["Bread five plus two"], {"Bread": "7"}, 0), (SHOP, ["Bread 5, no sugar cola, eight"], {"Bread": "5", "No sugar cola": "8"}, 0), (SHOP, ["Correction tape 4, plus size gloves 3"], {"Correction tape": "4", "Plus size gloves": "3"}, 0)):
+        c, s = counting([[x, "", ""] for x in names.split("|")]); said = tell(c, *lines); check(f"{lines} on that list", col(c) == want and (doubts is None or len(c.doubts) == doubts), (col(c), [(d.kind, d.said, d.value) for d in c.doubts], said)); c.stop()
 
 
 def refuses(f):
@@ -212,6 +305,30 @@ def page_():
         call.type("March five"); until(lambda: c.doubts); s.stop(); check("stop ends it at once, and says what is not in", until(lambda: not c.on) and "Not in: March five" in str(call.seen[-6:]).replace("5", "five") and desk.state()["rows"][2][2] == "checked", [m for m in call.seen if m["t"] != "speak"][-4:]); check("the ears are as before", s.ears.names is s.names)
     finally:
         call.close(); tab.close(); desk.close(); lc.stop(); h.close()
+
+
+def google():
+    """The whole session over a sheet that only paints its cells. What is in them is read from the page itself."""
+    import http.server, gdocs, gdocs_test as G, lab_chrome as lc
+    from hands import Hands
+    stock = [["Kitchen stock"], [], ["Item", "Shelf", "Last count", "Counted"]] + [[x, f"Shelf {i // 4 + 1}", str(10 + i)] for i, x in enumerate(["Blue mugs", "Red mugs", "Tea towels", "Cooling racks", "Toast racks", "Napkins", "Maier jars", "Meyer jars", "Screws 5 mm", "Water jugs"])] + [["Total", "", "=SUM(C4:C13)", "=SUM(D4:D13)"], [], [], ["Supplier", "Phone"], ["Blue mugs", ""]]
+    G.SHEETS["stock"] = {3: dict(title="Stock", tab="May", raw=G.cells(stock), high=60, wide=8, at=[1, 0], delay=300)}
+    server = type("Server", (http.server.ThreadingHTTPServer,), dict(daemon_threads=True))(("127.0.0.1", 0), G.Pages); threading.Thread(target=server.serve_forever, daemon=True).start(); G.BASE = gdocs.HOST = f"http://127.0.0.1:{server.server_port}"
+    h = Hands("countg"); h.call("set_agent_cursor_enabled", enabled=False); p, hwnd = lc.start(h, G.BASE + "/spreadsheets/d/stock/edit?gid=3#gid=3"); tab = lc.Tab(lc.pages()[0]["webSocketDebuggerUrl"]); call = Call({p.pid}, parts_=("across", "office", "gdocs", "count")); s, c = call.s, call.c
+    raw = lambda: {k: v for k, v in json.loads(tab.js("JSON.stringify(S.raw)")).items() if v}; was = raw(); cell = lambda k: raw().get(k, ""); idle = lambda: until(lambda: c.phrases.empty(), 15)
+    try:
+        s.desktop.watching = False; s.desktop.front = hwnd; t = time.perf_counter(); call.type("Let me count into this sheet"); check("Google: it begins", until(lambda: c.col is not None, 25), (c.line, [m for m in call.seen if m["t"] != "speak"][-4:])); print(f"      {1000 * (time.perf_counter() - t):.0f} ms to begin")
+        check("the list under its title, without the total and the list below", ([x.label for x in c.rows.all][::9], len(c.rows.all), c.head) == (["Blue mugs", "Water jugs"], 10, "Counted"), (len(c.rows.all), c.head)); took = []
+        for text, at, want in (("Blue mugs, fourteen", "D4", "14"), ("Cooling racks forty", "D7", "40"), ("8", "D8", "8"), ("no, 18", "D8", "18"), ("Napkins, 6, no, 16", "D9", "16")): t = time.perf_counter(); call.type(text); ok = until(lambda: cell(at) == want, 15); idle(); took.append(1000 * (time.perf_counter() - t)); check(text, ok and until(lambda: f"{count.told(int(want))}." in str(call.said()), 8), raw())
+        print("      words to cell:", [round(x) for x in took], "ms"); check("his own cell is where it was", until(lambda: tab.js("S.cell()") == "A1", 4), tab.js("S.cell()"))
+        call.type("Red mugs"); call.type("Mayer jars seven"); until(lambda: len(c.doubts) == 2, 15); check("typed, but neither spelling is in the list, and the name before it has no number", [d.kind for d in c.doubts] == ["number", "two"], [(d.kind, d.said) for d in c.doubts])
+        moved = {k: v for k, v in raw().items() if int(k[1:]) > 3}; up = lambda k: f"{k[0]}{int(k[1:]) + 1}"; fresh = {k: v for k, v in raw().items() if int(k[1:]) <= 3} | {up(k): v for k, v in moved.items()} | {"A4": "Apples", "C4": "1"}; tab.js(f"S.raw = {json.dumps(fresh)}; document.querySelector('#keys').dispatchEvent(new KeyboardEvent('keydown', {{key: 'ArrowUp'}})); 1"); tab.js("fetch('/save', {method: 'POST', body: JSON.stringify({id: 'stock', gid: 3, ...S.copy()})}).then(() => 1)")
+        call.type("Tea towels, forty"); check("somebody has put a row in: the name decides", until(lambda: cell("D7") == "40", 40) and cell("D6") == "" and cell("A7") == "Tea towels", raw()); idle()
+        tab.js("S.raw.D14 = '=1+1'; 1"); call.type("Water jugs 5"); until(lambda: c.doubts[2:], 15); check("a cell with a formula in it is not written over", cell("D14") == "=1+1", raw())
+        call.type("done"); check("the questions at the end", until(lambda: c.asking and "Red mugs: which number?" in str(call.said()), 15), call.said()[-2:]); time.sleep(.4); call.type("five"); check("the name that had no number gets it", until(lambda: cell("D6") == "5", 15), raw()); until(lambda: c.asking and c.asking.kind == "two", 9); time.sleep(.4); call.type("the first one"); check("and the one with two spellings", until(lambda: cell("D11") == "7", 15), raw()); until(lambda: c.asking and c.asking.kind == "filled", 9); time.sleep(.4); call.type("yes"); check("a yes does not get a number over a formula", until(lambda: not c.on, 15) and cell("D14") == "=1+1" and "formula" in str(call.said()), (call.said()[-2:], raw().get("D14")))
+        check("only its own column was touched", {k: v for k, v in raw().items() if k[0] != "D"} == {k: v for k, v in fresh.items() if k[0] != "D"}, raw()); check("no model was asked", not call.brain.asked); time.sleep(.3); call.type("undo that"); check("undo takes all of it back", until(lambda: [k for k in raw() if k[0] == "D" and k != "D3"] == ["D15", "D14"] or sorted(k for k in raw() if k[0] == "D") == ["D14", "D15", "D3"], 60), raw())
+        G.SHEETS["stock"][3]["view"] = 1; tab.js("location.reload(); 1"); time.sleep(2); s.desktop.front = hwnd; call.type("Let me count into this sheet"); check("one that is only there to be read: it says so, and does not begin", until(lambda: "only there to be read" in str(call.seen), 15) and not c.on, [m for m in call.seen if m["t"] != "speak"][-3:])
+    finally: call.close(); tab.close(); lc.stop(); h.close(); server.shutdown()
 
 
 def before():
@@ -305,7 +422,7 @@ def spoken():
             check(f"{who}: at least 38 of 40 handled right", right >= 38, right); check(f"{who}: no number was written without being said back", not unsaid, unsaid); check(f"{who}: no wrong number was written, and nothing for a name that is not there", not wrong, wrong); check(f"{who}: no model was asked", not call.brain.asked, len(call.brain.asked))
             took.sort(); print(f"      {who}: {right} of {len(LINES)} right, {len(wrong)} wrong numbers written {wrong}, last word to filled cell {took[len(took) // 2]:.0f} ms in the middle of {len(took)} ({took[0]:.0f} to {took[-1]:.0f})")
             check(f"{who}: under 700 ms in the middle", took[len(took) // 2] < 700)
-            mic.say(voice(who, "Okay, done.")); ANSWER = dict(unknown="Skip it.", two="The first one.", big="No, nine.", which="Nine.", guess="No.", filled="No.", twice="The first one.", numbers="Skip it.")
+            mic.say(voice(who, "Okay, done.")); ANSWER = dict(unknown="Skip it.", two="The first one.", big="No, nine.", which="Nine.", guess="No.", filled="No.", twice="The first one.", numbers="Skip it.", number="Skip it.", talk="No.")
             for _ in range(12):
                 until(lambda: c.asking or not c.on, 5); calm(); time.sleep(.3)
                 if not c.on: break
@@ -316,7 +433,39 @@ def spoken():
         mic.on = False; import numpy as np; np.save(OUT / 'heard.npy', np.concatenate(mic.all).astype(np.float16)); call.close(); tab.close(); lc.stop(); h.close()
 
 
+# David counts and thinks in between, Zira stands beside him and talks. What it should come to: a number, or the question it has to be asked with
+MIXED = [(["D Blue mugs.", 1.6, "D Fourteen."], {"Blue mugs": "14"}), (["D Red mugs, forty."], {"Red mugs": "40"}), (["Z Can you help me with the door?"], {}), (["D Tea towels, six, no, sixteen."], {"Tea towels": "16"}), (["D Napkins.", 1.2, "D Salt shakers, fifty."], {"Napkins": "number", "Salt shakers": "50"}),
+         (["D Pepper mills, thirteen.", "Z It costs twelve euros."], {"Pepper mills": "13"}), (["D Bread knives, thirty.", 1.2, "D No, thirteen."], {"Bread knives": "13"}), (["Z Do you have five of the blue mugs?"], {}), (["D Wine glasses, seventeen."], {"Wine glasses": "17"}), (["D Egg cups.", "Z Is anybody in the kitchen?", "D Seventy."], {"Egg cups": "talk"}),
+         (["D Soup bowls, eighteen."], {"Soup bowls": "18"}), (["D Table mats. Oven gloves, five."], {"Table mats": "number", "Oven gloves": "5"}), (["D Graters.", 1, "D No, whisks.", 1, "D Ten."], {"Whisks": "10"}), (["D Side plates.", 2.2, "D Twenty four."], {"Side plates": "24"}), (["Z I will be back in ten minutes."], {}), (["D Aprons, twelve.", 1, "D No, twenty."], {"Aprons": "20"}),
+         (["D Cake tins, twenty two.", "Z Thank you so much."], {"Cake tins": "22"}), (["D Baking trays, three."], {"Baking trays": "3"}), (["D Racks, four."], {"Racks": "two"}), (["D Mixing bowls, nineteen."], {"Mixing bowls": "19"}), (["D Wooden spoons.", 1.4, "D Um, ninety."], {"Wooden spoons": "90"}), (["D Peelers, thirty six."], {"Peelers": "36"}),
+         (["D Colanders, two.", "Z Where did you put the keys?"], {"Colanders": "2"}), (["D Measuring cups, sixteen, no, sixty."], {"Measuring cups": "60"}), (["D Storage jars, forty four."], {"Storage jars": "44"}), (["D Lunch boxes.", 1, "D Water bottles, thirty."], {"Lunch boxes": "number", "Water bottles": "30"}), (["D Fourteen milk jugs."], {"Milk jugs": "14"}), (["D Coffee filters, a hundred and ten."], {"Coffee filters": "110"})]
+
+
+def mixed():
+    """Pauses, corrections, a name without its number, and a second person. Not one wrong number may be written, not even for a moment, but for what he said himself and took back."""
+    who = dict(D="David", Z="Zira"); [clip(who[x[0]], x[2:]) for line, _ in MIXED for x in line if isinstance(x, str)]
+    lc, h, p, hwnd, tab = lab(); call = Call({p.pid}, hears=True); call.hears = True; s, c, mic = call.s, call.c, Mic(call); calm = lambda: until(lambda: not (s.voice.saying or call.wavs or call.now), 12)
+    cells = lambda: {r[0]: r[3] for r in json.loads(tab.js("JSON.stringify(S.rows)")) if r[3]}; want = {k: v for _, x in MIXED for k, v in x.items()}
+    try:
+        s.desktop.watching = False; s.desktop.front = hwnd; mic.say(clip("David", "Let me count into this table.")); check("mixed: it begins", until(lambda: c.on and c.col is not None), call.said()); calm(); call.brain.asked.clear()
+        for line, _ in MIXED:
+            for x in line: time.sleep(x) if not isinstance(x, str) else (mic.say(clip(who[x[0]], x[2:])), time.sleep(.5))
+            time.sleep(.3); calm(); time.sleep(.2)
+        time.sleep(1); got, log, doubts = cells(), json.loads(tab.js("JSON.stringify(S.log)")), [(d.kind, d.said, d.row.short if d.row else "", d.value) for d in c.doubts]
+        took_back = {("Tea towels", "6"), ("Bread knives", "30"), ("Aprons", "12"), ("Measuring cups", "16")}; wrong = [(x, v) for _, x, v in log if v and want.get(x) != v and (x, v) not in took_back]
+        right = [k for k, v in want.items() if v.isdigit() and got.get(k) == v]; asked = [k for k, v in want.items() if k not in right and any(k.casefold() in f"{d[1]} {d[2]}".casefold() for d in doubts)]; lost = [k for k in want if k not in right and k not in asked]
+        print(f"      {len(want)} counts, {sum(isinstance(x, str) for line, _ in MIXED for x in line)} phrases of two people: {len(right)} right, {len(asked)} asked, {len(wrong)} wrong, {len(lost)} lost"); print("      asked:", doubts)
+        check("mixed: no wrong number", not wrong, wrong); check("mixed: nothing lost without a question", not lost, lost); check("mixed: all but those that have to be asked are in", len(right) >= sum(v.isdigit() for v in want.values()) - 1, [k for k, v in want.items() if v.isdigit() and k not in right]); check("mixed: no model was asked", not call.brain.asked, len(call.brain.asked))
+        mic.say(clip("David", "Okay, done.")); ANSWER = dict(number="Fifteen.", talk="Yes.", two="The first one.")
+        for _ in range(16):
+            until(lambda: c.asking or not c.on, 5); calm(); time.sleep(.3)
+            if not c.on: break
+            d = c.asking; about = d.row.short if d.row else ""; mic.say(clip("David", ANSWER.get(d.kind, "Skip it.") if d.kind != "talk" or about == "Egg cups" else "No.")); until(lambda: c.asking is not d or not c.on, 4)
+        end = cells(); check("mixed: the questions at the end, answered by voice", not c.on and {k: end.get(k) for k in ("Napkins", "Table mats", "Lunch boxes", "Egg cups")} == {"Napkins": "15", "Table mats": "15", "Lunch boxes": "15", "Egg cups": "70"} and {k: v for k, v in end.items() if k in got} == got, (c.on, end, call.said()[-3:])); calm(); print("      it ends with:", call.said()[-1:])
+    finally: mic.on = False; call.close(); tab.close(); lc.stop(); h.close()
+
+
 if __name__ == "__main__":
-    todo = sys.argv[1:] or ["rules"]
-    for x in todo: dict(rules=rules, page=page_, before=before, calc=calc, spoken=spoken)[x]()
+    todo = sys.argv[1:] or ["rules", "names"]
+    for x in todo: dict(rules=rules, names=names, google=google, page=page_, before=before, calc=calc, spoken=spoken, mixed=mixed)[x]()
     print(f"{len(failed)} failed" if failed else "all as it should be"); sys.stdout.flush(); os._exit(bool(failed))

@@ -1,0 +1,74 @@
+<!doctype html><meta charset="utf-8"><title>An old bookkeeping form with 3D edges</title>
+<!-- A radio button is marked CheckBox and a drop-down list Edit: the nearest words the measure has. -->
+<style>
+:root{--face:#c0c0c0;--hi:#fff;--lo:#808080;--dk:#000;--in:#fff;--fg:#000;--off:#808080;--cap:#000080;--cap2:#1084d0;--sel:#000080}
+.dark{--face:#3a3a3a;--hi:#6e6e6e;--lo:#1c1c1c;--dk:#000;--in:#101010;--fg:#e8e8e8;--off:#8a8a8a;--cap:#3b1f5e;--cap2:#6b4a94;--sel:#5a3d86}
+*{box-sizing:border-box}
+body{margin:0;width:1000px;height:640px;overflow:hidden;background:var(--face);color:var(--fg);font:12px "MS Sans Serif",Arial,"Liberation Sans",sans-serif;position:relative}
+.a{position:absolute}
+.up{background:var(--face);border:1px solid;border-color:var(--hi) var(--dk) var(--dk) var(--hi);box-shadow:inset -1px -1px var(--lo)}
+.down,input,select{background:var(--in);border:2px solid;border-color:var(--lo) var(--hi) var(--hi) var(--lo);box-shadow:inset 1px 1px var(--dk)}
+.cap{left:2px;top:2px;width:996px;height:20px;background:linear-gradient(90deg,var(--cap),var(--cap2));color:#fff;font-weight:700;padding:3px 24px}
+.cap .up{position:absolute;top:2px;width:16px;height:15px;padding:0;color:var(--fg);display:grid;place-items:center}
+.menu{left:4px;top:24px;height:20px;display:flex}.menu span{padding:3px 8px}u{text-underline-offset:1px}
+.tool{left:2px;top:45px;width:996px;height:32px;border-top:1px solid var(--lo);box-shadow:inset 0 1px var(--hi),0 1px var(--lo),0 2px var(--hi)}
+.tool button{position:absolute;top:4px;width:25px;height:24px;padding:0;display:grid;place-items:center}
+.tool i{position:absolute;top:5px;width:2px;height:22px;border-left:1px solid var(--lo);border-right:1px solid var(--hi)}
+button,input,select{font:inherit;color:inherit;margin:0;border-radius:0}
+input,select{position:absolute;height:21px;padding:0 4px;appearance:none}.num{text-align:right}
+select{background:var(--in)}
+.arrow{position:absolute;width:16px;height:17px;display:grid;place-items:center;pointer-events:none}
+fieldset{position:absolute;margin:0;border:1px solid var(--lo);box-shadow:1px 1px var(--hi),inset 1px 1px var(--hi);padding:0}legend{margin-left:8px;padding:0 3px}
+label{position:absolute;white-space:nowrap}
+.tick{position:absolute;white-space:nowrap;padding-left:19px;height:15px;line-height:15px}
+.tick b{position:absolute;left:0;top:1px;width:13px;height:13px;display:block;padding:0}.tick b svg{position:absolute;left:1px;top:1px}
+.tick b.o{border-radius:50%;box-shadow:none;border-width:1.5px}.tick b.o.on::after{content:"";position:absolute;left:3px;top:3px;width:4px;height:4px;border-radius:50%;background:var(--fg)}
+.push{position:absolute;width:86px;height:25px;padding:0}.push.first{outline:1px solid var(--dk)}
+.push:disabled{color:var(--off);text-shadow:1px 1px var(--hi)}
+.grid{left:12px;top:292px;width:976px;height:232px;overflow:hidden}
+table{border-collapse:separate;border-spacing:0;width:956px;table-layout:fixed}td{height:19px;padding:0 5px;border-right:1px solid var(--lo);border-bottom:1px solid var(--lo);white-space:nowrap}
+th{height:20px;font-weight:400;text-align:left;padding:0 5px}.r{text-align:right}tr.sel td{background:var(--sel);color:#fff}
+.bar{right:0;top:0;width:16px;height:228px;background:repeating-conic-gradient(var(--face) 0 25%,var(--hi) 0 50%) 0 0/2px 2px}.bar .up{position:absolute;left:0;width:16px;height:16px;display:grid;place-items:center;padding:0}
+.stat{top:616px;height:20px;border:1px solid;border-color:var(--lo) var(--hi) var(--hi) var(--lo);padding:2px 5px}
+</style>
+<div class="a cap">Purchase Ledger - [Invoice Entry]
+<button class="up" style="left:942px" data-is="Icon" data-name="minimise"><svg width="9" height="9"><path d="M1 7h6v2H1z" fill="currentColor"/></svg></button>
+<button class="up" style="left:958px" data-is="Icon" data-name="maximise"><svg width="9" height="9"><path d="M0 0h9v9H0zM1 2v6h7V2z" fill="currentColor" fill-rule="evenodd"/></svg></button>
+<button class="up" style="left:976px" data-is="Icon" data-name="close"><svg width="9" height="9"><path d="M1 1l7 7M8 1L1 8" stroke="currentColor" stroke-width="1.7"/></svg></button></div>
+<div class="a menu"><span data-is="Text"><u>F</u>ile</span><span data-is="Text"><u>E</u>dit</span><span data-is="Text"><u>S</u>uppliers</span><span data-is="Text"><u>B</u>atches</span><span data-is="Text"><u>R</u>eports</span><span data-is="Text"><u>W</u>indow</span><span data-is="Text"><u>H</u>elp</span></div>
+<div class="a tool">
+<button class="up" style="left:6px" data-is="Icon" data-name="new"><svg width="16" height="16"><path d="M3 1h7l3 3v11H3z" fill="#fff" stroke="#000"/><path d="M10 1v3h3" fill="none" stroke="#000"/></svg></button>
+<button class="up" style="left:31px" data-is="Icon" data-name="open"><svg width="16" height="16"><path d="M1 13V3h5l1 2h6v2" fill="#ffff80" stroke="#000"/><path d="M1 13l3-6h11l-3 6z" fill="#c0a000" stroke="#000"/></svg></button>
+<button class="up" style="left:56px" data-is="Icon" data-name="save"><svg width="16" height="16"><path d="M1.5 1.5h13v13h-12l-1-1z" fill="#808000" stroke="#000"/><path d="M4 2h8v5H4z" fill="#ddd"/><path d="M5 10h7v4H5z" fill="#000"/></svg></button>
+<i style="left:86px"></i>
+<button class="up" style="left:93px" data-is="Icon" data-name="cut"><svg width="16" height="16" fill="none" stroke="#000080" stroke-width="1.4"><path d="M5 1l5 9M11 1L6 10"/><circle cx="4.500" cy="12" r="2"/><circle cx="11" cy="12" r="2"/></svg></button>
+<button class="up" style="left:118px" data-is="Icon" data-name="copy"><svg width="16" height="16"><path d="M1.500 1.500h7v9h-7zM6.500 5.500h7v9h-7z" fill="#fff" stroke="#000080"/></svg></button>
+<button class="up" style="left:143px" data-is="Icon" data-name="print"><svg width="16" height="16"><path d="M4 6l1-5h7l-1 5" fill="#fff" stroke="#000"/><path d="M1.500 6.500h13v6h-13z" fill="#c0c0c0" stroke="#000"/><path d="M11 9h2v1h-2z" fill="#ff0"/></svg></button>
+<i style="left:173px"></i>
+<button class="up" style="left:180px" data-is="Icon" data-name="previous"><svg width="16" height="16"><path d="M11 2v12L4 8z" fill="#008080"/></svg></button>
+<button class="up" style="left:205px" data-is="Icon" data-name="next"><svg width="16" height="16"><path d="M5 2v12l7-6z" fill="#008080"/></svg></button></div>
+<fieldset style="left:12px;top:84px;width:478px;height:164px"><legend>Supplier</legend></fieldset>
+<label style="left:26px;top:109px">Account code:</label><input style="left:122px;top:105px;width:96px" value="HAR0042" data-is="Edit" data-name="Account code:"><button class="up a" style="left:221px;top:105px;width:21px;height:21px;padding:0" data-is="Button" data-name="...">...</button>
+<label style="left:26px;top:135px">Name:</label><input style="left:122px;top:131px;width:352px" value="Harrow Timber Supplies" data-is="Edit" data-name="Name:">
+<label style="left:26px;top:161px">Address:</label><input style="left:122px;top:157px;width:352px" value="14 Quay Lane" data-is="Edit" data-name="Address:">
+<label style="left:26px;top:187px">Town:</label><input style="left:122px;top:183px;width:180px" value="Eastport" data-is="Edit" data-name="Town:"><label style="left:316px;top:187px">Postcode:</label><input style="left:378px;top:183px;width:96px" data-is="Edit" data-name="Postcode:">
+<label style="left:26px;top:217px">Terms:</label><select style="left:122px;top:213px;width:180px" data-is="Edit" data-name="Terms:"><option>30 days net</select><span class="up arrow" style="left:284px;top:215px"><svg width="7" height="4"><path d="M0 0h7L3.500 4z" fill="currentColor"/></svg></span>
+<span class="tick" style="left:318px;top:216px" data-is="CheckBox"><b class="down"><svg width="8" height="8"><path d="M1 3l2 3 4-5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></b>On hold</span>
+<fieldset style="left:502px;top:84px;width:486px;height:164px"><legend>Invoice</legend></fieldset>
+<label style="left:516px;top:109px">Invoice no:</label><input style="left:602px;top:105px;width:110px" value="INV-20871" data-is="Edit" data-name="Invoice no:"><label style="left:732px;top:109px">Date:</label><input style="left:790px;top:105px;width:90px" value="14/03/97" data-is="Edit" data-name="Date:">
+<label style="left:516px;top:135px">Net amount:</label><input class="num" style="left:602px;top:131px;width:110px" value="1,284.50" data-is="Edit" data-name="Net amount:"><label style="left:732px;top:135px">VAT:</label><input class="num" style="left:790px;top:131px;width:90px" value="224.79" data-is="Edit" data-name="VAT:">
+<label style="left:516px;top:161px">Gross:</label><input class="num" style="left:602px;top:157px;width:110px" value="1,509.29" data-is="Edit" data-name="Gross:"><label style="left:732px;top:161px">Period:</label><select style="left:790px;top:157px;width:90px" data-is="Edit" data-name="Period:"><option>03/97</select><span class="up arrow" style="left:862px;top:159px"><svg width="7" height="4"><path d="M0 0h7L3.500 4z" fill="currentColor"/></svg></span>
+<span class="tick" style="left:516px;top:190px" data-is="CheckBox"><b class="down o on"></b>Invoice</span><span class="tick" style="left:602px;top:190px" data-is="CheckBox"><b class="down o"></b>Credit note</span><span class="tick" style="left:706px;top:190px" data-is="CheckBox"><b class="down o"></b>Payment on account</span>
+<span class="tick" style="left:516px;top:218px" data-is="CheckBox"><b class="down"></b>Post to nominal ledger</span><span class="tick" style="left:706px;top:218px" data-is="CheckBox"><b class="down"><svg width="8" height="8"><path d="M1 3l2 3 4-5" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></b>Print remittance</span>
+<button class="up push" style="left:12px;top:258px" data-is="Button">Add line</button><button class="up push" style="left:104px;top:258px" data-is="Button">Delete line</button><button class="up push" style="left:196px;top:258px" disabled data-is="Button">Split...</button>
+<div class="a down grid"><table><colgroup><col style="width:52px"><col style="width:90px"><col><col style="width:80px"><col style="width:100px"><col style="width:110px"><col style="width:70px"></colgroup>
+<tr><th class="up" data-is="Text">Line<th class="up" data-is="Text">Nominal<th class="up" data-is="Text">Description<th class="up r" data-is="Text">Qty<th class="up r" data-is="Text">Unit price<th class="up r" data-is="Text">Amount<th class="up" data-is="Text">Tax
+<tr><td data-is="Text">1<td data-is="Text">5000<td data-is="Text">Oak board 25mm planed<td class="r" data-is="Text">40<td class="r" data-is="Text">18.75<td class="r" data-is="Text">750.00<td data-is="Text">S
+<tr class="sel"><td data-is="Text">2<td data-is="Text">5000<td data-is="Text">Pine batten 38 x 19<td class="r" data-is="Text">210<td class="r" data-is="Text">1.45<td class="r" data-is="Text">304.50<td data-is="Text">S
+<tr><td data-is="Text">3<td data-is="Text">5010<td data-is="Text">Brass screws, box of 200<td class="r" data-is="Text">12<td class="r" data-is="Text">9.17<td class="r" data-is="Text">110.00<td data-is="Text">S
+<tr><td data-is="Text">4<td data-is="Text">5200<td data-is="Text">Delivery to yard<td class="r" data-is="Text">1<td class="r" data-is="Text">120.00<td class="r" data-is="Text">120.00<td data-is="Text">Z
+<tr><td><td><td><td><td><td><td><tr><td><td><td><td><td><td><td><tr><td><td><td><td><td><td><td><tr><td><td><td><td><td><td><td><tr><td><td><td><td><td><td><td><tr><td><td><td><td><td><td><td><tr><td><td><td><td><td><td><td></table>
+<div class="a bar"><button class="up" style="top:0" data-is="Icon" data-name="scroll up"><svg width="7" height="4"><path d="M0 4h7L3.500 0z" fill="currentColor"/></svg></button><div class="up" style="top:16px;height:70px" data-is="Icon" data-name="scroll bar"></div><button class="up" style="top:212px" data-is="Icon" data-name="scroll down"><svg width="7" height="4"><path d="M0 0h7L3.500 4z" fill="currentColor"/></svg></button></div></div>
+<label style="left:14px;top:541px">Lines: 4</label><label style="left:700px;top:541px">Batch total:</label><input class="num" style="left:774px;top:537px;width:110px" value="1,284.50" data-is="Edit" data-name="Batch total:">
+<button class="up push first" style="left:628px;top:576px" data-is="Button">OK</button><button class="up push" style="left:720px;top:576px" data-is="Button">Cancel</button><button class="up push" style="left:812px;top:576px" disabled data-is="Button">Apply</button><button class="up push" style="left:902px;top:576px" data-is="Button">Help</button>
+<div class="a stat" style="left:2px;width:700px">Ready</div><div class="a stat" style="left:704px;width:150px">Batch 118 open</div><div class="a stat" style="left:856px;width:142px">User: MH</div>

@@ -5,13 +5,13 @@
    overlays   one per monitor, hidden until something is drawn, never in the way of a click
    panel      a normal window
    All places are in DIP (Electron's units); what the server sends and gets is in physical pixels. */
-const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, nativeTheme, screen, session, systemPreferences } = require('electron')
+const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, nativeTheme, screen, session, shell, systemPreferences } = require('electron')
 const fs = require('fs'), path = require('path')
 
 const flag = (name, or) => { const a = process.argv.find(a => a.startsWith(`--${name}=`)); return a ? a.slice(name.length + 3) : or }
 const TEST = process.argv.includes('--test'), PORT = +flag('port', 0), ORIGIN = `http://127.0.0.1:${PORT}`
 const DATA = path.resolve(flag('data', path.join(__dirname, '..', '..', 'data'))), FILE = DATA.endsWith('.json') ? DATA : path.join(DATA, 'shell.json')
-const STAGE = { w: 760, h: 760 }, PAD = 64, ABOVE = 22, EDGE = 8        // PAD: room for the shadow, same number as --shell-pad in preload.js
+const STAGE = { w: 760, h: 760 }, ROOM = 760, PAD = 64, ABOVE = 22, EDGE = 8        // PAD: room for the shadow, same number as --shell-pad in preload.js. ROOM: the stage for a bar of the usual size
 const BLANK = '#00000000', DARK = '#0c0e0a', ICON = path.join(__dirname, 'icon.ico')
 
 let key = '', socket = null, tray = null, capsule = null, panel = null, leaving = false, captured = flag('show-in-captures', '1') !== '0'
@@ -33,11 +33,19 @@ nativeTheme.themeSource = 'dark'
 Menu.setApplicationMenu(null)
 
 /* ---- what is remembered: one place per set of monitors ---- */
-let saved = {}
-try { saved = JSON.parse(fs.readFileSync(FILE, 'utf8')) } catch {}
+let saved = {}, unread = true
+function recall() {         // another program may have the file open, a virus scanner at the start: then it is looked at again, and not taken for empty. What came since counts more
+  let old = {}
+  try { old = JSON.parse(fs.readFileSync(FILE, 'utf8')) || {}; unread = false } catch (e) { unread = !!e.code && e.code !== 'ENOENT' }
+  for (const k in saved) old[k] = { ...old[k], ...saved[k] }
+  saved = old
+}
+recall()
 const setup = () => screen.getAllDisplays().map(d => { const b = physical(d); return `${b.x},${b.y},${b.width}x${b.height}@${d.scaleFactor}` }).sort().join(' ')
 function remember(what, place) {
   (saved[setup()] ??= {})[what] = place
+  if (unread) recall()
+  if (unread) return          // written now, it would take the place of all the others
   try { fs.mkdirSync(path.dirname(FILE), { recursive: true }); fs.writeFileSync(FILE + '.new', JSON.stringify(saved, null, 1)); fs.renameSync(FILE + '.new', FILE) } catch (e) { say({ t: 'shell trouble', why: String(e.message) }) }
 }
 
@@ -64,9 +72,10 @@ function make(name, options, url, prefs) {
   page.on('render-process-gone', (_, d) => {
     if (leaving || w.isDestroyed()) return
     for (const o of overlays) if (o.w === w) { o.busy = false; w.hide() }
+    if (w === capsule) { held = false; endDrag(); force = null; rects = []; look() }       // nothing is there to click or to drag until the new page says so
     const again = !(Date.now() - w.crashed < 60000); w.crashed = Date.now()
     say({ t: 'shell crash', window: name, why: d.reason, again })
-    if (again) setTimeout(() => w.isDestroyed() || w.loadURL(w.address), 50)
+    setTimeout(() => w.isDestroyed() || w.loadURL(w.address), again ? 50 : 30000)          // twice in a minute: not at once, but never for good
   })
   page.on('did-fail-load', (_, code, why, u, top) => { if (top && code !== -3) say({ t: 'shell trouble', window: name, why }) })
   w.loadURL(url)
@@ -106,6 +115,7 @@ function put(a) {
   }
   const now = capsule.getBounds()
   if (now.x !== b.x || now.y !== b.y || now.width !== b.width || now.height !== b.height) capsule.setBounds(b)
+  room()
 }
 const hits = (r, q) => r.x < q.x + q.w && q.x < r.x + r.w && r.y < q.y + q.h && q.y < r.y + r.h
 function spot() {           // where it belongs now: home, or the nearest place that leaves the box it must avoid free
@@ -133,6 +143,25 @@ function settle(smooth) {
     if (t === 1) { clearInterval(glide); glide = null }
   }, 8)
 }
+/* He wants the bar bigger: the page draws it so, and the stage it stands on grows with it. Its lower middle stays where it is. */
+let grown = 1
+function growStage(m) {
+  const z = clamp(+m || 1, 1, 2)
+  if (z === grown) return
+  grown = z; STAGE.w = STAGE.h = Math.round(ROOM * z)
+  if (capsule && at) { put(at); settle(false) }
+}
+function growPanel(m) {         // the same words need more room. Back at the usual size it is as it was, unless he has pulled it bigger himself
+  const z = clamp(+m || 1, 1, 2)
+  if (panel.isMaximized() || panel.isMinimized()) return
+  const b = panel.getBounds()
+  if (z === 1) { if (panel.before && same(b, panel.grown)) panel.setBounds(panel.before); panel.before = null; return }
+  const a = screen.getDisplayMatching(b).workArea, w = Math.min(a.width, Math.max(b.width, Math.round(1040 * z))), h = Math.min(a.height, Math.max(b.height, Math.round(720 * z)))
+  if (w <= b.width && h <= b.height) return
+  panel.before ??= b
+  panel.setBounds({ x: clamp(Math.round(b.x + (b.width - w) / 2), a.x, a.x + a.width - w), y: clamp(Math.round(b.y + (b.height - h) / 2), a.y, a.y + a.height - h), width: w, height: h }); panel.grown = panel.getBounds()
+}
+const same = (a, b) => !!b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
 function avoid(q) {
   const b = q && screen.screenToDipRect(null, { x: Math.round(q.x), y: Math.round(q.y), width: Math.max(1, Math.round(q.w)), height: Math.max(1, Math.round(q.h)) })
   block = b ? { x: b.x, y: b.y, w: b.width, h: b.height } : null
@@ -198,6 +227,7 @@ function endDrag() {
   home = inside(at); put(home); (saved.last ??= {}).capsule = corner(home); remember('capsule', { x: Math.round(home.x), y: Math.round(home.y) }); full()
 }
 function openCapsule() {
+  if (unread) recall()
   home = place()
   const a = inside(home)
   capsule = make('capsule', { ...CLEAR, x: Math.round(a.x - STAGE.w / 2), y: Math.round(a.y + PAD - STAGE.h), width: STAGE.w, height: STAGE.h }, url('/'), { backgroundThrottling: false })
@@ -214,6 +244,16 @@ function full() {
   const d = film && screen.getDisplayMatching(screen.screenToDipRect(null, { x: film.x, y: film.y, width: film.w, height: film.h }))
   if (capsule && home) capsule.webContents.send('shell', { do: 'full', on: !!d && d.id === nearest(home).id })
 }
+/* Captions stand at the bottom and never under the bar: a drawing window that shows some is told how high the taskbar is and where the bar is now, in its own units. */
+function room() {
+  for (const o of overlays) if (o.wants) {
+    const d = screen.getAllDisplays().find(d => d.id === o.id)
+    if (!d) continue
+    const b = d.bounds, bar = capsule && at && !(rects && !rects.length) && nearest(at).id === o.id ? around(at) : null
+    const m = { do: 'room', below: b.y + b.height - d.workArea.y - d.workArea.height, bar: bar && { x: bar.x - b.x, y: bar.y - b.y, w: bar.w, h: bar.h } }, was = JSON.stringify(m)
+    if (was !== o.told) { o.told = was; o.w.webContents.send('shell', m) }
+  }
+}
 let writes = false
 function typing(on) {
   if (!capsule || on === writes) return writes
@@ -225,14 +265,14 @@ function typing(on) {
 }
 
 /* ---- the drawing windows ---- */
-function mend() {           // one per monitor, exactly as big as it. Runs at the start and whenever the monitors change
+function mend() {           // one per monitor, exactly as big as it. Runs at the start and whenever the monitors change. Without an icon: nobody sees it, and Windows never gets it back
   const now = screens()
   for (const o of overlays.filter(o => !now.some(d => d.id === o.id))) { o.w.destroy(); overlays = overlays.filter(x => x !== o) }
   now.forEach((d, n) => {
     let o = overlays.find(o => o.id === d.id)
     const address = url('/overlay', `&screen=${n}&scale=${d.scaleFactor}`)
     if (!o) {
-      o = { id: d.id, w: make('overlay', { ...CLEAR, movable: false, ...d.bounds }, address, { backgroundThrottling: false }) }
+      o = { id: d.id, w: make('overlay', { ...CLEAR, icon: undefined, movable: false, ...d.bounds }, address, { backgroundThrottling: false }) }
       o.w.setIgnoreMouseEvents(true); o.w.setAlwaysOnTop(true, 'screen-saver'); overlays.push(o)
     } else if (o.w.address !== address) { o.w.address = address; o.w.loadURL(address) }
     o.screen = n; o.w.name = `overlay ${n}`; o.box = physical(d); o.scale = d.scaleFactor
@@ -259,19 +299,50 @@ function up() {
 }
 
 /* ---- the panel ---- */
+const SPARE = +flag('spare', 300) * 1000       // so long after it was closed it is kept. Then its memory goes back, and it opens where he was, as long as nothing he typed would be lost
+let bye = null, stood = '', wide = false
+async function spare() {
+  const was = panel
+  if (!was || was.isVisible()) return
+  const at = await was.webContents.executeJavaScript(`[...typed.keys()].some(k => !/^(voice|way)$/.test(k)) || q || writing || C?.doing || document.activeElement?.matches('input,textarea') ? null : page`).catch(() => null)
+  if (was.isDestroyed() || was !== panel || was.isVisible()) return
+  if (typeof at !== 'string') { clearTimeout(bye); bye = setTimeout(spare, SPARE); return }       // not now, so later
+  stood = at; wide = was.isMaximized(); was.destroy(); up()
+}
+/* A small screen, or large text in Windows' settings (Electron adds it to the scale), can have less room than its smallest size, and while it was hidden its monitor may have gone:
+   its title bar with the way to close it is always somewhere he can reach. The 16 are for the edges Windows hides on a window that fills a side of the screen. */
+const least = a => [Math.min(720, a.width), Math.min(480, a.height)]
+function reach(b) {
+  const a = screen.getDisplayMatching(b).workArea, on = r => screen.getAllDisplays().map(d => d.workArea).filter(q => hits(r, { x: q.x, y: q.y, w: q.width, h: q.height })).length
+  const title = { x: b.x + 60, y: b.y, w: b.width - 120, h: 40 }, wide = on(title) > 1 && on({ x: b.x + b.width - 60, y: b.y, w: 44, h: 40 })       // pulled across two monitors on purpose: that is his, as long as its X is on one of them
+  if (on(title) && (b.width <= a.width + 16 || wide) && b.height <= a.height + 16) return b
+  const width = Math.min(b.width, a.width), height = Math.min(b.height, a.height)
+  return { x: clamp(b.x, a.x, a.x + a.width - width), y: clamp(b.y, a.y, a.y + a.height - height), width, height }
+}
+function fitPanel() {
+  if (!panel || panel.isMaximized() || panel.isMinimized()) return
+  const b = panel.getBounds(), to = reach(b)
+  panel.setMinimumSize(...least(screen.getDisplayMatching(b).workArea))
+  if (to !== b) panel.setBounds(to)
+}
 function openPanel(page = '') {
-  if (panel) { if (page) panel.webContents.send('shell', { do: 'page', page }); panel.show(); return }
+  clearTimeout(bye)
+  if (!panel) page = page || stood
+  if (panel) { fitPanel(); if (page) panel.webContents.send('shell', { do: 'page', page }); panel.show(); return }
   const a = nearest(at || place()).workArea, size = { width: Math.min(1040, a.width), height: Math.min(720, a.height) }
   let b = { x: Math.round(a.x + (a.width - size.width) / 2), y: Math.round(a.y + (a.height - size.height) / 2), ...size }
   const p = saved[setup()]?.panel
   if (p) { const w = screen.getDisplayMatching(p).workArea; if (hits({ x: p.x + 60, y: p.y, w: p.width - 120, h: 40 }, { x: w.x, y: w.y, w: w.width, h: w.height })) b = p }
-  panel = make('panel', { ...b, minWidth: 720, minHeight: 480, titleBarStyle: 'hidden', titleBarOverlay: { color: BLANK, symbolColor: '#a0a69a', height: 44 }, backgroundColor: DARK },
+  const [minWidth, minHeight] = least(screen.getDisplayMatching(b).workArea)
+  panel = make('panel', { ...b, minWidth, minHeight, titleBarStyle: 'hidden', titleBarOverlay: { color: BLANK, symbolColor: '#a0a69a', height: 44 }, backgroundColor: DARK },
     url('/panel') + (page ? '#' + encodeURIComponent(page) : ''))
-  panel.once('ready-to-show', () => { panel.show(); up() })
+  panel.once('ready-to-show', () => { if (wide) panel.maximize(); wide = false; panel.show(); up() })
   let wait
   const keep = () => { clearTimeout(wait); wait = setTimeout(() => panel && !panel.isMaximized() && !panel.isMinimized() && remember('panel', panel.getBounds()), 400) }
   panel.on('moved', keep); panel.on('resized', keep)
   panel.on('close', e => { if (!leaving) { e.preventDefault(); panel.hide() } })          // kept, so it opens at once the next time
+  panel.on('hide', () => { clearTimeout(bye); if (!leaving) bye = setTimeout(spare, SPARE) })
+  panel.on('show', () => clearTimeout(bye))
   panel.on('closed', () => { panel = null })
 }
 
@@ -289,16 +360,18 @@ function openTray() {
 }
 
 /* ---- what the pages and the server ask for ---- */
+const WINDOWS = { microphone: 'ms-settings:privacy-microphone', sound: 'ms-settings:sound' }       // the only pages of Windows' own settings the bar can open. It sends the name, never an address
 const DO = {
   size: (w, m) => { if (w === capsule && !rects) { box = { w: clamp(m.w, 40, STAGE.w), h: clamp(m.h, 20, STAGE.h - PAD) }; settle(false) } },
   rects: (w, m) => {
     if (w !== capsule) return
-    rects = m; if (!m.length) return look()         // nothing shown at all
+    rects = m; if (!m.length) { room(); return look() }         // nothing shown at all
     // the first one is the capsule, the others hang around it: together they have to fit on the screen (what stands beside it takes the side with room by itself)
     const w_ = Math.max(...m.filter(r => r.x < m[0].x + m[0].w && r.x + r.w > m[0].x).map(r => r.w)), h = m[0].y + m[0].h - Math.min(...m.map(r => r.y))
     if (Math.abs(w_ - box.w) > .5 || Math.abs(h - box.h) > .5) { box = { w: w_, h }; if (!glide) settle(!!block) }
-    look()
+    room(); look()
   },
+  grow: (w, m) => { if (w === capsule) growStage(m); else if (w === panel) growPanel(m) },
   solid: (w, m) => { if (w === capsule) { force = m; look() } },
   held: (w, m) => { if (w === capsule) { held = m; if (m) pressed = Date.now(); look() } },
   drag: w => {
@@ -311,14 +384,17 @@ const DO = {
   avoid: (w, m) => avoid(m),
   show: w => { const o = overlays.find(o => o.w === w); if (o) { o.busy = true; overlay(o.screen, true) } },
   hide: w => { const o = overlays.find(o => o.w === w); if (o) { o.busy = false; overlay(o.screen, false) } else if (w === panel) panel.hide() },
+  room: (w, m) => { const o = overlays.find(o => o.w === w); if (o) { o.wants = m; o.told = ''; room() } },
   panel: (w, m) => openPanel(m),
   front: w => { if (w === capsule) capsule.moveTop() },
   muted: (w, m) => { muted = m; tray && menu() },
+  settings: (w, m) => { if (w === capsule && Object.hasOwn(WINDOWS, m)) shell.openExternal(WINDOWS[m]).catch(e => say({ t: 'shell trouble', why: String(e.message || e) })) },
   quit: () => leave('page')
 }
 const known = e => { const w = BrowserWindow.fromWebContents(e.sender); return e.senderFrame && e.senderFrame.origin === ORIGIN && w }
 ipcMain.on('shell', (e, kind, data) => { const w = known(e); if (w && Object.hasOwn(DO, kind)) DO[kind](w, data) })
 ipcMain.handle('typing', (e, on) => known(e) === capsule && typing(on))
+ipcMain.handle('mic', e => known(e) === capsule ? systemPreferences.getMediaAccessStatus('microphone') : 'unknown')        // what Windows' switches say; nothing is opened for it
 const ORDER = {
   'show-overlay': m => overlay(m.screen, true), 'hide-overlay': m => { for (const o of overlays) if (!o.busy && (m.screen ?? o.screen) === o.screen) overlay(o.screen, false) },     // not when its page has just drawn something new
  
@@ -369,11 +445,20 @@ const secret = new Promise((ok, no) => {        // one line on stdin; a key on t
   more()
 })
 if (!app.requestSingleInstanceLock()) app.exit(0)
-app.on('second-instance', () => { if (capsule) { capsule.showInactive(); capsule.moveTop() } })
+/* The icon was clicked again. While it starts that is impatience, and the bar is on its way. Later he looks for TerpPilot, and the bar alone, which was there all along, looks like nothing happened: its window opens. */
+app.on('second-instance', () => {
+  if (!capsule || leaving) return
+  capsule.showInactive(); capsule.moveTop()
+  if (Date.now() - born > marks.capsule + 10000) openPanel()
+})
+app.on('child-process-gone', (_, d) => {        // the graphics part above all. Electron starts it again by itself; when that has failed a few times this whole program ends, and app.py brings it back without the graphics card
+  if (!leaving && d.reason !== 'clean-exit') odd(`${d.type}${d.name ? ` (${d.name})` : ''} went away: ${d.reason}, ${d.exitCode}`)
+})
 app.on('window-all-closed', () => leave('closed'))
 app.on('web-contents-created', (_, page) => page.on('will-attach-webview', e => e.preventDefault()))
 Promise.all([secret, app.whenReady()]).then(([line]) => {
   let shown; [key, shown = +captured] = line.split(' '); captured = +shown !== 0; mark('ready')
+  session.defaultSession.setSpellCheckerLanguages([])          // or it fetches a dictionary from Google, although no page checks spelling
   const s = session.defaultSession, mic = (o, d) => { try { return new URL(o).origin === ORIGIN && d } catch { return false } }
   s.setPermissionRequestHandler((_, what, done, d) => done(what === 'media' && mic(d.securityOrigin || d.requestingUrl, d.mediaTypes?.length && d.mediaTypes.every(t => t === 'audio'))))
   s.setPermissionCheckHandler((_, what, origin, d) => what === 'media' && mic(origin, d.mediaType === 'audio'))
@@ -382,7 +467,7 @@ Promise.all([secret, app.whenReady()]).then(([line]) => {
   s.on('will-download', e => e.preventDefault())
   connect(); openCapsule()
   let wait
-  const changed = () => { clearTimeout(wait); wait = setTimeout(() => { if (leaving || !capsule) return; home = place(); block = null; settle(false); mend(); full() }, 300) }
+  const changed = () => { clearTimeout(wait); wait = setTimeout(() => { if (leaving || !capsule) return; home = place(); block = null; settle(false); fitPanel(); mend(); full() }, 300) }
   for (const e of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(e, changed)
   if (TEST) require('./test/hooks.js')({ ORDER, DO, say, setCursor: f => { cursor = f }, stop: () => clearTimeout(looking), win: n => n === 'capsule' ? capsule : n === 'panel' ? panel : overlays[+n.slice(8)]?.w, state: () => ({ solid, held, drag: !!drag, at, home, block, box, marks, menu: !!tray, silent: !!capsule?.webContents.isAudioMuted() }), changed })
   setTimeout(openTray, 400)

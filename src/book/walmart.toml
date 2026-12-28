@@ -1,0 +1,30 @@
+name = "Walmart"
+says = ["walmart"]
+site = ["walmart.com"]
+tried = false
+sources = ["https://www.walmart.com/help/article/track-your-order/143cf6e1d8cb48e6a1ed840409881235", "https://www.walmart.com/help/article/reorder/8c2a6854a3e9428faa93836347c46dd2", "https://github.com/gideonpeters/dom-llm/blob/HEAD/dataset/chunks/walmart.json", "https://github.com/keon/browser-control/blob/HEAD/skills/domain-skills/walmart/scraping.md"]
+
+[[place]]
+say = ["orders", "purchase history", "purchases", "order history"]
+url = "https://www.walmart.com/orders"
+
+[[place]]
+say = ["items", "reorder", "reorder page"]
+url = "https://www.walmart.com/my-items"
+
+[[place]]
+say = ["lists", "shopping lists", "shopping list"]
+url = "https://www.walmart.com/lists"
+
+[[place]]
+say = ["registries"]
+url = "https://www.walmart.com/my-registries"
+
+[[place]]
+say = ["subscriptions"]
+url = "https://www.walmart.com/subscriptions/manage"
+
+[[find]]
+say = ["products", "items"]
+main = true
+url = "https://www.walmart.com/search?q={}"

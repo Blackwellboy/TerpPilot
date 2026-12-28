@@ -1,0 +1,19 @@
+name = "TikTok"
+says = ["tiktok", "tik tok"]
+site = ["www.tiktok.com"]
+tried = false
+sources = ["https://github.com/kagisearch/bangs/blob/main/data/bangs.json", "https://github.com/mikf/gallery-dl/blob/master/gallery_dl/extractor/tiktok.py", "https://github.com/davidteather/TikTok-Api/blob/main/TikTokApi/tiktok.py", "https://github.com/yt-dlp/yt-dlp/blob/master/yt_dlp/extractor/tiktok.py", "https://github.com/emacsmirror/websearch/blob/master/code/source/v2/websearch-custom.el", "https://github.com/jackwener/OpenCLI/blob/main/clis/tiktok/following.js"]
+note = "www.tiktok.com/@NAME is a profile, /@NAME/live its live stream, /tag/WORD a hashtag. NAME is the user name, not the display name."
+
+[[place]]
+say = ["following", "following feed", "following page"]
+url = "https://www.tiktok.com/following"
+
+[[place]]
+say = ["for you page", "for you feed", "for you", "fyp"]
+url = "https://www.tiktok.com/foryou"
+
+[[find]]
+say = ["videos"]
+main = true
+url = "https://www.tiktok.com/search?q={}"

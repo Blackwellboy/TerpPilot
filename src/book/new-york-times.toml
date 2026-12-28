@@ -1,0 +1,14 @@
+name = "New York Times"
+says = ["new york times", "ny times", "nyt"]
+site = ["nytimes.com"]
+tried = false
+sources = ["https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json", "https://raw.githubusercontent.com/R74nCom/R74n-Main/HEAD/sitesearch/search_engines.js"]
+
+[[find]]
+say = ["articles", "news", "stories"]
+url = "https://www.nytimes.com/search?query={}"
+main = true
+
+[[find]]
+say = ["recipes", "cooking"]
+url = "https://cooking.nytimes.com/search?q={}"

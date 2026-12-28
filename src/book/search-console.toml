@@ -1,0 +1,16 @@
+name = "Google Search Console"
+says = ["search console", "google search console"]
+site = ["search.google.com/search-console"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/PostHog/posthog/master/products/marketing_analytics/backend/hogql_queries/marketing_recommendations.py",
+  "https://raw.githubusercontent.com/woocommerce/google-listings-and-ads/develop/js/src/utils/urls.js",
+  "https://raw.githubusercontent.com/woocommerce/google-listings-and-ads/develop/js/src/pages/reports/search-console/view-all-in-search-console-link.test.js",
+  "https://raw.githubusercontent.com/MarkEdmondson1234/searchConsoleR/master/vignettes/inspection.Rmd",
+  "https://raw.githubusercontent.com/googleapis/google-api-python-client/main/googleapiclient/discovery_cache/documents/searchconsole.v1.json",
+]
+note = "resource_id in the address is the site: https%3A%2F%2Fexample.com%2F for one address, sc-domain:example.com for a whole domain. Those are two different properties: keep the one in front. The performance page takes &breakdown=query or page, and &num_of_days=28."
+
+[[place]]
+say = ["performance", "performance report", "search performance", "search results report"]
+url = "https://search.google.com/search-console/performance/search-analytics"

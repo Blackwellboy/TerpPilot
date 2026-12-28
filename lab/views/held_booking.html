@@ -1,0 +1,28 @@
+<!doctype html><meta charset="utf-8"><title>Booking a table on a touch screen, large and round</title>
+<style>
+:root{--bg:#fff8ef;--fg:#3b2a1e;--dim:#86705f;--tile:#fff;--rim:#ead9c5;--on:#b3261e;--ink:#fff;--soft:#f7e7d2}
+.dark{--bg:#241a14;--fg:#fbeee0;--dim:#bba48f;--tile:#33261e;--rim:#523f32;--on:#ffb199;--ink:#40130c;--soft:#46342a}
+*{box-sizing:border-box}body{margin:0;width:1000px;height:640px;overflow:hidden;background:var(--bg);color:var(--fg);font:20px Lato,Carlito,sans-serif}
+h1{position:absolute;left:92px;top:18px;margin:0;font-size:32px}svg{display:block;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+.back{position:absolute;left:24px;top:14px;width:52px;height:52px;border-radius:50%;background:var(--soft);display:grid;place-items:center}
+section{position:absolute}h2{font-size:20px;margin:0 0 10px;font-weight:700}
+.month{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}.month div{padding:9px}.days{display:grid;grid-template-columns:repeat(7,58px);gap:6px}.days span{text-align:center;color:var(--dim);font-size:16px}
+.days div{height:50px;border-radius:14px;background:var(--tile);border:2px solid var(--rim);display:grid;place-items:center}.days .no{background:none;border-color:transparent;color:var(--dim);opacity:.6}.now{background:var(--on)!important;color:var(--ink);border-color:var(--on)!important;font-weight:700}
+.step{display:flex;align-items:center;gap:22px;font-size:30px;font-weight:700}.step div{width:60px;height:60px;border-radius:18px;background:var(--soft);display:grid;place-items:center}
+.times{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.times div{height:56px;border-radius:16px;border:2px solid var(--rim);background:var(--tile);display:grid;place-items:center}
+input{width:100%;height:58px;border-radius:16px;border:2px solid var(--rim);background:var(--tile);color:inherit;font:inherit;padding:0 18px}
+.tick{display:flex;gap:14px;align-items:center}.tick i{width:32px;height:32px;border-radius:10px;border:3px solid var(--dim);background:var(--tile);display:grid;place-items:center}
+.go{position:absolute;right:28px;bottom:22px;width:440px;height:72px;border-radius:24px;background:var(--on);color:var(--ink);font-size:26px;font-weight:700;display:grid;place-items:center}
+</style>
+<div class="back" data-is="Icon" data-name="back"><svg width="24" height="24"><path d="M15 4l-8 8 8 8"/></svg></div><h1>Book a table</h1>
+<section style="left:28px;top:88px;width:442px"><div class="month"><div data-is="Icon" data-name="previous month"><svg width="22" height="22"><path d="M14 4l-7 7 7 7"/></svg></div><b>June 2027</b><div data-is="Icon" data-name="next month"><svg width="22" height="22"><path d="M8 4l7 7-7 7"/></svg></div></div><div class="days" id="days"></div></section>
+<section style="left:28px;bottom:22px;width:442px"><div class="tick" style="margin-bottom:16px" data-is="CheckBox" data-name="Outside, if it is dry"><i></i>Outside, if it is dry</div><div class="tick" data-is="CheckBox" data-name="We bring a dog"><i><svg width="20" height="20"><path d="M3 11l5 5 9-12"/></svg></i>We bring a dog</div></section>
+<section style="right:28px;top:88px;width:440px"><h2>Guests</h2><div class="step"><div data-is="Icon" data-name="fewer guests"><svg width="26" height="26"><path d="M4 13h18"/></svg></div>4<div data-is="Icon" data-name="more guests"><svg width="26" height="26"><path d="M4 13h18M13 4v18"/></svg></div></div></section>
+<section style="right:28px;top:204px;width:440px"><h2>Time</h2><div class="times"><div data-is="Button">17:30</div><div data-is="Button">18:00</div><div class="now" data-is="Button">18:30</div><div data-is="Button">19:00</div><div data-is="Button">19:30</div><div data-is="Button">20:00</div><div data-is="Button">20:30</div><div data-is="Button">21:00</div></div></section>
+<section style="right:28px;top:378px;width:440px"><h2>Name</h2><input value="Okonjo" data-is="Edit" data-name="Name"></section>
+<div class="go" data-is="Button">Book for 4</div>
+<script>
+let days = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map(d => `<span>${d}</span>`).join("") + "<i></i>"
+for (let d = 1; d <= 30; d++) days += d < 5 ? `<div class="no">${d}</div>` : `<div${d == 18 ? ' class="now"' : ""} data-is="Button">${d}</div>`
+document.getElementById("days").innerHTML = days
+</script>

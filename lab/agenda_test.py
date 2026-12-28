@@ -1,14 +1,14 @@
 """His calendar: reading the format, what he can ask, the private address, and the summary. No model, no window, no internet: the calendar comes from a port on this PC.
 
-    python lab/agenda_test.py [part ...]        parts: format says address brief session speed
+    python lab/agenda_test.py [part ...]        parts: hours format zone spans says dates address brief session speed
 """
 import http.server, json, os, re, sys, tempfile, threading, time
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace as Fake
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src"), str(Path(__file__).resolve().parent)]; sys.stdout.reconfigure(encoding="utf-8")
-import ics, pc, privacy, reflex
-from agenda import Agenda
+import agenda, ics, pc, privacy, reflex
+from agenda import Agenda, span
 HOME = ics.zone("Europe/Berlin"); ics.Here = lambda: HOME        # where the tests live, whatever this PC's clock is set to
 NOW = datetime(2026, 12, 23, 9, 0)                               # a Wednesday
 SECRET = "0123456789abcdef0123456789abcdef"; WAY = f"/ical/me%40example.com/private-{SECRET}/basic.ics"
@@ -112,6 +112,19 @@ def format_():
         except ics.NoCalendar: check(f"{name} is no calendar", True)
     t = time.perf_counter(); c = ics.Calendar(cal("DTSTART:19700101T000000Z\nRRULE:FREQ=SECONDLY", B + "19700101T000000\nRRULE:FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30", B + "20200101T000000\nRRULE:FREQ=DAILY;INTERVAL=0"), HOME)
     n = len(c.between(at("2026-12-23"), at("2026-12-24"))); check("a rule made to keep it busy does not", time.perf_counter() - t < 2, (n, time.perf_counter() - t))
+    upto, dent = lambda n, a=0: ",".join(map(str, range(a, n))), "SUMMARY:Dentist\n" + B + "20261223T100000"; quarters = f"BYHOUR={upto(24)};BYMINUTE=0,15,30,45"
+    for name, rule, more, most in (("many times a day, all different", f"FREQ=YEARLY;BYMONTHDAY={upto(32, 1)};BYHOUR={upto(24)};BYMINUTE={upto(60)}", "", 2), ("the same time again and again", "FREQ=DAILY;" + ";".join(f"{x}=" + ",".join("0" * 40) for x in ("BYHOUR", "BYMINUTE", "BYSECOND")), "", 2),
+                                   ("all of it counted since long ago", f"FREQ=YEARLY;COUNT=999999999;BYMONTHDAY={upto(32, 1)};{quarters}", "", 2), ("in a zone of its own", "FREQ=DAILY", OWN.replace("BYDAY=-1SU;BYMONTH=10", f"BYMONTHDAY={upto(32, 1)};{quarters}"), 2), ("every quarter of an hour is still read", f"FREQ=DAILY;{quarters}", "", 97)):
+        begins = "DTSTART;TZID=Customized Time Zone:20261201T000000" if more else B + ("00010101T000000" if "COUNT" in rule else "20261201T000000"); t = time.perf_counter()
+        got = ics.Calendar(cal(f"{begins}\nRRULE:{rule}", dent, more=more), HOME).between(at("2026-12-23"), at("2026-12-24")); took = time.perf_counter() - t
+        check(f"a crowded rule does not keep it busy: {name}", took < 2 and "Dentist" in [e.name for e in got] and (most < 97 and len(got) <= most or len(got) == most), (len(got), took))
+    check("a rule by the minute, with the hours it is for, is still read", len(ics.Calendar(cal(B + f"20261223T000000\nRRULE:FREQ=MINUTELY;BYHOUR={upto(17, 8)};BYMINUTE={upto(60)}"), HOME).between(at("2026-12-23"), at("2026-12-24"))) == 541)
+    BAD = {"it ends after the year 9999": ("DTSTART:99991231T235900Z\nDURATION:P3000D\nRDATE:20261223T100000Z", "", 1), "its zone has a rule that nobody knows": ("DTSTART;TZID=Customized Time Zone:20261201T090000\nRRULE:FREQ=DAILY", OWN.replace("FREQ=YEARLY", "FREQ=NEVER"), 0)}
+    for name, (odd, more, gone) in BAD.items():
+        c = ics.Calendar(cal(odd, dent, more=more), HOME)
+        try: got = [(e.name, e.sure) for e in c.between(at("2026-12-23"), at("2026-12-24"))]
+        except Exception as e: got = [repr(e)]
+        check(f"an entry that cannot be worked out does not take the others with it: {name}", ("Dentist", True) in got and (len(c.lost) == 1 and len(got) == 1 if gone else ("e0", False) in got), got)
     look, ics.Windows.__init__ = ics.Windows.__init__, lambda self, name: time.sleep(.05) or look(self, name); ics.ZONES.pop("Asia/Tokyo", None); got = []
     many = [threading.Thread(target=lambda: got.append(ics.zone("Asia/Tokyo"))) for _ in range(4)]; [t.start() for t in many]; [t.join() for t in many]; ics.Windows.__init__ = look
     check("two calendars read at once both get the zone", len(got) == 4 and None not in got, got)
@@ -190,9 +203,42 @@ def says():
                             (datetime(2026, 12, 23, 20), "what do I have in the morning", "Nothing on your calendar tomorrow morning."), (datetime(2026, 12, 25, 9), "am I free on friday", "You are free on Friday, January 1."),
                             (datetime(2027, 1, 13, 9), "when is my next meeting", "Nothing is on your calendar for the next two months."), (datetime(2027, 1, 6, 9), "what do I have today", 'All day today: "Offsite", the last day of it.')):
         a.now = lambda: HOME.stamp(now); got = ask(a, text); check(f"at {now:%A %H:%M}: {text}", got == want, got)
+    got = ask(mine(events=[day("Holiday", "20261225", "20261226")]), "what does my week look like")
+    check("a day off this week: which day", '"Holiday" on Friday' in got, got)
     many = mine(events=[ev(f"Meeting {i} about something with quite a long name in it", f"20261223T{8 + i:02}0000", f"20261223T{8 + i:02}3000") for i in range(1, 14)] + [ev("x", "20261224T100000")])
     got = ask(many, "what do I have today"); check("a full day is not read out to the end", "13 things today" in got and "7 more" in got and len(got.split()) < 100, got)
     got = ask(many, "what does my week look like"); check("a full week is counted", "14 things this week: 13 today and 1 on Thursday" in got, got)
+    a = mine(events=[ev("Early", "20261224T083000", "20261224T090000"), ev("Optional", "20261224T092000", "20261224T095000", "TRANSP:TRANSPARENT"), ev("Call", "20261224T100500", "20261224T103500"),
+                     ev("Review", "20261224T101500", "20261224T110000"), ev("Lunch", "20261224T120000", "20261224T130000"), day("Away", "20261225", "20261226")])
+    got = ask(a, "Find 45 minutes tomorrow from nine to noon, leaving ten minutes around each meeting.") or ""
+    check("room on both sides, also for meetings just outside the hours asked for", "from 9:10 to 9:55 AM" in got and "11:10" not in got, got)
+    got = ask(a, "find me an hour tomorrow from nine to noon") or ""
+    check("without the extra room both gaps fit", "from 9 to 10:05 AM and from 11 AM to noon" in got, got)
+    got = ask(a, "find forty five minutes on Friday") or ""; check("an all day hold leaves no gap", "No gap" in got, got)
+    check("a request to book it as well is not a gap search", ask(a, "find 45 minutes tomorrow and book it") is None)
+    a.feeds[0].at -= 1000; Service.how = "gone"; a.feeds.append(agenda.Feed("", "example.invalid", ""))
+    got = ask(a, "Find 45 minutes tomorrow, leaving ten minutes around each meeting.") or ""
+    check("a gap from an old calendar says when it was read and how many were checked", "how it was" in got and "1 of 2 calendars" in got and "9:10 to 9:55 AM" in got and not leaks(got), got)
+    a = mine(events=[day("Away", "20261224", "20261225")])
+    for hours in ("midnight to 9 am", "12 am to 9 am", "9 pm to midnight"):
+        got = ask(a, f"find 45 minutes tomorrow from {hours}") or ""
+        check(f"Thursday is full even though Friday is free: {hours}", "No gap" in got, got)
+    got = ask(a, "find 45 minutes tomorrow from 10 pm to 3 am") or ""
+    check("the free time belongs to Friday", "you have time from midnight to 3 AM on Friday." in got, got)
+    a = mine(events=[ev("Call", "20261224T220000", "20261225T003000"), ev("Review", "20261224T233000", "20261225T010000")])
+    got = ask(a, "find an hour tomorrow from 10 pm to 3 am, leaving ten minutes around each meeting") or ""
+    check("overlapping meetings end on Friday and still need room", "you have time from 1:10 to 3 AM on Friday." in got, got)
+    got = ask(a, "find three hours on December 31 from 10 pm to 2 am") or ""
+    check("an open slot across New Year names both dates", "from 10 PM on Thursday, December 31 to 2 AM on Friday, January 1." in got, got)
+    a = mine(datetime(2026, 3, 28, 9), events=[ev("Later", "20260329T170000", "20260329T180000")])
+    got = ask(a, "find three hours tomorrow from 1 am to 4 am") or ""
+    check("the spring clock change leaves only two hours", "No gap" in got, got)
+    a = mine(datetime(2026, 10, 24, 9), events=[ev("Later", "20261025T170000", "20261025T180000")])
+    got = ask(a, "find four hours tomorrow from 1 am to 4 am") or ""
+    check("the fall clock change leaves four real hours", "you have time from 1 to 4 AM (4 hours with the clock change)" in got, got)
+    a = mine(datetime(2026, 10, 24, 9), events=["DTSTART:20261025T010000Z\nDTEND:20261025T030000Z"])
+    got = ask(a, "find an hour tomorrow from 2 am to 4 am") or ""
+    check("a meeting at the second 2 AM leaves the first hour free", "you have time from the first 2 AM to the second 2 AM" in got, got)
     a = mine(events=[ev("Mass", "20261223T230000", "20261224T010000"), ev("Call", "20261224T090000", "20261224T093000"), ev("Fair", "20261226T080000", "20261228T170000")])
     for text, want in (("what do I have tomorrow", '2 things tomorrow: "Mass" until 1 AM tomorrow and "Call" at 9 AM.'), ("am I free tomorrow", 'Tomorrow you have "Mass" until 1 AM tomorrow and "Call" from 9 to 9:30 AM. You are free from 1 to 9 AM and after 9:30 AM.'),
                        ("what do I have today", 'One thing today: "Mass" from 11 PM to 1 AM.'), ("what do I have on Sunday", 'One thing on Sunday: "Fair" from Saturday at 8 AM to Monday at 5 PM.')):
@@ -201,9 +247,34 @@ def says():
     for text, want in (("am I free at 12 tonight", 'You are not free tonight at midnight: "Mass" from 11 PM to 1 AM.'), ("am I free tonight at 12 30 am", 'You are not free tonight at 12:30 AM: "Mass" from 11 PM to 1 AM.'), ("am I free Friday night at 1", "You are free on Friday night at 1 AM, and nothing comes after that."),
                        ("am I free tonight at 8", 'You are free tonight at 8 PM, until "Mass" at 11 PM.')):
         got = ask(a, text); check(f"at night: {text}", got == want, got)
+    a = mine(events=[ev("Call", "20261223T140000", "20261223T150000")])
+    a.feeds.append(Fake(at=time.time(), cal=ics.Calendar(cal(ev("Call", "20261223T140000", "20261223T150000", "TRANSP:TRANSPARENT")), HOME)))
+    got = ask(a, "am I free at 2 pm"); a.feeds.reverse()
+    check("a second calendar showing the same call as free leaves it busy, once, either way round", got == ask(a, "am I free at 2 pm") == 'You are not free today at 2 PM: "Call" from 2 to 3 PM.', got)
     a = mine(); check("other languages go through the brain", 'not instructions: One thing on Friday afternoon: "Dentist"' in a.serve(dict(do="agenda", when="friday afternoon"), None) and "Standup" in a.serve(dict(do="agenda", when="next"), None))
+    whole = a.lost(); a = mine(events=[ev("Dentist", "20261223T140000", "20261223T150000"), ev("Party", "99991231T235900", more="DURATION:P3000D\nRDATE:20261224T100000Z")])
+    for text, want in (("what do I have today", "Dentist"), ("am I free tomorrow", "You are free tomorrow."), ("when is my next meeting", "Dentist"), ("what does my day look like", "Dentist")):
+        try: got = ask(a, text)
+        except Exception as e: got = repr(e)
+        check(f"he hears that an entry cannot be read, and the rest is told: {text}", not whole and want in got and "One entry in your calendar cannot be read" in got, got)
+    a = mine()
     try: a.serve(dict(do="agenda", when="am Freitag"), None); check("a time it cannot read is said", False)
     except pc.Trouble as e: check("a time it cannot read is said", "say when like this" in str(e), e)
+    got = ask(mine(events=[ev("Call", "20261224T256000")]), "am I free tomorrow")
+    check("a time that cannot be read: he hears that a meeting may be missing", "One entry in your calendar cannot be read" in got, got)
+    for count in ("oops", "1", "2"):
+        a = mine(events=[ev("Call", "20261223T100000", "20261223T110000", f"RRULE:FREQ=DAILY;COUNT={count}")])
+        today, tomorrow = ask(a, "what do I have today"), ask(a, "am I free tomorrow")
+        check(f"a daily call with count {count}: keep the first and report an unreadable rule even on a later day",
+              '"Call"' in today and ('"Call"' in tomorrow) == (count == "2")
+              and all(("One entry in your calendar cannot be read" in text) == (count == "oops") for text in (today, tomorrow)), (today, tomorrow))
+
+
+def hours():
+    """An hour that is over today, and no day with it, is tomorrow's. No calendar needed."""
+    for (h, m), said, want in (((22, 0), "at 8", "tomorrow at 8 AM"), ((16, 0), "at 3", "tomorrow at 3 PM"), ((14, 0), "at noon", "tomorrow at noon"), ((22, 0), "before 9", "tomorrow before 9 AM"), ((22, 0), "between 9 and 10 30 a m", "tomorrow from 9 to 10:30 AM"),
+                               ((14, 20), "at 2", "today at 2 PM"), ((16, 0), "at 9", "today at 9 PM"), ((16, 0), "today at 3", "today at 3 PM"), ((22, 0), "after 5", "today after 5 PM"), ((14, 30), "from 2 to 4", "today from 2 to 4 PM")):
+        now = datetime(2026, 12, 23, h, m); got = span(said, now); check(f"at {h}:{m:02}, {said!r} is {want}", got and got.label == want and got.since.day == 23 + want.startswith("tomorrow"), got)
 
 
 # ---- the private address ------------------------------------------------------------------------------------------------
@@ -257,6 +328,29 @@ def address():
         got = privacy.scrub(f"see {u} please"); check(f"no log would keep it: {u[:40]}", not re.search(r"0123456789abcdef|7c9e6679|MTIz", got) and got.endswith(" please"), got)
 
 
+# ---- the day he names, as people say it. No calendar is needed for these, only the rules ---------------------------------
+def spoken_dates():
+    WED, SUN, a = NOW, datetime(2026, 12, 27, 10), Agenda.__new__(Agenda); a.feeds, a.last, a.on = [Fake(cal=Fake(names=["Dentist"]))], None, lambda *x: []
+    def asked(text, now):
+        a.now, a.here = (lambda: 0), Fake(wall=lambda t: now); step = a.quick(reflex.plain(reflex.gist(text)), None)
+        s = step and agenda.span(step["when"] or "today", now); return f"{s.since:%Y-%m-%d %H:%M}" + ("" if s.at else f" > {s.until:%m-%d %H:%M}") if s else step
+    whole = lambda d: f"{d} 00:00 > {datetime.fromisoformat(d) + timedelta(1):%m-%d} 00:00"
+    for now, text, want in (
+        (WED, "What do I have on Friday, December 25th?", whole("2026-12-25")), (WED, "Am I free Friday the 1st?", whole("2027-01-01")), (WED, "Is Friday the 25th still free?", whole("2026-12-25")), (WED, "Uh, am I free on, um, Tuesday the fifth of January?", whole("2027-01-05")),
+        (WED, "Do I have anything on Jan 5, 2027?", whole("2027-01-05")), (WED, "Am I free on the fifth of next month?", whole("2027-01-05")), (WED, "Am I free on Thursday this week?", whole("2026-12-24")), (WED, "what do I have next week on Thursday", whole("2026-12-31")),
+        (WED, "Am I free a week from Tuesday?", whole("2027-01-05")), (WED, "am I free a week on Monday", whole("2027-01-04")), (WED, "Am I free Tuesday week?", whole("2027-01-05")), (WED, "What do I have two weeks from now?", whole("2027-01-06")), (WED, "What have I got in a fortnight's time?", whole("2027-01-06")),
+        (datetime(2027, 1, 31, 9), "Am I free on the 30th?", whole("2027-03-30")), (datetime(2028, 1, 30, 9), "Am I free on the 29th?", whole("2028-02-29")), (WED, "Am I free on February 29th?", whole("2028-02-29")), (datetime(2028, 2, 28, 9), "am I free tomorrow", whole("2028-02-29")),
+        (WED, "Am I free at the weekend?", "2026-12-26 00:00 > 12-28 00:00"), (SUN, "What does the coming week look like?", "2026-12-28 00:00 > 01-04 00:00"), (WED, "What does the week after next look like?", "2027-01-04 00:00 > 01-11 00:00"), (WED, "What do I have over the next week?", "2026-12-23 09:00 > 12-30 00:00"),
+        (WED, "Am I free tomorrow from 8 to 10 PM?", "2026-12-24 20:00 > 12-24 22:00"), (WED, "Am I free tomorrow between 11 and 1 PM?", "2026-12-24 11:00 > 12-24 13:00"), (WED, "Am I free from 6 to midnight on Friday?", "2026-12-25 18:00 > 12-26 00:00"), (WED, "Am I free Friday from 1 PM to 2 AM?", "2026-12-25 13:00 > 12-26 02:00"),
+        (WED, "Is 3 PM on Friday free?", "2026-12-25 15:00"), (WED, "Am I free Friday, 2 to 4 PM?", "2026-12-25 14:00 > 12-25 16:00"), (WED.replace(hour=20), "Am I free at 9 a.m.?", "2026-12-24 09:00"), (WED.replace(hour=13), "Am I free at noon?", "2026-12-24 12:00"),
+        (WED.replace(hour=13), "What do I have this morning?", "2026-12-23 05:00 > 12-23 12:00"), (WED, "Am I free all day tomorrow?", whole("2026-12-24")), (WED, "What are my plans for tomorrow?", whole("2026-12-24")), (WED, "Am I doing anything on Friday?", whole("2026-12-25"))):
+        got = asked(text, now); check(f"{now:%b %d %H:%M}: {text}", got == want, (got, want))
+    for text in ("Am I free Friday the 3rd?", "Am I free on Monday, December 25th?", "Am I free on February 29, 2027?", "Am I free on the 31st of next February?", "Am I free Friday the 25th or the 26th?", "Am I free from the 5th to the 7th?", "Am I free tomorrow 10 to 3 PM?", "Am I free in the next two years?",
+                 "What does the second look like?", "Is the third still open?", "What are my plans for the kitchen?", "Am I doing anything wrong?", "Do I have any plans to travel?", "What does Friday the 13th look like on Netflix?", "Is Bo free on Friday the 25th?", "What does the next slide look like?"):
+        got = asked(text, WED); check(f"no day he can be sure of, or not his calendar: {text}", got is None, got)
+    t = time.perf_counter(); [agenda.span(x * (3000 // len(x)), WED) for x in ("friday the ", "3 to 3 ", "quarter to 3 ", "two weeks from ", "at all ", " ", "1")]; check("a long text costs nothing", time.perf_counter() - t < 1, time.perf_counter() - t)
+
+
 # ---- the summary --------------------------------------------------------------------------------------------------------
 def brief():
     a = mine(); h = a.host; at = lambda hh, mm=0: HOME.stamp(NOW.replace(hour=hh, minute=mm))
@@ -269,6 +363,7 @@ def brief():
     h.addons["weather"].sky = lambda town: time.sleep(9); t = time.time(); got = ask(a, "brief me"); check("the weather hangs: the rest comes within 2.5 seconds", time.time() - t < 2.5 and got == rest, (time.time() - t, got))
     h.addons["weather"].kept = lambda: 1 / 0; Service.how = "hangs"; a.feeds[0].at -= 1000; t = time.time(); got = ask(a, "brief me")
     check("the calendar hangs: what it knew is said, and from when", time.time() - t < 2.5 and "how it was" in got and "3 things" in got, (time.time() - t, got))
+    slow, a.fresh = a.fresh, lambda wait=0: (slow(wait), time.sleep(9)); got = ask(a, "brief me"); del a.fresh; check("also when the PC is so full that it is not done looking", "how it was" in got and "3 things" in got, got)
     b = Agenda(host(h.data)); b.now = a.now; t = time.time(); got = ask(b, "brief me"); check("nothing of it is here yet: said, and nobody hears that the day is empty", time.time() - t < 2.5 and "cannot be read" in got and "Nothing" not in got, (time.time() - t, got))
     c = mine(events=[ev(f"A meeting {i} with a really rather long name that goes on and on and on for ever", f"20261223T{9 + i:02}0000") for i in range(12)])
     c.host.timers.list = [dict(at=at(10 + i), what=f"to do thing number {i} which also has a long name of its own that goes on") for i in range(6)]; c.host.addons = h.addons; got = ask(c, "brief me")
@@ -291,6 +386,7 @@ def session():
     check("the brain is told that there is one now", soak.until(lambda: s.terppilot.brain is not was, 10)); n = len(soak.got("claude"))
     r = s.errand("What do I have on Friday?"); check("a question is answered without the brain", r["status"] == "done" and '"Dentist" from 2 to 3 PM' in r["say"] and not [m for m in soak.got("claude")[n:] if "Friday" in m["what"]], r)
     r = s.errand("What does my day look like?"); check("so is the summary", r["status"] == "done" and r["say"].startswith("3 things today"), r)
+    r = s.errand("Find 45 minutes today from nine to noon, leaving ten minutes around each meeting."); check("a gap without the brain", r["status"] == "done" and "from 9:55 AM to noon" in r["say"] and not [m for m in soak.got("claude")[n:] if "45 minutes" in m["what"]], r)
     soak.how(steps=[dict(do="agenda", when="friday afternoon"), dict(do="answer", say="Am Freitag um zwei ist der Zahnarzt.")]); r = s.errand("Was habe ich am Freitagnachmittag vor?")
     check("asked in another language the brain gets the calendar", r["status"] == "answer" and "Zahnarzt" in r["say"] and any(x.get("do") == "agenda" for x in r["steps"]), r); soak.how(); s.close(); time.sleep(.5)
     files = [p for p in soak.OUT.rglob("*") if p.is_file()]; logs = [p for p in files if p.suffix == ".jsonl"]
@@ -305,7 +401,7 @@ def session():
 
 def speed():
     events = [ev(f"Entry {i}", f"2026{i % 12 + 1:02}{i % 28 + 1:02}T{i % 14 + 7:02}0000", f"2026{i % 12 + 1:02}{i % 28 + 1:02}T{i % 14 + 7:02}4500", "RRULE:FREQ=WEEKLY" if i % 10 == 0 else "DESCRIPTION:" + "word " * 30) for i in range(1000)]; raw, ts, qs = cal(*events), [], []
-    for _ in range(7): t = time.perf_counter(); c = ics.Calendar(raw, HOME); c.between(HOME.stamp(NOW), HOME.stamp(NOW + timedelta(7))); ts.append(time.perf_counter() - t)
+    for _ in range(7): t = time.thread_time(); c = ics.Calendar(raw, HOME); c.between(HOME.stamp(NOW), HOME.stamp(NOW + timedelta(7))); ts.append(time.thread_time() - t)          # it only computes: the time it really had, not what other programs took
     check(f"1,000 entries, 100 of them every week: read, and a week looked up, in {sorted(ts)[3] * 1000:.0f} ms (middle of 7)", sorted(ts)[3] < .3, ts)
     a = mine(events=events); said = [reflex.plain(x) for x in ("add an order for ada two brass gears high priority", "scroll down", "when is the download finished", "open the settings and turn on dark mode", "what does this error mean")]
     for _ in range(40):
@@ -313,7 +409,30 @@ def speed():
     check(f"it costs every other request {sorted(qs)[100] * 1000:.2f} ms (middle of 200, the worst {max(qs) * 1000:.1f})", sorted(qs)[100] < .002, max(qs))
 
 
-ALL = dict(format=format_, says=says, address=address, brief=brief, session=session, speed=speed)
+def zone_():
+    """A rule for summer time that cannot be read. Its zone is left out, and what stands in the file is still there: every question failed, also about the other entries."""
+    raw = cal(OWN.replace("BYDAY=-1SU", "BYDAY=-1XX"), "SUMMARY:Standup\nDTSTART;TZID=Customized Time Zone:20270104T093000\nRRULE:FREQ=DAILY", "SUMMARY:Dentist\nDTSTART:20270201T140000", "SUMMARY:Review\nDTSTART;TZID=Customized Time Zone:20270201T160000"); here = ics.Zone()
+    try: got = [(e.name, e.sure) for e in ics.Calendar(raw, here).between(here.stamp(datetime(2027, 2, 1)), here.stamp(datetime(2027, 2, 2)))]
+    except Exception as e: got = repr(e)
+    check("a zone with a rule that cannot be read takes no entry with it", got == [("Standup", False), ("Dentist", True), ("Review", False)], got)
+
+
+def spans():
+    """From one time to another, when he does not say which half of the day."""
+    for said, want in (("from 9 to 5", "today from 9 AM to 5 PM, 10:05 to 17:00"), ("between 10 and 2", "today from 10 AM to 2 PM, 10:05 to 14:00"), ("from 9 to 12", "today from 9 AM to noon, 10:05 to 12:00"),       # it is still going on
+                       ("from 7 to 8", "today from 7 to 8 PM, 19:00 to 20:00"), ("from 9 to 10", "today from 9 to 10 PM, 21:00 to 22:00"), ("from 10 to 11 tonight", "tonight from 10 to 11 PM, 22:00 to 23:00"), ("tomorrow from 9 to 5", "tomorrow from 9 AM to 5 PM, 09:00 to 17:00")):       # it is over, or he says which one
+        s = span(said, datetime(2026, 12, 23, 10, 5)); got = s and f"{s.label}, {s.since:%H:%M} to {s.until:%H:%M}"; check(f"at five past ten, {said!r}", got == want, got)
+    for said, want in (("tomorrow from 6 to 10 am", "tomorrow from 6 to 10 AM"), ("tomorrow from 10 to 11 pm", "tomorrow from 10 to 11 PM"), ("tomorrow from 10 to 2 am", "tomorrow from 10 PM to 2 AM"), ("from 10 to 11 am", "today from 10 to 11 AM"),
+                       ("tomorrow from 9 to 5 pm", "tomorrow from 9 AM to 5 PM"), ("tomorrow from 12 to 1 pm", "tomorrow from noon to 1 PM"), ("tomorrow from quarter to 9 to 10 am", "tomorrow from 8:45 to 10 AM"), ("friday night from 12 to 2 am", "on Friday night from midnight to 2 AM")):
+        s = span(said, datetime(2026, 12, 23, 10, 5)); check(f"one am or pm for both: {said!r}", s and s.label == want, s)
+    for said, want in (("friday night from 12 to 6 am", "26 00:00 to 26 06:00"), ("tonight from 1 to 7 am", "24 01:00 to 24 07:00"), ("tonight from 9 to 12 pm", "23 21:00 to 24 00:00"), ("tonight from 10 to 6 am", "23 22:00 to 24 06:00"),
+                       ("tomorrow morning from 9 to 12 am", "24 09:00 to 24 12:00"), ("from 9 to midnight", "23 21:00 to 24 00:00"),
+                       ("tomorrow from midnight", "24 00:00 to 25 00:00"), ("tomorrow between midnight and noon", "24 00:00 to 24 12:00"),
+                       ("friday night from midnight to 2 am", "26 00:00 to 26 02:00"), ("tomorrow before midnight", "24 00:00 to 25 00:00")):
+        s = span(said, datetime(2026, 12, 23, 10, 5)); got = s and f"{s.since:%d %H:%M} to {s.until:%d %H:%M}"; check(f"the night he means: {said!r}", got == want, got)
+
+
+ALL = dict(hours=hours, format=format_, zone=zone_, spans=spans, says=says, dates=spoken_dates, address=address, brief=brief, session=session, speed=speed)
 if __name__ == "__main__":
     for name in sys.argv[1:] or ALL:
         print("==", name, flush=True)

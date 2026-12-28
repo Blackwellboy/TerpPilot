@@ -144,3 +144,9 @@ def more(hands,pid,url):
             if r.value==pid: u.SetWindowPos(w.HWND(f),w.HWND(1),0,0,0,0,0x13); hands.call('bring_to_front',pid=q.value,window_id=before)
             time.sleep(.005)
     threading.Thread(target=guard,daemon=True).start()
+
+def window(url): subprocess.Popen([CH,'--user-data-dir='+PROFILE,'--new-window',url],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+
+if os.environ.get('TERPPILOT_BROWSER')=='firefox':          # the same tests in Firefox
+    import lab_firefox
+    globals().update({x:getattr(lab_firefox,x) for x in ('CH','PROFILE','Tab','api','pages','start','tab','window')})

@@ -6,6 +6,7 @@ Nothing of the game is touched, and only what it already shows him is told: his 
 Names never get in here, because other people choose those. The numbers stay in memory, the last ones only.
 """
 import json
+import os
 import re
 import socket
 import ssl
@@ -444,6 +445,17 @@ class Gamefeed:
         except FileNotFoundError:
             return ""
 
+    @staticmethod
+    def stamp(at):
+        """A replacement with the same text still belongs to whoever put it there."""
+        try:
+            with at.open("rb") as f:
+                data = f.read()
+                info = os.fstat(f.fileno())
+            return info.st_dev, info.st_ino, info.st_mtime_ns, hash(data)
+        except FileNotFoundError:
+            return None
+
     def connected(self, game):
         """Does its file have the key and the address of now? Windows can give the usual port away, and then he connects it once more."""
         try:
@@ -460,26 +472,33 @@ class Gamefeed:
             raise Trouble(f"I cannot find {NAME[game]} on this PC. Start it, then say that again")
         if self.connected(game):
             return f"{NAME[game]} is connected." if self.state(game) else f"{NAME[game]} is connected already. {AFTER[game]}"
+        before = self.stamp(at)
         if (was := self.there(at)) and not was.startswith(OURS):
             raise Trouble(f"there is another {at.name} already, and it is not mine")
         if not self.host.approve(f"Put one small file into {NAME[game]}'s folder, so that the game tells me your health, {gold} and score", str(at)):
             return "Okay, I leave it as it is."
         text = self.written(game)
+        if self.place(game) != at or self.stamp(at) != before:
+            raise Trouble("the game file changed while I waited, so I left it alone")
         try:
             keep(at, text)
         except Trouble as e:
             raise Trouble(f"{e}, in the folder of {NAME[game]}")
-        if self.there(at) != text:
+        written = self.stamp(at)
+        if not written or self.there(at) != text:
             raise Trouble("the file is not there as I wrote it")
-        undo.note(self.host, "other", f"{NAME[game]} is disconnected.", lambda: self.disconnect(game) and None)
+        undo.note(self.host, "other", f"{NAME[game]} is disconnected.", lambda: self.disconnect(game, (at, written)) and None)
         return f"Done. {AFTER[game]}"
 
-    def disconnect(self, game):
+    def disconnect(self, game, written=None):
         """Takes out the file that it put there, and no other."""
         if game == "lol":
             return "There is nothing of mine in League. I only ask it when you ask me."
         at = self.place(game)
-        if not at or not self.there(at).startswith(OURS):
+        text = self.there(at) if at else ""
+        if written and (not at or (at, self.stamp(at)) != written):
+            raise undo.Left(f"The file for {NAME[game]} has changed since, so I left it.")
+        if not text.startswith(OURS):
             return f"{NAME[game]} is not connected."
         try:
             at.unlink()

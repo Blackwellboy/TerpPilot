@@ -1,0 +1,15 @@
+<!doctype html><title>Chaussures - Maison Tallow</title><meta charset=utf-8><style>body{font:14px system-ui;margin:0;padding:10px}#d{position:fixed;right:0;top:0;bottom:0;width:360px;background:#fff;border-left:1px solid #888;padding:12px;overflow:auto;z-index:5}#d label{display:block;margin:4px}#grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}</style>
+<!-- French: one button for everything, which opens a drawer. Nothing counts before "Voir les ... articles" is pressed. -->
+<nav><a href="#f">Femme</a> <a href="#h">Homme</a> <a href="#n">Nouveautés</a></nav><h1>Chaussures</h1><p><span id=many></span> <button id=b>Filtrer et trier</button></p><div id=d hidden></div><div id=grid></div>
+<script src=sift-shop.js></script><script>
+const FR = {Blue: 'Bleu', 'Navy blue': 'Bleu marine', Red: 'Rouge', Green: 'Vert'}, S = {'': 'Pertinence', low: 'Prix croissant', high: 'Prix décroissant', new: 'Plus récents'}
+let next = null; const now = () => goods.filter(g => (!next.on.length || next.on.includes(g.colour)) && (!next.free || g.free)).length
+const show = () => { d.querySelector('#go').textContent = `Voir les ${now()} articles` }
+b.onclick = () => { next = {sort: st.sort, on: [...(st.on.colour || [])], free: st.free}; d.hidden = false
+  d.innerHTML = `<button onclick="d.hidden=true">Fermer</button><h3>Trier par</h3>${Object.entries(S).map(([k, n]) => `<label><input type=radio name=s value="${k}" ${next.sort == k ? 'checked' : ''}>${n}</label>`).join('')}<h3>Couleur</h3>${COLOURS.map(c => `<label><input type=checkbox name=c value="${c}" ${next.on.includes(c) ? 'checked' : ''}>${FR[c]} <small>${many('colour', c)}</small></label>`).join('')}<h3>Livraison</h3><label><input type=checkbox id=free ${next.free ? 'checked' : ''}>Livraison gratuite</label><p><button id=no>Tout effacer</button> <button id=go></button></p>`; show()
+  d.querySelectorAll('input').forEach(i => i.onchange = () => { next.sort = d.querySelector('[name=s]:checked').value; next.on = [...d.querySelectorAll('[name=c]:checked')].map(x => x.value); next.free = d.querySelector('#free').checked; show() })
+  d.querySelector('#no').onclick = () => { say('clear'); d.querySelectorAll('[type=checkbox]').forEach(x => x.checked = false); next.on = []; next.free = false; show() }
+  d.querySelector('#go').onclick = () => { st.sort = next.sort; st.on.colour = next.on; st.free = next.free; say(`go ${st.sort} ${st.on.colour} ${!!st.free}`); d.hidden = true; draw() } }
+const draw = () => { const l = shown(); document.getElementById('many').textContent = `${l.length} articles`; grid.innerHTML = l.slice(0, 16).map(g => `<div><a href="#p${g.n}">${g.name}</a><div>${g.price.toLocaleString('fr-FR', {minimumFractionDigits: 2})} €</div></div>`).join('') }
+draw()
+</script>

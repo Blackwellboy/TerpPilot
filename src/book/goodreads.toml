@@ -1,0 +1,16 @@
+name = "Goodreads"
+says = ["goodreads", "good reads"]
+site = ["goodreads.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+]
+
+[[find]]
+say = ["books"]
+url = "https://www.goodreads.com/search?q={}"
+main = true
+
+[[find]]
+say = ["lists", "book lists"]
+url = "https://www.goodreads.com/search?search_type=lists&q={}"

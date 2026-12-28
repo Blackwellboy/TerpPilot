@@ -1,0 +1,16 @@
+# Never plain "monday" in says: that is a day first. Every account has a site of its own, NAME.monday.com, so the address is a path there, and works while that site is in front.
+name = "monday.com"
+says = ["monday com", "monday dot com"]
+site = ["monday.com/boards", "monday.com/docs", "monday.com/workspaces", "monday.com/teams"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/mondaycom/mcp/HEAD/packages/agent-toolkit/src/core/tools/platform-api-tools/read-docs-tool/read-docs-tool.ts",
+  "https://raw.githubusercontent.com/mondaycom/mcp/HEAD/packages/agent-toolkit/src/core/tools/platform-api-tools/list-users-and-teams-tool/list-users-and-teams-tool.ts",
+  "https://raw.githubusercontent.com/mondaycom/mcp/HEAD/packages/agent-toolkit/src/core/tools/platform-api-tools/utils/account-slug.utils.ts",
+  "https://raw.githubusercontent.com/raycast/extensions/main/extensions/monday/src/addItem.tsx",
+]
+note = "Keep the NAME.monday.com in front. An item is called a pulse: /boards/BOARD/pulses/ITEM is one item, /boards/BOARD/views/VIEW a view, /teams/all the people. A doc can be a view of a board."
+
+[[place]]
+say = ["people", "teams", "people and teams"]
+here = "/teams/all"

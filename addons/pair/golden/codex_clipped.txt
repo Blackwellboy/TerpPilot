@@ -1,0 +1,13 @@
+source: openai/codex, codex-rs/tui snapshots, December 2026; put together from several of them
+title: shop
+----
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: A reason requiring review.A reason requiring review.A reason
+  [… 34 lines] ⌃g view all
+› 1. Yes, proceed (y)
+  2. No, and tell Codex what to do differently (esc)
+  Press enter to confirm or esc to cancel
+▓

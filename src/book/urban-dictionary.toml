@@ -1,0 +1,10 @@
+name = "Urban Dictionary"
+says = ["urban dictionary"]
+site = ["urbandictionary.com"]
+tried = false
+sources = ["https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json", "https://raw.githubusercontent.com/R74nCom/R74n-Main/HEAD/sitesearch/search_engines.js"]
+
+[[find]]
+say = ["definitions", "slang"]
+url = "https://www.urbandictionary.com/define.php?term={}"
+main = true

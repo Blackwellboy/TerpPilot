@@ -16,6 +16,7 @@ import likely
 import listen
 import pc
 import reflex
+import silent
 import tongue
 import words
 from pc import Declined, Trouble
@@ -138,6 +139,7 @@ class Hearsay:
 
     def __init__(self, host):
         self.host, self.job, self.lock = host, None, threading.RLock()
+        self.generation = 0
         self.flat = None                        # the same for speakers.py: 16 kHz, and whether it goes round
         self.clip, self.wav, self.n, self.now, self.over = None, None, 0, None, 0.0       # what is played again; now: which one, while it plays
         self.speed, self.loop, self.grow, self.paused, self.began, self.failed = 100, False, 0, False, threading.Event(), False
@@ -153,6 +155,8 @@ class Hearsay:
                 said = WHERE.sub("", t[1])
             what = self.words(said)
             return Sure(do="hearsay", **{"for": what}, **(dict(minutes=span / 60) if span else {}), more=True) if what else None
+        if re.fullmatch(r"stop listening to (?:this|my|the) (?:pc|computer)", text):
+            return Sure(do="hearsay", act="stop")       # answer here even when it is already off
         if (m := END.fullmatch(text)) and self.on:
             what = m["a"] and re.sub(r"^the (?:words?|names?) ", "", m["a"])
             if not what and not re.search("(?:wait|watch)ing$", text) or what and OURS.fullmatch(what) or any(what == x.casefold() for x in self.job.words):
@@ -289,7 +293,7 @@ class Hearsay:
             raise Trouble("Windows does not let me have this PC's sound right now")
         threading.Thread(target=self.follow, args=(job, part), daemon=True, name="hearsay").start()
         self.show()
-        till = f" for the next {round(minutes)} minutes" if minutes and minutes < 90 else f" for the next {minutes / 60:g} hours" if minutes else ""
+        till = f" for the next {reflex.lasting(round(minutes) * 60)}" if minutes else ""
         slow = " Without a graphics card I may miss some." if want and getattr(getattr(model, "model", None), "device", "") == "cpu" else ""
         if want:
             return f"Okay, I'm listening for {quoted(both)} in what this PC plays{till or ', until you say stop listening for it'}.{slow}"
@@ -299,7 +303,8 @@ class Hearsay:
         """Beside everything else. His own words always go first, and nothing is read while nobody talks."""
         talks, frame = ears.voices(), ears.FRAME
         ring, step, rest, loud = part.ring, STEP, np.zeros(0, np.float32), 0.0
-        at = seen = ring.n
+        generation, at = self.generation, ring.n
+        seen = at
         slow, fresh, quiet, due = 0, 0, 0, None          # frames with a voice since it last looked; frames without since the last voice; found, and the sentence may go on until then
         try:
             while self.job is job:
@@ -308,6 +313,10 @@ class Hearsay:
                     return self.end(why, job)
                 if not job.words:
                     continue
+                if generation != self.generation:
+                    generation, at, seen = self.generation, 0, 0
+                    rest, loud, fresh, quiet, due = np.zeros(0, np.float32), 0.0, 0, 0, None
+                    job.told = -REST
                 new, n = ring.since(at)
                 if n < at:                      # it was told to forget
                     seen, fresh, due = n, 0, None
@@ -325,6 +334,8 @@ class Hearsay:
                 began = time.perf_counter()
                 long = min(BACK_TO, max(WINDOW, (at - seen) / listen.RATE + 1.5))
                 text, took = self.read(ring.last(long), job), time.perf_counter() - began
+                if generation != self.generation:
+                    continue
                 step = max(STEP, 2.5 * took)    # a slow PC looks less often, and one that cannot keep up at all has to say so
                 slow = slow + 1 if took > long else 0
                 if slow > 2:
@@ -332,13 +343,13 @@ class Hearsay:
                 seen, fresh = at, 0
                 hit = next(((x, m) for x, find in job.find if (m := find.search(text))), None)
                 if due:
-                    self.tell(job, *(due[1:] if not hit or hit[0] != due[1] else (hit[0], around(text, hit[1]))))
+                    self.tell(job, generation, *(due[1:] if not hit or hit[0] != due[1] else (hit[0], around(text, hit[1]))))
                     due = None
                 elif hit and now - job.told > REST:
                     job.told = now
                     due = now + WHOLE, hit[0], around(text, hit[1])
                     if over:
-                        self.tell(job, *due[1:])
+                        self.tell(job, generation, *due[1:])
                         due = None
         except Exception as e:                  # he must not go on believing that it listens
             self.host.log("note", text=f"hearsay: {type(e).__name__}")       # nothing that was heard
@@ -374,16 +385,21 @@ class Hearsay:
         else:
             job.lost = now
 
-    def tell(self, job, what, said):
+    def tell(self, job, generation, what, said):
         """In a call it is read out, once no question waits for his yes. Without one the bar rings and shows it."""
-        if self.job is not job:
+        if self.job is not job or generation != self.generation:
             return
         text = f'They said {"your name" if what == job.mine else quoted([what])}: "{said}"'
         self.host.log("note", text="hearsay: heard what he waits for")
         if self.host.live and not getattr(self.host.s, "mode", None):
-            threading.Thread(target=self.host.quote, args=(text,), kwargs=dict(secret=True), daemon=True).start()
+            def speak():
+                if self.job is job and generation == self.generation:
+                    self.host.quote(text, secret=True)
+            threading.Thread(target=speak, daemon=True).start()
         else:
-            self.host.push(t="ring", text=text)
+            with self.lock:
+                if self.job is job and generation == self.generation:
+                    self.host.push(t="ring", text=text)
 
     def end(self, why="", job=None):
         with self.lock:
@@ -405,29 +421,49 @@ class Hearsay:
     # ---- playing it again ------------------------------------------------------
     def again(self, step):
         """again: how many seconds, 0 for what was played again just now."""
+        if silent.on:
+            raise Trouble("Silent is on, so I play nothing. Ask what was said, and I write it")
         speed, grow, long = amount(step.get("speed")), amount(step.get("grow")), min(LONGEST, max(0.0, amount(step["again"])))
-        if not (self.clip is not None and not long):
+        before, sound = self.began, None
+        if self.clip is None or long:
             part = self.part()
             sound = self.taken(part, long or 10)
+            if self.began is not before:
+                raise Trouble("stopped")
             if sound is None:
                 if part.wanted() and part.flows:
                     raise Trouble("this PC has played nothing in the last minute")
                 return self.begin({}, [])
-            self.silence()                      # was the player stopped for the one before, it still waits
-            self.clip, self.speed, self.loop, self.grow = sound, 100, False, 0
+        # One event per request. An old timeout must never stop a newer replay.
+        with self.lock:
+            if self.began is not before or sound is None and self.clip is None:
+                raise Trouble("stopped")
+            before.set()
+            self.silence()
+            began = self.began = threading.Event()
+            if sound is not None:
+                self.clip, self.speed, self.loop, self.grow = sound, 100, False, 0
+            self.speed = min(FAST, max(SLOW, speed)) if speed else self.speed
+            self.loop, self.grow = bool(step.get("loop", self.loop)), min(25.0, max(0.0, grow if "grow" in step else self.grow))
+        if sound is not None:
             try:
-                if pc.playing().get("playing"):
+                if pc.playing().get("playing") and self.began is began:
                     pc.media("pause")
-                    self.paused = True
+                    with self.lock:
+                        if self.began is began:
+                            self.paused = True
             except Trouble:                     # it does not listen to Windows, a call for example: then both are heard
                 pass
-        self.speed = min(FAST, max(SLOW, speed)) if speed else self.speed
-        self.loop, self.grow = bool(step.get("loop", self.loop)), min(25.0, max(0.0, grow if "grow" in step else self.grow))
-        self.play()
-        if not self.began.wait(5) or self.failed:
+        self.play(began)
+        ready = began.wait(5)
+        with self.lock:
+            if self.began is not began:
+                raise Trouble("stopped")
+            if ready and not self.failed:
+                return
             self.silence()
-            self.resume()
-            raise Trouble("the bar could not play it")
+        self.resume()
+        raise Trouble("the bar could not play it")
 
     def taken(self, part, long):
         """The last seconds of sound, without those in which he asked for it, and without silence at the end."""
@@ -441,14 +477,22 @@ class Hearsay:
         x = x[max(0, loud[-1] - int(long * rate)):loud[-1] + 1]
         return x if len(x) > rate // 2 else None
 
-    def play(self):
-        x = stretch(self.clip, self.speed / 100)
-        self.wav, self.n = wav(x), self.n + 1
-        self.flat = x[:len(x) // 3 * 3].reshape(-1, 6).mean(1), self.loop and not (self.grow and self.speed < 100)
-        self.began.clear()
-        self.failed = False
-        self.now = self.n
-        self.host.push(t="replay", n=self.n, loop=self.flat[1])
+    def play(self, began):
+        """Changing speed takes time. If he stopped or had us forget meanwhile,
+        none of the result may reach the bar, its sound route or the microphone."""
+        with self.lock:
+            if began is not self.began or self.clip is None:
+                return
+            clip, speed = self.clip, self.speed
+        x = stretch(clip, speed / 100)
+        audio, mono = wav(x), x[:len(x) // 3 * 3].reshape(-1, 6).mean(1)
+        with self.lock:
+            if began is not self.began or clip is not self.clip:
+                return
+            self.wav, self.n = audio, self.n + 1
+            self.flat = mono, self.loop and not (self.grow and speed < 100)
+            self.failed, self.now = False, self.n
+            self.host.push(t="replay", n=self.n, loop=self.flat[1])
 
     def clicked(self, d):
         """From the bar: its button, its page has just begun, or how far the sound is."""
@@ -459,19 +503,26 @@ class Hearsay:
             return self.on and self.show()
         if d.get("do") == "stop":
             return self.end()
-        if d.get("n") != self.now or not self.now:
-            return
-        if d.get("do") == "began":
-            self.host.s.speakers.again(*self.flat)      # the microphone hears it as well: like a video, it gives no orders and answers no question
-            self.began.set()
-        elif d.get("do") == "over":
+        with self.lock:
+            if d.get("n") != self.now or not self.now:
+                return
+            if d.get("do") == "began":
+                self.host.s.speakers.again(*self.flat)      # the microphone hears it as well: like a video, it gives no orders and answers no question
+                return self.began.set()
+            if d.get("do") != "over":
+                return
             self.failed = bool(d.get("failed"))
+            self.began.set()
             if not self.failed and self.loop and self.grow and self.clip is not None:
                 self.speed = min(100, self.speed + self.grow)
-                return self.play()
-            self.ended()
-            self.began.set()
-            self.resume()
+                another = self.began
+                self.ended()                   # late callbacks belong to the previous pass
+            else:
+                self.ended()
+                another = None
+        if another:
+            return self.play(another)
+        self.resume()
 
     def resume(self):
         """The player goes on, if it was stopped for this."""
@@ -487,9 +538,10 @@ class Hearsay:
         self.now, self.over = None, time.monotonic()
         self.host.s.speakers.again()
 
-        def gone(n=self.n):
-            if n == self.n and not self.now:
-                self.clip = self.wav = self.flat = None
+        def gone(n=self.n, over=self.over):
+            with self.lock:
+                if n == self.n and over == self.over and not self.now:
+                    self.clip = self.wav = self.flat = None
         t = threading.Timer(KEPT, gone)
         t.daemon = True
         t.start()
@@ -521,12 +573,16 @@ class Hearsay:
 
     def stop(self):
         """He said stop: that ends what is playing. What it listens for has its own words and its own button."""
-        self.paused = False
-        self.silence()
+        with self.lock:
+            self.began.set()
+            self.began, self.paused = threading.Event(), False
+            self.silence()
 
     def forget(self):
-        self.stop()
-        self.clip = self.wav = self.flat = None     # nothing of it is left
+        with self.lock:
+            self.generation += 1
+            self.stop()
+            self.clip = self.wav = self.flat = None     # nothing of it is left
 
     def close(self):
         self.end()

@@ -1,0 +1,48 @@
+name = "ports"
+about = "Knows the servers that run on this PC: which program is on which port, for which project folder, for how long, and whether others on your network can reach it. Opens the local site in your browser, and frees a port after your yes. It only sees that something listens and does not test whether it answers. It cannot start or restart a server."
+author = "TerpPilot"
+version = "0.1"
+
+# programs: it asks Windows which programs listen (psutil), hands a http://localhost address to your browser, and ends a program after your yes.
+# private: names of your project folders stay out of the logs. It uses no network: whether something is up it reads from Windows' own list.
+may = ["programs", "private"]
+
+[[try]]
+say = "What's running on port three thousand?"
+do = "ports"
+
+[[try]]
+say = "Which dev servers do I have running?"
+do = "ports"
+
+[[try]]
+say = "Something is blocking port eighty eighty, get rid of it."
+do = "ports"
+
+[[try]]
+say = "Is the API still up on my machine?"
+do = "ports"
+
+[[try]]
+say = "Open the local site in the browser."
+do = "ports"
+
+[[try]]
+say = "Can anyone else on my wifi reach my Vite server?"
+do = "ports"
+
+[[try]]
+say = "Open port 3000 in the Windows firewall."
+do = ""
+
+[[try]]
+say = "Is GitHub down right now?"
+do = ""
+
+[[try]]
+say = "Which Discord servers am I in?"
+do = ""
+
+[[try]]
+say = "Why does this function use port 3000 as the default?"
+do = ""

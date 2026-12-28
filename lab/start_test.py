@@ -42,8 +42,8 @@ print(json.dumps(dict(heavy=heavy, room=os.environ.get("OPENBLAS_NUM_THREADS"), 
     check("programs started from here do not get that setting", isinstance(got, dict) and got["room"] is None, got)
     check("Windows was not asked for its file types, and can still be", isinstance(got, dict) and got["asked"] is False and got["wav"], got)
     check("his own setting stays", fresh("import json, os, light; print(json.dumps(os.environ['OPENBLAS_NUM_THREADS']))", OPENBLAS_NUM_THREADS="3") == "3")
-    lib = OUT / "lib"; (lib / "faster_whisper").mkdir(parents=True); (lib / "torch.py").write_text("REAL = True\n"); (lib / "transformers.py").write_text("")
-    (lib / "faster_whisper/__init__.py").write_text("import time\ntry:\n    import torch\n    HAS = True\nexcept ImportError:\n    HAS = False\ntime.sleep(.5)\n"); (lib / "faster_whisper/vad.py").write_text("get_vad_model = 1\n")
+    lib = OUT / "lib"; (lib / "faster_whisper").mkdir(parents=True); (lib / "torch.py").write_text("REAL = True\n"); (lib / "transformers.py").write_text(""); (lib / "av.py").write_text("open = 1\n")
+    (lib / "faster_whisper/__init__.py").write_text("import time, av\nPLAYS = hasattr(av, 'open')\ntry:\n    import torch\n    HAS = True\nexcept ImportError:\n    HAS = False\ntime.sleep(.5)\n"); (lib / "faster_whisper/vad.py").write_text("get_vad_model = 1\n")
     got = fresh("""import json, sys, threading, time, light
 box = []; t = threading.Thread(target=lambda: box.append(light.whisper(".vad").get_vad_model)); t.start(); time.sleep(.2)
 with light.LOCK:
@@ -51,6 +51,7 @@ with light.LOCK:
 t.join(); import transformers
 print(json.dumps([box, light.whisper().HAS, torch.REAL, None in sys.modules.values()]))""", lib)
     check("the speech library comes without torch, and whoever wants torch still gets it", got == [[1], False, True, False], got)
+    got = fresh("import json, light; w = light.whisper(); import av; print(json.dumps([w.PLAYS, hasattr(av, 'open')]))", lib); check("nor what opens sound files, which is there for whoever wants it", got == [False, True], got)
     got = fresh("import json, torch, light; print(json.dumps(light.whisper().HAS))", lib); check("torch that is there already stays", got is True, got)
     (lib / "faster_whisper/__init__.py").write_text("raise ImportError('broken')\n")
     got = fresh("""import json, sys, light
@@ -69,9 +70,9 @@ say(t="key", line=sys.stdin.readline().strip()); sys.stdin.read(); say(t="gone")
 
 def door():
     """The real start of app.py, with a stand-in for the windows."""
-    (OUT / "stub.py").write_text(STUB); (OUT / "stub.cmd").write_text(f'@"{sys.executable}" "{OUT / "stub.py"}" "{OUT / "seen"}" %*\n'); (OUT / "data").mkdir()
+    (OUT / "stub.py").write_text(STUB); (OUT / "stub.cmd").write_text(f'@chcp 65001 >nul\n@"{sys.executable}" "{OUT / "stub.py"}" "{OUT / "seen"}" %*\n', "utf-8"); (OUT / "data").mkdir()
     (OUT / "data/settings.json").write_text('{"record": false}'); (OUT / "setup.toml").write_text('[brain]\nuse = "local"\nmodel = "none"\naddress = "http://127.0.0.1:9/v1"\n[voice]\nuse = "none"\n[ears]\nuse = "off"\n[addons]\nuse = ["none"]\n')
-    port = 43000 + zlib.crc32((os.environ.get("TERPPILOT_LAB", "") + "start").encode()) % 2000
+    port = 43000 + zlib.crc32(OUT.name.encode()) % 2000          # another lane, or the public copy, may be running this at the same moment: check.py gives no test the name of its lane
     env = {**os.environ, "TERPPILOT_ELECTRON": str(OUT / "stub.cmd"), "TERPPILOT_PORT": str(port), "TERPPILOT_DATA": str(OUT / "data"), "TERPPILOT_SETUP": str(OUT / "setup.toml")}
     (OUT / "seen.busy").write_text("0")
     begin = lambda: subprocess.Popen([sys.executable, "-c", """import ctypes, os, runpy, sys, time
@@ -125,14 +126,14 @@ def parts_():
     try: s.answer(bad_); told = False
     except OSError: told = True
     check("trouble on the way ahead is not the last word", told and len(n) == 4, n)
-    lost, signed, told, was = [[("model", "127.0.0.1", 1)], []], [["old"], []], [], (app.missing, app.accounts.wanting, app.accounts.words, app.Session)
-    def built(*a): raise KeyError("built")
+    lost, signed, told, was = [[("model", "127.0.0.1", 1)]], [[("claude", "out")], []], [], (app.missing, app.accounts.wanting, app.accounts.words, app.Session)
+    def built(*a): raise KeyError(f"built without {a[-1][0][0]}")
     app.missing, app.accounts.wanting, app.accounts.words, app.Session = lambda: lost.pop(0), lambda: signed.pop(0), lambda *a: told.append(a) or ("", "", ""), built
     s.closed = Fake(is_set=lambda: False, wait=lambda t: None); s.ahead(); until(lambda: all(x.done() for x in s.first.values()))
     try: s.prepare()
     except KeyError as e: told.append(str(e))
     finally: app.missing, app.accounts.wanting, app.accounts.words, app.Session = was
-    check("after waiting for the connection the sign-ins are asked about anew", told == ["'built'"] and not signed, (told, signed))
+    check("a model that does not answer holds nothing up, a sign-in that can be done now does, and is asked about anew", told == [("claude", "out"), "'built without model'"] and not signed and not lost, (told, signed, lost))
 
 
 libraries(); door(); parts_()

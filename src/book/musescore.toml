@@ -1,0 +1,72 @@
+# The same in 4.4, 4.5 and 4.6.
+name = "MuseScore Studio"
+exe = ["musescore4.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/musescore/MuseScore/v4.6.5/src/app/configs/data/shortcuts.xml",
+  "https://raw.githubusercontent.com/musescore/MuseScore/v4.4.4/src/app/configs/data/shortcuts.xml",
+  "https://raw.githubusercontent.com/musescore/MuseScore/v4.4.4/src/notation/internal/notationuiactions.cpp",
+  "https://raw.githubusercontent.com/musescore/MuseScore/v4.4.4/src/app/CMakeLists.txt",
+  "https://raw.githubusercontent.com/musescore/MuseScore/v4.4.4/version.cmake",
+]
+note = "Letters a to g enter notes while note input is on: press escape before anything else. Lyrics, chord symbols, staff text and rehearsal marks go to the selected note, so select one first. ctrl+b adds a measure at the end, but while a text is being edited it makes that bold. Ctrl with 2 to 9 makes a tuplet, not a zoom."
+
+[[do]]
+say = ["insert measures here", "insert measures before this", "insert some measures"]
+keys = "ctrl+insert"
+told = "Opened the box for inserting measures"
+
+[[do]]
+say = ["add lyrics here", "add lyrics", "write lyrics"]
+keys = "ctrl+l"
+told = "Started the lyrics at the selected note"
+
+[[do]]
+say = ["add a chord symbol", "add a chord symbol here", "write a chord symbol"]
+keys = "ctrl+k"
+told = "Started a chord symbol at the selected note"
+
+[[do]]
+say = ["add staff text", "add a staff text", "add staff text here"]
+keys = "ctrl+t"
+told = "Started a staff text at the selected note"
+
+[[do]]
+say = ["add a rehearsal mark", "add a rehearsal mark here"]
+keys = "ctrl+m"
+told = "Added a rehearsal mark"
+
+[[do]]
+say = ["search the palettes", "search in the palettes"]
+keys = "ctrl+f9"
+told = "Went to the search in the palettes"
+
+[[do]]
+say = ["toggle the mixer", "toggle the mixer panel"]
+keys = "f10"
+told = "Switched the mixer"
+toggle = true
+
+[[do]]
+say = ["toggle the palettes", "toggle the palettes panel"]
+keys = "f9"
+told = "Switched the palettes"
+toggle = true
+
+[[do]]
+say = ["toggle the instruments", "toggle the instruments panel"]
+keys = "f7"
+told = "Switched the instruments"
+toggle = true
+
+[[do]]
+say = ["toggle the properties", "toggle the properties panel"]
+keys = "f8"
+told = "Switched the properties"
+toggle = true
+
+[[do]]
+say = ["toggle multimeasure rests", "toggle the multimeasure rests"]
+keys = "ctrl+shift+m"
+told = "Switched the multimeasure rests"
+toggle = true

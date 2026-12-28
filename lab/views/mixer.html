@@ -1,0 +1,43 @@
+<!doctype html><meta charset="utf-8"><title>An audio mixer</title>
+<style>
+:root{--bg:#c3c5c7;--fg:#36383a;--line:#9fa2a5;--deep:#b3b6b8;--box:#d3d5d6;--dim:#696d70;--on:#a8b7bb;--dark:#8b8f92}
+.dark{--bg:#33363a;--fg:#b9bdc1;--line:#23262a;--deep:#2a2d31;--box:#1f2225;--dim:#83888d;--on:#48595f;--dark:#17191b}
+body{margin:0;background:var(--bg);color:var(--fg);font:9px "DejaVu Sans",sans-serif;width:1000px;height:640px;overflow:hidden;position:relative;white-space:nowrap}
+svg{display:block;flex:none}.row{display:flex;align-items:center;gap:4px}
+.top{height:20px;padding:0 5px}.top .menu{padding:4px 6px;font-size:10px}
+.trans{height:34px;padding:0 8px;background:var(--deep);border-top:1px solid var(--line);border-bottom:1px solid var(--line);box-sizing:border-box}
+.tool{display:flex;align-items:center;justify-content:center;width:25px;height:21px;border:1px solid var(--line);background:var(--bg);flex:none;box-sizing:border-box}.on{background:var(--on)!important}
+.field,.list{box-sizing:border-box;height:17px;border:1px solid var(--line);background:var(--box);padding:0 4px;display:inline-flex;justify-content:space-between;align-items:center;flex:none;font-size:9px}
+.label{color:var(--dim)}.tick{display:inline-flex;align-items:center;gap:4px}.tick i{width:9px;height:9px;border:1px solid var(--dim);background:var(--box)}
+.strips{display:flex;height:586px}
+.strip{width:82px;box-sizing:border-box;border-right:1px solid var(--line);border-left:1px solid var(--box);padding:4px 5px;height:586px;position:relative}.strip.master{width:98px;background:var(--deep)}
+.cap{font-size:7px;color:var(--dim);margin:5px 0 2px;text-align:center}
+.slot{display:block;height:15px;line-height:14px;box-sizing:border-box;border:1px solid var(--line);background:var(--box);margin-bottom:2px;padding:0 4px;font-size:8px;overflow:hidden}.slot.none{background:var(--bg)}
+.knobs{display:flex;justify-content:space-around;margin:3px 0}.knobs div{text-align:center;font-size:7px;color:var(--dim)}.knob{display:block;width:20px;height:20px;margin:0 auto 1px}
+.three{display:flex;gap:3px;justify-content:center;margin:5px 0}.three span{width:19px;height:16px;line-height:15px;box-sizing:border-box;border:1px solid var(--line);text-align:center;font-size:9px;background:var(--box)}
+.lane{position:relative;height:176px}.fader{position:absolute;left:12px;top:0;width:24px;height:176px}.fader i{position:absolute;left:10px;top:0;width:4px;height:176px;background:var(--dark)}.fader b{position:absolute;left:1px;width:22px;height:30px;box-sizing:border-box;border:1px solid var(--dim);background:linear-gradient(var(--box),var(--bg) 46%,var(--fg) 47%,var(--fg) 52%,var(--bg) 53%,var(--deep))}
+.meter{position:absolute;right:4px;top:0;width:9px;height:176px;background:var(--dark)}.meter i{position:absolute;left:1px;width:3px;bottom:0;background:linear-gradient(#b9a14c,#5f9464 40%)}.meter i+i{left:5px}
+.scale{position:absolute;right:15px;top:0;height:176px;font-size:6px;color:var(--dim);display:flex;flex-direction:column;justify-content:space-between;text-align:right}
+.db{display:flex;gap:3px;margin:6px 0 4px}.db>span{flex:1;height:15px;line-height:13px;text-align:center;box-sizing:border-box;border:1px solid var(--line);background:var(--box);font-size:8px}
+.name{position:absolute;left:0;right:0;bottom:0;height:21px;line-height:21px;text-align:center;font-size:10px;border-top:3px solid var(--c)}
+</style>
+<div class="row top"></div><div class="row trans"></div><div class="strips"></div>
+<script src="painted.js"></script><script>
+put(".top", ["File", "Edit", "Track", "Clip", "Event", "Options", "Setup", "Window"].map(t => text(t, "menu")).join(""))
+put(".trans", tool("first", "go to start", "", 12) + tool("back", "rewind", "", 12) + tool("stop", "stop", "", 12) + tool("play", "play", "on", 12) + tool("record", "record", "", 12) + tool("loop", "loop", "", 12) + `<span style="width:8px"></span>` + field("", "033.02.480", 74) + named("Tempo", "118.00 bpm", 72) + named("Meter", "4/4", 32) + `<span style="width:4px"></span>` + tick("Click", 1) + tick("Count off", 0) + tick("Auto input", 1) + `<span class="label">View</span>` + list("All tracks", 84) + tool("bars", "meters", "", 12) + tool("gear", "mixer settings", "", 12) + named("Buffer", "256 smp", 52))
+// A knob is a disc with a line in it and an arc around it.
+const knob = (name, at) => { const a = (at * 270 - 225) * Math.PI / 180, p = (r, t = a) => `${(12 + r * Math.cos(t)).toFixed(1)} ${(12 + r * Math.sin(t)).toFixed(1)}`, s = -225 * Math.PI / 180
+  return `<svg class="knob" viewBox="0 0 24 24" data-is="Icon" data-name="${name}"><path d="M${p(11, s)}A11 11 0 1 1 ${p(11, Math.PI / 4)}" fill="none" stroke="var(--line)" stroke-width="2"/><path d="M${p(11, s)}A11 11 0 ${at > .67 ? 1 : 0} 1 ${p(11)}" fill="none" stroke="var(--c)" stroke-width="2"/><circle cx="12" cy="12" r="8" fill="var(--box)" stroke="var(--dim)"/><path d="M${p(3)}L${p(8)}" stroke="var(--fg)" stroke-width="1.5"/></svg>` }
+const strip = (name, c, input, inserts, eq, pan, level, db, peak, press) => `<div class="strip ${name == "Master" ? "master" : ""}" style="--c:${c}">
+<div class="cap" style="margin-top:0">INSERTS</div>${[0, 1, 2, 3].map(i => inserts[i] ? `<span class="slot" data-is="Button">${inserts[i]}</span>` : `<span class="slot none" data-is="Button" data-name=""></span>`).join("")}
+<div class="cap">I / O</div><span class="slot" data-is="Button">${input}</span><span class="slot" data-is="Button">${name == "Master" ? "Out 1-2" : "Mix bus"}</span>
+<div class="cap">EQ</div><div class="knobs">${["LO", "MID", "HI"].map((k, i) => `<div>${knob(name + " " + k, eq[i])}${k}</div>`).join("")}</div>
+<div class="cap">SENDS</div><div class="knobs">${["REV", "DLY"].map((k, i) => `<div>${knob(name + " " + k, eq[i + 3])}${k}</div>`).join("")}</div>
+<div class="knobs"><div>${knob(name + " pan", pan)}PAN</div></div>
+<div class="three">${["M", "S", "R"].map(b => `<span class="${press.includes(b) ? "on" : ""}" data-is="Button">${b}</span>`).join("")}</div>
+<div class="lane"><span class="fader" data-is="Icon" data-name="${name} fader"><i></i><b style="top:${level}px"></b></span><span class="scale">${[12, 6, 0, 6, 12, 24, 48].map(v => `<span>${v}</span>`).join("")}</span><span class="meter"><i style="height:${150 - level}px"></i><i style="height:${142 - level}px"></i></span></div>
+<div class="db"><span data-is="Edit" data-name="">${db}</span><span data-is="Button">${peak}</span></div><span class="name" data-is="Text">${name}</span></div>`
+put(".strips", strip("Kick", "#a5665a", "Mic 1", ["Gate", "Comp 76"], [.7, .4, .5, 0, 0], .5, 40, "-2.4", "-6.1", "") + strip("Snare", "#a5665a", "Mic 2", ["Comp 76", "EQ 4"], [.4, .5, .6, .3, 0], .47, 48, "-4.0", "-5.3", "") + strip("Hats", "#a5665a", "Mic 3", ["EQ 4"], [.1, .5, .7, .1, 0], .7, 76, "-11.5", "-18", "M") + strip("Room", "#a5665a", "Mic 5-6", [], [.5, .5, .5, 0, 0], .5, 90, "-15.0", "-21", "") +
+  strip("Bass", "#6a7fa5", "DI 1", ["Amp sim", "Comp 2A", "EQ 4"], [.6, .45, .3, 0, 0], .5, 44, "-3.1", "-7.7", "") + strip("Gtr L", "#8d8650", "Mic 7", ["EQ 4"], [.4, .6, .5, .2, .3], .1, 60, "-7.2", "-9.4", "") + strip("Gtr R", "#8d8650", "Mic 8", ["EQ 4"], [.4, .6, .5, .2, .3], .9, 62, "-7.5", "-9.9", "") + strip("Keys", "#5d8f86", "Inst 1", ["Chorus"], [.5, .5, .5, .4, 0], .35, 70, "-9.8", "-14", "S") +
+  strip("Vox", "#8a6a9c", "Mic 4", ["De-ess", "Comp 2A", "EQ 4", "Tune"], [.2, .5, .7, .5, .4], .5, 34, "-0.6", "-3.2", "R") + strip("Vox Dbl", "#8a6a9c", "Mic 4", ["De-ess", "Comp 2A"], [.2, .5, .6, .5, .2], .3, 82, "-13.0", "-16", "") + strip("Verb", "#777", "Bus 1", ["Plate"], [.3, .5, .4, 0, 0], .5, 66, "-8.5", "-12", "") + strip("Master", "#999", "Mix bus", ["Glue", "Limiter"], [.5, .5, .5, 0, 0], .5, 30, "0.0", "-0.3", ""))
+</script>

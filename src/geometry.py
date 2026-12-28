@@ -62,8 +62,12 @@ def edge_of(b, p, q, gap):
 
 
 def soft_corners(pts, r=14):
-    out = [pts[0]]
-    for a, b, c in zip(pts, pts[1:], pts[2:]):
+    out, way = [pts[0]], [pts[0]]
+    for p in pts[1:-1]:                         # a point given twice is one corner: on its own each half of it looks too short to be one, and both were left out
+        if math.dist(p, way[-1]) >= 2:
+            way.append(p)
+    way.append(pts[-1])
+    for a, b, c in zip(way, way[1:], way[2:]):
         s = min(r, math.dist(a, b) / 2, math.dist(b, c) / 2)
         if s < 1:
             continue
@@ -101,8 +105,11 @@ def thin(pts, off):
     while todo:
         i, j = todo.pop()
         (ax, ay), (bx, by) = pts[i], pts[j]
-        far = math.hypot(bx - ax, by - ay)
-        dist = lambda p: abs((bx - ax) * (ay - p[1]) - (ax - p[0]) * (by - ay)) / far if far > 1e-6 else math.dist(p, (ax, ay))
+        far = (bx - ax) ** 2 + (by - ay) ** 2
+
+        def dist(p):                            # to the piece between the two, not to the endless line: a tip beyond its end lies on that one
+            t = max(0, min(1, ((p[0] - ax) * (bx - ax) + (p[1] - ay) * (by - ay)) / far)) if far > 1e-12 else 0
+            return math.dist(p, (ax + t * (bx - ax), ay + t * (by - ay)))
         if j - i > 1:
             k = max(range(i + 1, j), key=lambda n: dist(pts[n]))
             if dist(pts[k]) > off:
@@ -123,8 +130,8 @@ def solid(lines):
         return n
     out = []
     for r in sorted((r for r in lines if len(r) > 2), key=lambda r: -abs(area(r))):
-        home = next((o for o in out if within(r[0], o[0]) and not any(within(r[0], h) for h in o[1])), None)
-        if home and sum(within(r[0], o[0]) for o in out) % 2:
+        home = next((o for o in out[::-1] if within(r[0], o[0]) and not any(within(r[0], h) for h in o[1])), None)
+        if home and sum(within(r[0], x) for o in out for x in (o[0], *o[1])) % 2:       # holes count too: the fourth of four nested ones is a hole again
             home[1].append(r)
         else:
             out.append((r, []))

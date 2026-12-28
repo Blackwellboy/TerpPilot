@@ -1,0 +1,30 @@
+name = "Google News"
+says = ["google news"]
+site = ["news.google.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://raw.githubusercontent.com/jamalmazrui/AppHelpGuides/HEAD/GoogleNews.htm",
+  "https://github.com/computer-agent-labs/dew/blob/0bf4eb14d87867e4e3cc1db094b4bd1df734fec4/Sources/DewCore/Search/AppScopes+Batch3.swift",
+  "https://github.com/arfct/translucent/blob/6202bfa9eaa8e0524f63dd30593a2f4d4ab7beb3/docs/_links/news.google.com.md",
+  "https://github.com/briancrink/dotfiles/blob/07b1836b2216d953ba0a5d5dbfa19dd0ce55d8b2/.web/.sessionbuddy/index.txt",
+  "https://github.com/brahmdev/extension-examples/blob/465f782596e0f633fc1562a074b755cfa832ecfe/newTab/js/google-apps.js",
+]
+note = "Saved stories, saved searches and followed topics are under Following. news.google.com/search?q=WORDS searches; hl=en-US&gl=US&ceid=US:en is the language and country."
+
+[[place]]
+say = ["for you", "for you page", "recommendations"]
+url = "https://news.google.com/foryou"
+
+[[place]]
+say = ["following", "followed topics", "library"]
+url = "https://news.google.com/my/library"
+
+[[place]]
+say = ["headlines", "top stories"]
+url = "https://news.google.com/topstories"
+
+[[find]]
+say = ["news", "stories", "articles"]
+main = true
+url = "https://news.google.com/search?q={}"

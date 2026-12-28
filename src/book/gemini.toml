@@ -1,0 +1,18 @@
+# No shortcuts: Google's own pages could not be read, only its browser's source.
+name = "Gemini"
+says = ["gemini", "google gemini"]
+site = ["gemini.google.com", "myactivity.google.com/product/gemini"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/chromium/chromium/main/chrome/common/url_constants.h",
+  "https://raw.githubusercontent.com/chromium/chromium/main/components/search_engines/template_url_starter_pack_data.cc",
+]
+note = "The user's Gemini activity is on myactivity.google.com/product/gemini. gemini.google.com/app?q=WORDS gives these words to Gemini as a prompt: that is sending a message, not a search of the chats."
+
+[[place]]
+say = ["activity", "apps activity", "activity page"]
+url = "https://myactivity.google.com/product/gemini"
+
+[[place]]
+say = ["personal context", "personalization settings", "personal context settings"]
+url = "https://gemini.google.com/personalization-settings"

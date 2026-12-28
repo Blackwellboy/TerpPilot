@@ -1,0 +1,44 @@
+name = "Duolingo"
+says = ["duolingo", "duo lingo"]
+site = ["duolingo.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/vierisid/jarvis/main/webapp-templates/duolingo.yaml",
+  "https://raw.githubusercontent.com/wuwangzhang1216/congcong-school/HEAD/docs/duolingo-color-refinement-2026-10-18/README.md",
+  "https://raw.githubusercontent.com/mehdibha/dotUI/HEAD/directory/systems/duolingo/blocks.json",
+  "https://raw.githubusercontent.com/mehdibha/dotUI/HEAD/packages/capture/refs/duolingo/targets.json",
+  "https://raw.githubusercontent.com/Darshan-AS/know-it-owl/HEAD/README.md",
+  "https://raw.githubusercontent.com/aroberge/splore/HEAD/language_learning/duolingo_words.py",
+  "https://raw.githubusercontent.com/RedTTG/duolingo-solver/HEAD/main.py",
+  "https://raw.githubusercontent.com/Zensud/Duolingo-Pro-BETA-Support-/HEAD/Duolingo%20Pro%20Beta%20%28Support%29.user.js",
+  "https://raw.githubusercontent.com/apple/password-manager-resources/main/quirks/change-password-URLs.json",
+]
+note = "A profile is at www.duolingo.com/profile/USERNAME. USERNAME is not the display name: read it from the page."
+
+[[place]]
+say = ["lessons", "learning path"]
+url = "https://www.duolingo.com/learn"
+
+[[place]]
+say = ["leaderboard", "leaderboards", "league"]
+url = "https://www.duolingo.com/leaderboard"
+
+[[place]]
+say = ["quests", "daily quests"]
+url = "https://www.duolingo.com/quests"
+
+[[place]]
+say = ["shop"]
+url = "https://www.duolingo.com/shop"
+
+[[place]]
+say = ["words", "word list", "vocabulary"]
+url = "https://www.duolingo.com/practice-hub/words"
+
+[[place]]
+say = ["practice hub"]
+url = "https://www.duolingo.com/practice-hub"
+
+[[place]]
+say = ["profile settings", "settings"]
+url = "https://www.duolingo.com/settings/profile"

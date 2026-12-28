@@ -1,0 +1,52 @@
+name = "Dropbox"
+says = ["dropbox", "drop box"]
+site = ["www.dropbox.com"]
+tried = false
+sources = [
+  "https://help.dropbox.com/organize/keyboard-shortcuts",
+  "https://raw.githubusercontent.com/jamalmazrui/AppHelpGuides/HEAD/Dropbox.htm",
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://github.com/germanilia/joint-bob/blob/c7c013fe7f44cf735f4cd3875ae7991a6519bb02/scripts/bob-master/flows/apps/dropbox.md",
+  "https://github.com/force4u/AppleScript/blob/bd94e2056127ee4baf54ea673e962c528781620f/Script%20Menu/Applications/Microsoft%20Edge/Set/com.microsoft.edgemac.ManagedFavorites.mobileconfig",
+  "https://github.com/vierisid/jarvis/blob/dbd21f6c92c1da313b547d6997e587f44504d440/webapp-templates/dropbox.yaml",
+  "https://github.com/Broken-Assumptions/EDEFuzz/blob/41b0c34feafe4aa68852fa82bf2e25738f7968af/config/dropbox.config",
+  "https://github.com/chocoford/ExcalidrawZ/blob/6323a8a3bf2069ca5d158f8ad5e5c5c257991423/ExcalidrawZTests/CloudStorageTrashWebDestinationTests.swift",
+]
+note = "A folder has a fixed address: www.dropbox.com/home/FOLDER/SUBFOLDER, with %20 for a space. A go step there is quicker than clicking down. /events is a log of all file activity: an event there can be undone or restored. Deleted files are on /deleted_files, for 30 days or longer, depending on the plan."
+
+[[place]]
+say = ["files", "all files", "file list"]
+url = "https://www.dropbox.com/home"
+
+[[place]]
+say = ["recent files", "recents"]
+url = "https://www.dropbox.com/recents"
+
+[[place]]
+say = ["starred files", "starred"]
+url = "https://www.dropbox.com/starred"
+
+[[place]]
+say = ["file requests"]
+url = "https://www.dropbox.com/requests"
+
+[[place]]
+say = ["file activity", "activity log", "activity"]
+url = "https://www.dropbox.com/events"
+
+[[place]]
+say = ["plan", "plan settings", "storage"]
+url = "https://www.dropbox.com/account/plan"
+
+[[place]]
+say = ["security settings", "security"]
+url = "https://www.dropbox.com/account/security"
+
+[[place]]
+say = ["connected apps"]
+url = "https://www.dropbox.com/account/connected_apps"
+
+[[find]]
+say = ["files", "folders", "files and folders"]
+main = true
+url = "https://www.dropbox.com/search/personal?query={}"

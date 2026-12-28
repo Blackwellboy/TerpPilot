@@ -1,0 +1,65 @@
+# The keys of 0.17.1.
+name = "MarkText"
+exe = ["marktext.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/marktext/marktext/v0.17.1/docs/KEYBINDINGS_WINDOWS.md",
+  "https://raw.githubusercontent.com/marktext/marktext/v0.17.1/src/main/keyboard/keybindingsWindows.js",
+  "https://raw.githubusercontent.com/marktext/marktext/v0.17.1/electron-builder.yml",
+]
+note = "Some usual keys do something else here: ctrl+h makes a bullet list and ctrl+g a numbered one, replace is ctrl+r, ctrl+d strikes text through, ctrl+shift+d deletes the paragraph. Without an open folder, finding a file by name looks only through the open tabs. Source code mode shows the plain Markdown."
+
+[[do]]
+say = ["open the command palette", "show the command palette"]
+keys = "ctrl+shift+p"
+told = "Opened the command palette"
+
+[[do]]
+say = ["open a folder", "open another folder"]
+keys = "ctrl+shift+o"
+told = "Opened the choice of a folder"
+
+[[do]]
+say = ["search in the folder", "search all files", "find in all files"]
+keys = "ctrl+shift+f"
+told = "Opened the search in the folder"
+
+[[do]]
+say = ["find a file by name", "jump to a file"]
+keys = "ctrl+p"
+told = "Opened quick open"
+
+[[do]]
+say = ["toggle source code mode", "switch source code mode", "toggle the markdown source"]
+keys = "ctrl+e"
+told = "Switched source code mode"
+toggle = true
+
+[[do]]
+say = ["toggle the sidebar", "switch the sidebar"]
+keys = "ctrl+j"
+told = "Switched the sidebar"
+toggle = true
+
+[[do]]
+say = ["toggle the table of contents", "switch the table of contents"]
+keys = "ctrl+k"
+told = "Switched the table of contents"
+toggle = true
+
+[[do]]
+say = ["toggle focus mode", "switch focus mode"]
+keys = "ctrl+shift+j"
+told = "Switched focus mode"
+toggle = true
+
+[[do]]
+say = ["toggle typewriter mode", "switch typewriter mode"]
+keys = "ctrl+shift+g"
+told = "Switched typewriter mode"
+toggle = true
+
+[[do]]
+say = ["insert a table", "add a table"]
+keys = "ctrl+shift+t"
+told = "Started a new table"

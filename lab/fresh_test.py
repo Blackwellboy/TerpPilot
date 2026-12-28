@@ -2,8 +2,9 @@
 
     python lab/aside.py lab/fresh_test.py            on practice pages in a browser of its own
     python lab/aside.py lab/fresh_test.py deaf       the same with nobody listening for changes: this has to fail
+    python lab/fresh_test.py plain                   without a window: the listener and what is kept, with Windows' announcements made up
 """
-import functools, http.server, os, subprocess, sys, threading, time
+import collections, functools, http.server, os, random, subprocess, sys, threading, time
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "lab")]; sys.stdout.reconfigure(encoding="utf-8")
@@ -40,6 +41,58 @@ CHANGES = {
 }
 
 
+def covered(h, at):
+    """Our usual test browser stays awake behind other windows. Let this one sleep, as on his PC."""
+    import native
+    real = subprocess.Popen
+    def start(args, *a, **kw):
+        if args[0] == lc.CH:
+            args = [x.replace("CalculateNativeWinOcclusion,", "") for x in args] + ["--enable-features=CalculateNativeWinOcclusion", "--disable-gpu"]
+        return real(args, *a, **kw)
+    subprocess.Popen = start
+    try: pid, hwnd = lc.reuse(h, at + "?kind=list&n=30")
+    finally: subprocess.Popen = real
+    tab = lc.Tab(lc.pages()[0]["webSocketDebuggerUrl"])
+    P = page.Page(None, pid, hwnd).read(); row = next(r for r in P.body if r["label"] == "Go")
+    # Cover the actual Chrome window with a normal window, including its edges.
+    r = native.w.RECT()
+    if not native.u.GetWindowRect(hwnd, native.c.byref(r)): raise native.c.WinError(native.c.get_last_error())
+    # WS_MAXIMIZE would discard the requested bounds and clip the cover to
+    # the work area. The browser can extend past it on a small runner.
+    cover = native.u.CreateWindowExW(0, "STATIC", "Cover", 0x10CF0000, r.left - 32, r.top - 32, r.right - r.left + 64, r.bottom - r.top + 64, None, None, None, None)
+    if not cover: raise native.c.WinError(native.c.get_last_error())
+    try:
+        def bounds(handle):
+            box = native.w.RECT()
+            if not native.u.GetWindowRect(native.w.HWND(handle), native.c.byref(box)):
+                raise native.c.WinError(native.c.get_last_error())
+            return box.left, box.top, box.right, box.bottom
+        def behind():
+            x, y, right, bottom = bounds(hwnd)
+            a, b, c, d = bounds(cover)
+            return (a <= x < right <= c and b <= y < bottom <= d
+                    and not native.u.IsIconic(native.w.HWND(hwnd)) and native.covered(hwnd))
+        if not native.u.SetWindowPos(native.w.HWND(cover), None, r.left - 32, r.top - 32,
+                                     r.right - r.left + 64, r.bottom - r.top + 64, 0x40):
+            raise native.c.WinError(native.c.get_last_error())
+        # Chrome reports occlusion asynchronously. The button must change while the page sleeps.
+        end = time.monotonic() + 6
+        while not (behind() and tab.js("document.hidden")):
+            if time.monotonic() >= end:
+                check("Chrome went to sleep behind the cover", False,
+                      (bounds(hwnd), bounds(cover), behind(), tab.js("document.visibilityState")))
+                return
+            time.sleep(.05)
+        hidden = tab.js("var b=document.querySelector('nav button');b.textContent='Send now';window.hits=0;b.onclick=()=>window.hits++;document.hidden"); time.sleep(.4)
+        L = TerpPilot(h, None, lambda *a: False); L.steps, L.served, L.typed, L.prior, L.first, L.began, L.waited = [], 0, None, {}, None, 0, 0
+        try: L.act(dict(do="click", id=row["id"]), P); got = "pressed"
+        except (Stop, PermissionError) as e: got = str(e)
+        time.sleep(.3); hits = tab.js("window.hits")
+        check("Chrome behind another window: Go turned into Send now, so nothing was pressed", hidden and "Send now" in got and hits == 0 and behind(), (hidden, got, hits))
+    finally:
+        native.u.DestroyWindow(native.w.HWND(cover)); tab.close()
+
+
 def main():
     if "deaf" in sys.argv:
         changes.mark = lambda hwnd: (1, 1, 1, 1)
@@ -61,6 +114,9 @@ def main():
     at = f"http://127.0.0.1:{server.server_port}/big.html"
     h = Hands("freshlab"); h.call("set_agent_cursor_enabled", enabled=False); d = None
     try:
+        if os.environ.get("TERPPILOT_BROWSER") != "firefox":
+            covered(h, at)
+            if "covered" in sys.argv: sys.exit(not all(good))
         pid, hwnd = lc.reuse(h, at + "?kind=article&n=100")
         P, a = page.Page(None, pid, hwnd), page.client(); P.read()
         # the quicker question finds the same, in the same order
@@ -121,5 +177,101 @@ def main():
     print(f"{sum(good)}/{len(good)}", flush=True); os._exit(not all(good))
 
 
+# ---- without a window: Windows' part is played here ------------------------------------------------
+class Made:
+    """The part of user32 that fresh.py uses. Announcements are handed over while the listener takes its messages, as Windows does it."""
+    def __init__(self):
+        self.new, self.line, self.hooks, self.next = threading.Condition(), collections.deque(), {}, 100
+        self.up, self.owned, self.pid, self.box = {}, {}, collections.defaultdict(lambda: 7), {}         # part: its window; window: whose it is; window: its program; window: where it is
+        self.emptied = self.asked = lambda: None            # what happens just then: when the line has just been emptied; while a window is asked for a sign of life
+    def says(self, hwnd, thing=0, event=0x800E):
+        with self.new: self.line.append((self.pid[self.up.get(hwnd, hwnd)], event, hwnd, thing)); self.new.notify_all()
+    def MsgWaitForMultipleObjectsEx(self, n, handles, ms, what, how):
+        with self.new: self.line or self.new.wait(ms / 1000)
+    def PostThreadMessageW(self, *a):
+        with self.new: self.line.append(None); self.new.notify_all()
+    def PeekMessageW(self, m, hwnd, a, b, take):
+        if not take: return 0
+        self.emptied()
+        with self.new: got, _ = list(self.line), self.line.clear()
+        for x in filter(None, got):
+            for hook, (pid, call) in list(self.hooks.items()):
+                if pid == x[0]: call(hook, x[1], x[2], x[3], 0, 0, 0)
+        return len(got) > 0
+    def SetWinEventHook(self, a, b, module, call, pid, thread, how): self.next += 1; self.hooks[self.next] = pid, call; return self.next
+    def UnhookWinEvent(self, hook): self.hooks.pop(hook, None)
+    def GetAncestor(self, hwnd, how): return self.up.get(hwnd, hwnd)
+    def GetWindow(self, hwnd, how): return self.owned.get(hwnd) if how == 4 else None
+    def GetWindowThreadProcessId(self, hwnd, to): to._obj.value = self.pid[hwnd]; return 1
+    def SendMessageTimeoutW(self, *a): self.asked(); return 1
+    def GetWindowRect(self, hwnd, to): to._obj.left, to._obj.top, to._obj.right, to._obj.bottom = self.box.get(getattr(hwnd, "value", hwnd), (0, 0, 9, 9))
+
+
+def plain():
+    import fresh, pilot, digits
+    made = fresh.u = Made(); fresh.changes = page.changes = digits.changes = C = fresh.Changes(); real = pilot.native.kind; pilot.native.kind = lambda hwnd: "#32770"
+    shows = {"text": "one"}
+    class Seen(fresh.Fresh):
+        """A window whose text stands in shows. meanwhile: what happens in the middle of reading it."""
+        kept, blind, canvas, keeps, meanwhile = ["text"], False, None, type("Mine", (fresh.Kept,), dict(windows={})), staticmethod(lambda: None)
+        def __init__(self, hwnd=1): self.at, self.rows, self.reads = dict(window_id=hwnd), {}, 0
+        def read(self): self.reads += 1; begun = self.now(); self.text = shows["text"]; self.meanwhile(); self.keep(begun); return self
+    def later(do, hwnd=1, was=None):
+        """Read long after anything was done here, then something happens. Is it read again?"""
+        w = Seen(hwnd); w.read(); do(); return w.recent().reads == 2
+    C.mark(1)
+    check("nothing happened: not read again", not later(lambda: None))
+    check("the window, a part of it: read again", later(lambda: made.says(1)) and (made.up.update({11: 1}), later(lambda: made.says(11)))[1])
+    check("only the mouse pointer: not read again", not later(lambda: made.says(1, -9)))
+    check("another window of the same program: not read again", not later(lambda: made.says(2)))
+    made.owned[3] = 1; made.up[31] = 3; made.owned[4] = 3
+    check("a small window that belongs to it, such as a browser's question or a dialog", all(later(lambda: made.says(h)) for h in (3, 31, 4)), [later(lambda: made.says(h)) for h in (3, 31, 4)])
+    check("and what belongs to that one is not quiet for the window either", (time.sleep(.2), made.says(4), C.mark(1), 0 < C.quiet(1) < .15)[-1])
+    check("a part that is gone by now can have been anywhere", later(lambda: (made.up.update({12: 0}), made.says(12))))
+    check("it moved, and it went away and came back at the same place", later(lambda: made.box.update({1: (5, 5, 14, 14)})) and later(lambda: made.says(1, 0, 0x16)))
+    def other(): made.pid[1] = 8
+    check("another program's window with the same number", later(other)); made.pid[1] = 7
+    w = Seen(); w.meanwhile = lambda: made.says(1); w.read(); w.meanwhile = lambda: None; check("something changed while it was being read: read again", w.recent().reads == 2, w.reads)
+    w = Seen(); w.read(); made.asked = w.stir; got = w.still(4); made.asked = lambda: None; check("something is done to it while it is asked whether it changed: read again", not got)
+    w = Seen(); w.meanwhile = w.stir; w.read(); check("something was done to it while it was being read: not kept", not w.still(4))
+
+    # the question comes in the moment in which the listener has just taken what there was
+    took = []
+    for _ in range(5):
+        time.sleep(.03); asks, done = threading.Event(), []
+        def ask(): t = time.perf_counter(); done.append((C.mark(1), time.perf_counter() - t))
+        def emptied():
+            made.emptied = lambda: None; t = threading.Thread(target=ask); t.start(); n = time.perf_counter() + 1
+            while not made.line and time.perf_counter() < n: time.sleep(.001)
+            asks.set(); took.append(t)
+        made.emptied = emptied; made.says(2); asks.wait(2); took[-1].join(); took[-1] = done[0]
+    check("a question that comes while the listener is just emptying its line is answered at once", all(m and s < .3 for m, s in took), took)
+
+    # many readers, and a window that changes all the time: nobody gets what was there before he asked
+    stop, wrong, asked, again = time.perf_counter() + 1.5, [], [], []; shows["text"] = 0
+    def changes_():
+        while time.perf_counter() < stop:
+            shows["text"] += 1; made.says(random.choice((1, 11, 3, 31))); shows["told"] = shows["text"]; time.sleep(random.random() * .004)
+    def reads():
+        while time.perf_counter() < stop:
+            w, was = Seen(), shows.get("told", 0); w.recent(); asked.append(1); again.append(w.reads)
+            if w.text < was: wrong.append((was, w.text))
+    crowd = [threading.Thread(target=x) for x in (changes_, reads, reads, reads)]; [t.start() for t in crowd]; [t.join() for t in crowd]
+    check(f"asked {len(asked)} times by three at once while it changes, read {sum(again)} times: never what was there before", asked and not wrong and sum(again) < len(asked), wrong[:5])
+
+    # what uses it
+    dialog = dict(snapshot_id="s", window_title="Files", app_name="x.exe", tree_markdown='- Window "Files"\n  - Text "Delete 40 files for good?"\n  - [0] Button "OK"', elements=[dict(element_index=0, role="Button", label="OK", frame=None)])
+    hands = type("H", (), dict(call=lambda s, tool, **a: dict(ok=True, data=dialog, text="")))(); pilot.Window(hands, 7, 5).read(); w = pilot.Window(hands, 7, 5); held = w.still(4)
+    check("a dialog that was read ahead: the question beside its OK is known as well", held and "Delete 40 files" in w.around(0)[0], (held, w.around(0)))
+    P = page.Page(None, 7, 6); looks = []; P.coming, P.body, P.title, P.url = lambda: False, [1, 2, 3], "t", "u"; made.SendMessageTimeoutW = lambda *a: 0
+    def look(): now = time.perf_counter(); looks.append(now); time.sleep(.03); page.Known.of(6).last = (now, None, fresh.frame_of(6), time.perf_counter(), dict(rows={}))        # nothing about it is wrong but that the window did not say whether it changes
+    look(); looks.clear(); P.read, P.holds_still = look, lambda was: True; begun = time.perf_counter(); P.settle(2); took = time.perf_counter() - begun
+    check("a window that cannot tell whether it changed is looked at until three looks agree, and what it said before never counts", len(looks) >= 3 and looks[-1] - looks[0] > .2 and .3 < took < 1.5, (len(looks), round(took, 2))); del made.SendMessageTimeoutW
+    S = object.__new__(digits.Seen); S.at, S.rows, S.frame = dict(window_id=6), {1: 1}, lambda: None; S.still = lambda old: (made.says(6), True)[1]; S.steady = lambda: "read"; modern, page.modern = page.modern, lambda hwnd: True
+    S.first(); check("numbers over a page: what changed while the kept reading was taken over is not missed", S.recent() == "read"); page.modern = modern
+    pilot.native.kind = real
+    print(f"{sum(good)}/{len(good)}", flush=True); os._exit(not all(good))
+
+
 if __name__ == "__main__":
-    main()
+    plain() if "plain" in sys.argv else main()

@@ -1,0 +1,10 @@
+name = "Pinterest"
+says = ["pinterest"]
+site = ["pinterest.com"]
+tried = false
+sources = ["https://help.pinterest.com/en/article/search-for-ideas-on-pinterest", "https://help.pinterest.com/en/article/edit-notification-settings", "https://help.pinterest.com/en/article/tune-your-home-feed", "https://help.pinterest.com/en/article/your-privacy-and-data-settings", "https://raw.githubusercontent.com/nonbili/Nora/HEAD/lib/search.ts", "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json"]
+note = "To find only boards, profiles, videos or products, use the filter icon under the search bar. Settings are behind the more options icon at the bottom left; changes there count only after Save, and Reset brings back the defaults."
+
+[[find]]
+say = ["pins", "ideas"]
+url = "https://www.pinterest.com/search/pins/?q={}"

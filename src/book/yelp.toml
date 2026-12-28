@@ -1,0 +1,28 @@
+name = "Yelp"
+says = ["yelp"]
+site = ["yelp.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/dgreenj/columbus/HEAD/.firecrawl/scrape-sorbillo-yelp.md",
+  "https://raw.githubusercontent.com/kiet415/YelpClone/HEAD/frontend/components/greeting/footer.jsx",
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://raw.githubusercontent.com/vierisid/jarvis/main/webapp-templates/yelp.yaml",
+]
+note = "A search is www.yelp.com/search?find_desc=WHAT&find_loc=CITY. Put the city there when one is named. cflt=coffee instead of find_desc keeps to one category."
+
+[[place]]
+say = ["collections"]
+url = "https://www.yelp.com/collections"
+
+[[place]]
+say = ["events"]
+url = "https://www.yelp.com/events"
+
+[[place]]
+say = ["talk", "talk forum"]
+url = "https://www.yelp.com/talk"
+
+[[find]]
+say = ["places", "restaurants", "businesses"]
+url = "https://www.yelp.com/search?find_desc={}"
+main = true

@@ -1,0 +1,50 @@
+name = "eBay"
+says = ["ebay"]
+site = ["ebay.com"]
+tried = false
+sources = ["https://www.ebay.com/help/account/using-ebay/using-ebay?id=5185", "https://www.ebay.com/help/buying/search-tips/watchlist?id=4046", "https://github.com/kagisearch/bangs/blob/main/data/bangs.json", "https://raw.githubusercontent.com/R74nCom/R74n-Main/HEAD/sitesearch/search_engines.js"]
+
+[[place]]
+say = ["watchlist", "watch list", "watched items"]
+url = "https://www.ebay.com/mye/myebay/watchlist"
+
+[[place]]
+say = ["purchase history", "purchases", "orders"]
+url = "https://www.ebay.com/mye/myebay/purchase"
+
+[[place]]
+say = ["bids", "bids and offers", "offers"]
+url = "https://www.ebay.com/mye/myebay/bidsoffers"
+
+[[place]]
+say = ["recently viewed items", "recently viewed"]
+url = "https://www.ebay.com/mye/myebay/rvi"
+
+[[place]]
+say = ["saved searches"]
+url = "https://www.ebay.com/mye/myebay/savedsearches"
+
+[[place]]
+say = ["saved sellers"]
+url = "https://www.ebay.com/mye/myebay/savedsellers"
+
+[[place]]
+say = ["messages", "inbox"]
+url = "https://mesg.ebay.com/mesgweb/ViewMessages/0"
+
+[[place]]
+say = ["selling overview", "selling page"]
+url = "https://www.ebay.com/mys/overview"
+
+[[place]]
+say = ["deals"]
+url = "https://www.ebay.com/deals"
+
+[[place]]
+say = ["cart", "basket"]
+url = "https://cart.ebay.com"
+
+[[find]]
+say = ["products", "items", "listings"]
+main = true
+url = "https://www.ebay.com/sch/i.html?_nkw={}"

@@ -1,0 +1,49 @@
+name = "git"
+about = "Works Git by voice in a project on this PC: what changed, which branch, the last commits, and committing, branches, stash, fetch, pull, push and merge, each after your yes. Fetch, pull and push go over the internet to the project's own server. It never forces a push, never resets hard and never rebases. It can undo the last commit while that is not pushed, and what was in it stays. After your yes, the project's own hooks run as they would in your terminal. Passwords and keys are never read out, and files that look like them are left out of a commit unless you name them."
+author = "TerpPilot"
+version = "0.1"
+
+# windows: the title of the editor, or the prompt of the terminal, says which project is meant. Nothing in it is pressed.
+# files: finds the project folders, looks for keys in what would be committed, and keeps a list of the projects in its own folder.
+# programs: starts git.exe. private: names of branches, files and commits stay out of the logs.
+may = ["windows", "files", "programs", "private"]
+
+[[try]]
+say = "What did I change in this project since the last commit?"
+do = "git"
+
+[[try]]
+say = "Commit everything with the message fix the login page."
+do = "git"
+
+[[try]]
+say = "Switch to the branch feature slash log in page."
+do = "git"
+
+[[try]]
+say = "Am I behind origin on this branch?"
+do = "git"
+
+[[try]]
+say = "Who changed this file last?"
+do = "git"
+
+[[try]]
+say = "Throw away my changes in app dot py."
+do = "git"
+
+[[try]]
+say = "Push my commits."
+do = "git"
+
+[[try]]
+say = "Switch to the other window."
+do = ""
+
+[[try]]
+say = "Push the meeting with Sam to Friday."
+do = ""
+
+[[try]]
+say = "Undo that."
+do = ""

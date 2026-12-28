@@ -1,0 +1,13 @@
+source: google-gemini/gemini-cli, packages/cli/src/ui snapshots, December 2026; put together from several of them
+title: ◇  Ready (shop)
+----
+ > what is in here
+
+✦ This is a small web shop. It has 3 folders and one test.
+
+                                                                                    ? for shortcuts
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ > ▓  Type your message or @path/to/file
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ workspace (/directory)                                               sandbox              /model
+ ~/project/foo/bar                                                    no sandbox           gemini-pro

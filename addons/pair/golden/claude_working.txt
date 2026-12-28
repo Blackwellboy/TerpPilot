@@ -1,0 +1,22 @@
+source: wording from code.claude.com/docs and public issues of anthropics/claude-code (12875, 61048); the layout around it is guessed
+title: ⠂ Fix the login
+----
+ ▐▛███▜▌   Claude Code v2.1.358
+▝▜█████▛▘  Opus 5.6 · Claude Max
+  ▘▘ ▝▝    C:\work\shop
+
+❯ fix the login test
+
+● I'll look at the test first.
+
+● Bash(npm test)
+  ⎿  Running…
+
+✽ Pondering… (12s · ↓ 1.2k tokens · esc to interrupt)
+  ⎿  ☐ Fix the cookie
+     ☐ Run the tests
+
+────────────────────────────────────────────────────────────────────────────────
+❯ ▓
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ accept edits on (shift+tab to cycle)

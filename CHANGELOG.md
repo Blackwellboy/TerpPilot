@@ -1,6 +1,203 @@
 # What is new
 
-Every release, the newest first. To get it, close TerpPilot and run `update.cmd`: your settings and history stay. `.venv\Scripts\python src\doctor.py --report` says which one you have.
+Every release, the newest first. To get it, say "update yourself", or close TerpPilot and run `update.cmd` (before 0.5.0 only that): your settings and history stay. `.venv\Scripts\python src\doctor.py --report` says which one you have.
+
+## 0.5.0
+
+The biggest step so far. It understands what you point at, speaks five more languages at once, works in Firefox and in your terminals, puts captions on whatever plays, and tells you more often what it saw instead of what it hoped. There are also scores for ten small local models under 7B in [docs/MODELS.md](docs/MODELS.md): none is ready to plan alone yet.
+
+### New
+
+- **Your version and updates, under the logo.** The panel shows which version you have, tells you when a newer one is out, and updates with one click and your yes. From 0.4.22 or older, close TerpPilot and run `update.cmd` once to get there. Try this: "Update yourself."
+- **Point while you talk.** "This", "these three" and "there" mean what your mouse was on at that word. It outlines what it understood first, and asks when two things are equally near. Try this: "Put this there."
+- **Everyday requests in five more languages, at once.** German, Spanish, French, Portuguese and Italian need no model for them any more, and what it asks you a yes for is in your language. Choose it in Settings, Language. Try this: "Weck mich morgen um halb acht."
+- **Captions on anything that plays.** Small white lines at the bottom of the screen, made on your PC, also translated into English. They stay until you stop them or it goes quiet. "Hear what the PC plays" has to be on in Settings. Try this: "Put captions on this video."
+- **Your own names for apps, and the apps you prefer.** Tell it once, and "my editor" or "my music app" opens without a model. Try this: "Remember that when I say the studio I mean OBS."
+- **Try your own spellings on a sentence.** In the settings, under Your words, before you save them. Try this: "Open your settings."
+- **It notices what you ask for again and again,** such as the same app at nine on four days, and has a routine or a time for it ready when you ask. It never brings it up and never does it by itself. It keeps counts on your PC for 30 days, and "stop noticing" deletes them. Try this: "What have you noticed?"
+- **Ask about one thing it knows, or erase just that.** One question shows every note that would go. The Memory page has a search. Try this: "What do you know about my dog?"
+- **It presses what moves.** One target after another as they appear, without a model. Try this: "Press the green ones, not the red ones."
+- **Firefox, and browsers made from it.** From about version 143 on. Tabs, pages, forms, web mail, dragging, videos and reading along work much as they do in Chrome, also while Firefox lies behind another window. What is missing there is under Known gaps. Try this: "Go to the tab with my mail."
+- **Your terminals.** It types into Git Bash and into the Windows Terminal tab you see while you work in another window, and shows you the text first. Never into vim, less or a question for a password. Try this: "Paste that into the terminal."
+- **Drag and drop that arrives.** It holds on until the page shows the thing over its target, also when that is far down the list, and tells you where it really ended up. Try this: "Put the film card under Doing."
+- **Count into a Google sheet.** Every number is said back. A name you said without its number is asked for at the end. Try this: "Let me count into this sheet."
+- **One form, everybody in the sheet.** Fill it in for the first person by hand. You can save that one or leave it in the form: if the form is empty again, you are asked whether that person is in already. You see the others before anything is saved. Try this: "Do this for everybody in that sheet."
+- **Google Docs: count and find.** It counts the words of a whole document, finds a word or a sentence in it with what stands around it, and reads on in the middle of a very long paragraph. Try this: "How many words are in this document?"
+- **Skills.** It uses those of your Claude Code plugins and of the project you have open, and writes a new one from what you just did together. You see it before it is saved. Try this: "Make a skill out of what we just did, and call it weekly report."
+- **A history for every agent.** What you asked, exactly what was sent to it, what came back, and what it asked you. In the panel, under Agents. Try this: "What did you tell Codex?"
+- **Your threads in T3 Code.** Ask what they do, write to them, start new ones, and open one in a third of a second. It knows which one you had open before. Try this: "Back to the other thread."
+- **Hermes Agent.** Ask it, start a new chat or stop its work by voice. You see the message and the folder before anything starts. It can also run in your T3 Code projects, and it can use your PC through TerpPilot once you allow it. [Set it up](docs/TEAM.md#hermes-agent). Try this: "Ask Hermes to draft a test plan."
+- **Your OMP sessions.** [Connect OMP](docs/TEAM.md#omp) on Windows and reopen your sessions. Ask one by name, start a new one with your OK, or hear when one needs you. Try this: "Ask OMP what is left to do."
+- **Your agents in Tern.** [Connect Tern](docs/TEAM.md#tern) on Windows to message an agent, bring it to the front or start a new tab. Check the pane for replies when Tern accepts or queues a message. Try this: "Go to the Claude one in Tern."
+- **What your agents did while you were away.** It reads what was said in their chats in that time and tells you in two or three sentences, what waits for you first. Try this: "Read the last hour of my agents' chats and give me a summary."
+- **The pull requests of your threads in T3 Code.** Which ones have a failed check, a conflict or a review, and it tells you when one is merged. Try this: "How are my PRs doing?"
+- **The Minecraft teammate gets through a night and builds.** It makes iron tools and food, guards you, smelts, fills your chest, and builds where you look. For more than 100 blocks it shows the corners and asks first. It is an add-on, off until you [set it up](docs/MINECRAFT.md). Try this: "Build a wall from here to there, three high."
+- **Silent.** The microphone stays shut, nothing makes a sound, and you type. Alarms then only show on the bar, so they cannot wake you. Try this: "Be silent from now on."
+- **Backups on a schedule.** Also while TerpPilot is closed. It never deletes a file in the backup, and it tells you when one failed. Try this: "Back up my documents to the external drive every Sunday at 8 pm."
+- **Two more questions for your day.** When a reminder rings the next few times, and where there is room between your meetings: "Find 45 minutes tomorrow from nine to noon, leaving ten minutes around each meeting". Both only read, without a model. Try this: "When will my workout reminder ring the next three times?"
+- **Update by voice.** After your yes it gets the release, checks its checksum, tries it beside the old one and switches. If the new one does not start, the old one comes back by itself. Try this: "Update yourself."
+- **It begins while you are still talking.** In a longer request, the first parts that only open something, go to a tab or scroll are done while you say the rest. That works with ChatGPT's live voice, and nothing else begins early. Try this: "Open Notepad, open Spotify, and then write my shopping list."
+- **Change your mind in the middle.** The old steps are dropped, and it goes on with what you meant. Try this: "No, the other one."
+- **Cover the words and test me.** On a web page the key words go under small covers. Each one goes when you say it, and what you missed comes back later. Try this: "Cover the important words and test me."
+- **What you missed, once.** Your PC slept, TerpPilot was closed or a question stood open: it asks about everything that was due in one question, instead of doing it late in silence or forgetting it. Try this: "What's waiting?"
+- **Choose the letters for calls and typing.** In the settings under Keys, when another program has Ctrl+Alt+L or Ctrl+Alt+K. Try this: "Open your settings."
+- **Routines go on where they stopped.** They can also wait, decide and ask, and be changed and taught by voice. A long request with three parts or more is done the same way, step by step. Try this: "Where did you stop?"
+- **Your phone as a remote.** Pair it in the settings, then talk or type on a page that your PC serves in your own network. It is off until you switch it on, and a yes is still only given on the PC. Try this: "What is on my screen?"
+- **TerpPilot for Linux, in `linux/`.** Early: tried on virtual desktops only, not yet on a real PC, with a real microphone or with a real model's answers. Try this: "Open the calculator."
+- **TrustedRouter as a service with a name.** Put your key in `TRUSTEDROUTER_API_KEY`: the settings then list it by name with one model, `trustedrouter/verified`, and say that what you ask goes to trustedrouter.com and through it to whoever runs the model. Chosen there, it gets no pictures of your windows unless you say yes in the setup or write `sees = true`. Before one goes out, TrustedRouter's list has to say that this route is kept to verified companies and takes pictures. Without that yes, neither the picture nor the question with it is sent. What you wrote into `data/setup.toml` by hand stays as it is, and under Another service you choose any model as before. Try this: "Open your settings."
+
+### Fixed
+
+- **Linux checks the original window before filling in a form.** If you ask Copilot to find Sam’s number in your contacts and put it in the open form, switching back to the form no longer counts as finishing the job. If the tab or record changes, Copilot stops before typing.
+- **Linux resumes unfinished setup.** If you press Talk or reopen TerpPilot before clicking Done, you return to your place in setup. Click Done, then press Talk to start listening.
+- **ElevenLabs is told only names that stand on the screen now.** After you went to another tab, took a name out of Your words, or opened a private window while the line was still opening, the names from before could still go along with your next sentence.
+- **A message to an AI chat counts as sent when it stands there.** The chat says "Working..." while it answers, and TerpPilot waited until that was over, or for ten seconds. In the practice chat it says "Sent" after a little over one second now. "Sending..." and "Queued" are still waited for.
+- **"Go back" and "go forward" at once in apps that are no browser,** when the window has exactly one such button. The model had to look for it before. Explorer and the Windows settings can now use the buttons' internal names in other languages. In older Explorer, TerpPilot looks for the three Alt shortcuts together on the toolbar.
+- **Linux: the voice no longer stutters at the beginning of an answer.** In a room with a fan, or with a microphone that is boosted too far, it could take the noise or its own voice for somebody talking over it, and begin again and again. You can still talk over it. Only if it keeps hearing itself does it say so, and then just "stop" interrupts it until you hang up. A new sound check, under Settings, Voice, turns such a microphone down for you. Try this: "What can you do?"
+- **"Saved" is only said when it is true.** It looks at the file on the disk or at what the window itself says. If it cannot tell, or the program refused, it says that and why.
+- **What it did is compared with what you said before "done".** Half of it done, Friday chosen when you said Monday, or a field changed that you never mentioned: it looks once more and puts it right, or tells you what is missing.
+- **It looks again before it says done.** "Turn on both spelling and grammar" is not over with one of the two boxes. "Set the seats to four, set the note to lunch and save it" is not over without a press on Save, and not while the last box you named is still empty.
+- **A video, a stream or another PC in the room cannot say yes for you.** When TerpPilot is not sure that it was you, it asks you to say it again or to click. A "stop" that a stream alert reads out stops nothing, and yours still does.
+- **While you are live in OBS or share your screen, notes, lists, your day and your notifications are hidden,** and it asks before it reads any of them out. While you are live in OBS, anything that cannot be taken back also needs a click or a key, not a spoken yes. You can switch both off in Settings.
+- **Stop is understood the way people say it:** "What are you doing? Stop!", "stop you're deleting the wrong ones", "hang on", and "nein stopp", "mais arrête" or "para tío" in the other languages. The reason you give is passed on.
+- **Longer jobs.** TerpPilot used to stop after eight turns, even in the middle of a game. Now it keeps going while it can see progress. You can also ask it to [watch a window or your sessions](docs/COMMANDS.md) for changes. Say "Watch this window until I say stop."
+- **Linux: your answer to its question finishes the job.** Asked "Which Kim?", you could say "Kim Osei", and it only pressed that name and forgot what you wanted. Now it goes on with the request. Try this, with two people of that name in a list: "Change Kim's seats to three."
+- **Signing a document and cancelling a subscription wait for your yes** in more words: "Digitally sign", "Unterschreiben", "Firmar", "Cancel your subscription", "Annuler mon abonnement". And a click belongs to one question: if you held the button down on Yes while another question took its place, letting go does not answer that one.
+- **A question leaves the decision open.** “Yes, no problem?” leaves Pay waiting. “Oui, supprime-le” can confirm a deletion only. A file drop stops if the target chat changes, and a paste stops if the cursor moves within the command while you answer.
+- **A yes only counts for the question that was asked.** If the voice had asked "Should I press Cancel?" while "Buy now" waited for you, your yes to that bought it. Now it asks about "Buy now" by name first, in all six languages.
+- **"Delete it" is no yes to a question about paying, buying or posting,** and what you take back at the end of a sentence is not done: "Close the calculator and open Spotify, just kidding."
+- "Every five minutes for an hour" no longer rings for ever, and "delete all reminders" leaves the timer for the pasta alone.
+- **"Be quiet and open YouTube" does both.** And "shut up Kyle" is not taken as meant for it.
+- **"Volume up ten" is ten more,** not ten.
+- **“Please don't” and “only if I say go” count after a pause.** TerpPilot now checks the rest of the sentence before opening a tab or starting a search. “Search in Outlook” stays out of the current page’s search box. Asking for Spotify leaves a paused YouTube video alone. You can ask for the temperature in Celsius.
+- **Reminders and alarms.** Two reminders set for the same time both reach Windows when TerpPilot is closed. “Weck mich um 07:00” means seven in the morning. A missed repeating reminder comes back once. One damaged timer in the file no longer silences the others.
+- **What you had copied is still there** after it draws or pastes for you: text, pictures, files and Excel cells, also when you stop it halfway.
+- **One press counts once in a browser.** Enter sent some forms twice, pressed a button twice and made two line breaks, and space wrote two spaces.
+- **Menus, sliders, Java programs and scrolling: only what you asked.** A command is not taken for a menu, text goes into the Java window you clicked in, and scrolling that you stop at once does not begin after all.
+- **You can type in another program meanwhile.** A shift, ctrl or alt that you held there changed its keys for the browser behind it: enter became ctrl+enter, which sends in many mails, and ctrl+a opened the search for tabs.
+- **Switching Firefox windows during typing.** TerpPilot checks which window will get the next letter after it waits for a key or checks the cursor. If you switched windows, it stops typing.
+- **Forget can be tried again.** If the file with your last run is locked, "forget that run" or "forget the last ten minutes" tells you. Close what is using the file and ask again. "Delete everything" also checks for an unfinished save of your routines.
+- **"All done" can be part of your message.** In English dictation, say "type the words all done" to write those words and keep going. That works for "scratch that" and "new line" too. Say "done" on its own to finish.
+- **Forgotten captions stay gone.** New lines can still appear, but an old sentence or its translation can no longer come back when the speech model finishes. A question still open about saving those lines cannot save them either.
+- **A small change to a long draft can be quick.** In a browser, adding a comma or taking out a few words used to mean typing the whole draft again. When TerpPilot can tell exactly where the change goes, it types just that part. The same goes for Undo.
+- **Undo puts the words back where you marked them.** In a browser, if the same phrase appears twice, only the one you changed goes back. If you edited the draft again, TerpPilot offers the old words on the clipboard instead. If the box now holds a password, it leaves the box and clipboard alone.
+- **Forget also stops a replay on its way to the bar.** A piece of sound already being read or slowed down could play again or ring for a word after you asked TerpPilot to forget it.
+- **Start the message in the same breath.** With "Type what I say: Hi Ada." even a short greeting goes into the box. The opening words stay out of the call log and the next request, even if the live voice hears them first. This also works with the dictation commands in the five new languages.
+- **A new line can be part of a sentence.** In Spanish, "una nueva línea de metro" stays on the page as you said it. A separate "nueva línea" still starts another line. German, French, Portuguese and Italian make that distinction too.
+- **Corrections leave the rest of your draft alone.** Say "scratch that" after dictating a saved name with an emoji in it. In a browser one press could erase several letters at once, taking some of your draft with it. TerpPilot now checks what the box selected before replacing it. If you mark other words while dictating, the next sentence waits on the clipboard.
+- **Short commands start sooner,** "set the copies to twelve" and "check the gift wrap box" need no model any more, and the bar says at once what it is opening.
+- **It looks once more right before it presses.** A popup's "No thanks" that turns into "Subscribe", a cookie switch that comes back on, a mute button you pressed yourself: it leaves them alone.
+- **Its name can stand in front of anything, and an uh in the middle does no harm.** "Hey TerpPilot, uh, next song."
+- **Programs that ignore keys sent in the background now hear many of them.** The others come to the front for a moment. You are told why the first time, and you are put back where you were.
+- **What you point at stays that thing.** A box that appears under the mouse meanwhile does not get your text, a photo and a document dropped together are each named with what happens to them, and a routine goes on only in its own window.
+- **It uses what stands anywhere on a long page,** not only the part you see, and finds something far up in a long chat several times faster. If it runs out of time, it says how far back it looked.
+- **A round for security and privacy.** Many more kinds of keys, and passwords and codes in six languages, stay out of the logs. An app or a chat on your private list is not asked and not named any more. A spoken yes answers one question only, and one that you can have known of. While others see your screen a reminder only says that there is one; what it is about comes afterwards. A key goes to its own service only, and an address on the internet gets https.
+- **Private things stay private in more places.** "Search my bank statements for rent" no longer goes into the search box of the site in front. An account number in a form is not read out when a step fails. A card number at the end of one part of a long document stays out of the searchable copy. A model from Ollama's cloud gets no window before you have spoken. And if the setup file is empty or gone while TerpPilot runs, your model stays the one on your PC.
+- **Notifications follow you at once.** Leave an app out, or say "stop" or "forget the last ten minutes" while Windows is still looking: what it finds after that is neither read out nor sent to a model.
+- **Less waiting between your last word and the action.** Without a graphics card a short phrase is recognised in about half the time, with nearly as many words right (it was measured with 531 sentences, see [the pull request](https://github.com/OnlyTerp/TerpPilot/pull/59)). Programs that open are noticed sooner, a question for the stronger model is passed on at once, and "turn it down, I can't hear myself think" no longer waits for a model.
+- **With a model on your own PC the first answer after a start comes in about half the time.**
+- **Muse-Glimmer 1.5, Qwen4 35B and Inkling 2 Mini answer sooner,** without you setting anything: the installer and the settings page now let them think only a little first, which was measured to be quicker and as good. What you set yourself stays.
+- **Local models that do not quite do what they are told.** One that thinks aloud although it should not is held to the form of a step from the first request on. One that mixes up "Save" and "Save as", or Invoice 42 and Invoice 142, has to look again. The first click comes sooner when a model spreads a step over several lines.
+- **One broken part no longer takes anything else down.** It costs its own answer only. You are told once which part it is, and `doctor.py` names it with what is wrong.
+- **You can talk sooner after a start, and what is over gives its memory back.** Talk no longer waits for the model for hard questions. A speech model you swapped for another one, the settings window you closed and old steps of undo are let go, and the installer leaves out about 70 MB that nothing uses.
+- **The line that installs TerpPilot, and "update yourself", work also in the first minutes after a release.** GitHub needs a moment until it shows the newest one everywhere. They told you that it had no checksum.
+- **A private window, a quiz answer or a code does not turn up again later.** An agent's job that saw a private window stays hidden in the history, a quiz on a private page leaves nothing in the notes for the next request, and a code you said while teaching a routine is not kept. When your list of private apps cannot be read, everything counts as private until it can.
+- **It can stay open for days.** After your PC slept it comes back by itself, and a question that was open is asked again.
+- Words added to a long mail or note leave its links, its pictures and its end alone, also when you click somewhere else while they are being typed.
+- "Stop" counts from the first moment. Said while it was still pressing on the box, the whole text was typed all the same, and an address could still be opened.
+- **Hanging up and "stop" also end what you had only begun to say.** The last words of a call no longer start something in the next one. A request behind "Hey Terp" that you broke off by hanging up is over. And after "stop" your next sentence is not joined to the half one before it. An add-on that is slow to answer stays stopped as well.
+- Click on another cell while it fills a sheet, and that cell keeps what it has. Before, the rest of the word could go into it.
+- Undo brings back deleted files also when you have deleted a lot since, and while another program is using the Recycle Bin.
+- **Undo leaves alone what you changed yourself since.** What you typed in the box and a file you added to stay as they are. The newest request in the History says what Undo can try to put back, and the small Undo beside the bar stays its full eight seconds.
+- **Stop always frees the model.** If Claude or ChatGPT was running but said nothing any more, every later request waited behind it. After ten seconds it is replaced now.
+- "Undo that" says what cannot be taken back, such as forms that went out, and no longer undoes something older instead.
+- **The end of a sentence counts for the short commands as well.** "Search for lunch spots on Maps", "search the files on my laptop for payroll" and "search for bread recipes later" no longer end up in the search box of the page in front. "Stopp amal", "Fermati un attimo" and others stop a job too, and "wait, not that one" belongs to the job that is running.
+- After a crash in the middle of a long list, the question before the next try says how many of its rows went into that form already.
+- **A number in a name is that number.** Invoice 142 is not opened or read out when you said invoice 42, the timer for room 120 goes on when you cancel the one for room 12, and a tab, an app, a watch or an entry on a list called 2.3 is not taken for 2.2. A message from rider142 is not read out when you ask for rider42.
+- **A tick is not a save.** "Choose Friday, set the note to lunch and save it" could end with "Saved" although Save was never pressed. It checks that now when there was a tick or a choice among the steps as well, and also whether the last field you named is still empty.
+- "Copy for a report" says where in the program it went wrong, with the version. It never holds a name, a path or a text of yours.
+- It only plays 2048 on a page that is a 2048.
+- It understands more of how people talk, in six languages: words taken back, several requests in one breath, half sentences, stutters, an accent, spoken addresses, "one point five hours". A television in the room holds it up for less long. No real voices were used to check this, only written sentences.
+- With ElevenLabs as the ears, the names you put under "Your words" in the settings are sent there as hints. Before, only names from the window in front were. What is in `words.txt` and your notes stays on your PC.
+- **Speech servers that want a key.** Write the name of a Windows variable beside the address, never the key itself: [how to](docs/LOCAL.md#4-give-it-a-better-voice-or-other-ears). A server on this PC also gets the names from the window in front, as the ears on this PC do, so "click Kubek" is spelled right. A server elsewhere gets them only if you say so.
+- More programs that let others onto your PC are only opened after your yes, among them Parsec, NoMachine and LogMeIn.
+- "Put this there" also takes a drawing to your other screen, a lesson finds a box by the plain words beside it, and a broken line in the log of the last call no longer keeps the next one from opening.
+- The e-mail address of your Claude account is only typed or passed on after your yes.
+- Jobs that need several looks at a web page go on sooner. It notices when a page has stopped changing instead of waiting a fixed time, and when the page changes while it is thinking, it looks again instead of pressing on the old one.
+- Uninstalling, repairs and downloads: of two programs with one name it takes the one you chose, a repair that you stop does not begin, and a download that is still being written is not called done.
+- On a busy PC the second half of a sentence could be put aside and never come back.
+- "Hello? Are you still on it?" while it works is answered at once with how far it is. It was taken for a new request before, and waited in line.
+- A message in quotes stays one message, in all six languages: the end of "Message Sam «I'm ready, then open Spotify»" is no order. "Thanks" at the end of a message stays in it as well.
+- Asked for something that was so already, like a window that is on that monitor, it now tells you. Before, nothing moved and nothing was said.
+- "Pause the music", "next song" and "louder" work at once while something else is being done, instead of after it.
+- **An update no longer fails because its plan is being read** at the moment it is written, by a virus scanner for one. It waits up to two seconds for that.
+- "Mute" right after "unmute" is a new request. It was taken for the same one heard twice.
+- Lists, counts and notes keep what you said: half a dozen eggs off two dozen leaves eighteen, "No, sixteen" asks which row you mean, and "take a note: two more chapters" keeps its "more".
+- "Doom scroll for me" and "scroll through my feed" begin at once, without asking a model.
+- **Lists arrive whole in editors that make them by themselves.** Many show a dot for a dash and begin the next line with its sign on their own. Before, the signs stood there twice, or it said that the text had not arrived although it had.
+- **"Sent" is not said too early.** A message that is still queued or uploading after ten seconds, or that a chat puts back into the box a moment later, does not count as sent. If the page gives no sign at all, a second try does not put the same words into the same box again.
+- **Chrome, more careful.** A key that is held stops when you go to another box. "Stop" in the middle of a long text ends it at that letter. A window behind another one is woken before a press, so "Next" is not pressed when it says "Send" by now. "Scroll until you see the lighthouse" also finds rows that load at once, and "reply that Thursday works" stops when two open drafts look the same.
+- **The bar says how it ended and what helps.** A check, a question mark when it could not see whether it worked, a cross, or a square when you stopped it. Every failure has the button for just that: Windows' microphone page, Try again, Sign in, Type or the voices. A thin line shows how far a list, a routine or a lesson is, and with the mouse on the bar you see what you asked and the last steps.
+- **A small Undo beside the bar** for a few seconds after something that can be taken back. It does what "undo that" does, says what it takes back, and says so when it did nothing.
+- **A question can be judged in a second.** What it does, to whom and for how much stand out, and it says how many lines there are still to read.
+- **A click that was meant for Stop no longer answers a question.** Yes stands where Stop was, so a click there counts only once the mouse has moved. "Be quiet" together with something else leaves an open question open as well.
+- Short sounds when a call is open and nobody says it aloud: it needs you, it is done, it did not work.
+- In TerpPilot's window, Remove and Forget ask once more, long lists start short, and History can show only what went wrong. All of it can be read with a screen reader, in a contrast theme and at twice the size.
+- **Changing or forgetting one note touches only that note,** also when two long ones begin alike. A corrected birthday takes the place of the old one, and a no behind a greeting is a no to a suggested routine too.
+- **A hunt through the whole program for mistakes.** More than a hundred and fifty were made to happen first and then repaired, each with a test of its own. The ones you would have noticed most:
+- Settings, routines, plans, timers, calendars, window layouts and sticky notes could be gone, or start again from the first day, when a virus scanner looked at their file just as the PC started. It tries again for a moment now, and never writes over a file that it could not read.
+- **Forgetting also reaches what was only half saved:** copies left by a save that broke off, a sticky note that another program held at the start, and the second copy of a skill. One damaged note no longer keeps the rest from going.
+- "Stop", a yes or no, and what you type work while a call is still coming up. What you had asked for before a call dropped is no longer let go when the next one is slow to start.
+- Routines do the steps you named: "only step one and not step two", amounts such as .50 and -5, and "repeat click Next twenty five times". A routine that waits stops when its time is up or its document is closed.
+- On a PC in Russian, Japanese or another script that is not Latin, apps, windows, headphones and videos were mixed up, and the wrong file could be attached.
+- On the phone, a step shows once, and the answer comes in the language you chose.
+- Numbers as half of the world writes them: 3,5 in a chart was drawn as 35, a right sum such as "1.25 x 1.25 = 1.5625" was marked as wrong in a letter, and a sheet that turned 1,5 into 15 was told as filled in.
+- **Totals that say what they would leave out.** Before it adds up a column, it tells you when a price in it is only text, when an earlier total stands in the middle, and when a count or a maximum is there already. Values that would go past the cells you named are not written. An amount like 12.50 that is too long for a box in a PDF is left out and no longer shortened to 1250. A meeting on two calendars keeps you busy if only one of them says "free".
+- "Tomorrow from six to ten am" is the morning, "1:20 h" of a recording is an hour and twenty minutes, and a "stop" at the very end of a job no longer slows down the next one.
+- "Am I free tonight from one to seven" is about the coming night, and a total that lacks a zero is not "corrected" to nonsense.
+- A time that it understands only halfway, such as "in two business days at nine", goes to the model whole. And your day, a calendar entry or the weather says so when a part could not be read.
+- Calendars: "this one and all that follow", moved in Outlook, stands on its new days, and rules for the last week of December, every hour or a time zone of their own are read right.
+- **"Back up my documents" starts the plan for just that,** not one that holds more. "Check my documents backup" compares every copy with its original, and an update stops when you have changed one of its files meanwhile.
+- "You do the rest" writes a birthday of 85 as 1985, and a price of .75 stays .75.
+- "Start recording" tells you when the recording is paused, and "unmute my mic" opens every microphone it had muted in OBS.
+- Captions stop at once and follow the meeting instead of a video beside it. A tutorial leaves alone another video that you open in its tab.
+- A backup keeps the copy it had when a virus scanner holds the new one, and undo says so when a backup's time is over.
+- **Your last change counts, in a backup and in undo.** A file that you save again within two seconds, with the same length, is no longer taken for unchanged by a backup, except in a few rare cases. "Tidy up my downloads" keeps a zip if you changed what came out of it. And undo leaves alone what you changed yourself since: a copied file, the format of an Excel cell, a number in a table. After a "stop" in the middle of a long text, "undo that" takes the last letters out, too.
+- A key of another service that you name to the setup moves to that service. In a hotel's Wi-Fi you are told to sign in there first, not to switch the router off.
+- "What came in" leaves out what is settled by now. The Usage page counts no night with the lid closed as a call.
+- Dictation: ".NET", "C++" and "vitamin A" stay as you said them, and a word of your own beside a small one no longer swallows it.
+- Dictation: a name in your word list may end in 's, "it is minus five, no, two" stays as you said it, and tidying up never makes 5 out of -5 or £25 out of $25. A price with a comma, such as 12,50 €, is read out with its cents.
+- A check of your text says what it could not check, an invoice number is no amount, and stop ends a rewrite that has not begun. Of two saved texts with names that begin alike you get the one you named.
+- Undo, or an agent, that moved a file which was open in another program left a second copy of it.
+- The file you named is the one that is saved, attached or joined: "Join demo.mov and demo.mp4" joins the two, a yes to replacing one file counts for that one only, and a scan of several pages is not made smaller by losing some.
+- Without Cua Driver, the part that clicks and types, TerpPilot did not start at all. Now it talks, and says what is missing when a window is needed.
+- The guides were checked against the program sentence by sentence, above all what leaves your PC and what needs your yes. A page plays four recorded test runs again, one of them a mistake: [docs/demo](docs/demo/index.html).
+
+### Known gaps
+
+- Once in forty runs of its tests, a spoken correction in a web page did not go through: the words from before stayed in the box, nothing wrong was typed. The reason is not known yet.
+- It asks a little more often than before, above all while something else is speaking on the PC. A voice much like yours, as loud as you, can still pass for you.
+- No native speaker has checked the five languages yet, and most words on the bar and in Settings stay English.
+- Firefox, Brave, Vivaldi and Opera were tried in their newest versions, each with a new profile on a fresh Windows. Not tried: tabs in groups, pinned tabs, a split view, Zen and Arc. Please [tell us](https://github.com/OnlyTerp/TerpPilot/issues) how it does in yours.
+- While you work in one window of Firefox, it does not type into another one: Firefox would give you those letters. Whole texts for a box, presses and scrolling still work there, and it tells you what has to wait. For your stream title and a whole Google sheet, the window it needs comes to the front for a moment, but not while others see your screen.
+- In Firefox, a PDF on a website is read only as far as Firefox has drawn it, and YouTube's live chat cannot be read. What you had marked there before TerpPilot looked at the window for the first time is not known to it: mark it once more.
+- Windows Terminal was tried with a stand-in. Git Bash is read from its picture, so a letter can be wrong.
+- Screen sharing was tried for real in Chrome only. Zoom, Teams, Discord and Firefox are recognised by their windows, and it takes about two seconds.
+- Counting cannot tell voices apart: what somebody else in the room says clearly is counted too.
+- The Minecraft teammate can lose you, and a hard fight at night can kill it. The newest way it takes cover was tried in a made-up world only.
+- Captions were tried with computer-made speech. English came out right, Spanish into English about four words in five, and when you do not name the language it often guesses wrong: so name it, as in "translate this Spanish stream into English". It only translates into English.
+- Updating itself was tried with a stand-in for GitHub. This is the first version that can do it, so the next release will be its first real one.
+- Backups were tried on folders of one drive, not on a real external one. Windows runs them only while you are signed in. One earlier version of each file is kept.
+- "Test me" leaves out words that stand in more than 8 places on the page, and on long pages the first question can take several seconds.
+- A change of mind is noticed between steps, not in the middle of a long one such as a drawing.
+- It cannot change the brightness of a laptop's own screen, only of a screen on a cable that allows it. It tells you so when you ask.
+- Missed plans and long sleeps were tried with a made-up clock and Windows' own messages, not with a PC that really slept.
+- The new kinds of steps in a routine were tried in code with a made-up PC, not yet by voice on a real one. Nobody who grew up with the other five languages has checked their words.
+- The phone page was tried in a browser made to look like a phone, not yet on a real iPhone or Android phone, and nobody has spoken into one. Windows may ask once whether Python may be reached from your network: without a yes there, the phone cannot find the PC.
+
+### Thanks
+
+- [giBiLatoR](https://github.com/giBiLatoR) for Firefox, which is worked like Chrome now, for keys that arrive once and as they were meant, also while you hold ctrl or shift for something else, for lists that stay as you wrote them in chats and editors, for messages to an AI that count as sent once they stand there, for going back at once in other apps, in every language of Windows, for the threads of T3 Code, and for measuring ten small local models and publishing the bad results as well.
 
 ## 0.4.22
 

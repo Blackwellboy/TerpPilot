@@ -27,12 +27,19 @@ GUARD = [n for n in vars(Pc) if n.startswith("put_") or n in ("admin", "again", 
 class World(Pc):
     """What is read comes from `is_`, what is changed goes there. works=False: Windows does it, and it does not help."""
     def __init__(self, **k):
-        self.did, self.works, self.no, self.on_admin, self.elevated = [], True, None, None, False
+        self.did, self.works, self.no, self.on_admin, self.elevated, self.account = [], True, None, None, False, ""
         self.is_ = copy.deepcopy(dict(dict(services=dict(Spooler=(True, "automatic"), WlanSvc=(True, "automatic"), wuauserv=(True, "manual"), Audiosrv=(True, "automatic"), AudioEndpointBuilder=(True, "automatic")), printers=[PDF, hp()], default="HP LaserJet 200",
                              cards=[air()], web="ok", router=(True, 11), out=True, names=True, proxy="", plane=False, radio=True, drops=[], saving=-1, load=dict(cpu=12, top=("chrome.exe", 6, [5]), memory=(40, 16 * 2**30, "chrome.exe", 2 * 2**30), disk=(2e11, 5e11), front="winword.exe", plan=fixit.BALANCED, saver=False, days=2),
-                             pace=(32, 32), past=[], restart=False, free=1e11, paused=0, volume=(40, False), devices=[("Speakers", True)], levels=(), front="spotify.exe", peak=0), **k))
+                             pace=(32, 32), past=[], restart=False, free=1e11, paused=0, volume=(40, False), endpoint="speaker-1", devices=[("Speakers", True)], sessions=("session-1",), levels=(), front="spotify.exe", peak=0), **k))
     def service(self, name): return self.is_["services"].get(name)
-    def printing(self): up = self.service("Spooler")[0]; return dict(service=self.service("Spooler"), printers=[dict(x) for x in self.is_["printers"]] if up else [], default=self.is_["default"])
+    def printing(self):
+        def stamped(x):
+            jobs = [dict(JobId=i+1, Submitted=x.get("submitted", 100), Status=status) for i, (status, age) in enumerate(x["jobs"])]
+            info = dict(pPrinterName=x["name"], pPortName=x.get("port", "USB001"), pDriverName="Laser", cJobs=x.get("count", len(jobs)),
+                        Status=x["status"], Attributes=0x400 if x["offline"] else 0)
+            return dict(x, stamp=fixit.queue_stamp(info, jobs))
+        up = self.service("Spooler")[0]
+        return dict(service=self.service("Spooler"), printers=[stamped(x) for x in self.is_["printers"]] if up else [], default=self.is_["default"])
     def network(self): return dict({n: self.is_[n] for n in ("cards", "web", "router", "out", "names", "proxy", "plane", "radio")}, service=self.service("WlanSvc"))
     def web(self): return self.is_["web"]
     def cards(self): return self.is_["cards"]
@@ -44,10 +51,15 @@ class World(Pc):
     def born(self, pids): return [(p, 1.0) for p in pids]
     def pace(self, who): return self.is_["pace"][:len(who)]
     def updates(self): return dict({n: self.is_[n] for n in ("past", "restart", "free", "paused")}, service=self.service("wuauserv"))
-    def volume(self): return self.is_["volume"]
-    def levels(self, exe): return self.is_["levels"]
-    def playing(self): return dict({n: self.is_[n] for n in ("volume", "devices", "levels", "front", "peak")}, services={n: self.service(n) for n in ("Audiosrv", "AudioEndpointBuilder")})
+    def volume(self, endpoint=None):
+        if endpoint and endpoint != self.is_["endpoint"]: raise Trouble(fixit.CHANGED)
+        return self.is_["volume"]
+    def levels(self, exe, sessions):
+        if self.is_["sessions"] != sessions: raise Trouble(fixit.CHANGED)
+        return self.is_["levels"]
+    def playing(self): return dict({n: self.is_[n] for n in ("volume", "endpoint", "devices", "sessions", "levels", "front", "peak")}, services={n: self.service(n) for n in ("Audiosrv", "AudioEndpointBuilder")})
     def trusted(self): return self.elevated
+    def borrows(self): return self.account
 
     def does(self, what, then, admin=False):
         self.did.append(what)
@@ -60,14 +72,20 @@ class World(Pc):
     def put_card(self, index, on): self.does(f"card {index} {on}", lambda: self.is_.update(cards=[dict(x, state=2 if on else 0) if x["index"] == index else x for x in self.is_["cards"]], web="ok" if on else "none", names=on), True)
     def new_card(self, index): self.does(f"new card {index}", lambda: self.is_.update(web="ok", router=(True, index), out=True, names=True), True)
     def put_saving(self, id, index, to): self.does(f"saving {to}", lambda: self.is_.update(saving=to), True)
-    def put_printer(self, name, do): self.does(f"printer {do}", lambda: self.printers(name, **(dict(status=int(do == "pause")) if isinstance(do, str) else dict(offline=do))))
+    def put_printer(self, name, do, stamp):
+        fixit.check_printer(fixit.about(self, name)["stamp"], stamp, do)
+        self.does(f"printer {do}", lambda: self.printers(name, **(dict(status=int(do == "pause")) if isinstance(do, str) else dict(offline=do))))
     def put_default(self, name): self.does(f"default {name}", lambda: self.is_.update(default=name))
     def flush(self): self.does("flush", lambda: self.is_.update(names=True, web="ok"))
     def put_proxy(self, on): self.does(f"proxy {on}", lambda: self.is_.update(proxy="127.0.0.1:8888" * bool(on)))
     def put_plan(self, to): self.does(f"plan {to}", lambda: self.is_["load"].update(plan=to))
     def put_pace(self, who, to): self.does(f"pace {to}", lambda: self.is_.update(pace=to))
-    def put_levels(self, exe, to): self.does(f"levels {to}", lambda: self.is_.update(levels=to))
-    def put_volume(self, to): self.does(f"volume {to}", lambda: self.is_.update(volume=to))
+    def put_levels(self, exe, to, sessions, expected):
+        if self.levels(exe, sessions) != expected: raise Trouble(fixit.CHANGED)
+        self.does(f"levels {to}", lambda: self.is_.update(levels=to))
+    def put_volume(self, to, endpoint, expected):
+        if self.volume(endpoint) != expected: raise Trouble(fixit.CHANGED)
+        self.does(f"volume {to}", lambda: self.is_.update(volume=to))
     def fresh_downloads(self): self.does("fresh downloads", lambda: None, True); return r"C:\Windows\SoftwareDistribution\Download.old-1"
     def admin(self, *a): raise AssertionError(f"the real thing was reached: {a}")
 
@@ -138,7 +156,35 @@ TELLS = [
 ]
 
 
+def changed_while_asking():
+    for change in (dict(sessions=("replacement",)), dict(levels=((.95, True),)), dict(sessions=None)):
+        w = World(levels=((.1, True),))
+        out = rig(w, yes=lambda n: w.is_.update(change) or True).go("no sound")
+        check("an app with a new mixer session or volume needs its own yes", not w.did and "changed" in out["say"], out)
+    w = World(printers=[hp(jobs=[(2, 12)])])
+    out = rig(w, yes=lambda n: w.is_["printers"][0].update(submitted=101) or True).go("nothing prints")
+    check("a different stuck job cannot restart the spooler on the old yes", not w.did and "changed" in out["say"], out)
+    for how in (dict(volume=(90, True)), dict(devices=[("Headphones", True)]), dict(endpoint="speaker-2")):
+        w = World(volume=(15, True)); r = rig(w, yes=lambda n: w.is_.update(how) or True); out = r.go("no sound")
+        check("a yes to 15 percent on the speakers is only for that", not w.did and "changed" in out["say"], (r.asked, w.did, out))
+    for how in (dict(volume=(15, True)), dict(endpoint="speaker-2")):
+        w = World(volume=(90, True)); read = w.volume
+        w.volume = lambda *a: w.is_.update(how) or read(*a)
+        out = rig(w).go("no sound")
+        check("the last read catches a device or level change even after the second diagnosis", not w.did and "changed" in out["say"], out)
+    for state in (dict(status=1), dict(offline=True)):
+        for change in (dict(submitted=101), dict(port="USB002"), dict(count=51)):
+            w = World(printers=[hp(jobs=old(1), **state)])
+            out = rig(w, yes=lambda n: w.is_["printers"][0].update(change) or True).go("nothing prints")
+            check("same count, replaced job or printer, or an incomplete queue: no release", not w.did and "changed" in out["say"], (change, out))
+        w = World(printers=[hp(**state)]); write = w.put_printer
+        w.put_printer = lambda *args: w.is_["printers"][0].update(jobs=old(1)) or write(*args)
+        out = rig(w).go("nothing prints")
+        check("a new job between the last read and the write is not printed", not w.did and "changed" in out["say"], out)
+
+
 def broken():
+    changed_while_asking()
     seen = set()
     for name, says, how, cause, ask, did, after, back in CASES:
         w = World(**how); r = rig(w); out = r.go(says); text = out["say"]
@@ -153,11 +199,29 @@ def broken():
         w = World(**how); r = rig(w); out = r.go(says); check(f"{name}: told, nothing asked, nothing done", cause in out["say"] and not r.asked and not w.did and not r.L.brain.asked and out["status"] == "done", (out, r.asked, w.did))
 
 
+def stop_before_repair():
+    w = World(printers=[hp(jobs=[(2, 12)])]); r = rig(w); read = w.printing
+    w.printing = lambda: (r.asked and r.fix.stop()) or read()
+    out = r.go("nothing prints"); check("stop while looking again prevents the restart", not w.did and "left it" in out["say"], (w.did, out))
+    w = World(volume=(40, True)); r = rig(w); read = w.volume
+    w.volume = lambda *a: r.fix.stop() or read(*a)
+    out = r.go("no sound"); check("stop at the last reading leaves the sound muted", not w.did and "left it" in out["say"], (w.did, out))
+
+
+def partial_repair():
+    w = World(**services(Spooler=(False, "disabled"))); r = rig(w)
+    w.put_service = lambda name, to: w.is_["services"].update({name: (False, "automatic")})
+    out = r.go("my printer is gone")
+    check("Windows changed how it starts but did not start it: he hears that only part changed", "part" in out["say"] and "did not change" not in out["say"] and "runs again" not in out["say"], out)
+
+
 def care():
     """The yes, the second time, and what does not go as it should."""
+    stop_before_repair()
     how = services(Spooler=(False, "automatic"))
     real, fixit.until = fixit.until, lambda test, wait, every=.1: real(test, min(wait, .3), .05)
     try:
+        partial_repair()
         w = World(**how); w.works = False; r = rig(w); out = r.go("my printer is gone"); check("it does not help: he is told, and it is not tried again", len(w.did) == 1 and "did not change" in out["say"] and len(r.asked) == 1 and "runs again" not in out["say"], (out, w.did))
         w = World(web="none", names=None); w.works = False; r = rig(w); out = r.go("no internet"); check("a restart that does not help: told, with what is left to try", w.did == ["flush"] and "did not help" in out["say"] and "router" in out["say"], out)
         w = World(**how); w.no = "Windows asked for your permission and got no yes, so nothing was changed"; r = rig(w); out = r.go("my printer is gone"); check("he says no to Windows: nothing changed, one try", len(w.did) == 1 and "got no yes" in out["say"], out); w.did.clear(); r.go("undo that"); check("   and there is nothing to undo", not w.did, w.did)
@@ -285,9 +349,34 @@ def real():
     check("nothing is different", had == state(), (had, state()))
 
 
+def signin():
+    """The real look at the network, at a server on this PC that answers the way a hotel's does."""
+    import threading, urllib.request
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    class Hotel(BaseHTTPRequestHandler):
+        code, more, body = 200, {}, b"Microsoft Connect Test"
+        def log_message(self, *a): pass
+        def do_GET(self):
+            self.send_response(Hotel.code)
+            for k, v in dict(Hotel.more, **{"Content-Length": len(Hotel.body)}).items(): self.send_header(k, str(v))
+            self.end_headers(); self.wfile.write(Hotel.body)
+    s = ThreadingHTTPServer(("127.0.0.1", 0), Hotel); threading.Thread(target=s.serve_forever, daemon=True).start(); at = f"127.0.0.1:{s.server_port}"
+    was = urllib.request.OpenerDirector.open
+    here = lambda url: url.replace("http://www.msftconnecttest.com", "http://" + at) if isinstance(url, str) else url
+    urllib.request.OpenerDirector.open = lambda self, url, *a, **k: was(self, here(url), *a, **k)
+    p = Pc(); p.stays = lambda: False
+    try:
+        for name, code, more, body, want in (("the real page", 200, {}, b"Microsoft Connect Test", "ok"), ("a page of its own in its place", 200, {}, b"<html>Welcome", "login"),
+                                             ("sent on to a page whose certificate nobody trusts", 302, dict(Location=f"https://{at}/login"), b"", "login"), ("511, sign in first", 511, {}, b"<html>", "login"),
+                                             ("a page that says 403", 403, {}, b"<html>", "login"), ("a proxy that gets no further", 502, {}, b"", "none")):
+            Hotel.code, Hotel.more, Hotel.body = code, more, body; got = p.web(); check(f"a network's sign-in page, {name}: {want}", got == want, got)
+    finally:
+        urllib.request.OpenerDirector.open = was; s.shutdown(); s.server_close()
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["real"]: real()
-    else: words_(); broken(); care(); under(); session()
+    else: words_(); signin(); broken(); care(); under(); session()
     print(f"{sum(good)}/{len(good)}", flush=True)
     import os, psutil
     for p in psutil.Process().children(recursive=True):

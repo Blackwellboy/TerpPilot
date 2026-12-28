@@ -51,6 +51,7 @@ do(act="start", minutes=1)
 old = real.end
 real.ring(5)
 real.up(old)
+real.up(real.end)                               # only a look at the clock, which has some minutes to go
 assert len(host.aloud) == 1 and "Notifications are back on" in do(act="end") and q.value is None
 fails("no focus time", dict(act="left"))
 fails("between one minute", dict(act="start", minutes=0.2))

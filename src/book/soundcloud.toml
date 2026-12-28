@@ -1,0 +1,51 @@
+name = "SoundCloud"
+says = ["soundcloud", "sound cloud"]
+site = ["soundcloud.com"]
+tried = false
+sources = ["https://help.soundcloud.com/hc/en-us/articles/115003570748-Anatomy-of-SoundCloud", "https://help.soundcloud.com/hc/en-us/articles/360019252753-Search-Your-Likes", "https://raw.githubusercontent.com/futo-org/grayjay-plugin-soundcloud/master/src/script.ts", "https://raw.githubusercontent.com/iMeanAI/WebCanvas/main/data/example/example_130.json", "https://raw.githubusercontent.com/R74nCom/R74n-Main/HEAD/sitesearch/search_engines.js"]
+note = "Playlists are called sets in addresses. The user's own likes have a search of their own at the top right of soundcloud.com/you/likes; the main search looks through all of SoundCloud."
+
+[[place]]
+say = ["likes", "liked tracks", "liked songs"]
+url = "https://soundcloud.com/you/likes"
+
+[[place]]
+say = ["playlists", "playlist list"]
+url = "https://soundcloud.com/you/sets"
+
+[[place]]
+say = ["library"]
+url = "https://soundcloud.com/you/library"
+
+[[place]]
+say = ["feed"]
+url = "https://soundcloud.com/feed"
+
+[[place]]
+say = ["history", "listening history"]
+url = "https://soundcloud.com/you/history"
+
+[[place]]
+say = ["following", "following list"]
+url = "https://soundcloud.com/you/following"
+
+[[place]]
+say = ["home", "discover", "discover page"]
+url = "https://soundcloud.com/discover"
+
+[[find]]
+say = ["tracks", "songs"]
+main = true
+url = "https://soundcloud.com/search/sounds?q={}"
+
+[[find]]
+say = ["people", "artists"]
+url = "https://soundcloud.com/search/people?q={}"
+
+[[find]]
+say = ["playlists"]
+url = "https://soundcloud.com/search/sets?q={}"
+
+[[find]]
+say = ["albums"]
+url = "https://soundcloud.com/search/albums?q={}"

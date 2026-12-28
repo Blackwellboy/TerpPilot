@@ -1,0 +1,46 @@
+name = "build"
+about = "Runs a project's own tests, build, lint and type check in the background, after a yes to the exact command, and tells you what came of it: how many failed, which ones, and the first error with its file and line. One run at a time, 30 minutes at most unless you say more."
+author = "TerpPilot"
+version = "0.1"
+
+# windows: which project is meant stands in the title of the editor, or in the terminal's prompt. files: package.json and its kind say how a project is tested, and which
+# project you named is kept in the add-on's own folder. programs: starts the test or build command, and ends it with all it started. speak: says when it is done.
+# private: names of tests and error messages are nobody else's business, so they stay out of the logs. (What it says by
+# itself when a run is over is said like everything else, and can stand in the log of that call.)
+may = ["windows", "files", "programs", "speak", "private"]
+
+[[try]]
+say = "Run the tests for the parser."
+do = "build"
+
+[[try]]
+say = "Build this project and tell me when it's done."
+do = "build"
+
+[[try]]
+say = "Lint this project."
+do = "build"
+
+[[try]]
+say = "Run only the tests that failed."
+do = "build"
+
+[[try]]
+say = "Run the type checker in the folder shop."
+do = "build"
+
+[[try]]
+say = "Test my microphone."
+do = ""
+
+[[try]]
+say = "Build me a playlist for running."
+do = ""
+
+[[try]]
+say = "Run a speed test."
+do = ""
+
+[[try]]
+say = "Tell me when the download is done."
+do = ""

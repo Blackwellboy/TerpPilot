@@ -1,19 +1,20 @@
 """ElevenLabs Scribe v3 Live as the ears: the best listener he can choose, told what is on the screen while he speaks.
 
 ears.py still decides on this PC when somebody talks. Only those moments are sent, never the rest of the microphone. With them go up to 100 short names
-from the window in front, so that "click Kubek" is not "click back". What he typed into boxes, his notes and anything that looks like a secret stay here.
+from the window in front and from "Your words" in the settings, so that "click Kubek" is not "click back". What he typed into boxes, his notes and anything that looks like a secret stay here.
 No answer in time, no key or no internet: the model on this PC has heard the same sound and is used instead, so he is never left without ears.
 """
 import asyncio
 import base64
-import os
 import re
 import threading
 import time
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import numpy as np
 
+import nearby
+import parts
 import privacy
 import words
 
@@ -52,7 +53,7 @@ def hints(seen):
 
 class Scribe:
     def __init__(self, key=None, where=WHERE, language="en"):
-        self.key, self.where, self.language = key or os.environ.get(KEY, ""), where, language
+        self.key, self.where, self.language = key or parts.key(KEY), where, language
         if not self.key:
             raise RuntimeError(f"there is no ElevenLabs key in {KEY}")
         self.failed, self.took, self.phrase, self.rest_until, self.missed = None, 0.0, None, 0.0, 0
@@ -144,25 +145,63 @@ class Scribe:
 
     async def open(self):
         import aiohttp
-        if self.line and not self.line[0].closed:
-            return self.line[0]
-        await self.hang_up()
+        if self.line and not self.line[0].closed and self.line[2] == self.language:
+            try:
+                await self.sweep(self.line[0])
+                return self.line[0]
+            except Exception:               # it hung up since the last phrase. That is no reason to lose this one
+                pass
+        asyncio.ensure_future(self.hang_up())       # saying goodbye can take seconds
         ask = dict(model_id=MODEL, audio_format=f"pcm_{RATE}", commit_strategy="manual", no_verbatim="true", language_code=self.language, keepalive_interval_ms=5000)
-        web = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, sock_connect=3))
+        at = urlsplit(self.where)
+        way = await asyncio.to_thread(parts.proxy, at.hostname, at.port or (443 if at.scheme == "wss" else 80))        # aiohttp looks for none by itself
+        way = way if way.startswith(("http://", "https://")) else ""         # it cannot speak SOCKS, as from Tor or an SSH tunnel, and would get no answer there. Then straight, as before
+
+        async def elsewhere(*_):
+            raise ConnectionError("ElevenLabs sent me to another address")
+        watch = aiohttp.TraceConfig(); watch.on_request_redirect.append(elsewhere)         # aiohttp would take the key and his voice along to wherever that is
+        web = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, sock_connect=3), trace_configs=[watch])
         try:
-            ws = await asyncio.wait_for(web.ws_connect(f"{self.where}?{urlencode(ask)}", headers={"xi-api-key": self.key}), 4)
+            for through in dict.fromkeys((way or None, None)):
+                try:
+                    ws = await asyncio.wait_for(web.ws_connect(f"{self.where}?{urlencode(ask)}", headers={"xi-api-key": self.key}, proxy=through), 4)
+                    break
+                except aiohttp.ClientProxyConnectionError:         # a VPN that was closed leaves its address behind
+                    pass
         except BaseException:
             await web.close()
             raise
-        self.line, self.told = (ws, web), []
+        self.line, self.told = (ws, web, ask["language_code"]), []
         return ws
 
-    async def send(self, p, names):
+    async def answer(self, ws, wait=None):
+        """The next thing it says. Raises when that is an error, or the end."""
+        said = await ws.receive(wait)
+        if said.type.name != "TEXT":
+            raise ConnectionError("ElevenLabs hung up")
+        said = said.json()
+        kind = said.get("message_type")
+        if kind != "committed_transcript" and "error" in said:
+            raise ConnectionError(f"ElevenLabs: {kind}")        # its own text might have the key in it
+        return said
+
+    async def sweep(self, ws, begun=False):
+        """Takes away what lies there before he is through. Words among it belong to the phrase before, sent twice or late: read as the answer to this one, every
+        later sentence would get the words of the one before it. begun: they may as well be the first half of this one, so nothing on this line can be trusted.
+        Not a shorter wait: Windows counts time in steps of about 15 ms, and with less it gave up before it had looked."""
         try:
-            opening, hinting = asyncio.ensure_future(self.open()), asyncio.ensure_future(asyncio.to_thread(names))
-            ws = await opening
-            left = HOLD if not hinting.done() else 0
-            await asyncio.wait([hinting], timeout=left)
+            while True:
+                if (await self.answer(ws, .02 if begun else .01)).get("message_type") == "committed_transcript" and begun:
+                    raise ConnectionError("ElevenLabs sent words too early")
+        except TimeoutError:
+            pass
+
+    async def send(self, p, names):
+        ws = None
+        try:
+            ws = await self.open()                 # he may go to a private window while the line opens
+            hinting = asyncio.ensure_future(asyncio.to_thread(names))
+            await asyncio.wait([hinting], timeout=HOLD)
             told = hinting.result() if hinting.done() and not hinting.exception() else list(OWN)       # none at all rather than those of another page
             if told != self.told:
                 await ws.send_json(dict(message_type="update_keyterms", keyterms=told))
@@ -171,25 +210,24 @@ class Scribe:
             while not over:
                 piece = await p["sound"].get()
                 over, some = piece is None, some + (piece or b"")
+                if over:
+                    await self.sweep(ws, begun=True)
                 if over or len(some) >= 2 * PIECE:
                     await ws.send_json(dict(message_type="input_audio_chunk", audio_base_64=base64.b64encode(some).decode(), commit=over, sample_rate=RATE))
                     some = b""
             while True:
-                said = await ws.receive()
-                if said.type.name != "TEXT":
-                    raise ConnectionError("ElevenLabs hung up")
-                said = said.json()
-                kind = said.get("message_type")
-                if kind == "committed_transcript":
-                    p["text"] = re.sub(r"\s*[(\[][^)\]]*[)\]]\s*", " ", said.get("text") or "").strip()     # "(laughs)" is not a word of his
+                said = await self.answer(ws)
+                if said.get("message_type") == "committed_transcript":
+                    if not isinstance(said.get("text"), str):           # "" is that he said nothing. This is that it does not say
+                        raise ConnectionError("ElevenLabs sent no words")
+                    p["text"] = nearby.plain(said["text"]).strip()      # "(laughs)" is not a word of his
                     self.failed = None
                     return p["done"].set()
-                if "error" in said:
-                    raise ConnectionError(f"ElevenLabs: {kind}")        # its own text might have the key in it
         except asyncio.CancelledError:
-            asyncio.ensure_future(self.hang_up())
+            if ws:                          # else nothing was sent, and the line may be the next phrase's by now
+                asyncio.ensure_future(self.hang_up())
             raise
         except Exception as e:
             self.note(e)
+            p["done"].set()                 # with no text: the model on this PC is asked, and at once, not after the goodbye
             await self.hang_up()
-            p["done"].set()                 # with no text: the model on this PC is asked

@@ -1,0 +1,20 @@
+<!doctype html><title>Pots & Laces</title><meta charset=utf-8><style>body{font:14px system-ui;margin:0;padding:10px}main{display:flex;gap:16px}aside{width:220px}#grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;flex:1}.t{display:flex;gap:12px}.box{width:14px;height:14px;border:1px solid #555;display:inline-block}s{color:#999}</style>
+<!-- A row of links to sort by, where Price turns round at each press and only an arrow without words shows which way. Filters work at once, a moment later. Groups that are folded up. Everything drawn with divs. -->
+<h1>Shoes</h1><div class=t><span>Sort by</span><a href="#" data-s=best>Best match</a><a href="#" data-s=price>Price</a><a href="#" data-s=new>Newest</a><a href="#" data-s=stars>Rating</a></div><div id=chips class=t></div><main><aside id=side></aside><div><p><b id=many></b> <span>products found</span></p><div id=grid></div></div></main>
+<script src=sift-shop.js></script><script>
+document.querySelectorAll('[data-s]').forEach(a => a.onclick = e => { e.preventDefault(); const k = a.dataset.s; st.sort = k == 'price' ? (st.sort == 'high' ? 'low' : 'high') : k; say('sort ' + st.sort); later() })      // the first press gives the dearest first
+const later = () => setTimeout(draw, 350)
+const fold = (name, body, open) => { const d = el(`<div><h3><button aria-expanded=${!!open}>${name}</button></h3><div ${open ? '' : 'hidden'}></div></div>`), b = d.lastElementChild; b.append(...body); d.querySelector('button').onclick = e => { b.hidden = !b.hidden; e.target.setAttribute('aria-expanded', !b.hidden); say('fold ' + name) }; side.append(d) }
+const tick = (k, v) => { const d = el(`<div role=checkbox tabindex=0 aria-checked=false><span class=box></span> ${v}</div>`); d.onclick = () => { flip(k, v); d.setAttribute('aria-checked', st.on[k].includes(v)); say(`${k} ${v} ${st.on[k].includes(v)}`); later() }; d.v = v; return d }
+side.append(el('<h2>Refine</h2>'))
+{ const d = el('<label><input type=checkbox> Free delivery</label>'); d.firstChild.onchange = e => { st.free = e.target.checked; say('free ' + st.free); later() }; side.append(d) }
+fold('Colour', COLOURS.map(c => tick('colour', c)), true)
+fold('Size', SIZES.map(s => { const b = el(`<button aria-pressed=false>${s}</button>`); b.onclick = () => { flip('size', s); b.setAttribute('aria-pressed', st.on.size.includes(s)); say('size ' + s); later() }; return b }))
+fold('Rating', [4, 3].map(n => { const d = el(`<label><input type=radio name=r> ${n}+ stars<br></label>`); d.firstElementChild.onchange = () => { st.stars = n; say('stars ' + n); later() }; return d }))
+fold('Brand', BRANDS.map(b => tick('brand', b)))
+const draw = () => { const l = shown(); many.id; document.getElementById('many').textContent = l.length; const on = Object.entries(st.on).flatMap(([k, a]) => a.map(v => [k, v]))
+  chips.innerHTML = on.map(([k, v]) => `<button aria-label="Remove filter: ${v}" onclick="off('${k}','${v}')">${v} <span>✕</span></button>`).join('') + (on.length ? '<a href="#" onclick="say(\'clear\');for(const [k,v] of Object.entries(st.on).flatMap(([k,a])=>a.map(v=>[k,v])))off(k,v);return false">Clear all</a>' : '')
+  grid.innerHTML = l.slice(0, 16).map(g => `<div><a href="#p${g.n}">${g.name}</a><div>£${g.price.toFixed(2)} <s>£${(g.price * 1.2).toFixed(2)}</s></div></div>`).join('') }
+const off = (k, v) => { flip(k, v); say('off ' + v); document.querySelectorAll('[role=checkbox]').forEach(d => d.v == v && d.setAttribute('aria-checked', false)); document.querySelectorAll('[aria-pressed]').forEach(d => d.textContent == v && d.setAttribute('aria-pressed', false)); draw() }
+draw()
+</script>

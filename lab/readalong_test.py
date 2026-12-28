@@ -1,0 +1,225 @@
+"""Being read to: "read the next paragraph", "that again", "read from here", "how much is left", and "speak slower" as a setting that lasts.
+
+    python lab/readalong_test.py        no sound, no window, no model. The voice, the pages and the text boxes are pretend ones
+"""
+from here import LAB, ROOT, SCRATCH
+import sys, tempfile, threading, time, types
+from pathlib import Path
+sys.path[:0] = [ROOT, LAB]; sys.stdout.reconfigure(encoding="utf-8")
+import numpy as np
+import access, choices, gaming, listen, parts, pc, readalong, reflex, speech, words
+bad, clock = [], time.perf_counter
+parts.FILE, parts.NOW = Path(tempfile.mkdtemp()) / "setup.toml", None            # nobody's own setup is touched
+
+
+def check(what, ok, more=""):
+    print("PASS" if ok else "FAIL", what, "" if ok else more, flush=True)
+    bad.append(what) if not ok else None
+def until(f, wait=8):
+    end = clock() + wait
+    while not (x := f()) and clock() < end: time.sleep(.01)
+    return x
+def trouble(do, *a):
+    try: return f"no trouble, but {do(*a)!r}"
+    except pc.Trouble as e: return str(e)
+
+
+# ---- his words -------------------------------------------------------------------
+read = lambda **k: dict(do="listen", act="read", **{"from" if a == "from_" else a: b for a, b in k.items()})
+ANY = {"Read what is selected.": read(from_="marked"), "read me what I have highlighted": read(from_="marked"), "can you read the selected text out loud": read(from_="marked"), "read the selection": read(from_="marked"),
+       "Read from here.": read(from_="here"), "read from the cursor": read(from_="here"), "start reading from here": read(from_="here"), "read from where the cursor is": read(from_="here"), "read on from here": read(from_="here"),
+       "read the next paragraph": read(to="next paragraph"), "Read me the previous paragraph, please.": read(to="previous paragraph"), "read this paragraph": read(to="this paragraph"), "read the last sentence": read(to="last sentence"), "read the next sentence": read(to="next sentence")}
+LATER = {"read that again": read(to="again"), "read it once more": read(to="again"), "read that sentence again": read(to="last sentence"), "read that paragraph again": read(to="again paragraph"), "repeat that sentence": read(to="last sentence"), "how much is left?": dict(do="listen", act="left", aloud=True),
+         "how much is left to read": dict(do="listen", act="left", aloud=True), "how much longer is it" : None, "how far along are we": dict(do="listen", act="left", aloud=True), "next paragraph": read(to="next paragraph"), "go back a sentence": read(to="previous sentence"), "read it from the beginning": read(from_="start"), "read the last paragraph": read(to="previous paragraph")}
+ONLY = {"pause": dict(do="listen", act="stop"), "say that again": read(to="again"), "skip this paragraph": read(to="next paragraph"), "skip that sentence": read(to="next sentence")}
+plain = reflex.plain
+for t, want in ANY.items(): check(t, readalong.asks(plain(t)) == want, readalong.asks(plain(t)))
+for t, want in LATER.items():
+    check(f"after a reading: {t}", readalong.asks(plain(t), since=20) == want, readalong.asks(plain(t), since=20)); check(f"not without one: {t}", readalong.asks(plain(t)) is None, readalong.asks(plain(t)))
+for t, want in ONLY.items(): check(f"while it reads: {t}", readalong.asks(plain(t), True, 0) == want and (t.startswith("skip") or not readalong.asks(plain(t), since=20)), readalong.asks(plain(t), True, 0))
+check("without a window there is no cursor", not readalong.asks("read from here", there=False) and not readalong.asks("read what is selected", there=False))
+SPEAK = {"Speak slower.": dict(speed="slower"), "read slower": dict(speed="slower"), "talk a bit faster please": dict(speed="faster", by="little"), "speak much slower": dict(speed="slower", by="much"), "can you speak more slowly": dict(speed="slower"), "talk slower from now on": dict(speed="slower"),
+         "Speak louder": dict(loud="louder"), "talk quieter": dict(loud="quieter"), "speak up": dict(loud="louder"), "talk more quietly": dict(loud="quieter"), "turn your voice down": dict(loud="quieter"), "you talk too fast": dict(speed="slower"), "you're speaking way too slow": dict(speed="faster", by="much"),
+         "your voice is too quiet": dict(loud="louder"), "speak at normal speed": dict(speed="normal"), "talk at your normal volume": dict(loud="normal"), "back to your normal speed": dict(speed="normal"), "speak normally": dict(speed="normal", loud="normal"), "speak at 80 percent": dict(speed=80), "talk at a hundred and twenty percent speed": dict(speed=120),
+         "set your volume to fifty percent": dict(loud=50), "talk twice as fast": dict(speed=200), "speak at half speed": dict(speed=50), "make your voice louder": dict(loud="louder")}
+for t, want in SPEAK.items(): check(t, readalong.voice(plain(t)) == want, (plain(t), readalong.voice(plain(t)))); check(f"no way of listening is meant: {t}", words.mode(t) in (None, "back") and not words.is_stop(t), words.mode(t))
+for t, want in {"slower": dict(speed="slower"), "a bit faster": dict(speed="faster", by="little"), "slow down": dict(speed="slower"), "speed up a bit": dict(speed="faster", by="little"), "normal speed": dict(speed="normal")}.items():
+    check(f"while it reads: {t}", readalong.voice(t, True) == want, readalong.voice(t, True)); check(f"else that is the video or the scrolling: {t}", readalong.voice(t) is None)
+ALIKE = """I read the next paragraph|read the next chapter of my book tomorrow|I will read from here|read|read this|read the next email|read the last message|read that word by word|read what he selected for the team|did you read what is selected|the next paragraph is too long|delete the next paragraph
+the last sentence|read the headings|how much is left on my disk|how much money is left|how much time is left on the timer|what is left|louder|quieter|turn it up|volume up|speak to Anna slower next time|he should talk slower|talk to Marlo louder|scroll slower|scroll down slower|play it slower|speak|talk faster than him
+speak at the meeting|talk at 5 percent of the people|set the volume to 50 percent|make it louder|you're too slow|you talk too much|read faster books|don't read that again|don't speak slower|why do you talk so fast|read the selected emails to Anna|pause the video|continue shopping|read each step|say every step out loud|back to normal|back to normal speed
+he said speak louder|speak louder when I say so|read it from the top of the list|from the start|read from here to the end of June|read the next sentence and delete it|normal|over the last sentence|skip the intro|the volume of your voice""".replace("\n", "|").split("|")
+for t in ALIKE: got = readalong.asks(plain(t), since=20) or readalong.voice(plain(t)); check(f"left alone: {t}", not got, got)
+check("it reads on after these", all(readalong.on_after(t) for t in ("slower", "speak louder", "how much is left")) and not any(readalong.on_after(t) for t in ("who is that", "read that again", "stop")))
+
+# ---- how much slower ---------------------------------------------------------------
+L_ = readalong.level
+check("steps", [L_(100, "slower"), L_(100, "faster"), L_(100, "faster", "little"), L_(100, "slower", "much")] == [85, 120, 110, 65], [L_(100, "slower"), L_(100, "faster"), L_(100, "faster", "little"), L_(100, "slower", "much")])
+check("never past the ends", L_(55, "slower", "much") == 50 and L_(290, "faster") == 300 and L_(24, "quieter", "", 100, readalong.LOUD) == 20 and L_(100, "1e999") == 300)
+check("normal is no number of its own", L_(150, "normal") is None and L_(150, 100) is None and L_(90, 100, "", 112) is None)
+for odd in ("soon", "nan", -5, 0, [], {}):
+    try: check(f"no speed: {odd!r}", False, L_(100, odd))
+    except ValueError: check(f"no speed: {odd!r}", True)
+
+# ---- places --------------------------------------------------------------------------
+BLOCKS = [(True, "Opening day"), (False, "The doors opened at seven. Nobody came until nine that day. That receipt still hangs behind the bar."),
+          (True, "What it costs"), (False, "Rent is the largest cost by far. Beans come second every month."), (False, "We raised the price once, in March."), (False, "A second shop opens in June. It will be smaller than this one.")]
+book = lambda last=0, at=None: (lambda b: (setattr(b, "last", last), setattr(b, "at", last if at is None else at), b)[2])(listen.Book("Coffee", "http://x/", BLOCKS))
+b = book(); check("a heading belongs to what is below it", readalong.units(b) == [0, 4, 7, 8] and len(b.rows) == 10, (readalong.units(b), b.rows))
+for (last, at, way, going), want in {(2, 2, "next paragraph", False): (4, 7), (2, 2, "next paragraph", True): (4, 10), (5, 5, "previous paragraph", False): (0, 4), (0, 0, "previous paragraph", False): None, (9, 10, "next paragraph", False): None, (6, 7, "next paragraph", False): (7, 8),
+                                     (5, 6, "last sentence", False): (5, 6), (5, 5, "last sentence", True): (4, 10), (0, 0, "last sentence", True): (0, 10), (5, 6, "next sentence", False): (6, 7), (5, 6, "previous sentence", False): (4, 5), (0, 1, "previous sentence", False): None, (9, 0, "last sentence", False): (9, 10),
+                                     (5, 5, "again", True): (4, 10), (9, 0, "again", False): (8, 10), (5, 6, "again paragraph", False): (4, 7), (5, 5, "this sentence", False): (5, 6)}.items():
+    got = readalong.goto(book(last, at), way, going); check(f"sentence {last}{'' if at != last else ', half said'}, {way}{', the page goes on' * going}", got == want, got)
+b = book(5, 6); b.span = 4, 6; check("again is what he asked for alone", readalong.goto(b, "again") == (4, 6))
+text = "Dear Anna,\r\n\r\nThe van is late. It comes on Friday. Please tell Marlo.\r\n\r\nBest wishes from the shop"; P = listen.Listen.paragraphs
+def at(mark, after=False):
+    n = text.index(mark) + len(mark) * after; blocks, k, letters = readalong.around(text[:n], text[n:], P); one = listen.Book("Letter", "", blocks); return one, *readalong.sentence(one, k, letters)
+one, this, last = at("comes on"); check("the cursor in the middle of a sentence", one.rows[this] == one.rows[last] == "It comes on Friday.", (this, last, one.rows))
+one, this, last = at("It comes"); check("in front of one: that is this, and the last one is before it", (one.rows[this], one.rows[last]) == ("It comes on Friday.", "The van is late."), (this, last))
+one, this, last = at("Marlo.", True); check("behind the last word of a paragraph", one.rows[last] == "Please tell Marlo.", (this, last, one.rows))
+one, this, last = at("the shop", True); check("at the very end", one.rows[last] == "Best wishes from the shop." or one.rows[last] == "Best wishes from the shop", (this, last, one.rows))
+one, this, last = at("\r\nBest"); check("on an empty line", (one.rows[this], one.rows[last]) == ("Best wishes from the shop", "Please tell Marlo."), (this, last))
+one, this, last = at("Dear"); check("at the very start", (this, last) == (0, 0))
+check("nothing at all", readalong.around("", "", P) == ([], 0, -1))
+page_text = "Home\nShop\nLog in\n" + "The first paragraph of this page is long enough to be one that people read.\nAnother paragraph that is long enough follows it here, with a full stop.\nA third one ends the page, and it is as long as the others are."
+n = page_text.index("Another"); blocks, k, _ = readalong.around(page_text[:n], page_text[n:], listen.article, False); check("a page from what is in view: no menus, and the place is right", k == 2 and len(blocks) == 4 and (False, "Home") not in blocks and blocks[k][1].startswith("Another"), (k, blocks))
+b = book(4, 4); check("how much is left", readalong.left(b, 10, .3) == "About 2 minutes, 3 paragraphs. 40 percent is done." and readalong.left(b, 10, 2.9).startswith("Less than a minute") and readalong.left(b, 10, 1, False).startswith("3 paragraphs"), readalong.left(b, 10, .4))
+check("nothing is left", readalong.left(book(9, 0), 10, 3).startswith("Nothing"))
+
+# ---- reading, with a pretend voice of 40 words a second ----------------------------------
+class Voice:
+    kind, want, engine = "local", None, None
+    def __init__(s, h): s.h, s.said = h, []
+class Host:
+    live, said = True, ""
+    def __init__(s):
+        s.data, s.quiet, s.known, s.pushed, s.addons, s.secret = Path(tempfile.mkdtemp()), False, [], [], {}, 0
+        s.s = types.SimpleNamespace(active=None, pending=None, speaking=False, playing=0.0, wrote=0.0, raw="", recent=[], rest=None, terppilot=types.SimpleNamespace(guest=None), ears=types.SimpleNamespace(model=None, talking=False, failed=None))
+        s.v = s.s.voice = Voice(s); s.server = types.SimpleNamespace(session=None); s.choices = types.SimpleNamespace(one=threading.Lock(), server=s.server); s.listen = listen.Listen(s)
+    def say(s, t, exact=False): s.v.said.append(t); threading.Thread(target=s.go, args=(t.split(),), daemon=True).start()
+    def go(s, all_):
+        time.sleep(.03); s.s.speaking = s.s.playing = True
+        for n in range(len(all_)):
+            if s.quiet: break
+            s.listen.heard(" ".join(all_[:n + 1])); time.sleep(.025)
+        s.s.speaking = False; time.sleep(.05); s.s.playing = 0.0
+    def know(s, t): s.known.append(t)
+    def private(s): s.secret += 1
+    def log(s, *a, **k): pass
+    def push(s, **m): s.pushed.append(m); m["t"] == "own voice" and choices.Choices.tune(s.choices, **{k: m[k] for k in ("speed", "loud") if k in m})
+class Win:
+    """A page or a document, with a cursor in it."""
+    def __init__(s, web=True, id=5, url="http://x/", rows=()):
+        s.at, s.url, s.title, s.rows, s.reads = dict(window_id=id), url, "Coffee", {n: r for n, r in enumerate(rows)}, 0
+        if web: s.tap = 1
+    def read(s): s.reads += 1; return s
+listen.PACE = listen.USUAL = 60; gaming.closed = lambda *_: None; listen.Listen.tube = lambda self, window: getattr(window, "video", False)
+H = Host(); L = H.listen; web = Win(); rows = book().rows
+def opens(window): b = book(); b.hwnd, b.url = window.at["window_id"], window.url; return b
+L.open = opens; serve = lambda window=web, **k: L.serve(read(**k), window); said = lambda: " ".join(H.v.said); over = lambda: until(lambda: not L.reading)
+def fresh(): H.quiet = True; L.pause(); time.sleep(.15); H.quiet = False; H.v.said.clear(); H.s.speaking, H.s.playing = False, 0.0
+quick = lambda t, window=web: L.quick(plain(t), window)
+serve(); over(); check("the whole page", said() == " ".join(rows), said())
+fresh(); serve(to="last sentence"); over(); check("the last sentence, and only that", said() == rows[9], said())
+fresh(); serve(to="previous paragraph"); over(); check("the paragraph before", said() == rows[7], said())
+fresh(); serve(to="previous paragraph"); over(); check("and the one before that, with its heading", said() == " ".join(rows[4:7]), said())
+fresh(); serve(to="again"); over(); check("that again", said() == " ".join(rows[4:7]), said())
+fresh(); serve(to="next paragraph"); over(); serve(to="next paragraph"); over(); check("next, and next", said() == " ".join(rows[7:10]), said())
+check("after the last one it says so", trouble(lambda: serve(to="next paragraph")) == "that was the last one")
+check('"next paragraph" goes on from there', quick("next paragraph") == read(to="next paragraph") and quick("go on") == read(from_="on"))
+fresh(); serve(to="previous paragraph"); over(); fresh(); L.serve(read(from_="on"), web); over(); check("go on after one paragraph: the rest of the page", said() == " ".join(rows[8:10]), said())
+fresh(); serve(); until(lambda: len(H.v.said) == 2 and L.voice); serve(to="previous paragraph"); H.quiet = True; time.sleep(.1); H.quiet = False; n = len(H.v.said); over(); check("while it reads the page, a step back goes on to the end", H.v.said[-1].endswith(rows[9]) and len(H.v.said) > 2, H.v.said)
+def cuts(text, then=None):
+    """He says something while it reads. Gives whether it read on, and what it said then."""
+    fresh(); serve(); until(lambda: len(H.v.said) == 2 and len(L.voice.split()) > 4); H.quiet = True; H.s.raw, H.s.recent, H.s.wrote = text, [("user", text)], clock(); time.sleep(.25); H.quiet = False; n, place = len(H.v.said), L.book.at
+    out = then and then(); time.sleep(.2); until(lambda: len(H.v.said) > n or not L.reading); return out, L.reading, place, H.v.said[n:]
+out, on, place, more = cuts("Read slower.", lambda: L.serve(dict(quick("read slower")), web)); check('"read slower" in between: it says so, and goes on where he cut in', out == "Okay, slower." and on and rows[place] in more[0], (out, on, place, more)); over()
+out, on, place, more = cuts("How much is left?", lambda: L.serve(dict(quick("how much is left")), web)); check('"how much is left": told, and it goes on', "paragraph" in out and on and more, (out, on, more)); over()
+out, on, place, more = cuts("Pause reading.", lambda: (L.serve(quick("pause reading"), web), L.book.at)); check("pause keeps the place he cut in at, and does not count it twice", out[1] == place and not on and not more, (out, on, place, more))
+check("go on, after the pause", quick("go on") == read(from_="on") and quick("Continue.") == read(from_="on")); fresh(); L.serve(quick("go on"), web); over(); check("from the sentence that was cut off", said() == " ".join(rows[place:]), said())
+L.book.at = 5; L.book.when = time.monotonic(); H.s.rest = dict(at=time.time() + 5, text="It rains tomorrow in Oslo.", after=""); check('"go on" is about what it was saying since', not quick("go on")); H.s.rest = None
+H.s.pending = 1; check("and never while a question is open", not quick("go on")); H.s.pending = None
+check("nor when a button is called that", not quick("continue", Win(rows=[dict(label="Continue", role="Button")]))); w_ = Win(); w_.video = True; check("nor over a video", not quick("continue", w_))
+L.book.when -= 1000; check("nor a quarter of an hour later", not quick("go on") and not quick("read that again") and not quick("next paragraph"))
+
+# ---- his cursor, and what he marked ------------------------------------------------------
+def cursor(mark, box=True, sure=True): n = text.index(mark); L.cursor = lambda window: (L.look(window), (text[:n], text[n:], (sure, box)))[1]
+doc = Win(False, 9); real = L.cursor
+for mark, way, want in (("comes on", dict(from_="here"), "It comes on Friday. Please tell Marlo. Best wishes from the shop"), ("comes on", dict(to="this sentence"), "It comes on Friday."), ("comes on", dict(to="this paragraph"), "The van is late. It comes on Friday. Please tell Marlo."), ("It comes", dict(to="last sentence"), "The van is late."),
+                        ("comes on", dict(to="next paragraph"), "Best wishes from the shop"), ("comes on", dict(to="previous paragraph"), "Dear Anna,"), ("\r\nBest", dict(to="next paragraph"), "Best wishes from the shop")):
+    L.book = None; cursor(mark); fresh(); serve(doc, **way); over(); check(f"in a document, the cursor at {mark.strip()!r}: {way}", said() == want, said())
+check("two minutes later the cursor counts again", L.stays(L.book, doc) and not (setattr(L.book, "when", L.book.when - 200) or L.stays(L.book, doc))); check("in another window as well", not L.stays(opens(web), doc) and not L.stays(opens(web), Win(url="http://y/")) and L.stays(opens(web), web))
+L.book = None; cursor("Dear"); check("nothing before the first one", trouble(lambda: serve(doc, to="previous paragraph")) == "there is nothing before the cursor"); check("nothing read yet", trouble(lambda: serve(doc, to="again")) == "I have not read anything yet")
+H.addons["system"] = types.SimpleNamespace(selected=lambda window: "Rent is due.\nCall Ben."); fresh(); H.secret = 0; serve(doc, from_="marked"); over(); check("what he marked, and it stays out of the logs", said() == "Rent is due. Call Ben." and H.secret, said())
+fresh(); serve(doc, to="again"); over(); check("that again: all of it", said() == "Rent is due. Call Ben.", said()); cursor("comes on"); check("after that the next paragraph is the one behind the cursor", not L.stays(L.book, doc))
+H.addons["system"].selected = lambda window: ""; check("nothing marked", "nothing is selected" in trouble(lambda: serve(doc, from_="marked")))
+for what, row in dict(password=dict(role="Edit", label="Password", focused=True, is_password=True), hidden=dict(role="Edit", label="", focused=True, is_password=True), code=dict(role="Edit", label="Security code", focused=True), card=dict(role="Edit", label="Card number", focused=True)).items():
+    for way in (dict(from_="here"), dict(from_="marked"), dict(to="this sentence")): fresh(); check(f"never out of a box like that: {what}, {way}", "secret" in trouble(lambda: serve(Win(rows=[row]), **way)) and not H.v.said)
+gaming.closed = lambda *_: "that window is private"; shut = Win(); fresh(); check("never a window he keeps private, and it is not even read", all("private" in trouble(lambda: serve(shut, **way)) for way in (dict(from_="here"), dict(from_="marked"), dict(to="this paragraph"))) and not shut.reads and not H.v.said); gaming.closed = lambda *_: None
+import page
+class Closed(Win):
+    def read(s): raise page.Private("that site is private")
+check("nor a private site", "private" in trouble(lambda: serve(Closed(), from_="here")) and "private" in trouble(lambda: serve(Closed(), from_="marked"))); check("no window", "no window" in trouble(lambda: serve(None, from_="here")))
+
+# the text pattern of Windows, as a stand-in: a range is two places in one text, a cursor is one without length
+class Range:
+    def __init__(s, t, a, b): s.t, s.e = t, [a, b]
+    def Clone(s): return Range(s.t, *s.e)
+    def GetText(s, n): return s.t[s.e[0]:s.e[1]]
+    def CompareEndpoints(s, mine, other, its): return s.e[mine] - other.e[its]
+    def MoveEndpointByRange(s, mine, other, its): s.e[mine] = other.e[its]
+class List:
+    def __init__(s, *x): s.x, s.Length = x, len(x)
+    def GetElement(s, n): return s.x[n]
+class Text:
+    def __init__(s, t, sel=None, seen=None): s.t, s.sel, s.seen, s.DocumentRange = t, sel, seen, Range(t, 0, len(t))
+    def GetCurrentPattern(s, n): return s
+    def QueryInterface(s, x): return s
+    def GetSelection(s): return List(*[Range(s.t, *s.sel)] if s.sel else [])
+    def GetVisibleRanges(s): return List(*[Range(s.t, *x) for x in s.seen or []])
+class Site(Win):
+    def __init__(s, doc, box=None): super().__init__(); s.doc, s.box = doc, box
+    def cursor(s): return s.box and dict(role="Edit", el=s.box, focused=True, label="Notes")
+a, n = page_text.index("Another"), page_text.index("A third"); L.cursor = real; page.client = lambda: None; seen = [(a, a + 20), (a + 21, n - 1)]
+def there(site): before, after, how = L.cursor(site); return after[:9], before + after == page_text, how
+check("a page where he clicked in view: there", there(Site(Text(page_text, (a + 8, a + 8), seen)))[0::2] == ("paragraph", (True, False)), there(Site(Text(page_text, (a + 8, a + 8), seen))))
+check("he clicked far above, and scrolled on: from what shows", there(Site(Text(page_text, (5, 5), seen))) == ("Another p", True, (False, False))); check("he never clicked: from what shows", there(Site(Text(page_text, None, seen))) == ("Another p", True, (False, False)))
+check("in a box on the page: in the box", L.cursor(Site(Text(page_text, None, seen), Text("One. Two.", (5, 9)))) == ("One. ", "Two.", (True, True))); check("an empty search box: the page", there(Site(Text(page_text, None, seen), Text("", (0, 0))))[0] == "Another p")
+check("no text anywhere", "cannot see any text" in trouble(lambda: L.cursor(Site(Text("", None, [])))))
+L.book = None; fresh(); serve(Site(Text(page_text, None, seen)), from_="here"); over(); check("and that is what it reads", said() == page_text[a:].replace("\n", " "), said())
+
+# ---- beside a screen reader -----------------------------------------------------------------
+b, was = access.beside, access.reads; access.reads = lambda: True; b.name = "NVDA"; long = listen.Book("Long", "", [(False, " ".join(f"This is sentence number {n} of a long page that goes on." for n in range(8)))]); begun = []
+def hand(t, exact=False): begun.append((clock(), t)); L.heard(t); threading.Thread(target=lambda: [(time.sleep(.05), setattr(b, "heard", clock())) for _ in range(12)], daemon=True).start()
+H.say, usual = hand, H.say; L.begin(long, 0); until(lambda: len(begun) > 2, 9); check("the screen reader gets it part by part, each when it is through with the last", len(begun) > 2 and all(y[0] - x[0] > 1.4 for x, y in zip(begun, begun[1:])) and all(len(t) <= 180 for _, t in begun), begun)
+L.serve(dict(act="stop"), web); n = len(begun); time.sleep(1.8); check("stop: no more parts, and the place is kept", len(begun) == n and long.rows[long.at] in begun[-1][1], (long.at, begun)); check("how much is left, without minutes nobody can know", "minute" not in L.left(), L.left()); H.say = usual
+check("slower, beside it: said that its speed is its own", "NVDA" in L.serve(dict(act="voice", speed="slower"), web)); access.reads, b.name = was, ""
+
+# ---- how it talks, kept -------------------------------------------------------------------------
+parts.FILE.write_text('# mine\n[voice]\nuse = "local"\nname = "Zira"\n', "utf-8"); parts.NOW = None; change = lambda **k: L.serve(dict(act="voice", **k), None); kept = lambda: {k: v for k, v in parts.read()["voice"].items() if k in ("speed", "loud")}; table = parts.now()["voice"]
+check("slower", change(speed="slower") == "Okay, slower." and kept() == dict(speed=85) and parts.now()["voice"] is table and table["speed"] == 85, (kept(), table)); check("his notes stay", "# mine" in parts.FILE.read_text("utf-8") and 'name = "Zira"' in parts.FILE.read_text("utf-8"), parts.FILE.read_text("utf-8"))
+check("louder", change(loud="louder") == "Okay, louder." and kept() == dict(speed=85, loud=130), kept()); check("at the next start as well", parts.read()["voice"]["loud"] == 130)
+check("as slow as it goes", [change(speed="slower", by="much") for _ in range(3)][-1] == "That is as slow as I can talk." and kept()["speed"] == 50, kept()); check("normal again", change(speed="normal", loud="normal") == "Okay, my normal speed. Okay, my normal volume." and kept() == {}, kept()); check("and once more", change(speed="normal") == "That is how I talk already.")
+check("nonsense from a model", "no speed" in trouble(lambda: change(speed="soon")) and "say slower" in trouble(lambda: change()) and kept() == {})
+H.v.engine = types.SimpleNamespace(usual=112); check("slower than Windows' voice is by itself, which is 112", change(speed="slower") == "Okay, slower." and kept() == dict(speed=95), kept()); change(speed="normal"); H.v.engine = None
+parts.FILE.write_text("[voice", "utf-8"); check("with a mistake in the file it holds until the end, and the file stays", change(speed="faster") == "Okay, faster." and table["speed"] == 120 and parts.FILE.read_text("utf-8") == "[voice"); check("and it says why", "mistake" in choices.Choices.tune(H.choices, speed=None) and "speed" not in table)
+parts.FILE.write_text("", "utf-8"); H.choices.one.acquire(); check("while another part is on trial", "being changed" in choices.Choices.tune(H.choices, speed=80) and table["speed"] == 80 and parts.FILE.read_text("utf-8") == ""); H.choices.one.release(); choices.Choices.tune(H.choices, speed=None)
+H.s.terppilot.guest = "another program"; check("only he can change it", not quick("speak slower") and "only the user" in trouble(lambda: change(speed="slower"))); H.s.terppilot.guest = None
+H.v.kind = "none"; check("typing only", "switched off" in trouble(lambda: change(speed="slower"))); H.v.kind = "chatgpt"; H.known.clear(); out = change(speed="slower", loud="louder")
+check("the live voice is asked, now and in every call", "Okay, slower." in out and "turn up the volume" in out and "more slowly" in H.known[-1] and "louder" in H.known[-1] and speech.wish(parts.now()["voice"]) in H.known[-1], (out, H.known)); change(speed="normal", loud="normal"); check("and told when it is over", "normal pace" in H.known[-1] and speech.wish({}) == ""); H.v.kind = "local"
+
+for t in ("slow", 0, 19, 999):
+    try: parts.read(said=dict(voice=dict(loud=t))); check(f"loud = {t!r}", False)
+    except parts.Wrong as e: check(f"loud = {t!r} is refused in plain words", "loud" in str(e), e)
+x = (np.sin(np.arange(4000) / 9) * 20000).astype(np.int16); check("softer is half", abs(int(np.abs(speech.louder(x, 50)).max()) - 10000) < 3); top = speech.louder(x, 250); check("much louder, and nothing wraps round or is cut flat", 30000 < top.max() <= 32767 and top.min() >= -32768 and (np.sign(top) == np.sign(x)).mean() > .99 and len(np.unique(top)) > 1000, (top.max(), top.min())); check("as it is: the same samples", speech.louder(x, 100) is x)
+class Tone(speech.Reader):
+    at = 0
+    def pace(s, speed): s.at = speed
+    def sound(s, text): return x, 22050
+sent, tone = [], Tone(); speech.choose = lambda *_: tone; v = speech.LocalVoice(lambda *a: None, lambda **m: sent.append(m)); v.live = True; table.update(speed=70, loud=50); v.say("One sentence."); until(lambda: [m for m in sent if m.get("wav")])
+import base64
+wave_ = lambda m: np.abs(np.frombuffer(base64.b64decode(m["wav"])[44:], "<i2")).max(); check("the voice takes it over with its next sentence", sent and tone.at == 70 and abs(int(wave_(sent[-1])) - 10000) < 3, (tone.at, len(sent)))
+table.pop("speed"); table.pop("loud"); n = len(sent); v.say("Another sentence."); until(lambda: len(sent) > n); check("and goes back", tone.at == 100 and wave_(sent[-1]) > 19000, tone.at)
+check("the steps have names", L.told(read(from_="marked")) == "Reading what you marked" and L.told(read(to="next paragraph")) == "Reading the next paragraph" and L.told(read(to="again")) == "Reading that again" and L.told(dict(act="voice")) == "Changed how I talk")
+print(f"{len(bad)} wrong" if bad else "all good", flush=True)
+import os; os._exit(bool(bad))

@@ -1,0 +1,10 @@
+name = "Rotten Tomatoes"
+says = ["rotten tomatoes"]
+site = ["rottentomatoes.com"]
+tried = false
+sources = ["https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json", "https://raw.githubusercontent.com/R74nCom/R74n-Main/HEAD/sitesearch/search_engines.js"]
+
+[[find]]
+say = ["movies", "shows", "reviews"]
+url = "https://www.rottentomatoes.com/search?search={}"
+main = true

@@ -1,0 +1,55 @@
+name = "Synfig Studio"
+exe = ["synfigstudio.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/synfig/synfig/v1.5.4/synfig-studio/src/gui/app.cpp",
+  "https://raw.githubusercontent.com/synfig/synfig/v1.5.4/synfig-studio/src/gui/canvasview.cpp",
+  "https://raw.githubusercontent.com/synfig/synfig/v1.5.4/synfig-studio/src/gui/CMakeLists.txt",
+]
+note = "ctrl+left and ctrl+right lock the past and future keyframes, they do not move in time. ctrl+space switches the animate mode. ctrl+d deselects the handles, it does not duplicate; ctrl+u duplicates a layer."
+
+[[do]]
+say = ["open the render settings", "show the render settings"]
+keys = "f9"
+told = "Opened the render settings"
+
+[[do]]
+say = ["open the preview settings"]
+keys = "f11"
+told = "Opened the preview settings"
+
+[[do]]
+say = ["open the canvas properties", "show the canvas properties"]
+keys = "f8"
+told = "Opened the canvas properties"
+
+[[do]]
+say = ["open the canvas options", "show the canvas options"]
+keys = "f12"
+told = "Opened the canvas options"
+
+[[do]]
+say = ["select all layers", "select all the layers"]
+keys = "ctrl+shift+a"
+told = "Selected all layers"
+
+[[do]]
+say = ["duplicate the layer", "duplicate this layer"]
+keys = "ctrl+u"
+told = "Duplicated the layer"
+
+[[do]]
+say = ["group the layers", "group these layers", "group the selected layers"]
+keys = "ctrl+g"
+told = "Grouped the layers"
+
+[[do]]
+say = ["fit the canvas to the window", "zoom to fit the canvas"]
+keys = "ctrl+0"
+told = "Fitted the canvas to the window"
+
+[[do]]
+say = ["toggle snap to grid", "toggle grid snapping"]
+keys = "ctrl+l"
+told = "Switched snapping to the grid"
+toggle = true

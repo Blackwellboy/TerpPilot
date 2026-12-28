@@ -1,0 +1,46 @@
+name = "Obsidian"
+exe = ["obsidian.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/obsidianmd/obsidian-help/master/en/Plugins/Quick%20switcher.md", "https://raw.githubusercontent.com/obsidianmd/obsidian-help/master/en/Plugins/Command%20palette.md", "https://raw.githubusercontent.com/obsidianmd/obsidian-help/master/en/Plugins/Search.md", "https://raw.githubusercontent.com/obsidianmd/obsidian-help/master/en/Editing%20and%20formatting/Views%20and%20editing%20mode.md", "https://raw.githubusercontent.com/obsidianmd/obsidian-help/master/en/Editing%20and%20formatting/Find%20and%20replace.md", "https://raw.githubusercontent.com/obsidianmd/obsidian-help/master/en/Getting%20started/Create%20your%20first%20note.md", "https://raw.githubusercontent.com/obsidianmd/obsidian-help/master/en/User%20interface/Tabs.md", "https://raw.githubusercontent.com/obsidianmd/obsidian-help/master/en/Plugins/Daily%20notes.md"]
+note = "If nothing matches in the quick switcher, enter makes a new note with that name: look at the results first. Text can be typed only in editing view, not in reading view. Today's daily note, the graph and most other things are in the command palette."
+
+[[do]]
+say = ["open the quick switcher", "jump to a note", "find a note", "switch to another note"]
+keys = "ctrl+o"
+told = "Opened the quick switcher"
+
+[[do]]
+say = ["open the command palette", "show the command palette"]
+keys = "ctrl+p"
+told = "Opened the command palette"
+
+[[do]]
+say = ["search all notes", "search all my notes", "search the whole vault", "search my vault"]
+keys = "ctrl+shift+f"
+told = "Opened the search through all notes"
+
+[[do]]
+say = ["search in this note", "find in this note", "search this note"]
+keys = "ctrl+f"
+told = "Opened the search in this note"
+
+[[do]]
+say = ["find and replace", "find and replace in this note"]
+keys = "ctrl+h"
+told = "Opened find and replace"
+
+[[do]]
+say = ["toggle reading view", "toggle the reading view", "switch between reading and editing"]
+keys = "ctrl+e"
+told = "Switched between reading and editing"
+toggle = true
+
+[[do]]
+say = ["make a new note", "create a new note", "start a new note"]
+keys = "ctrl+n"
+told = "Made a new note"
+
+[[do]]
+say = ["reopen the last tab", "bring back the last tab", "reopen the closed tab"]
+keys = "ctrl+shift+t"
+told = "Reopened the last tab"

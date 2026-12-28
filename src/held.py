@@ -24,14 +24,14 @@ now = None                      # what is held at the moment, by whichever part.
 
 
 class Held:
-    """window: the whole window, hwnd: the part of it that gets the messages. send: how the press is put to it. again: what is sent over and over meanwhile.
-    same: is it still the page it was, asked twice a second. over: told why, when it ends by itself before anybody said so."""
+    """window: the whole window, hwnd: the part of it that gets the messages. send: how the press is put to it; unless: is that set by the time it is about to go, it does not. again: what is sent over and over meanwhile.
+    same: is it still the page it was, asked twice a second. gone: a quicker question for the same, asked each time before it is sent again. over: told why, when it ends by itself before anybody said so."""
 
-    def __init__(self, window, hwnd, what, send, down, up, again=(), seconds=None, same=lambda: True, over=lambda why: None):
+    def __init__(self, window, hwnd, what, send, down, up, again=(), seconds=None, same=lambda: True, over=lambda why: None, gone=lambda: False):
         global now
         let_go()
         self.window, self.hwnd, self.what, self.send, self.down, self.up, self.again = window, hwnd, what, send, down, up, again
-        self.open, self.seconds, self.same, self.over = seconds is None, min(seconds or LONGEST, LONGEST), same, over
+        self.open, self.seconds, self.same, self.over, self.gone = seconds is None, min(seconds or LONGEST, LONGEST), same, over, gone
         self.why, self.end, self.pressed, self.wrong, self.cut = "", threading.Event(), threading.Event(), None, False      # cut: somebody let go before the time was up
         self.helper = subprocess.Popen([sys.executable, "-I", "-S", "-c", HELPER] + [",".join(map(str, (hwnd, *m))) for m in up], stdin=subprocess.PIPE,
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000)
@@ -48,8 +48,11 @@ class Held:
         except Exception as e:                  # whoever waits for it says so
             self.wrong = e
         finally:
-            for m in self.up:
-                u.PostMessageW(self.hwnd, *m)
+            try:
+                self.send(self.up)              # the same way as the press: Firefox has to find the button up when it hears of it
+            except Exception:
+                for m in self.up:
+                    u.PostMessageW(self.hwnd, *m)
             self.pressed.set()
             self.end.set()
             try:
@@ -79,7 +82,12 @@ class Held:
                     return
             if self.again and t >= due and not u.IsHungAppWindow(self.window):      # else hundreds of them would pile up there
                 due = t + NEXT
-                self.send(self.again)
+                if why := self.gone():
+                    self.why = why if isinstance(why, str) else "that is no longer showing"
+                    return
+                if self.end.is_set():           # to look for the cursor can take a moment, and he may have said stop
+                    return
+                self.send(self.again, unless=self.end)
             last = t
 
 

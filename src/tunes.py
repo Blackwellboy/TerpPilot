@@ -14,9 +14,10 @@ import page as pages
 import pc
 import privacy
 import reflex
+import sent
 import undo
 import words
-from pilot import Halt, No, Stop
+from pilot import Halt, No, Stop, staying, visits
 from page import comtypes                   # through there, because it first says how this program uses threads
 from pc import Trouble
 
@@ -25,9 +26,8 @@ Place = namedtuple("Place", "name tab search lists")
 # tab: how a tab of it is called. An article about Spotify has the word in its name, too, so the address is looked at before anything is opened in it.
 PLACES = {"spotify": Place("Spotify", re.compile(r"(?i)(?:^|\W )spotify(?: [-\u2013] web player.*| playlist)?$"), "https://open.spotify.com/search/", "/playlists"),
           "youtube music": Place("YouTube Music", re.compile(r"\bYouTube Music$"), "https://music.youtube.com/search?q=", ""),
-          "youtube": Place("YouTube", re.compile(r"(?:^| - )YouTube$"), "https://www.youtube.com/results?search_query=", "")}
+          "youtube": Place("YouTube", re.compile(r"(?:^(?:\(\d+\+?\) )?| - )YouTube$"), "https://www.youtube.com/results?search_query=", "")}
 APP = "spotify.exe"
-PRIVATE = re.compile(r"(?i)\((?:incognito|inkognito|inc\u00f3gnito|in incognito|an\u00f3nima|an\u00f4nima|navigation priv\u00e9e|private)\)|InPrivate")      # no new tab in there by itself
 AT = r"(?: (?:on|in|from|with|using|over|en|auf|sur|em|no|su) (?:the |my )?(?P<{}>youtube music|you ?tube|spotify)(?: app)?)".format
 ASK = re.compile(rf"(?:play|put on){AT('first')} (?P<that>.+)|(?:play|put on|throw on|start playing|listen to|blast)(?: me| us)? (?P<what>.+?){AT('last')}?|(?:put|throw) (?P<it>some .+?) on{AT('end')}?")
 SOME = re.compile(r"^(?:some|something|a little|a bit of|a little bit of)(?: (?:good|nice|more|random))?(?: (?=\w)|$)")
@@ -42,6 +42,12 @@ NOT = re.compile(r"\b(?:it|this|that|these|those|them|one|ones|first|second|thir
                  r"files?|folders?|downloads?|desktop|usb|mp3s?|slides?|slideshow|ads?|watch|tv|netflix|hulu|twitch|discord|soundcloud|apple music|amazon|tidal|deezer|"
                  r"i|you|he|she|we|they|my|your|his|her|our|their|then|when|while|until|after|before|if|because|but|every|tonight|tomorrow|minutes?|hours?|timer|not|don't|stop|or)\b")
 LOOSE = re.compile(r"\b(?:and|on|in|at|from|of|through|with|to)\b")      # "some jazz and dim the screen", "some Seinfeld on the big one": that is more than a name
+CARDS = re.compile(r"(?:some|a bit of|a little) (?:bridge|bingo|patience|mah ?jongg?|dominoe?s|rummy|canasta|cribbage|hearts|spades|scrabble|backgammon|free ?cell|crosswords?|darts|pool|uno|monopoly|hangman|trivia|charades|battleships?|sokoban)")       # "Bridge over Troubled Water" is a song
+# He took it back, or it is for later, or he says how it is to play: "play some jazz, never mind", "play Yesterday by the Beatles at seven thirty". "Never Mind by Nirvana" is a name, and so is a band called Low.
+BACK = re.compile(r"\w (?:never ?mind|no(?! doubt\b)|nope|wait|actually|cancel|sorry|scratch that|forget it|hold on|i mean)\b(?!.* by )")
+LATER = re.compile(r"(?<! by) (?:later(?: on)?|in the (?:morning|evening|afternoon)|at (?:noon|midnight|night|(?:about |around |half past |quarter (?:past|to) )?(?:\d{1,2}(?:[: ]\d\d)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?: (?:fifteen|thirty|forty five|\d\d))?(?: ?[ap] ?m| o'?clock)?))$|"
+                   r"(?<! by) (?:at (?:a )?(?:very |really )?(?:low|full|half|high|max) volume|(?:at )?volume (?:to |at )?\w+(?: \w+)?|(?:really |very )?(?:low|loud)|on loop|from the (?:very )?(?:start|beginning|top)|twice|full ?screen|instead|on (?:the|my) (?:speakers?|headphones|headset))$")
+START = re.compile(r"(?:play|start) (?:the|this|that|my)? ?(?:\w+ )?(?:music|song|track|mix|album|playlist|soundtrack|video) from the (?:very )?(?:start|beginning|top)")
 HERE = re.compile(r"\b(?:page|screen|site|website|tab|here|there)\b")        # "play some music on this page" is about that page
 ANY = re.compile(rf"(?:a |some )?(?:random )?{KIND}|the music|(?:something|anything)(?: (?:nice|good))?")
 ELSE = re.compile(r"(?:(?:play|put on|try) )?(?P<song>(?:another|a different|some other) (?:song|track|tune|mix|playlist|music)|(?:something|anything) (?:else|different))|(?:(?:play|try) )?(?:another|a different) one|not this (?:one|song|track)|(?:i )?don't like (?:this|that) (?:song|track|music)")
@@ -67,7 +73,7 @@ def like(a, b):
 def wish(text):
     """What he wants to hear: dict(what, on, some). Nothing unless it is certain that this is about music."""
     text = text.removesuffix(" in the background")          # it always is
-    m = ASK.fullmatch(text)
+    m = ASK.fullmatch(text) if not START.fullmatch(text) else None
     if not m or len(text.split()) > 12 or not m["it"] and text.split()[-1] in reflex.UNFINISHED and not re.search(r" to \w+ to$", text):       # "some music to work to"
         return None
     what, on = m["that"] or m["what"] or m["it"], (m["first"] or m["last"] or m["end"] or "").replace("you tube", "youtube")
@@ -79,11 +85,11 @@ def wish(text):
     some = SOME.match(what)
     # "put on some coffee" and "blast some emails to the team" are about something else, "play some coffee" is not
     rough = some and not LOOSE.search(what[some.end():]) and (what.startswith("something") or re.match("(?:start )?play", text))
-    if NOT.search(what) or GAME.search(what) and not re.search(rf"\b{KIND}\b", what) or re.fullmatch(rf"the {KIND}", what) and what != "the radio" or not (on or SURE.fullmatch(what) or some and SURE.fullmatch(what[some.end():]) or rough):
+    if BACK.search(what) or LATER.search(what) or CARDS.fullmatch(what) or NOT.search(what) or GAME.search(what) and not re.search(rf"\b{KIND}\b", what) or re.fullmatch(rf"the {KIND}", what) and what != "the radio" or not (on or SURE.fullmatch(what) or some and SURE.fullmatch(what[some.end():]) or rough):
         return None
     if some:                                    # "something calm" is calm music
         what = what[some.end():] + " music" * (what.startswith("something") and not re.search(rf"\b{KIND}$|^something by ", what))
-    what = re.sub(r"^(?:(?:a |the )?(?:music|songs?|tracks?|tunes|stuff) )?(?:by|from) (?=\w)", "", what)
+    what = re.sub(r"^(?:(?:a |the )?(?:music|songs?|tracks?|tunes|stuff) )?(?:by|from) (?=\w)(?!.+ by )", "", what)          # "From the Start by Laufey" and "By the Way by ..." are names
     what = re.sub(r"\br (?:n )?b\b", "r&b", what)
     some = bool(some) or bool(re.fullmatch(rf"(?:[\w']+ ){{0,3}}{GENRE}(?: {KIND})?", what))
     return dict(what=what, **where, **(dict(some=True) if some else {})) if what else None
@@ -128,6 +134,8 @@ class Tunes:
         if step.get("other") and last:
             what, on, some, had = last.what, last.on, last.some, last.had
         elif not what:
+            if last and on and on != last.on:          # "play Spotify" leaves his YouTube song where he stopped it
+                last = None
             now = pc.playing() if last else {}
             if now.get("title") and not now["playing"] and now["title"] == last.song:
                 pc.media("play")                # what he stopped a while ago goes on
@@ -145,6 +153,7 @@ class Tunes:
         try:
             with native.lit():
                 for name, get in self.places(on, spot):
+                    self.check()                # a stop while Spotify was starting is not a reason to try YouTube
                     try:
                         self.start(name, get, what, some, had, spot)
                         fine = True
@@ -183,7 +192,7 @@ class Tunes:
             for t in pages.tabs(x["window_id"]):
                 mine = bool(last and last.on == name and last.tab == (x["window_id"], t["id"]))
                 if mine or rule.search(t["label"]):
-                    found.append((not mine, not pages.makes_sound(t["el"].CachedName or ""), len(found), x, t))
+                    found.append((not mine, not pages.makes_sound(t["el"]), len(found), x, t))
         return min(found, key=lambda f: f[:3])[3:] if found else None
 
     def browsers(self):
@@ -214,7 +223,7 @@ class Tunes:
         place = PLACES[name]
         try:
             page = get(place.search + quote(what, safe="") + (place.lists if some else ""))
-        except Halt:
+        except (Halt, pages.Moved):
             raise
         except Stop as e:                       # a window he keeps private, or one that is just closing
             raise Miss(str(e))
@@ -258,6 +267,11 @@ class Tunes:
             if before.get("playing") and pc.playing().get("title") == before["title"]:
                 self.quietly("play")            # what was playing goes on, rather than nothing at all
             raise
+        try:
+            import deck
+            deck.fresh_start()
+        except Trouble as e:                    # it plays all the same
+            self.host.log("note", text=f"music: {e}"[:200])
         now = pc.playing()
         song = now.get("title") if now.get("playing") else ""
         self.where = f"{title[:80]} on {place.name}"
@@ -328,7 +342,7 @@ class Tunes:
     def plays(self, page, row, title, before, loud, stops):
         """Does it really play? The tab says so, the button now stops it, or Windows names it. A tab that was loud (or a page that could be paused) before
         says nothing: a browser shows that for a moment longer."""
-        link, tabs = row.get("value") if row["role"] == "Hyperlink" else "", bool(page.tabs)
+        link, tabs, still = row.get("value") if row["role"] == "Hyperlink" else "", bool(page.tabs), staying(page)
         key = next((m[1] for _, rule in reflex.ITEMS for m in [rule.search(link or "")] if m), "")
 
         def now():
@@ -346,12 +360,12 @@ class Tunes:
             on = pc.playing()
             return bool(on.get("playing")) and (like(on.get("title"), title) or not key and on.get("title") != before.get("title"))
         if key and not self.until(lambda: key in page.steady().url, 1.5):
-            page.visit(link)                    # the press went astray, but the link says where it leads
+            visits(page, link, still)           # the press went astray, but the link says where it leads
         if self.until(now, 3):
             named = lambda: like(pages.native.title(page.at["window_id"]), title)       # YouTube names the tab last, so then it is there to stay
             if not key or not self.until(lambda: key not in page.steady().url or named(), 2) or key in page.url:
                 return True
-            page.visit(link)                    # a "back" from a moment ago was still under way and took the page away again
+            visits(page, link, still)           # a "back" from a moment ago was still under way and took the page away again
             return self.until(now, 4)
         play = key and next((r for r in page.steady().body if r["role"] == "Button" and re.match(r"(?i)play\b", r["label"])), None)
         if not play:                            # only a video that stands still is pressed again: on a player that would stop it
@@ -435,8 +449,8 @@ class Spot:
     def fresh(self, address):
         """A new tab in a browser that is open. Without one the browser is started, and that comes to the front."""
         for x in self.desk.windows():
-            if x["app_name"].casefold() not in reflex.BROWSERS or privacy.names.shut(x["window_id"]) or PRIVATE.search(x["title"]):
-                continue
+            if x["app_name"].casefold() not in reflex.BROWSERS or privacy.names.shut(x["window_id"]) or sent.BOOK.shut(x["window_id"]):
+                continue                        # no new tab in a private one by itself
             page, had = self.at(x)
             if not had:
                 continue                        # a page as an app, or full screen
@@ -460,13 +474,16 @@ class Spot:
         return self.at(x)[0]
 
     def visit(self, page, address):
+        still = staying(page)
         for n in range(3):                      # once more behind the others, and only then in front
             t = time.perf_counter()
             try:
-                page.visit(address)
+                visits(page, address, still)
                 return page
+            except pages.Moved:                 # he is in another tab, and the address would be opened in that one
+                raise
             except Stop:                        # without the internet, or on a site that hangs, once more does not help
-                if n == 2 or self.quit() or time.perf_counter() - t > 5 or page.url.startswith("chrome-error") or n and not self.raised(page):
+                if n == 2 or self.quit() or time.perf_counter() - t > 5 or getattr(page, "failed", False) or n and not self.raised(page):
                     raise
 
     def raised(self, page):

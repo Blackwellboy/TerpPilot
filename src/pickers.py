@@ -7,6 +7,7 @@ import ctypes as c
 import os
 import re
 import time
+import unicodedata
 from ctypes import wintypes as w
 from pathlib import Path
 from types import SimpleNamespace
@@ -55,6 +56,13 @@ FOUND = re.compile(rf"(?:attach|upload|choose|pick|select|use|insert) (?:it|that
 KEEP = re.compile(rf"save (?:it|this|that|the file|this file|the document|this document)(?: (?:as|under(?: the name)?) (?!(?:an?|the|my) )(.+?))?(?: (?:on|in|to|into) (?:the |my )?(?:({THERE})(?: folder)?|(.+?) folder))?")
 
 
+def named(path, want):
+    """A stated extension is part of the name. Keep punctuation and digits in file names."""
+    name = os.path.basename(path)
+    plain = lambda s: unicodedata.normalize("NFC", s.casefold())
+    return plain(want) == plain(name) or not ENDING.search(want) and plain(want) == plain(ENDING.sub("", name))
+
+
 def send(h, message, a=0, b=0):
     out = c.c_size_t()
     return out.value if u.SendMessageTimeoutW(h, message, a, b, 2, 1000, c.byref(out)) else -1
@@ -94,7 +102,7 @@ def file_window(h):
         u.EnumChildWindows(h, native.PROC(one), 0)
     box = found.get(NAME) or (found.get(SAVE_NAME) or found.get(FOLDER) if frame else None)
     if box:
-        older = "save" if re.search("save|speicher|enregistr|guardar|salva|opslaan|zapisz", text(ok) + text(h), re.I) else "file"          # an older window for saving has the same boxes as one for opening
+        older = "save" if re.search("save|speicher|enregistr|guardar|salva|opslaan|zapisz|spara|lagre|gem som|kaydet|uložit|mentés|tallenna|сохран|зберег|保存|儲存|另存|저장", (text(ok) + " " + text(h)).replace("&", ""), re.I) else "file"          # an older window for saving has the same boxes as one for opening
         kind = "save" if box == found.get(SAVE_NAME) else "folder" if box == found.get(FOLDER) and TYPE not in found else older
         return SimpleNamespace(at=h, kind=kind, box=box, ok=ok, title=text(h), address=found.get("address"), type=found.get(TYPE))
 
@@ -160,6 +168,9 @@ def commands(menu, path=()):
 
 class Pickers:
     DO = {"pick"}
+    SHORT = '''pick: "save it as", "attach my", "upload": opens the file window itself, so no menu or find first. {"do":"pick","act":"file","kind":"picture","words":"passport","with":5} his file; "with" opens the window: id, menu path or keys. {"do":"pick","act":"save","name":"budget","in":"desktop","with":["File","Save As..."]} {"do":"pick","act":"download","then":"open"}
+More: a folder, several or found files, move a download.'''
+    WHEN = re.compile(r"(?i)\b(?:(?:attach|upload|add)\b.*\b(?:last|these|those|both|all|two|three|four)|download\w*\b.*\b(?:move|put)\b.*)\b")          # his words that need all of PROMPT at once
     PROMPT = '''
     Never click or type in a file window (Open, Save as, upload), use pick. "with" opens it: a control's id, a menu path, or keys ("f12" in Office).
     {"do":"pick","act":"file","kind":"screenshot","with":5}     his file. kind, words, in, when as for sys find; "count":3 for the last three; or "n":2 or [1,2] of the found files
@@ -204,11 +215,10 @@ class Pickers:
     # ---- the file window ----------------------------------------------------
     def find(self, window):
         """The file window that belongs to this window, or to the one in front."""
-        front = self.host.desktop.front
-        mine = window.at["window_id"] if window else front
+        mine = window.at["window_id"] if window else self.host.desktop.front
         for h in tops() if mine else []:
             line, pid = owners(h), w.DWORD()
-            if mine not in line and h != front or not u.IsWindowEnabled(h):
+            if mine not in line or not u.IsWindowEnabled(h):
                 continue
             u.GetWindowThreadProcessId(line[-1], c.byref(pid))
             if self.host.desktop.allowed(pid.value) and (b := file_window(h)):
@@ -285,10 +295,12 @@ class Pickers:
                 return
         raise Trouble("the file window does not take the name")
 
-    def confirm(self, b, name, sure=False):
-        """Press its button and see what comes. sure: he has already said yes to replacing this file."""
+    def confirm(self, b, name, sure=(), unchanged=None):
+        """Press its button and see what comes. sure: names he agreed to replace."""
         app = owners(b.at)[-1]
         self.fill(b, name)
+        if unchanged and not unchanged():
+            raise Trouble("the file changed before saving. Check it again before replacing it")
         self.host.terppilot.check()                # "stop" was heard meanwhile: nothing is pressed any more
         u.PostMessageW(b.at, 0x111, OK, b.ok)
         at = time.perf_counter()
@@ -298,7 +310,7 @@ class Pickers:
                 raise Trouble("stopped; the file window is still open")
             box = next((h for h in tops() if h != b.at and u.GetWindow(h, 4) == b.at), None)
             if box:
-                self.settle(b, box, name, sure)
+                self.settle(b, box, name, sure, unchanged)
                 end = time.perf_counter() + 20
             elif b.kind == "folder" and pressed < 4 and time.perf_counter() - at > .35:       # the first press only goes there
                 if self.showing(b) == Path(name):
@@ -306,6 +318,8 @@ class Pickers:
                 u.PostMessageW(b.at, 0x111, OK, b.ok)
                 pressed, at = pressed + 1, time.perf_counter()
             elif b.kind != "folder" and pressed < 3 and time.perf_counter() - at > 1.5 and u.IsWindowEnabled(b.at) and send(b.at, 0) == 0 and text(b.box) == name:     # a window that is still coming up can lose the first press. It still waits, with the same name in it
+                if unchanged and not unchanged():
+                    raise Trouble("the file changed after pressing Save. Check it before trying again")
                 u.PostMessageW(b.at, 0x111, OK, b.ok)
                 pressed, at = pressed + 1, time.perf_counter()
             elif time.perf_counter() > end:
@@ -314,7 +328,7 @@ class Pickers:
         if app != b.at and not u.IsWindow(app):
             raise Trouble("the app closed before it was done")
 
-    def settle(self, b, box, name, sure):
+    def settle(self, b, box, name, sure, unchanged=None):
         """A box came up over the file window. A question is his to answer; anything else says why it did not work."""
         said, buttons = question(box)
         end = time.perf_counter() + 1.5
@@ -329,10 +343,13 @@ class Pickers:
         if ENDING.sub("", os.path.basename(name)).casefold() not in said.casefold():        # it is about some other file, so nothing is confirmed
             press(box, NO)
             raise Trouble(f"it asked about something else, so I said no: {said}")
-        sure = sure and re.search(r"exist|replace|overwrite", said, re.I)       # his yes was for that and for nothing else
-        if not sure and not self.host.approve(f"Replace {os.path.basename(name)}" if b.kind == "save" else f"Answer yes in {b.title}", said):
+        known = sure and len(sure) == 1 and said == f"{sure[0]} already exists. Do you want to replace it?"
+        if not known and not self.host.approve(f"Replace {os.path.basename(name)}" if b.kind == "save" and not sure else f"Answer yes in {b.title}", said):
             press(box, NO)
             raise Declined("the user said no, so nothing was replaced. The file window is still open for another name")
+        if unchanged and not unchanged():
+            press(box, NO)
+            raise Trouble("the file changed while the question was open, so I said no")
         if self.halt or question(box)[0] != said:
             raise Trouble("the question changed before it was answered, so I left it")
         press(box, YES)
@@ -354,9 +371,11 @@ class Pickers:
         """His files, the best and newest first, without halves of downloads."""
         files = self.files.files
         where = where or next((x for x, y in (("screenshots", "screenshot"), ("recordings", "recording")) if y in kind and files.places.get(x)), None)
-        hits, _, behind = files.find(words_, kind, where, when)
+        hits, total, behind = files.find(words_, kind, where, when, names_only=True)
         if behind:                              # the newest one may be where I have not looked yet
             raise Trouble(f"I am still looking through {listed(os.path.basename(x) for x in behind)}; try again in a moment")
+        if words_ and total > len(hits):
+            raise Trouble("too many files fit. Ask him for the folder or a more specific name")
         return [p for p, *_ in hits if not p.casefold().endswith(PARTIAL)]
 
     def which(self, step):
@@ -374,11 +393,13 @@ class Pickers:
             if not paths:
                 raise Trouble(f"I found no {kind or 'file'} like that in {step.get('in') or 'the usual folders'}")
             s.found, s.fresh = paths, time.time()
-            if want and many == 1 and len(paths) > 1 and not step.get("when") and not RECENT.search(self.host.said or ""):
-                exact = [p for p in paths if system.simple(want) in (system.simple(ENDING.sub("", os.path.basename(p))), system.simple(os.path.basename(p)))]
-                if len(exact) != 1:             # a wrong file in an upload is worse than a question
+            if want and (many == 1 or ENDING.search(want)):
+                exact = [p for p in paths if named(p, want)]
+                if not exact and ENDING.search(want):
+                    raise Trouble(f"I found no file named {want}. Ask him for the folder or another name")
+                if len(exact) > 1 or not exact and len(paths) > 1 and not RECENT.search(self.host.said or ""):
                     raise Trouble(f"{len(paths)} files fit: {listed(os.path.basename(p) + ' in ' + os.path.basename(os.path.dirname(p)) for p in paths[:4])}. Ask him which one, then use its n")
-                paths = exact
+                paths = exact or paths
             paths = paths[:many]
         if gone := [p for p in paths if not os.path.isfile(p)]:
             raise Trouble(f"{os.path.basename(gone[0])} is {'a folder' if os.path.isdir(gone[0]) else 'not there any more'}")
@@ -386,18 +407,41 @@ class Pickers:
 
     def his(self, step, path):
         """Did he ask for this very file: by its name, or as the newest of a kind he named? A page or a mail may have talked the brain into another one."""
-        said, want = set(words.clean(self.host.said or "")), [x for x in words.clean(str(step.get("words") or "")) if x not in words.SMALL]
-        if not HANDS_IN.search(self.host.said or ""):
+        speech, want = self.host.said or "", str(step.get("words") or "")
+        # said includes earlier requests. Match this one alone, and only when
+        # it is his own order in full, not a guest's or a superseded request.
+        if goal := getattr(self.host, "goal", ""):
+            if goal != self.host.order or getattr(self.host, "by_phone", False):
+                return False
+            speech = goal
+        if not HANDS_IN.search(speech):
             return False
-        if want and step.get("n") is None:
-            return all(x in said for x in want)
-        if any(x in said for x in words.clean(ENDING.sub("", os.path.basename(path))) if len(x) > 3 and not x.isdigit()):
-            return True
-        kinds = {y.removesuffix("s") for y in said if CALLED.get(y.removesuffix("s"), y.removesuffix("s")) in KINDS} - {"file", "folder"}
-        if not RECENT.search(self.host.said) and not DAY.search(self.host.said):   # "attach my resume pdf" is not about the newest pdf; "the screenshot" is about the newest one
-            kinds &= {"screenshot", "recording"}
-        where, when = (None, None) if step.get("n") is not None else (step.get("in"), step.get("when"))
-        return any(path in self.newest(k, "", where, when)[:max(1, int(step.get("count") or 1))] for k in kinds)
+        # A date limits the search. It does not authorize an arbitrary match, nor can
+        # the planner silently drop the date or an extension that the user supplied.
+        date = DAY.search(speech)
+        if (date[0].casefold() if date else "") != str(step.get("when") or "").casefold():
+            return False
+        if step.get("n") is not None:
+            return False                         # the saved list may come from a different search
+        command = speech.strip().rstrip(".!?")
+        if want:
+            if not named(path, want) or not set(words.clean(want)) - words.SMALL:
+                return False
+            if date:
+                command = re.sub(rf" (?:from |on )?{re.escape(date[0])}(?:['’]s)?(?= |$)", "", command, count=1, flags=re.I)
+            # "invoice" in "attach invoice 2026" is not permission to send invoice.pdf.
+            match = re.fullmatch(rf"{HANDS_IN.pattern} (?:the |my )?{re.escape(want)}(?: ({system.THINGS}))?", command, re.I)
+            if not match or not match[1]:
+                return bool(match)
+            kind = match[1].casefold()
+            return Path(path).suffix[1:].casefold() in KINDS.get(CALLED.get(kind, kind), ())
+        # Compare the whole request, including the count. A date or the word
+        # "newest" alone cannot justify dropping the name of a particular file.
+        latest = NEWEST.fullmatch(command.casefold()) or re.fullmatch(rf"{HANDS_IN.pattern} ()(?:the |my )?(screenshot|recording)", command, re.I)
+        if not latest or latest[2] in ("file", "folder", "download") or step.get("in") or date:
+            return False
+        count = reflex.number(latest[1]) if latest[1] else 1
+        return count == int(step.get("count") or 1) and path in self.newest(latest[2].casefold(), "")[:count]
 
     def file(self, step, window):
         paths = self.which(step)                # before anything is opened
@@ -455,22 +499,53 @@ class Pickers:
             raise Trouble("it needs a name")
         if ENDING.search(was) and not ENDING.search(name):
             name += ENDING.search(was)[0]
-        end, at, began = ENDING.search(name), to or self.showing(b), time.time()
-        ends = [x.casefold() for x in re.findall(r"\*(\.\w+)", text(b.type))] if b.type else []
-        low = name.casefold()                   # the window adds an ending when there is none, and does not always say which one
-        same = lambda f: f == low or f in [low + x for x in ends] or not ends and f.startswith(low + ".")
-        old = [f.name for f in os.scandir(at) if f.is_file() and same(f.name.casefold())] if at else []
-        if old and not self.host.approve(f"Replace {old[0]} in {at.name}" if end or ends else f"Save it as {name} in {at.name}", f"{listed(old)} is already there and would be replaced" if end or ends else f"{listed(old)} is already there and may be replaced"):
+        at = to or self.showing(b)
+        ends = {x.casefold() for x in re.findall(r"\*(\.\w+)", text(b.type))} if b.type else set()
+        if not ENDING.search(name) and len(ends) == 1:
+            name += next(iter(ends))
+        end, low = ENDING.search(name), name.casefold()
+
+        def versions():
+            # IFileDialog may show only a label ("Text files"), with its default
+            # extension set separately. Allow one ending on the exact stem.
+            out = {}
+            for f in os.scandir(at):
+                candidate = f.name.casefold()
+                if not candidate.startswith(low) or not f.is_file():
+                    continue
+                extra = candidate[len(low):]
+                if extra:
+                    if end:
+                        if end[0].casefold() not in ends and extra in ends:
+                            raise Trouble("the window may add another ending and replace a different file. Check the selected file type")
+                        continue
+                    if not ENDING.fullmatch(extra) or ends and extra not in ends:
+                        continue
+                s = os.stat(f.path)
+                out[f.name] = s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns
+            return out
+        before = versions() if at else {}
+        old = list(before)
+        if len(old) > 1:
+            raise Trouble("more than one file fits. Give the full name including its extension")
+        if old and not self.host.approve(f"Replace {old[0]} in {at.name}" if end else f"Save it as {name} in {at.name}", f"{at / old[0]} is already there and may be replaced"):
             raise Declined("the user said no, so nothing was replaced. The file window is still open for another name")
         if not at and not self.host.approve(f"Save it as {name}", "I cannot see which folder this is, so an older file of that name could be replaced"):
             raise Declined("the user said no, so nothing was saved. Ask him for the folder")
         if end and (end[0].casefold() in system.RUNS or c.WinDLL("shlwapi").AssocIsDangerous(w.LPCWSTR(end[0]))) and not self.host.approve(f"Save {name}", "A file of this kind is a program"):
             raise Declined("the user said no, so it was not saved")
-        self.confirm(b, str(at / name) if at else name, bool(old))      # the whole path: what he was asked about is what gets written
-        new = lambda: next((f.name for f in os.scandir(at) if f.name.casefold().startswith(low) and max(f.stat().st_mtime, f.stat().st_ctime) > began - 2), None)
-        if at and not until(new, 3, .02):
-            return f"The window took the name {name}, but there is no such file in {at.name} yet."
-        self.did = f"Saved {new()} in {at.name}" if at else f"Saved it as {name}"
+        self.confirm(b, str(at / name) if at else name, old, (lambda: versions() == before) if at else None)
+        if not at:
+            return f"The window took the name {name}, but I could not verify where it was saved."
+        saved = None
+        def new():
+            nonlocal saved
+            changed = [n for n, stamp in versions().items() if before.get(n) != stamp and (end or not n.casefold().endswith(PARTIAL + (".tmp",)))]
+            saved = changed[0] if len(changed) == 1 else None
+            return saved
+        if not until(new, 3, .02):
+            return f"The window took the name {name}, but I could not verify a save in {at.name}."
+        self.did = f"Saved {saved} in {at.name}"
 
     # ---- downloads --------------------------------------------------------------
     def download(self, step, window):

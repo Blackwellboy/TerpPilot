@@ -1,7 +1,7 @@
 """Several pages in one browser window: the one he sees is read and pressed, and no other.
     python lab/livetab_test.py                         with stand-ins: tabs behind that all say they are visible, as Brave shows them
     python lab/aside.py lab/livetab_test.py window     a real Chrome: four tabs, a split view, docked developer tools"""
-import ctypes, http.server, sys, threading, time
+import ctypes, http.server, os, sys, threading, time
 from ctypes import wintypes as w
 from pathlib import Path
 from types import SimpleNamespace as Fake
@@ -80,12 +80,16 @@ def window():
         right("split view, the other side", p, hwnd, "four" if name == "two" else "two")
     else: print("LOOK  this Chrome offers no split view in the menu of a tab")
     import psutil; old = psutil.Process(p.pid); old = [old, *old.children(recursive=True)]; p.terminate(); psutil.wait_procs(old, timeout=15)
-    p, hwnd = open_("--auto-open-devtools-for-tabs"); end = time.time() + 20; name = None
+    fox = os.environ.get("TERPPILOT_BROWSER") == "firefox"; p, hwnd = open_(*[] if fox else ["--auto-open-devtools-for-tabs"]); end = time.time() + 20; name = None
+    if fox:                                     # its pages behind are pages as well, so they cannot be counted: it is asked for its tools with the key for them
+        select(hwnd, 1); was = docs(hwnd); page.Page(h, p.pid, hwnd).read().chord("ctrl+shift+i")
+        while time.time() < end and docs(hwnd) <= was: time.sleep(.3)
+        name = "two" if docs(hwnd) > was else "none"; time.sleep(2)
     while time.time() < end and name is None:
         for i, n in enumerate(("json", "two", "three", "four")):
             select(hwnd, i)
             if n != "json" and docs(hwnd) > 1: name = n; break
-    check("developer tools are docked beside a page", name); name and right("developer tools", p, hwnd, name); p.terminate(); h.close()
+    check("developer tools are docked beside a page", name not in (None, "none")); name and right("developer tools", p, hwnd, name); p.terminate(); h.close()
 
 
 window() if "window" in sys.argv else standins()

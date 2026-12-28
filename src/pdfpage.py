@@ -12,8 +12,14 @@ import unicodedata
 
 from pdfink import Tight, arial, cross, inked, laid, latin, width
 
-SIGN = re.compile(r"(?i)\bsig\b|\bsign(?:ature|atory|ed|s)?\b(?! (?:up|in)\b)|\binitials?\b|unterschrift|unterzeichne|\bsignatur\b|\bfirma (?:d|autori|legg|legi)|assinatura|handtekening|podpis|подпись|підпис|\bimza|署名|签名|簽名|서명")
-PRINTED = re.compile(r"(?i)\b(?:print(?:ed)?|typed?|block)\b.{0,30}\bname|\bname\b.{0,20}\b(?:print|of|in block)|\bdate\b.{0,12}\bsign|\bsign.{0,12}\bdate\b|\bmiddle initial|(?:name|title|datum)\b.{0,12}(?:sign|unterz|unterschrift)")
+SIGN = re.compile(r"(?i)\bsig\b|\bsign(?:ature|atory|ed|s)?\b(?! (?:up|in)\b)|\binitials?\b|unterschrift|unterzeichne|\bsignatur\b|\bfirma (?:d|autori|legg|legi)|assinatura|handtekening|podpis|подпись|підпис|\bimza|署名|签名|簽名|서명"
+                  r"|underskrift(?:er)?\b|\bnamnteckning\b|\bondertekening\b|\ballekirjoitus\b|\baláírás(?:a|ok)?\b(?! (?:dátum|kelt|nap))|\bυπογραφ[ήη]\b")
+PRINTED = re.compile(r"(?i)\b(?:print(?:ed)?|typed?|block)\b.{0,30}\bname|\bname\b.{0,20}\b(?:print|of|in block)|\bdate\b.{0,12}\bsign|\bsign.{0,12}\bdate\b|\bmiddle initial|(?:name|title|datum)\b.{0,12}(?:sign|unterz|unterschrift)"
+                     r"|\bdat(?:um|o)(?: (?:van|för|for|av))? (?:underskrift|namnteckning|ondertekening)")
+AND = r"(?:[,;/&+|]| [-\u2013\u2014] |\b(?:and|und|et|en|og|och)\b)"
+# "Date, signature" asks for both on one line, so somebody signs there. "Date of signature" and "Signature date" ask only for the date
+BOTH = re.compile(rf"(?i){AND}\W*(?:(?!(?:of|der|the)\b)\w+\W+){{0,2}}(?:sign|signatur(?:e|es|en)?|unterschrift(?:en)?)\b(?! (?:up|in|date|datum)\b)"
+                  rf"|(?:^signed|(?<!of )(?<!of the )(?<!der )\b(?:sign|signatur(?:es?)?))\b\W*?{AND}")
 FIRMA = re.compile(r"(?i)firma\W*")                # a signature in Spanish and Italian, a company in German, Dutch, Polish and the north
 ROMAN = re.compile(r"(?i)\b(?:nombre|apellidos?|fecha|lugar|direcci[oó]n|cognome|luogo|indirizzo|nascita|nato|codice)\b")
 NAMELESS = re.compile(r"(?i)(?:form\d*|topmost.*|text ?(?:field)?|check ?box|undefined|untitled|[fc]\d+_.*|field|group|cb)[ _]?\d*.*")
@@ -28,6 +34,13 @@ class Closed(Exception):
 
 def flat(text):
     return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", str(text))).strip()
+
+
+def there(x):
+    """An entry of a PDF, or nothing. "null" and a number that leads nowhere, as programs leave behind for what they took out, both mean that there is none. For pypdf that is an object, and one that counts as true."""
+    from pypdf.generic import NullObject
+    x = None if x is None else x.get_object()
+    return None if isinstance(x, NullObject) else x
 
 
 def mul(a, b):
@@ -62,13 +75,13 @@ class Print:
 
     def __init__(self, page, doc):
         self.chars, self.across, self.down, self.slants, self.fonts = [], [], [], [], {}
-        self.end, body = time.perf_counter() + READ / 2, page.get("/Contents")
+        self.end, body = time.perf_counter() + READ / 2, there(page.get("/Contents"))
         if body is not None:
-            self.walk(body.get_object(), page.get("/Resources") or {}, turned(page), doc)
+            self.walk(body, there(page.get("/Resources")) or {}, turned(page), doc)         # a page with lines only has no resources, or empty ones
         self.across, self.down, self.rows = joined(self.across), joined(self.down), rows(self.chars)
 
     def font(self, res, name):
-        from pypdf._font import Font            # what each letter is and how wide: pypdf's own reading of it
+        from pypdf.generic._font import Font    # what each letter is and how wide: pypdf's own reading of it
         f = (res.get("/Font") or {}).get(name)
         f = f and f.get_object()
         if id(f) not in self.fonts:
@@ -80,7 +93,7 @@ class Print:
 
     def walk(self, body, res, m, doc, deep=0):
         from pypdf.generic import ContentStream
-        res, stack, tm, line, path, at = res.get_object(), [], SAME, SAME, [], (0, 0)
+        res, stack, tm, line, path, at = there(res) if res else {}, [], SAME, SAME, [], (0, 0)
         now = dict(m=m, font=None, size=1.0, Tc=0.0, Tw=0.0, Tz=100.0, TL=0.0, Ts=0.0)
 
         def show(raw):
@@ -96,9 +109,13 @@ class Print:
                     self.chars.append((x0, x1, y0, high, ch))
                 tm = mul((1, 0, 0, 1, step, 0), tm)
 
+        start, shut = at, []                    # where this outline began, and the sides that only closing it draws
         for args, op in ContentStream(body, doc).operations:
             if time.perf_counter() > self.end:
                 return
+            if op in (b"h", b"s", b"b", b"b*") and at != start:
+                shut.append((*at, *start))
+                at = start
             if op == b"q":
                 stack.append(dict(now))
             elif op == b"Q":
@@ -133,16 +150,18 @@ class Print:
             elif op in (b"m", b"l"):
                 was, at = at, put(now["m"], float(args[0]), float(args[1]))
                 path += [(*was, *at)] if op == b"l" else []
+                start = at if op == b"m" else start
             elif op in (b"c", b"v", b"y"):      # a round corner: no line of ours, but the next one starts there
                 at = put(now["m"], float(args[-2]), float(args[-1]))
             elif op == b"re":
                 x, y, wide, high = map(float, args)
                 path.append(box(now["m"], (x, y, x + wide, y + high)) + (True,))
+                start = at = put(now["m"], x, y)
             elif op in STROKED or op in FILLED:
-                self.painted(path, op in STROKED)
-                path = []
+                self.painted(path + shut * (op in STROKED), op in STROKED)       # a patch that is only coloured is no box to write in
+                path, shut, start = [], [], at
             elif op == b"n":
-                path = []
+                path, shut, start = [], [], at
             elif op == b"Do" and deep < 6:
                 form = (res.get("/XObject") or {}).get(args[0])
                 form = form and form.get_object()
@@ -232,7 +251,7 @@ class Blank:
     def sign(self):
         """Is this where somebody signs? Then no text of ours goes there. An X alone before a line says so too."""
         spoken = re.sub(r"[_.\d]+|(?<=[a-z])(?=[A-Z])", " ", self.name)
-        return self.kind == "sign" or self.kind == "text" and self.near in ("X", "x", "\u2717", "\u2715", "\u00d7") or self.kind == "text" and any(SIGN.search(x) and not PRINTED.search(x) for x in (self.tip, self.near, spoken))
+        return self.kind == "sign" or self.kind == "text" and self.near in ("X", "x", "\u2717", "\u2715", "\u00d7") or self.kind == "text" and any(SIGN.search(x) and (BOTH.search(x) or not PRINTED.search(x)) for x in (self.tip, self.near, spoken))
 
 
 class Form:
@@ -245,11 +264,11 @@ class Form:
         try:
             reader = pypdf.PdfReader(io.BytesIO(raw))
             self.lock, root = self.unlock(reader), reader.trailer["/Root"]
-            acro = (root.get("/AcroForm") or pypdf.generic.DictionaryObject()).get_object()
+            acro = there(root.get("/AcroForm")) or pypdf.generic.DictionaryObject()
             if str(root.get("/NeedsRendering")) == "True" or "/XFA" in acro and not acro.get("/Fields"):
                 raise Closed("this form only works in Adobe's own Acrobat Reader, so I cannot fill it in")
             self.doc = pypdf.PdfWriter(clone_from=reader)
-            self.acro = (self.doc.root_object.get("/AcroForm") or pypdf.generic.DictionaryObject()).get_object()
+            self.acro = there(self.doc.root_object.get("/AcroForm")) or pypdf.generic.DictionaryObject()
             self.pages, self.prints, self.blanks = list(self.doc.pages), {}, []
             self.find()
         except Closed:
@@ -297,8 +316,8 @@ class Form:
 
     def widgets(self):
         for n, page in enumerate(self.pages):
-            for a in page.get("/Annots") or []:
-                w = a.get_object()
+            for a in there(page.get("/Annots")) or []:
+                w = there(a)
                 if w and w.get("/Subtype") == "/Widget":
                     yield n, w
 
@@ -306,7 +325,9 @@ class Form:
         found, sums = {}, {id(x.get_object()) for x in self.acro.get("/CO") or []}
         for n, w in self.widgets():
             top, kind, bits, rect = w, up(w, "/FT"), int(up(w, "/Ff") or 0), box(turned(self.pages[n]), w["/Rect"])
-            while "/T" not in top and "/Parent" in top:
+            for _ in range(12):                 # as far as up() goes: in a damaged file an entry can stand above itself
+                if "/T" in top or "/Parent" not in top:
+                    break
                 top = top["/Parent"].get_object()
             if int(w.get("/F") or 0) & 0x22 or min(rect[2] - rect[0], rect[3] - rect[1]) < 3 or kind == "/Btn" and bits & 1 << 16 or kind not in ("/Tx", "/Btn", "/Ch", "/Sig"):
                 continue                        # out of sight, or a button to press
@@ -448,7 +469,8 @@ class Form:
         style = str(up(w, "/DA") or self.acro.get("/DA") or "")
         size = float(next(iter(re.findall(r"([\d.]+)\s+Tf", style)), 0))
         colour = next(iter(re.findall(r"(?:[\d.]+\s+){1,4}(?:g|rg|k)\b", re.sub(r"/\S+\s+[\d.]+\s+Tf", " ", style))), "0 g")
-        lines, size = laid(text, wide - 4 - 2 * edge, high - 2 * edge, size, b.many, b.comb)
+        room = (wide / b.most if b.comb else wide - 4) - 2 * edge         # a comb must fit the widest letter in one box
+        lines, size = laid(text, room, high - 2 * edge, size, b.many, b.comb)
         out += f"/Tx BMC q {edge} {edge} {wide - 2 * edge:.2f} {high - 2 * edge:.2f} re W n BT {colour} "
         side = int(up(w, "/Q") or 0)
         for i, line in enumerate(lines):
@@ -493,7 +515,7 @@ class Form:
     def overlay(self, page, body):
         """Over what is printed, whatever state the page's own drawing leaves behind."""
         from pypdf.generic import ArrayObject, DictionaryObject, NameObject as N, StreamObject
-        res = DictionaryObject((page.get("/Resources") or DictionaryObject()).get_object())
+        res = DictionaryObject(there(page.get("/Resources")) or {})
         for kind, new in (("/Font", self.used), ("/XObject", self.pictures)):
             res[N(kind)] = DictionaryObject({**(res.get(kind) or DictionaryObject()).get_object(), **{N(k): v for k, v in new.items()}})
         page[N("/Resources")] = res
@@ -502,7 +524,7 @@ class Form:
             s = StreamObject()
             s.set_data(data)
             return self.doc._add_object(s)
-        had = page.raw_get("/Contents") if "/Contents" in page else ArrayObject()
+        had = page.raw_get("/Contents") if there(page.get("/Contents")) is not None else ArrayObject()
         had = list(had.get_object()) if isinstance(had.get_object(), ArrayObject) else [had]
         turn = " ".join(f"{x:.4f}" for x in back(turned(page)))
         page[N("/Contents")] = ArrayObject([piece(b"q\n"), *had, piece(f"\nQ q {turn} cm\n".encode() + body + b"\nQ")])

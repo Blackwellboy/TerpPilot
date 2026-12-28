@@ -1,5 +1,5 @@
 name = "mate"
-about = "A Minecraft teammate you talk to: it gets wood, stone and iron, comes, follows, waits and tells you how it is going. Early version: it lives in a small made-up practice world, or in a private Minecraft server on this PC that you set up yourself. It joins no other server. Needs Node.js."
+about = "A Minecraft teammate you talk to: it gets wood, stone and iron, follows, smelts, cooks, guards you, builds walls, bridges and houses where you look, and gets the two of you ready for the night. Early version: it lives in a small made-up practice world, or in a private Minecraft server on this PC that you set up yourself. It joins no other server. Needs Node.js."
 author = "TerpPilot"
 version = "0.1"
 
@@ -18,6 +18,18 @@ do = "mate"
 
 [[try]]
 say = "Tell my Minecraft teammate to build itself a shelter in the practice world."
+do = "mate"
+
+[[try]]
+say = "Have my Minecraft teammate get us ready for the night."
+do = "mate"
+
+[[try]]
+say = "Tell my Minecraft teammate to build a wall from here to there, three high."
+do = "mate"
+
+[[try]]
+say = "Tell my Minecraft teammate to build a house like that one, over there."
 do = "mate"
 
 [[try]]

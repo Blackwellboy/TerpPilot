@@ -20,11 +20,29 @@ import time
 from typing import Callable, Dict, List, Optional
 
 LATEST = "latest"
+DESKTOP_TOOLS = ("look", "act", "check", "task", "stop")
 
 _FRAME_RE = re.compile(r"^\[(?:from (?P<old>.+?) via agent-connect[^\]\n]*|From (?P<new>[^,\]\n]+), [^\]\n]+)\]\n")
 
 WORKING, IDLE, NEEDS_YOU, DONE = "working", "idle", "needs_you", "done"
 FRESH = 3600        # finished within the last hour counts as "done", after that it is just idle
+
+
+class ThreadList(list):
+    """Visible threads with coverage attached to this reply, including late replies."""
+
+    def __init__(self, rows, limit, *, partial=False):
+        super().__init__(rows[:limit])
+        self.limit = limit
+        self.partial = bool(partial or len(rows) > limit)
+
+
+class History(list):
+    """A normal message list that can report a provider's shorter read limit."""
+
+    def __init__(self, messages, *, clipped):
+        super().__init__(messages)
+        self.clipped = bool(clipped)
 
 
 class ConnectError(Exception):
@@ -85,6 +103,7 @@ class Adapter:
     """Base class. Subclasses live in agent_connect.adapters.<app>."""
 
     name = "?"
+    client_receipts = False
     verbs: tuple = ("ls", "read", "status", "send", "ask", "watch")  # + "new" when supported
 
     def available(self) -> bool:
@@ -118,6 +137,7 @@ class Adapter:
 
     def landed(self, conv: dict, receipt: dict) -> str:
         """Is the message there, read back from the app: "landed", "queued" (after its current work),
+        "pending" (its own RPC is still in flight without visible output),
         "held" (the app wants the human to let it in) or "" (not seen yet)."""
         pos, _ = self._mine(conv, receipt)
         return "landed" if pos >= 0 else "queued" if self.busy(conv) else ""
@@ -128,22 +148,27 @@ class Adapter:
         texts = [m["text"] for m in msgs[pos + 1:] if m["role"] == "agent" and (m.get("text") or "").strip()] if pos >= 0 else []
         return {"seen": pos >= 0, "done": pos >= 0 and not self.busy(conv), "text": texts[-1] if texts else ""}
 
-    def _mine(self, conv: dict, receipt: dict):
+    def _mine(self, conv: dict, receipt: dict, msgs: Optional[List[dict]] = None):
         """Where our message stands in the transcript. An older message with the same words does not count."""
-        msgs = self.read(conv, last=1000, full=True)
+        msgs = self.read(conv, last=1000, full=True) if msgs is None else msgs
         by_id = next((i for i, m in enumerate(msgs) if m.get("client") and m["client"] == receipt.get("id")), -1)
         if by_id >= 0:
             return by_id, msgs
         tail = squash(receipt["text"])[-60:]
         for i in range(len(msgs) - 1, -1, -1):
             m = msgs[i]
+            # A different echoed client ID rules this message out even
+            # when the user repeated exactly the same short instruction.
+            if self.client_receipts and receipt.get("id") and (m.get("client") or when(m.get("at")) < receipt["at"]):
+                continue
             if m["role"] in ("user", "inbox") and (not when(m.get("at")) or when(m["at"]) > receipt["at"] - 10) \
                     and squash(m.get("text") or "").endswith(tail):
                 return i, msgs
         return -1, msgs
 
     def new(self, text: str, title: Optional[str] = None, model: Optional[str] = None,
-            sender: Optional[str] = None, note: str = "", cwd: Optional[str] = None, wait: bool = True) -> dict:
+            sender: Optional[str] = None, note: str = "", cwd: Optional[str] = None, wait: bool = True, *, cancelled=None) -> dict:
+        """Check cancellation before creating a chat or sending its first message. Keep a dispatched message's receipt."""
         raise ConnectError(f"{self.name}: creating conversations is not supported")
 
     def discard(self, conv: dict) -> None:
@@ -212,8 +237,13 @@ _APPS: Dict[str, str] = {
     "agy": "agent_connect.adapters.agy:AgyAdapter",
     "claude": "agent_connect.adapters.claude:ClaudeAdapter",
     "codex": "agent_connect.adapters.codex:CodexAdapter",
+    "omp": "agent_connect.adapters.omp:OmpAdapter",
+    "t3": "agent_connect.adapters.t3:T3Adapter",
+    "tern": "agent_connect.adapters.tern:TernAdapter",
+    "hermes": "agent_connect.adapters.hermes:HermesAdapter",
 }
-_ALIASES = {"antigravity": "agy"}
+_ALIASES = {"antigravity": "agy", "t3code": "t3", "t3-code": "t3", "oh-my-pi": "omp", "ohmypi": "omp",
+            "hermes-agent": "hermes", "hermes agent": "hermes"}
 
 
 def app_names() -> List[str]:

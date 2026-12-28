@@ -1,0 +1,9 @@
+<!doctype html><html lang=en><title>Lamp shop</title><meta charset=utf-8><style>body{font:16px system-ui;margin:0;padding:24px}.far{height:1400px}td,th{padding:4px 12px}</style>
+<script>window.did=[];addEventListener("click",e=>{const t=e.target.closest("a,button");if(t&&t.id){did.push(t.id);if(t.tagName==="A"&&!t.dataset.go)e.preventDefault();document.getElementById("out").textContent="Now: "+t.id}})</script>
+<nav aria-label=Site><a id=home href="/note.html">Home</a> <a id=basket href="#basket">Basket</a></nav>
+<main><h1>Lamp shop</h1><p id=out>Nothing yet</p><p>We sell lamps.</p><a id=sale href="/note.html?sale">Sale</a>
+<h2>Pricing</h2><p>All prices are in pounds. Tax is in them.</p>
+<table><caption>Lamps</caption><thead><tr><th>Name<th>Price<th>In stock</thead><tbody><tr><td>Desk lamp<td>19<td>4<tr><td>Floor lamp<td>49<td><tr><td>Night light<td>7<td>120<tr><td>Lantern<td>23<td>1<tr><td>Torch<td>9<td>33</tbody></table>
+<div class=far></div><h3>Shipping costs</h3><p>Free over fifty pounds.</p><a id=ship href="/note.html?ship">Where we ship</a> <button id=work>Work out</button> <button id=wipe>Delete order</button> <button id=grey disabled>Print</button> <button id=bare></button>
+<div class=far></div><div role=heading aria-level=2>Contact and <b>help</b></div><p>Write to us.</p><h2><a id=news href="/note.html" data-go=1>Trip news</a></h2><p>We went to the sea.</p><div class=far></div></main>
+<footer><a id=legal href="/note.html?legal">Legal</a></footer></html>

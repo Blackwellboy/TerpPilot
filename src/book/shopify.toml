@@ -1,0 +1,55 @@
+# The addresses without a store are the ones Shopify's own help links to. Its shortcuts are letters one after the other, which cannot be pressed from here.
+name = "Shopify"
+says = ["shopify"]
+site = ["admin.shopify.com"]
+tried = false
+sources = [
+  "https://help.shopify.com/en/manual/shopify-admin/productivity-tools/keyboard-shortcuts",
+  "https://raw.githubusercontent.com/shredthaGNAR/WebArchives/main/web/2025/Shopify%20Help%20Center%20%EF%BD%9C%20Understanding%20order%20status%20pages%20%EF%BD%9C%20https%EF%BC%9A_help.shopify.com_%20(2025-12-28).html",
+  "https://raw.githubusercontent.com/web-arena-x/webarena-infinity/main/apps/user-manuals/shopify/images/theme-images.md",
+  "https://raw.githubusercontent.com/web-arena-x/webarena-infinity/main/apps/user-manuals/shopify/menus-and-links.md",
+  "https://raw.githubusercontent.com/web-arena-x/webarena-infinity/main/apps/user-manuals/shopify/blogs/adding-a-blog.md",
+  "https://raw.githubusercontent.com/web-arena-x/webarena-infinity/main/apps/user-manuals/shopify/storefront-search/search-and-discovery-analytics.md",
+  "https://raw.githubusercontent.com/web-arena-x/webarena-infinity/main/apps/user-manuals/shopify/themes/theme-structure/templates.md",
+  "https://raw.githubusercontent.com/web-arena-x/webarena-infinity/main/apps/user-manuals/shopify/themes/customizing-themes/common-customizations/change-catalog-page.md",
+  "https://raw.githubusercontent.com/mehdibha/dotUI/main/packages/capture/refs/polaris/targets.json",
+  "https://raw.githubusercontent.com/mehdibha/dotUI/main/packages/capture/scripts/local-capture/RUNBOOK.md",
+  "https://raw.githubusercontent.com/Shopify/cli/main/packages/e2e/setup/store.ts",
+]
+note = "With several stores keep the /store/NAME of the address in front, or the wrong store may open. Single letters outside a text box are shortcuts, a and then p starts a new product: click into a field before typing."
+
+[[place]]
+say = ["orders", "order list"]
+url = "https://admin.shopify.com/orders"
+
+[[place]]
+say = ["products", "product list"]
+url = "https://admin.shopify.com/products"
+
+[[place]]
+say = ["collections"]
+url = "https://admin.shopify.com/collections"
+
+[[place]]
+say = ["customers", "customer list"]
+url = "https://admin.shopify.com/customers"
+
+[[place]]
+say = ["reports", "analytics reports"]
+url = "https://admin.shopify.com/analytics/reports"
+
+[[place]]
+say = ["files", "uploaded files"]
+url = "https://admin.shopify.com/content/files"
+
+[[place]]
+say = ["blog posts"]
+url = "https://admin.shopify.com/content/articles"
+
+[[place]]
+say = ["menus", "navigation menus"]
+url = "https://admin.shopify.com/content/menus"
+
+[[place]]
+say = ["themes", "online store themes"]
+url = "https://admin.shopify.com/themes"

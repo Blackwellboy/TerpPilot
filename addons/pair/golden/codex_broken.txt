@@ -1,0 +1,12 @@
+source: openai/codex, codex-rs/tui snapshots, December 2026; put together from several of them
+title: shop
+----
+› Why does the build fail?
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+
+› ▓Ask Codex to do anything
+
+  GPT-5.6-Sol default · /tmp/project
+  ? for shortcuts

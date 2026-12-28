@@ -1,0 +1,39 @@
+name = "Docker Hub"
+says = ["docker hub", "dockerhub"]
+site = ["hub.docker.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://raw.githubusercontent.com/docker/docs/main/content/manuals/docker-hub/quickstart.md",
+  "https://raw.githubusercontent.com/docker/docs/main/content/manuals/docker-hub/image-library/search.md",
+  "https://raw.githubusercontent.com/docker/docs/main/content/manuals/docker-hub/image-library/catalogs.md",
+  "https://raw.githubusercontent.com/docker/docs/main/content/manuals/docker-hub/image-library/trusted-content.md",
+  "https://raw.githubusercontent.com/docker/docs/main/content/manuals/docker-hub/usage/manage.md",
+  "https://raw.githubusercontent.com/docker/docs/main/content/manuals/docker-hub/usage/pulls.md",
+]
+note = "An official image is hub.docker.com/_/NAME, any other hub.docker.com/r/OWNER/NAME. The search also finds extensions, Helm charts and AI models: look at the type of a result."
+
+[[place]]
+say = ["repositories", "repos"]
+url = "https://hub.docker.com/repositories"
+
+[[place]]
+say = ["usage", "pull usage"]
+url = "https://hub.docker.com/usage/pulls"
+
+[[place]]
+say = ["mcp catalog", "mcp servers"]
+url = "https://hub.docker.com/mcp/"
+
+[[place]]
+say = ["ai models", "model catalog", "models"]
+url = "https://hub.docker.com/catalogs/models/"
+
+[[place]]
+say = ["hardened images"]
+url = "https://hub.docker.com/hardened-images/catalog"
+
+[[find]]
+main = true
+say = ["images", "containers"]
+url = "https://hub.docker.com/search?q={}"

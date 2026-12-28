@@ -2,7 +2,7 @@
 
     python lab/aside.py lab/enter_test.py
 """
-from here import LAB, ROOT
+from here import LAB, ROOT, SCRATCH
 import http.server, json, os, sys, threading, time
 sys.path[:0] = [ROOT, LAB]; sys.stdout.reconfigure(encoding="utf-8")
 import lab_chrome as lc

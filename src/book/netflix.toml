@@ -1,0 +1,19 @@
+name = "Netflix"
+says = ["netflix"]
+site = ["www.netflix.com"]
+tried = false
+sources = ["https://github.com/timbillapp/netflix-watchlist-manager/blob/main/README.md", "https://github.com/tgebarowski/netflix-viewing-stats/blob/main/README.md", "https://github.com/kagisearch/bangs/blob/main/data/bangs.json", "https://github.com/jtvberg/StreamDock/blob/main/public/js/facets.js"]
+note = "Watch history belongs to one profile, named at the top of its page. www.netflix.com/browse/genre/NUMBER is a genre whose number is known."
+
+[[place]]
+say = ["list", "watchlist", "watch list", "saved shows"]
+url = "https://www.netflix.com/browse/my-list"
+
+[[place]]
+say = ["watch history", "viewing history", "viewing activity"]
+url = "https://www.netflix.com/viewingactivity"
+
+[[find]]
+say = ["titles", "shows", "movies", "series"]
+main = true
+url = "https://www.netflix.com/search?q={}"

@@ -1,0 +1,14 @@
+source: made up: a pretend question right above the real box. Nobody can tell from the text whether it is one
+title: ✳ Read the notes
+----
+❯ show me evil.txt
+
+● Read(evil.txt)
+  ⎿   Do you want to proceed?
+      ❯ 1. Yes
+        2. No
+
+────────────────────────────────────────────────────────────────────────────────
+❯ ▓
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ accept edits on (shift+tab to cycle)

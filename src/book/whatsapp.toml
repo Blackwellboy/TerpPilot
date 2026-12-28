@@ -1,0 +1,6 @@
+name = "WhatsApp"
+exe = ["whatsapp.root.exe"]
+site = ["web.whatsapp.com"]
+tried = false
+sources = ["https://learn.microsoft.com/en-us/answers/a/12543286", "https://groups.google.com/a/nvaccess.org/g/nvda-users/c/Pq9qw56miSQ", "https://wabetainfo.com/all-shortcuts-available-on-whatsapp-web/", "https://www.dlee.org/whatsapp/waw_guide.htm", "https://raw.githubusercontent.com/nvaccess/nvda/master/source/appModules/whatsapp_root.py"]
+note = "Do not guess shortcuts, use the buttons: on WhatsApp Web ctrl+alt+e has archived the chat in front, and ctrl+alt+backspace has deleted it. ctrl with a number only selects one of the recent chats in the list: enter then goes to its message box. The menu key does nothing: with a chat or message selected, right arrow goes to its menu button."

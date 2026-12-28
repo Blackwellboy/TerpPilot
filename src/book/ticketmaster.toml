@@ -1,0 +1,10 @@
+name = "Ticketmaster"
+says = ["ticketmaster", "ticket master"]
+site = ["ticketmaster.com"]
+tried = false
+sources = ["https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json"]
+
+[[find]]
+say = ["events", "tickets", "concerts"]
+url = "https://www.ticketmaster.com/search?q={}"
+main = true

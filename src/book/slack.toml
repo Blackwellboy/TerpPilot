@@ -1,0 +1,61 @@
+# Only the desktop app: Slack's page marks threads, activity, channels and the jump to unread as "desktop only". In a browser some of these keys belong to the browser.
+name = "Slack"
+exe = ["slack.exe"]
+tried = false
+sources = ["https://slack.com/help/articles/201374536-Slack-keyboard-shortcuts", "https://slack.com/help/articles/202528808-Search-in-Slack"]
+note = 'Enter in the message box sends; shift+enter makes a new line. Escape in a conversation marks it as read, shift+escape marks everything: do not press them just to tidy up. A search takes in:#channel, from:@name, before:, after:, has:pin and "exact words".'
+
+[[do]]
+say = ["jump to a channel", "jump to a conversation", "open the quick switcher"]
+keys = "ctrl+k"
+told = "Opened the jump box"
+
+[[do]]
+say = ["search this channel", "search this conversation", "search in this channel"]
+keys = "ctrl+f"
+told = "Opened the search in this conversation"
+
+[[do]]
+say = ["open my threads", "show my threads", "go to threads"]
+keys = "ctrl+shift+t"
+told = "Opened your threads"
+
+[[do]]
+say = ["open my activity", "show my activity", "go to activity"]
+keys = "ctrl+shift+m"
+told = "Opened your activity"
+
+[[do]]
+say = ["open my dms", "show my dms", "show my direct messages", "go to my direct messages"]
+keys = "ctrl+shift+2"
+told = "Opened your direct messages"
+
+[[do]]
+say = ["jump to the latest unread message", "go to the latest unread message", "jump to the newest unread message"]
+keys = "ctrl+j"
+told = "Jumped to the latest unread message"
+
+[[do]]
+say = ["go to the next unread channel", "jump to the next unread channel", "next unread channel"]
+keys = "alt+shift+down"
+told = "Went to the next unread conversation"
+
+[[do]]
+say = ["browse channels", "browse all channels", "show all channels"]
+keys = "ctrl+shift+l"
+told = "Opened the list of channels"
+
+[[do]]
+say = ["start a new message", "write a new message", "compose a new message"]
+keys = "ctrl+n"
+told = "Opened a new message"
+
+[[do]]
+say = ["set my status", "change my status", "update my status"]
+keys = "ctrl+shift+y"
+told = "Opened your status"
+
+[[do]]
+say = ["show my downloaded files", "open my slack downloads", "show my slack downloads"]
+keys = "ctrl+shift+j"
+told = "Opened your downloaded files"

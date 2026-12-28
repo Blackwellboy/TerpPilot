@@ -4,12 +4,27 @@ author = "your name"
 version = "0.1"
 
 # What it needs. The user reads this before switching it on, and it gets nothing else.
-#   windows   read the window in front and work in it        words     know what the user said
+#   windows   read the open windows and work in them         words     know what the user and TerpPilot said
 #   speak     say things out loud                            show      show things in the bar and on the screen
-#   brain     ask the user's AI models                       files     read and write files
-#   programs  start programs and use Windows directly        network   use the internet
+#   brain     ask the user's AI models                       files     read, change and delete files
+#   programs  start programs and use Windows directly        sites     use the internet, only the sites named under [sites]
+#   network   use all of the internet. Take sites if you can
 #   private   keep what it finds out of TerpPilot's own logs, for things that are nobody else's business
 may = []
+
+# Only with "windows" or "programs", when test.py needs nothing of Windows itself: then it also runs on a Mac or Linux PC.
+# portable = true
+
+# What the user can set, if there is anything. Each is there from the start, with what "is" says. The add-on reads self.host.options["sides"].
+# They set it in data/setup.toml, under [options.NAME]. Never a key or a password.
+# [options]
+# sides = {is = 6, about = "How many sides a die has when you do not say", one_of = [4, 6, 8, 12, 20]}
+
+# With "sites": which ones. key and address are NAMES of Windows variables that the user sets, never a key or an address itself.
+# [sites]
+# "api.example.com" = {}
+# "api.example.org" = {key = "EXAMPLE_TOKEN", header = "Authorization", as = "Bearer {key}"}
+# home = {address = "HOME_URL", key = "HOME_TOKEN"}
 
 # Sentences to score it with. do is the step the planner should choose first, or "" when this add-on should stay out of it.
 [[try]]

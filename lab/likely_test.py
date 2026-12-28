@@ -7,7 +7,7 @@ from here import LAB, ROOT, SCRATCH
 import os, sys, threading, time
 from types import SimpleNamespace as Fake
 sys.path[:0] = [ROOT, LAB]; sys.stdout.reconfigure(encoding="utf-8")
-from likely import Around, Likely, phrases
+from likely import Around, Likely, phrases, sound
 bad = 0
 
 
@@ -39,6 +39,9 @@ def plain():
     check("a sentence the model was sure of is left alone", see.mend("for pre and air", Willing(), 0) == "for pre and air")
     check("an empty screen changes nothing", Likely([]).mend("Add Priya", Willing()) == "Add Priya"); check("nothing heard", Likely(desk).mend("", Willing()) == "")
 
+    said_aloud()
+    still_shown()
+
     shut = []; desk = Fake(front=7, names=lambda front: ["Priya Nair", "Khruangbin"]); a = Around(desk, lambda: ["Biscuit"], lambda: shut)
     a.look(); time.sleep(.1)
     check("his own words come first", a.likely.names[0] == "Biscuit"); b = Around(desk, lambda: [f"Note {chr(65 + n % 26)}{'aeiou'[n % 5]}l{chr(97 + n // 26)}n Berg" for n in range(400)]); b.look(); time.sleep(.2); check("many notes do not push the screen out", "Khruangbin" in b.likely.names)
@@ -56,9 +59,78 @@ def plain():
     with tempfile.TemporaryDirectory(dir=SCRATCH) as d:
         s.data = Path(d); s.notes = app.pc.Notes(s.data / "memory.md"); check("no list of his own yet", s.own_words() == [])
         (s.data / "words.txt").write_text("# names\nZsofia\n\nRespan\n", "utf-8"); s.notes.add("My dog is called Biscuit"); check("his list, then what he asked to be remembered", s.own_words() == ["Zsofia", "Respan", "My dog is called Biscuit"], s.own_words())
+    one_list_of_words(s)
     desk = Fake(front=7, names=lambda front: ["Priya Nair"]); s.names = Around(desk); s.names.look(); time.sleep(.1); text = s.names.mend("Add a lamp for pre and air", Willing(), 1)
     s.head = head = app.Head(text); s.better("Add a lamp for Prya Nare."); check("the voice service's spelling does not go over it", head.text == "Add a lamp for Priya Nair", head.text)
     s.better("Add a lamp for Priya Nair, and two chairs."); check("but what it has more than the ears does", "two chairs" in head.text, head.text)
+
+
+def still_shown():
+    import page, scribe
+    labels, taught, own = ["Kubek"], ["Marlo"], list(scribe.OWN)
+    desk = Fake(front=7, shy=lambda h: False, inside=lambda h: labels[:], names=lambda h: [])
+    a = Around(desk, taught=lambda: taught); a.far = True; a.look()
+    check("the window and his list", a.hints() == own + ["Marlo", "Kubek"])
+    labels[:] = ["Another tab"]
+    check("a new tab in the same window before ElevenLabs gets the names", a.hints() == own + ["Marlo"], a.hints())
+    labels[:] = ["Kubek", "Three new mails"]
+    check("something else on the page has changed, and the name still stands there", a.hints() == own + ["Marlo", "Kubek"], a.hints())
+    labels[:] = [page.Typed("Kubek")]
+    check("the same word now stands only in a box", a.hints() == own + ["Marlo"] and "Kubek" not in str(a.prompt()), (a.hints(), a.prompt()))
+    labels[:] = ["Kubek"]; taught.clear()
+    check("a word taken out of his list stays here", a.hints() == own + ["Kubek"], a.hints())
+    taught.append("Marlo"); desk.shy = lambda h: True
+    check("a private browser window shares neither labels nor taught words", a.hints() == own and not a.prompt())
+    desk.shy = lambda h: False; a.sharing = lambda: False
+    check("the call ended before the request", a.hints() == own and not a.prompt())
+    a.sharing = lambda: True; desk.shy = lambda h: setattr(desk, "front", 8)
+    check("another window came up during the check", a.hints() == own)
+
+
+def one_list_of_words(s):
+    """A name taught for dictation is known in a call, and the other way round. Neither file is touched."""
+    import app, dictate, json, scribe, tempfile
+    from pathlib import Path
+    with tempfile.TemporaryDirectory(dir=SCRATCH) as d:
+        s.data = Path(d); s.notes = app.pc.Notes(s.data / "memory.md"); files = {"settings.json": json.dumps(dict(words="Yavuz\ncloud code = Claude Code\nshivaun = Siobhan")), "words.txt": "\ufeff# names\nZsofia\nyavuz\nShivaun\n  # another remark\npre and air = Priya Nair\n"}
+        for name, text in files.items(): (s.data / name).write_text(text, "utf-8")
+        s.notes.add("My dog is called Biscuit"); got = s.own_words(); check("a call knows both lists, only as they are written right", got == ["Yavuz", "Claude Code", "Siobhan", "Zsofia", "Priya Nair", "My dog is called Biscuit"], got)
+        a = Around(Fake(front=7, names=lambda front: []), s.own_words); a.look(); time.sleep(.1); text = a.mend("Add a lamp for Yavooz", Willing(), 1); check("a name from the settings is heard in a call", text == "Add a lamp for Yavuz", text)
+        check("what is only heard wrong is no name to listen for", not {"cloud code", "shivaun", "pre and air"} & {n.casefold() for n in a.likely.names}, a.likely.names)
+        hidden, shut, own = [], [], list(scribe.OWN); desk = Fake(front=7, names=lambda front: [], shy=lambda front: bool(hidden), inside=lambda front: ["Kubek"])
+        def told(words=lambda: [right for _, right in s.taught_words()], far=True):
+            a = Around(desk, s.own_words, lambda: shut, words); a.far = far; a.look(); time.sleep(.1); return a.hints()
+        check("ElevenLabs is told the words from the settings and the window's names, no notes and nothing of words.txt", told() == own + ["Siobhan", "Claude Code", "Yavuz", "Kubek"], told())
+        hidden.append(1); check("none of them while he is in a private app", told() == own); hidden.clear(); shut.append(1); check("nor while a yes is waited for", told() == own); shut.clear(); check("nor with ears on this PC", "Yavuz" not in told(far=False))
+        many = [f"Berg{chr(97 + n // 26)}{chr(97 + n % 26)}{'olin' * (n % 4)}" for n in range(300)]; got = told(lambda: many); check("a long list leaves room for the window, and the newest go first", "Kubek" in got and got[2] == many[-1] and len(got) <= 60 and sum(map(len, got)) <= 600, got)
+        check("a password in the list is not sent", told(lambda: ["sk-ant-api03-" + "a" * 40]) == own + ["Kubek"])
+        check("both files are as they were", {n: (s.data / n).read_text("utf-8") for n in files} == files)
+        for text in ("{", "[]", '{"words": 5}'):
+            (s.data / "settings.json").write_text(text, "utf-8"); check(f"settings that cannot be read, {text}: the rest still counts", "Zsofia" in s.own_words())
+        (s.data / "words.txt").write_bytes(b"Zo\xeb\n"); check("a file in another alphabet costs nothing", dictate.words_file(s.data / "words.txt") == [])
+
+
+class Everyday(Willing):
+    """Knows every word, finds every sentence as good as the next a shade better or worse, and was sure of none."""
+    def __init__(self, slow=False): self.slow = slow
+    def weigh(self, said): return -.1, [.5] * len(said)
+    def rare(self, word): return 0
+
+
+def said_aloud():
+    """Names that are not said as they are written, and everyday words that only look like a label."""
+    for label, heard in (("Siobhan", "shove on"), ("Niamh", "neve"), ("Oisin", "ocean"), ("Caoimhe", "key va"), ("Notion", "know shin"), ("Xiomara", "see a mara"), ("Assignments", "a sign mints"), ("Messages", "mess a jess"), ("Oisin", "oy sin")):
+        text = Likely([label, "Inbox", "Billing", "Mike Johnson", "Overview"]).mend(f"Add a chair for {heard}, please", Willing()); check(f"{label} is heard in {heard}", text == f"Add a chair for {label}, please", text)
+    for label, said in (("Files changed", "change the colour of the title"), ("Share folders", "I shared it"), ("Sign out", "he works at a bank")):
+        text = Likely([label]).mend(said, Everyday()); check(f"{label} on the screen does not touch: {said}", text == said, text)
+    for label, said in (("Isla", "I'll be there soon"), ("Will", "we'll go now"), ("Yves", "I've got it")):
+        text = Likely([label]).mend(said, Everyday()); check(f"a contraction is no name, {label}: {said}", text == said, text)
+    # many labels and a long request on a slow PC: the matching itself keeps to the time there is
+    see = Likely([f"{a}{b} {c}ing{d}" for a in ("Mar", "Bel", "Tor", "Kin", "Sol") for b in ("ta", "vo", "nis", "dek") for c in ("Pan", "Rov", "Lod") for d in ("ton", "er", "ham", "sby", "low")])
+    long = "um so could you maybe look through the letters from last week and tell me which of them still need an answer because I think we forgot a few of them " * 3
+    see.mend(long, Everyday(True), .05); start = time.perf_counter(); see.rows = {}; see.mend(long, Everyday(True), .05); took = time.perf_counter() - start
+    check(f"{len(see.names)} names and {len(long.split())} words: it stops when the time is over", took < .5, f"{took:.2f} s")
+    one = Likely(["Priya Nair", "Siobhan"]); first = one.near(sound("pre and air")).copy(); one.near(sound("pre and")); check("asked twice, the same answer", (one.near(sound("pre and air")) == first).all() and len(first) == len(one.names))
 
 
 def windows():

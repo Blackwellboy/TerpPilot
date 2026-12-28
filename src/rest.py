@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 import across
 import bulk
 import gaming
+import gdocs
 import knobs
 import pilot
 import page
@@ -33,13 +34,13 @@ THE_REST = r"(?:the (?:rest|others|other (?:ones|rows)|remaining (?:ones|rows)|o
 ONE = r"(?:the |this )?(?:first|one)(?: (?:one|row|of (?:them|these|those)))?"
 YOU = rf"(?:(?:and |then |now |so )*you (?:can |could |should )?(?:then |now )?(?:do|finish|take|fill in|enter|handle) {THE_REST})"
 START = re.compile(rf"(?:watch (?:me|how i) (?:do|fill in|enter|copy) {ONE}|let me show you {ONE})(?: {YOU})?|(?:i'll|i will|let me|i'm going to|i) (?:just )?(?:do|fill in|enter|copy) {ONE} {YOU}")
-GO = re.compile(rf"(?:i (?:did|have done) {ONE} )?(?:(?:and|then|now|so|okay) )*(?:you )?(?:can |could )?(?:now )?(?:do|finish|take|fill in|enter|handle|go on with|continue with|carry on with) {THE_REST}(?: (?:now|for me|please|like that|like this|the same way))*")
+EVERY = r"(?:for |with )(?:everybody|everyone|every (?:person|name|row|one|line)|each (?:person|name|row|one|line)|all (?:of them|the (?:people|names|rows|others)|rows|others))(?: else)?(?: (?:(?:in|on|from|of) )?(?:that|the|this|my) (?:google |other )?(?:sheet|spreadsheet|list|table))?"
+GO = re.compile(rf"(?:i (?:did|have done) {ONE} )?(?:(?:and|then|now|so|okay) )*(?:you )?(?:can |could )?(?:now )?(?:(?:do|finish|take|fill in|enter|handle|go on with|continue with|carry on with) {THE_REST}|do (?:this|that|it|the same(?: thing)?) {EVERY})(?: (?:now|for me|please|like that|like this|the same way|too))*")
 ABOVE = re.compile(r"(?:and |also |now |you |do |take )*the (?:ones?|rows?) above(?: (?:it|too|as well|that))*")
 TURN = re.compile(r"(?:now )?(?:it's )?your turn(?: now)?|(?:you )?take (?:it|over)(?: from here)?|that(?:'s| is| was) (?:one|the first(?: one)?)")
 ON = re.compile(r"(?:go on|continue|carry on|keep going)(?: with (?:it|them|that))?")
 TOTAL = re.compile(r"(?i)\W*(?:(?:grand |sub-?)?totals?|sum|summe|(?:ins)?gesamt(?:summe)?|zwischensumme|totale|somme|suma|soma)\b")
-YES = {"yes", "y", "true", "1", "x", "on", "checked", "ja", "s\u00ed", "si", "oui", "sim", "\u2713", "\u2714"}
-NO = {"no", "n", "false", "0", "off", "unchecked", "nein", "non", "n\u00e3o", "-", ""}
+YES, NO = bulk.YES, bulk.NO
 PUSH = {"Button", "SplitButton", "Hyperlink", "MenuItem", "TabItem"}
 CHOSEN = {"ComboBox", "RadioButton"}
 CARD, FRESH, CHAT = 60, 600, 120        # rows on one card; seconds that what is left can still be asked for; and that "you do the rest" can be about what the brain just did
@@ -80,6 +81,10 @@ def number(text, mark):
     if not m:
         return None
     before, _, cents = m[2].rpartition(mark) if m[2].count(mark) == 1 else (m[2], "", "")
+    if re.search(r"(?:^|\W)[.,]$", m[1]):    # .75 is no 75
+        if m[1][-1] != mark or not m[2].isdigit():
+            return None
+        before, cents = "0", m[2]
     if not re.fullmatch(r"\d+|\d{1,3}(?:([^\d])\d{3})(?:\1\d{3})*", before) or not re.fullmatch(r"\d*", cents):
         return None
     minus = re.search(r"(?:^|[^\w\s]|\s)[-\u2212]\W*$", m[1]) or m[1].endswith("(") and m[3].startswith(")") or m[3][:1] in ("-", "\u2212")
@@ -140,6 +145,8 @@ def days(text):
             out[order] = datetime.date(*day)
         except ValueError:
             del out[order]
+    if not re.search(r"\d{4}", text):       # 85 is 1985 in every sheet and 2085 in none, but a lease can end in 35. So both, and what he typed tells
+        out = {**{f"{order} near": day.replace(year=day.year - 100 * (day.year > 2029)) for order, day in out.items()}, **out}
     return out
 
 
@@ -187,7 +194,7 @@ def alone(typed, cell, column, role):
     for order, day in days(cell).items():
         for form in DATES:                  # with or without a 0 in front: the first way that fits
             if dated(day, form) == typed:
-                kinds.setdefault(f"date {order} {form.replace('D', 'd').replace('M', 'm')}", lambda x, order=order, form=form: (day := days(x).get(order)) and dated(day, form))
+                kinds.setdefault(f"date {order} {form.replace('D', 'd').replace('M', 'm')}", lambda x, order=order, form=form: (day := days(x).get(order) or days(x).get(order.removesuffix(" near"))) and dated(day, form))
     found += [(2, kind, f) for kind, f in kinds.items()]
     if found:
         return found
@@ -230,11 +237,16 @@ class Book:
     """A table he may have copied from: its headings and its rows."""
 
     def __init__(self, table, title, seen=None):
-        self.table, self.title, self.seen = table, title, seen          # seen: the rows it had before he typed anything, for a table that stands next to the form
+        self.table, self.title, self.seen, self.beyond = table, title, seen, ""          # beyond: what a Google sheet has besides this list; seen: the rows it had before he typed anything, for a table that stands next to the form
         self.fill()
 
     def fill(self):
         t = self.table
+        if isinstance(t, gdocs.Sheet):      # its list can begin further down, under a title
+            (_, self.heads), *every = t.block() or [(0, [])]
+            self.spare, self.part, self.rows, self.beyond = None, t.part, [r for _, r in every], t.beyond
+            self.columns = list(zip(*self.rows)) or [()] * len(self.heads)
+            return
         every = [[t.text(t.row(n), c) for c in range(t.wide)] for n in t.rows]
         self.heads, self.spare, self.part = list(t.heads), None, t.part
         if t.lettered and every:            # a sheet: what its columns are called stands in the first row
@@ -281,7 +293,7 @@ class Look(teach.Watch):
 
     def __init__(self, host, keys):
         self.outset = {}                        # what each list of a form showed when he had not touched it yet: that very one, on that very page
-        self.books, self.forms = {}, {}
+        self.books, self.forms, self.sheets = {}, {}, {}        # sheets: the Google sheets he was in. They are read when he is done, because a tab opens for that
         super().__init__(host, keys)
 
     def see(self):
@@ -298,14 +310,17 @@ class Look(teach.Watch):
         if gaming.closed(hwnd):
             return
         spot = hwnd, tab_of(sight)
+        if (gdocs.Gdocs.key(sight.url) or ("", ""))[1] == "spreadsheets":
+            self.sheets[spot] = sight.title
+            return
         if any(r["role"] in bulk.FIELDS for r in sight.body):
             self.forms[spot] = sight.body
             count = {}
             for r in sight.body:
                 if r["role"] == "ComboBox":
-                    name = flat(r["label"])[:99]
-                    count[name] = count.get(name, -1) + 1
-                    self.outset.setdefault((spot, teach.address(sight.url), name, r["hint"], count[name]), flat(r.get("value")))
+                    name, twin = flat(r["label"])[:99], teach.flat(r["label"])        # teach.py counts without numbers: "Size 1" and "Size 2" are two of one name
+                    count[twin] = count.get(twin, -1) + 1
+                    self.outset.setdefault((spot, teach.address(sight.url), name, r["hint"], count[twin]), flat(r.get("value")))
         at = (*spot, teach.address(sight.url))
         old, begun = self.books.get(at), any(d["do"] == "set" for d in self.steps)
         if old and time.time() - old["at"] < 3:
@@ -334,6 +349,8 @@ field = lambda d: "the choice" if d["role"] == "RadioButton" else d["name"] or (
 class Filler(bulk.Bulk):
     """bulk.py's way of filling in a form, for the fields and buttons he showed."""
     DO, PROMPT, last, swift, look = set(), "", None, True, (0, [])
+
+    numbers = False                             # it goes on in forms whose address is a new one after every save, see place()
 
     def __init__(self, host, window, plan):
         super().__init__(host)
@@ -374,7 +391,7 @@ class Filler(bulk.Bulk):
             return True
         if row["role"] == "RadioButton":
             return bool(row["el"].GetCurrentPropertyValue(page.PICKED)) if self.web else bool(row.get("selected"))
-        return super().holds(row, value) or row["role"] in ("Edit", "Spinner") and bool(value) and alike(value, self.held(row))
+        return super().holds(row, value)
 
     def swiftly(self, here, cells):
         """Empty boxes in sight, one right after the other, without the pauses that page.set makes for editors. What does not stand there to the letter at once is left to page.set, and so is everything after that."""
@@ -396,12 +413,16 @@ class Filler(bulk.Bulk):
                         return
                     time.sleep(.004)
                 if not self.held(row):
-                    w.chars(value)
+                    try:
+                        w.write(value, False, still=lambda: w.cursor_in(row, None)) if getattr(w, "fox", False) else w.chars(value)          # there he can have gone to another box
+                    except pilot.Stop:
+                        self.swift = False
+                        return
 
-    def put(self, row, value):
+    def put(self, row, value, item=None):
         self.look = 0, []
         if row["role"] != "RadioButton":
-            return super().put(row, value)
+            return super().put(row, value, item)
         self.tap(row)
         end = time.perf_counter() + 1
         while not self.holds(self.now(row) or row, value):
@@ -435,6 +456,9 @@ class Filler(bulk.Bulk):
         super().tap(box)
         time.sleep(.05)
         self.terppilot.check()
+        w = self.window
+        if getattr(w, "fox", False) and not w.took_cursor(box, None, {r["id"] for r in w.body}):         # enter would send what he is writing somewhere else
+            raise pilot.Stop("the box to press Enter in did not take the cursor")
         self.window.key("enter")
 
     def fill(self, step):
@@ -442,11 +466,13 @@ class Filler(bulk.Bulk):
         labels = [called(d) for d in plan.first + plan.then]
         items = [dict(row=dict(label=labels[-1]), n=n, cells=cells, parts=tuple(x for f, x in zip(plan.fields, cells) if x and f.way) or ("(empty)",)) for n, cells in plan.items]
         self.total, self.where, self.wrong = len(items), self.place(), 0
+        self.booked(items, where, labels[-len(plan.then):])
         self.notes = [f"{plan.out} {'was' if plan.out == 1 else 'were'} left out, as the card said."] if plan.out else []
+        self.notes += [Rest.besides(plan).strip()] * bool(Rest.besides(plan))
         for at in range(0, len(items), CARD):
             group = items[at:at + CARD]
             some = [f"Rows {at + 1} to {at + len(group)} of {len(items)}. I ask again before the next ones"] * (len(items) > CARD)
-            self.ask_all("Press " + ", then ".join(f'"{pilot.whole(x, 200)}"' for x in labels) + (f" for each of these {len(group)} rows" if len(group) > 1 else " for this row"), group, labels, some + plan.notes + [plan.head])
+            self.ask_all("Press " + ", then ".join(f'"{pilot.whole(x, 200)}"' for x in labels) + (f" for each of these {len(group)} rows" if len(group) > 1 else " for this row"), group, labels, some + self.earlier(items, at) + plan.notes + [plan.head])
             for x in group:
                 self.ahead(self.called(x))
                 before, why = len(self.pressed), "stopped"
@@ -475,17 +501,32 @@ class Filler(bulk.Bulk):
         while True:                         # a page that comes up takes its time, and one that stays may still show the last row
             there = self.whole()
             here = [self.now(r, there) for r in rows]
-            old = self.plan.first and self.last and time.perf_counter() - start < .6 and all(here) and all(self.holds(r, x) for r, x in zip(here, self.last))
+            old = self.plan.first and self.last and time.perf_counter() - start < .6 and all(here) and all(self.shows(r, x) for r, x in zip(here, self.last))
             if all(here) and not old and not self.moved(self.where):        # on a busy PC the address and the tabs come later than what the page shows
                 break
             if time.perf_counter() - start > 8:
                 raise Trouble("another page is showing now, so I stopped" if all(here) and not old else "the form did not come up")
             self.terppilot.check()
             time.sleep(.04)
+        end = time.perf_counter() + 1
+        while name := self.leftover(rows, item["cells"]):       # some forms go back to their own choice only a moment later
+            if time.perf_counter() > end:
+                self.plan.open = bool(self.plan.first)          # nothing was typed, so the next row can go into this one
+                raise pilot.Stop(f"it has nothing for {name[:30]}, and the form still shows a choice of another row")
+            self.terppilot.check()
+            time.sleep(.04)
+        self.plan.chose = [old | {x} if x else old for x, old in zip(item["cells"], self.plan.chose)]        # it can break off halfway: then either one can stand there
         if self.web and self.swift:
             self.swiftly(here, item["cells"])
         self.plan.open, self.last = False, item["cells"]
-        return super().enter(item, [(r, None) for r in rows], then)
+        why = super().enter(item, [(r, None) for r in rows], then)
+        self.plan.chose = [{x} if x else old for x, old in zip(item["cells"], self.plan.chose)]
+        return why
+
+    def leftover(self, rows, cells):
+        """A choice that this row says nothing about, and the form shows what was chosen for another one: it would be saved with that. Gives the name of the field, or nothing."""
+        there = self.whole()
+        return next((f.name for f, r, x, old, own in zip(self.plan.fields, rows, cells, self.plan.chose, self.plan.own) if x is None and any(flat(c) != own and (now := self.now(dict(r, want=c), there)) and self.holds(now, c) for c in old)), None)
 
     def first(self, item, label):
         """What he pressed before he typed. Without it some programs write over the row before."""
@@ -503,8 +544,10 @@ class Filler(bulk.Bulk):
         self.tap(hits[0])
 
     def saved(self, here, item, before):
+        if self.plan.stays:                 # and many a button is off as long as nothing new stands in the form: that is no slow server
+            self.slow = 3
         why = super().saved(here, item, before)
-        if why == "the form did not react" and self.plan.stays:         # it keeps what was typed, so nothing tells
+        if why == bulk.SILENT and self.plan.stays:         # it keeps what was typed, so nothing tells
             self.silent, why = True, None
         return why
 
@@ -514,7 +557,7 @@ class Rest:
     PROMPT = ""                             # around() says it, and only while he shows one
 
     def __init__(self, host):
-        self.host, self.plan, self.open, self.kept, self.fixed, self.warned, self.other, self.mine, self.served, self.line = host, None, None, None, {}, 0, 0.0, False, False, ""
+        self.filler, self.host, self.plan, self.open, self.kept, self.fixed, self.warned, self.other, self.mine, self.served, self.line = None, host, None, None, None, {}, 0, 0.0, False, False, ""
         # plan: what is left to do; open: what it asked him; kept: what he showed before it stopped watching; fixed: his answers; other: when he last asked for something else
 
     # ---- the host's side -------------------------------------------------------
@@ -529,6 +572,8 @@ class Rest:
         if self.asked() and (n := self.answer(said)) is not None:
             return step("pick", n=n)
         if GO.fullmatch(said):
+            if re.search(r"\bdo (?:this|that|it|the same)\b", said) and not (t.watch or t.draft or self.seen()):       # it can be about anything he just had done
+                return None
             if t.watch or t.draft or self.seen() or self.left() or self.through() or re.match(r"(?:now |so |okay |and |then )*(?:you|i) ", said) and time.time() - self.other > CHAT:
                 return step("go")
         elif looking and (teach.DONE.fullmatch(said) and not re.search(r"\b(?:stop|end)\b", said) or TURN.fullmatch(said)) or self.mine and self.left() and ON.fullmatch(said):
@@ -547,9 +592,11 @@ class Rest:
 
     def answer(self, said):
         """Which of the things it asked about he means, or nothing."""
-        said = re.sub(r"^(?:(?:it's|its|it is|from|take|use|the|i mean|um|uh|column) )+|(?: (?:one|column|please))+$", "", said)
-        order = {"first": 0, "1": 0, "second": 1, "2": 1, "third": 2, "3": 2, "fourth": 3, "4": 3, "last": len(self.open.options) - 1}
+        said = re.sub(r"^(?:(?:it's|its|it is|from|take|use|the|i mean|um|uh|column|number|option) )+|(?: (?:one|column|please))+$", "", said)
+        order = {"first": 0, "1": 0, "one": 0, "1st": 0, "second": 1, "2": 1, "two": 1, "2nd": 1, "third": 2, "3": 2, "three": 2, "3rd": 2, "fourth": 3, "4": 3, "four": 3, "4th": 3, "last": len(self.open.options) - 1}
         names = [key(x).split() for x in self.open.options]
+        if order.get(said, 9) < len(names) and [said] not in names and any(said in x for x in names) and said not in names[order[said]]:
+            return None                     # "Last name or First name?" - "the last one": that can be either
         hits = [n for n, x in enumerate(names) if said.split() == x] or ([order[said]] if order.get(said, 9) < len(names) else []) or [n for n, x in enumerate(names) if said and set(said.split()) <= set(x)]
         return hits[0] if len(hits) == 1 else None
 
@@ -575,8 +622,11 @@ class Rest:
     def close(self):
         pass
 
+    def lasting(self):
+        return self.filler.lasting() if self.filler else ""
+
     def serve(self, step, window=None):
-        act = step.get("act")
+        self.filler, act = None, step.get("act")
         if act not in ("show", "pick", "go"):
             raise Trouble(f"{act!r} is not something I can do with the rows")
         self.host.private()                 # what stands in the rows is his business, not the log's
@@ -639,7 +689,7 @@ class Rest:
         elif self.left():
             steps = None
         elif self.through():
-            return None, "All rows of that list are done."
+            return None, "All rows of that list are done." + self.besides(self.plan)
         elif not himself:
             raise Trouble("he has not shown how one is done")
         else:
@@ -653,14 +703,14 @@ class Rest:
         if above:
             plan.items, plan.above, plan.notes = plan.above + plan.items, [], [x for x in plan.notes if x != plan.over]
         if not plan.items:
-            return None, "There is no row left below that one." + f" There {'are' if len(plan.above) > 1 else 'is'} {len(plan.above)} above it: say, the ones above too." * bool(plan.above)
+            return None, "There is no row left below that one." + f" There {'are' if len(plan.above) > 1 else 'is'} {len(plan.above)} above it: say, the ones above too." * bool(plan.above) + self.besides(plan)
         return plan, None
 
     def run(self, plan):
         L, filler = self.host.terppilot, None
         plan.at = time.time()
         try:
-            filler = Filler(self.host, self.form(plan.spot, plan.site), plan)
+            filler = self.filler = Filler(self.host, self.form(plan.spot, plan.site), plan)
             filler.serve(dict(rows=True), filler.window)
             return L.report
         except pilot.No:
@@ -675,6 +725,7 @@ class Rest:
         finally:
             plan.at = time.time()
 
+    besides = staticmethod(lambda plan: f" {plan.beyond}." if getattr(plan, "beyond", "") else "")
     many = staticmethod(lambda plan: f"{len(plan.items)} {'are' if len(plan.items) > 1 else 'is'}")
 
     def form(self, spot, site=""):
@@ -698,8 +749,8 @@ class Rest:
     def learn(self, steps, watch):
         """What he did, as something that can be done to the other rows."""
         spot, rounds, first, then, opened, odd, notes = self.shown(steps)
-        shelf = self.shelf(watch, spot)
-        book, at = self.which(rounds, shelf)
+        shelf, more = self.shelf(watch, spot)
+        book, at = self.which(rounds, shelf, more)
         if lost := [x for x in odd if not any(bare(x) in bare(y) for y in book.rows[at[0]] if y)]:
             raise Trouble(f"you also picked {quoted(lost[0])} in a list, and I cannot repeat that for every row yet")
         above, rest = book.rows[:min(at)], [r for n, r in enumerate(book.rows) if n > min(at) and n not in at]
@@ -730,13 +781,15 @@ class Rest:
             if f.way and f.d["role"] in CHOSEN and there[n] and not stays and (not f.said or n in kept and f.said == began.get((spot, teach.address(f.d.get("url") or ""), flat(f.d["name"])[:99], f.d["auto"], f.d["nth"]))):
                 idle[n] = f.said or flat(filler.held(there[n]))
         over = f"Not in this list: the {len(above)} above it" if len(above) > 1 else "Not in this list: the one above it"
-        plan = Plan(spot=spot, site=site, fields=fields, first=first, then=then, open=opened, stays=stays, items=[], above=[], out=0, at=time.time(), over=over)
+        plan = Plan(spot=spot, site=site, fields=fields, first=first, then=then, open=opened, stays=stays, items=[], above=[], out=0, at=time.time(), over=over, beyond=book.beyond,
+                    chose=[{f.said} if f.said and f.d["role"] in CHOSEN else set() for f in fields],        # chose: for each list to choose from, what the form can still show of the rows before
+                    own=[flat(filler.held(there[n])) if f.said and f.d["role"] == "ComboBox" and there[n] and n not in kept else None for n, f in enumerate(fields)])        # own: what it goes back to by itself, seen after his row. That is no other row's
         taken = lambda row: [(f.way.make(row) or "") if f.way.make(row) != "" else idle.get(n, "") for n, f in enumerate(fields) if f.way and f.d["role"] != "CheckBox"]        # as it would be sent
         in_it = self.already(shelf, spot, book, [taken(book.rows[n]) for n in at], list(map(taken, above + rest)))
         out, doubt = [], []
         for n, row in enumerate(above + rest):
             cells = [f.way.make(row) if f.way else f.said for f in fields]
-            why = self.unfit(row, fields, cells, range(len(fields)) if stays else kept - set(idle)) or in_it(taken(row)) and "is in the form's own list already"
+            why = self.unfit(row, fields, cells, range(len(fields)) if stays else kept - set(idle)) or in_it(taken(row))
             if not any(x for f, x in zip(fields, cells) if f.way):
                 continue
             cells = [x or idle.get(n) or x for n, x in enumerate(cells)]
@@ -748,7 +801,7 @@ class Rest:
         plan.out = len(out)
         notes += [f"Left out: {'; '.join(out[:8])}" + f"; and {len(out) - 8} more" * (len(out) > 8)] * bool(out)
         notes += [f"Look at the names with three words: {', '.join(doubt[:6])}"] * bool(doubt)
-        plan.notes = notes + [over] * bool(plan.above)
+        plan.notes = notes + [over] * bool(plan.above) + [book.beyond] * bool(book.beyond)
         plan.head = ", ".join(f.name + (f" from {' and '.join(map(book.head, f.way.cols))}" if [name_of(book.heads[c]) for c in f.way.cols] != [name_of(f.name)] else "") for f in fields if f.way) + ":"
         return plan
 
@@ -765,20 +818,25 @@ class Rest:
 
     @staticmethod
     def already(shelf, spot, book, his, others):
-        """Is a row in the list that stands next to the form? What that list shows of a row, his own one there tells. Each entry stands for one row."""
+        """Is a row in the list that stands next to the form? What that list shows of a row, his own one there tells. Each entry stands for one row.
+        Gives what to ask about each row: that gives why it is left out, or nothing."""
         near = [s for s in shelf if s.spot == spot and s.book.rows != book.rows]
         there = [" | ".join(r).casefold() for s in near if s.at == max(x.at for x in near) for r in s.book.rows]
         shows = lambda x, line: x.casefold() in line and bool(re.search(rf"(?<!\w){re.escape(x.casefold())}(?!\w)", line))
         mine = max(there, key=lambda line: sum(bool(x) and shows(x, line) for x in his[0]), default="")
         used = [i for i, x in enumerate(his[0]) if x and shows(x, mine)]
         if not used or len(used) == 1 and len({r[used[0]] for r in his + others}) < len(his + others):
-            return lambda values: False     # nothing there tells one row from another
+            return lambda values: ""        # nothing there tells one row from another
 
         def one(values):
-            hit = next((line for line in there if all(values[i] and shows(values[i], line) for i in used)), None)
-            if hit:
-                there.remove(hit)
-            return bool(hit)
+            own = [i for i in used if values[i]]        # an empty cell can show there as anything: the form has put its own choice in, or a line
+            hits = [line for line in there if own and all(shows(values[i], line) for i in own)]
+            if own != used:                 # one that is another row's to the last cell is not this one
+                hits = [line for line in hits if not any(all(r[i] and shows(r[i], line) for i in used) for r in his + others)]
+            if hits and (own == used or sum(all(r[i] == values[i] for i in own) for r in his + others) == 1):
+                there.remove(hits[0])
+                return "is in the form's own list already"
+            return "may be in the form's own list already" if hits else ""
         for r in his:
             one(r)
         return one
@@ -829,11 +887,13 @@ class Rest:
         return spot, rounds, first, after, opened, odd, [f"I do not repeat what you typed in {', '.join(aside[:3])}, in another window"] * bool(aside)
 
     def shelf(self, watch, form):
-        """Every table that is open: in the windows that show, and in the tabs he was in."""
+        """Every table that is open: in the windows that show, and in the tabs he was in. And the Google sheets he was not in: reading one opens a tab, so that waits until it is needed."""
         kept, out, seen = dict(getattr(watch, "books", {})), [], lambda at: kept[at]["seen"] if at in kept and at[:2] == form else None
-        for x in [x for x in self.host.desktop.windows() if not x["minimized"]][:10]:
+        open_ = {x["window_id"]: x for x in self.host.desktop.windows() if not x["minimized"]}
+        sheets, g, more = getattr(watch, "sheets", {}), self.host.addons.get("gdocs"), {}
+        sheet = lambda sight: g and g.fits(sight, "spreadsheets")
+        for hwnd, x in list(open_.items())[:10]:
             self.host.terppilot.check()
-            hwnd = x["window_id"]
             try:
                 if gaming.closed(hwnd) or watch and watch.closed(hwnd):
                     continue
@@ -841,18 +901,40 @@ class Rest:
                 at = hwnd, tab_of(sight), teach.address(sight.url)
                 out += [Plan(spot=at[:2], been=at in kept, at=time.time(), book=Book(t, sight.title, seen(at))) for t in across.tables(sight, sight.title, across.MANY if at in kept else across.SOME)]
                 kept.pop(at, None)
+                if sheet(sight) and at[:2] not in sheets:
+                    more[at[:2]] = sight.title
             except (pilot.Stop, page.comtypes.COMError, ValueError, AttributeError):        # it cannot be read right now, or he keeps it private
                 continue
-        return out + [Plan(spot=at[:2], been=True, at=was["at"], book=Book(t, was["title"], seen(at))) for at, was in kept.items() for t in was["tables"]]
+        out += self.sheets(sheets, True) if g else []
+        return out + [Plan(spot=at[:2], been=True, at=was["at"], book=Book(t, was["title"], seen(at))) for at, was in kept.items() for t in was["tables"]], more
 
-    def which(self, rounds, shelf):
-        """The table, and the row of each round."""
+    def sheets(self, spots, been):
+        """The Google sheets in these tabs: {(window, tab): title}."""
+        out, open_ = [], {x["window_id"]: x for x in self.host.desktop.windows() if not x["minimized"]}
+        for spot, title in spots.items():
+            self.host.terppilot.check()
+            try:
+                if not gaming.closed(spot[0]):
+                    out.append(Plan(spot=spot, been=been, at=time.time(), book=Book(self.host.addons["gdocs"].read_tab(open_[spot[0]], spot[1]).all(), gdocs.TITLE.sub("", title))))
+            except (Trouble, KeyError, pilot.Stop, page.comtypes.COMError) as e:         # closed since, or Google gives no copy of it
+                self.host.log("note", text=f"rest: a Google sheet was not read: {type(e).__name__}")
+        self.host.terppilot.check()                # a stop while one was read
+        return out
+
+    def which(self, rounds, shelf, more=()):
+        """The table, and the row of each round. more: the Google sheets that are looked into when no table has all of it."""
         shown = [[(d["said"], d["role"]) for d in r.values() if d["role"] != "CheckBox" and d["said"]] for r in rounds]
         cut = [s.book for s in shelf if s.book.part and s.been]
         while True:
             found = [(sum(n for n, _ in got), s.been, s.book, [rows for _, rows in got]) for s in shelf for got in [[s.book.fits(x) for x in shown]]]
             top = max((f[0] for f in found if all(f[3])), default=0)
-            if top == sum(map(len, shown)) or not cut:
+            if top == sum(map(len, shown)):
+                break
+            if more:
+                shelf += self.sheets(more, False)
+                more = ()
+                continue
+            if not cut:
                 break
             for book in cut:                # his row can stand further down in a long list than was read so far
                 self.host.terppilot.check()
@@ -903,6 +985,7 @@ class Rest:
     def column(self, d, said, book, at, others):
         """Where the value of a field comes from, or None if what he typed stands in no column."""
         name, role = field(d), d["role"]
+        box, one = (role, name, d["auto"], d["nth"]), f"{name} number {d['nth'] + 1}" if d["of"] > 1 and d["name"] and role != "RadioButton" else name        # a form can have two that are called City, and his answer is about one of them
         if role == "CheckBox":
             return self.ticked(d["name"], said, book, at)
         i = next((i for i, x in enumerate(said) if x), 0)
@@ -918,7 +1001,7 @@ class Rest:
             near = [c for c, x in enumerate(cells) if role not in CHOSEN and min(len(x), len(said[0])) > 3 and (difflib.SequenceMatcher(None, x.casefold(), said[0].casefold()).ratio() >= .75 or bare(said[0]) in bare(x))]
             if near:
                 head, always = book.head(near[0]), "always " + said[0]
-                if self.ask(name, f"You typed {quoted(said[0])} in {name}, and the list says {quoted(cells[near[0]])}. Should I take {head} as the list has it, or is it always {quoted(said[0])}?", [head, always]) == 0:
+                if self.ask(box, f"You typed {quoted(said[0])} in {one}, and the list says {quoted(cells[near[0]])}. Should I take {head} as the list has it, or is it always {quoted(said[0])}?", [head, always]) == 0:
                     return Way((near[0],), 0, "same", lambda r, c=near[0]: r[c])
             return None
         apart, seen = [], []
@@ -932,10 +1015,10 @@ class Rest:
         if len({w.cols for w in apart}) == 1:       # one column, read in two ways
             row = next(r for r in others if len({w.make(r) for w in apart}) > 1)
             gives = list(dict.fromkeys(str(w.make(row) or "left out") for w in apart))
-            n = self.ask(name, f"{name}: where the list says {quoted(row[apart[0].cols[0]])}, should it be {' or '.join(map(quoted, gives))}? The first or the second?", gives)
+            n = self.ask(box, f"{one}: where the list says {quoted(row[apart[0].cols[0]])}, should it be {' or '.join(map(quoted, gives))}? The first or the second?", gives)
             return next(w for w in apart if str(w.make(row) or "left out") == gives[n])
         names = [" and ".join(map(book.head, w.cols)) for w in apart]
-        return apart[self.ask(name, f"{name} was {quoted(said[i])}, and that stands under {' and under '.join(names[:4])}. Which one is it?", names)]
+        return apart[self.ask(box, f"{one} was {quoted(said[i])}, and that stands under {' and under '.join(names[:4])}. Which one is it?", names)]
 
     @staticmethod
     def ticked(name, said, book, at):

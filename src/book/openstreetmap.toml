@@ -1,0 +1,50 @@
+name = "OpenStreetMap"
+says = ["openstreetmap", "osm"]
+site = ["openstreetmap.org"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/openstreetmap/openstreetmap-website/master/config/routes.rb",
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+]
+note = "www.openstreetmap.org/#map=ZOOM/LATITUDE/LONGITUDE is a spot, /node/ID, /way/ID and /relation/ID are objects, /user/NAME a mapper."
+
+[[place]]
+say = ["recent changesets", "recent changes"]
+url = "https://www.openstreetmap.org/history"
+
+[[place]]
+say = ["directions", "route planner"]
+url = "https://www.openstreetmap.org/directions"
+
+[[place]]
+say = ["messages", "inbox"]
+url = "https://www.openstreetmap.org/messages/inbox"
+
+[[place]]
+say = ["dashboard"]
+url = "https://www.openstreetmap.org/dashboard"
+
+[[place]]
+say = ["gps traces", "traces"]
+url = "https://www.openstreetmap.org/traces/mine"
+
+[[place]]
+say = ["user diaries", "diaries"]
+url = "https://www.openstreetmap.org/diary"
+
+[[place]]
+say = ["preferences"]
+url = "https://www.openstreetmap.org/preferences/basic"
+
+[[find]]
+say = ["places", "addresses"]
+url = "https://www.openstreetmap.org/search?query={}"
+main = true
+
+[[find]]
+say = ["wiki"]
+url = "https://wiki.openstreetmap.org/w/index.php?title=Special:Search&search={}"
+
+[[find]]
+say = ["forum", "community forum"]
+url = "https://community.openstreetmap.org/search?q={}"

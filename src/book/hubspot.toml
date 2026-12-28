@@ -1,0 +1,23 @@
+# Contacts, deals and tickets have no address without an account number that could be proven, so they are left to the planner.
+name = "HubSpot"
+says = ["hubspot", "hub spot"]
+site = ["app.hubspot.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/HubSpot/cms-custom-objects-example/master/README.md",
+  "https://raw.githubusercontent.com/hubspotdev/crm-customization-dev-bootcamp/main/data/README.md",
+  "https://raw.githubusercontent.com/hubspotdev/devslackarchive/main/channel_general/2018/07/2018-07-31.json",
+]
+note = "Most addresses hold the number of the account: take it from the address in front, never make one up. app.hubspot.com/l/PAGE needs no number but opens the account used last, which can be another one."
+
+[[place]]
+say = ["forms"]
+url = "https://app.hubspot.com/l/forms"
+
+[[place]]
+say = ["website pages"]
+url = "https://app.hubspot.com/l/website"
+
+[[place]]
+say = ["import page", "imports"]
+url = "https://app.hubspot.com/l/import/"

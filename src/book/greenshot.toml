@@ -1,0 +1,31 @@
+# About the editor window. The keys that take a picture are Windows' own print screen keys and work everywhere, so they are not here.
+name = "Greenshot"
+exe = ["greenshot.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/greenshot/greenshot/v1.3.290/src/Greenshot.Editor/Forms/ImageEditorForm.cs", "https://raw.githubusercontent.com/greenshot/greenshot/Greenshot-RELEASE-1.2.10.6/Greenshot/Forms/ImageEditorForm.cs", "https://raw.githubusercontent.com/greenshot/greenshot/v1.3.290/src/Greenshot/Destinations/ClipboardDestination.cs", "https://raw.githubusercontent.com/greenshot/greenshot/v1.3.290/src/Greenshot/Destinations/FileWithDialogDestination.cs"]
+note = "Ctrl+c copies only the drawn thing that is selected; ctrl+shift+c copies the whole picture. Ctrl+e starts an e-mail with the picture, it does not export. Ctrl+b makes a border and ctrl+i inverts the colors: they are not bold and italic. Ctrl+q adds a shadow and does not quit. Letters alone switch tools: r rectangle, a arrow, t text, o obfuscate, c crop."
+
+[[do]]
+say = ["copy the screenshot", "copy the whole picture", "copy the whole screenshot"]
+keys = "ctrl+shift+c"
+told = "Copied the picture"
+
+[[do]]
+say = ["save the screenshot as", "save the screenshot under a new name"]
+keys = "ctrl+shift+s"
+told = "Opened Save As"
+
+[[do]]
+say = ["add a border", "put a border around it"]
+keys = "ctrl+b"
+told = "Added a border"
+
+[[do]]
+say = ["add a torn edge", "make a torn edge"]
+keys = "ctrl+t"
+told = "Added a torn edge"
+
+[[do]]
+say = ["make it grayscale", "make the screenshot grayscale"]
+keys = "ctrl+g"
+told = "Made the picture grayscale"

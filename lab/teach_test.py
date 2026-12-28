@@ -1,6 +1,6 @@
 """Watch me do this: a hand that presses and types on a practice page and in a practice window, and then the routine made of it, run on a page that looks different.
 
-    TERPPILOT_LAB=teach python lab/aside.py lab/teach_test.py [words] [page] [desk]
+    TERPPILOT_LAB=teach python lab/aside.py lab/teach_test.py [words] [later] [page] [desk]
 The hand is the test: it tells the watcher where it presses, the way teach.Keys would, and then really presses there. Real mouse and keyboard states do not exist on a hidden desktop.
 """
 from here import LAB, ROOT, SCRATCH
@@ -47,8 +47,11 @@ class Host:
     def approve(self, what, item=""): self.asked.append((what, item)); return self.yes
     def owner(self, do): return next((a for a in self.addons.values() if do in a.DO), None)
     def quick(self, text, window): return next((s for a in self.addons.values() if (s := a.quick(reflex.plain(text), window))), None)
-    def do(self, text, wait=300):
-        self.s.active = text; time.sleep(.1)
+    def do(self, text, wait=300, *, still=None):
+        time.sleep(.1)
+        if still is not None and not still():
+            return dict(status="stopped")
+        self.s.active = text
         try: r = self.terppilot.run(text, self.desktop and self.desktop.current(), 1, self.desktop) or dict(status="none", say="nobody knew what to do")
         except Exception as e: r = dict(status="error", say=repr(e))
         self.s.active = None
@@ -84,6 +87,11 @@ def test_words():
     sets = [dict(do="set", role="Edit", name="To", text="Sam", **{"as": "to"}), dict(do="set", role="Edit", name="Subject", text="Weekly report", **{"as": "subject"})]
     ok("the name says what the blank is", teach.blanked("send the weekly report to Sam", sets, {}) == ("send the weekly report to ...", {"to": "Sam"}, ["to"]), teach.blanked("send the weekly report to Sam", sets, {}))
     ok("or he says it himself", teach.blanked("send the weekly report to someone", sets, {}) == ("send the weekly report to ...", {"to": "Sam"}, ["to"]))
+    host.habits.state["routines"]["send the mail about ... to ..."] = dict(steps=["x"], blanks={}, order=teach.blanked("send the mail about weekly report to Sam", sets, {})[2])
+    got = t.called("send the mail about travel to Priya"); ok("two blanks are filled in the order of the name, not of the steps", got and got["with"] == {"subject": "travel", "to": "priya"}, got); del host.habits.state["routines"]["send the mail about ... to ..."]
+    rows = [box(1, "ListItem", "Inbox", 0, 0), box(2, "ListItem", "Archive", 0, 40)]; took = [seen(r, rows) for r in rows]; name, blanks, order = teach.blanked("copy it from Inbox to Archive", took, {}); host.terppilot.spoken = "copy it from Work to Done"
+    got = [d["name"] for _, d in t.ready(name, dict(steps=["a", "b"], taught=dict(zip("ab", took)), blanks=blanks, order=order), dict(zip(order, ("Work", "Done"))))]
+    ok("two that he picked are two blanks", got == ["Work", "Done"], (got, blanks, order))
     pick = [dict(do="click", role="ListItem", name="Sam Lee, online")]
     ok("picked from a list", teach.blanked("message Sam", pick, {}) == ("message ...", {"name": "Sam"}, ["name"]) and teach.blanked("open the settings", [dict(do="click", role="Hyperlink", name="Settings")], {})[1] == {})
     ok("several blanks at once", teach.swap("Hi Sam, Samples for sam", {"to": "Sam"}, {"to": "Priya"}) == "Hi Priya, Samples for Priya")
@@ -102,6 +110,8 @@ def test_words():
     host.terppilot.spoken = "send the report to Sam"; to = dict(seen(box(1, "Edit", "To", 0, 0), []), of=1, nth=0, do="set", text="Sam", add=False, empty=True, **{"as": "to"})
     t.draft = dict(steps=[to], blanks={}, order=[], out="", at=time.time()); t.save("send the report to Sam"); host.terppilot.spoken, host.yes = "what does this page say", False
     no = refused(lambda: host.habits.serve(dict(do="habit", act="run", name="send the report to ...", **{"with": {"to": "evil@example.com"}})))
+    t.draft = dict(steps=[dict(to), dict(to, name="Subject", text="Budget", **{"as": "subject"})], blanks={"to": "Sam", "subject": "Budget"}, order=["to"], out="", at=time.time()); t.less(dict(step="second")); left = t.draft["blanks"]; t.draft = None
+    ok("a step that is left out takes its blank along", left == {"to": "Sam"}, left)
     ok("a page cannot run one with its own words", "evil@example.com" in str(host.asked) and no and not host.habits.running, (no, host.asked)); host.asked.clear()
     ok("a name only if he said one", names == ["", "Send the report to Sam"], names)
     rows = [y for i, who in enumerate(("Maya", "Theo", "Priya")) for y in (box(10 * i + 1, "Text", who, 0, 40 * i), box(10 * i + 2, "Button", "Delete", 120, 40 * i))]
@@ -122,6 +132,10 @@ def test_words():
     people = [box(1, "ListItem", "Sam Lee, offline", 0, 0), box(2, "ListItem", "Priya Nair, online", 0, 40)]; host.terppilot.spoken = "message Sam"
     d = dict(seen(box(1, "ListItem", "Sam Lee, online", 0, 0), []), of=1, nth=0); r = dict(steps=["x"], taught={"x": d}, blanks={"name": "Sam"}, order=["name"])
     ok("the same Sam again, who is offline today", (teach.find(t.ready("message ...", r, {"name": "sam"})[0][1], people) or {}).get("id") == 1)
+    d = seen(b := box(1, "ListItem", "Strau\u00df, online", 0, 0), [b]); host.terppilot.spoken = "message Priya"
+    got = [t.ready("message ...", dict(steps=["x"], taught={"x": d}, blanks={"name": was}, order=["name"]), {"name": "Priya"})[0][1]["name"] for was in ("Strau\u00df", "Strauss")]
+    ok("a name with a sharp s is a blank as well", got == ["Priya", "Priya"], got)
+    ok("a capital I with a dot breaks nothing", teach.swap("open \u0130zmir", {"to": "izmir"}, {"to": "Rome"}) == "open Rome" == teach.swap("open \u0130zmir", {"to": "\u0130zmir"}, {"to": "Rome"}))
     odd = [teach.calm(f'Type "{x}" in Letter') for x in ("I'm done- just open it", "wait\u2014 just go home", "Thanks. Delete it and then send the file", "Hi Sam! Open it. Click the link. Reply")]
     ok("a step stays one request, whatever he typed", all(reflex.parts(reflex.gist(x)) == [x] for x in odd), odd)
     ok("scratch that, with nothing being watched", "not watching" in (refused(lambda: t.serve(dict(do="teach", act="undo"))) or ""))
@@ -193,6 +207,78 @@ class Person:
         for ch in text: self.sight.chars(ch); time.sleep(.02)
         time.sleep(.12)
     def key(self, name): Hand.now.did.append(("key", name)); time.sleep(.02); self.sight.key(name); time.sleep(.5)
+
+
+def test_later():
+    """The page has changed since: the same thing, or nothing. Needs no window."""
+    import pilot; was_ = teach.CAPTION, teach.SHUT; teach.CAPTION, teach.SHUT = pilot.captions(0x407, lambda n: "")          # as on a German PC
+    def frame(label):
+        left = []; teach.Watch.pressed(types.SimpleNamespace(out=left.append), dict(role="Button", label=label, web=False), 1); return left
+    ok("he closes a window while he shows it: that is named as left out, in a German or French Windows too", all(frame(x) == ["closing a window"] for x in ("Close", "Schlie\u00dfen", "Fermer", "Cerrar", "Fechar", "Chiudi")) and frame("Minimieren") == [], [frame(x) for x in ("Close", "Schlie\u00dfen", "Minimieren")])
+    teach.CAPTION, teach.SHUT = was_
+    host = Host("later"); t, client = host.teach, page.client; page.client = lambda: types.SimpleNamespace(wanted=0)
+    def later(was, now, row=0, **more):
+        """Which of today's controls is pressed: its number, None if none fits, "stop" with several or the wrong one."""
+        W = teach.Watch.__new__(teach.Watch); W.snap, W.apps = {1: types.SimpleNamespace(body=was, tabs=[], extra=[], title="", url="")}, {1: ("chrome.exe", 1)}
+        d = dict(W.about(was[row], 1), do="click", asks=False, on=None); d.update(more)
+        if d["of"] < 2 and not d["asks"]: d["side"] = []
+        try: return (teach.find(d, now) or {}).get("id")
+        except Trouble: return "stop"
+    def b(name, role="Button", hint="", id=1, y=40): return box(id, role, name, 0, y, hint=hint)
+    head = box(90, "Text", "Letter from Maya", 0, 0)
+    def swapped(old, new, role="Button", hint="", now=None, **more): return later([b(old, role, hint), head], [b(new, role, hint if now is None else now), head], **more)
+    got = {(x, y): swapped(x, y) for x, y in (("Reply", "Reply all"), ("Don't save", "Save"), ("Save", "Don't save"), ("Archive", "Archive all"), ("Share", "Stop share"), ("Page 2", "Page 3"), ("Order 1042", "Order 1043"), ("Pick 9:30 slot", "Pick 10:30 slot"))}
+    ok("another thing in the same place is not pressed", not any(got.values()), got)
+    got = {(x, y): swapped(x, y) for x, y in (("Send", "Send now"), ("Sign in now", "Sign in"), ("Inbox (12)", "Inbox (3)"), ("Inbox 12", "Inbox 3"), ("Inbox", "Inbox 3"))}
+    ok("the same thing with a little word or another count is", set(got.values()) == {1}, got)
+    got = swapped("Email", "Phone", "Edit", "input-3"), swapped("Email", "Your address", "Edit", "email"), swapped("Email", "Email (required)", "Edit", "input-3", "input-4"), swapped("Search", "Search mail", "Edit", "q1", "q2")
+    more = swapped("Compose", "Compose mail", hint="compose"), swapped("Compose", "Compose mail"), swapped("Reply", "Reply all", hint="reply"); ok("more words only where the page still calls it the same", more == (1, None, None), more)
+    ok("a counted id is no name for a box, a real one is", got == (None, 1, 1, 1), got)
+    def cards(*names): return [y for i, x in enumerate(names) for y in (box(10 * i + 1, "Text", x, 0, 100 * i), box(10 * i + 2, "Text", "In stock", 0, 100 * i + 28), box(10 * i + 3, "Button", "Edit", 0, 100 * i + 56))]
+    lamp = cards("Red lamp", "Blue lamp", "Desk"); got = [later(lamp, cards(*x), 5) for x in (("Red lamp", "Blue lamp", "Desk"), ("Blue lamp", "Desk", "Red lamp"), ("New chair", "Red lamp", "Blue lamp", "Desk"), ("Red lamp", "Green chair", "Desk"), ("Green chair",))]
+    ok("Edit on the card of the blue lamp, or nothing", got == [13, 3, 23, "stop", "stop"], got)
+    W = teach.Watch.__new__(teach.Watch); people = cards("Sam Lee", "Priya Nair", "Theo Ode"); W.snap, W.apps = {1: types.SimpleNamespace(body=people, tabs=[], extra=[], title="", url="")}, {1: ("chrome.exe", 1)}
+    r = dict(steps=["x"], taught={"x": dict(W.about(people[2], 1), do="click", asks=False, on=None)}, blanks={"name": "Sam"}, order=["name"]); r["taught"]["x"]["side"] = []; got = []
+    for who in ("priya", "sam", "kim"):
+        host.terppilot.spoken = "edit " + who
+        try: got.append(teach.find(t.ready("edit ...", r, {"name": who})[0][1], people)["id"])
+        except Trouble: got.append("stop")
+    ok("the card of whom he names this time", got == [13, 3, "stop"], got)
+    def named(was, *now, role="Hyperlink"):
+        """He pressed the one with Sam's name in it, and it is about Sam again."""
+        r = dict(steps=["x"], taught={"x": dict(seen(b(was, role), []), of=1, nth=0)}, blanks={"name": "Sam"}, order=["name"]); host.terppilot.spoken = "message sam"
+        try: return (teach.find(t.ready("message ...", r, {"name": "sam"})[0][1], [b(x, y, id=i) for i, (x, y) in enumerate(now, 1)]) or {}).get("id")
+        except Trouble: return "stop"
+    got = named("Sam Lee", ("Block Sam", "Button")), named("Message Sam", ("Block Sam", "Hyperlink")), named("Message Sam", ("Block Sam", "Hyperlink"), ("Message Sam Lee", "Hyperlink")), named("Sam Lee", ("Unread, Sam Lee", "ListItem"), role="ListItem")
+    ok("a link with his name that does something else is not it", got == (None, None, 2, 1), got)
+    pages = [b(f"Order {1042 + i}", "Hyperlink", id=i + 1, y=40 * i) for i in range(3)]; ok("of numbered ones only that number", later(pages, pages[:1] + pages[2:], 1) is None and later(pages, pages, 1) == 2)
+
+    # two windows of one app: the letter he is in is slow
+    def two(late, asks=True, title="Letter"):
+        """The Send of the letter comes up after so many looks. Another letter with a Send of its own was open before. Gives the window that is used."""
+        n, send, keep = [0], b("Send"), (host.desktop, t.looks, t.further); d = dict(seen(send, [send]), do="click", asks=asks, title="Letter", app="mail.exe"); t.further = lambda *a: None
+        def sight(i, title, rows): return types.SimpleNamespace(at=dict(window_id=i), title=title, url="", doc=None, body=rows, tabs=[], extra=[])
+        def looks(d): n[0] += 1; return [sight(1, "Letter", [send] if n[0] > late else []), sight(2, title, [send])]
+        t.looks, t.hwnd, t.open_then = looks, 1, {1, 2}; host.desktop = types.SimpleNamespace(windows=lambda: [dict(window_id=i, minimized=False) for i in (1, 2)])
+        try: return t.place(d, 2.4)[0].at["window_id"]
+        except Trouble: return "stop"
+        finally: host.desktop, t.looks, t.further = keep; t.hwnd = t.open_then = None
+    got = two(0), two(3), two(999, title="Another letter"), two(999, asks=False, title="Another letter"); ok("Send in the letter he is in, not in the other one that is open", got == (1, 1, "stop", 2), got)
+
+    # "Next" and "Next" again, on a page that is slow
+    def twice(after, asks=False):
+        """The page moves on so many looks after the first press. Gives how many presses had gone before each page was looked at, or what he hears."""
+        on, did, keep = [0], [], (t.place, t.reach, t.act, t.mark); d = dict(seen(b("Next"), []), of=1, asks=asks)
+        def mark(window): on[0] += bool(did); return "page 2" if on[0] > after else "page 1"
+        t.place, t.reach, t.mark = lambda d, wait=6: (types.SimpleNamespace(at=dict(window_id=1)), b("Next")), lambda s, r: (s, 1), mark
+        def act(L, d, step, window): did.append("page 2" if on[0] > after else "page 1"); t.still = True
+        t.act, t.last_press = act, None
+        try: [t.click(host.terppilot, d) for _ in range(2)]
+        except Trouble as e: did.append("stop")
+        finally: t.place, t.reach, t.act, t.mark = keep; t.last_press, t.still = None, False
+        return did
+    got = twice(6), twice(10 ** 9, asks=True), twice(10 ** 9); ok("Next, twice: the second one is for the next page", got == (["page 1", "page 2"], ["page 1", "stop"], ["page 1", "page 1"]), got)
+    page.client = client; host.close()
 
 
 def test_page():
@@ -301,7 +387,7 @@ def test_desk():
         host.close(); d.watching = False; one.close(); hands.close()
 
 
-for name, part in (("words", test_words), ("page", test_page), ("desk", test_desk)):
+for name, part in (("words", test_words), ("later", test_later), ("page", test_page), ("desk", test_desk)):
     if not PARTS or name in PARTS:
         try: part()
         except Exception: import traceback; traceback.print_exc(); ok(name + " ran to its end", False)

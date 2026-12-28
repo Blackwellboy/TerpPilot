@@ -12,6 +12,13 @@ Included in this repository (see src/craft/LICENSES.md, full texts in licences/)
     Brand logos from Simple Icons           CC0 1.0. The brands stay trademarks of their owners
     Letters: Nunito, Lilita One, Excalifont SIL Open Font License 1.1
     Letters: Comic Shanns                   MIT
+    src/glyphs.npz: small nets that learnt what icons look like (no icon is in it), from
+      Lucide (ISC, parts from Feather under MIT), Tabler Icons, Bootstrap Icons, Phosphor Icons, Fluent UI System Icons, Iconoir
+                                            MIT             (licences/Icon sets.txt)
+      Material Design Icons, Pictogrammers' Material Design Icons, Carbon Icons
+                                            Apache-2.0
+    lab/glyphs_test.npz: small pictures of the Heroicons and Gravity UI Icons, for the test
+                                            MIT             (licences/Icon sets.txt)
     src/agent_connect/                      by the same author; the Antigravity part is also published as agy-connect, MIT
 
 Nothing below is included in this repository. You install it yourself, under its own licence.
@@ -25,9 +32,10 @@ Nothing below is included in this repository. You install it yourself, under its
 
   Python packages
     aiohttp                                 Apache-2.0 AND MIT
+    cryptography                            Apache-2.0 OR BSD-3-Clause
     comtypes, pycaw, faster-whisper,
     ctranslate2, onnxruntime, winrt-*       MIT
-    anthropic, mcp, anyio                   MIT
+    anthropic, mcp, anyio, PyYAML           MIT
     openai, opencv-python-headless          Apache-2.0      (OpenCV's wheels contain FFmpeg, LGPL)
     scikit-image (tests only)               BSD-3-Clause
     numpy, psutil, pypdf, PyAV              BSD-3-Clause    (PyAV's wheels contain FFmpeg, LGPL)
@@ -42,6 +50,8 @@ Nothing below is included in this repository. You install it yourself, under its
 
   Speech models, downloaded from Hugging Face by faster-whisper
     distil-large-v3, base.en                MIT
+
+  addons/define shows shortened texts from Wiktionary, by its authors       CC BY-SA 4.0, creativecommons.org/licenses/by-sa/4.0
 
 The author's private version can also point at things in windows that have no readable controls or text. It uses a research-preview
 vision model with mixed upstream licences and heads trained on it. Neither is part of this release.

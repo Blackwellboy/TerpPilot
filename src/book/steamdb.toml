@@ -1,0 +1,10 @@
+name = "SteamDB"
+says = ["steamdb", "steam db", "steam database"]
+site = ["steamdb.info"]
+tried = false
+sources = ["https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json"]
+
+[[find]]
+say = ["games", "apps"]
+url = "https://steamdb.info/search/?a=app&q={}"
+main = true

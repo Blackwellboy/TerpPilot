@@ -101,6 +101,20 @@ f = Form(); f.v["note"] = new; r, m = job("Make Lena's note right.", f, '{"do":"
 check("one that is only a part of it is still left alone, and the model hears why", f.v["note"] == new and "is only a part of what" in m.asked[1], (f.v["note"], m.asked[1][:400]))
 
 f = Form(); f.v["note"] = "Old"; r, m = job("Four seats.", f, '{"do":"set","id":7,"value":null}\n', '{"do":"set","id":5,"value":"4"}\n{"do":"done","expect":[{"id":5,"value":"4"}],"say":"Done."}'); check("a step without a text writes nothing, least of all None", f.v["seats"] == "4" and f.v["note"] == "Old" and "needs a value" in m.asked[1] and r["status"] == "done", (f.v, r))
+f = Form(); f.v["note"] = new; short = new.replace("- rain jacket\n", ""); r, m = job("Take the rain jacket off Lena's list.", f, '{"do":"set","id":7,"value":' + pilot.json.dumps(short) + '}\n{"do":"done","expect":[{"id":7,"value":' + pilot.json.dumps(short) + '}],"say":"Done."}')
+check("the same text without the line he wants out is no slip", f.v["note"] == short and r["status"] == "done", (f.v["note"], r))
+f = Form(); f.v["note"] = new; less = short.replace("- lunch box\n", ""); r, m = job("Take the rain jacket off Lena's list.", f, '{"do":"set","id":7,"value":' + pilot.json.dumps(less) + '}\n{"do":"done","expect":[{"id":7,"value":"x"}],"say":"Done."}')
+check("but not when another line is gone with it", f.v["note"] == new and "is only a part of what" in m.asked[1], (f.v["note"], m.asked[1:]))
+check("rows of a list that are only called that are still asked about", picks("Open the book row", 0, "Book Row 1", "Book Row 2").startswith("ask: "), picks("Open the book row", 0, "Book Row 1", "Book Row 2"))
+def cell(goal, i, heads=("Name", "Hours", "Paid")):
+    lines = [("Mia", "3", "no"), ("Jon", "4", "yes"), ("Ada", "2", "no")]; rows = [dict(role="Header", label=x) for x in heads] + [dict(role="ListItem", label=f"{h} Row {n}", value=v) for n, line in enumerate(lines, 1) for h, v in zip(("Name", "Hours", "Paid"), line)]
+    w = type("W", (), dict(rows=dict(enumerate(rows)), text="", read=lambda: None)); g = small.Guard(lambda: goal, (), pilot.Stop); at = len(heads) + i
+    try: g.step(dict(do="click", id=at), w); g.step(dict(do="key", keys="f2"), w); return "done"
+    except pilot.Stop as e: return "stop: " + str(e)
+    except small.Which as e: return "ask: " + str(e)
+check("a cell of a table is not one of several that fit, when he calls its row by its name", cell("Set Jon's hours to two", 4) == "done", cell("Set Jon's hours to two", 4))
+check("but without headings nothing says whose it is, and he is asked", cell("Set Jon's hours to two", 4, ()).startswith("ask: "), cell("Set Jon's hours to two", 4, ()))
+check("the same cell of another row is not taken for it", cell("Set Jon's hours to two", 1) != "done", cell("Set Jon's hours to two", 1))
 class Endless:
     text = "Things for the trip"
     def whole(s, check=lambda: None): check(); raise AssertionError("nobody asked whether he said stop")

@@ -18,7 +18,7 @@ if(kind=='inputs'||kind=='cells'){document.title=(hash=='cells2'?'Price list':ki
   const pick=(r,c)=>{keep();document.querySelector('td.on')?.classList.remove('on');const t=cell(r,c);if(!t)return;at=[r,c];t.classList.add('on');g.focus({preventScroll:true})};
   g.onmousedown=e=>{const d=e.target.dataset;if(d.r)e.preventDefault(),pick(+d.r,+d.c)};
   g.onkeydown=e=>{if(!at)return;if(e.key=='Tab')e.preventDefault(),pick(at[0],at[1]+1);else if(e.key=='Enter')pick(at[0]+1,at[1]);else if(e.key=='Delete')S.rows[at[0]][at[1]]=cell(...at).textContent=''};
-  g.onkeypress=e=>{if(!at||e.key=='Enter'||e.ctrlKey)return;const b=cell(...at).getBoundingClientRect();Object.assign(ghost.style,{display:'block',left:b.left+scrollX+'px',top:b.top+scrollY+'px',width:b.width-4+'px'});ghost.value='';ghost.focus({preventScroll:true})};
+  g.onkeypress=e=>{if(!at||e.key=='Enter'||e.ctrlKey)return;const b=cell(...at).getBoundingClientRect();Object.assign(ghost.style,{display:'block',left:b.left+scrollX+'px',top:b.top+scrollY+'px',width:b.width-4+'px'});ghost.value=navigator.userAgent.includes('Firefox')?e.key:'';ghost.focus({preventScroll:true})};
   ghost.onkeydown=e=>{if(e.key=='Tab'||e.key=='Enter'){e.preventDefault();pick(at[0]+(e.key=='Enter'),at[1]+(e.key=='Tab'))}else if(e.key=='Escape')ghost.style.display='none',g.focus()}}}
 if(kind=='mail'){document.title='Inbox - Sam Vale - Postbox Mail';el(`<h1>Question about the ledger</h1><p>From Sam Vale</p><p>Hey, what were the amounts for March and April again? I need both for the form.</p><textarea aria-label="Reply" rows=8 cols=70></textarea><br><button id=s>Send</button>`);
  s.onclick=()=>{S.sent.push(document.querySelector('textarea').value);document.querySelector('textarea').value=''}}

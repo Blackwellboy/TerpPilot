@@ -1,0 +1,58 @@
+name = "Google Account"
+says = ["google account"]
+site = ["myaccount.google.com", "one.google.com/storage", "myactivity.google.com"]
+tried = false
+sources = [
+  "https://github.com/microg/GmsCore/blob/998388eba3cc2e09deae4a5387c962e3fc6770e4/play-services-core/src/main/kotlin/org/microg/gms/accountsettings/ui/MainActivity.kt",
+  "https://github.com/BartVandewoestyne/tips-and-tricks/blob/641a9d11cc82cf159216b372b4ceafdaad079296/google.md",
+  "https://github.com/Hameds/security-checklist-fa/blob/46795a1da90a56d94499c20bbe9c39f145f165d0/config/searchEngine.js",
+  "https://github.com/getmail6/getmail6/blob/2cf938fc6ad0049ef54793bcd6e9928003c9fa72/README",
+  "https://github.com/rsb-23/digital-literacy/blob/f58103a3042cbab375258d3719ba9af6d01de2b2/mds/Online.md",
+  "https://github.com/elie222/inbox-zero/blob/58b995bbc11758f3b9219618cd979b44311a3e66/docs/essentials/faq.mdx",
+  "https://github.com/gfsming/gfsming.github.io/blob/dc30bd14374905b79e340887084cbc945f1963e9/ev/index.html",
+]
+note = "A change here counts for that account in every Google product: with several, check the picture at the top right first. Google often asks for the password again: that is the user's to type."
+
+[[place]]
+say = ["security", "security settings"]
+url = "https://myaccount.google.com/u/0/security"
+
+[[place]]
+say = ["security checkup", "security check"]
+url = "https://myaccount.google.com/security-checkup"
+
+[[place]]
+say = ["storage", "storage page"]
+url = "https://one.google.com/storage"
+
+[[place]]
+say = ["devices", "signed in devices"]
+url = "https://myaccount.google.com/u/0/device-activity"
+
+[[place]]
+say = ["connected apps", "connections", "third party apps"]
+url = "https://myaccount.google.com/u/0/connections"
+
+[[place]]
+say = ["personal info", "personal information"]
+url = "https://myaccount.google.com/u/0/personal-info"
+
+[[place]]
+say = ["privacy", "privacy settings", "data and privacy"]
+url = "https://myaccount.google.com/data-and-privacy"
+
+[[place]]
+say = ["privacy checkup"]
+url = "https://myaccount.google.com/privacycheckup"
+
+[[place]]
+say = ["subscriptions", "payments and subscriptions", "payments"]
+url = "https://myaccount.google.com/payments-and-subscriptions"
+
+[[place]]
+say = ["activity", "activity history"]
+url = "https://myactivity.google.com/myactivity"
+
+[[place]]
+say = ["language", "language settings"]
+url = "https://myaccount.google.com/language"

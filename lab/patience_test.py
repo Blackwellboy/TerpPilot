@@ -23,6 +23,17 @@ def said():
     talk = s.recent; ask(s, "ok do it after all"); check("what was stopped is known to the next request", [who for who, _ in talk] == ["user", "assistant"] and "Stopped" in talk[1][1] and "Stopped" in asked(), talk)
 
 
+def away():
+    for c in pilot.tongue.ALL:
+        pilot.tongue.use(c)
+        for host in ("localhost", "example.test"):
+            e, tries, shown = app.line.Away(("Zebra", host, 1)), iter((False, True)), []
+            e.back = lambda *a: next(tries)
+            s = Fake(terppilot=Fake(halted=False), log=lambda *a, **k: None, push=lambda **k: shown.append(k["text"]), speak=lambda text: None)
+            check(f"{c}: waiting for {host} and going on in his language", app.Session.wait_for(s, e) and len(shown) == 2 and ("xample.test" in shown[0]) == (host != "localhost") and "model server" not in shown[0] and str(e) not in shown[0] and "I go on" not in shown[0] and "It is back" not in shown[1], shown)
+    pilot.tongue.use("en")
+
+
 def lesson():
     d, stops = draw.Draw.__new__(draw.Draw), []; d.host = Fake(live=False); d.lesson = Fake(stop=lambda: stops.append(1))
     tell = lambda calls, *do: (stops.clear(), d.noted("x", dict(calls=calls, steps=[dict(do=x) for x in do])), len(stops))[2]
@@ -33,6 +44,11 @@ def lesson():
 def no():
     L = pilot.TerpPilot(None, None, None); L.steps, L.before = [], 0; his, late = L.sorry(PermissionError("Press Send: hello")), L.sorry(pilot.Unheard("Press Send: hello"))
     check("nobody answered: that is not called his no, and it is named", his[0] == late[0] == "declined" and "Nobody answered" in late[1] and "Press Send" in late[1] and "Nobody" not in his[1], (his, late))
+    for c in pilot.tongue.ALL:
+        pilot.tongue.use(c)
+        status, said = L.sorry(pilot.Unheard("Press Zebra"))
+        check(f"{c}: nobody answered, in his language", status == "declined" and "Zebra" in said and "Nobody" not in said and "did not do it" not in said and said != pilot.tongue.say(L.sorry(PermissionError("Press Zebra"))[1]), said)
+    pilot.tongue.use("en")
     s, out = soak.session(), []
     for n, how_ in enumerate(("click", "too late")):
         t = threading.Thread(target=lambda: out.append((s.approve("Press Send", "hello"), s.unanswered)), daemon=True); t.start(); until(lambda: s.pending); s.answer(False, how_); t.join(5)
@@ -67,5 +83,5 @@ def window():
 
 
 if __name__ == "__main__":
-    said(); lesson(); no(); "window" in sys.argv and window()
+    said(); away(); lesson(); no(); "window" in sys.argv and window()
     check("no thread died", not soak.died, soak.died); print("all good" if not soak.failed else f"{len(soak.failed)} failed: {soak.failed}"); sys.stdout.flush(); os._exit(bool(soak.failed))

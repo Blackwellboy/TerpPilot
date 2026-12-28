@@ -1,0 +1,27 @@
+name = "Apple Music"
+says = ["apple music"]
+site = ["music.apple.com"]
+tried = false
+sources = ["https://github.com/kagisearch/bangs/blob/main/data/bangs.json", "https://github.com/wimpysworld/sidra/blob/main/src/musicService.ts", "https://github.com/wimpysworld/sidra/blob/main/src/storefront.ts", "https://github.com/itouakirai/am-hook/blob/main/src/links.rs", "https://github.com/danissimov/backup_playlists/blob/main/README.md"]
+note = "The two letters after music.apple.com are the country, such as /us/ or /gb/: keep those of the page in front."
+
+[[place]]
+say = ["home", "home page"]
+url = "https://music.apple.com/us/home"
+
+[[place]]
+say = ["new music", "new releases"]
+url = "https://music.apple.com/us/new"
+
+[[place]]
+say = ["radio", "radio stations"]
+url = "https://music.apple.com/us/radio"
+
+[[place]]
+say = ["playlists", "playlist list", "all playlists"]
+url = "https://music.apple.com/us/library/all-playlists/"
+
+[[find]]
+say = ["music", "songs", "albums", "artists", "playlists"]
+main = true
+url = "https://music.apple.com/us/search?term={}"

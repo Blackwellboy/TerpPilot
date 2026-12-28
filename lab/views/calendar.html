@@ -1,0 +1,44 @@
+<!doctype html><meta charset="utf-8"><title>A calendar</title>
+<!-- A week in columns: appointments are colored blocks of any height with words at the top, some side by side. A small month at the left, calendars to tick, a switch of three parts. -->
+<style>
+:root{--bg:#fff;--fg:#1f2328;--dim:#646b73;--line:#e3e6ea;--soft:#f7f8fa;--on:#5b4fc7;--on-fg:#fff}
+.dark{--bg:#17181c;--fg:#e8eaed;--dim:#9aa0a8;--line:#2f3238;--soft:#1f2126;--on:#a79dff;--on-fg:#111}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:12px Inter,"Segoe UI",sans-serif;width:1000px;height:640px;overflow:hidden}
+svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+button{font:inherit;color:inherit;border:0;background:none;padding:0}
+.top{height:54px;display:flex;align-items:center;gap:8px;padding:0 16px;border-bottom:1px solid var(--line)}.top h1{font-size:18px;font-weight:600;margin:0 auto 0 8px}
+.i{width:30px;height:30px;display:grid;place-items:center}.out{height:32px;border:1px solid var(--line);border-radius:8px;padding:0 14px;font-weight:500}.main{height:32px;border-radius:16px;background:var(--on);color:var(--on-fg);font-weight:600;padding:0 16px;display:flex;align-items:center;gap:6px}
+.parts{display:flex;background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:2px;height:32px}.parts button{padding:0 13px;border-radius:6px}.parts .on{background:var(--on);color:var(--on-fg);font-weight:600}
+.side{position:absolute;left:0;top:54px;bottom:0;width:206px;background:var(--soft);border-right:1px solid var(--line);padding:12px 14px}
+.month{display:flex;align-items:center;font-weight:600}.month span{flex:1}.month .i{width:24px;height:24px}.month svg{width:12px;height:12px}
+.days{display:grid;grid-template-columns:repeat(7,25px);font-size:11px;text-align:center;margin-top:4px}.days *{height:24px;line-height:24px}.days i{font-style:normal;color:var(--dim)}.days .on{background:var(--on);color:var(--on-fg);border-radius:12px;font-weight:600}
+h3{font-size:11px;color:var(--dim);margin:18px 0 6px;font-weight:600}label{display:flex;align-items:center;gap:9px;height:27px}label i{width:15px;height:15px;border-radius:4px;border:1.5px solid var(--c);color:#fff;display:block}label i.set{background:var(--c)}label svg{width:12px;height:12px;stroke-width:2.2;display:block}
+.find{height:30px;border-radius:8px;background:var(--bg);border:1px solid var(--line);display:flex;align-items:center;gap:7px;padding:0 9px;color:var(--dim);margin-top:14px}.find svg{width:13px;height:13px}
+.week{position:absolute;left:206px;top:54px;right:0;bottom:0}.head{height:50px;display:flex;padding-left:48px;border-bottom:1px solid var(--line)}.head div{flex:1;text-align:center;padding-top:7px;color:var(--dim);font-size:11px}.head b{display:block;font-size:16px;font-weight:500;color:var(--fg);width:26px;height:24px;line-height:24px;margin:1px auto}.head .on b{background:var(--on);color:var(--on-fg);border-radius:13px}
+.hour{position:absolute;left:0;right:0;border-top:1px solid var(--line)}.hour span{position:absolute;left:8px;top:-7px;font-size:10px;color:var(--dim);background:var(--bg);padding-right:4px}.col{position:absolute;top:50px;bottom:0;border-left:1px solid var(--line)}
+.a{position:absolute;border-radius:6px;padding:5px 7px;font-size:11px;font-weight:600;line-height:14px;background:var(--b);color:var(--f);border-left:3px solid var(--c);overflow:hidden}.a small{display:block;font-size:10px;font-weight:400}
+.blue{--c:#2f7de1;--b:#dbe9fb;--f:#123f77}.green{--c:#22965a;--b:#d8f0e2;--f:#0f4f2e}.red{--c:#d1493f;--b:#fadfdc;--f:#7a1f18}
+.dark .blue{--b:#1c3352;--f:#cfe2fb}.dark .green{--b:#17392a;--f:#c9efd9}.dark .red{--b:#4a2320;--f:#fbd8d4}
+.now{position:absolute;height:2px;background:#e5484d}
+</style>
+<div class="top"><button class="out" data-is="Button">Today</button><button class="i" data-is="Icon" data-name="the week before"><svg><path d="M10 3L5 8l5 5"/></svg></button><button class="i" data-is="Icon" data-name="the next week"><svg><path d="M6 3l5 5-5 5"/></svg></button><h1>June 2026</h1>
+<div class="parts"><button data-is="Button">Day</button><button class="on" data-is="Button">Week</button><button data-is="Button">Month</button></div><button class="main" data-is="Button"><svg><path d="M8 3v10M3 8h10"/></svg>New event</button><button class="i" data-is="Icon" data-name="settings"><svg><path d="M2 4.5h6M12 4.5h2M2 11.5h2M8 11.5h6"/><circle cx="10" cy="4.5" r="2"/><circle cx="6" cy="11.5" r="2"/></svg></button></div>
+<div class="side"><div class="month"><span>June</span><button class="i" data-is="Icon" data-name="the month before"><svg viewBox="0 0 16 16"><path d="M10 3L5 8l5 5"/></svg></button><button class="i" data-is="Icon" data-name="the next month"><svg viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg></button></div><div class="days" id="days"></div>
+<div class="find" data-is="Edit" data-name=""><svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="5"/><path d="M11 11l3.5 3.5"/></svg>Search events</div>
+<h3>My calendars</h3><label style="--c:#2f7de1" data-is="CheckBox"><i class="set"><svg><path d="M2.5 6l2.5 2.5 4.5-5"/></svg></i>Work</label><label style="--c:#22965a" data-is="CheckBox"><i class="set"><svg><path d="M2.5 6l2.5 2.5 4.5-5"/></svg></i>Family</label><label style="--c:#d1493f" data-is="CheckBox"><i class="set"><svg><path d="M2.5 6l2.5 2.5 4.5-5"/></svg></i>Club</label><label style="--c:#8b929b" data-is="CheckBox"><i></i>Holidays</label><label style="--c:#b7791f" data-is="CheckBox"><i></i>Birthdays</label></div>
+<div class="week" id="week"></div>
+<script>
+let html = [..."MTWTFSS"].map(d => `<i>${d}</i>`).join("")
+for (let d = 1; d <= 30; d++) html += `<span data-is="${d == 10 ? "Text Button" : "Text"}" class="${d == 10 ? "on" : ""}">${d}</span>`
+days.innerHTML = html
+const wide = (794 - 48) / 7, high = 46, x = d => 48 + d * wide, y = h => 62 + (h - 8) * high
+html = `<div class="head">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d, i) => `<div class="${i == 2 ? "on" : ""}">${d}<b data-is="${i == 2 ? "Text Button" : "Text"}">${8 + i}</b></div>`).join("")}</div>`
+for (let h = 8; h < 20; h++) html += `<div class="hour" style="top:${y(h)}px"><span>${h}:00</span></div>`
+for (let d = 0; d < 7; d++) html += `<div class="col" style="left:${x(d)}px"></div>`
+// day, from, to, what, when, color, which half of the column
+for (const [d, a, b, what, small, color, half] of [[0, 9, 10, "Team meeting", "9:00", "blue"], [0, 13, 15, "Budget", "13:00, Room 2", "blue"], [1, 8.5, 9.5, "Dentist", "8:30", "green"], [1, 11, 12.5, "Interview", "11:00", "blue"], [2, 9, 10, "Team meeting", "9:00", "blue"], [2, 12, 13, "Lunch", "", "green", 0], [2, 12, 14, "Call", "12:00", "blue", 1],
+  [2, 16, 17.5, "Swimming", "16:00", "green"], [3, 10, 12, "Workshop", "10:00", "blue"], [3, 17, 17.5, "Pick up keys", "", "red"], [4, 9, 10, "Team meeting", "9:00", "blue"], [4, 14, 14.5, "Call the bank", "", "green"], [5, 16, 19.5, "Summer party", "16:00, Hall", "red"], [6, 11, 13, "Brunch", "11:00", "green"]])
+  html += `<div class="a ${color}" style="left:${x(d) + 2 + (half ? wide / 2 : 0)}px;top:${y(a) + 1}px;width:${(half == null ? wide : wide / 2) - 5}px;height:${(b - a) * high - 3}px" data-is="Button" data-name="${what}">${what}<small>${small}</small></div>`
+week.innerHTML = html + `<div class="now" style="left:${x(2)}px;width:${wide}px;top:${y(10.6)}px"></div>`
+</script>

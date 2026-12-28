@@ -1,0 +1,23 @@
+# Every company has a site of its own, NAME.atlassian.net, so the addresses are paths there, and work while Confluence is in front. Only /wiki: the rest of that site is Jira.
+name = "Confluence"
+says = ["confluence"]
+site = ["atlassian.net/wiki"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/PostHog/posthog.com/HEAD/contents/docs/data-pipelines/sources/confluence.md",
+  "https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/windows/filters/260.txt",
+  "https://raw.githubusercontent.com/OneUptime/blog/master/posts/2026-02-26-argocd-managed-by-multiple-tools/README.md",
+  "https://raw.githubusercontent.com/capralifecycle/liflig-links/HEAD/www/index.html",
+  "https://raw.githubusercontent.com/yetanotherbrowser/yab/HEAD/Skills/confluence/SKILL.md",
+  "https://raw.githubusercontent.com/vierisid/jarvis/HEAD/webapp-templates/confluence.yaml",
+]
+note = "Keep the NAME.atlassian.net of the page in front. There /wiki/spaces/KEY/overview opens a space, and /wiki/spaces/KEY/pages/ID a page: the number counts, the title behind it may be old. Jira is on the same host, outside /wiki: /browse/KEY-123 opens a work item."
+
+[[place]]
+say = ["home", "home page"]
+here = "/wiki/home"
+
+[[find]]
+say = ["pages", "content"]
+here = "/wiki/search?text={}"
+main = true

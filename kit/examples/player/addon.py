@@ -113,15 +113,18 @@ class Addon:
         m = re.fullmatch(rf"(pause|resume|unpause) ({NAMES})", text)
         if m:
             return dict(do="player", act="pause" if m[1] == "pause" else "play", app=m[2])
-        m = re.fullmatch(rf"(?:(?:go|jump|skip) (back|ahead|forward)|(rewind|fast forward))(?: by)? {N} (second|minute)s?", text)
-        if m:
+        m = re.fullmatch(rf"(?:(?:go|jump|skip) (back|ahead|forward)|(rewind|fast forward))(?: by)? {N} (second|minute)s? (?:in|on) ({NAMES})", text)
+        if m:                                   # without a name it is TerpPilot's own: it moves the video in front
             n = (int(m[3]) if m[3].isdigit() else NUMBERS[m[3]]) * (60 if m[4] == "minute" else 1)
-            return dict(do="player", act="jump", by=-n if (m[1] or m[2]) in ("back", "rewind") else n)
+            return dict(do="player", act="jump", by=-n if (m[1] or m[2]) in ("back", "rewind") else n, app=m[5])
         m = re.fullmatch(rf"(?:turn )?shuffle (on|off)(?: (?:in|on) ({NAMES}))?|turn (on|off) shuffle(?: (?:in|on) ({NAMES}))?", text)
         if m:
             app = m[2] or m[4]
             return dict(do="player", act="shuffle", on=(m[1] or m[3]) == "on", **(dict(app=app) if app else {}))
         return None
+
+    def way_back(self, step):
+        return {} if str(step.get("act") or "now") == "now" else None       # what only looks leaves "undo that" to what was done before it
 
     def told(self, step):
         act, app = step.get("act"), called(str(step["app"])) if step.get("app") else ""

@@ -18,6 +18,7 @@ from ctypes import wintypes as w
 import page as pages                                                     # noqa: F401  before comtypes: it sets how that starts
 import comtypes
 from comtypes import COMMETHOD, COMObject, GUID, HRESULT, IUnknown
+from gecko import Input
 from native import k, kind
 from pc import Trouble
 
@@ -28,6 +29,8 @@ DROP, CANCEL = 0x40100, 0x40101
 KEYS = (1, 16, 17, 18, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5)              # the left button, shift, ctrl and alt
 WAY = dict(shift=4, ctrl=8, control=8, alt=32)
 PROC = c.WINFUNCTYPE(c.c_ssize_t, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
+HEARD = c.WINFUNCTYPE(None, w.HANDLE, w.DWORD, w.HWND, w.LONG, w.LONG, w.DWORD, w.DWORD)
+u.SetWinEventHook.argtypes, u.SetWinEventHook.restype, u.UnhookWinEvent.argtypes = [w.DWORD, w.DWORD, w.HMODULE, HEARD, w.DWORD, w.DWORD, w.DWORD], w.HANDLE, [w.HANDLE]
 
 
 class Msg(c.Structure):
@@ -38,14 +41,11 @@ class Class(c.Structure):
     _fields_ = [("style", w.UINT), ("proc", PROC), ("a", c.c_int), ("b", c.c_int), ("inst", w.HINSTANCE), ("icon", w.HICON), ("cursor", w.HANDLE), ("brush", w.HBRUSH), ("menu", w.LPCWSTR), ("name", w.LPCWSTR)]
 
 
-class Input(c.Structure):
-    _fields_ = [("size", w.DWORD), ("flags", w.DWORD), ("active", w.HWND), ("focus", w.HWND), ("capture", w.HWND), ("menu", w.HWND), ("moving", w.HWND), ("caret", w.HWND), ("box", w.RECT)]
-
-
 for f, args, back in ((u.CreateWindowExW, [w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, c.c_int, c.c_int, c.c_int, c.c_int, w.HWND, w.HMENU, w.HINSTANCE, c.c_void_p], w.HWND), (u.DefWindowProcW, [w.HWND, w.UINT, w.WPARAM, w.LPARAM], c.c_ssize_t),
                       (u.PeekMessageW, [c.POINTER(Msg), w.HWND, w.UINT, w.UINT, w.UINT], w.BOOL), (u.DispatchMessageW, [c.POINTER(Msg)], c.c_ssize_t), (u.SetLayeredWindowAttributes, [w.HWND, w.DWORD, w.BYTE, w.DWORD], w.BOOL),
                       (u.SetWindowPos, [w.HWND, w.HWND, c.c_int, c.c_int, c.c_int, c.c_int, w.UINT], w.BOOL), (u.DestroyWindow, [w.HWND], w.BOOL), (u.WindowFromPoint, [w.POINT], w.HWND), (u.GetCursorPos, [c.POINTER(w.POINT)], w.BOOL),
                       (u.PostMessageW, [w.HWND, w.UINT, w.WPARAM, w.LPARAM], w.BOOL), (u.GetGUIThreadInfo, [w.DWORD, c.POINTER(Input)], w.BOOL), (u.GetWindowThreadProcessId, [w.HWND, c.POINTER(w.DWORD)], w.DWORD),
+                      (u.SendMessageTimeoutW, [w.HWND, w.UINT, w.WPARAM, w.LPARAM, w.UINT, w.UINT, c.POINTER(c.c_size_t)], c.c_ssize_t), (k.GetCurrentThread, [], w.HANDLE), (k.SetThreadPriority, [w.HANDLE, c.c_int], w.BOOL),
                       (u.RealChildWindowFromPoint, [w.HWND, w.POINT], w.HWND), (u.ScreenToClient, [w.HWND, c.POINTER(w.POINT)], w.BOOL), (k.GetModuleHandleW, [w.LPCWSTR], c.c_void_p), (reg.RegOpenKeyExW, [c.c_void_p, w.LPCWSTR, w.DWORD, w.DWORD, c.c_void_p], c.c_long), (k.CreateEventExW, [c.c_void_p, w.LPCWSTR, w.DWORD, w.DWORD], w.HANDLE),
                       (k.VirtualProtect, [c.c_void_p, c.c_size_t, w.DWORD, c.POINTER(w.DWORD)], w.BOOL)):
     f.argtypes, f.restype = args, back
@@ -70,30 +70,34 @@ def carried(hwnd):
 
 
 class Held:
-    """For as long as this lasts the app believes that the left button is held, and of shift, ctrl and alt only `keys`. Browsers ask for that before they let anything be carried,
+    """For as long as this lasts the app believes that the left button is held, or the one with this number, or with 0 none, and of shift, ctrl and alt only `keys`. Browsers ask for that before they let anything be carried,
     and Windows puts it into every movement it makes up by itself. It takes a thread that does nothing else: the moment it lets go of the app, all is as before."""
 
-    def __init__(self, hwnd, keys=()):
-        self.hwnd, self.down, self.ready, self.end = hwnd, {1, *keys}, threading.Event(), threading.Event()
+    def __init__(self, hwnd, keys=(), button=1):
+        self.hwnd, self.button, self.down, self.ready, self.end, self.rounds, self.puts = hwnd, button, {button, *keys} - {0}, threading.Event(), threading.Event(), 0, 0
         self.thread = threading.Thread(target=self.run, daemon=True)
         self.thread.start()
         self.ready.wait(1)
 
     def run(self):
         me, them, keys = k.GetCurrentThreadId(), u.GetWindowThreadProcessId(self.hwnd, None), (c.c_ubyte * 256)()
+        k.SetThreadPriority(k.GetCurrentThread(), 15)       # so that it is not late on a full PC: an app that finds the button up lets go at once
         joined = u.AttachThreadInput(me, them, True)
+        k.SetThreadPriority(k.GetCurrentThread(), 15)                       # it sleeps nearly all the time, but on a busy PC it has to come round in time
 
         def put(down):
             u.GetKeyboardState(keys)
-            if any((keys[x] & 0x80 > 0) != down(x) for x in KEYS):
-                for x in KEYS:
+            if any((keys[x] & 0x80 > 0) != down(x) for x in {*KEYS, self.button}):
+                for x in {*KEYS, self.button}:
                     keys[x] = 0x80 if down(x) else 0
                 u.SetKeyboardState(keys)
+                self.puts += 1
         try:
             end = time.perf_counter() + 15
             while time.perf_counter() < end:
                 if joined:
                     put(lambda x: x in self.down)           # again and again: it is lost when another thread lets go of the app
+                self.rounds += 1
                 self.ready.set()
                 if self.end.wait(.004):
                     break
@@ -101,6 +105,31 @@ class Held:
             if joined:
                 put(lambda x: u.GetAsyncKeyState(x) & 0x8000 > 0)           # as his own hands have it
                 u.AttachThreadInput(me, them, False)
+
+    def let_go(self):
+        """The button is no longer held. Firefox goes by this and not by the message: told of the release too early, it takes it for one more movement, and the page goes on dragging."""
+        self.down = self.down - {self.button}
+        time.sleep(.012)
+        self.told()
+
+    def told(self):
+        """Wait until the app has been told what is held now, however busy the PC is."""
+        was, end = self.rounds, time.perf_counter() + .3
+        while self.rounds < was + 2 and time.perf_counter() < end:          # the first round may have begun before
+            time.sleep(.004)
+
+    def settle(self):
+        """Before the first press: some milliseconds after joining an app, with one of the next messages it fetches, Windows puts its keys right once more. That must be over, or it falls on the press."""
+        end = time.perf_counter() + .2
+        while self.down and self.puts < 2 and time.perf_counter() < end:
+            u.PostMessageW(self.hwnd, 0, 0, 0)
+            time.sleep(.004)
+
+    def read(self, times=3):
+        """Wait until the app has been through what was posted to it, however busy the PC is: what is asked overtakes what is posted, so not just once."""
+        for _ in range(times):
+            time.sleep(.01)
+            u.SendMessageTimeoutW(self.hwnd, 0, 0, 0, 2, 800, c.byref(c.c_size_t()))
 
     def stop(self):
         self.end.set()
@@ -197,7 +226,7 @@ def top(hwnd, p):
         q = w.POINT(p.x, p.y)
         u.ScreenToClient(hwnd, c.byref(q))
         x = u.RealChildWindowFromPoint(hwnd, q)
-        if not x or x == hwnd:
+        if not x or x == hwnd or kind(x) == "MozillaCompositorWindowClass":     # what Firefox paints on. The mouse goes through it
             return hwnd
         hwnd = x
 
@@ -255,8 +284,9 @@ class Trip:
 
     def __init__(self, hwnd, going=lambda: None, show=lambda x, y, down: None, files=None, held=()):
         self.hwnd, self.going, self.show, self.files, self.held = hwnd, going, show, files, held
-        self.data, self.may, self.came, self.takes, self.trouble, self.under, self.mid = None, 0, 0, 0, None, None, None
-        self.began = self.caught = self.dropped = False
+        self.data, self.may, self.came, self.takes, self.trouble, self.under, self.mid, self.told, self.saw = None, 0, 0, 0, None, None, None, 0, 0
+        self.began = self.caught = self.dropped = self.free = self.left = self.given = False
+        self.held_down = None                   # what makes the app believe that the button is held
         self.path, self.keys, self.ready, self.go, self.over = [], 1, threading.Event(), threading.Event(), threading.Event()
         threading.Thread(target=self.run, daemon=True).start()
 
@@ -271,12 +301,30 @@ class Trip:
         """Has the app begun to carry? Asked while its pointer is being moved."""
         return self.data is not None or carried(self.hwnd)
 
-    def carry(self, path, hold=(), rest=.09):
-        """On along these places, 12 ms each, and let go at the last. Gives what was done with it there: 1 copied, 2 moved, 4 linked, None when it was not taken."""
+    def lost(self):
+        """Did the app begin to carry and break it off by itself, before anybody was shown anything? Now and then that happens within 3 ms. Nothing was let go then, and it can be picked up again."""
+        return bool(self.saw and time.perf_counter() - self.saw > .04 and not self.on())
+
+    def carry(self, path, hold=(), rest=.09, aim=None, patience=.7):
+        """On along these places, 12 ms each, and let go at the last. Gives what was done with it there: 1 copied, 2 moved, 4 linked, None when it was not taken.
+        aim: asked again and again once it is there. It gives a place to go on to, or None: let go now. patience: so long a place has to say that it takes it."""
         self.path, self.keys, self.rest, self.due, self.there = [(round(x), round(y)) for x, y in path], 1 | sum(WAY.get(h, 0) for h in hold), rest, 0.0, None
-        self.began = True
+        self.free, self.patience, self.began = not aim, patience, True
         self.go.set()
-        if not self.over.wait(12):
+        end = time.perf_counter() + 12
+        try:
+            while not self.over.wait(.008 if aim and not self.free else 12) and time.perf_counter() < end:
+                if aim and not self.free and self.there and len(self.path) == 1:
+                    to = aim(self.path[0], self)
+                    if to is None:
+                        self.free = True
+                    elif (to := (round(to[0]), round(to[1]))) != self.path[0]:
+                        self.path.append(to)
+        except BaseException:                   # he said stop, or the page went away: it is given up, not dropped
+            self.left = True
+            self.over.wait(2)
+            raise
+        if not self.over.is_set():
             self.end()
             raise Trouble("the window did not answer while I was carrying that")
         if self.trouble:
@@ -291,22 +339,30 @@ class Trip:
 
     # ---- on the thread
     def run(self):
-        held = None
+        ear = None
+
+        def heard(hook, event, hwnd, *rest):    # another window of its thread takes the mouse: that of OLE, or one that is gone already
+            if hwnd and hwnd != self.hwnd and (kind(hwnd) == "CLIPBRDWNDCLASS" or not u.IsWindow(hwnd)):
+                self.saw = self.saw or time.perf_counter()
+        call = HEARD(heard)
         try:
             ole.OleInitialize(None)
             try:
                 if self.files is None:
+                    ear = u.SetWinEventHook(8, 8, None, call, 0, u.GetWindowThreadProcessId(self.hwnd, None), 0)
                     self.lay()
-                    held = Held(self.hwnd, self.held)
+                    self.held_down = Held(self.hwnd, self.held)
                 self.ready.set()
-                self.pump(self.go.is_set, 10)
+                self.pump(self.waits, 10)
                 if self.path:
                     self.bring()
                 elif self.under and carried(self.hwnd):     # stopped just as the app began: without this it would let go over whatever he points at
                     self.release()
             finally:
-                if held:
-                    held.stop()
+                if ear:
+                    u.UnhookWinEvent(ear)
+                if self.held_down:
+                    self.held_down.stop()
                 if self.under:
                     ole.RevokeDragDrop(self.under)
                     u.DestroyWindow(self.under)
@@ -320,6 +376,17 @@ class Trip:
         finally:
             self.ready.set()
             self.over.set()
+
+    def waits(self):
+        """Until it goes on. An app that has begun to carry answers nobody before it has seen a first movement, and somebody may be asking it something just then."""
+        if self.under:
+            self.follow()                       # his own pointer goes on, and the first movement counts where that is
+        if self.under and self.data is None and carried(self.hwnd):
+            self.told = self.told or time.perf_counter()
+            if time.perf_counter() - self.told > .06:           # normally the next movement of the hand is that one
+                self.told += 9
+                u.PostMessageW(self.hwnd, 0x200, 1, 0)
+        return self.go.is_set()
 
     def pump(self, until, wait):
         m, end = Msg(), time.perf_counter() + wait
@@ -358,27 +425,60 @@ class Trip:
         if self.files:
             data, may = wrapped(self.files), COPY
         else:
-            u.PostMessageW(self.hwnd, 0x200, 1, 0)                          # OLE begins with the first movement it sees
-            if not self.pump(lambda: self.data is not None, 1):
+            for _ in range(10):
+                self.follow()
+                u.PostMessageW(self.hwnd, 0x200, 1, 0)      # OLE begins with the first movement it sees
+                if self.pump(lambda: self.data is not None, .15):
+                    break
+            else:
                 self.release()
                 raise Trouble("the page began to carry that, but did not say what")
             data, may = self.data, self.may
-        effect, who = w.DWORD(), Bring(self)
+        effect, who, where, was = w.DWORD(), Bring(self), self.where, None
         try:
-            with Elsewhere(self.hwnd, self.where, self.keys, not self.files):
-                got = ole.DoDragDrop(data, who.QueryInterface(Source), may, c.byref(effect))
+            if self.files and (path := self.path):
+                target = top(self.hwnd, w.POINT(*path[-1]))
+                if u.GetWindowLongW(w.HWND(target), -20) & 16:     # WS_EX_ACCEPTFILES: the old way uses the program's own scale
+                    points = {}
+                    for at in path:
+                        p = w.POINT(*at)
+                        if not u.PhysicalToLogicalPointForPerMonitorDPI(w.HWND(target), c.byref(p)):
+                            raise Trouble("I could not find that place in the window")
+                        points[at] = p.x, p.y
+                    if points[path[-1]] != path[-1]:
+                        where = lambda: points.get(self.where())   # what he sees stays in screen pixels
+                        u.GetWindowDpiAwarenessContext.restype = u.SetThreadDpiAwarenessContext.restype = c.c_void_p
+                        was = u.SetThreadDpiAwarenessContext(c.c_void_p(u.GetWindowDpiAwarenessContext(w.HWND(target))))
+                        if not was or top(self.hwnd, w.POINT(*points[path[-1]])) != target:
+                            raise Trouble("I could not find that place in the window")
+            for again in (True, True, False):
+                try:
+                    with Elsewhere(self.hwnd, where, self.keys, not self.files):
+                        got = ole.DoDragDrop(data, who.QueryInterface(Source), may, c.byref(effect))
+                    break
+                except OSError as e:            # now and then Windows gives up with "failed" before anything was let go
+                    if not again or self.given or e.winerror & 0xFFFFFFFF != 0x80004005:
+                        raise
+                    self.takes, self.there = 0, None
             self.dropped = got & 0xFFFFFFFF == DROP
             self.came = effect.value & 7 if self.dropped else 0
         finally:
+            if was:
+                u.SetThreadDpiAwarenessContext(c.c_void_p(was))
             if not self.files:
                 self.release()
 
     def release(self):
-        """The app's own carrying ends: over our window if it was taken, else given up as with the escape key."""
-        self.follow()
-        taken = self.came and self.pump(self.safe, .3)
-        u.PostMessageW(self.hwnd, *((0x202, 0, 0) if taken else (0x100, 27, 1)))
-        self.pump(lambda: not carried(self.hwnd), 1.5)
+        """The app's own carrying ends: over our window if it was taken, else given up as with the escape key. On a full PC it can miss that, and would let go later over whatever he points at: so it is told again.
+        But not while it answers nobody: then the first one still waits there, and the others would come to the page behind it, where escape closes what is open."""
+        gone = lambda: not carried(self.hwnd)
+        for again in range(4):
+            self.follow()
+            if not again or u.SendMessageTimeoutW(self.hwnd, 0, 0, 0, 2, 300, None) and not self.pump(gone, .3):         # asked overtakes posted, so a moment more
+                taken = self.came and self.pump(self.safe, .3)
+                u.PostMessageW(self.hwnd, *((0x202, 0, 0) if taken else (0x100, 27, 1)))
+            if self.pump(gone, 1.5):
+                break
 
     def where(self):
         """The next place of the pointer, when it is time for it."""
@@ -402,14 +502,16 @@ class Trip:
         except Trouble as e:
             self.trouble = e
             return CANCEL
-        if not self.path:
+        if not self.path or self.left:
             return CANCEL
         if len(self.path) > 1:
+            self.there = None
             return 0
         self.there = self.there or now
-        if now - self.there < self.rest:
+        if now - self.there < self.rest or not self.free:
             return 0
-        return DROP if self.takes else 0 if now - self.there < .7 else CANCEL       # only a place that says it takes it gets it
+        self.given = bool(self.takes)
+        return DROP if self.given else 0 if now - self.there < self.patience else CANCEL       # only a place that says it takes it gets it
 
 
 LOOK = Class(proc=PROC(lambda h, m, a, b: 3 if m == 0x21 else 1 if m == 0x20 else u.DefWindowProcW(h, m, a, b)), name="TerpPilotCarry")       # a click does not make it active, and his pointer looks as it did
@@ -438,15 +540,19 @@ def wrapped(paths):
 shell.ILCreateFromPathW.restype, shell.ILCreateFromPathW.argtypes, shell.ILFree.argtypes = c.c_void_p, [w.LPCWSTR], [c.c_void_p]
 
 
-def folders():
-    """The folder windows that are open, every tab: the window, the folder it shows, and the things picked out in it, by path."""
+def folders(quick=False):
+    """The folder windows that are open, every tab: the window, the folder it shows, and the things picked out in it, by path.
+    quick: without what is picked out, which takes a second for 1,500 things, and without a look at the folder, which can lie on a server that does not answer."""
     import pythoncom
     import win32com.client
     pythoncom.CoInitialize()
     out = []
     for x in win32com.client.Dispatch("Shell.Application").Windows():
         try:
-            if os.path.isdir(path := x.Document.Folder.Self.Path):
+            path = x.Document.Folder.Self.Path
+            if quick:
+                out.append((x.HWND, path, []))
+            elif os.path.isdir(path):
                 out.append((x.HWND, path, [i.Path for i in x.Document.SelectedItems()]))
         except Exception:                       # a tab that shows no folder, or one that is just closing
             pass
@@ -513,3 +619,16 @@ def real(items, name):
     want = name.casefold()
     hits = {os.path.normcase(p): p for i in items if want in (str(i.Name).casefold(), os.path.basename(p := str(i.Path)).casefold())}
     return [p for p in hits.values() if len(hits) == 1 and os.path.exists(p) and "$recycle.bin" not in p.casefold()]
+
+
+def desk():
+    """The two folders whose things lie on his desktop: his own, which OneDrive may have moved, and the one for everybody on this PC."""
+    import pywintypes
+    from win32com.shell import shell as com
+    out = []
+    for place in ("{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}", "{C4AA340D-F20F-4863-AFEF-F87EF2E6BA25}"):
+        try:
+            out.append(com.SHGetKnownFolderPath(pywintypes.IID(place), 0, None))
+        except pywintypes.com_error:
+            continue
+    return [p for p in out if os.path.isdir(p)]

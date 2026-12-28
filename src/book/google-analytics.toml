@@ -1,0 +1,10 @@
+# Every page needs the number of a property, so there is no fixed address to open.
+name = "Google Analytics"
+site = ["analytics.google.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/luci/luci-go/main/milo/ui/docs/guides/google_analytics_integration.md",
+  "https://raw.githubusercontent.com/duracelltomi/gtm-version-change-to-ga-annotation/main/source/main.gs",
+  "https://raw.githubusercontent.com/google/site-kit-wp/develop/assets/js/modules/analytics-4/datastore/service.js",
+]
+note = "analytics.google.com/analytics/web/#/pPROPERTY/reports/intelligenthome is the reports home of a property. PROPERTY is digits only: take it from the address in front, never make one up. The G-... code does not work there."

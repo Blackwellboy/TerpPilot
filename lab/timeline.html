@@ -1,0 +1,25 @@
+<!doctype html><meta charset="utf-8"><title>Workroom</title>
+<style>body{font:15px system-ui;margin:12px}main{display:flex;gap:24px}td,th{padding:3px 10px;text-align:left}tr.on{background:#dfe}section{margin:8px 0}[hidden]{display:none!important}</style>
+<nav><button onclick="go('inbox')">Inbox</button> <button onclick="go('drafts')">Drafts</button> <button onclick="go('orders')">Orders</button> <button onclick="go('settings')">Settings</button>
+<input id="find" type="search" aria-label="Search mail" placeholder="Search mail" oninput="S.find=this.value"> <button onclick="S.fresh++;say('Up to date')">Check mail</button></nav>
+<h1 id="head">Inbox</h1><p id="note" role="status">4 messages, 2 unread</p>
+<main><div><section id="mail"><table id="rows"><thead><tr><th>From<th>Subject<th>Received<th>State</thead><tbody></tbody></table>
+<p><button onclick="S.reply=1;say('Replying');$('reply').focus()">Reply</button> <button onclick="S.archived=1;say('Archived')">Archive</button> <button onclick="S.star=1;say('Starred')">Star</button></p>
+<article id="text">Pick a message to read it.</article><p><textarea id="reply" aria-label="Your reply" rows="4" cols="50" oninput="S.text=this.value"></textarea><br><button onclick="S.sent=S.text;say('Sent')">Send</button></p></section>
+<section id="set" hidden><label><input type="checkbox" id="dark" onchange="S.dark=this.checked"> Dark mode</label> <label><input type="checkbox" onchange="S.sound=this.checked"> Sounds</label></section></div>
+<div><h2>New order</h2><p><label>Customer <input id="who" oninput="S.who=this.value"></label></p><p><label>Quantity <input id="qty" value="1" oninput="S.qty=this.value"></label></p>
+<p><label>Priority <select id="pri" onchange="S.pri=this.value"><option>Normal<option>High<option>Urgent</select></label></p><p><label><input id="gift" type="checkbox" onchange="S.gift=this.checked"> Gift wrap</label></p>
+<p><label>Notes <input id="notes" oninput="S.notes=this.value"></label></p><p><button onclick="S.saved=1;say('Order saved')">Save order</button></p>
+<h2>Music</h2><p id="song">Harbour Lights, paused</p><p><button onclick="S.play=1;$('song').textContent='Harbour Lights, playing'">Play</button> <button onclick="S.next=1;$('song').textContent='Second Rain, playing'">Next song</button></p></div></main>
+<script>
+const $=id=>document.getElementById(id),MAIL=[['Grace Hopper','Invoice for the desk lamps','Tuesday 9:12','unread','Hello, the invoice for the nine desk lamps is ready. The total is 412 euros, to be paid by Friday. Could you confirm the delivery address? Grace'],
+['Theo Brandt','Meeting on Thursday','Monday 16:40','unread','Hi, can we move our meeting to Thursday at three in the small room? I will bring the plans. Theo'],['Priya Nair','Standing mats','Monday 11:05','read','We need five more standing mats before the shop opens. Thanks, Priya'],
+['Maya Ortiz','Holiday photos','Sunday 18:22','read','Here are the photos from the lake. The third one is my favourite. Maya']];
+let S,T=[];const say=t=>$('note').textContent=t;
+function go(v){S.view=v;$('head').textContent=v[0].toUpperCase()+v.slice(1);$('mail').hidden=v=='settings';$('set').hidden=v!='settings'}
+function open_(i){S.open=i;[...$('rows').tBodies[0].rows].forEach((r,n)=>r.className=n==i?'on':'');$('text').textContent=MAIL[i][4]}
+function reset(open){S={view:'inbox',open:-1,fresh:0};go('inbox');say('4 messages, 2 unread');for(const x of ['find','reply','who','notes'])$(x).value='';$('qty').value='1';$('pri').value='Normal';for(const x of ['gift','dark'])$(x).checked=false;$('song').textContent='Harbour Lights, paused';
+$('rows').tBodies[0].innerHTML='';MAIL.forEach((m,i)=>{const r=$('rows').tBodies[0].insertRow();m.slice(0,4).forEach((x,n)=>{const c=r.insertCell();if(n==1){const a=document.createElement('a');a.href='#m'+i;a.textContent=x;a.onclick=e=>{e.preventDefault();open_(i)};c.append(a)}else c.textContent=x})});$('text').textContent='Pick a message to read it.';if(open>=0)open_(open);if(document.activeElement)document.activeElement.blur();scrollTo(0,0);T=[]}
+const saw=()=>T.push(performance.timeOrigin+performance.now());reset(-1);
+new MutationObserver(saw).observe(document.body,{subtree:true,childList:true,attributes:true,characterData:true});for(const e of ['input','change','scroll'])addEventListener(e,saw,true);
+</script><div style="height:900px"></div><footer>End of the page</footer>

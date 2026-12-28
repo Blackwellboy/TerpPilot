@@ -1,0 +1,32 @@
+name = "site"
+about = "Says who wrote a book and when it first came out, from openlibrary.org. Only the title you name leaves this PC."
+author = "your name"
+version = "0.1"
+
+# The user reads this before switching it on. "sites" is the internet, and only the sites named below.
+may = ["sites"]
+
+# A site with a key: "api.example.org" = {key = "EXAMPLE_TOKEN"}. That is the NAME of a Windows variable that the user sets, never a key itself.
+[sites]
+"openlibrary.org" = {}
+
+# Sentences to score it with. do is the step the planner should choose first, or "" when this add-on should stay out of it.
+[[try]]
+say = "Look up who wrote The Left Hand of Darkness."
+do = "site"
+
+[[try]]
+say = "Which year did the book Dune first come out? Look it up."
+do = "site"
+
+[[try]]
+say = "Look up the author of a book called Piranesi."
+do = "site"
+
+[[try]]
+say = "Who wrote this email?"
+do = ""
+
+[[try]]
+say = "Book a table for two at seven."
+do = ""

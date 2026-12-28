@@ -1,0 +1,60 @@
+name = "Google Docs"
+site = ["docs.google.com/document"]
+tried = false
+sources = ["https://support.google.com/docs/answer/179738?hl=en&co=GENIE.Platform%3DDesktop"]
+note = "Some keys differ here: ctrl+enter puts in a page break, ctrl+shift+s starts voice typing, alt+enter opens the link at the cursor. ctrl+alt+1 to 6 make the paragraph a heading, ctrl+alt+0 normal text. ctrl+shift+pagedown goes to the next tab of the document."
+
+[[do]]
+say = ["switch to suggesting", "switch to suggesting mode", "go to suggesting mode"]
+keys = "ctrl+alt+shift+x"
+told = "Switched to suggesting"
+
+[[do]]
+say = ["switch to editing", "switch to editing mode", "go to editing mode"]
+keys = "ctrl+alt+shift+z"
+told = "Switched to editing"
+
+[[do]]
+say = ["switch to viewing", "switch to viewing mode", "go to viewing mode"]
+keys = "ctrl+alt+shift+c"
+told = "Switched to viewing"
+
+[[do]]
+say = ["show the word count", "open the word count", "check the word count"]
+keys = "ctrl+shift+c"
+told = "Opened the word count"
+
+[[do]]
+say = ["check the spelling", "check spelling and grammar", "open the spell check"]
+keys = "ctrl+alt+x"
+told = "Opened the spelling and grammar check"
+
+[[do]]
+say = ["open find and replace", "find and replace"]
+keys = "ctrl+h"
+told = "Opened find and replace"
+
+[[do]]
+say = ["add a comment", "insert a comment", "comment on this text"]
+keys = "ctrl+alt+m"
+told = "Opened a new comment"
+
+[[do]]
+say = ["open the comments", "open the comment history"]
+keys = "ctrl+alt+shift+a"
+told = "Opened the comments"
+
+[[do]]
+say = ["add a footnote", "insert a footnote"]
+keys = "ctrl+alt+f"
+told = "Added a footnote"
+
+[[do]]
+say = ["open the version history", "show the version history", "open the revision history"]
+keys = "ctrl+alt+shift+h"
+told = "Opened the version history"
+
+[[do]]
+say = ["open the dictionary", "show the dictionary"]
+keys = "ctrl+shift+y"
+told = "Opened the dictionary"

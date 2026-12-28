@@ -1,0 +1,58 @@
+name = "house"
+about = "Early version, not tried with a real Home Assistant yet. Tells you what your home says (lights, temperatures, doors, windows) and, after your yes, switches lights, plugs and fans or dims lights. It only reads locks, doors, garages, blinds and alarms: it never opens, closes, locks or arms them. People, their places and cameras are told only when you say the exact name."
+author = "TerpPilot"
+version = "0.1"
+
+# sites: your own Home Assistant and nothing else. Reading asks nobody, every change shows a card first.
+#   HOME_ASSISTANT_URL     where it is, such as http://192.168.1.20:8123
+#   HOME_ASSISTANT_TOKEN   a long-lived access token: in Home Assistant, your profile, Security
+# Home Assistant hands over its whole list at once. People, trackers and cameras in it are dropped here, unless you named one.
+# private: the names and states of what is in your home stay out of TerpPilot's own logs. The model that answers you still reads what is told.
+may = ["sites", "private"]
+
+[sites]
+home = {address = "HOME_ASSISTANT_URL", key = "HOME_ASSISTANT_TOKEN"}
+
+[[try]]
+say = "Are any lights on?"
+do = "house"
+
+[[try]]
+say = "What is the temperature in the bedroom?"
+do = "house"
+
+[[try]]
+say = "Turn off the kitchen light."
+do = "house"
+
+[[try]]
+say = "Is the garage door closed?"
+do = "house"
+
+[[try]]
+say = "Dim the living room to 30 percent."
+do = "house"
+
+[[try]]
+say = "Did I leave a window open somewhere?"
+do = "house"
+
+[[try]]
+say = "What is the temperature in Boston?"
+do = ""
+
+[[try]]
+say = "Dim the screen to 30 percent."
+do = ""
+
+[[try]]
+say = "Switch to light mode."
+do = ""
+
+[[try]]
+say = "Close this window."
+do = ""
+
+[[try]]
+say = "Turn off Bluetooth."
+do = ""

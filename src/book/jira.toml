@@ -1,0 +1,54 @@
+# Every company has a site of its own, NAME.atlassian.net, so the addresses are paths there, and work while Jira is in front. Not all of that site: /wiki is Confluence.
+name = "Jira"
+says = ["jira"]
+site = ["atlassian.net/browse", "atlassian.net/issues", "atlassian.net/jira"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/atlassian/atlassian-mcp-server/HEAD/skills/catch-up/example.json",
+  "https://raw.githubusercontent.com/atlassian/atlassian-mcp-server/HEAD/skills/triage-issue/SKILL.md",
+  "https://raw.githubusercontent.com/atlassian/atlassian-mcp-server/HEAD/skills/triage-issue/references/search-patterns.md",
+  "https://raw.githubusercontent.com/raycast/extensions/main/extensions/jira-search/src/filter.ts",
+  "https://raw.githubusercontent.com/raycast/extensions/main/extensions/jira/src/open-issues.tsx",
+  "https://raw.githubusercontent.com/ankitpokhrel/jira-cli/main/pkg/jql/jql.go",
+  "https://raw.githubusercontent.com/ankitpokhrel/jira-cli/main/internal/query/issue.go",
+  "https://raw.githubusercontent.com/PreMiD/Activities/main/websites/J/Jira%20Software/presence.ts",
+  "https://raw.githubusercontent.com/wildfly/wildfly/main/CONTRIBUTING.md",
+  "https://raw.githubusercontent.com/FabioLolix/distroware.gitlab.io/HEAD/docs/os/Linux/v/vzlinux.md",
+  "https://raw.githubusercontent.com/GovStackWorkingGroup/country-playbook/HEAD/spec/govstack-implementation-playbook/2-description/engagement.md",
+  "https://raw.githubusercontent.com/moodle/devdocs/main/general/development/process/release/index.md",
+  "https://raw.githubusercontent.com/lucee/lucee-docs/HEAD/docs/recipes/query-of-query-sometime.md",
+]
+note = 'Keep the NAME.atlassian.net in front. There /browse/KEY-123 opens a work item, /issues/?filter=NUMBER a saved filter, and /issues/?jql=... a search, percent-encoded, such as project = "KEY" AND text ~ "words" AND status != Done ORDER BY updated DESC.'
+
+[[place]]
+say = ["for you page", "your work", "home"]
+here = "/jira/for-you"
+
+[[place]]
+say = ["projects", "project list"]
+here = "/jira/projects"
+
+[[place]]
+say = ["dashboards", "dashboard list"]
+here = "/jira/dashboards"
+
+[[place]]
+say = ["people", "people and teams"]
+here = "/jira/people/search"
+
+[[place]]
+say = ["issues assigned to me", "assigned issues", "assigned work items"]
+here = "/issues/?jql=assignee%20%3D%20currentUser()%20ORDER%20BY%20updated%20DESC"
+
+[[place]]
+say = ["issues reported by me", "reported issues"]
+here = "/issues/?jql=reporter%20%3D%20currentUser()%20ORDER%20BY%20updated%20DESC"
+
+[[place]]
+say = ["recently viewed issues", "recent issues"]
+here = "/issues/?jql=issue%20in%20issueHistory()"
+
+[[find]]
+say = ["issues", "tickets", "work items"]
+here = "/issues/?jql=text%20~%20%22{}%22"
+main = true

@@ -1,0 +1,32 @@
+name = "tldraw"
+site = ["tldraw.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/tldraw/tldraw/production/packages/tldraw/src/lib/ui/context/actions.tsx",
+  "https://raw.githubusercontent.com/tldraw/tldraw/main/packages/tldraw/src/lib/ui/hooks/useTools.tsx",
+  "https://raw.githubusercontent.com/tldraw/tldraw/production/apps/dotcom/client/src/pages/tla-new.tsx",
+]
+note = "While no text is open, single letters are tools: v select, d draw, r rectangle, o ellipse, a arrow, t text, n note. Open a text first and look before you type. alt+right on the last page makes a new page."
+
+[[do]]
+say = ["toggle the command palette", "switch the command palette"]
+keys = "ctrl+k"
+told = "Switched the command palette"
+toggle = true
+
+[[do]]
+say = ["ungroup these shapes", "ungroup the selected shapes", "ungroup the selection"]
+keys = "ctrl+shift+g"
+told = "Ungrouped the selection"
+
+[[do]]
+say = ["toggle the group", "toggle grouping of these shapes"]
+keys = "ctrl+g"
+told = "Switched the grouping of the selection"
+toggle = true
+
+[[do]]
+say = ["toggle the frame", "toggle the frame around these shapes"]
+keys = "ctrl+alt+g"
+told = "Switched the frame around the selection"
+toggle = true

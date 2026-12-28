@@ -1,0 +1,54 @@
+# The program is a desktop app only. F5, which toggles the tools window, is not possible here.
+name = "paint.net"
+exe = ["paintdotnet.exe"]
+tried = false
+sources = ["https://paint.net/doc/latest/KeyboardMouseCommands.html"]
+note = "Resize stretches the picture; canvas size only changes the room around it. ctrl+shift+i inverts the colors, not the selection. ctrl+d drops the selection. ctrl+shift+f flattens all layers, ctrl+m joins the layer with the one below. Painting goes to the chosen layer. Letters alone switch tools."
+
+[[do]]
+say = ["resize the image", "resize this image", "resize the picture", "change the image size"]
+keys = "ctrl+r"
+told = "Opened the image size"
+
+[[do]]
+say = ["change the canvas size", "resize the canvas"]
+keys = "ctrl+shift+r"
+told = "Opened the canvas size"
+
+[[do]]
+say = ["add a new layer", "create a new layer", "make a new layer"]
+keys = "ctrl+shift+n"
+told = "Added a new layer"
+
+[[do]]
+say = ["duplicate the layer", "duplicate this layer", "copy this layer"]
+keys = "ctrl+shift+d"
+told = "Duplicated the layer"
+
+[[do]]
+say = ["adjust the levels", "open the levels", "change the levels"]
+keys = "ctrl+l"
+told = "Opened the levels"
+
+[[do]]
+say = ["adjust the hue and saturation", "change the hue and saturation", "change the saturation"]
+keys = "ctrl+shift+u"
+told = "Opened hue and saturation"
+
+[[do]]
+say = ["toggle the history window", "switch the history window"]
+keys = "f6"
+told = "Toggled the history window"
+toggle = true
+
+[[do]]
+say = ["toggle the layers window", "switch the layers window"]
+keys = "f7"
+told = "Toggled the layers window"
+toggle = true
+
+[[do]]
+say = ["toggle the colors window", "switch the colors window"]
+keys = "f8"
+told = "Toggled the colors window"
+toggle = true

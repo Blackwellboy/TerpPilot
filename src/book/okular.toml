@@ -1,0 +1,52 @@
+name = "Okular"
+exe = ["okular.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/KDE/okular/release/25.04/part/part.cpp",
+  "https://raw.githubusercontent.com/KDE/okular/master/part/part.cpp",
+  "https://raw.githubusercontent.com/KDE/okular/master/part/pageview.cpp",
+  "https://raw.githubusercontent.com/KDE/okular/master/shell/CMakeLists.txt",
+  "https://raw.githubusercontent.com/KDE/kconfig/master/src/gui/kstandardshortcut.cpp",
+]
+note = "What a drag with the mouse does depends on the tool: in browse mode it moves the page, and only with the text selection tool does it select text. Pick that tool before copying a passage, and the table selection for a table. Go to page asks for the number in a small window."
+
+[[do]]
+say = ["go to a page", "jump to a page", "go to a page number"]
+keys = "ctrl+g"
+told = "Opened go to page"
+
+[[do]]
+say = ["toggle the sidebar", "switch the sidebar"]
+keys = "f7"
+told = "Switched the sidebar"
+toggle = true
+
+[[do]]
+say = ["start the presentation", "start presentation mode", "show it as a presentation"]
+keys = "ctrl+shift+p"
+told = "Started the presentation"
+
+[[do]]
+say = ["use the browse tool", "switch to browse mode"]
+keys = "ctrl+1"
+told = "Took the browse tool"
+
+[[do]]
+say = ["use the area selection tool", "select an area"]
+keys = "ctrl+3"
+told = "Took the area selection"
+
+[[do]]
+say = ["use the text selection tool", "switch to text selection"]
+keys = "ctrl+4"
+told = "Took the text selection"
+
+[[do]]
+say = ["use the table selection tool", "switch to table selection", "select a table"]
+keys = "ctrl+5"
+told = "Took the table selection"
+
+[[do]]
+say = ["use the magnifier", "switch to the magnifier"]
+keys = "ctrl+6"
+told = "Took the magnifier"

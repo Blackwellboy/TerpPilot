@@ -23,7 +23,7 @@ MANY, MOST = 50000, 3000    # steps of one rule at most, and times it gives. Str
 CROWDED = 96                # times that a rule gives for one day at most: every quarter of an hour
 TURNS = 10000               # steps of all rules of one zone together. Outlook's begin in 1601 and need about 450 each
 WANTED = {b"BEGIN", b"END", b"UID", b"DTSTART", b"DTEND", b"DURATION", b"RRULE", b"RDATE", b"EXDATE", b"RECURRENCE-ID", b"SUMMARY", b"LOCATION", b"STATUS", b"TRANSP", b"SEQUENCE", b"LAST-MODIFIED",
-          b"ATTENDEE", b"X-WR-CALNAME", b"X-MICROSOFT-CDO-BUSYSTATUS", b"TZID", b"TZOFFSETFROM", b"TZOFFSETTO"}
+          b"DTSTAMP", b"ATTENDEE", b"X-WR-CALNAME", b"X-MICROSOFT-CDO-BUSYSTATUS", b"TZID", b"TZOFFSETFROM", b"TZOFFSETTO"}
 LINE = re.compile(r'([\w-]+)((?:;[^=:;"]+=(?:"[^"]*"|[^":;])*)*):(.*)', re.S)
 secs = lambda wall: (wall - EPOCH).days * DAY + (wall - EPOCH).seconds
 one = lambda found: found[0] if found else ("", {})
@@ -305,7 +305,7 @@ class Calendar:
         for n, (_, p, _) in enumerate(x for x in found if x[0] == "VEVENT"):
             try:
                 uid, again = one(p.get("UID"))[0] or n, p.get("RECURRENCE-ID") and self.day(*p["RECURRENCE-ID"][0])
-                version = int(one(p.get("SEQUENCE"))[0] or 0), one(p.get("LAST-MODIFIED"))[0]
+                version = int(one(p.get("SEQUENCE"))[0] or 0), one(p.get("LAST-MODIFIED"))[0], one(p.get("DTSTAMP"))[0]
                 key = uid, again and (again.date() if isinstance(again, datetime) else again)
                 if key not in last or version >= last[key][0]:                  # the same one twice: the later version counts
                     last[key] = version, p
@@ -396,6 +396,7 @@ class Calendar:
             x["rule"] = Rule(p["RRULE"][0][0], wall, None if whole else place.stamp) if p.get("RRULE") else None
         except (KeyError, ValueError, AttributeError):  # at least its first day is known
             x["sure"] = False
+            self.lost.add(len(self.series))       # a later day can look empty when its repetitions cannot be read
         self.series.append(x)
         return x
 
@@ -417,12 +418,12 @@ class Calendar:
         """One time that this is on, starting at this time on the wall."""
         start = x["place"].stamp(wall)
         end = (x["place"].stamp(wall + timedelta(x["days"])) if x["days"] else start) + x["more"]
-        midnight = x["whole"] or end - start >= DAY and not (wall.hour or wall.minute) and not (end - start) % DAY
+        midnight = x["whole"] or end > start and wall.time() == datetime.min.time() and not (end + x["place"].offset(end)) % DAY       # midnight to midnight can be 23 or 25 hours
         return Entry(start, end, x["name"], x["where"], midnight, x["free"], x["sure"])
 
     def times(self, x, since, until):
         """When one series is on between these two moments."""
-        place, room, shift, out = x["place"], timedelta(x["days"] + 1, x["more"]), x["shift"], []          # shift: how far these were moved from where the rule has them
+        place, room, shift, out = x["place"], timedelta(x["days"] + 1, x["more"]), x["shift"], []           # shift: how far these were moved from where the rule has them
         a, b = place.wall(since) - room - shift, place.wall(until) + timedelta(1) - shift
         walls = dict.fromkeys(islice(x["rule"].walls(a, b), MOST) if x["rule"] else [x["wall"]], {}) | {w: own for w, own in x["extra"] if a - timedelta(own.get("days", 0), own.get("more", 0)) <= w <= b}
         for w, own in walls.items():

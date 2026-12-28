@@ -1,0 +1,64 @@
+<!doctype html><meta charset=utf-8><title>Drops practice</title>
+<!-- What things are dragged with on real pages, rebuilt by hand in as few lines as show how each one behaves: the browser's own drag and drop, a list in the way of dnd-kit
+(it moves 5 px before it begins, draws in its own time and lets go where it was drawn last), in the way of SortableJS (deaf while its things slide), in the way of react-beautiful-dnd
+(one move per picture, the last one is thrown away, the new order comes after a slide), lists that scroll by themselves at the edge, a map and sliders. -->
+<style>body{font:15px sans-serif;margin:0;user-select:none;height:860px;position:relative}.box{position:absolute;background:#e8e8f4;padding:6px;box-sizing:border-box;width:210px;margin:0;overflow:hidden}
+.box>div,.box>p{margin:0 0 6px;padding:9px;background:#fff;border:1px solid #bbb;height:18px;line-height:18px;list-style:none}.box>p{background:none;border:0;padding:4px}.top{top:10px;height:380px}.low{top:410px;height:300px;overflow-y:auto}
+#map{position:absolute;left:470px;top:410px;width:440px;height:300px;overflow:hidden;background:repeating-linear-gradient(45deg,#cde,#cde 20px,#def 20px,#def 40px)}#land{position:absolute;left:0;top:0;width:100%;height:100%}#land>div{position:absolute;padding:6px;background:#fff;border:1px solid #369}
+#track{position:absolute;left:940px;top:480px;width:300px;height:12px;background:#ccd}#thumb{width:20px;height:20px;background:#36c;position:absolute;top:-4px;left:0}</style>
+<div class="box top" id=todo style="left:10px" role=group aria-label="To do"><p>To do</p></div><div class="box top" id=doing style="left:235px" role=group aria-label="Doing"><p>Doing</p></div>
+<div class="box top" id=kit style="left:470px"></div><div class="box top" id=sort style="left:695px"></div><div class="box top" id=rbd style="left:920px"></div>
+<div class="box low" id=rows style="left:10px"></div><div class="box low" id=lines style="left:235px"></div>
+<div id=map role=group aria-label="Map"><div id=land><div id=pin role=button aria-label="Van" style="left:60px;top:60px">Van</div><div id=port role=button aria-label="Harbour" style="left:300px;top:200px">Harbour</div></div></div>
+<label style="position:absolute;left:940px;top:415px">Loudness <input id=range type=range min=0 max=200 value=20 style="width:220px" aria-label="Loudness"></label>
+<div id=track><div id=thumb role=slider tabindex=0 aria-label="Warmth" aria-valuemin=0 aria-valuemax=100 aria-valuenow=0></div></div>
+<div id=up role=button aria-label="Drop files here" style="position:absolute;left:940px;top:540px;width:300px;height:70px;background:#eee">Drop files here</div>
+<div id=no role=button aria-label="Takes nothing" style="position:absolute;left:940px;top:630px;width:300px;height:70px;background:#eee">Takes nothing</div>
+<script>
+const $=i=>document.getElementById(i),names={todo:['Film the intro','Write the script'],doing:['Cut the video','Pick a song'],kit:['Alpha','Bravo','Charlie','Delta','Echo'],sort:['Anna','Bert','Cleo','Dora','Emil'],rbd:['Red','Green','Blue','White','Black'],rows:[...Array(40)].map((_,i)=>'Row '+(i+101)),lines:[...Array(40)].map((_,i)=>'Line '+(i+201))};
+const now=()=>performance.timeOrigin+performance.now(),order=b=>[...$(b).children].filter(x=>x.tagName=='DIV').map(x=>x.textContent),mid=r=>r.top+r.height/2;
+window.log=[];let last='';for(const n of ['pointerdown','pointermove','pointerup','pointercancel','dragstart','dragenter','dragover','drop','dragend','contextmenu'])addEventListener(n,e=>{const t=now();if(n==last&&(n=='dragover'||n=='pointermove')){const x=log.at(-1);x[2]=t;x[3]++;x[5]=Math.round(e.clientX);x[6]=Math.round(e.clientY)}else log.push([n,t,t,1,(e.target.textContent||'').trim().slice(0,16),Math.round(e.clientX),Math.round(e.clientY)]);last=n},true);
+function fresh(){for(const b in names){$(b).querySelectorAll('div').forEach(x=>x.remove());for(const n of names[b]){const d=document.createElement('div');d.textContent=n;d.setAttribute('role','button');if(['todo','doing','rows'].includes(b))d.draggable=true;$(b).append(d)}$(b).scrollTop=0}
+ pin.style.left=pin.style.top='60px';land.style.left=land.style.top='0px';range.outerHTML=range.outerHTML;warm(0);window.got=null;log.length=0;last=''}
+// a page that is behind: it stops for so long, again and again, as on a full PC, or once when it is pressed
+let jam=0;const stall=ms=>{const t=performance.now();while(performance.now()-t<ms);};function behind(ms,rest){clearTimeout(jam);if(ms)jam=setTimeout(function f(){stall(ms);jam=setTimeout(f,rest)},rest)}
+let mood='',once=0;       // mood: a page that puts it somewhere else, or puts it back
+addEventListener('pointerdown',()=>{if(once)stall(once)},true);
+const draw=f=>setTimeout(()=>requestAnimationFrame(f),0);           // state is set now and drawn later
+// the browser's own
+let held=null;document.addEventListener('dragstart',e=>{held=e.target;if(held.nodeType!=1)return;e.dataTransfer.setData('text/plain',held.textContent);e.dataTransfer.effectAllowed='move'});document.addEventListener('dragend',()=>held=null);
+for(const z of [todo,doing]){z.ondragover=e=>{e.preventDefault();e.dataTransfer.dropEffect='move'};z.ondrop=e=>{e.preventDefault();if(held)z.append(held)}}
+rows.ondragover=e=>{const x=e.target.closest('#rows>div');if(!x)return;e.preventDefault();[...rows.children].forEach(y=>y.style.boxShadow='');x.style.boxShadow='0 '+(e.clientY>mid(x.getBoundingClientRect())?2:-2)+'px 0 #36c'};
+rows.ondrop=e=>{e.preventDefault();const x=e.target.closest('#rows>div');[...rows.children].forEach(y=>y.style.boxShadow='');if(x&&held&&x!=held)rows.insertBefore(held,e.clientY>mid(x.getBoundingClientRect())?x.nextSibling:x)};
+up.ondragover=e=>e.preventDefault();up.ondrop=async e=>{e.preventDefault();const l=[];for(const f of [...e.dataTransfer.files])l.push([f.name,await f.text()]);got=l;up.append(' '+l.map(x=>x[0]))};
+// the way of dnd-kit
+for(const box of [kit,lines]){let d=null;
+ box.addEventListener('pointerdown',e=>{const x=e.target.closest('.box>div');if(!x||e.button)return;d={x,y0:e.clientY,y:e.clientY,on:false,over:null,s0:box.scrollTop};});
+ const render=()=>{if(!d||!d.on)return;const kids=[...box.children],i=kids.indexOf(d.x),base=y=>y.offsetTop+y.offsetHeight/2,c=base(d.x)+d.y-d.y0+box.scrollTop-d.s0;
+  d.over=kids.reduce((a,b)=>Math.abs(base(b)-c)<Math.abs(base(a)-c)?b:a);const j=kids.indexOf(d.over),h=d.x.offsetHeight+6;
+  kids.forEach((k,n)=>{k.style.transition=k==d.x?'':'transform .2s';k.style.transform=k==d.x?`translateY(${d.y-d.y0+box.scrollTop-d.s0}px)`:n>i&&n<=j?`translateY(${-h}px)`:n<i&&n>=j?`translateY(${h}px)`:'';k.style.zIndex=k==d.x?2:0;k.style.position='relative'});};
+ const roll=()=>{if(!d||!d.on)return;const r=box.getBoundingClientRect(),b=r.height*.2,far=d.y<r.top+b?(d.y-r.top-b)/b:d.y>r.bottom-b?(d.y-r.bottom+b)/b:0;if(far){const s=box.scrollTop;box.scrollTop+=Math.max(-1,Math.min(1,far))*10;if(s!=box.scrollTop)draw(render)}setTimeout(roll,5)};
+ document.addEventListener('pointermove',e=>{if(!d)return;d.y=e.clientY;if(!d.on){if(Math.abs(d.y-d.y0)<5)return;d.on=true;d.x.style.opacity=.7;roll()}draw(render)});
+ const end=ok=>{if(!d)return;let {x,over,on}=d;const kids=[...box.children];d=null;kids.forEach(k=>{k.style.transition=k.style.transform=k.style.opacity=k.style.zIndex=''});if(mood=='wrong')over=kids.at(-1);if(ok&&on&&over&&over!=x&&mood!='back')box.insertBefore(x,kids.indexOf(over)>kids.indexOf(x)?over.nextSibling:over)};
+ document.addEventListener('pointerup',()=>end(true));document.addEventListener('pointercancel',()=>end(false));}
+// the way of SortableJS
+{let d=null,busy=0;sort.addEventListener('pointerdown',e=>{const x=e.target.closest('.box>div');if(x)x.draggable=true});sort.addEventListener('dragstart',e=>setTimeout(()=>{d=e.target;d.style.opacity=.4},0));
+ sort.addEventListener('dragover',e=>{e.preventDefault();const x=e.target.closest('#sort>div');if(!d||!x||x==d||performance.now()<busy)return;const kids=[...sort.children],down=kids.indexOf(x)>kids.indexOf(d);
+  const was=new Map(kids.map(k=>[k,k.offsetTop]));sort.insertBefore(d,down?x.nextSibling:x);busy=performance.now()+150;kids.forEach(k=>{const by=was.get(k)-k.offsetTop;if(by)k.animate([{transform:`translateY(${by}px)`},{transform:''}],150)})});
+ sort.addEventListener('drop',e=>e.preventDefault());sort.addEventListener('dragend',()=>{if(d)d.style.opacity='';d=null})}
+// the way of react-beautiful-dnd
+{let d=null,raf=0;rbd.addEventListener('mousedown',e=>{const x=e.target.closest('.box>div');if(x&&!e.button)d={x,y0:e.clientY,on:false,j:-1}});
+ const move=y=>{const kids=[...rbd.children],i=kids.indexOf(d.x),h=d.x.offsetHeight,top=k=>k.offsetTop,by=y-d.y0;d.x.style.transform=`translateY(${by}px)`;d.by=by;
+  d.j=i;kids.forEach((k,n)=>{const m=top(k)+h/2,off=n>i&&top(d.x)+by+h>m?-1:n<i&&top(d.x)+by<m?1:0;if(k!=d.x){k.style.transition='transform .2s';k.style.transform=off?`translateY(${off*(h+6)}px)`:'';d.j-=off}})};
+ addEventListener('mousemove',e=>{if(!d||d.drop)return;if(!d.on){if(Math.abs(e.clientY-d.y0)<5)return;d.on=true;d.x.style.position='relative';d.x.style.zIndex=2;return}const y=e.clientY;cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>d&&move(y))});
+ addEventListener('mouseup',()=>{if(!d)return;cancelAnimationFrame(raf);if(!d.on||d.j<0){d=null;return}const me=d,kids=[...rbd.children],i=kids.indexOf(d.x);d.drop=true;d.x.style.transition='transform .33s';d.x.style.transform=`translateY(${kids[me.j].offsetTop-me.x.offsetTop}px)`;
+  setTimeout(()=>{kids.forEach(k=>k.style.transition=k.style.transform=k.style.zIndex='');if(me.j!=i)rbd.insertBefore(me.x,me.j>i?kids[me.j].nextSibling:kids[me.j]);d=null},340)})}
+// a map: the land and what stands on it; both follow with the next picture
+{let d=null,raf=0;map.addEventListener('mousedown',e=>{const x=e.target.closest('[role=button]')||land;e.preventDefault();d={x,x0:e.clientX-x.offsetLeft,y0:e.clientY-x.offsetTop,sx:e.clientX,sy:e.clientY,on:false}});
+ document.addEventListener('mousemove',e=>{if(!d)return;if(!d.on&&Math.hypot(e.clientX-d.sx,e.clientY-d.sy)<3)return;d.on=true;const [x,y]=[e.clientX-d.x0,e.clientY-d.y0];cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{if(d){d.x.style.left=x+'px';d.x.style.top=y+'px'}})});
+ document.addEventListener('mouseup',()=>{cancelAnimationFrame(raf);d=null})}
+// a slider of its own
+let at=0;function warm(v){at=v;thumb.style.left=v*2.8+'px';thumb.setAttribute('aria-valuenow',Math.round(v))}
+thumb.onpointerdown=e=>{thumb.setPointerCapture(e.pointerId);thumb.o=e.clientX-thumb.offsetLeft;thumb.on=1};thumb.onpointermove=e=>{if(!thumb.on)return;const v=Math.max(0,Math.min(280,e.clientX-thumb.o))/2.8;draw(()=>warm(v))};thumb.onpointerup=()=>thumb.on=0;
+fresh();
+</script>

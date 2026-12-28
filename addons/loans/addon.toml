@@ -1,0 +1,42 @@
+name = "loans"
+about = "Remembers who has what: things you lent, things you borrowed and parcels on their way, with the day they are due."
+author = "TerpPilot"
+version = "0.1"
+
+# Who has what of whom is nobody else's business, so it stays out of the logs.
+may = ["private"]
+
+[options]
+soon = {is = 7, about = "How many days ahead still counts as due soon"}
+
+[[try]]
+say = "I lent Sam my drill until Friday."
+do = "loans"
+
+[[try]]
+say = "Who still has something of mine?"
+do = "loans"
+
+[[try]]
+say = "I borrowed a ladder from Alex, it has to go back in two weeks."
+do = "loans"
+
+[[try]]
+say = "My new boots should arrive by Tuesday, keep track of that parcel."
+do = "loans"
+
+[[try]]
+say = "I gave Alex the ladder back today."
+do = "loans"
+
+[[try]]
+say = "Remind me in ten minutes to call Sam about the drill."
+do = ""
+
+[[try]]
+say = "Search the web for a good cordless drill."
+do = ""
+
+[[try]]
+say = "What would a loan of 5000 euros cost me per month at four percent?"
+do = ""

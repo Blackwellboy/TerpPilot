@@ -1,0 +1,30 @@
+name = "Amazon"
+says = ["amazon"]
+site = ["www.amazon.com"]
+tried = false
+sources = ["https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json", "https://raw.githubusercontent.com/alexdlaird/amazon-orders/main/amazonorders/constants.py"]
+note = "To find something bought before, search the orders: www.amazon.com/your-orders/search?search=WORDS. One year: www.amazon.com/your-orders/orders?timeFilter=year-2025."
+
+[[place]]
+say = ["orders", "order history", "purchases", "purchase history"]
+url = "https://www.amazon.com/your-orders/orders"
+
+[[place]]
+say = ["transactions", "payment history"]
+url = "https://www.amazon.com/cpe/yourpayments/transactions"
+
+[[place]]
+say = ["gift card balance"]
+url = "https://www.amazon.com/gc/balance"
+
+[[find]]
+say = ["orders", "order history", "purchases", "past orders"]
+url = "https://www.amazon.com/your-orders/search?opt=ab&search={}"
+
+[[find]]
+say = ["books"]
+url = "https://www.amazon.com/s?k={}&i=stripbooks"
+
+[[find]]
+say = ["kindle books", "kindle store", "ebooks"]
+url = "https://www.amazon.com/s?k={}&i=digital-text"

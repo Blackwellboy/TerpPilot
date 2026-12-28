@@ -1,0 +1,44 @@
+name = "code"
+about = "Types names, symbols and single lines of code that you say, where the cursor is: \"camel case user name\", \"if x equals five colon\". By fixed rules, without a model. In a terminal, and whenever there is a new line in it, you are asked first. More than one line is pasted, and what you had copied comes back. It cannot tell when the cursor is in the terminal inside a JetBrains editor or Visual Studio, so there it does not ask."
+author = "TerpPilot"
+version = "0.1"
+
+# windows: the title says which language it is, and the code is typed into the window in front with TerpPilot's own step. programs: Windows' own clipboard
+# (clipboard.py), because more than one line is pasted. It starts no program.
+may = ["windows", "programs"]
+
+[[try]]
+say = "Camel case user name."
+do = "code"
+
+[[try]]
+say = "Type x equals open bracket one comma two close bracket."
+do = "code"
+
+[[try]]
+say = "Write in Python: if user dot is active and count greater than or equal to ten colon."
+do = "code"
+
+[[try]]
+say = "How would you write max retry count in screaming snake case?"
+do = "code"
+
+[[try]]
+say = "Type camel user id dot to string open close paren."
+do = "code"
+
+[[try]]
+say = "Is snake case better than camel case for Python?"
+do = ""
+
+[[try]]
+say = "Write a function that sorts a list of users by age."
+do = ""
+
+[[try]]
+say = "Type hello Sam, I will be there at five."
+do = ""
+
+[[try]]
+say = "Rename this variable to snake case everywhere."
+do = ""

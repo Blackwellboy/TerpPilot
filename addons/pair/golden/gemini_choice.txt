@@ -1,0 +1,15 @@
+source: google-gemini/gemini-cli, packages/cli/src/ui snapshots, December 2026; put together from several of them
+title: ✋  Action Required (shop)
+----
+✦ One question before I begin.
+
+Which authentication method should we use?
+
+● 1.  OAuth 2.0
+      Industry standard, supports SSO
+  2.  JWT tokens
+      Stateless, good for APIs
+  3.  Enter a custom value
+
+Enter to select · ↑/↓ to navigate · Esc to cancel
+▓

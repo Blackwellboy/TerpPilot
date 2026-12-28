@@ -155,7 +155,8 @@ class Sheet:
         """The letter as it is now."""
         now = lambda r: page.clean(r["el"].GetCurrentPropertyValue(page.VALUE)) if r else None
         live = lambda r: now(r) or (page.written(r["el"]) if r["plain"] else "")
-        text = (whole(self.body["el"]) or live(self.body))[:ALL]
+        text = whole(self.body["el"]) or live(self.body)
+        self.cut, text = len(text) > ALL, text[:ALL]
         for r in (self.to, self.cc):
             if r:
                 r["value"] = live(r)
@@ -246,12 +247,18 @@ class Redpen:
                 return self.tell(say("Click into the text you are writing first, then ask me again."))
             letter = sheet.read()
             found = checks(letter)
+            if self.turn != turn:
+                raise Trouble("stopped")
+            if not found and not letter.text.strip():
+                return self.tell(say("Click into the text you are writing first, then ask me again."))
             self.found, self.at = found, (sheet.hwnd, time.monotonic())
             self.mark(sheet, letter, found, window, True)
         except comtypes.COMError:
             raise Trouble("the window closed, or does not answer")
+        cut = sheet.cut and len(letter.text) == len(letter.thread)    # a quoted reply is not part of the draft
+        partial = say("I only checked part of the text. The rest was too long.") if cut or letter.text[MOST:].strip() else ""
         if found:                               # said at once. Spelling takes the model a second or two, and follows
-            self.tell(self.sentences(found))
+            self.tell(" ".join(filter(None, (self.sentences(found), partial))))
             threading.Thread(target=self.rest, args=(sheet, letter, found, window, turn, self.host.s.active), daemon=True).start()
             return
         more = self.words(letter, found, turn)
@@ -260,16 +267,34 @@ class Redpen:
         if more:
             self.add(sheet, letter, more, window)
             threading.Thread(target=self.watch, args=(sheet, turn), daemon=True).start()
-        self.tell(self.sentences(more) if more else say("Dates, sums and names look right, but I could not check the spelling.") if more is None else
-                  say("I found no mistakes, but I only checked the spelling of the first part. The rest was too long.") if letter.text[MOST:].strip() else say("I found no mistakes."))
+            self.tell(" ".join(filter(None, (self.sentences(more), partial))))
+        elif more is None:
+            self.tell(partial + " " + say("I could not check the spelling.") if cut else
+                      say("Dates, sums and names look right, but I could not check the spelling."))
+        elif cut:
+            self.tell(partial)
+        else:
+            self.tell(say("I found no mistakes, but I only checked the spelling of the first part. The rest was too long.") if partial else say("I found no mistakes."))
 
     def words(self, letter, found, turn):
         """What the model sees. Nothing at all, not even an empty list, if it did not answer."""
+        if self.turn != turn:
+            return None
         if not letter.text.strip():
             return []
         self.asking = turn                      # the check before this one may still be on its way
         try:
-            return answers(letter, self.host.brain("fast").ask(question(letter, found, datetime.date.today()))["final"], found)
+            brain = self.host.brain("fast")
+            prompt = question(letter, found, datetime.date.today())
+            if self.turn != turn:
+                return None
+            text = brain.ask(prompt)["final"]
+            more = answers(letter, text, found)
+            # An example in a refusal or one line of a contradictory reply is no all-clear.
+            reply = text.strip()
+            if fence := re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", reply, re.I | re.S):
+                reply = fence[1]
+            return more if more or re.fullmatch(r'\{\s*"none"\s*:\s*true\s*\}', reply) else None
         except Exception as e:
             if self.turn == turn:
                 self.host.log("note", text=f"the check got no answer: {e!r}"[:200])
@@ -280,11 +305,12 @@ class Redpen:
     def rest(self, sheet, letter, found, window, turn, job):
         try:
             more = self.words(letter, found, turn)
-            if self.turn == turn and more:
-                self.add(sheet, letter, more, window)
+            if self.turn == turn and (more or more is None):
+                if more:
+                    self.add(sheet, letter, more, window)
                 if self.quiet(turn, job):
                     with self.host.s.asking:    # his own words are read out here: "yes, go ahead" in them must not pass for an answer to a question of ours
-                        self.turn == turn and self.tell(self.sentences(more))
+                        self.turn == turn and self.tell(self.sentences(more) if more else say("I could not check the spelling."))
             if self.turn == turn:
                 self.watch(sheet, turn)
         except Exception as e:                  # what was found first has been said and stays

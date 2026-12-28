@@ -1,0 +1,67 @@
+name = "Visual Studio Code"
+exe = ["code.exe"]
+tried = false
+sources = ["https://code.visualstudio.com/docs/reference/default-keybindings", "https://raw.githubusercontent.com/microsoft/vscode-docs/main/docs/editing/editingevolved.md", "https://raw.githubusercontent.com/codebling/vs-code-default-keybindings/master/windows.keybindings.json"]
+note = "The terminal is a real shell: enter there starts the command. In the editor typed text goes straight into the file: open the right box first and look that it is there."
+
+[[do]]
+say = ["open the command palette", "show the command palette", "show all commands"]
+keys = "ctrl+shift+p"
+told = "Opened the command palette"
+
+[[do]]
+say = ["go to a file", "find a file by name"]
+keys = "ctrl+p"
+told = "Opened the box to find a file"
+
+[[do]]
+say = ["search in all files", "search the whole project", "find in files"]
+keys = "ctrl+shift+f"
+told = "Opened the search in all files"
+
+[[do]]
+say = ["go to a symbol", "go to a symbol in this file", "find a function in this file"]
+keys = "ctrl+shift+o"
+told = "Opened the symbols of this file"
+
+[[do]]
+say = ["go to a line", "go to a line number", "jump to a line"]
+keys = "ctrl+g"
+told = "Opened the box for a line number"
+
+[[do]]
+say = ["go to the definition", "go to definition", "jump to the definition"]
+keys = "f12"
+told = "Went to the definition"
+
+[[do]]
+say = ["find all references", "show all references", "go to references"]
+keys = "shift+f12"
+told = "Showed the references"
+
+[[do]]
+say = ["go to the next problem", "go to the next error", "jump to the next error"]
+keys = "f8"
+told = "Went to the next problem"
+
+[[do]]
+say = ["show the file explorer", "open the file explorer", "show the project files"]
+keys = "ctrl+shift+e"
+told = "Opened the Explorer"
+
+[[do]]
+say = ["toggle the panel", "toggle the bottom panel"]
+keys = "ctrl+j"
+told = "Toggled the bottom panel"
+toggle = true
+
+[[do]]
+say = ["open the chat view", "show the chat view", "open copilot chat"]
+keys = "ctrl+alt+i"
+told = "Opened the chat"
+
+[[do]]
+say = ["toggle the sidebar", "toggle the side bar"]
+keys = "ctrl+b"
+told = "Toggled the sidebar"
+toggle = true

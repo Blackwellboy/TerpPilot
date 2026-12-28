@@ -1,0 +1,60 @@
+name = "Bluesky"
+says = ["bluesky", "blue sky"]
+site = ["bsky.app"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/bluesky-social/social-app/main/src/routes.ts",
+  "https://raw.githubusercontent.com/bluesky-social/social-app/main/src/lib/routes/types.ts",
+  "https://raw.githubusercontent.com/bluesky-social/social-app/main/src/screens/Search/Shell.tsx",
+  "https://raw.githubusercontent.com/bluesky-social/social-app/main/src/screens/Search/searchParams.ts",
+]
+note = "bsky.app/profile/HANDLE/search?q=WORDS searches the posts of one person, bsky.app/hashtag/TAG is a hashtag. In a search &tab=latest gives the newest first."
+
+[[place]]
+say = ["messages", "chats", "direct messages", "dms"]
+url = "https://bsky.app/messages"
+
+[[place]]
+say = ["saved posts", "bookmarks"]
+url = "https://bsky.app/saved"
+
+[[place]]
+say = ["feeds"]
+url = "https://bsky.app/feeds"
+
+[[place]]
+say = ["lists"]
+url = "https://bsky.app/lists"
+
+[[place]]
+say = ["settings"]
+url = "https://bsky.app/settings"
+
+[[place]]
+say = ["notification settings"]
+url = "https://bsky.app/settings/notifications"
+
+[[place]]
+say = ["moderation", "moderation settings"]
+url = "https://bsky.app/moderation"
+
+[[place]]
+say = ["muted accounts"]
+url = "https://bsky.app/moderation/muted-accounts"
+
+[[find]]
+say = ["posts"]
+url = "https://bsky.app/search?q={}"
+main = true
+
+[[find]]
+say = ["latest posts", "newest posts", "new posts"]
+url = "https://bsky.app/search?tab=latest&q={}"
+
+[[find]]
+say = ["people", "users", "accounts"]
+url = "https://bsky.app/search?tab=profile&q={}"
+
+[[find]]
+say = ["feeds"]
+url = "https://bsky.app/search?tab=feed&q={}"

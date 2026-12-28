@@ -1,0 +1,9 @@
+name = "Prime Video"
+says = ["prime video", "amazon prime video"]
+site = ["www.primevideo.com"]
+tried = false
+sources = ["https://github.com/twocaretcat/watch-history-exporter-for-amazon-prime-video/blob/main/README.md"]
+
+[[place]]
+say = ["watch history", "viewing history"]
+url = "https://www.primevideo.com/settings/watch-history"

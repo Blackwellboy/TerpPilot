@@ -1,0 +1,50 @@
+name = "repo"
+about = "Tells you about your git repositories: what is changed and not committed, which branch you are on, what is not pushed, and what you committed on a day. It only reads, never talks to a server, and looks only in the folders you name. Needs Git."
+author = "TerpPilot"
+version = "0.1"
+
+# programs: it runs git, with everything switched off that a repository could make it start (look.py says what).
+# files: it looks through the folders you named for repositories, and keeps the list of those folders in its own data folder.
+# private: names of your projects, files and commits stay out of TerpPilot's own logs. The model that answers you still reads them.
+may = ["programs", "files", "private"]
+portable = true             # its test needs only Git, on any system
+
+[[try]]
+say = "What did I change in terppilot?"
+do = "repo"
+
+[[try]]
+say = "Which branch am I on?"
+do = "repo"
+
+[[try]]
+say = "Do I have anything not pushed?"
+do = "repo"
+
+[[try]]
+say = "What did I commit yesterday?"
+do = "repo"
+
+[[try]]
+say = "Which of my projects have unsaved work?"
+do = "repo"
+
+[[try]]
+say = "My projects are in C:\\code."
+do = "repo"
+
+[[try]]
+say = "What changed on this page?"
+do = ""
+
+[[try]]
+say = "Find the nearest branch of my bank."
+do = ""
+
+[[try]]
+say = "Open GitHub."
+do = ""
+
+[[try]]
+say = "Save this file."
+do = ""

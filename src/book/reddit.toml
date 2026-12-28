@@ -1,0 +1,22 @@
+name = "Reddit"
+says = ["reddit"]
+site = ["www.reddit.com"]
+tried = false
+sources = ["https://raw.githubusercontent.com/tom-james-watson/old-reddit-redirect/master/rules.json", "https://raw.githubusercontent.com/dividedby/reddit-redirect/HEAD/test/redditRedirect.test.js", "https://raw.githubusercontent.com/SysAdminDoc/Reddit-Enhancement-Continued/HEAD/RedditEnhancementContinued.user.js", "https://raw.githubusercontent.com/jackwener/OpenCLI/main/clis/reddit/subreddit.js", "https://raw.githubusercontent.com/yushui2022/Moltskin-Browser/HEAD/moltskin/site_adapters/urls.py", "https://raw.githubusercontent.com/nonbili/Nora/HEAD/lib/search.ts"]
+note = "A community is www.reddit.com/r/NAME, with /new/ or /top/?t=week (day, month, year) behind it, a person /user/NAME. If the name is not certain, search for it. A long thread shows only its first comments: scroll down before saying that something is not there."
+
+[[place]]
+say = ["popular", "popular posts"]
+url = "https://www.reddit.com/r/popular/"
+
+[[place]]
+say = ["notifications", "notification list"]
+url = "https://www.reddit.com/notifications"
+
+[[place]]
+say = ["settings", "account settings"]
+url = "https://www.reddit.com/settings"
+
+[[find]]
+say = ["posts", "threads"]
+url = "https://www.reddit.com/search/?q={}"

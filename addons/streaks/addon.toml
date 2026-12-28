@@ -1,0 +1,51 @@
+name = "streaks"
+about = "Counts the habits you ask it to track, such as running or glasses of water: how often, and how many days in a row. They lie in a plain file on this PC that you can read, data/addons-data/streaks/habits.json. A new day begins at four in the morning."
+author = "TerpPilot"
+version = "1.0"
+
+# private: what you do all day stays out of TerpPilot's own logs. Its file lies in the add-on's own folder, which needs no permission.
+may = ["private"]
+
+[[try]]
+say = "Track running for me as a habit."
+do = "streaks"
+
+[[try]]
+say = "I'm tracking running, and I went for a run with Sam this morning, so count it."
+do = "streaks"
+
+[[try]]
+say = "How is my running streak going?"
+do = "streaks"
+
+[[try]]
+say = "How many times did I read this week? I have you tracking my reading."
+do = "streaks"
+
+[[try]]
+say = "Stop tracking running and throw away its days."
+do = "streaks"
+
+[[try]]
+say = "Remind me to drink water every hour."
+do = ""
+
+[[try]]
+say = "What habits do I have?"
+do = ""
+
+[[try]]
+say = "When I say morning run, open Spotify and play my running playlist."
+do = ""
+
+[[try]]
+say = "Track the price of Bitcoin and tell me when it goes over 150000."
+do = ""
+
+[[try]]
+say = "Put running shoes on my shopping list."
+do = ""
+
+[[try]]
+say = "Remember that I like running in the morning."
+do = ""

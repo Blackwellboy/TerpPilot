@@ -1,0 +1,28 @@
+name = "Google Flights"
+says = ["google flights"]
+site = ["www.google.com/travel/flights", "www.google.com/travel/explore"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://github.com/TayoAki/XPMatchv1/blob/cab00586264f165bf6fe2b6e2edb54c07b60ac22/docs/COMPETITIVE_RESEARCH.md",
+  "https://github.com/MahmoudHabib-Portfolio/google-flight-task/blob/c5d91b3754346fe6169665ac147004c6a5a4a803/src/components/AppDrawer/index.jsx",
+  "https://github.com/MahmoudHabib-Portfolio/google-flight-task/blob/c5d91b3754346fe6169665ac147004c6a5a4a803/src/components/Explore/index.jsx",
+  "https://github.com/odakin/claude-config/blob/d01c52ca66f08b31c40b561261707207861fb9eb/scripts/flight-search-urls.py",
+  "https://github.com/skywain/trip-planner-skill/blob/0d2a809b40f40b9681baf2df7bb828a60cf9b3da/references/data-sources.md",
+  "https://github.com/ialexryan/gflights-playwatch/blob/d8dd8d57d4748778c7fbd71f280e86ae6d3bf96e/login.js",
+  "https://github.com/WSTxda/Google-Shortcuts-Launcher/blob/7c1fc93c35256069030bc511f764dc8e600351f1/app/src/main/res/xml/travel_shortcuts.xml",
+]
+note = "A go step to /travel/flights?q= with a plain sentence fills in the search: Flights from TYO to CDG on 2027-03-01 through 2027-03-08. Add one way or for 2 adults to the sentence. Read the dates and airports back from the page before giving prices."
+
+[[place]]
+say = ["tracked flights", "tracked prices", "saved flights", "price alerts"]
+url = "https://www.google.com/travel/flights/saves"
+
+[[place]]
+say = ["explore map", "explore", "destinations"]
+url = "https://www.google.com/travel/explore"
+
+[[find]]
+say = ["flights", "trips"]
+main = true
+url = "https://www.google.com/travel/flights?q={}"

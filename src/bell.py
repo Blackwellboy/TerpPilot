@@ -16,6 +16,8 @@ import zlib
 from pathlib import Path
 from html import escape
 
+import silent
+
 APP, HERE = "OnlyTerp.TerpPilot", Path(__file__).resolve().parent        # the name shell/main.js gives the windows
 LAB = bool(os.environ.get("TERPPILOT_LAB") or os.environ.get("TERPPILOT_LAB"))        # a test must never ring on somebody's screen
 TOASTS, ENTRY, XML = "Windows.UI.Notifications.ToastNotificationManager", "Windows.UI.Notifications.ScheduledToastNotification", "Windows.Data.Xml.Dom.XmlDocument"
@@ -30,7 +32,7 @@ class Visit:
 
     def __enter__(self):
         self.rt, self.got, self.texts = c.WinDLL("combase"), [], []
-        self.rt.RoInitialize(1)                 # fine if this thread has done it before, in either way
+        self.began = self.rt.RoInitialize(1) >= 0           # fine if this thread has done it before, in either way
         return self
 
     def __exit__(self, *_):
@@ -100,23 +102,24 @@ def register(root=winreg.HKEY_CURRENT_USER, app=APP):
         winreg.SetValueEx(key, "IconUri", 0, winreg.REG_SZ, str(HERE / "terppilot.ico"))
 
 
+QUIET = "q"             # behind the name of the group, for entries that make no sound. One letter: 16 are the most an older Windows takes
 SNOOZE = '<input id="later" type="selection" defaultInput="10">' + "".join(f'<selection id="{m}" content="{m} min"/>' for m in (5, 10, 30)) + "</input>"
 
 
-def looks(title, text, stay):
-    """stay: it waits on the screen until he closes it, with a Snooze of Windows' own. "alarm": and it rings until then."""
+def looks(title, text, stay, quiet=False):
+    """stay: it waits on the screen until he closes it, with a Snooze of Windows' own. "alarm": and it rings until then. quiet: without a sound."""
     title, text = (re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", "", x) for x in (title, text))       # one such letter, and Windows takes none of the list
     alarm = stay == "alarm"
     return (f'<toast{" scenario=%s" % chr(34) + ("alarm" if alarm else "reminder") + chr(34) if stay else ""}><visual><binding template="ToastGeneric"><text>{escape(title)}</text><text>{escape(text)}</text></binding></visual>'
             + (f'<actions>{SNOOZE}<action activationType="system" arguments="snooze" hint-inputId="later" content=""/><action activationType="system" arguments="dismiss" content=""/></actions>'
-               + f'<audio src="ms-winsoundevent:Notification.{"Looping.Alarm" if alarm else "Reminder"}"{" loop=%strue%s" % (chr(34), chr(34)) if alarm else ""}/>' if stay else "") + "</toast>")
+               if stay else "") + ('<audio silent="true"/>' if quiet else f'<audio src="ms-winsoundevent:Notification.{"Looping.Alarm" if alarm else "Reminder"}"{" loop=%strue%s" % (chr(34), chr(34)) if alarm else ""}/>' if stay else "") + "</toast>")
 
 
 class Bell:
     """The entries of one kind ("timer") that belong to one data folder. Two copies of the program never touch each other's."""
 
     def __init__(self, data, kind, app=APP, on=not LAB):
-        self.app, self.on, self.known, self.trouble = app, on, app != APP, ""
+        self.app, self.on, self.known, self.trouble, self.data = app, on, app != APP, "", data
         self.group = f"{kind}-{zlib.crc32(str(Path(data).resolve()).casefold().encode()):08x}"
 
     def visit(self, do, otherwise):
@@ -132,7 +135,7 @@ class Bell:
     def greet(self, v, to):
         """Windows drops every planned notification of a program that has never shown one itself, and says nothing about it. So there is one first that nobody sees: no window, no sound, and gone at once."""
         try:
-            one = v.get(v.maker(ONE, SHOW), 6, v.document(looks("TerpPilot", "", False).replace("</toast>", '<audio silent="true"/></toast>')))
+            one = v.get(v.maker(ONE, SHOW), 6, v.document(looks("TerpPilot", "", False, True)))
             labels, name = v.a(one, SHOWN), v.text("first")
             v.call(labels, 6, name)
             v.call(labels, 8, name)
@@ -142,8 +145,12 @@ class Bell:
         except OSError as e:                    # the planned ones are tried all the same
             self.trouble = str(e)
 
-    def keep(self, rows):
-        """Make Windows' list the same as this one: {name: (when, title, text, stay)}, stay as in looks(). A name stands for one moment, so another moment needs another name."""
+    def keep(self, rows, only=""):
+        """Make Windows' list the same as this one: {name: (when, title, text, stay)}, stay as in looks(). A name stands for one moment, so another moment needs another name.
+        only: how the names begin that this is about. The others stay as they are."""
+        quiet = silent.on or silent.kept(self.data)       # in force also when the file could not be written
+        group = self.group + QUIET * quiet      # so that those with a sound are not taken for the same
+
         def do(v):
             new = bool(rows) and not self.known
             if new:
@@ -155,33 +162,34 @@ class Bell:
             there = set()
             for entry in v.each(v.get(to, 11)):
                 labels = v.a(entry, LABELS)
-                if v.read(labels, 9) == self.group:
+                if (of := v.read(labels, 9)).removesuffix(QUIET) == self.group:
                     name = v.read(labels, 7)
-                    there.add(name) if name in rows else v.call(to, 10, entry)
+                    if name.startswith(only):
+                        there.add(name) if name in rows and of == group else v.call(to, 10, entry)
             for name, (at, title, text, stay) in rows.items():
                 if name in there or at <= time.time() + 1:
                     continue
-                entry = v.get(v.maker(ENTRY, MAKER), 6, v.document(looks(title, text, stay)), c.c_int64(int((at + 11644473600) * 10 ** 7)))
+                entry = v.get(v.maker(ENTRY, MAKER), 6, v.document(looks(title, text, stay, quiet)), c.c_int64(int((at + 11644473600) * 10 ** 7)))
                 labels = v.a(entry, LABELS)
                 v.call(labels, 6, v.text(name))
-                v.call(labels, 8, v.text(self.group))
+                v.call(labels, 8, v.text(group))
                 v.call(to, 9, entry)
             return True
         return self.visit(do, False)
 
-    def list(self):
-        """What Windows still has to show."""
+    def list(self, otherwise=frozenset()):
+        """What Windows still has to show. otherwise: the answer if it does not say."""
         def do(v):
             labels = [v.a(x, LABELS) for x in v.each(v.get(v.get(v.maker(TOASTS, MANAGER), 7, v.text(self.app)), 11))]
-            return {v.read(x, 7) for x in labels if v.read(x, 9) == self.group}
-        return self.visit(do, set())
+            return {v.read(x, 7) for x in labels if v.read(x, 9).removesuffix(QUIET) == self.group}
+        return self.visit(do, otherwise if otherwise is None else set())
 
     def shown(self):
         """What Windows has shown while the program was not there, as long as it is still among his notifications."""
         def do(v):
             old = v.get(v.maker(TOASTS, MANAGER2), 6)
             labels = [v.a(x, SHOWN) for x in v.each(v.get(v.a(old, HISTORY2), 7, v.text(self.app)))]
-            return {v.read(x, 7) for x in labels if v.read(x, 9) == self.group}
+            return {v.read(x, 7) for x in labels if v.read(x, 9).removesuffix(QUIET) == self.group}
         return self.visit(do, set())
 
 

@@ -1,0 +1,53 @@
+name = "headlines"
+about = "Reads you the headlines of the publishers you chose, from the feeds they put out, and says who wrote each one and how old the newest is. Tells you more about one of them in the publisher's own words."
+author = "TerpPilot"
+version = "0.1"
+
+# It reads the feeds in feeds.py and sends nothing: a publisher sees that its feed was read, as with any page.
+may = ["sites"]
+
+[options]
+news = {is = ["BBC", "DW", "NPR"], about = "Whose headlines you hear when you ask for the news", one_of = ["BBC", "The Guardian", "DW", "France 24", "NPR", "Al Jazeera", "Tagesschau"]}
+tech = {is = ["Ars Technica", "BBC"], about = "Whose headlines you hear when you ask for tech news", one_of = ["Ars Technica", "BBC", "The Guardian", "NPR"]}
+
+[sites]
+"feeds.bbci.co.uk" = {}
+"www.theguardian.com" = {}
+"rss.dw.com" = {}
+"www.france24.com" = {}
+"feeds.npr.org" = {}
+"www.aljazeera.com" = {}
+"feeds.arstechnica.com" = {}
+"www.tagesschau.de" = {}
+
+[[try]]
+say = "What is in the news?"
+do = "headlines"
+
+[[try]]
+say = "Give me the tech headlines."
+do = "headlines"
+
+[[try]]
+say = "Has anything new happened in the world since this morning?"
+do = "headlines"
+
+[[try]]
+say = "What is the BBC reporting right now?"
+do = "headlines"
+
+[[try]]
+say = "Catch me up on the news from Al Jazeera."
+do = "headlines"
+
+[[try]]
+say = "Any new mails since this morning?"
+do = ""
+
+[[try]]
+say = "Make the headline on this slide bigger."
+do = ""
+
+[[try]]
+say = "Open the BBC website."
+do = ""

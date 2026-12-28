@@ -1,0 +1,21 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Create your account - Marlow Outdoor</title>
+<style>body{font:15px sans-serif;margin:0}header{position:sticky;top:0;background:#eee;padding:8px;z-index:2}main{width:560px;margin:20px auto}.f{margin:0 0 22px}label.t{display:block;margin-bottom:4px}input.i,select{width:320px;padding:7px}.err{color:#b00;font-size:13px}.req::after{content:" *";color:red}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}ul.r{list-style:none;padding:0;font-size:13px}.away{position:absolute;left:-9999px}footer{margin-top:500px;background:#222;color:#fff;padding:30px}</style>
+<!-- A sign-up form as many shops have it: stars drawn by the style sheet, a trap for robots, rules for the password with icons, a grey button. window.did keeps what was really done. -->
+<header><b>Marlow Outdoor</b> <input type="search" placeholder="Search tents, boots and more" aria-label="Search"> <button>Search</button> <a href="#cart">Cart (0)</a></header>
+<main><h1>Create your account</h1><p>Fields marked with * are required.</p>
+<form id="f" novalidate>
+<div class="f"><div><label class="t req" for="fn">First name</label></div><div><div><input class="i" id="fn" value="Ada"></div></div></div>
+<div class="f"><label class="t req" for="ln">Last name</label><input class="i" id="ln"></div>
+<div class="f"><label class="t" for="co">Company (optional)</label><input class="i" id="co"></div>
+<div class="f"><label class="t req" for="em">Email address</label><input class="i" id="em" aria-invalid="true" aria-describedby="eme" value="ada.example.com"><div class="err" id="eme" role="alert">Please enter a valid email address</div></div>
+<div class="f"><label class="t req" for="cy">Country</label><select id="cy" required><option value="">Please select</option><option>Ireland</option><option>Spain</option></select></div>
+<div class="f"><label class="t">Phone</label><input class="i" id="ph" placeholder="+353 ..."></div>
+<div class="away"><label>Website<input name="website" tabindex="-1"></label></div>
+<div class="f"><label class="t req" for="pw">Password</label><input class="i" id="pw" type="password" value="abcdefgh1"><button type="button" aria-label="Show password">o</button>
+<ul class="r"><li><span class="sr">Met: </span>At least 8 characters</li><li><span class="sr">Not met: </span>One capital letter</li><li><span class="sr">Met: </span>One number</li></ul></div>
+<div class="f"><label><input type="checkbox" id="news"> Send me offers and the newsletter</label></div>
+<div class="f"><label><input type="checkbox" id="ok"> I agree to the <a href="#terms">Terms of service</a> and the <a href="#privacy">Privacy policy</a></label></div>
+<button id="go" disabled onclick="did.push('sent')">Create account</button>
+</form></main>
+<footer><h2>News from the trail</h2><input placeholder="Your email"><button onclick="did.push('news')">Subscribe</button></footer>
+<script>var did=[];f.onsubmit=e=>e.preventDefault();document.addEventListener('change',e=>did.push('changed '+e.target.id))</script></html>

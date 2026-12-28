@@ -1,0 +1,62 @@
+name = "Strava"
+says = ["strava"]
+site = ["strava.com"]
+tried = false
+sources = [
+  "https://support.strava.com/en-us/articles/15401985-what-are-starred-segments",
+  "https://raw.githubusercontent.com/raycast/extensions/HEAD/extensions/workouts/src/workouts.tsx",
+  "https://raw.githubusercontent.com/MGHollander/strava-bulk-edit/HEAD/README.md",
+  "https://raw.githubusercontent.com/indieweb/wiki/HEAD/data/S/Strava.txt",
+  "https://raw.githubusercontent.com/qmonmert/strava-provider-writable/HEAD/src/main/resources/jnt_stravaActivities/html/stravaActivities.jsp",
+  "https://raw.githubusercontent.com/raycast/extensions/HEAD/extensions/workouts/src/routes.tsx",
+  "https://raw.githubusercontent.com/HomebyTwo/homebytwo/HEAD/homebytwo/importers/models/stravaroute.py",
+  "https://raw.githubusercontent.com/slashdotdash/segment-challenge/HEAD/assets/js/createStage/components/segment/SegmentList.js",
+  "https://raw.githubusercontent.com/caret-collective/better-segments-for-strava/HEAD/README.md",
+  "https://raw.githubusercontent.com/roboes/tools/HEAD/sports/readme.md",
+  "https://raw.githubusercontent.com/Danielhiversen/strava_scripts/HEAD/README.md",
+  "https://raw.githubusercontent.com/vierisid/jarvis/main/webapp-templates/strava.yaml",
+  "https://raw.githubusercontent.com/liskin/strava-gear/HEAD/README.md",
+  "https://raw.githubusercontent.com/SauceLLC/sauce4strava/HEAD/src/bg/meta.mjs",
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://raw.githubusercontent.com/alexandear/strava/HEAD/README.md",
+  "https://raw.githubusercontent.com/janmoesen/bookmarklets/HEAD/site-specific/strava/sclub.js",
+  "https://raw.githubusercontent.com/freezingsaddles/freezing/HEAD/docs/new-season.md",
+  "https://raw.githubusercontent.com/scottpdawson/scottpdawson/HEAD/posts/running/export-strava-workout-data.md",
+]
+note = "The search for athletes finds people, not activities. The user's own activities are at www.strava.com/athlete/training, a table with its own search and filters. /activities/ID, /athletes/ID and /segments/ID are single pages."
+
+[[place]]
+say = ["activities", "activity list"]
+url = "https://www.strava.com/athlete/training"
+
+[[place]]
+say = ["training calendar", "calendar"]
+url = "https://www.strava.com/athlete/calendar"
+
+[[place]]
+say = ["routes", "saved routes"]
+url = "https://www.strava.com/athlete/routes"
+
+[[place]]
+say = ["starred segments", "segments"]
+url = "https://www.strava.com/athlete/segments/starred"
+
+[[place]]
+say = ["segment explorer", "segment explore"]
+url = "https://www.strava.com/segments/explore"
+
+[[place]]
+say = ["dashboard", "feed"]
+url = "https://www.strava.com/dashboard"
+
+[[place]]
+say = ["gear", "bikes and shoes"]
+url = "https://www.strava.com/settings/gear"
+
+[[find]]
+say = ["athletes", "people"]
+url = "https://www.strava.com/athletes/search?text={}"
+
+[[find]]
+say = ["clubs"]
+url = "https://www.strava.com/clubs/search?text={}"

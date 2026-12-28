@@ -1,0 +1,4 @@
+#!/bin/bash
+# Windows Python 3.11 under wine, for tests. Usage: winpy lab/xyz_test.py args
+P=${WINEPREFIX:-/opt/wineprefix}
+env -i LANG=C.UTF-8 LC_ALL=C.UTF-8 HOME=/root PATH="$PATH" WINEDEBUG=-all WINEARCH=win64 WINEPREFIX="$P" PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1 $WINPY_ENV timeout ${LIMIT:-170} /usr/lib/wine/wine64 /opt/winpy/tools/python.exe "$@" </dev/null 2>&1 | cat; exit ${PIPESTATUS[0]}

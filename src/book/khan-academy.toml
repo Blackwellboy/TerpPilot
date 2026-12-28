@@ -1,0 +1,31 @@
+name = "Khan Academy"
+says = ["khan academy"]
+site = ["khanacademy.org"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/MarkBrezina/Knowledgebase/HEAD/subject/Math.md",
+  "https://raw.githubusercontent.com/MaxBreslin/cs260/HEAD/project4/websites.txt",
+  "https://raw.githubusercontent.com/Heinrich-XIAO/khan-stylus-eraser/HEAD/README.md",
+  "https://raw.githubusercontent.com/hobart9527/homework-tracker/HEAD/scripts/discover-khan-api2.mjs",
+  "https://raw.githubusercontent.com/apple/password-manager-resources/main/quirks/change-password-URLs.json",
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://raw.githubusercontent.com/dgkans/nucleos-onboarding-extension/HEAD/README.md",
+  "https://raw.githubusercontent.com/ribaunt/tekir/HEAD/utils/bangs-data.ts",
+]
+
+[[place]]
+say = ["courses"]
+url = "https://www.khanacademy.org/profile/me/courses"
+
+[[place]]
+say = ["progress", "progress report"]
+url = "https://www.khanacademy.org/profile/me/progress"
+
+[[place]]
+say = ["settings", "account settings"]
+url = "https://www.khanacademy.org/settings/account"
+
+[[find]]
+say = ["lessons", "courses", "videos"]
+url = "https://www.khanacademy.org/search?page_search_query={}"
+main = true

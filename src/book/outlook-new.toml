@@ -1,0 +1,30 @@
+name = "New Outlook"
+exe = ["olk.exe"]
+tried = false
+sources = ["https://support.microsoft.com/en-us/accessibility/outlook/keyboard-shortcuts-for-outlook", "https://learn.microsoft.com/en-us/answers/questions/4732975/the-executable-file-path-of-outlook-new"]
+note = "ctrl+n makes a message in Mail, an event in Calendar, a contact in People: go to the right part first. ctrl+f forwards, it does not search. ctrl+enter sends."
+
+[[do]]
+say = ["go to my mail", "switch to mail", "go back to mail"]
+keys = "ctrl+1"
+told = "Went to Mail"
+
+[[do]]
+say = ["go to my calendar", "switch to the calendar", "open the calendar", "show my calendar"]
+keys = "ctrl+2"
+told = "Went to the calendar"
+
+[[do]]
+say = ["switch to day view", "show the day view", "change to day view"]
+keys = "ctrl+alt+1"
+told = "Switched the calendar to the day view"
+
+[[do]]
+say = ["switch to month view", "show the month view", "change to month view"]
+keys = "ctrl+alt+4"
+told = "Switched the calendar to the month view"
+
+[[do]]
+say = ["forward this email", "forward this message", "forward this mail"]
+keys = "ctrl+f"
+told = "Opened a forward of this message as a draft"

@@ -8,25 +8,30 @@ import re
 from collections import Counter
 import unicodedata
 
+import tongue
 import words
 
 # What he is told on the card. The order counts: "Delete the message you sent" is about deleting.
 DOES = dict(delete="Something is deleted or lost", buy="This costs money", out="Signs you out", overwrite="Replaces what is there now", install="Installs or changes a program",
             post="Others will see it", send="It is sent", security="Changes what is allowed", personal="Your details are passed on", sure="It may not be possible to undo this",
-            unsubscribe="You stop getting this", block="They cannot reach you any more", leave="You leave, and may not get back in by yourself", unfriend="You are no longer connected")
+            unsubscribe="You stop getting this", block="They cannot reach you any more", leave="You leave, and may not get back in by yourself", unfriend="You are no longer connected",
+            pay="This can cost money, or book something", end="Something of yours is cancelled or lost", hand="It goes out to others", sign="You agree to something, or let somebody in")
 ENGLISH = dict(
     delete=r"delete|remove|erase|discard|uninstall|wipe|purge|unpublish|clear (?:all|everything|history|data|cache|cookies|browsing data)|(?:move|send) to (?:the )?(?:trash|recycle bin|bin)|empty (?:the )?(?:trash|recycle bin|bin)|"
-           r"(?:do not|don['\u2019]?t) save|without saving|factory reset|cancel (?:my |the |this )?(?:subscription|order|plan|membership|booking|reservation|account)|close (?:my |the |this )?account",
+           r"(?:do not|don['\u2019]?t) save|without saving|factory reset|cancel (?:my |the |this |your )?(?:subscription|order|plan|membership|booking|reservation|account)|close (?:my |the |this )?account",
     buy=r"pay|buy|purchase|checkout|check out(?! (?:our|the|this|my|these|what|how)\b)|(?:place|submit|confirm|send) (?:your |my |an? |the )?(?:order|bid|bet|trade|payment|purchase)|(?:complete|finish) (?:your |the |my )?(?:order|payment|booking|reservation)|(?:make|process) payment|schedule (?:your |the |my )?(?:payment|transfer)|request to book|reserve now|(?:pre-?|re)order now|order now|book now|top up|add funds|deposit|withdraw|sell|start (?:my |your |the )?(?:free |paid )?trial|renew now|upgrade now|upgrade to",
     out=r"(?:sign|log)[ -]?(?:out|off)|end (?:all |other )*sessions|forget (?:this |the )?(?:device|network)|shut ?down",
     overwrite=r"overwrite|replace (?:all|it|them|the|existing|files?)|(?:restore|reset to) defaults?(?: settings)?|revert (?:all|changes|to)|roll ?back",
-    install=r"install|update (?:now|all|and|&)|run anyway|add to (?:chrome|firefox|edge|brave)|add (?:the |this )?extension",
+    install=r"install|update (?:now|all|and|&)|run anyway|add to (?:chrome|firefox|edge|brave|vivaldi|opera)|add (?:the |this )?extension",
     post=r"publish|post (?:now|it|this|to|a|my|your|comment|reply|tweet)|go live|start (?:the |my )?(?:live ?)?stream(?:ing)?|make (?:it |this )?public|(?:create|open|new) pull request|submit (?:new )?issue|anyone with (?:the|this) link",
     send=r"(?:re)?send",
     security=r"authori[sz]e|approve|revoke|deactivate|anyway|unblock|trust this|(?:turn (?:on|off)|enable|disable|change|create|generate|regenerate|add|reset|new) (?:[\w-]+ ){0,4}?(?:password|passkey|2fa|two[- ](?:factor|step)|verification|firewall|protection|smartscreen|defender|token|(?:api|access|secret|ssh) key|remote (?:desktop|access)|developer mode)",
     personal=r"(?:continue|sign (?:in|up)|log ?in|register) with (?:google|apple|facebook|microsoft|github|x|twitter|discord|sso|passkey)|share (?:with|it|this|my|your|location|screen)")
 # These only as the whole of a label. "Order" and "Get" on their own do it, "Order by name" and "Get help" do not.
-WHOLE = dict(buy=r"order|donate|stake|mint|redeem|bieten|bieden", install=r"get|get app|update|update & restart", overwrite=r"replace|revert", send=r"forward now|call now", post=r"unarchive and publish|release", personal=r"autofill|use (?:this|my) (?:card|address)", security=r"trust|keep anyway")
+WHOLE = dict(buy=r"order|donate|stake|mint|redeem|bieten|bieden", install=r"get|get app|update|update & restart", overwrite=r"replace|revert", send=r"forward now|call now", post=r"unarchive and publish|release", personal=r"autofill|use (?:this|my) (?:card|address)", security=r"trust|keep anyway", unsubscribe=r"annuler (?:l['\u2019] ?|mon |votre )?abonnement",
+             sign=r"(?:e-?)?sign(?: (?:now|here|digitally|electronically|(?:(?:the|this|my|your) )?(?:documents?|contract|agreement|form|pdf)))?|(?:digitally|electronically) sign|"
+                  r"(?:(?:jetzt|digital|elektronisch|dokument|vertrag) )?(?:unterschreiben|signieren|unterzeichnen)|firmar(?: (?:ahora|digitalmente|electrónicamente|(?:el )?(?:documento|contrato)))?|"
+                  r"signer(?: (?:maintenant|électroniquement|numériquement|(?:le )?(?:document|contrat)))?|firma (?:ora|digitalmente|elettronicamente|(?:il )?(?:documento|contratto))")
 # The same in other languages. The last part of each has no spaces between its words, so it counts wherever it stands.
 ABROAD = dict(
     delete=(r"(?:datenträger|laufwerk|festplatte|partition|speicherkarte|sd-karte|usb-stick)(?: \S+)? formatieren|(?:pc|gerät|werkseinstellungen) zurücksetzen|ohne (?:zu )?speichern|ne pas sauvegarder|sans (?:enregistrer|sauvegarder)|ignorer les modifications|(?:restaurer|rétablir) les (?:paramètres|réglages) d['\u2019]usine|"
@@ -55,7 +60,7 @@ ABROAD = dict(
           r"送信|返信|发送|發送|回复|보내기|전송|إرسال|भेज"),
     security=(r"zulassen|erlauben|genehmigen|autoriser|permitir|autorizar|consenti|autorizza|toestaan|zezwól|разрешить|izin ver|cho phép|izinkan|tillåt|widerrufen|révoquer|revocar|revogar|revoca|intrekken", r"許可|允许|允許|허용|السماح"),
     personal=(r"zustimmen|teilen|partager|compartir|condividi|compartilhar|delen|udostępnij|поделиться|paylaş", r"同意|共有|分享|공유|동의"))
-WORDS = {k: re.compile(rf"(?<![\w-])(?:{ENGLISH[k]})(?![\w])" + (rf"|(?<!\w)(?:{ABROAD[k][0]})(?!\w)|(?:{ABROAD[k][1]})" if k in ABROAD else ""), re.I) for k in ENGLISH}
+WORDS = {k: tongue.Late(rf"(?<![\w-])(?:{ENGLISH[k]})(?![\w])" + (rf"|(?<!\w)(?:{ABROAD[k][0]})(?!\w)|(?:{ABROAD[k][1]})" if k in ABROAD else ""), re.I) for k in ENGLISH}
 WHOLE = {k: re.compile(rf"\W*(?:{v})\W*", re.I) for k, v in WHOLE.items()}
 # Labels that say yes to something, without saying to what.
 YES = re.compile(r"\W*(?:(?:ok|okay|yes|sure|continue|proceed|next|done|finish|apply|go|go ahead|do it|start|save|enter|i understand|understood|i['\u2019]?m sure|turn (?:on|off)|enable|disable|"
@@ -72,7 +77,7 @@ FINAL = re.compile(r"\bare you (?:really |absolutely )?sure\b|\b(?:can(?:no|['\u
 # What a window asks about, in the few more words that only mean something in a sentence.
 MORE = dict(buy=r"(?:be|get) (?:charged|billed)|subscribe|(?:order )?total\b.{0,30}?[$€£¥]\s?\d+", out=r"(?:sign|log)(?:ged|s)? (?:you |yourself )?(?:out|off)", delete=r"format|reset|clear|be (?:deleted|removed|erased|cleared)", install=r"restart|reboot|be installed", overwrite=r"replace|already exists",
             send=r"submit|transfer|be sent", post=r"post|be (?:published|posted|public)", security=r"allow|grant|permissions?|full access|two[- ](?:factor|step)|firewall|protection", personal=r"share|agree|consent")
-ASKS = {k: re.compile(x.pattern + (rf"|\b(?:{MORE[k]})\b" if k in MORE else ""), re.I) for k, x in WORDS.items()}
+ASKS = {k: tongue.Late(x.pattern + (rf"|\b(?:{MORE[k]})\b" if k in MORE else ""), re.I) for k, x in WORDS.items()}
 OVER = re.compile(r"\b(?:was|were|has been|have been|had been|could ?n[o'\u2019]?t|couldn['\u2019]t|cannot|can['\u2019]t|failed|unable|error|successfully|you can|already (?:sent|deleted|removed|installed))\b", re.I)
 AHEAD = re.compile(r"\b(?:will|to|and|going to|about to|you(?:['\u2019]re| are)|by (?:clicking|continuing|pressing|selecting|tapping)|total|per|a month|already exists)\b|/|[$€\u00a3\u00a5]", re.I)
 # In a picture there are only descriptions of icons.
@@ -86,7 +91,7 @@ OWN = re.compile(r"\b(?:e-?mail|phone|mobile|tel|address|street|zip|post(?:al)? 
 TO = re.compile(r"\W*(?:to|recipients?|an|à|para|a|destinatari[oa]s?)\W*|(?:to|recipients?)\b.{0,24}", re.I)
 FOR = re.compile(r"(?:message(?: to)?|(?:type |write |send )?(?:a )?message to|reply to|write to|chat with|direct message|nachricht an|(?:envoyer un )?message \u00e0|(?:enviar )?mensaje a|messaggio a|mensagem para|bericht aan)\s+"
                  r"(?!(?:body|text|here|content|box|field|subject|input|us|history|\(?optional\)?|this|the|your|all|everyone in)\b)(.{2,60}?)[\s.\u2026]*", re.I)
-SEARCHY = re.compile(r"\bsearch|\bfind\b|\blook ?up|\bfilter|address bar|\bjump to\b|suchen?\b", re.I)
+SEARCHY = re.compile(r"\bsearch|\bfind\b|\blook ?up|\bfilter|address bar|\bjump to\b|suchen?\b|^\W*(?:recherche[rz]?|chercher|buscar|b[u\u00fa]squeda|pesquisar?|procurar|cerca(?! de\b)|ricerca)\b", re.I)          # in French, Spanish, Portuguese and Italian only where the name begins with it
 TALKS = re.compile(r"\b(?:message|reply|comment|post|chat|write|compose|send|say|ask|tell|answer|e-?mail|mail|tweet)\b", re.I)
 LEAVES = re.compile(r"/(?:[\w-]*[-_])?(?:log|sign)[-_]?(?:out|off)\b|/unsubscribe\b", re.I)
 
@@ -121,18 +126,31 @@ SAYS = dict(unsubscribe=r"unsubscrib(?:e|ing)|da(?:me|te|rme|rte|rse)? de baja|(
             block=r"block(?:ing)?|blockier(?!t)\w*|bloque(?!ad|os?\b)\w*|blocca(?!t)\w*|blokkeer|заблокируй\w*",
             leave=r"(?:leave|leaving|exit|quit)(?! (?:it|that|them|him|her|me|an?|out|open|alone|(?:the |this |my )?(?:full ?screen|page|site|tab|app|browser|window))\b)|get (?:me )?out of|sal|salte|sácame|salir(?:me)?|abandon\w*|dej\w* (?:el|la|este|esta)|verlass\w*|tr[ei]tt?e? (?:\w+ ){1,6}aus|geh\w* (?:\w+ ){0,3}aus|quitt(?:e|er|ez|ons)|sors|sai|saia|sair|deix\w* (?:o|a|este|esta)|esci|uscire|abbandon\w*|lascia\w*|verlaat",
             unfriend=r"unfriend|(?:remove|delete) (?:\w+ ){0,4}friends?|(?:beend|kündig)\w* (?:\w+ ){0,3}freundschaft|desfa\w+ (?:a )?amizade")
-UNSPACED = ("ja", "zh", "ko", "ar")             # no spaces between the words, or something that is put in front of them
+UNSPACED = ("ja", "zh", "ko", "ar", "he", "th")             # no spaces between the words, or something that is put in front of them
+# The languages with a file of their own in languages/ bring their words along in [xx.presses], as plain words and not as rules.
+FOREIGN = {k: {} for k in (*ENDS, "nouns", "lets", "mild", "writes", "never", *(f"say_{x}" for x in ALONE))}
+for lang, its in tongue.ALL.items():
+    for k, some in its.get("presses", {}).items():
+        if k in FOREIGN and some:
+            FOREIGN[k][lang] = "|".join(re.escape(p).replace("\\ ", " ") for p in sorted({" ".join(p.split()) for x in some for p in tongue.spread(x)} - {""}, key=len, reverse=True))
+both = lambda table, k: table | {c: "|".join(filter(None, (table.get(c), x))) for c, x in FOREIGN[k].items()}
+ENDS, NOUNS = {k: both(v, k) for k, v in ENDS.items()}, both(NOUNS, "nouns")
+abroad = lambda k: "".join(f"|{x}" for c, x in FOREIGN[k].items())
+def hears(kind, text):
+    """How he says it in a language with a file of its own: its words in what he said. In a script without spaces they may stand anywhere."""
+    c, some = tongue.code, FOREIGN[kind].get(tongue.code)
+    return some and re.compile(some if c in ("ja", "zh", "th") else rf"(?<![\w{tongue.MARKS}])(?:{some})(?![\w{tongue.MARKS}])", re.I).search(text)
 def every(*tables):
     """One pattern for the words of many languages: as whole words, or anywhere where there are no spaces."""
-    return re.compile(rf"(?<!\w)(?:{'|'.join(v for t in tables for c, v in t.items() if c not in UNSPACED)})(?!\w)|" + "|".join(t[c] for t in tables for c in UNSPACED), re.I)
+    return tongue.Late(rf"(?<!\w)(?:{'|'.join(v for t in tables for c, v in t.items() if c not in UNSPACED)})(?!\w)|" + "|".join(t[c] for t in tables for c in UNSPACED if c in t), re.I)
 ANYWHERE = {k: every(ENDS[k]) for k in ALONE}
 FRONT = re.compile(r"\W*(?:(?:yes|ok|okay|confirm|now|also|permanently|\w+ (?:and|&|\+))\W+)*(?:block|leave|exit|quit)\b|(?!.*\b(?:block|leave|exit|quit)\b)", re.I)       # "Block Tom" and "Report and block", not "Code block"
 HEAVY = every(*ENDS.values())
-SAYS = {k: re.compile(rf"(?<!\w)(?:{v})(?!\w)|{ANYWHERE[k].pattern}", re.I) for k, v in SAYS.items()}
-PLAIN = re.compile(rf"(?<!\w)(?:button|icon|link|entry|option|{'|'.join(NOUNS.values())})(?!\w)", re.I)        # says nothing about whom
+SAYS = {k: tongue.Late(rf"(?<!\w)(?:{v}{abroad('say_' + k)})(?!\w)|{ANYWHERE[k].pattern}", re.I) for k, v in SAYS.items()}
+PLAIN = tongue.Late(rf"(?<!\w)(?:button|icon|link|entry|option|{'|'.join(NOUNS.values())})(?!\w)", re.I)        # says nothing about whom
 CALLS = re.compile(r"(?<!\w)(?:call|meeting|anruf|besprechung|llamada|reunión|appel|réunion|chamada|reunião|chiamata|riunione)(?!\w)", re.I)       # to leave one is nothing, to leave the server it is on is another thing
 CLAUSE = re.compile(r"[.,;:!?\u2026\u3002\uff01\uff1f\uff0c\n]+|(?<!\w)(?:but|aber|sondern|pero|mais|mas|ma)(?!\w)", re.I)
-NEVER = re.compile(r"(?<!\w)(?:don['\u2019]?t|do not|never|not|no|without|nobody|how|why|what|whether|if|did|does|should|nicht|kein\w*|nie|niemals|ohne|wie|warum|ob|ne|pas|jamais|sans|comment|pourquoi|nunca|sin|cómo|não|nem|sem|como|non|mai|senza|come|perché|niet|nooit|nie|не)(?!\w)|n['\u2019](?=\w)", re.I)
+NEVER = re.compile(r"(?<!\w)(?:don['\u2019]?t|do not|never|not|avoid|forbidden|nada de|evita|evitar|evite|évite|éviter|vermeide\w*|no|without|nobody|how|why|what|whether|if|did|does|should|nicht|kein\w*|nie|niemals|ohne|wie|warum|ob|ne|pas|jamais|sans|comment|pourquoi|nunca|sin|cómo|não|nem|sem|como|non|mai|senza|come|perché|niet|nooit|nie|не)(?!\w)|(?<!\w)n['\u2019](?=\w)|n['\u2019]t(?!\w)", re.I)
 AND = re.compile(r"(?<!\w)(?:and|then|und|dann|y|et|puis|e|poi|en)(?!\w)", re.I)
 QUOTED = re.compile(r"[\"\u201c\u201e][^\"\u201d\u201c]*[\"\u201d\u201c]")
 TELLS = re.compile(r"(?<!\w)(?:write|type|say|tell|message|reply|search|google|look up|read|explain|schreib\w*|sag\w*|such\w*|lies|escrib\w*|di|busca\w*|écri\w*|dis|cherch\w*|escrev\w*|diz|procur\w*|scriv\w*|cerc\w*)(?!\w)", re.I)
@@ -143,12 +161,168 @@ LETS = dict(en=r"allow|approve|accept|agree|always|yes|confirm|grant|trust|enabl
              pt=r"permitir|aprovar|aceitar|aceito|sempre|confirmar|conceder|confiar|ativar|desativar|activar|desbloquear|entrar|iniciar sessão|fazer login|cadastrar-se|continuar com|conectar", it=r"consenti|approva|accetta|accetto|sempre|sì|conferma|concedi|autorizza|attiva|disattiva|abilita|disabilita|sblocca|accedi|registrati|continua con|collega",
              nl=r"toestaan|goedkeuren|accepteren|altijd|ja|bevestigen|vertrouwen|inschakelen|uitschakelen|inloggen|aanmelden|doorgaan met", pl=r"zezwól|zatwierdź|akceptuj|zaakceptuj|zawsze|tak|potwierdź|ufaj|włącz|wyłącz|odblokuj|zaloguj(?: się)?|połącz", tr=r"izin ver|onayla|kabul et|her zaman|evet|güven|etkinleştir|devre dışı bırak|giriş yap|bağlan", ru=r"разрешить|одобрить|принять|всегда|да|подтвердить|доверять|включить|отключить|войти|подключить",
              sv=r"tillåt|godkänn|acceptera|alltid|bekräfta|aktivera|inaktivera|logga in|anslut", ja=r"許可|承認|同意|常に|はい|確認|信頼|有効|無効|ログイン|サインイン|接続", zh=r"允许|允許|批准|接受|同意|始终|始終|确认|確認|信任|启用|啟用|禁用|登录|登入|连接", ko=r"허용|승인|동의|항상|예$|확인|신뢰|사용 ?설정|로그인|연결", ar=r"السماح|موافق|دائما|نعم|تأكيد|تفعيل|تسجيل الدخول")
+LETS = both(LETS, "lets")
 GIVES = every(LETS)
 # Things nobody minds even two hundred times, and signs without a word. Of any other button a long list is asked about, whatever language it is in.
 MILD = dict(en=r"like|love|heart|star|favou?rite|bookmark|save|pin|tick|check|select|choose|add|mark|read|done|complete|expand|collapse|show|hide|see|view|more|open|close|play|copy|upvote|dismiss|undo|unlike|unstar|unpin", es=r"me gusta|favorito|guardar|marcar|seleccionar|añadir|agregar|hecho|leído|mostrar|ver|más|abrir|copiar|expandir",
              de=r"gefällt mir|favorit|merken|speichern|markieren|auswählen|hinzufügen|erledigt|gelesen|anzeigen|mehr|öffnen|kopieren|aufklappen", fr=r"j['\u2019]aime|favori|enregistrer|marquer|sélectionner|ajouter|terminé|lu|afficher|voir|plus|ouvrir|copier", pt=r"curtir|gosto|favorito|salvar|guardar|marcar|selecionar|adicionar|feito|concluído|lido|mostrar|ver|mais|abrir|copiar", it=r"mi piace|preferito|salva|segna|seleziona|aggiungi|fatto|letto|mostra|vedi|altro|apri|copia",
              nl=r"vind ik leuk|opslaan|markeren|toevoegen|gelezen|meer", pl=r"lubię to|zapisz|zaznacz|dodaj|więcej", tr=r"beğen|kaydet|işaretle|ekle|daha fazla", ru=r"нравится|сохранить|отметить|добавить|ещё", sv=r"gilla|spara|markera|lägg till|visa", ja=r"いいね|お気に入り|保存|選択|追加|完了|既読|もっと", zh=r"赞|讚|喜欢|喜歡|收藏|保存|选择|選擇|添加|完成|已读|更多", ko=r"좋아요|즐겨찾기|저장|선택|추가|완료|읽음|더 ?보기", ar=r"إعجاب|حفظ|تحديد|إضافة|المزيد")
+MILD = both(MILD, "mild")
 LIGHT = every(MILD)
+# "Tamam", "Hyv\u00e4ksy", "\u062a\u0627\u0628\u0639": what says yes or goes on in the languages of tongue.py, without saying to what. Their words for what is held tell what a question is about.
+AGREES = {tongue.plain(p) for lang, its in tongue.ALL.items() for x in [*its["yes"], *its.get("presses", {}).get("lets", ()), *its.get("presses", {}).get("on", ())] for p in tongue.spread(x)} - {""}
+HELD = tongue.Risky(re.compile("(?!)"), "risky", "first")
+QUERY = re.compile(r"[?\uff1f\u061f]|[\u0370-\u03ff\u1f00-\u1fff];|(?:\u0e2b\u0e23\u0e37\u0e2d\u0e44\u0e21\u0e48|\u0e44\u0e2b\u0e21|\u5417|\u55ce|\u307e\u3059\u304b|\u3067\u3059\u304b)\W*$")         # not every script asks with the same mark, and some ask without one
+
+
+def agrees(label):
+    """Is this nothing but a yes in one of those languages, or a yes with something behind it: "Evet, sil"?"""
+    said = tongue.plain(label or "")
+    return bool(said) and len(said) <= 60 and (said in AGREES or re.search(r"\w[,!.]\s*\w", label) is not None and tongue.plain(re.split(r"[,!.]", label)[0]) in AGREES)
+
+
+# ---- the last buttons of the web --------------------------------------------------------------------------------------------------
+# What shops, offices and job sites write on the button that settles it, and the words above miss: "Rent for $3.99", "Je postule", "Buchung stornieren". Looked for without accents, from the
+# beginning of the label, so that "Order history" and "Apply filters" stay free. END: nothing may follow. DEEDS is not in WORDS on purpose: a sentence may say "book" and "vote" as it likes.
+END, PRICE = r"(?=\W*$)", r"(?:(?:r\$|[$\u20ac\u00a3\u00a5\u20b9]|eur|usd|gbp|chf) ?\d[\d.,]*|\d[\d.,]* ?(?:[$\u20ac\u00a3\u00a5\u20b9]|eur\b|usd\b|gbp\b|chf\b))"
+LOGIN = r"(?:google|apple|facebook|meta|microsoft|github|gitlab|x|twitter|discord|linkedin|amazon|paypal|slack|steam|spotify|okta|sso|passkey)(?!\w)"
+DEEDS = dict(
+    # money, and what is booked or ordered in his name
+    pay=dict(en=rf"hire \w+{END}|rent (?:\w+ )?(?:movie|film|episode|season|car|van|bike|room|apartment|item){END}|(?:request|apply|offer) to (?:rent|buy|book)|(?:start|claim|get) (?:your |my |a )?(?:\d+-day |first )?free (?:month|week|year|period)|book (?:an? |my |your )?consultation{END}|(?:convert|exchange) (?:currency|coins?|crypto|money|now)|(?:add|deposit|load) (?:money|cash|credits?|balance)(?!\w)|(?:renew|extend) for\b|(?:gift|send|give) (?:an? |\d+ )?(?:sub|subs|subscription|membership|bits|coins|stars)(?!\w)|cheer\b|place (?:\w+ )?order{END}|(?:i['\u2019]?ll |i will )?(?:reserve|book|rent|bid|bet)(?:{END}| (?:now|it|this|these|online|with|for|from|and|&|instantly|directly|an?|my|your|the|(?:\w+ )?(?:seats?|rooms?|tables?|tickets?|spots?|flights?|hotels?|appointments?|tours?|stays?|trips?|rides?|cars?|class(?:es)?|sessions?|slots?|calls?|demos?|visits?|lessons?|cruises?|courts?|cabins?|campsites?)){END}| {PRICE}| (?:now|it|this|these|an?|my|your|the|for|with|from|and|&|hd|sd|uhd|4k)\b)|instant(?:ly)? book|book instantly|"
+                rf"(?:rent|join|pledge|tip|donate|get|unlock|subscribe|start|back|give|contribute|chip in|bid|bet|raise|hire|gift|send|add tip|continue|claim|choose|select)\b.{{0,40}}?{PRICE}|(?:go|get|try|join|become|buy|unlock|activate|start) (?:\S+ )?(?:premium|pro|plus|prime|ad-?free|gold|member){END}|"
+                rf"(?:renew|extend)(?:{END}| (?:now|(?:my |your |the )?(?:subscription|membership|plan|licen[cs]e|domain|policy|contract|pass|loan|lease|booking|stay|rental)\b))|(?:increase|raise|submit|place|confirm|enter|make|send) (?:an? |my |your )?(?:max(?:imum)? |new |higher )?(?:bids?|bets?|wagers?|offers?|pre-?orders?|donation|pledge){END}|(?:submit|place|confirm|make|send) (?:my |your )?(?:orders?|deposit|booking|reservation){END}|"
+                rf"(?:start|begin|activate|claim|get|try|redeem|resume|restart) (?:\S+ ){{0,4}}?(?:trial|membership|subscription|plan){END}|(?:start|begin|claim|get|try|unlock)\b (?:\S+ ){{0,3}}?(?:free for|for free|\d+ (?:days?|weeks?|months?) free|free trial)\b|try (?:it )?free\b|pre-?order(?:{END}| (?:now|it|for|this)\b)|(?:re-?order|order again|buy again|repeat order|order it|upgrade){END}|(?:re-?order|upgrade) (?:now|items?|all|my plan|your plan|plan|account|membership|subscription){END}|"
+                rf"(?:back|support|fund) (?:this|it|the|our) ?(?:project|campaign)?{END}|(?:pledge|tip|contribute|chip in|invest|gamble)(?:{END}| now\b)|redeem (?:points|miles|rewards?|now)|(?:request|schedule|call|order) (?:an? |my |your )?(?:ride|pick-?up|taxi|cab|uber\w*|delivery|appointment|visit|service|repair){END}|settle (?:up|(?:the |my |your )?(?:bill|balance|invoice))|(?:become|be) an? (?:member|patron|sponsor|backer)|lock in (?:this |my |the )?(?:rate|price|offer)|(?:finish|complete|finali[sz]e)(?: (?:and|&)|,)? (?:pay\w*|purchase|check-?out|registration|enrol\w*)|"
+                r"(?:enrol+|register) (?:now )?(?:and|&) pay|claim (?:this |my |the )?(?:offer|deal|discount) (?:and|&)|cash ?out|charge (?:my |the |this )?(?:card|account)|(?:turn on|enable|activate|set up|start) (?:auto-?pay|auto-?renew\w*|one-?click)|keep my (?:seat|room|spot)",
+             de=rf"(?:unverbindlich|buchung|reservierung|mietwagen) anfragen|(?:kostenlosen?|gratis|ersten) \w*(?:monat|woche|testphase|testversion|zeitraum) (?:starten|sichern|beginnen)|(?:\S+ ){{0,5}}abschlie(?:ss|\u00df)en{END}|geld anfordern|preis vorschlagen|(?:\S+ )?(?:aus)?leihen {PRICE}|jetzt unterstutzen{END}|(?:\S+ ){{0,4}}(?:buchen|reservieren|vorbestellen|nachbestellen|mieten|anmieten|leihen|ausleihen|spenden|mitbieten|mitsteigern|erwerben|anheuern|buchen und bezahlen){END}|(?:buchen|reservieren|(?:aus)?leihen|mieten|spenden|abonnieren|testen|bestellen|freischalten|weiter)\b.{{0,30}}?{PRICE}|(?:\S+ ){{0,3}}(?:kostenlos|gratis|kostenfrei|unverbindlich)(?: \S+){{0,3}}? (?:testen|ausprobieren|probieren|starten|probelesen|probehoren){END}|"
+                rf"(?:\S+ ){{0,2}}(?:probeabo|probemonat|gratismonat|testphase|testzeitraum|probezeit|testabo|probetraining|mitgliedschaft|abo|abonnement)(?: \S+){{0,2}}? (?:starten|beginnen|aktivieren|sichern|testen|verlangern|erneuern|abschlie(?:ss|\u00df)en|holen){END}|(?:vertrag|lizenz|laufzeit|domain|premium|paket|tarif|pass)(?: \S+)? (?:verlangern|erneuern|abschlie(?:ss|\u00df)en|aktivieren|buchen){END}|(?:jetzt )?(?:premium-?)?(?:mitglied|abonnent|forderer|sponsor|premium|pro) werden|"
+                rf"\w*(?<!an)gebot(?: \S+)? (?:abgeben|erhohen|bestatigen|machen|senden|annehmen)|(?:(?:preis|gegen)?angebot|preisvorschlag)(?: jetzt)? (?:annehmen|abgeben|senden|machen){END}|(?:auf |zu )(?:\S+ )?(?:premium|pro|plus) (?:upgraden|wechseln|umsteigen)|upgrade(?: jetzt)? (?:auf|zu|durchfuhren|kaufen)|(?:jetzt )?(?:upgraden|aufwerten){END}|(?:premium|pro|plus) (?:\S+ )?(?:holen|sichern|testen|aktivieren|freischalten|wahlen){END}|"
+                rf"(?:\S+ )?(?:termin|taxi|fahrt|abholung|besichtigung|ruckruf) (?:vereinbaren|ausmachen|bestellen|festlegen|anfordern|bestatigen|sichern){END}|(?:trinkgeld|spende) (?:geben|senden|hinzufugen)|(?:projekt|kampagne|uns|dieses projekt)(?: jetzt)? unterstutzen{END}|(?:jetzt )?aufladen{END}|(?:guthaben|konto|karte|handy|prepaid)(?: jetzt)? aufladen|lastschrift \w+|(?:rechnung|betrag|raten|offenen betrag) (?:jetzt )?(?:begleichen|zahlen|bezahlen)|in raten zahlen|(?:erneut|nochmals|noch einmal|wieder) (?:kaufen|bestellen|buchen)|(?:punkte|pramie|meilen) einlosen|jetzt (?:zuschlagen|sichern|investieren|leasen|finanzieren)|(?:kauf|bestellung|buchung|reservierung|zahlung) (?:und \w+ )?(?:abschicken|fortsetzen|freigeben|autorisieren)",
+             es=rf"(?:solicitar|pedir) (?:una |la )?reserva|ofertar(?!\w)|(?:anadir|ingresar|agregar|cargar) (?:dinero|fondos|saldo)|(?:hacer|enviar|pagar con|paga con) (?:un )?bizum|(?:quiero )?(?:reservar|contratar|alquilar|preordenar|precomprar|pre-?reservar|encargar|abonar|invertir|apostar|patrocinar)(?!\w)|(?:reserva|reserve|contrata|contrate|alquila|alquile|encarga|encargue|renueva|renueve|dona|ordena|ordene|compra|compre|paga|pague|apuesta|puja|puje|resuelve)(?:{END}| (?:ahora|ya|hoy|online|aqui|con|en|tu|su|un|una|el|la|este|esta|por {PRICE}|{PRICE}))|(?:reserva|compra|pide|contrata|alquila)l[oa]s?(?!\w)|reserva{END}|pedir(?:{END}| (?:ahora|ya|otra vez|de nuevo|cita|hora|turno|taxi|online|a domicilio))|"
+                rf"(?:pide|pida)(?:{END}| (?:ahora|ya|tu|su|cita|hora|online|aqui))|volver a (?:pedir|comprar|reservar|contratar)|(?:iniciar|inicia|empezar|empieza|comenzar|comienza|activar|activa|obtener|obten|solicitar) (?:\S+ ){{0,3}}?(?:prueba|suscripcion|membresia)|prueba (?:\S+ ){{0,3}}?(?:gratis|gratuita){END}|prueba(?:l[oa])? (?:\S+ )?(?:gratis|premium)|(?:probar|pruebe) (?:\S+ ){{0,3}}?(?:gratis|premium)|(?:hazte|hacerme|hacerse|ser|unete a|unirme a|consigue|conseguir|obtener|activar) (?:\S+ )?(?:premium|pro|plus|prime|soci[oa]|miembro|mecenas)(?!\w)|"
+                rf"(?:pasate|pasar(?:me|se)?|cambia(?:r|rme|te)?|mejora(?:r)?|actualiza(?:r|rme|te)?|sube|subir) (?:a |al )(?:\S+ )?(?:premium|pro|plus)|(?:mejorar|cambiar|actualizar) (?:de |mi |el )?plan|renovar(?!\w)|ordenar (?:ahora|ya|de nuevo|online)|(?:hacer|haz|enviar|envia|presentar) (?:una )?(?:contra)?oferta{END}|(?:aceptar|acepta|aprovechar) (?:la )?oferta|recarga(?:r)?(?:{END}| (?:ahora|ya|saldo|movil|(?:mi |tu )?(?:cuenta|tarjeta|celular|movil|saldo)))|(?:apoyar|apoya|financiar) (?:este |el |esta |la )?(?:proyecto|campana|causa)|(?:hacer|haz|haga) (?:(?:tu |mi |el |la )?(?:pedido|reserva|deposito|transferencia)|(?:un |una |tu |mi )?(?:donativo|donacion|puja|apuesta)){END}|"
+                rf"(?:suscribir(?:se|me)?|suscribete|unirse|unete|probar|continuar|empezar|donar|desbloquear)\b.{{0,30}}?{PRICE}|(?:ampliar|prorrogar) (?:mi |el |la )?(?:contrato|suscripcion|plan|estancia|reserva)|(?:canjear|usar) (?:mis )?puntos|(?:dejar|dar|anadir) propina|(?:liquidar|abonar|saldar) (?:la |mi )?(?:factura|deuda)|(?:agendar|programar|solicitar|concertar) (?:una |mi |la )?(?:cita|recogida|servicio){END}|(?:quiero|deseo) (?:comprar|contratar|donar|suscribirme|pagar|ser)",
+             fr=rf"demander (?:une |la |ma )?reservation|je (?:teste|fais (?:un don|une offre)|soutiens)(?!\w)|m['\u2019]abonner(?!\w)|donner{END}|faire une offre d['\u2019] ?achat|je .{{1,24}} et je (?:paie|paye|signe|reserve|commande|confirme|valide){END}|(?:ajouter|deposer|verser|crediter) (?:de l['\u2019] ?|des )?(?:argent|fonds|credits?)|(?:(?:je |j['\u2019] ?)(?:veux )?)?(?:reserver?|reservez|louer?|louez|precommander?|precommandez|achete|achetez|commandez?|commande maintenant|payez|loue|souscrire|souscris|souscrivez|encherissez|encheris)(?:{END}| (?:maintenant|en ligne|ce|cette|cet|ces|une?|mon|ma|mes|votre|vos|le|la|les|pour|a|avec|des|tout de suite|vite|(?:son|sa|ses)\b|au|chez|ici|en|\d+|{PRICE}))|je (?:m['\u2019]abonne|donne|paye|paie|participe|cotise|souscris|commande|reserve|precommande|profite)(?!\w)|achat (?:immediat|express|rapide|en 1 clic|direct)|commande(?:r)? (?:avec obligation|et payer|express)|"
+                rf"prendre (?:un )?(?:rendez-vous|rdv|abonnement)|prenez (?:rendez-vous|rdv)|(?:faire|faites|soumettre|envoyer|placer|deposer) (?:une |mon |votre )?(?:contre-)?(?:offre|enchere|promesse de don)(?: maintenant)?{END}|(?:essai|essayer|essayez|tester|testez|decouvrir) (?:\S+ ){{0,3}}?(?:gratuit(?:ement)?|premium|offert|\d+ jours)(?!\w)|(?:commencer|commencez|demarrer|demarrez|debuter|activer|lancer|obtenir|profiter de) (?:\S+ ){{0,3}}?(?:l['\u2019] ?)?(?:essai|abonnement|adhesion)|(?:devenir|devenez) (?:membre|premium|adherente?|abonnee?|mecene|sponsor|donateur)|"
+                rf"(?:passer|passez|mise a niveau|migrer|evoluer) (?:a |au |a la |en |vers )(?:\S+ )?(?:premium|pro|plus)|(?:obtenir|activer) (?:\S+ )?(?:premium|pro)|(?:renouveler|renouvelez|reconduire|prolonger|prolongez)(?!\w)|(?:donner|donnez) (?:maintenant|{PRICE})|faites un don|(?:regler|reglez)(?:{END}| (?:maintenant|(?:la |ma |mon |votre |le )?(?:commande|facture|achat|panier|solde|montant)))|recharger(?:{END}| (?:mon |le |ma |votre )?(?:compte|solde|forfait|carte|credit))|(?:soutenir|soutenez|financer) (?:ce |le |la |cette |notre |l['\u2019])? ?(?:projet|campagne|association)|"
+                rf"(?:s['\u2019]abonner|abonnez-vous|continuer|adherer|debloquer|donner)\b.{{0,30}}?{PRICE}|(?:abonnez-vous|adherer|adherez){END}|commander (?:a|de) nouveau|(?:utiliser|echanger) (?:mes|vos) points|laisser un pourboire|(?:investir|parier|miser|encherir)(?!\w)|(?:finaliser|terminer|valider|conclure) (?:mon |ma |le |la |l['\u2019] ?|votre )?(?:panier|achat|commande|paiement|reservation|abonnement|souscription|inscription)",
+             pt=rf"(?:solicitar|pedir) (?:uma |a )?reserva|(?:adicionar|depositar|carregar|inserir) (?:dinheiro|fundos|saldo|creditos?)|(?:gerar|emitir|copiar e pagar) (?:o )?(?:boleto|pix)|(?:chamar|solicitar|pedir) (?:um )?(?:motorista|uber|taxi|carro|corrida)|(?:quero )?(?:reservar|contratar|alugar|arrendar|pre-?encomendar|encomendar|pre-?reservar|investir|apostar|patrocinar)(?!\w)|(?:reserve|contrate|alugue|encomende|renove|doe|compre|pague|aposte|invista|assine|peca)(?:{END}| (?:agora|ja|hoje|online|aqui|com|em|o|a|seu|sua|um|uma|por|premium|{PRICE}))|pedir{END}|(?:pedir|marcar|agendar)(?: (?:agora|novamente|de novo|(?:uma |a |minha )?(?:consulta|corrida|coleta|horario|hora|servico|entrega)|carro|taxi|uber|online))|comprar (?:de novo|novamente)|"
+                rf"(?:iniciar|inicie|comecar|comece|ativar|ative|activar|obter|obtenha|solicitar) (?:\S+ ){{0,3}}?(?:teste|avaliacao gratuita|periodo|assinatura|subscricao|experimentacao)|(?:teste|avaliacao|periodo) (?:\S+ ){{0,3}}?(?:gratis|gratuito|gratuita)(?!\w)|(?:experimentar|experimente|testar|teste) (?:\S+ ){{0,3}}?(?:gratis|gratuitamente|premium)|(?:seja|ser|torne-se|tornar-se|tornar-me|virar|vire) (?:um |uma )?(?:\S+ )?(?:premium|pro|membro|assinante|socio|apoiador|patrocinador)(?!\w)|"
+                rf"(?:aderir|adira|mudar|mude|passar|passe|migrar|atualizar|atualize|fazer upgrade|faca upgrade|upgrade)(?: para| ao?| pra)? ?(?:o |a )?(?:\S+ )?(?:premium|pro|plus)|(?:fazer|faca) (?:o )?upgrade|(?:mudar|melhorar|trocar) (?:de |meu |o )?plano|renovar(?!\w)|(?:fazer|faca|enviar|envie|aceitar) (?:(?:uma |a |minha |sua )?(?:contra-?)?(?:oferta|proposta|doacao|aposta)|(?:a |minha |sua )?(?:reserva|transferencia|encomenda)){END}|(?:recarregar|recarregue)(?:{END}| (?:agora|saldo|celular|telemovel|(?:meu |o |minha |a )?(?:saldo|conta|cartao|celular)))|"
+                rf"(?:apoiar|apoie|financiar) (?:este |o |esta |a )?(?:projeto|projecto|campanha|causa)|(?:assinar|subscrever|aderir|continuar|doar|desbloquear|testar)\b.{{0,30}}?{PRICE}|(?:resgatar|usar) (?:meus )?pontos|(?:dar|deixar) gorjeta|quitar (?:a |minha )?(?:fatura|conta|divida)|(?:prorrogar|estender|prolongar) (?:o |a |minha |meu )?(?:contrato|assinatura|plano|estadia|reserva)|(?:quero|desejo) (?:comprar|contratar|doar|assinar|pagar|ser)",
+             it=rf"vai alla cassa|(?:richiedi|chiedi) (?:una |la )?prenotazione|(?:attiva|accetta|approfitta dell['\u2019]) ?(?:l['\u2019] ?|la |una )?(?:offerta|promozione|tariffa)|(?:aggiungi|versa|deposita|carica) (?:denaro|fondi|credito|soldi)|attiva (?:il |la |un )?(?:piano|opzione|servizio){END}|(?:chiama|prenota|richiedi) (?:un )?(?:taxi|corsa|autista)|rinnova (?:la |il |l['\u2019] ?)?(?:polizza|assicurazione|bollo|passaporto|patente)|(?:prenota|prenotare|prenotalo|prenotala|noleggia|noleggiare|preordina|affitta|sottoscrivi|sottoscrivere|acquistalo|acquistala|compral[oa]|rilancia|scommetti|punta ora|investi|sponsorizza|ordinal[oa]|abbonarsi|abbonamento a)(?!\w)(?! (?:per|come)\b)|(?:ordina|acquista|compra|paga|dona|ricarica|rinnova)(?:{END}| (?:ora|adesso|subito|di nuovo|online|qui|con|a|in|{PRICE}))|procedi (?:con il|all['\u2019]) ?(?:pagamento|acquisto|ordine)|ordine con obbligo|(?:inizia|avvia|attiva|ottieni|comincia|richiedi) (?:\S+ ){{0,3}}?(?:prova|abbonamento|iscrizione)(?!\w)|"
+                rf"prova(?:l[oa])? (?:\S+ ){{0,3}}?(?:gratis|gratuita|gratuitamente|premium){END}|prova(?:l[oa])? (?:gratis|gratuitamente)(?!\w)|(?:passa|passare|aggiorna|effettua l['\u2019]upgrade) (?:a |al )(?:\S+ )?(?:premium|pro|plus)|(?:diventa|diventare) (?:un )?(?:\S+ )?(?:premium|pro|membro|soci[oa]|sostenitore|abbonat[oa])(?!\w)|(?:cambia|aggiorna) piano|(?:ottieni|attiva) (?:\S+ )?(?:premium|pro)(?!\w)|rinnova(?:re)? (?:l['\u2019] ?|il |la |il mio |il tuo )?(?:abbonamento|iscrizione|contratto|piano|licenza|dominio|tessera)|"
+                rf"(?:ricarica|ricaricare) (?:il |la |il mio )?(?:conto|carta|telefono|cellulare|credito)|(?:sostieni|finanzia|supporta) (?:il |questo |la |questa |il nostro )?(?:progetto|campagna|causa)|(?:fai|invia|presenta|accetta) (?:un['\u2019] ?|una |la |l['\u2019] ?|la tua )?(?:contr)?(?:offerta|proposta|puntata|donazione){END}|(?:abbonati|iscriviti|continua|prova|sblocca)\b.{{0,30}}?{PRICE}|(?:fissa|prendi|richiedi) (?:un )?appuntamento|(?:usa|riscatta) (?:i )?punti|lascia (?:una )?mancia|salda (?:la |il )?(?:fattura|conto)|voglio (?:acquistare|donare|abbonarmi|diventare)|(?:finalizza|concludi|conferma|completa) (?:il |la |l['\u2019] ?)?(?:ordine|acquisto|pagamento|prenotazione|abbonamento|iscrizione|donazione)"),
+    # an order, a booking, a membership or an account that is gone afterwards
+    end=dict(en=rf"(?:turn off|stop|disable) (?:auto-?)?renewal|unenrol+(?!\w)|(?:drop|withdraw from) (?:this |the )?(?:class|course|section)|cancel (?:(?:my|the|this|your|all|these|selected|entire|whole|free) )*(?:\w+ )?(?:subscriptions?|orders?|plans?|memberships?|bookings?|reservations?|accounts?|flights?|trips?|appointments?|tickets?|events?|trials?|items?|renewals?|auto-?\s?renew(?:al)?|auto-?pay|purchase|policy|contracts?|services?|rides?|stays?|class(?:es)?|lessons?|payments?|transfers?|deliver(?:y|ies)|registration|enrol+ment|pick-?up|rooms?|cars?|rentals?|offers?|bids?|premium|prime|plus|pro){END}|cancel (?:and|&) (?:get |request )?(?:an? |my |full )*refund|"
+                rf"(?:yes|ok|okay|continue)\W+(?:(?:please|i want to|i['\u2019]d like to) )?(?:to )?(?:cancel|end|terminate|withdraw)(?: (?:it|this|now|anyway|my \w+|the \w+|\w+))?{END}|(?:continue|proceed) (?:to|with) cancel(?:l?ing|l?ation)?{END}|(?:end|stop|terminate|quit|pause|downgrade) (?:my |the |your |this )?(?:\w+ )?(?:membership|subscription|trial|plan|contract|lease|account|tenancy|campaign|auction|listing|premium)(?!\w)|terminate{END}|cancel anyway|"
+                rf"(?:turn off|disable|stop|switch off) (?:\w+ )?auto(?:matic)?[- ]?(?:renew(?:al)?|pay\w*)|(?:finish|complete|submit|confirm) (?:the |my )?cancel+ation|clear (?:\w+ ){{0,3}}?(?:history|cart|basket|bag|queue|list|library|data|playlist|messages|chat|log|all)(?!\w)|empty (?:my |the |your )?(?:cart|basket|bag|bin|folder|queue)|(?:end|close) (?:my |the )?(?:listing|auction|ticket|case|store|shop)|(?:void|surrender|forfeit) \w+|(?:revert|reset) (?:my |the |your )?(?:account|profile|progress|everything)|(?:return|refund) (?:these |this |my |the )?(?:items?|order|purchase){END}|withdraw (?:my |the |this )?\w+{END}",
+             de=rf"(?:weiter zur|zur) (?:kundigung|stornierung)|(?:artikel|bestellung|ware|produkt) (?:zuruckgeben|retournieren)|(?:\S+ ){{0,4}}(?:stornieren|widerrufen|absagen|annullieren){END}|(?:\S+ )?(?:buchung|reservierung|termin|vertrag|bestellung|miete) (?:\S+ )?(?:aufheben|auflosen|canceln|abbrechen|loschen){END}|(?:\S+ ){{0,2}}(?:mitgliedschaft|\w*abo|abonnement|vertrag|testphase|probezeit|probemonat|premium|auktion|kampagne)(?: \S+)? (?:beenden|kundigen|pausieren|stoppen|auflosen){END}|(?:\S+ )?\w*konto(?: \S+)? (?:schlie(?:ss|\u00df)en|auflosen|kundigen|beenden|stilllegen|sperren){END}|"
+                rf"\w*kundigung(?: \S+)? (?:bestatigen|abschicken|abschlie(?:ss|\u00df)en|fortsetzen|einreichen|absenden)|(?:mit der )?(?:kundigung|stornierung) (?:bestatigen|fortfahren|abschlie(?:ss|\u00df)en|fortsetzen|durchfuhren)|(?:automatische )?(?:verlangerung|abo-verlangerung) (?:ausschalten|abschalten|beenden|stoppen|abstellen|kundigen)|(?:\S+ ){{0,3}}(?:warenkorb|papierkorb|verlauf|liste|suchverlauf|einkaufswagen) (?:\S+ )?(?:leeren|loschen|zurucksetzen)|(?:ja|trotzdem|jetzt|endgultig)\W+(?:\S+ )?(?:kundigen|beenden|stornieren|absagen|schlie(?:ss|\u00df)en|zuruckziehen){END}|(?:\S+ ){{0,2}}zuruckziehen{END}|(?:artikel|bestellung|ware) zurucksenden",
+             es=rf"(?:cancelar|anular) (?:mi |la |el )?(?:cita|reserva|vuelo|viaje|pedido|suscripcion|plan|compra|orden)(?: \w+)?{END}|(?:tramitar|solicitar|pedir|finalizar|confirmar|procesar) (?:la |mi )?(?:baja|cancelacion|anulacion)|suprimir(?!\w)|(?:cancelar|cancela|cancele|anular|anula|anule) (?:(?:la|el|los|las|mi|mis|este|esta|tu|su|toda|todo) )*(?:\w+ )?(?:reservas?|pedidos?|vuelos?|citas?|membresias?|planes|plan|compras?|viajes?|suscripcion(?:es)?|pruebas?|entradas?|boletos?|billetes?|contratos?|servicios?|eventos?|renovacion|inscripcion|turnos?|horas?|donacion|transferencia|envios?|ordenes|orden|clases?|cuenta|abono|poliza|recogida|noches?|estancia|habitacion|premium|prime|renovacion automatica)(?: automatica)?{END}|"
+                rf"si\W+(?:quiero )?(?:cancelar|anular|cancela|terminar)(?: \S+){{0,3}}{END}|(?:cancelar|anular) (?:de todos modos|de todas formas|igualmente|y (?:solicitar|obtener|pedir) (?:el )?reembolso|definitivamente|ahora)|dar (?:mi cuenta |la cuenta )?de baja|(?:cerrar|cancelar|desactivar|suspender) (?:definitivamente )?(?:mi |la |tu |esta )?cuenta|(?:finalizar|terminar|detener|pausar|rescindir|poner fin a|acabar) (?:con )?(?:mi |la |el |tu |su )?(?:suscripcion|membresia|contrato|prueba|plan|abono|subasta)|"
+                rf"(?:cancelar|desactivar|detener|quitar) (?:la )?(?:auto-?)?renovacion|(?:confirmar|continuar con|completar) (?:la |mi )?(?:cancelacion|baja|anulacion)|(?:vaciar|limpiar) (?:mi |el |la |todo |todos )?(?:\S+ )?(?:carrito|cesta|historial|papelera|lista|todo)|limpiar todo|(?:devolver|reembolsar) (?:el |mi |este )?(?:articulo|pedido|producto)|(?:retirar|desistir de) (?:mi |la |el )?\w+{END}",
+             fr=rf"je (?:resilie|supprime|me desabonne|renonce)(?!\w)|(?:annuler|annulez|j['\u2019]annule) (?:(?:la|le|les|ma|mon|mes|cette|ce|cet|votre|toute|l['\u2019]) ?)*(?:\w+ )?(?:reservations?|commandes?|vols?|rendez-vous|rdv|achats?|abonnements?|voyages?|billets?|sejours?|essai|contrat|adhesion|inscription|livraison|evenement|cours|souscription|places?|trajet|virement|don|enchere|renouvellement|participation|visite|location|compte|premium)(?: automatique)?{END}|"
+                rf"oui\W+(?:je (?:souhaite|veux) )?(?:annuler|resilier|supprimer|arreter|fermer|mettre fin|j['\u2019]annule|terminer)(?: \S+){{0,3}}{END}|annuler (?:quand meme|tout de meme|malgre tout|et (?:demander|obtenir) (?:un |le )?remboursement|definitivement|maintenant)|(?:mettre fin|mettez fin) (?:a|au)|(?:arreter|terminer|interrompre|stopper|suspendre|cloturer|rompre) (?:l['\u2019] ?|mon |ma |le |la |votre )?(?:abonnement|adhesion|contrat|essai|compte|enchere|vente|bail)|(?:fermer|cloturer|cloture|supprimer) (?:definitivement )?(?:mon |le |votre |ce )?compte|"
+                rf"(?:confirmer|poursuivre|continuer|finaliser) (?:l['\u2019] ?|la |ma |mon )?(?:annulation|resiliation|suppression|cloture)|(?:desactiver|arreter|annuler|stopper) (?:le )?renouvellement|(?:vider|videz) (?:le |la |mon |ma )?\w+|(?:renvoyer|retourner) (?:l['\u2019] ?|cet |mon |la |le )?(?:article|commande|produit|colis)|(?:se retracter|exercer mon droit de retractation)",
+             pt=rf"(?:cancelar|cancele|anular|anule) (?:(?:a|o|as|os|minha|meu|minhas|meus|esta|este|sua|seu) )*(?:\w+ )?(?:reservas?|pedidos?|encomendas?|voos?|consultas?|planos?|compras?|viagens|viagem|assinaturas?|subscricao|inscricao|teste|ingressos?|bilhetes?|contratos?|servicos?|eventos?|renovacao|agendamento|horario|doacao|transferencia|entregas?|marcacao|corrida|aula|aulas|matricula|conta|hospedagem|estadia|quarto|passagem|passagens|premium|prime|pix)(?: automatica)?{END}|"
+                rf"sim\W+(?:quero )?(?:cancelar|encerrar|anular|excluir|terminar|cancele)(?: \S+){{0,3}}{END}|(?:cancelar|anular) (?:mesmo assim|assim mesmo|e (?:pedir|solicitar|receber) (?:o )?reembolso|definitivamente|agora)|(?:encerrar|terminar|finalizar|interromper|rescindir|pausar|suspender) (?:a |o |minha |meu |sua |seu )?(?:assinatura|subscricao|contrato|plano|teste|conta|leilao|matricula|inscricao)|(?:fechar|cancelar|desativar|encerrar) (?:definitivamente )?(?:a |minha |sua )?conta(?! regressiva)|"
+                rf"(?:cancelar|desativar|desligar|parar) (?:a )?renovacao|(?:confirmar|continuar com|concluir|prosseguir com) (?:o |a )?(?:cancelamento|exclusao|encerramento|anulacao)|(?:limpar|esvaziar) (?:o |a |meu |minha |todo |todos |tudo)?(?:\S+ ?)?(?:historico|carrinho|cesto|lista|lixeira|lixo|reciclagem|dados)|limpar tudo|(?:devolver|reembolsar) (?:o |a |meu |este )?(?:artigo|pedido|produto|item)|(?:desistir d[ao]|retirar) (?:minha |meu |a |o )?\w+{END}",
+             it=rf"(?:annulla|annullare|cancella|cancellare) (?:(?:la|il|le|i|gli|mio|mia|miei|questo|questa|tuo|tua|l['\u2019]) ?)*(?:\w+ )?(?:prenotazion[ei]|ordin[ei]|vol[oi]|appuntament[oi]|viagg(?:io|i)|acquist[oi]|bigliett[oi]|soggiorno|prova|contratto|iscrizione|abbonament[oi]|servizio|evento|rinnovo|spedizione|consegna|corsa|lezione|visita|donazione|bonifico|offerta|account|noleggio|camera|premium|prime)(?: automatico)?{END}|"
+                rf"si\W+(?:voglio )?(?:annulla|annullare|disdici|disdire|cancella|elimina|termina)(?: \S+){{0,3}}{END}|annulla (?:comunque|lo stesso|e (?:richiedi|ottieni) (?:il )?rimborso|definitivamente|adesso)|(?:termina|terminare|interrompi|sospendi|concludi|chiudi|cessa) (?:l['\u2019] ?|il |la |il mio |il tuo )?(?:abbonamento|contratto|account|conto|prova|asta|iscrizione|profilo)(?!\w)|(?:recedi|recedere) (?:dal )?\w+|(?:disattiva|annulla|interrompi|disabilita) (?:il )?rinnovo|"
+                rf"(?:conferma|continua con|procedi con|completa) (?:la |l['\u2019] ?)?(?:cancellazione|annullamento|disdetta|recesso|eliminazione|chiusura)|(?:svuota|pulisci) (?:il |la |lo )?\w+|(?:restituisci|rimborsa) (?:l['\u2019] ?|il |gli )?(?:articol[oi]|ordine|prodotto)|(?:ritira) (?:la |il |la mia |l['\u2019] ?)?\w+{END}"),
+    # what others get to see: posts, applications, forms for an office, votes
+    hand=dict(en=rf"apply (?:on|via|using|through)\b|continue (?:applying|application)|(?:easy|quick|instant|1-?click|one-?click|fast|express) apply|apply (?:now|today|online|here|instantly|with|for|as|to (?:this |the )?(?:job|position|role|company|program\w*|school|\w+ jobs?))\b|finish application|list (?:it|now|(?:my |this |the |your )?item|for sale|for rent|property|(?:my |this )?(?:car|home|house|product|ad))(?!\w)|sell (?:it|now|this|my)|(?:finish|review|save|sign|confirm|agree|accept|check|done)(?:,)? (?:and|&) (?:submit|post|send|share|apply|publish|file)|"
+                 rf"file (?:my |your |an? |the |this |for )?(?:\w+ )?(?:returns?|tax(?:es)?|claims?|complaints?|reports?|extension|appeal|application|dispute|petition|lawsuit|bankruptcy|divorce)(?!\w)|e-?file(?!\w)|(?:schedule|queue) (?:an? |my |the |this )?(?:post|tweet|send|message|e-?mail|campaign|newsletter|broadcast)(?!s)|schedule and send|rsvp(?!\w)(?! (?:list|status|details))|(?:vote|retweet|reshare|quote tweet|broadcast|cross-?post){END}|vote (?:now|for|yes|no|against)\b|(?:cast|submit|confirm) (?:my |your |the )?(?:vote|ballot|rating|entry|answers?|assignment|homework|exam|bid)|"
+                 rf"(?:turn|hand) in(?:{END}| (?:assignment|homework|work|now)\b)|(?:notify|e-?mail|message|text|tell|alert|call|contact) (?:everyone|everybody|all|(?:all |my )?(?:guests|members|subscribers|followers|attendees|contacts))|(?:open|raise|create|start) (?:an? |the )?(?:dispute|complaint|claim|petition){END}|launch (?:campaign|project|now|ad|site)|(?:boost|promote) (?:this |my |your )?(?:post|listing|ad|reel|video|now)|(?:enter|join) (?:the )?(?:giveaway|competition|contest|sweepstakes|raffle)|(?:request|claim) (?:an? |my |full |your )*(?:refund|return|reimbursement|withdrawal|payout)(?!\w)(?! (?:status|policy|history))|add (?:to|my) story|(?:hang|share) (?:to|on) (?:story|feed|timeline)|send(?:ing)? it",
+              de=rf"(?:rucksendung|retoure|ummeldung|schaden) (?:anmelden|starten|beauftragen|erstellen)|(?:\S+ ){{0,4}}(?:bewerben|einreichen|ubermitteln|abgeben|abschicken|inserieren|abstimmen|beantragen|mitteilen|weiterleiten an \S+){END}|(?:schnell|direkt|online|express|blitz|kurz)-?bewerbung{END}|(?:stelle|job|jobangebot|stellenangebot) annehmen|(?:jetzt )?(?:kommentieren|retweeten|zusagen|mitmachen|teilnehmen|wahlen gehen|voten){END}|(?:\S+ )?(?:\w*anzeige|inserat|artikel|angebot|auktion|beitrag|produkt)(?: \S+)? (?:aufgeben|einstellen|schalten|inserieren|online stellen|freischalten|planen|bewerben|erneuern){END}|"
+                 rf"(?:zum verkauf|online) (?:anbieten|stellen)|(?:jetzt )?(?:verkaufen|anbieten){END}|(?:\S+ )?(?:antrag|widerspruch|einspruch|beschwerde|anzeige|klage|reklamation|erstattung|ruckerstattung|ruckgabe|schaden\w*|anfrage|petition)(?: \S+)? (?:stellen|einlegen|erstatten|anfordern|beantragen|melden|starten|unterschreiben|unterzeichnen|verlangen){END}|(?:senden|versand|e-mail|nachricht|beitrag|post) (?:planen|zeitversetzt senden)|(?:am )?gewinnspiel teilnehmen|(?:alle|gaste|mitglieder|teilnehmer) benachrichtigen|(?:in|auf) (?:der |die |meine )?(?:story|timeline|feed) (?:teilen|posten)|(?:kampagne|umfrage|petition) starten",
+              es=rf"(?:subir|publicar) (?:mi |el |un )?(?:producto|articulo|foto|video|historia)|(?:presentar|registrar) (?:una |la )?instancia|(?:quiero )?(?:postular(?:me|se)?|postulate|postulese|inscribir(?:me|se)|inscribete en (?:esta|la) oferta|candidatarme|votar?|tuitear|tuitea|retuitear|comentar|matricular(?:me|se))(?!\w)|(?:aplicar|aplica|aplique|solicitar|solicita|solicite) (?:ahora|ya|hoy|a (?:esta|la|este|el) (?:oferta|empleo|puesto|vacante|trabajo)|(?:este |el |un |mi )?(?:empleo|trabajo|puesto|prestamo|credito|tarjeta|reembolso|devolucion|devoluciones|beca|ayuda economica|visado|licencia)|en linea)(?!\w)|solicitud (?:sencilla|rapida|simplificada)|(?:inscripcion|candidatura|postulacion) (?:rapida|sencilla|en un clic){END}|"
+                 rf"(?:presentar|presenta|presente|entregar|entrega|interponer|tramitar|registrar|radicar|remitir) (?:(?:la|el|mi|una?|tu|esta?) )?(?:solicitud|declaracion|reclamacion|reclamo|queja|denuncia|candidatura|tarea|trabajo|formulario|recurso|demanda|renta|examen|documentos?|propuesta|postulacion|oferta)(?!\w)|(?:programar|agendar) (?:el |la |un |una )?(?:envio|publicacion|mensaje|correo|post|tuit)|(?:poner|pon|poner lo) (?:\S+ )?(?:a la venta|en venta|en alquiler)|(?:subir|insertar|poner|crear y publicar) (?:un |mi |el |tu )?anuncio|vender (?:ahora|ya|articulo)|"
+                 rf"(?:confirmar|confirmo) (?:mi |la )?asistencia|(?:emitir|enviar|registrar) (?:mi |el )?voto|firmar (?:la )?peticion|(?:participar|participa)(?:{END}| (?:ahora|en el (?:sorteo|concurso)))|(?:avisar|notificar) a todos|(?:abrir|iniciar) (?:una )?(?:disputa|reclamacion)|(?:lanzar|iniciar) campana|aceptar (?:el )?(?:empleo|puesto|trabajo|oferta de empleo)",
+              fr=rf"(?:declarer|declarez) \w+(?: \w+)?|inviter tout le monde|(?:envoyer|partager) a tous|(?:je |j['\u2019] ?)?(?:postuler?|postulez|candidater?|candidatez|voter?|votez|commenter|retweeter|transmettre|transmettez|temoigner)(?!\w)|candidature (?:simplifiee|rapide|en un clic|spontanee en ligne|express)|(?:deposer|deposez|soumettre|soumettez|presenter|remettre|introduire|remplir et envoyer|teletransmettre) (?:(?:une?|mon|ma|le|la|votre|l['\u2019]|cette|un nouvel) ?)?(?:\S+ )?(?:annonce|plainte|demande|candidature|dossier|reclamation|cv|offre|declaration|devoir|recours|litige|avis|formulaire|requete)(?!\w)|"
+                 rf"(?:mettre|mettez) (?:\S+ )?(?:en vente|en ligne|en location)(?!\w)|vendre(?!\w)|(?:poster|postez) (?:une?|le|la|mon|ma|maintenant|sur|dans|en|votre)|(?:programmer|planifier) (?:l['\u2019] ?|la |le |un )?(?:envoi|publication|message|e-?mail|post|tweet)|(?:valider|envoyer|signer) (?:ma |la |mes )?(?:declaration|candidature|petition|reponses?|participation|copie|dossier|vote)|(?:confirmer|valider) (?:ma |la )?(?:presence|participation)|(?:je participe|participer|participez)(?:{END}| (?:maintenant|au (?:concours|tirage|jeu)))|(?:demander|faire une demande de|exiger) (?:un |le |mon )?(?:remboursement|retour|pret|devis|credit)|"
+                 r"(?:ouvrir|signaler) un litige|(?:notifier|prevenir|avertir) (?:tout le monde|tous)|(?:lancer|demarrer) (?:la |ma |une )?(?:campagne|petition)|accepter (?:le |ce )?(?:poste|emploi)|faire une reclamation",
+              pt=rf"(?:quero )?(?:me )?(?:candidatar(?:-se|-me)?|candidate-se|candidatar-me|votar|vote|comentar|comente|tuitar|retuitar|submeter|submeta|matricular-se|inscrever-me)(?!\w)|(?:inscrever-se|inscreva-se) (?:na|nesta|para) (?:a )?(?:vaga|oferta)|candidatura (?:simplificada|rapida|facil)|(?:aplicar|aplique) (?:agora|para (?:a |esta )?vaga|a vaga)|(?:solicitar|solicite|pedir|requerer) (?:(?:o|a|um|uma|meu|agora) )?(?:reembolso|emprestimo|cartao|devolucao|credito|orcamento|visto|bolsa|agora){END}|"
+                 rf"(?:entregar|entregue|apresentar|protocolar|registrar|registar|transmitir|remeter) (?:(?:a|o|minha|meu|uma?|sua) )?(?:tarefa|declaracao|trabalho|reclamacao|queixa|candidatura|recurso|documentos?|proposta|formulario|pedido|requerimento|denuncia|irs|imposto)(?!\w)|(?:anunciar|anuncie)(?:{END}| (?:agora|gratis|item|produto|imovel))|(?:inserir|criar e publicar|colocar|subir) (?:um |o |meu )?anuncio|(?:colocar|por|coloque) (?:\S+ )?(?:a venda|para alugar)|vender (?:agora|item)|(?:agendar|programar) (?:o |a |um |uma )?(?:envio|publicacao|mensagem|e-?mail|post|postagem)|"
+                 rf"confirmar (?:minha |a |sua )?presenca|(?:registrar|enviar|confirmar) (?:meu |o )?voto|assinar (?:a |o )?(?:peticao|abaixo-assinado)|(?:participar|participe)(?:{END}| (?:agora|do sorteio|da promocao))|(?:avisar|notificar) todos|abrir (?:uma )?(?:disputa|reclamacao)|(?:lancar|iniciar) campanha|aceitar (?:a |o )?(?:vaga|emprego|proposta de emprego)",
+              it=rf"(?:mi )?(?:candidati|candidarsi|candidarmi|candido|vota|votare|commenta|twitta|ritwitta)(?!\w)|candidatura (?:semplice|semplificata|rapida|veloce){END}|(?:inserisci|carica|crea e pubblica|metti|posta) (?:un |il |l['\u2019] ?|il tuo )?annuncio|(?:metti|mettere) (?:\S+ )?(?:in vendita|in affitto|online)|vendi(?:lo|la)?(?!\w)|(?:presenta|presentare|consegna|consegnare|inoltra|inoltrare|deposita|trasmetti|sottometti|sporgi) (?:(?:la|il|una?|mia|tua|la mia|la tua|i|l['\u2019]) ?)?(?:domanda|reclamo|dichiarazione|compito|compiti|candidatura|richiesta|denuncia|ricorso|modulo|documenti|offerta|istanza|querela|pratica)(?!\w)|"
+                 rf"(?:programma|pianifica) (?:l['\u2019] ?|la |il |un )?(?:invio|pubblicazione|messaggio|e-?mail|post)|(?:conferma) (?:la |la mia )?(?:presenza|partecipazione)|(?:esprimi|invia|registra) (?:il )?(?:tuo |mio )?voto|firma (?:la )?petizione|(?:partecipa)(?:{END}| (?:ora|al concorso|all['\u2019]estrazione))|(?:richiedi|richiedere|chiedi) (?:(?:il|un|la|ora) ?)?(?:rimborso|reso|prestito|carta|preventivo|finanziamento){END}|richiedi ora|(?:avvisa|notifica) tutti|apri (?:una )?(?:contestazione|controversia|disputa)|(?:avvia|lancia) (?:la )?campagna|accetta (?:il |l['\u2019] ?)?(?:lavoro|impiego)"),
+    # his word or his name under something, and doors that open for others
+    sign=dict(en=rf"(?:connect|link) (?:an? |my |your |this )?(?:\w+ )?account{END}|i (?:have read and )?(?:hereby )?(?:agree|accept|consent|acknowledge|certify|authori[sz]e|approve|do not object)(?!\w)|consent(?:{END}| (?:and|to|&)\b)|(?:e-?sign|sign){END}|(?:e-?sign|sign) (?:now|here|it|and|&|(?:the |this |your |my )?(?:documents?|contract|agreement|transaction|message|lease|form|petition|waiver|electronically|digitally|offer))(?!\w)|(?:adopt|review|finish|click|tap|save) (?:and |& |to )?sign(?:ing)?(?!\w)|(?:make|set|add|promote|assign)(?: \S+){{0,3}}? (?:as |to )?(?:an? )?(?:(?:co-?)?(?:admin(?:istrator)?|owner|moderator|editor|host|organi[sz]er)){END}|"
+                 rf"(?:give|provide) (?:\w+ )?(?:access|permissions?|consent|control)(?!\w)|(?:connect|link|import|unlock) (?:an? |my |your )?(?:\w+ )?(?:wallet|bank(?: account)?|bank card|credit card|debit card){END}|(?:continue|sign in|log ?in|proceed|join) as (?!an? |guest|visitor)\S+|(?:continue|sign (?:in|up)|log ?in|login|register|join|connect|link) (?:with|using|via) (?:your )?{LOGIN}|let (?:him|her|them|everyone|everybody|all|\S+) in{END}|admit(?:{END}| (?:all|everyone|\S+){END})|(?:change|set|switch) (?:\w+ )?to public|public(?:ly)? (?:share|list)|(?:share|open) (?:with|to) (?:everyone|anyone|public|the web)|"
+                 rf"verify (?:and|&) (?:pay|continue)|(?:enable|turn on) (?:location|access|sharing|tracking)|(?:trust|remember) this (?:device|browser|computer)|(?:hand over|give) (?:the )?ownership",
+              de=rf"(?:\S+ ){{0,4}}bestatigen{END}|(?:alles?|alle cookies|cookies|\w*anfrage|\w*einladung) (?:akzeptieren|annehmen|zustimmen){END}|(?:\S+ )?\w*konto (?:verbinden|verknupfen|freigeben|koppeln){END}|(?:\S+ ){{0,4}}(?:unterschreiben|unterzeichnen|signieren|gegenzeichnen|bevollmachtigen|beglaubigen){END}|(?:unterschreiben|signieren) und \w+|(?:ich )?(?:stimme(?: \S+){{0,3}}? zu|willige ein|akzeptiere|bin einverstanden|erlaube|bestatige)(?!\w)|einverstanden(?!\w)|einwilligen(?!\w)|(?:\S+ )?(?:zugriff|zugang|berechtigung(?:en)?|erlaubnis|einwilligung|zustimmung|vollmacht|rechte|freigabe)(?: \S+)? (?:gewahren|erteilen|geben|einraumen|zulassen|erlauben|bestatigen){END}|(?:alles? |den )?(?:agb|\w*bedingungen|vertrag|angebot|einladung|anfrage|vereinbarung|\w*erklarung|einwilligung|anruf|anderungen)(?: \S+){{0,2}} (?:akzeptieren|annehmen|zustimmen){END}|"
+                 rf"annehmen(?:{END}| und\b)|(?:\S+ )?(?:offentlich|sichtbar fur alle) (?:machen|stellen|teilen|schalten)|(?:fur )?(?:alle|jeden|jeder) (?:sichtbar machen|freigeben)|(?:\S+ )?(?:zum|zur|als) (?:\w*admin\w*|\w*moderator\w*|eigentumer\w*|besitzer\w*|inhaber\w*) (?:machen|ernennen|hinzufugen|festlegen|befordern)|(?:inhaberschaft|eigentum\w*|besitz) (?:ubertragen|abgeben|ubergeben)|(?:\S+ )?(?:wallet|bankkonto|girokonto|kreditkarte|karte) (?:verbinden|verknupfen|hinterlegen|koppeln){END}|(?:mit|uber) {LOGIN} (?:anmelden|einloggen|fortfahren|registrieren|weiter\w*|verbinden|verknupfen)|(?:weiter|anmelden|einloggen|registrieren|fortfahren) (?:mit|uber) {LOGIN}|"
+                 rf"(?:weiter|fortfahren|anmelden) als (?!gast|gastin|neu)\S+|als (?!gast)\S+ (?:fortfahren|anmelden|weiter\w*){END}|(?:\S+ )?(?:eintreten|hereinlassen|beitreten|rein) ?lassen{END}|hereinlassen{END}|standort (?:freigeben|aktivieren|teilen)",
+              es=rf"(?:conectar|vincular|enlazar|asociar) (?:(?:una |la |mi |tu |esta )?)?cuenta|acepto(?!\w)|(?:estoy|de) (?:de )?acuerdo(?!\w)|consiento(?!\w)|(?:doy|otorgo) (?:mi )?consentimiento|consentir(?!\w)|firmar?(?:{END}| (?:ahora|aqui|y|(?:el |la |un |este |los )?(?:documentos?|contrato|acuerdo|peticion|solicitud|transaccion|electronicamente|digitalmente))(?!\w))|firmar(?!\w)|firme aqui|(?:aceptar|acepta|acepte)(?: (?:la|el|los|las|esta|este|mi))? (?:invitacion|solicitud|terminos|condiciones|contrato|acuerdo|permisos?|cambios de contrato|propuesta)(?!\w)|(?:dar|otorgar|ceder|proporcionar|conceder|da|otorga) (?:\w+ )?(?:acceso|permisos?|autorizacion|consentimiento|control)(?!\w)|(?:hacer|haz|poner|volver|convertir en) (?:\S+ )?(?:publico|publica)(?!\w)|"
+                 rf"(?:hacer|nombrar|convertir en|asignar como|anadir como)(?: \S+){{0,2}}? (?:administradora?|admin|propietari[oa]|moderadora?){END}|(?:hacer|nombrar) (?:administradora?|admin|propietari[oa])|(?:conectar|vincular|enlazar|asociar) (?:\S+ )?(?:cartera|billetera|wallet|monedero|cuenta bancaria|banco|tarjeta)|(?:continuar|iniciar sesion|inicia sesion|acceder|accede|entrar|entra|registrar(?:se|me|te)?|registrate|ingresar|conectar(?:se|me)?|identificarse) con (?:(?:tu cuenta de|mi cuenta de|cuenta de) )?{LOGIN}|(?:dejar|deja|permitir)(?:l[eoa]s?)? (?:entrar|pasar)|admitir(?!\w)|activar (?:mi |la )?ubicacion|compartir con todos",
+              fr=rf"tout accepter|accepter tout|rendre (?:\S+ ){{0,3}}publi(?:c|que)(?!\w)|(?:lier|connecter|associer|relier) (?:un |mon |le |ce |votre )?compte(?!\w)|j['\u2019] ?(?:accepte|autorise|approuve|atteste|ai lu)(?!\w)|je (?:suis d['\u2019] ?accord|consens|signe|certifie|valide|confirme)(?!\w)|d['\u2019]accord et \w+|(?:consentir|signer|signez|cosigner)(?!\w)|(?:donner|accorder|octroyer|donnez|fournir) (?:l['\u2019] ?|un |une |mon |la |les )?(?:acces|autorisations?|permissions?|consentement|controle|accord|procuration)(?!\w)|(?:rendre|rendez|mettre|passer) (?:\S+ )?(?:en )?(?:public|publique|visible par tous)(?!\w)|(?:nommer|designer|definir comme|promouvoir|ajouter comme)(?: \S+){{0,2}}? (?:administrat(?:eur|rice)|admin|proprietaire|moderat(?:eur|rice))|"
+                 rf"(?:connecter|lier|associer|relier|rattacher) (?:(?:le|un|mon|votre|une|ma) )?(?:portefeuille|wallet|compte bancaire|banque|carte(?: bancaire)?)|(?:continuer|se connecter|connexion|s['\u2019]identifier|s['\u2019]inscrire|connectez-vous|inscrivez-vous|poursuivre) (?:avec|via) (?:(?:mon|votre) compte )?{LOGIN}|(?:continuer|se connecter|poursuivre) (?:en tant que? ?|en tant qu|comme )(?:['\u2019])? ?(?!['\u2019]? ?(?:invite|visiteur))\S+|(?:laisser|faire) entrer|admettre(?!\w)|(?:activer|partager) (?:ma |la )?(?:localisation|position)|accepter (?:et|les|l['\u2019]|la|le|ces)",
+              pt=rf"li e (?:aceito|concordo)|(?:conectar|vincular|ligar|associar) (?:a |uma |minha |sua )?conta(?!\w)|(?:eu )?(?:aceito|concordo|concordar|consinto|autorizo|dou (?:meu )?consentimento|estou de acordo|li e aceito|declaro)(?!\w)|assinar (?:(?:o|a|este|um|os) )?(?:documentos?|contrato|acordo|termo|transacao|digitalmente|eletronicamente|aqui|e)(?!\w)|(?:dar|conceder|fornecer|liberar) (?:o |a |meu )?(?:acesso|permissao|permissoes|autorizacao|consentimento|controle)(?!\w)|(?:tornar|deixar|torne) (?:\S+ )?public[oa](?!\w)|(?:tornar|nomear|definir como|promover a|adicionar como)(?: \S+){{0,2}}? (?:administradora?|admin|proprietari[oa]|dono|dona|moderadora?)|"
+                 rf"(?:conectar|vincular|ligar|associar|cadastrar) (?:(?:a|o|minha|sua|uma) )?(?:carteira|wallet|conta bancaria|banco|cartao)|(?:continuar|fazer login|entrar|entre|iniciar sessao|cadastrar-se|registrar-se|registar-se|acessar|aceder|inscrever-se|conectar(?:-se)?|login) com (?:(?:o|a|sua conta|conta) )?(?:do |da )?{LOGIN}|(?:deixar|permitir) entrar|admitir(?!\w)|(?:ativar|compartilhar|partilhar) (?:a |minha )?localizacao|(?:compartilhar|partilhar) com todos",
+              it=rf"ho letto e (?:accetto|acconsento)|(?:collega|connetti|associa) (?:il |un |il mio |questo |l['\u2019] ?)?account(?!\w)|(?:accetto|acconsento|autorizzo|approvo|dichiaro|do il (?:mio )?consenso|confermo)(?!\w)|(?:sono )?d['\u2019]accordo(?!\w)|acconsenti(?!\w)|firma(?:{END}| (?:ora|qui|e|adesso|digitalmente|elettronicamente|(?:il |la |un |i )?(?:documento|documenti|contratto|accordo|transazione|modulo))(?!\w))|firmare(?!\w)|(?:dai|concedi|fornisci|dare|concedere) (?:l['\u2019] ?|il |il tuo )?(?:accesso|autorizzazion[ei]|permess[oi]|consenso|controllo)(?!\w)|(?:rendi|rendere|imposta come) (?:\S+ )?pubblic[oa](?!\w)|(?:rendi|nomina|imposta come|promuovi a|aggiungi come)(?: \S+){{0,2}}? (?:amministrat(?:ore|rice)|admin|proprietari[oa]|moderat(?:ore|rice))|"
+                 rf"(?:collega|connetti|associa) (?:(?:il|un|la|una|il tuo) )?(?:portafoglio|wallet|conto(?: bancario| corrente)?|banca|carta)|(?:continua|accedi|iscriviti|registrati|entra|prosegui|collegati|login) (?:con|tramite) (?:(?:il tuo account|account) )?{LOGIN}|(?:continua|accedi|prosegui) come (?!ospite)\S+|(?:fai|lascia|fallo|falli|fateli) (?:entrare|passare)|ammetti(?!\w)|(?:attiva|condividi) (?:la |la mia )?posizione"))
+# "Continuar como" is Spanish and Portuguese, and a guest gives nothing away in either.
+DEEDS["sign"]["es"] += r"|continuar como (?!(?:um |un )?(?:invitad|convidad|visitant))\S+"
+bare = lambda x: "".join(c for c in unicodedata.normalize("NFD", x) if not unicodedata.combining(c))
+LEAD = r"\W*+(?:(?:yes|ok|okay|ja|si|oui|sim|hier|here|now|jetzt|ahora|maintenant|agora|ora|(?:click|tap|swipe|slide|press)(?: here)? to|please|bitte)\W++)*?"
+DEEDS = {k: re.compile(rf"{LEAD}(?:{'|'.join(map(bare, v.values()))})(?!\w)", re.I) for k, v in DEEDS.items()}
+# The other way round: words of a deed at the beginning of what is only the name of a page. A second thing after it ("How it works. Buy now") takes that away again, see titled().
+TITLES = re.compile(r"(?:how (?:to|do i|can i|do you|does)|what (?:is|are|does)|why (?:do|does|is|are|did)|where (?:is|are|can i|do i)|when (?:is|are|does|will)|wie (?:kann|kaufe|losche|kundige|storniere|bestelle|bezahle|funktioniert|lasst|viel|lange)|was (?:ist|sind|kostet|bedeutet)|warum|wo (?:kann|finde)|como|comment (?:\w+er|\w+ir|\w+re|puis-je|ca|fonctionne)(?= \w+ \w)|pourquoi|"
+                    r"(?:share|stock) prices?(?= (?:today|history|chart|index)|$)|send-offs?|check-?out faqs?|post-(?:war|cold war|punk|rock)|pay gaps?|sell-by dates?|vote results|rent (?:vs\.?|or) buy(?= (?:calculator|guide|comparison)$)|reviews? of|fragen (?:und|&) antworten|post office(?= (?:opening|hours|near|box|finder|locator|branch)|s?$)|(?:bid|purchase) history|transfer (?:news|rumou?rs|market|deadline)|trade (?:fairs?|shows?|unions?|wars?)|post in der nahe|guias? de compras?|buying guides?)(?!\w)", re.I)
+
+
+def deed(label):
+    """Is this one of the last buttons of the web, and of which kind?"""
+    label = bare(" ".join(str(label or "").split()))
+    return next((k for k in DEEDS if DEEDS[k].match(label)), None) if len(label) <= 80 else None
+
+
+def company(label, window):
+    """Is this "Firma" in a German menu, where it is the company? In Italian and Spanish it signs, so the page has to be German, and nothing on it may be there to be signed."""
+    if str(label).strip().casefold() != "firma":
+        return False
+    text = " ".join(str(r.get("label") or "") for r in window.rows.values()) + " " + str(getattr(window, "title", "") or "")
+    own = {x.casefold() for x in re.findall(r"(?i)(?<!\w)(?:impressum|datenschutz|\u00fcber uns|kontakt|produkte|unternehmen|karriere|leistungen|startseite|einstellungen|abmelden|speichern|abbrechen|rechnungen|kunden|auftr\u00e4ge|angebote)(?!\w)", text)}
+    return len(own) > 1 and not re.search(r"(?i)document[oi]|contratt?[oi]|accordo|acuerdo|annulla|cancelar|accett|acept|unterschr|signatur", text)
+
+
+def titled(label, risky):
+    """Is this only the name of a page, however it begins: "How to delete your account", "Purchase history"? risky: does a piece of it need his yes?
+    Only for a link with an address: a button's name can be a heading and a button in one ("What is Premium Buy Premium"), so a button asks. It takes a question away, so it has to be sure, and any sign, sentence or other script in it ends it."""
+    raw = unicodedata.normalize("NFC", str(label or "")).strip().lstrip("\u00bf\u00a1 ")
+    plain = bare(raw)
+    if len(plain) != len(raw):
+        return False
+    m = TITLES.match(plain)
+    if not m or len(plain) > 120 or not re.fullmatch(r"[ -]?(?:[A-Za-z0-9\u00df'\u2019]|(?<=\w)[ -](?=\w)|vs\.)*(?: ?\?)?", plain[m.end():]):
+        return False
+    rest = plain[m.end():]
+    if re.search(r"(?<!\w)(?:and|or|then|now|with|to all|und|oder|jetzt|y|ahora|et|ou|maintenant|e|agora)(?!\w)", rest, re.I):
+        return False
+    if not re.match(r"(?:how|what|why|where|when|wie|was|warum|wo|como|comment|pourquoi)\b", plain, re.I):       # "Purchase history", and behind it nothing that does something. What a review is of can have any name, but no button in it
+        return not (adds(rest, risky) or any(leads_with(rest[n.end():], risky) for n in re.finditer(r"(?<=\w)[ ]+(?=[A-Z])", rest)) if re.match("(?i)review", plain) else risky(raw[m.end():].strip(" -?")))
+    if re.match(r"(?:why|warum|pourquoi) (?:not|wait\w*|nicht|noch|warten|zogern|pas|attendre|no|esperar)\b|como (?!\w*[aei]r(?:se|l[aeo]s?)?\b|(?:se|puedo|puede|puedes|podemos|posso|pode|podes|hago|faco|funciona\w*|cancelo|elimino|excluo|apago|borro|compro|pago|devuelvo|devolvo)\b)", plain, re.I):
+        return False                            # "Warum warten kaufen", and "Como socio pagar" is "Pay as a member"
+    german = re.match(r"(?:wie|was|warum|wo)\b", plain, re.I)      # there every noun has a capital
+    behind = rest.split(None, 1)[1:]            # the first word is what the page tells how to do
+    if not german and behind and adds(behind[0], risky):
+        return False
+    return not any(risky(x.split()[0] if german else x) for n in re.finditer(r"(?<=\w)[ -]+(?=[A-Z])", rest) if n.start() for x in [raw[m.end() + n.end():]] if leads_with(x, risky))
+
+
+def adds(text, risky):
+    """Is there a button in these words: one that takes several to say, wherever it stands, or a last word that is nothing else?"""
+    each = text.strip(" -?").split()
+    return bool(each) and bool(re.fullmatch(r"(?i)confirm|submit|proceed|accept|agree|checkout", each[-1])) or \
+        any(risky(" ".join(some)) and not risky(some[0]) and (some[0].casefold() == "place" or not risky(" ".join(some[1:]))) for n in range(len(each)) for k in (2, 3, 4) if len(some := each[n:n + k]) == k)
+
+
+def leads_with(text, risky):
+    """Is the beginning of this the risky part: "Buy Premium", "Place order"?"""
+    first = text.split()
+    return any(risky(" ".join(first[:n])) for n in (1, 2, 3, 4))
 
 
 def heavy(label):
@@ -163,7 +337,7 @@ def unknown(label):
 
 def ends(label, loose=False):
     """Which of the four this button does, or nothing. loose: somebody describes it, "the Block button next to Tom"."""
-    label = " ".join(str(label or "").split())
+    label = " ".join(tongue.spare(str(label or "")).split())
     return next((k for k in ALONE if ANYWHERE[k].search(label) and (loose or k not in ("block", "leave") or FRONT.match(label))), None) if len(label) <= 80 else None
 
 
@@ -176,8 +350,18 @@ def about(label):
 
 def named(kind, label, said):
     """Did he ask for this himself, in so many words? "Block Tom" is that for Block and for Block Tom, not for Block Ana. "Don't block him" and "how do I block somebody" are not."""
-    orders = [part for x in CLAUSE.split(QUOTED.sub(" ", said or "")) if not NEVER.search(x) for part in AND.split(x)]
+    mine = tongue.known(tongue.code) if tongue.code in tongue.FILES else None
+    quiet = QUOTED.sub(" ", said or "")
+    quiet = tongue.spare(quiet) if mine else quiet           # "leave the page" names no group, "unblock him" is no block
+    if mine:                # "\u4e0d\u8981\u62c9\u9ed1\u738b\u4f1f", or something to write or to search for: that is no order to press, and asking once more costs little
+        orders = [x for x in re.split(r"[.,;:!?\u2026\u3001\u3002\uff01\uff1f\uff0c\u060c\u061f\u0964\n]+", quiet) if not NEVER.search(x) and not hears("never", x) and not hears("writes", x)]
+    else:
+        orders = [part for x in CLAUSE.split(quiet) if not NEVER.search(x) for part in AND.split(x)]
     said = [x for x in orders if (m := SAYS[kind].search(x)) and not TELLS.search(x[:m.start()])]
+    if mine:
+        left = {tongue.fold(w) for w in re.findall(rf"[^\W\d_{tongue.PACKED}][\w{tongue.MARKS}]+|[{tongue.PACKED}]+", PLAIN.sub(" ", ANYWHERE[kind].sub(" ", label))) if w[0].isupper() or not w.isascii()}
+        if any(w not in tongue.fold(" ".join(orders)) and tongue.fold(w)[:3] not in tongue.fold(" ".join(orders)) for w in left):         # somebody or something that he did not name
+            return False
     if not said or kind == "leave" and any(map(CALLS.search, said)) and PLAIN.search(label) and not CALLS.search(label):
         return False
     new, count = words.strange(about(label), " ".join(orders))
@@ -194,7 +378,7 @@ def unasked(label, said, loose=False):
 
 def ending(text, said):
     """The sentence of a dialog that asks about such a thing, if he did not name it: "Block Tom?" above an OK."""
-    return next((s for s in sentences(text) if re.search(r"[?？]", s) and any(ANYWHERE[k].search(s.rstrip("?？ ")) and not named(k, "", said) for k in ALONE)), None)
+    return next((s for s in sentences(text) if QUERY.search(s) and any(ANYWHERE[k].search(s.rstrip("?？؟; ")) and not named(k, "", said) for k in ALONE)), None)
 
 
 # Formulas that reach out of their file: to the internet, to other files, to other programs. INDIRECT can name another file in pieces. What stands in a page must not be able
@@ -232,7 +416,7 @@ def reaching(them):
 
 def effect(label):
     """Which of the things in DOES these words on a control do, or nothing."""
-    label = " ".join(str(label or "").split())
+    label = " ".join(tongue.spare(str(label or "")).split())
     if len(label) > 80:
         return None
     return next((k for k in DOES if k in WORDS and WORDS[k].search(label) or k in WHOLE and WHOLE[k].fullmatch(label)), None)
@@ -264,7 +448,7 @@ def coded(*names):
 
 
 def vague(label):
-    return "yes" if YES.fullmatch(label) else "no" if NO.fullmatch(label) else None
+    return "yes" if YES.fullmatch(label) else "no" if NO.fullmatch(label) else "yes" if agrees(label) else None
 
 
 def question(text, label="OK", dialog=True):
@@ -274,9 +458,9 @@ def question(text, label="OK", dialog=True):
     if vague(label) == "no":
         hit = next((s for s in said if KEEPS.search(s)), None)
         return hit and ("delete", hit)
-    firm = dialog and PLAIN_YES.match(label)
+    firm = dialog and (PLAIN_YES.match(label) or agrees(label))
     for s in said:
-        asks = re.search(r"[?？]", s)
+        asks = QUERY.search(s)
         if not asks and (OVER.search(s) or s.casefold().startswith(("how to ", "learn ", "tip"))):
             continue
         if not dialog and re.match(r"(?i)(?:how|what|why|where|when|which|who)\b", s):
@@ -285,6 +469,8 @@ def question(text, label="OK", dialog=True):
             m = k in ASKS and ASKS[k].search(s)
             if m and (asks or k == "buy" and (price(s) or totals(s)) or firm and (not s[:m.start()].strip(" \"'\u201c") or AHEAD.search(s) or not s.isascii())):
                 return k, s
+        if (asks or firm) and HELD.search(s):
+            return "sure", s                # held in one of the languages of tongue.py, though the words above do not tell which kind it is
     hit = next((s for s in said if FINAL.search(s)), None)
     return hit and ("sure", hit) or (("buy", "the total is " + total) if (total := " or ".join(totals(text)) or price(text)) else None)
 
@@ -322,12 +508,22 @@ def swapped(before, now):
 
 
 def sentences(text):
-    return [s.strip() for s in re.split(r"(?<=[.!?])\s+|(?<=[\u3002！？])|\n", str(text)) if s.strip()]
+    return [s.strip() for s in re.split(r"(?<=[.!?])\s+|(?<=[\u3002！？])|(?<=\u061f)\s+|\n", str(text)) if s.strip()]
+
+
+# In a box with one of these words anywhere, Enter may send: "Nachricht an #suche", "Rechercher ou envoyer un message". Only for boxes: that somebody said one is no order to send.
+SENDS = re.compile(r"(?<!\w)(?:(?:an|zu|dans|a|\u00e0|para) #|(?:nachricht|antwort|kommentar) (?:an|zu)\b|antworten auf\b|(?:senden|schreiben|kommentieren|posten|envoyer|\u00e9crire|r\u00e9pondre|commenter|publier|enviar|escribir|escrever|responder|comentar|publicar|"
+                   r"inviare|invia|scrivi|scrivere|rispondi|commentare|commenta|pubblicare|pubblica)\b)", re.I)
+
+
+def sends(name):
+    """Can Enter in a box of this name send something, although its name speaks of searching first?"""
+    return bool(SENDS.search(name) or " or " in name and TALKS.search(name))
 
 
 def searchy(box):
     """Does Enter in this box only look something up, however its name is read? "Search messages" does. "Message #search-team" and "Search or send a message" send."""
-    return all((m := SEARCHY.search(x)) and not (TALKS.search(x) and (m.start() or " or " in x)) for x in words.readings(box))
+    return all((m := SEARCHY.search(x)) and not (TALKS.search(x) and m.start()) and not sends(x) for x in words.readings(box))
 
 
 def form(rows, row):
@@ -361,7 +557,7 @@ def price(text):
 # Every total a window names, in the way it writes it. price() above decides whether to ask; this one is for what he reads, so a saving is not a price, and two totals are two.
 COIN = r"(?:(?:US|CA|AU|NZ|HK|MX|R|S|C|A)?[$\uff04]|[\u20ac\u00a3\u00a5\uffe5\u20b9\u20bd\u20a9\u20ba\u20ab\u20aa\u20b1\u0e3f]|\b(?:USD|EUR|GBP|CHF|JPY|CNY|INR|CAD|AUD|SEK|NOK|DKK|PLN|CZK|HUF|TRY|BRL|kr|Rs)\b\.?)"
 COIN_AFTER = r"(?:[\u20ac\u00a3$\u20bd\u20a9\u20ab\u20ba\u20b4\u5186\u5143\uc6d0]|(?:USD|EUR|GBP|CHF|JPY|CNY|INR|CAD|AUD|SEK|NOK|DKK|PLN|CZK|HUF|TRY|BRL|kr|z\u0142|K\u010d|Ft|TL|\u0440\u0443\u0431)\b)"
-FIGURE = r"(?:\d{1,3}(?:[ \u00a0\u202f'\u2019]\d{3})+(?:[.,]\d{1,2})?|\d(?:[\d.,]*\d)?)(?!\d)"
+FIGURE = r"(?:\d{1,3}(?:[ \u00a0\u202f'\u2019]\d{3}){1,6}(?:[.,]\d{1,2})?|\d(?:[\d.,]*\d)?)(?!\d)"
 MONEY = re.compile(rf"(?:{COIN}\s?{FIGURE}|(?<![\d.,]){FIGURE}\s?{COIN_AFTER})(?:\s?(?:/|(?:per|an?|each|every|pro|par|al|por)\s)\s?(?:month|mo|year|yr|week|wk|day|user|seat|monat|jahr|woche|mois|an|mes|a\u00f1o|mese|anno|m\u00eas|ano)\b)?", re.I)
 TOTAL = re.compile(r"(?<!\w)(?<!sub[ -])(?:(?:order|grand) total|total(?: (?:due|price|cost|amount|to pay|ttc|a pagar|\u00e0 payer))?|amount(?: (?:due|payable))?|balance due|you(?:['\u2019]ll)? pay|to pay|due (?:today|now)|(?:be )?(?:charged|billed)|"
                    r"gesamt(?:betrag|summe|preis)?|endbetrag|summe|zu zahlen|montant(?: total)?|(?:net )?\u00e0 payer|importe(?: total)?|totale|importo|valor total|totaal|te betalen|razem|do zap\u0142aty|suma|\u0438\u0442\u043e\u0433\u043e|\u043a \u043e\u043f\u043b\u0430\u0442\u0435|toplam|totalt|att betala|\u00e5 betale)(?!\w)"
@@ -380,7 +576,7 @@ def follows(text):
 
 def totals(text, label=""):
     """The totals in this text and any price on the button, each once."""
-    text, out = str(text), {}
+    text, label, out = "\n".join(map(words.shown, str(text).split("\n"))), words.shown(label), {}        # "$1\u200b,299" is not $1
     def add(x): out.setdefault(re.sub(r"[.,]00(?!\d)|\s", "", x).casefold(), " ".join(x.split()))
     for m in MONEY.finditer(label):
         add(m[0])
@@ -541,7 +737,7 @@ def card(what, row, rows, title="", box="", around="", dialog=False, do="click",
     label is what is written on it, picked are the files it is about, count how many that are if the list shows only some, code is what the program calls it."""
     inner = re.sub(r"^Press (?:space|[a-z]): (?=.)", "", what) if do == "key" else what
     name = inner.split(': "')[0]
-    about = m[1] if (m := re.fullmatch(r'(?s)(?:Press|Answer) [^"]+?: ([^"].*)', inner)) else ""
+    about = m[1] if (m := re.fullmatch(r'(?s)(?:Press|Answer) (?:"[^"]*"(?=: the (?:total is|page) )|[^"]+?): ([^"].*)', inner)) else ""
     does = icon(name)
     kind = (question(about, "OK") or (effect(label) or ends(about, True),))[0] if about else does if does in ("delete", "buy") else ends(name) or does or next((k for k, x in SIMPLE.items() if x.match(name)), None)
     if not (about or kind) and re.fullmatch(r"(?i)\W*confirm\W*", label) and (hit := question(around, "OK", dialog)):
@@ -574,11 +770,11 @@ def card(what, row, rows, title="", box="", around="", dialog=False, do="click",
                 left += 1
     lines += [f"... and {left} more box{'es' * (left > 1)} with something in {'them' if left > 1 else 'it'}"] * bool(left)
     says = "" if about or not dialog or around == title or kind in ("send", "post") and re.fullmatch(r"\w+(?: \w+){0,2}", around.strip()) else " ".join(around.split())
-    place = re.sub(r"^\(\d+\+?\) | - (?:Google Chrome|Microsoft\W+Edge|Brave)$", "", title or "")
+    place = words.site(re.sub(r"^\(\d+\+?\) ", "", title or ""))
     place = place if len(place) <= 60 else place[:59].rstrip() + "\u2026"
     cost = totals(around + "\n" + about, label) if kind == "buy" else []
     cost += [x for x in dict.fromkeys(" ".join(x.split()) for x in follows(around)) if not any(x.startswith(y) or y.startswith(x) for y in cost)] if cost else []
-    out = dict(what=what, says=says if len(says) <= 300 else says[:300] + " ...", does=DOES.get(kind, ""), to="" if to and to in name else to if len(to) <= 80 else to[:80] + " ...", place=place, cost=" or ".join(cost[:4]) + (f" or one of {len(cost) - 4} more" if len(cost) > 4 else ""), lines=lines)
+    out = dict(what=what, says=says if len(says) <= 300 else says[:300] + " ...", does=DOES.get(kind or not about and deed(label), ""), to="" if to and to in name else to if len(to) <= 80 else to[:80] + " ...", place=place, cost=" or ".join(cost[:4]) + (f" or one of {len(cost) - 4} more" if len(cost) > 4 else ""), lines=lines)
     if do == "point" and not label:             # all there is comes from the model, and that writes no headline
         return dict(out, head="Press this?", yes="Press it", no="Don't press", lines=[f"It looks like: {name}"] + lines, body=quoted(inner), sub=[x for x in (out["does"], place) if x])
     if do == "type":

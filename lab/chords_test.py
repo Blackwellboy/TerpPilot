@@ -50,7 +50,84 @@ class Desk:
     def close(self): self.p.kill(); self.p.wait(5)
 
 
+def pads(text):
+    """Keyboards as Windows describes them: what VkKeyScan answers for each sign."""
+    return {ch: int(code, 16) for ch, code in (x.rsplit("=", 1) for x in text.split())}
+
+
+US = pads("+=1BB ==BB -=BD /=BF ?=1BF #=133 1=31 *=138")
+DE = pads("+=BB ==130 -=BD /=137 ?=1DB #=BF @=651 1=31 *=1BB")
+FR = pads("+=1BB ==BB -=36 /=1BF ?=1BC #=633 1=131 *=DC")
+
+
+def keyboard(there, here=US, **more):
+    """there: the one of the window, here: the one this program and the driver see."""
+    look = lambda all_: lambda ch, *_: all_.get(ch, ord(ch.upper()) if ch.isascii() and ch.isalnum() else -1)
+    return Fake(VkKeyScanExW=look(there), VkKeyScanW=look(here), GetKeyboardLayout=lambda t: 1, GetWindowThreadProcessId=lambda *a: 1, MapVirtualKeyW=lambda *a: 0, AttachThreadInput=lambda *a: 1, GetGUIThreadInfo=lambda *a: 0, **more)
+
+
+def names():
+    """What keys are called, and which one it is on the keyboard of that window."""
+    import contextlib, deaf, page, pilot, steps, terminal
+    for said, want in (("Ctrl-S", "ctrl+s"), ("Alt-F4", "alt+f4"), ("ctrl-shift-n", "ctrl+shift+n"), ("ctrl--", "ctrl+minus"), ("Ctrl+-", "ctrl+minus"), ("ctrl-enter", "ctrl+enter"), ("NumpadEnter", "enter"), ("numpad 5", "5"), ("numpad+", "+"), ("numpad_multiply", "*"), ("-", "-"), ("+", "+"), ("numlock", "numlock")):
+        got = pilot.key_name(said, False); check(f"the key {said!r} is {want!r}", got == want, got)
+    check("Bild\u2193 in a German menu is the page key", chords.read("Strg+Bild\u2193") == (frozenset(["ctrl"]), "pagedown"), chords.read("Strg+Bild\u2193"))
+    for line, want in (("key Ctrl-S", "Ctrl+S"), ("key ctrl + s", "ctrl+s"), ("key ctrl+plus", "ctrl+plus"), ("key page down", "page down"), ("key arrow_left", "arrow_left"), ("key +", "+"), ("key ctrl+-", "ctrl+-"), ("key point of it", None)):
+        try: got = steps.short(line)["keys"]
+        except (ValueError, TypeError, KeyError): got = None
+        check(f"the line {line!r} presses {want!r}", got == want, got)
+    L = TerpPilot(None, None, None); L.risk = lambda *a, **k: None
+    was, sent = (chords.u, deaf.u, page.u, pilot.runs, deaf.deliver, deaf.front, deaf.strike, deaf.text), []
+    say = lambda ok=True: dict(ok=ok, ms=0, text="", back=None)
+    try:
+        chords.u = keyboard(US); deaf.deliver = deaf.front = lambda me, window, tool, args: sent.append((tool, args.get("key") or args.get("keys"))) or say()
+        def pressed(keys, shell=False):
+            sent.clear(); pilot.runs = lambda *a: shell; w = type("W", (), dict(at=dict(window_id=0, pid=0), rows={}, app="calc.exe", text="", title="", read=lambda s: s, called=lambda s, r: ""))()
+            try: L.act(dict(do="key", keys=keys), w)
+            except Exception as e: return sent[:1] or [f"{type(e).__name__}: {e}"]
+            return sent[:1]
+        for keys, shell, want in (("+", False, "+"), ("*", False, "*"), ("numpad+", False, "+"), ("+", True, "+"), ("G", True, "G"), ("enter", False, "enter")):
+            got = pressed(keys, shell); check(f"{keys!r} in {'a terminal' if shell else 'a calculator'} arrives as {want!r}", got == [("press_key", want)], got)
+        check("shift+g in a terminal is a G", terminal.pressed(["shift", "g"]) == ["G"], terminal.pressed(["shift", "g"]))
+        for name, there, keys, want in (("US", US, "ctrl+plus", ["ctrl", "+"]), ("US", US, "ctrl+minus", ["ctrl", "-"]), ("US", US, "ctrl+?", ["ctrl", "shift", "/"]), ("German", DE, "ctrl+/", ["ctrl", "shift", "7"]), ("French", FR, "ctrl+-", ["ctrl", "6"]), ("French", FR, "ctrl+1", ["ctrl", "1"]), ("US", US, "ctrl+s", ["ctrl", "s"]), ("US", US, "ctrl+pagedown", ["ctrl", "pagedown"])):
+            chords.u = keyboard(there, there); sent.clear(); L.keys_in_front(chords.plain(keys), Fake(at=dict(window_id=0, pid=0), app="x.exe")); got = [(t, [x if x != "?" or name != "US" else "/" for x in k]) for t, k in sent]
+            check(f"{keys} with real keys on a {name} keyboard: the driver, which knows no 'plus' and takes the first letter of it, gets {want}", got == [("hotkey", want)], got)
+        r = L.keys_in_front("f13", Fake(at=dict(window_id=0, pid=0), app="x.exe")); check("f13 would be an f there, so it is not sent", not r["ok"], r)
+        chords.u = keyboard(DE, US)
+        for keys, want in (("/", ({"ctrl", "shift"}, 0x37)), ("=", ({"ctrl"}, 0xBB)), ("s", ({"ctrl"}, 0x53)), ("pagedown", ({"ctrl"}, 34))):
+            got = chords.number(frozenset(["ctrl"]), keys, 5); check(f"ctrl and {keys} in a window with a German keyboard, while this program has an American one", (set(got[0]), got[1]) == want, got)
+        try: got = chords.number(frozenset(["ctrl"]), "@", 5)
+        except ValueError as e: got = str(e)
+        check("  ctrl and @ would be ctrl+q there, so it is not pressed", "no key" in got, got)
+        went = []; deaf.strike, deaf.text = lambda h, held, *codes: went.append(codes), lambda h, words, check=None: went.append(words)
+        real_ = (deaf.gaming.closed, chords.awake, chords.typing, deaf.told, deaf.beside)
+        deaf.gaming.closed, chords.awake, chords.typing, deaf.told, deaf.beside = lambda h: "", lambda h: 1, lambda h: None, lambda h: contextlib.nullcontext(), lambda h: None
+        deaf.u = Fake(IsWindowEnabled=lambda h: 1)
+        try:
+            for name, there, key, want in (("US", US, "+", "+"), ("French", FR, "1", "1"), ("US", US, "1", (0x31,)), ("US", US, "a", (0x41,))):
+                chords.u, went[:] = keyboard(there), []; deaf.send("press_key", dict(window_id=5, key=key)); check(f"{key} in a WPF window on a {name} keyboard is no other sign", went == [want], went)
+        finally: deaf.gaming.closed, chords.awake, chords.typing, deaf.told, deaf.beside = real_
+        out, state = [], {}
+        def get(buf): buf[17] = buf[0xA2] = 0x80; return 1          # ctrl hangs there from when he left the window
+        page.u = keyboard(DE, GetKeyboardState=get, SetKeyboardState=lambda buf: state.update(ctrl=buf[17], left=buf[0xA2], shift=buf[16]), SendMessageTimeoutW=lambda h, m, a, *_: out.append((m, a, dict(state))) or 1)
+        P = Fake(at=dict(window_id=5), stir=lambda: None, fox=False, aimed=lambda: None, hears=lambda again=False: True, let_go=lambda *a: None, url="", body=[], loading=lambda: False, writes_in=lambda: False, chars=lambda text, sure=False, stay=None: out.append(text)); P.chord = lambda keys, **k: page.Page.chord(P, keys, **k); P.held = lambda *a, **k: page.Page.held(P, *a, **k); P.stroke = lambda *a, **k: page.Page.stroke(P, *a, **k)
+        def on_page(do, keys):
+            out.clear()
+            try: getattr(page.Page, do)(P, keys)
+            except Exception as e: out.append(f"{type(e).__name__}: {e}")
+            return out
+        got = on_page("chord", "shift+enter"); check("shift+enter on a page while ctrl hangs there: only shift is held", got and got[0][:2] == (0x100, 13) and got[0][2] == dict(ctrl=0, left=0, shift=0x80), got)
+        got = on_page("key", "/"); check("/ on a page is its key on a German keyboard, with shift, and its letter", [x[:2] for x in got if len(x) == 3] == [(0x100, 0x37), (0x102, ord("/")), (0x101, 0x37)] and got[0][2]["shift"] == 0x80, got)
+        for key, code in (("enter", 13), ("escape", 27), ("space", 32)):
+            got = on_page("key", key); check(f"{key} on a page while ctrl hangs there comes without the ctrl, once", [x[:2] for x in got] == [(0x100, code), (0x102, code), (0x101, code)] and not any(x[2]["ctrl"] or x[2]["left"] for x in got[:2]), got)
+        page.u.GetKeyboardState = lambda buf: 1; got = on_page("key", "enter"); check("  and when nothing hangs there it is the same", [x[:2] for x in got] == [(0x100, 13), (0x102, 13), (0x101, 13)], got); page.u.GetKeyboardState = get
+        got = on_page("key", "@"); check("  a sign that needs AltGr is not pressed", len(got) == 1 and "cannot be pressed" in str(got[0]), got)
+        P.writes_in = lambda: True; got = on_page("key", "/"); check("  and in a box it is typed", got == ["/"], got)
+    finally: chords.u, deaf.u, page.u, pilot.runs, deaf.deliver, deaf.front, deaf.strike, deaf.text = was
+
+
 def words():
+    names()
     r = chords.read
     for text, want in (("Ctrl+S", "ctrl s"), ("Strg+Umschalt+S", "ctrl shift s"), ("Ctrl+Maj+Z", "ctrl shift z"), ("shift + ctrl + n", "ctrl shift n"), ("Ctrl++", "ctrl plus"), ("Ctrl+-", "ctrl minus"), ("Entf", "delete"), ("Alt+F4", "alt f4"), ("ctrl+Page_Down", "ctrl pagedown"), ("ctrl+arrow left", "ctrl left"),
                        ("Ctrl+Y or F4", None), ("Grey +", None), ("Shift+[Grey +]", None), ("fn+s", None), ("", None), ("ctrl+\b", None), ("ctrl+\x1b", None)):

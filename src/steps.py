@@ -11,15 +11,64 @@ import threading
 
 JSON = json.JSONDecoder(strict=False)
 FORMS = "click|set|add|menu|key|point|scroll|type|look|done|ask|fail|answer|think|tab|go|open|window"
-KEY = re.compile(r"(?i)(?:(?:ctrl|control|alt|shift|win|cmd)\+)*(?:enter|return|tab|esc|escape|space|backspace|delete|del|home|end|insert|page_?up|page_?down|up|down|left|right|f\d{1,2}|\S)")
-LINE = re.compile(rf"^[ \t`>*-]*({FORMS})\b(?!\s*[:,.'’]?\s*$|['’-])(?=\s)|^[ \t`>*-]*(look|done)[ \t`.]*$", re.M)
+HOLD = r"(?i)\b(ctrl|control|alt|shift|win|cmd)\s*[+-]\s*(?=\S)"
+KEY = re.compile(r"(?i)(?:(?:ctrl|control|alt|shift|win|cmd)\+)*(?:enter|return|tab|esc|escape|space(?: ?bar)?|backspace|delete|del|home|end|insert|(?:page|pg)[_ ]?(?:up|down|dn)|(?:arrow[_ ]?)?(?:up|down|left|right)(?:[_ ]?arrow)?|f\d{1,2}|plus|minus|\S)")
+LINE = re.compile(rf"^[ \t`>*-]*({FORMS})(?:\b(?!\s*[:,.'’]?\s*$|['’-])(?=\s)|:(?=[ \t]*[\"“\[\d]))|^[ \t`>*-]*(look|done)[ \t`.]*$", re.M)
 OBJECT = re.compile(r"""[ \t`>*-]*\{\s*(["']?)(?:do|action)\1\s*:""")          # a step as JSON begins here
-UNQUOTED = re.compile(r'(?:[^"\n]++|"(?:[^"\\]|\\.)*+")*+', re.S)              # up to the end of the line, not counting line breaks inside quotes
+UNQUOTED = re.compile(r'(?:[^"\n]++|"(?:[^"\\]|\\.)*+")*', re.S)              # up to the end of the line, not counting line breaks inside quotes
 TOKEN = re.compile(r""""(?:[^"\\]|\\.)*+"?|'(?:[^'\\\n]|\\.)*+'(?=\s*[\]},:])|[\[\]{}]|\n\s*""", re.S)
+DRIVE = re.compile(r'[c-hC-H]:\\(?![nrt](?:[^a-z\d]|$))[^\\"]')               # a path whose backslashes were not doubled. A capital behind \n makes it a line break after all
+RUNG = re.compile(r"(?<!\\)((?:\\\\)*)\\(?=[bf])")         # \bword\b, \frac: nobody wants a backspace or a new page in a text, and typed, the first one takes letters away
+OPENS = re.compile(r"(?:[ (\n]|(?<!\\)(?:\\\\)*\\[nt])$")      # what stands in front of a quote that opens a word
+
+
+def quoted(raw):
+    """What stands behind an opening quote: where it ends, if it does, and the text. Models forget the backslash before quotes inside it, "He said "hi" to me":
+    one with a space or a new line before it and a letter behind it opens a word inside."""
+    out, at, within = "", 0, False
+    for m in re.finditer(r'\\.|"', raw, re.S):
+        n = m.start()
+        if m[0] != '"':
+            continue
+        if not within and not (re.match(r"\w", raw[n + 1:n + 2]) and OPENS.search(raw[max(0, n - 9):n])):
+            return n, out + raw[at:n]
+        within, out, at = not within, out + raw[at:n] + '\\"', n + 1
+    return None, out + raw[at:]
+
+
+def spelled(body):
+    """The text that is written with these letters. In a path like C:\\new each backslash is one, not the beginning of a line break, and one that means nothing in JSON is only itself."""
+    every = lambda: JSON.decode('"' + re.sub(r'\\(?!")', r"\\\\", body) + '"')
+    if DRIVE.match(body):
+        return every()
+    body = RUNG.sub(r"\1\\\\", body)
+    try:
+        return JSON.decode('"' + body + '"')
+    except ValueError:
+        if re.match(r"\\\\[\w.-]+\\\w", body):           # \\server\share
+            return every()
+        return JSON.decode('"' + re.sub(r'\\(\\|["/bfnrt]|u[0-9a-fA-F]{4})|\\', lambda m: m[0] if m[1] else "\\\\", body) + '"')
+
+
+def respelled(text):
+    """The same JSON with every text in it written as it should be."""
+    out = ""
+    while '"' in text:
+        before, _, text = text.partition('"')
+        end, body = quoted(text)
+        if end is None:
+            return out + before + '"' + text
+        out, text = out + before + json.dumps(spelled(body), ensure_ascii=False), text[end + 1:]
+    return out + text
 
 
 def text_at(s):
     """The quoted text that s begins with, and what stands behind it."""
+    if s[:1] == '"':
+        end, body = quoted(s[1:])
+        if end is None:
+            raise ValueError(s)
+        return spelled(body), s[end + 2:].strip()
     if s[:1] in "“”":                                       # some models put curly ones
         end = re.search(r"[“”]", s[1:])
         return s[1:end.start() + 1], s[end.end() + 1:].strip()
@@ -38,7 +87,7 @@ def checks(s):
             if out:
                 break
             raise ValueError(s)
-        if m := re.match(r"(shows|gone|address)\s*(?=[\"“])", s):
+        if m := re.match(r"(shows|gone|address)\s*:?\s*(?=[\"“])", s):
             value, s = text_at(s[m.end():])
             out.append({m[1]: value})
         elif m := re.match(r"changed \[?(\d+)\]?", s):
@@ -50,13 +99,14 @@ def checks(s):
         elif m := re.match(r"\[?(\d+)\]?\s*(?:=|is|has|shows)\s*(?=[\"“])", s):
             value, s = text_at(s[m.end():])
             out.append(dict(id=int(m[1]), value=value))
+        elif m := re.match(r"\[?(\d+)\]?\s*=\s*(-?\d+(?:[.,:]\d+)*%?)(?=[\s,]|$)", s):
+            out.append(dict(id=int(m[1]), value=m[2]))
+            s = s[m.end():].strip()
         elif s[0] == "[":
             value, size = JSON.raw_decode(s)
             out, s = out + value, s[size:].strip()
-        elif m := re.match(r"(?:say\s*)?(?=[\"“])", s):
+        elif say is None and (m := re.match(r"(?:say\s*)?(?=[\"“])", s)):       # some say it first and give the checks behind it
             say, s = text_at(s[m.end():])
-            if s:
-                raise ValueError(s)
         else:
             raise ValueError(s)
     return out, say
@@ -64,18 +114,30 @@ def checks(s):
 
 def short(line):
     """A step from its short form. ValueError if it is not one."""
-    do, _, rest = line.strip().strip("`").strip().partition(" ")
-    rest = rest.strip()
+    line = line.strip().strip("`").strip()
+    try:
+        return shortest(line)
+    except ValueError:
+        if not re.search(r"[\w\"”\]]\s*[.,;]$", line):            # click 5. is click 5
+            raise
+        return shortest(line[:-1].strip())
+
+
+def shortest(line):
+    do, _, rest = line.partition(" ")
+    do, rest = do.removesuffix(":"), rest.strip()
     if do == "click" and (m := re.fullmatch(r"\[?(\d+)\]?(?:\s*(?:#|//|\(|\").*)?", rest)):
         return dict(do=do, id=int(m[1]))
     if do in ("click", "set", "add") and rest[:1] in ("\"", "\u201c", "\u201d"):       # what is not on the screen yet, by its name
         name, rest = text_at(rest)
-        value, more = text_at(re.sub(r"^(?:=|:|to\b)\s*", "", rest)) if do != "click" else ("", rest)
+        value, more = text_at(re.sub(r"^(?:=|:|,|to\b)\s*", "", rest)) if do != "click" else ("", rest)
         if not name.strip() or more:
             raise ValueError(line)
         return dict(do="click", name=name) if do == "click" else dict(do="set", name=name, value=value, **(dict(add=True) if do == "add" else {}))
-    if do in ("set", "add") and (m := re.match(r"\[?(\d+)\]?\s*(?:=|:|to\b)?\s*", rest)) and rest[m.end():]:
+    if do in ("set", "add") and (m := re.match(r"\[?(\d+)\]?\s*(?:=|:|,(?=\s*[\"“„'])|to\b)?\s*", rest)) and rest[m.end():]:
         value = rest[m.end():]
+        if other := re.fullmatch(r"'((?:[^'\n]|(?<=\w)'(?=\w))*)'|„([^“”\"\n]*)[“”]", value):       # quotes of another kind are not part of the text either
+            return dict(do="set", id=int(m[1]), value=other[1] if other[1] is not None else other[2], **(dict(add=True) if do == "add" else {}))
         if value[0] in "\"“":
             value, more = text_at(value)
             if more:
@@ -83,21 +145,30 @@ def short(line):
         return dict(do="set", id=int(m[1]), value=value, **(dict(add=True) if do == "add" else {}))
     if do == "menu" and rest:
         m = re.match(r"\[?(\d+)\]?\s*[:,]\s*", rest)         # the menu of a control
-        return dict(do=do, **(dict(id=int(m[1])) if m else {}), path=[p.strip().strip('"') for p in rest[m.end() if m else 0:].split(">")])
-    if do == "key" and KEY.fullmatch(rest.strip('"')):
-        return dict(do=do, keys=rest.strip('"'))
+        names = rest[m.end() if m else 0:]
+        if names[:1] == "[":
+            names = JSON.decode(names)
+            if not all(isinstance(p, str) for p in names):
+                raise ValueError(line)
+        return dict(do=do, **(dict(id=int(m[1])) if m else {}), path=[p.strip().strip('"') for p in (re.split("[>→]", names) if isinstance(names, str) else names)])
+    if do == "key" and KEY.fullmatch(keys := re.sub(HOLD, r"\1+", rest.strip('"'))):          # "Ctrl-S" and "ctrl + s" as well
+        return dict(do=do, keys=keys)
     if do == "scroll" and (m := re.fullmatch(r"(up|down|top|bottom)(?: (?:at )?\[?(\d+)\]?)?", rest)):
         return dict(do=do, way=m[1], **(dict(id=int(m[2])) if m[2] else {}))
+    if do == "scroll" and (m := re.fullmatch(r"to (?:the )?(top|bottom)", rest)):
+        return dict(do=do, way=m[1])
     if do == "scroll" and re.match(r"to |[\"“]", rest):
         value, more = text_at(rest.removeprefix("to ").strip())
         if value and not more:
             return dict(do=do, to=value)
     if do == "look" and not rest:
         return dict(do=do)
+    if do == "look" and rest == "wait":
+        return dict(do=do, wait=True)
     if do == "done":
         expect, say = checks(rest)
         return dict(do=do, expect=expect, **(dict(say=say) if say is not None else {}))
-    if do == "think" and rest in ("nothing", "window", "picture", "web"):
+    if do == "think" and (rest := rest.strip('"')) in ("nothing", "window", "picture", "web"):
         return dict(do=do, needs=rest)
     if do == "point" and (m := re.search(r"[\"”]\s*(?:(?:at\s*)?[\[(]?(\d+)\s*,\s*(\d+)[\])]?|\[?(\d+)\]?)$", rest)):      # with its number, or its place in the picture
         value, _ = text_at(rest[:m.start() + 1])
@@ -109,6 +180,8 @@ def short(line):
     if do in ("go", "open", "tab", "window"):
         step = dict(do=do)
         if do in ("go", "open"):
+            if do == "go" and (m := re.match(r"(?:to\s+)?(?:(https?://[^\s\"“”]+)(?=\s|$)|(?=[\"“]))", rest)):        # an address is one also without quotes
+                rest = (json.dumps(m[1]) if m[1] else "") + rest[m.end():]
             step["url" if do == "go" else "app"], rest = text_at(rest)
         elif m := re.match(r"\[?(\d+)\]?(?:\s*(?:of|in)\s+(?:window\s+)?(\d+))?\s*", rest):
             step.update(dict(window=int(m[1])) if do == "window" else dict(id=int(m[1]), **(dict(window=int(m[2])) if m[2] else {})))
@@ -151,6 +224,8 @@ def brief(step):
         out = f"point {q(str(step['target']))} " + (str(step["id"]) if "id" in have else ",".join(map(str, step["at"])))
     elif do == "look" and not have:
         out = "look"
+    elif do == "look" and have == {"wait"} and step["wait"] is True:
+        out = "look wait"
     elif do in ("ask", "fail", "answer") and have == {"say"}:
         out = do + say
     elif do == "think" and have == {"needs"}:
@@ -211,6 +286,14 @@ def wording(text, brief):
     return re.sub(r"⟦(.*?)¦(.*?)⟧", lambda m: m[2 if brief else 1], text, flags=re.S)
 
 
+def is_step(line):
+    """Can this line of a text be a step, because the quote before it was forgotten? "- add milk" and "look at the sea" are only text."""
+    try:
+        return bool(LINE.search(line) and short(line.strip(" \t`>*-")))
+    except (ValueError, AttributeError, IndexError, TypeError):
+        return False
+
+
 class Flow:
     """A long text that is still being written. It can be typed while it comes in, instead of a silence and then all of it at once."""
     LONG = 50                               # letters; anything shorter is finished before the box is ready for it
@@ -259,30 +342,36 @@ class Flow:
 
 def inside(raw, last=False):
     """The text behind an opening quote, as far as it can be read already, and where it ends, if it does."""
-    body = re.match(r'(?:[^"\\]|\\.)*', raw, re.S)[0]
-    end = len(body) + 1 if raw[len(body):len(body) + 1] == '"' else None
-    behind = raw[len(body):]
+    end = quoted(raw)[0]
+    if end is not None and end == len(raw) - 1 and not last and OPENS.search(raw[-10:-1]):
+        raw, end = raw[:-1], None                           # it can also open a word inside: the next letter tells
+    body, end = raw[:end], None if end is None else end + 1
     lines = body.split("\n")                                # a forgotten quote: the text is over where the next step begins
     for n in range(1, len(lines)):
         if n == len(lines) - 1 and end is None and not last:
             body = "\n".join(lines[:n])                     # the line is not whole yet, so nobody knows what it is
-        elif LINE.search(lines[n]) or re.match(r'\{\s*"\w+"\s*:', lines[n].strip()) or n == len(lines) - 1 and (lines[n].strip() == "{" or re.search(r"\w\s+$", lines[n]) and LINE.search(lines[n] + '"x"')):
+        elif is_step(lines[n]) or re.match(r'\{\s*"\w+"\s*:', lines[n].strip()) or n == len(lines) - 1 and (lines[n].strip() == "{" or re.search(r"\w\s+$", lines[n]) and is_step(lines[n] + '"x"')):
             body = "\n".join(lines[:n])
             end = len(body)
             break
-        elif lines[n].strip() == "{" and not "".join(lines[n + 1:]).strip():         # the bracket of an object over several lines, if a name stands behind it
+        elif lines[n].strip() == "{":                       # the first key may look like a quoted word inside the text to quoted()
+            behind = raw[len("\n".join(lines[:n + 1])):].lstrip()
             named = re.match(r'"\w+"\s*:', behind)
             if named or not last and re.fullmatch(r'(?:"(?:\w+(?:"\s*)?)?)?', behind):     # or can still come
                 body = "\n".join(lines[:n])
                 end = len(body) if named else None
                 break
+    body = quoted(body)[1]
     if end is None:
         body = re.sub(r"(?<!\\)((?:\\\\)*)\\(?:u[0-9a-fA-F]{0,3})?$", r"\1", body)
-    try:
-        text = JSON.decode('"' + body + '"')
-    except ValueError:
-        text = JSON.decode('"' + re.sub(r'\\(\\|["/bfnrt]|u[0-9a-fA-F]{4})|\\', lambda m: m[0] if m[1] else "\\\\", body) + '"')
+    text = spelled(body)
     return text[:-1] if end is None and "\ud800" <= text[-1:] <= "\udbff" else text, end
+
+
+def whole_object(text):
+    """The JSON that text begins with, and how long it is."""
+    step, size = JSON.raw_decode(text)
+    return JSON.decode(respelled(text[:size])) if DRIVE.search(text[:size]) or RUNG.search(text[:size]) else step, size
 
 
 def mend(line):
@@ -338,7 +427,7 @@ class Steps:
     lines, or all of them in a list. A step that cannot be read is passed on as one, so that nothing after it runs: a step that is left out
     without a word turns "select the row, delete it" into "delete whatever is selected"."""
     START = re.compile(r'\{\s*(?:(["\'])\w+\1|do|action)\s*:')
-    POUR = re.compile(r'^[ \t`>*-]*(?:(set|add)\s+\[?(\d+)\]?\s*(?:=|:|to\b)?|type)\s*"', re.M)
+    POUR = re.compile(r'^[ \t`>*-]*(?:(set|add):?\s+\[?(\d+)\]?\s*(?:=|:|,|to\b)?|type:?)\s*"', re.M)
     POUR_JSON = re.compile(r'\{\s*"do"\s*:\s*"(?:(set)"\s*,(?:\s*"name"\s*:\s*(?P<name>"(?:[^"\\]|\\.)*")\s*,)?\s*"id"\s*:\s*(\d+)\s*,\s*"value"|type"\s*,\s*"text")\s*:\s*"')
 
     def __init__(self):
@@ -346,7 +435,7 @@ class Steps:
         self.flow, self.rest, self.late = None, False, False      # the step whose text is still coming in; is the end of its line still to come
 
     def add(self, text):
-        self.text += text
+        self.text += text.replace("\r", "")
         if self.flow and not self.poured():
             return []
         if self.rest:
@@ -376,16 +465,18 @@ class Steps:
         if end is None and not last:
             return False
         rest = self.text[end:] if end is not None else ""
-        whole = self.late and end is not None and self.text[end - 1:end] == '"'
+        shut = end is not None and self.text[end - 1:end] == '"'
+        whole = self.late and shut
         after = self.following(rest, last) if whole else None                       # its bracket is forgotten, and the next step begins
-        if whole and "}" not in rest and after is None and not last:
+        if shut and ("}" if whole else "\n") not in rest and after is None and not last:
             return False
+        more = shut and not re.match(r"\s*(?:[,}\]]|$)" if whole else r"[ \t`.,;]*(?:\n|$)", rest)      # a 6" pipe: that quote was not the end, and half a text must not be sent as if it were all of it
         if whole:
             tail, _, rest = rest.partition("}") if after is None else (rest[:after], "", rest[after:])
             if re.search(r'"add"\s*:\s*true', tail):
                 self.flow["add"] = True
         self.flow.pop("late", None)
-        flow.end()
+        flow.end("the text stopped at a quote in the middle of it. Look at how far it came, and write \\\" for a quote inside a text" if more else "")
         self.flow[key], self.flow = text, None
         self.text = rest
         self.rest = not whole and not rest.startswith("\n")
@@ -441,6 +532,12 @@ class Steps:
                 if over:
                     return t.start() + 1
 
+    @staticmethod
+    def depth(text):
+        """How many brackets are still open."""
+        bare = re.sub(r'"(?:[^"\\]|\\.)*"', "", text, flags=re.S)
+        return sum(map(bare.count, "[{")) - sum(map(bare.count, "]}"))
+
     def take(self, last):
         out = []
         while True:
@@ -458,14 +555,14 @@ class Steps:
                 self.text = self.text[plain.start() + len(line) + 1:]
                 try:
                     out.append(short(line.strip(" \t`>*-")))
-                except (ValueError, AttributeError):
+                except (ValueError, AttributeError, IndexError, TypeError):
                     out.append(dict(do="unreadable " + " ".join(line.split())[:80]))
                 continue
             if not m and not last:                  # a whole object needs no end of the line: it is run a word earlier
                 m = self.START.search(self.text)
                 if m and not LINE.search(self.text[:m.start()]):
                     try:
-                        step, size = JSON.raw_decode(self.text[m.start():])
+                        step, size = whole_object(self.text[m.start():])
                     except (ValueError, RecursionError):
                         step = None
                     if isinstance(step, dict) and "do" in step:
@@ -480,7 +577,7 @@ class Steps:
                 return out
             body = done[m.start():]
             try:
-                step, size = JSON.raw_decode(body)
+                step, size = whole_object(self.text[m.start():])       # also over several lines, the last bracket is enough
             except (ValueError, RecursionError):            # the second: a model that writes nothing but brackets
                 size = self.reach(body)
                 if not last and size is None:
@@ -488,13 +585,14 @@ class Steps:
                     self.all += out
                     return out
                 size = len(body) if size is None else size
-                try:
-                    step = json.loads(mend(body[:size].strip().strip("`").strip()))
-                except (ValueError, RecursionError):
+                raw, step = body[:size].strip().strip("`").strip(), None
+                cut = last and size == len(body) and re.search(r":\s*\d+$", raw)         # it broke off in a number: that was 1, or 12
+                for way in () if cut else (lambda: whole_object(mend(raw))[0], lambda: whole_object(mend(respelled(raw)))[0], lambda: loosely(mend(raw))):
                     try:
-                        step = loosely(mend(body[:size].strip().strip("`").strip()))
+                        step = way()
                         json.dumps(step)                    # {{"shows": "x"}} is a set to Python, and nothing after this could write that down
-                    except (ValueError, SyntaxError, MemoryError, TypeError):
+                        break
+                    except (ValueError, SyntaxError, MemoryError, TypeError, RecursionError):
                         step = None
             self.text = self.text[m.start() + size:]
             if isinstance(step, dict) and "do" not in step:         # {"steps": [...]}

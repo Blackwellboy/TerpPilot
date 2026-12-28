@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><title>A web shop, material cards with shadows</title>
+<style>
+:root{--bg:#f1f3f4;--card:#fff;--fg:#202124;--dim:#5f6368;--on:#00796b;--ink:#fff;--chip:#e0e3e5;--pick:#b2dfdb;--shade:rgba(0,0,0,.24)}
+.dark{--bg:#121212;--card:#1f1f1f;--fg:#e6e6e6;--dim:#a0a0a0;--on:#80cbc4;--ink:#00332e;--chip:#333;--pick:#1d4f4a;--shade:#000}
+*{box-sizing:border-box}body{margin:0;width:1000px;height:640px;overflow:hidden;background:var(--bg);color:var(--fg);font:14px "Liberation Sans",sans-serif}
+svg{display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+header{height:64px;background:#00695c;color:#fff;display:flex;align-items:center;gap:14px;padding:0 16px;box-shadow:0 2px 6px var(--shade)}header h1{font-size:20px;font-weight:500;margin:0 20px 0 0}.i{padding:8px;position:relative}
+header input{flex:1;height:40px;border:0;border-radius:4px;background:rgba(255,255,255,.18);color:#fff;font:16px "Liberation Sans";padding:0 16px}header input::placeholder{color:#e0f2f1}
+.badge{position:absolute;right:0;top:0;width:17px;height:17px;border-radius:50%;background:#ffb300;color:#222;font-size:11px;font-weight:700;display:grid;place-items:center}
+.chips{display:flex;gap:8px;padding:14px 16px 12px;align-items:center}.chips div{height:32px;border-radius:16px;background:var(--chip);padding:0 14px;display:flex;gap:6px;align-items:center}.chips .now{background:var(--pick)}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;padding:0 16px}.card{background:var(--card);border-radius:6px;box-shadow:0 1px 4px var(--shade);height:246px;position:relative;overflow:hidden}
+.pic{height:112px;display:grid;place-items:center}.card h2{font-size:15px;font-weight:400;margin:10px 12px 3px}.card h2+div{margin:0 12px;color:var(--dim);font-size:13px}.price{margin:7px 12px;font-size:17px;font-weight:700}
+.add{position:absolute;left:8px;bottom:8px;height:34px;padding:0 10px;color:var(--on);font-weight:700;font-size:13px;letter-spacing:.6px;display:flex;align-items:center}.heart{position:absolute;right:8px;bottom:8px;color:var(--dim)}
+.fab{position:absolute;right:26px;bottom:22px;width:56px;height:56px;border-radius:50%;background:var(--on);color:var(--ink);display:grid;place-items:center;box-shadow:0 4px 10px var(--shade)}
+</style>
+<header><div class="i" data-is="Icon" data-name="menu"><svg width="20" height="20"><path d="M2 5h16M2 10h16M2 15h16"/></svg></div><h1>Pots and Leaves</h1><input placeholder="Search plants" data-is="Edit" data-name="Search plants">
+<div class="i" data-is="Icon" data-name="account"><svg width="22" height="22"><circle cx="11" cy="7" r="4"/><path d="M3 20c1-7 15-7 16 0"/></svg></div><div class="i" data-is="Icon" data-name="cart"><svg width="22" height="22"><path d="M1 3h3l3 11h10l3-8H5"/><circle cx="8" cy="18" r="1.5"/><circle cx="16" cy="18" r="1.5"/></svg><span class="badge">3</span></div></header>
+<div class="chips"><div class="now" data-is="Button">All plants</div><div data-is="Button">Shade</div><div data-is="Button">Pet safe</div><div data-is="Button">Under $20</div><div data-is="Button">Large</div><span style="margin-left:auto;color:var(--dim)">Sort by</span><div data-is="Button" data-name="Popular">Popular<svg width="10" height="10"><path d="M1 3l4 4 4-4"/></svg></div></div>
+<div class="grid" id="grid"></div>
+<div class="fab" data-is="Icon" data-name="chat"><svg width="24" height="24"><path d="M3 4h18v13H10l-5 4v-4H3z"/></svg></div>
+<script>
+document.getElementById("grid").innerHTML = [["Snake plant","Needs little light","$18.50","#a5d6a7","#2e7d32"],["Boston fern","Likes it damp","$14.00","#c5e1a5","#558b2f"],["Rubber tree","120 cm tall","$49.90","#b0bec5","#1b5e20"],["Jade plant","Water monthly","$9.75","#ffccbc","#388e3c"],["Peace lily","White flowers","$22.00","#d1c4e9","#33691e"],["Clay pot","22 cm wide","$7.20","#ffe0b2","#bf5b2c"],["Watering can","Holds 2 litres","$16.40","#b3e5fc","#00838f"],["Potting soil","Bag of 10 litres","$5.95","#d7ccc8","#5d4037"]]
+  .map(([name, about, price, back, leaf], i) => `<div class="card"><div class="pic" style="background:${back}"><svg width="80" height="90" style="fill:${leaf};stroke:none">${i < 5 ? '<path d="M40 60C10 50 10 25 18 8 34 20 42 36 40 60zM40 60C70 52 72 30 62 14 46 24 38 40 40 60z"/><path d="M24 60h32l-5 26H29z" fill="#8d5a3b"/>' : '<path d="M14 24h52l-8 54H22z"/>'}</svg></div><h2><span data-is="Text">${name}</span></h2><div>${about}</div><div class="price">${price}</div><div class="add" data-is="Button">ADD TO CART</div><div class="i heart"${i < 7 ? ' data-is="Icon" data-name="favourite"' : ""}><svg width="18" height="18"><path d="M9 16C-3 8 4 0 9 5c5-5 12 3 0 11z"/></svg></div></div>`).join("")
+</script>

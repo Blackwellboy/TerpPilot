@@ -1,0 +1,38 @@
+# Ctrl+w, resize and skew, is not possible here: that shortcut closes things elsewhere. The keys are the ones Microsoft lists in PowerToys' Shortcut Guide.
+name = "Paint"
+exe = ["mspaint.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/microsoft/PowerToys/main/src/modules/ShortcutGuide/ShortcutGuide.Ui/Assets/ShortcutGuide/Manifests/Microsoft.Paint.en-US.yml"]
+note = "Ctrl+w opens Resize and Skew here, it does not close anything. Resize stretches the picture; image properties change only the size of the canvas. Ctrl+shift+i inverts the colors, not the selection. A text can be changed only until you click outside its box: after that it is part of the picture."
+
+[[do]]
+say = ["open the image properties", "show the image properties", "change the canvas size"]
+keys = "ctrl+e"
+told = "Opened the image properties"
+
+[[do]]
+say = ["crop to the selection", "crop the picture to the selection"]
+keys = "ctrl+shift+x"
+told = "Cropped to the selection"
+
+[[do]]
+say = ["invert the colors", "invert the colours"]
+keys = "ctrl+shift+i"
+told = "Inverted the colors"
+
+[[do]]
+say = ["choose the text tool", "pick the text tool", "switch to the text tool"]
+keys = "ctrl+t"
+told = "Chose the text tool"
+
+[[do]]
+say = ["toggle the gridlines", "switch the gridlines"]
+keys = "ctrl+g"
+told = "Toggled the gridlines"
+toggle = true
+
+[[do]]
+say = ["toggle the rulers", "switch the rulers"]
+keys = "ctrl+r"
+told = "Toggled the rulers"
+toggle = true

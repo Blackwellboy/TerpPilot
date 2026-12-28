@@ -1,0 +1,55 @@
+name = "Visio"
+exe = ["visio.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/microsoft/PowerToys/main/src/modules/ShortcutGuide/ShortcutGuide.Ui/Assets/ShortcutGuide/Manifests/Microsoft.Visio.en-US.yml"]
+note = "Many keys differ from Word: ctrl+h flips a shape and does not replace, ctrl+l and ctrl+r rotate it, ctrl+j flips it upside down. Typing while a shape is selected replaces its text. After drawing with the connector or text tool, go back to the pointer tool before you move shapes. Ctrl+shift+w fits the page in the window here."
+
+[[do]]
+say = ["choose the pointer tool", "switch to the pointer tool", "go back to the pointer tool"]
+keys = "ctrl+1"
+told = "Chose the pointer tool"
+
+[[do]]
+say = ["choose the text tool", "switch to the text tool"]
+keys = "ctrl+2"
+told = "Chose the text tool"
+
+[[do]]
+say = ["choose the connector tool", "switch to the connector tool"]
+keys = "ctrl+3"
+told = "Chose the connector tool"
+
+[[do]]
+say = ["group these shapes", "group the shapes"]
+keys = "ctrl+g"
+told = "Grouped the shapes"
+
+[[do]]
+say = ["ungroup these shapes", "ungroup the shapes"]
+keys = "ctrl+shift+u"
+told = "Ungrouped the shapes"
+
+[[do]]
+say = ["bring this shape to the front", "bring the shape to the front"]
+keys = "ctrl+shift+f"
+told = "Brought the shape to the front"
+
+[[do]]
+say = ["put this shape at the back", "move this shape to the back"]
+keys = "ctrl+shift+b"
+told = "Put the shape at the back"
+
+[[do]]
+say = ["align these shapes", "align the shapes"]
+keys = "f8"
+told = "Opened the choices for aligning"
+
+[[do]]
+say = ["flip this shape horizontally", "flip the shape horizontally"]
+keys = "ctrl+h"
+told = "Flipped the shape horizontally"
+
+[[do]]
+say = ["flip this shape vertically", "flip the shape vertically"]
+keys = "ctrl+j"
+told = "Flipped the shape vertically"

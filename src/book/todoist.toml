@@ -1,0 +1,22 @@
+name = "Todoist"
+says = ["todoist"]
+site = ["app.todoist.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/Doist/todoist-cli/main/src/commands/view.ts",
+  "https://raw.githubusercontent.com/Doist/todoist-cli/main/skills/todoist-cli/SKILL.md",
+  "https://raw.githubusercontent.com/raycast/extensions/main/extensions/todoist/src/home.tsx",
+]
+note = "Quick add reads one line: dates in plain words (tomorrow at 2pm), p1 (highest) to p4, #Project, @label, /Section, +Person. A #, @ or / in the task's own name can be read as one of these: check the result."
+
+[[place]]
+say = ["today", "today view", "tasks for today", "tasks today"]
+url = "https://app.todoist.com/app/today"
+
+[[place]]
+say = ["upcoming", "upcoming view", "upcoming tasks"]
+url = "https://app.todoist.com/app/upcoming"
+
+[[place]]
+say = ["inbox"]
+url = "https://app.todoist.com/app/inbox"

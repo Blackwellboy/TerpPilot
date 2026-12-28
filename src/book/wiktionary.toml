@@ -1,0 +1,31 @@
+name = "Wiktionary"
+says = ["wiktionary"]
+site = ["en.wiktionary.org"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://raw.githubusercontent.com/wikimedia/mediawiki/master/languages/messages/MessagesEn.php",
+  "https://raw.githubusercontent.com/wikimedia/mediawiki/master/includes/Specials/SpecialSearch.php",
+]
+note = "One page holds a spelling in every language: look for the heading of the right one. The search box opens a page at once when a title matches; for a list of results: en.wiktionary.org/w/index.php?search=WORDS&fulltext=1."
+
+[[place]]
+say = ["random word", "random entry", "random page"]
+url = "https://en.wiktionary.org/wiki/Special:Random"
+
+[[place]]
+say = ["watchlist"]
+url = "https://en.wiktionary.org/wiki/Special:Watchlist"
+
+[[place]]
+say = ["recent changes"]
+url = "https://en.wiktionary.org/wiki/Special:RecentChanges"
+
+[[find]]
+say = ["words", "entries", "definitions"]
+url = "https://en.wiktionary.org/w/index.php?search={}"
+main = true
+
+[[find]]
+say = ["full text"]
+url = "https://en.wiktionary.org/w/index.php?search={}&fulltext=1"

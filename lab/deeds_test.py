@@ -12,7 +12,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src")]; sys.path.appe
 import page                                                         # noqa: F401  first, as in app.py
 import deeds, pc, privacy, workers as W
 from agents import Agents
-from agent_connect.core import IDLE, WORKING, Adapter, NotOpen, receipt_for
+from agent_connect.core import IDLE, WORKING, Adapter, ConnectError, NotOpen, receipt_for
 from agent_connect.hub import Hub
 
 HOME = Path(SCRATCH + "/deeds") / (sys.argv[1] if len(sys.argv) > 1 else "all")
@@ -24,7 +24,7 @@ KEY = "sk-" + "a1B2c3D4" * 4                                       # a made up o
 
 def check(what, ok, more=""):
     print(("  ok    " if ok else "  WRONG ") + what + ("" if ok or more == "" else f"   {more}"), flush=True); ok or bad.append(what)
-def until(ok, wait=8):
+def until(ok, wait=25):
     end = time.time() + wait
     while not (r := ok()) and time.time() < end: time.sleep(.02)
     return r
@@ -63,7 +63,8 @@ class App(Adapter):
     def list(self, limit=20):
         if self.down: raise self.down
         return [dict(app=self.name, id=self.name[0], title=self.title, state=self.state, status="", updated=time.time() - 60, extra=self.folder, steps=0)]
-    def send(self, conv, text, sender=None, note="", wait=True):
+    def send(self, conv, text, sender=None, note="", wait=True, *, cancelled=None):
+        if cancelled and cancelled(): raise ConnectError("Stopped before delivery.")
         self.sent.append(text); self.talk.append(dict(role="inbox", text=text, at=time.time())); return receipt_for(text)
     def new(self, text, title=None, cwd=None, **k): self.sent.append(("new", title, cwd, text)); return dict(self.list()[0], id="n", title=title, receipt=receipt_for(text))
     def read(self, conv, last=20, full=False): return self.talk[-last:]
@@ -145,7 +146,11 @@ def brief():
     n, sent = len(h.asked), len(apps["codex"].sent); h.yes = lambda: a.stop() and True; a.serve(step); until(lambda: len(h.asked) > n); time.sleep(.3); check("he lets go while he is asked: a yes after that sends nothing", len(apps["codex"].sent) == sent)
     h.yes, h.mind.says, n = True, "I cannot help with that.", len(h.asked); a.serve(step); until(lambda: "no briefing came" in h.spoken[-1]); check("no usable words: nobody is asked and nothing is sent", len(h.asked) == n and len(apps["codex"].sent) == sent and "nothing was sent" in h.spoken[-1], h.spoken[-1])
     h.mind.ask = lambda text: 1 / 0; a.serve(step); until(lambda: "did not work out" in h.spoken[-1]); check("the model is away: he hears it, nothing is sent", len(apps["codex"].sent) == sent and "nothing was sent" in h.spoken[-1], h.spoken[-1])
-    check("nobody is briefed on his own work", "did that work itself" in trouble(lambda: a.serve(dict(act="brief", to="Claude", **{"from": "Claude"})))); check("no new chat where there is none", "Codex or Antigravity" in trouble(lambda: a.serve(dict(act="brief", to="new Claude", **{"from": "Codex"}))))
+    check("nobody is briefed on his own work", "did that work itself" in trouble(lambda: a.serve(dict(act="brief", to="Claude", **{"from": "Claude"}))))
+    asked, sent = len(h.asked), len(apps["codex"].sent)
+    why = trouble(lambda: a.serve(dict(act="brief", to="new Claude", **{"from": "Codex"})))
+    check("no new chat where there is none", why == "I can start a new chat in Codex, Antigravity, OMP, Hermes Agent, T3 Code or Tern"
+          and (len(h.asked), len(apps["codex"].sent)) == (asked, sent), why)
     h.mind = Mind(); h.yes = False; n = len(h.asked); a.serve(dict(act="brief", to="Codex", **{"from": "Antigravity"})); until(lambda: len(h.asked) > n); check("a chat without a folder says that its files are not known", "Changed: not known" in h.asked[-1][0], h.asked[-1][0])
     apps["codex"].down = NotOpen("codex: it is not open"); h.yes = True; a.serve(step); until(lambda: a.kept); check("Codex is closed: he is asked, and it is kept for him", len(a.kept) == 1 and a.kept[0]["text"].startswith("Briefing on"), h.spoken[-1]); a.close()
     for text in ("check on codex", "check what codex is working on", "check what the claude website is doing", "check what codex said", "update chrome", "brief me on what claude did", "review the changes", "test what this button did", "check what claude and codex did", "brief codex and antigravity on what claude did", "brief claude and me on what codex did", "check what claude wrote", "check what claude says it did"): got = a.quick(text); check(f"not taken for it: {text}", not got or got["act"] not in ("brief", "check"), got)

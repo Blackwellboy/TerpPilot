@@ -243,6 +243,9 @@ def _busy_step(step: dict) -> bool:
 
 # --------------------------------------------------------------------------- client
 
+DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))       # the app is on this PC: its key and the chats are no business of a company's proxy
+
+
 class Agy:
     """High-level client. Every method talks to the live app; nothing is cached across calls."""
 
@@ -259,7 +262,7 @@ class Agy:
             data=json.dumps(body or {}).encode(),
             headers={"Content-Type": "application/json", "x-codeium-csrf-token": self.hub._csrf})
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with DIRECT.open(req, timeout=timeout) as r:
                 raw = r.read()
         except urllib.error.HTTPError as e:
             detail = self._redact(e.read()[:300].decode(errors="replace"))
@@ -275,11 +278,14 @@ class Agy:
             raise AgyError("cannot locate Antigravity's language_server binary; set AGY_LS_EXE to its path")
         return [exe]
 
-    def agentapi(self, *args: str, timeout: float = 120.0) -> str:
+    def agentapi(self, *args: str, timeout: float = 120.0, cancelled=None) -> str:
         env = dict(os.environ, ANTIGRAVITY_LS_ADDRESS=f"127.0.0.1:{self.hub.port}",
                    ANTIGRAVITY_CSRF_TOKEN=self.hub._csrf)
         try:
-            r = subprocess.run([*self._agentapi_argv(), "agentapi", *args], env=env, capture_output=True,
+            command = [*self._agentapi_argv(), "agentapi", *args]
+            if cancelled and cancelled():
+                raise AgyError("Stopped, so nothing was sent.")
+            r = subprocess.run(command, env=env, capture_output=True,
                                text=True, encoding="utf-8", errors="replace", timeout=timeout,
                                creationflags=_NO_WINDOW)
         except (OSError, subprocess.TimeoutExpired) as e:
@@ -348,8 +354,9 @@ class Agy:
                                      text=_clip(text, full), status="DONE", tools=[], sender=""))
         return rows
 
-    def read(self, ident: str, last: int = 20, only: Optional[List[str]] = None, full: bool = False) -> dict:
-        conv = self.resolve(ident)
+    def read(self, ident: str | dict, last: int = 20, only: Optional[List[str]] = None, full: bool = False) -> dict:
+        """Only a search string can match a title or prefix. A selected chat must still exist by ID."""
+        conv = self.summary(ident["id"]) if isinstance(ident, dict) else self.resolve(ident)
         try:
             steps = [n for i, s in enumerate(self.raw_steps(conv["id"])) if (n := normalize(s, i, full))]
             source = "rpc"
@@ -370,20 +377,34 @@ class Agy:
         return dict(sent_to=conv["id"], title=conv["title"], chars=len(text))
 
     def new(self, prompt: str, model: Optional[str] = None, title: Optional[str] = None,
-            folder: Optional[str] = None) -> dict:
+            folder: Optional[str] = None, *, cancelled=None) -> dict:
         check_text(prompt)
+        if cancelled and cancelled():
+            raise AgyError("Stopped, so nothing was sent.")
         if model:                                       # only the command knows its model names
             args = ["new-conversation", f"--model={model}"] + ([f"--title={title}"] if title else [])
-            out = self.agentapi(*args, "--", prompt)
+            options = {"cancelled": cancelled} if cancelled is not None else {}
+            out = self.agentapi(*args, "--", prompt, **options)
             m = _UUID_RE.search(out)
             return dict(id=m.group(0) if m else "", output=out)
         default = (self.rpc("GetCascadeModelConfigData").get("defaultOverrideModelConfig") or {}).get("modelOrAlias")
+        if cancelled and cancelled():
+            raise AgyError("Stopped, so nothing was sent.")
         cid = self.rpc("StartCascade", {"source": "CORTEX_TRAJECTORY_SOURCE_AGENT_API",
                                         "workspaceUris": [folder] if folder else []}, timeout=30)["cascadeId"]
-        self.rpc("SendUserCascadeMessage", {"cascadeId": cid, "items": [{"text": prompt}], "cascadeConfig": {
-            "plannerConfig": {"conversational": {}, "requestedModel": default}}}, timeout=30)
-        if title:
-            self.rpc("UpdateConversationAnnotations", {"cascadeId": cid, "annotations": {"title": title}, "mergeAnnotations": True})
+        if cancelled and cancelled():
+            raise AgyError("Stopped before sending the message. Antigravity opened a chat.")
+        try:
+            self.rpc("SendUserCascadeMessage", {"cascadeId": cid, "items": [{"text": prompt}], "cascadeConfig": {
+                "plannerConfig": {"conversational": {}, "requestedModel": default}}}, timeout=30)
+        except AgyGone:
+            # Discovery may retry an operation only before it has created a chat.
+            raise AgyError("Antigravity opened a chat but disconnected. Check the chat before sending again.") from None
+        if title and not (cancelled and cancelled()):
+            try:
+                self.rpc("UpdateConversationAnnotations", {"cascadeId": cid, "annotations": {"title": title}, "mergeAnnotations": True})
+            except AgyError:
+                pass    # the message was accepted; never replay it for a missing title
         return dict(id=cid, output="")
 
     def delete(self, cid: str) -> None:

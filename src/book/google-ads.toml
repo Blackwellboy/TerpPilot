@@ -1,0 +1,44 @@
+# Only pages to look at.
+name = "Google Ads"
+says = ["google ads"]
+site = ["ads.google.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/PostHog/posthog/master/products/marketing_analytics/backend/hogql_queries/marketing_recommendations.py",
+  "https://raw.githubusercontent.com/woocommerce/google-listings-and-ads/develop/js/src/utils/urls.js",
+  "https://raw.githubusercontent.com/woocommerce/google-listings-and-ads/develop/js/src/components/eu-political-declaration/modal.js",
+  "https://raw.githubusercontent.com/woocommerce/google-listings-and-ads/develop/js/src/notifications-system/useNotificationsSystemMap.js",
+]
+note = "These are live campaigns that cost money: change nothing the user has not named, and apply no recommendation. Search terms, what people really typed, are a page of their own next to the keywords. Check which account is open before reading out numbers."
+
+[[place]]
+say = ["overview"]
+url = "https://ads.google.com/aw/overview"
+
+[[place]]
+say = ["campaigns", "campaign list"]
+url = "https://ads.google.com/aw/campaigns"
+
+[[place]]
+say = ["ads list"]
+url = "https://ads.google.com/aw/ads"
+
+[[place]]
+say = ["keywords", "search keywords"]
+url = "https://ads.google.com/aw/keywords"
+
+[[place]]
+say = ["negative keywords"]
+url = "https://ads.google.com/aw/keywords/negative"
+
+[[place]]
+say = ["search terms", "search terms report"]
+url = "https://ads.google.com/aw/keywords/searchterms"
+
+[[place]]
+say = ["conversions"]
+url = "https://ads.google.com/aw/conversions"
+
+[[place]]
+say = ["recommendations"]
+url = "https://ads.google.com/aw/recommendations"

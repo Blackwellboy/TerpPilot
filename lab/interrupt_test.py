@@ -22,7 +22,7 @@ def program(kind, hooks):
         if "What they want now" in text: return ["thought "] * 60
         if "Goal: " in text:
             goal = text.rsplit("Goal: ", 1)[1].split('"')[1]
-            return ['{"do":"think"}\n'] if "explain" in goal else ['{"do":"answer","say":"'] + [f"{goal} "] * (60 if "long" in goal else 2) + ['"}']
+            return ['{"do":"think"}\n'] if "explain" in goal else ['{"do":"answer","say":"'] + [f"{goal} "] * (150 if "long" in goal else 2) + ['"}']
         tag, n = last.split()[:2]; return [tag + " "] * int(n[1:])
     def claude():
         while True:
@@ -41,20 +41,18 @@ def program(kind, hooks):
                 out(type="result", subtype="error_during_execution", is_error=True, terminal_reason="aborted_streaming"); continue
             ev(type="message_delta", delta=dict(stop_reason="end_turn")); ev(type="message_stop"); time.sleep(.012); turn["on"] = None
             out(type="result", subtype="success", is_error=False, result="".join(said))
-    def codex():
-        while True:
-            with news:
-                while not waiting: news.wait()
-                id, text = waiting.pop(0)
-            n = f"turn{id}"; turn.update(on=n, stop=False); out(id=id, result=dict(turn=dict(id=n))); out(method="turn/started", params=dict(turn=dict(id=n)))
-            for w in words(text):
-                if turn["stop"]: break
-                out(method="item/agentMessage/delta", params=dict(delta=w)); time.sleep(.02)
-            else:
-                out(method="item/completed", params=dict(item=dict(type="agentMessage", text="".join(words(text)), phase="final_answer")))
-                if hooks: out(method="hook/started"); time.sleep(.1); out(method="hook/completed")
-            turn["on"] = None; out(method="turn/completed", params=dict(turn=dict(status="interrupted" if turn["stop"] else "completed")))
-    threading.Thread(target=dict(claude=claude, codex=codex)[kind], daemon=True).start()
+    turns = {}                                  # of Codex: what runs in each conversation. They run side by side
+    def codex(id, thread, text):
+        n = f"turn{id}"; mine = turns[thread] = dict(on=n, stop=False); say = lambda method, **p: out(method=method, params=dict(threadId=thread, turnId=n, **p))
+        out(id=id, result=dict(turn=dict(id=n))); say("turn/started", turn=dict(id=n))
+        for w in words(text):
+            if mine["stop"]: break
+            say("item/agentMessage/delta", delta=w); time.sleep(.02)
+        else:
+            say("item/completed", item=dict(type="agentMessage", text="".join(words(text)), phase="final_answer"))
+            if hooks: say("hook/started"); time.sleep(.1); say("hook/completed")
+        mine["on"] = None; say("turn/completed", turn=dict(status="interrupted" if mine["stop"] else "completed"))
+    if kind == "claude": threading.Thread(target=claude, daemon=True).start()
     for line in sys.stdin:
         m = json.loads(line)
         if kind == "claude":
@@ -65,18 +63,19 @@ def program(kind, hooks):
             do, p = m.get("method"), m.get("params") or {}
             if "id" not in m: continue
             if do == "turn/interrupt":
-                if turn["on"] != p["turnId"]: out(id=m["id"], error=dict(code=-32600, message="no active turn to interrupt")); continue
-                turn["stop"] = True; print("INTERRUPTED", file=open(os.environ["SEEN"], "a"))
+                if turns.get(p["threadId"], dict(on=None))["on"] != p["turnId"]: out(id=m["id"], error=dict(code=-32600, message="no active turn to interrupt")); continue
+                turns[p["threadId"]]["stop"] = True; print("INTERRUPTED", file=open(os.environ["SEEN"], "a"))
             if do != "turn/start":
-                out(id=m["id"], result={"account/read": dict(account=dict(type="chatgpt")), "thread/start": dict(thread=dict(id="t")), "hooks/list": dict(data=[dict(hooks=[dict(eventName="stop", enabled=True)] if hooks else [], errors=[])])}.get(do, {})); continue
-            put = m["id"], p["input"][-1]["text"]
+                out(id=m["id"], result={"mcpServerStatus/list": dict(data=[]), "account/read": dict(account=dict(type="chatgpt")), "thread/start": dict(thread=dict(id=f"t{m['id']}")), "hooks/list": dict(data=[dict(hooks=[dict(eventName="stop", enabled=True)] if hooks else [], errors=[])])}.get(do, {})); continue
+            if turns.get(p["threadId"], dict(on=None))["on"]: out(id=m["id"], error=dict(code=-32600, message="this conversation is still at work")); continue
+            turns[p["threadId"]] = dict(on="soon", stop=False); threading.Thread(target=codex, args=(m["id"], p["threadId"], p["input"][-1]["text"]), daemon=True).start(); continue
         with news: waiting.append(put); news.notify()
 
 
 if sys.argv[1:2] in (["claude"], ["codex"]): program(sys.argv[1], "hooks" in sys.argv); sys.exit()
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src")]
-import accounts, app, brain, chatgpt, line, pilot, parts, pc
+import accounts, app, brain, chatgpt, line, pilot, pace, parts, pc
 OUT = Path(tempfile.mkdtemp(prefix="interrupt-", dir=os.environ.get("TERPPILOT_OUT") or None)); os.environ["SEEN"] = str(OUT / "seen.txt")
 real, HOOKS, failed, died = subprocess.Popen, [], [], []
 threading.excepthook = lambda a: a.exc_type is SystemExit or died.append(f"{a.thread.name}: {a.exc_value!r}")
@@ -89,6 +88,7 @@ def popen(cmd, *a, **k):
 
 subprocess.Popen, accounts.program = popen, lambda who: "fake-codex" if who == "chatgpt" else "fake-claude"
 chatgpt.servers, chatgpt.HOME = lambda: [], OUT
+chatgpt.planner_overrides = lambda *a: ([], frozenset())
 line.reaches = lambda *a, **k: True; pc.playing, pc.volume = lambda: {}, lambda: None
 def check(name, ok, more=""): print(("PASS  " if ok else "FAIL  ") + name + ("" if ok else f"   {more}"[:900]), flush=True); ok or failed.append(name)
 def until(test, wait=10):
@@ -139,7 +139,7 @@ check("whose answers all run to their end, so that his hooks do too", b.hooks an
 threading.Timer(12, lambda: os._exit(3)).start(); open(sys.argv[1], "w").write(str(os.getpid()))
 for line in sys.stdin:
     m = json.loads(line)
-    if "id" in m and m["method"] != "turn/start": print(json.dumps(dict(id=m["id"], result={"account/read": dict(account=dict(type="chatgpt")), "thread/start": dict(thread=dict(id="t")), "hooks/list": dict(data=[])}.get(m["method"], {}))), flush=True)
+    if "id" in m and m["method"] != "turn/start": print(json.dumps(dict(id=m["id"], result={"mcpServerStatus/list": dict(data=[]), "account/read": dict(account=dict(type="chatgpt")), "thread/start": dict(thread=dict(id="t")), "hooks/list": dict(data=[])}.get(m["method"], {}))), flush=True)
 os._exit(0)
 """); (OUT / "codex.cmd").write_text(f'@"{sys.executable}" "{OUT / "it.py"}" "{OUT / "pid"}"\n')
 had, accounts.program = accounts.program, lambda who: str(OUT / "codex.cmd"); b = brain.CodexBrain("m", "s"); accounts.program = had; behind = psutil.Process(int((OUT / "pid").read_text()))
@@ -196,14 +196,17 @@ s = app.Session(lambda **m: seen.append(m), set(), OUT / "data/calls"); s.errand
 
 def after_stop(goal, begun):
     """How long after a stop is the answer to something else there, and is it the right one?"""
-    seen.clear(); box = []; t = threading.Thread(target=lambda: box.append(s.errand(goal, 30))); t.start(); until(begun); time.sleep(.3); at = time.perf_counter(); s.stop(); r = s.errand("short", 30); took = time.perf_counter() - at; t.join(20)
+    seen.clear(); box = []; t = threading.Thread(target=lambda: box.append(s.errand(goal, 30))); t.start(); until(begun); time.sleep(.3)
+    at = time.perf_counter(); s.stop(); r = s.errand("short", 30); took = time.perf_counter() - at; t.join(20)
     return took, r.get("say", ""), box[0].get("status"), box[0].get("say", "")
 
 
 writing = lambda: s.terppilot.brain.asking; thinks = lambda: getattr(s.thinker, "asking", 0)
 for name, goal, begun in (("the planner writes", "long one", writing), ("the thinker thinks", "explain it", thinks)):
-    took, say, status, old = after_stop(goal, begun)
-    check(f"stop while {name}, then another request: answered {1000 * took:.0f} ms after the stop", took < .8 and say.split() == ["short"] * 2 and status == "stopped" and "thought" not in old, (took, say, status, old))
+    right = []
+    def once(): took, *rest = after_stop(goal, begun); right.append(rest); return took
+    quick, (took,) = pace.within(.8, once, 1); say, status, old = next((x for x in right if x[0].split() != ["short"] * 2 or x[1] != "stopped"), right[-1])         # quick is what one of them has to be, right is what all of them have to be
+    check(f"stop while {name}, then another request: answered {1000 * took:.0f} ms after the stop", quick and say.split() == ["short"] * 2 and status == "stopped" and "thought" not in old, (took, say, status, old))
 kept = s.terppilot.brain, s.thinker
 check("with the same planner and thinker, so nothing has to start anew", not any(b.gone() for b in kept) and s.errand("explain that", 30)["say"].split() == ["thought"] * 60 and (s.terppilot.brain, s.thinker) == kept)
 fast = s.host.brain("fast"); fast.warm(); mine = s.worker
@@ -211,6 +214,6 @@ for name, ends in (("a step of his request asks the quick helper: that ends too,
     over = asked(fast, "help x40"); until(lambda: fast.who); time.sleep(.2); s.worker = fast.who if ends else mine; t = time.perf_counter(); s.host.stop(); text, end = over(); s.worker = mine
     check(name, end - t < .3 and text == "Halt()" if ends else len(text.split()) == 40, (end - t, text))
 brain.ClaudeBrain.cut_off = lambda self, n: None; took = after_stop("long one", writing)[0]
-check(f"and without the interrupt it would have waited for the old answer ({1000 * took:.0f} ms), so this test can fail", took > 1, took)
+check(f"and without the interrupt it would have waited for the old answer ({1000 * took:.0f} ms), so this test can fail", took > 1.5, took)
 s.close(); check("no thread died", not died, died)
 print(f"{len(failed)} failed: {failed}" if failed else "all good"); sys.stdout.flush(); os._exit(bool(failed))

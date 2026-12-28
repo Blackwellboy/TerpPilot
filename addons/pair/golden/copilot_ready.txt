@@ -1,0 +1,11 @@
+source: option texts from docs.github.com; everything else is guessed
+title: GitHub Copilot
+----
+❯ what does this do
+
+● It resizes pictures and writes them to a folder.
+
+────────────────────────────────────────────────────────────────────────────────
+❯ ▓Type @ to mention files, / for commands
+────────────────────────────────────────────────────────────────────────────────
+ ctrl+c exit · shift+tab to cycle

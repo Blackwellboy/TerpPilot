@@ -1,0 +1,44 @@
+name = "terminal"
+about = "Writes the commands you say into the terminal in front, such as \"git checkout dash b feature slash login\", after your yes, and runs them only when you say run. Windows Terminal and the ordinary console window, not a terminal inside an editor. It says in plain words what a dangerous command would do before it asks you, and leaves the worst ones out. It knows many commands but not all: read the line before you say yes."
+author = "TerpPilot"
+version = "0.1"
+
+# windows: it looks at the terminal in front, and types into it through TerpPilot, which shows you the line and asks.
+# private: what stands in your terminal is nobody else's business, so what this says about it stays out of the logs.
+may = ["windows", "private"]
+
+[[try]]
+say = "Type git checkout dash b feature slash login into the terminal."
+do = "terminal"
+
+[[try]]
+say = "In the terminal, run npm run dev."
+do = "terminal"
+
+[[try]]
+say = "Write pip install dash r requirements dot txt in my terminal, but don't run it yet."
+do = "terminal"
+
+[[try]]
+say = "What would git reset dash dash hard do?"
+do = "terminal"
+
+[[try]]
+say = "Explain the command that stands in the terminal."
+do = "terminal"
+
+[[try]]
+say = "How do I undo the last commit?"
+do = ""
+
+[[try]]
+say = "Type hello world into Notepad."
+do = ""
+
+[[try]]
+say = "Run the focus timer for twenty minutes."
+do = ""
+
+[[try]]
+say = "Open a terminal."
+do = ""

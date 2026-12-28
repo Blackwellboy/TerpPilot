@@ -1,0 +1,22 @@
+<!doctype html><meta charset="utf-8"><title>A file manager</title>
+<style>
+:root{--bg:#fff;--fg:#1b1b1b;--line:#d0d0d0;--soft:#f3f3f3;--on:#0067c0;--on-fg:#fff}
+.dark{--bg:#202020;--fg:#eee;--line:#4a4a4a;--soft:#2b2b2b;--on:#4cc2ff;--on-fg:#000}
+body{margin:0;background:var(--bg);color:var(--fg);font:12px "DejaVu Sans",sans-serif;width:1000px;height:640px;overflow:hidden}
+.bar{display:flex;gap:6px;padding:8px;background:var(--soft);border-bottom:1px solid var(--line);align-items:center}
+button{font:inherit;color:inherit;border:1px solid var(--line);background:var(--bg);border-radius:4px;padding:5px 12px;height:28px}
+button.main{background:var(--on);color:var(--on-fg);border-color:var(--on)}
+button.i{border:0;background:none;padding:4px;width:28px}
+input[type=text]{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);height:26px;padding:0 8px;box-sizing:border-box}
+.side{position:absolute;left:0;top:45px;bottom:0;width:170px;border-right:1px solid var(--line)}.side div{padding:7px 14px}
+table{position:absolute;left:171px;top:45px;width:829px;border-collapse:collapse}td,th{text-align:left;padding:6px 10px;border-bottom:1px solid var(--line);font-weight:400}
+</style>
+<div class="bar"><button class="i" data-is="Icon" data-name="back"><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M14 8H2M7 3L2 8l5 5"/></svg></button>
+<button class="i" data-is="Icon" data-name="up"><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 14V2M3 7l5-5 5 5"/></svg></button>
+<input type="text" style="width:380px" value="Projects" data-is="Edit" data-name=""><input type="text" style="width:180px" data-is="Edit" data-name="">
+<button data-is="Button" data-name="New folder">New folder</button><button class="main" data-is="Button" data-name="Share">Share</button></div>
+<div class="side"><div data-is="Text">Home</div><div data-is="Text">Desktop</div><div data-is="Text">Downloads</div><div data-is="Text">Pictures</div></div>
+<table><tr><th data-is="Text">Name<th data-is="Text">Date changed<th data-is="Text">Size
+<tr><td data-is="Text">Invoice March.pdf<td data-is="Text">03/12/2026<td data-is="Text">182 KB
+<tr><td data-is="Text">Invoice April.pdf<td data-is="Text">04/10/2026<td data-is="Text">176 KB
+<tr><td data-is="Text">Garden plan.png<td data-is="Text">05/02/2026<td data-is="Text">2.4 MB</table>

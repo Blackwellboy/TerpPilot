@@ -1,0 +1,40 @@
+name = "Telegram"
+exe = ["telegram.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/telegramdesktop/tdesktop/dev/Telegram/SourceFiles/core/shortcuts.cpp", "https://raw.githubusercontent.com/telegramdesktop/tdesktop/dev/Telegram/SourceFiles/dialogs/dialogs_inner_widget.cpp", "https://raw.githubusercontent.com/telegramdesktop/tdesktop/dev/Telegram/SourceFiles/history/history_widget.cpp"]
+note = "Enter in the message box sends, unless the settings say ctrl+enter. Up in an empty box edits the last message sent. ctrl+r marks a chat as read or records a voice message, it is no refresh. ctrl+9 shows the archived chats."
+
+[[do]]
+say = ["open saved messages", "open my saved messages", "go to saved messages", "show my saved messages"]
+keys = "ctrl+0"
+told = "Opened Saved Messages"
+
+[[do]]
+say = ["open my contacts", "show my contacts", "open the contact list"]
+keys = "ctrl+j"
+told = "Opened your contacts"
+
+[[do]]
+say = ["search this chat", "search in this chat", "find in this chat"]
+keys = "ctrl+f"
+told = "Opened the search"
+
+[[do]]
+say = ["go to the next chat", "open the next chat", "switch to the next chat"]
+keys = "ctrl+pagedown"
+told = "Went to the next chat"
+
+[[do]]
+say = ["go to the previous chat", "open the previous chat", "switch to the previous chat"]
+keys = "ctrl+pageup"
+told = "Went to the previous chat"
+
+[[do]]
+say = ["go to the next folder", "open the next folder", "switch to the next folder"]
+keys = "ctrl+shift+down"
+told = "Went to the next folder"
+
+[[do]]
+say = ["go to the previous folder", "open the previous folder", "switch to the previous folder"]
+keys = "ctrl+shift+up"
+told = "Went to the previous folder"

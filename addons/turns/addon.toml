@@ -1,0 +1,46 @@
+name = "turns"
+about = "Gives each person in a standup, an interview panel or a debate the same time to talk: it says who is on, when little time is left, and who comes next, and at the end how long each one took. An open call, with its microphone, stays open while it runs, so TerpPilot also hears what the others in the room say."
+author = "TerpPilot"
+version = "1.0"
+
+# speak: it says whose turn it is and when it is over. Nothing is kept, and nothing leaves the PC because of it but the words that the voice says.
+may = ["speak"]
+
+[options]
+change = {is = 5, about = "Seconds between two people, 3 to 60"}
+
+[[try]]
+say = "Give Anna, Ben and Cleo two minutes each."
+do = "turns"
+
+[[try]]
+say = "Our standup starts, we are six people and have twelve minutes. Make sure everybody gets the same time."
+do = "turns"
+
+[[try]]
+say = "Split 15 minutes between Sam, Kim and me."
+do = "turns"
+
+[[try]]
+say = "It's a debate, Alex against Kim, three minutes for each of them, tell them when time is up."
+do = "turns"
+
+[[try]]
+say = "Set a timer for two minutes."
+do = ""
+
+[[try]]
+say = "Whose turn is it in our game?"
+do = ""
+
+[[try]]
+say = "When is the standup tomorrow?"
+do = ""
+
+[[try]]
+say = "Send Anna and Ben the notes from the standup."
+do = ""
+
+[[try]]
+say = "Ten rounds of two minutes with a minute rest."
+do = ""

@@ -49,7 +49,7 @@ test('footing: up, lava, a drop, sand, and headroom for a step', () => {
   assert.equal(next({ do: 'dig', at: { x: 0, y: 9, z: 0 }, leaf: true }), undefined); assert.equal(next({ do: 'dig', at: { x: 0, y: 8, z: 0 }, leaf: true }), 'straight down')
   assert.equal(next({ do: 'dig', at: { x: 1, y: 10, z: 0 }, holds: true }), 'lava behind it')
   const step = { do: 'step', to: { x: 1, y: 6, z: 0 } }
-  assert.equal(next(step, { ways: [way(1, { y: 6, drop: 4 })] }), 'a drop'); assert.equal(next(step, { ways: [way(1, { y: 6, drop: 3 })] }), undefined); assert.equal(next(step, { ways: [way(1, { y: 6, lava: true })] }), 'lava')
+  assert.equal(next(step, { ways: [way(1, { y: 6, drop: 4 })] }), 'a drop'); assert.equal(next(step, { ways: [way(1, { y: 6, drop: 3 })] }), undefined); assert.equal(next(step, { ways: [way(1, { y: 6, drop: 5, water: true })] }), undefined); assert.equal(next(step, { ways: [way(1, { y: 6, lava: true })] }), 'lava')
 })
 test('it changes nothing it is given', () => { for (const c of CASES.slice(1)) { const s = state(c[0]), was = JSON.stringify(s); reflex(s); assert.equal(JSON.stringify(s), was) } })
 
@@ -136,6 +136,11 @@ test('a goal with n = -5 is one, with 9999 it is 64', () => {
 })
 test('what it cannot do, or does not know, it says at once', () => {
   for (const [goal, why] of [[{ do: 'smelt' }, /cannot smelt yet/], [{ what: 'diamonds' }, /does not know/], [{ do: 'give', what: 'iron' }, /none of it/], [{ do: 'go' }, /where that is/]]) { const { last } = play(3, { goal }); assert.equal(last.is, 'failed'); assert.match(last.why, why) }
+})
+test('going to coordinates: the right place on the wrong floor is not there yet', () => {
+  const goal = { do: 'go' }
+  const { last, w } = play(4, { goal, world: { mobs: false, hang: 0, sloppy: 0 }, before: w => Object.assign(goal, { x: w.me.x, y: w.me.y - 4, z: w.me.z }) })
+  assert.equal(last.is, 'done'); assert.ok(Math.abs(w.me.y - goal.y) <= 1.5, `at ${w.me.y} instead of ${goal.y}`)
 })
 test('come, follow, give, shelter, light, craft', () => {
   const near = (w, d) => Math.hypot(w.me.x - w.him.x, w.me.y - w.him.y, w.me.z - w.him.z) <= d

@@ -1,0 +1,10 @@
+name = "CNN"
+says = ["cnn"]
+site = ["cnn.com"]
+tried = false
+sources = ["https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json", "https://raw.githubusercontent.com/R74nCom/R74n-Main/HEAD/sitesearch/search_engines.js"]
+
+[[find]]
+say = ["news", "articles", "stories"]
+url = "https://www.cnn.com/search?q={}"
+main = true

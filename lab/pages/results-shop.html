@@ -1,0 +1,20 @@
+<!doctype html><html lang=en><meta charset=utf-8><title>kettle - Marlowe Market</title>
+<style>body{margin:0;font:15px sans-serif}header{position:sticky;top:0;background:#134;color:#fff;padding:12px;z-index:5;display:flex;gap:20px}header a{color:#fff}.w{display:flex}aside{width:200px;padding:12px}aside a{display:block}
+.g{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;flex:1;padding:12px}.c{border:1px solid #ddd;padding:8px}.c .pic{display:block;height:120px;background:#eee}.c h2{font-size:15px;margin:6px 0}.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.p{font-size:22px}.p sup{font-size:12px}s{color:#777}.ad{font-size:11px;color:#777}</style>
+<header><b>Marlowe Market</b><a href="/cart">Cart (2)</a><a href="/deals">Deals from $5</a><input aria-label="Search" value="kettle"></header>
+<div class=w><aside><b>Price</b><a href="/s?k=kettle&p=1">Under $25</a><a href="/s?k=kettle&p=2">$25 to $50</a><a href="/s?k=kettle&p=3">$50 to $100</a><b>Customer review</b><a href="/s?k=kettle&r=4">4 stars &amp; up</a><b>Brand</b><label><input type=checkbox>Norrby (14)</label><label><input type=checkbox>Quill (9)</label></aside>
+<div class=g id=g></div></div><h2 style="padding:12px">Customers also bought</h2><div class=g id=also></div>
+<script>
+const did = [];
+/* name, now, was, stars, reviews, delivery, sponsored, sold out, unit */
+const T = [['Norrby Gooseneck Electric Kettle, 1 Liter, Matte Black',64.99,89.99,4.6,'12,345','FREE delivery Tue, Dec 30',1],
+['Quill Glass Kettle 1.7L with Blue Light',29.99,0,4.4,'8,210','FREE delivery on orders over $35',1],['Tamsin Stovetop Whistling Kettle',24.5,0,4.1,'932','$5.99 delivery'],['Norrby Travel Kettle, Foldable',34,42.5,3.9,'1,204','FREE delivery Wed, Dec 31'],
+['Harrow Cast Iron Teapot Kettle',1299,0,4.8,'17','FREE delivery'],['Quill Basic Kettle 1.5 Liter White',18.99,0,4.2,'20,114','$4.99 delivery'],['Oslo Copper Kettle',0,0,4.9,'311','',0,1],['Pennant Temperature Kettle with 5 Presets',49.95,59.95,4.7,'2,871','FREE delivery on orders over $35'],
+['Rusk Camping Kettle, 0.8 L',15.75,0,0,'',''],['Harrow Enamel Kettle Red',39.99,0,4.3,'640','FREE delivery Fri, Jan 2'],['Tamsin Mini Kettle 0.5L',21,0,4,'88','$5.99 delivery',1],['Pennant Kettle Descaler, 3 Pack',12.49,0,4.5,'5,502','FREE delivery on orders over $35',0,0,'$4.16/count']];
+const cell = ([n,p,w,st,rv,dl,ad,out,u],i,x='') => { const href = `${ad?'/aclk?pos='+i+'&url=':''}/${n.split(/[ ,]+/).slice(0,3).join('-')}/dp/B0${x}${1000+i}/ref=sr_1_${i}?qid=17&sr=8-${i}`;
+return `<div class=c><div><a class=pic href="${href}" onclick="go(event,${i})"><img alt="" width=100 height=100></a></div>${ad?'<div class=ad>Sponsored</div>':''}<div><h2><a href="${href}" onclick="go(event,${i})"><span>${n}</span></a></h2></div>`+
+(st?`<div><span class=sr>${st} out of 5 stars</span><a href="${href}#reviews">${rv}</a></div>`:'')+
+(out?`<div>Currently unavailable</div>`:`<div class=p><span class=sr>$${p.toLocaleString('en-US',{minimumFractionDigits:2})}</span><span aria-hidden=true><sup>$</sup><span>${Math.floor(p).toLocaleString('en-US')}</span><sup>${(p%1).toFixed(2).slice(2)}</sup></span>${u?` <span>(${u})</span>`:''}</div>${w?`<div>List: <s>$${w.toFixed(2)}</s></div>`:''}`)+`<div>${dl}</div>${out?'':`<button onclick="did.push('cart ${i}')">Add to cart</button>`}</div>` };
+function go(e,i){e.preventDefault();did.push('open '+i);history.pushState(0,'','#item-'+i)}
+g.innerHTML=T.map((t,i)=>cell(t,i)).join('');also.innerHTML=['Quill Tea Towel','Norrby Mug','Rusk Tea Strainer','Harrow Trivet'].map((n,i)=>cell([n,3+i,0,4.9,'10','FREE delivery'],50+i,'X')).join('');
+</script>

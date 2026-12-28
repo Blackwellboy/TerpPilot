@@ -33,6 +33,8 @@ def pitch(x, rate=FULL): f = np.abs(np.fft.rfft(x * np.hanning(len(x)))); return
 def words():
     h = hearsay.Hearsay(Fake(asked="", addons={}, terppilot=Fake(roll=Fake(on=False))))
     def step(text): h.host.asked = text; s = h.quick(reflex.plain(text), None); return s and {k: v for k, v in s.items() if k not in ("do", "more")}
+    check("an explicit request to stop listening to this PC stays local even if already off", step("stop listening to this PC") == {"act": "stop"})
+    check("a stop aimed at a different device stays out", step("stop listening to the other PC") is None)
     for text, want in {"Tell me when they say my name": {"for": ["my name"]}, "let me know if someone mentions Priya for the next hour": {"for": ["Priya"], "minutes": 60}, "Tell me when they say Priya or budget in the meeting": {"for": ["Priya", "budget"]},
                        "notify me when my name is called": {"for": ["my name"]}, "listen out for the word budget for 20 minutes": {"for": ["budget"], "minutes": 20}, "Can you tell me when the teacher says homework?": {"for": ["homework"]}, "tell me when you hear my name": {"for": ["my name"]},
                        "Play that again, slower.": dict(again=10, speed=70), "play the last ten seconds again at 70 percent and loop it": dict(again=10, speed=70, loop=True), "loop the last five seconds": dict(again=5, loop=True), "replay the last minute": dict(again=60, loop=False), "play the last second again at 150 percent": dict(again=1, speed=150, loop=False), "Play that again at 70%": dict(again=10, speed=70), "play the last twenty seconds at seventy five percent": dict(again=20, speed=75, loop=False),
@@ -70,6 +72,159 @@ def sound():
     d = hearsay.wav(tone(1)); check("a wav file, with no click at its ends", d[:4] == b"RIFF" and len(d) == 44 + 4 * FULL and d[44:48] == bytes(4) and d[-4:] == bytes(4))
 
 
+def forgotten():
+    """Forget while the device, the filter, the recognizer or a replay is busy.
+    No real device. The first packet is positive and the one after Forget is negative."""
+    tap, thin, stretch, playing = listen.Tap, listen.Thin, hearsay.stretch, pc.playing
+    sample = np.full((FULL, 2), .35, np.float32)
+
+    def captured(where):
+        caught, let, again, arrived = (threading.Event() for _ in range(4))
+        def wait():
+            caught.set()
+            let.wait(3)
+
+        class Device:
+            def __init__(self, *args, **kwargs): pass
+            def take(self):
+                if not caught.is_set():
+                    if where == "device":
+                        wait()
+                    return sample
+                if again.is_set() and not arrived.is_set():
+                    arrived.set()
+                    return -sample
+                time.sleep(.01)
+                return np.zeros((0, 2), np.float32)
+            def close(self): pass
+
+        class Filter(thin):
+            def __call__(self, x):
+                if where == "filter" and not caught.is_set():
+                    wait()
+                return super().__call__(x)
+
+        listen.Tap, listen.Thin = Device, Filter
+        part = listen.Listen(Fake(addons=dict(hearsay=Fake(on=True)), live=False))
+        try:
+            assert caught.wait(3)
+            part.forget()
+            again.set()
+            let.set()
+            fresh = until(lambda: arrived.is_set() and np.any(part.ring.last(3) < -.25), 3)
+            check(f"forgotten at the {where}: only the next sound comes through", fresh and np.any(part.full.last(3) < -.25) and
+                  not np.any(part.full.last(3) > .1) and not np.any(part.ring.last(3) > .1))
+            def words_after_forget(*args, **kwargs):
+                part.forget()
+                return [Fake(start=0, text="Earlier words", no_speech_prob=0, avg_logprob=0, compression_ratio=1)], None
+            part.host.s = Fake(ears=Fake(talking=False, model=Fake(transcribe=words_after_forget)))
+            try:
+                lost = not part.hear(3)
+            except hearsay.Trouble:
+                lost = True
+            check("a transcript that came back after forgetting is discarded", lost)
+        finally:
+            let.set()
+            part.shut.set()
+            until(lambda: not part.flows, 2)
+
+    def playback(where):
+        pushed = []
+        host = Fake(live=False, addons={}, s=Fake(ears=Fake(), speakers=Fake(again=lambda *a: None)))
+        h = hearsay.Hearsay(host)
+        def push(**m):
+            pushed.append(m)
+            if m.get("n"):
+                h.clicked(dict(t="hears", n=m["n"], do="began"))
+        def during(x, when):
+            if when == where:
+                h.forget()
+            return x
+        host.push = push
+        host.addons["listen"] = Fake(full=Fake(last=lambda n: during(sample, "lookup")))
+        hearsay.stretch = lambda x, speed: during(x, "stretch")
+        try:
+            h.again(dict(again=1))
+        except hearsay.Trouble:
+            pass
+        check(f"forgotten during {where}: no replay, no saved words", not pushed and h.now is h.clip is h.wav is h.flat is None)
+        where = ""
+        h.again(dict(again=1))
+        check("new sound can be played", h.now and h.wav and len(pushed) == 1)
+        h.forget()
+
+    def replaced():
+        """The first page has not answered when a second replay takes its place."""
+        first, results = threading.Event(), []
+        host = Fake(live=False, addons=dict(listen=Fake(full=Fake(last=lambda n: sample))),
+                    s=Fake(ears=Fake(), speakers=Fake(again=lambda *a: None)))
+        h = hearsay.Hearsay(host)
+        def play():
+            try:
+                h.again(dict(again=1))
+                results.append("played")
+            except hearsay.Trouble:
+                results.append("stopped")
+        def push(**m):
+            if m.get("n") == 1:
+                first.set()
+            elif m.get("n") == 2:
+                h.clicked(dict(t="hears", n=1, do="over", failed=True))
+                h.clicked(dict(t="hears", n=2, do="began"))
+        host.push = push
+        old = threading.Thread(target=play, daemon=True)
+        old.start()
+        assert first.wait(3)
+        h.forget()
+        old.join(1)
+        check("forget wakes the old caller before any reply", results == ["stopped"])
+        play()
+        check("the late reply cannot stop the new replay", results == ["stopped", "played"] and h.now == 2)
+        h.forget()
+
+    def alert():
+        """The recognizer returns the old words after Forget. Only new ones may ring."""
+        ring, messages, ready = listen.Ring(keep=4), [], threading.Event()
+        host = Fake(live=False, addons={}, s=Fake(ears=Fake(talking=False)), log=lambda *a, **kw: None,
+                    push=lambda **m: messages.append(m["text"]) if m["t"] == "ring" else None)
+        h = hearsay.Hearsay(host)
+        def new(size):
+            ring.put(np.full(size * listen.RATE, .4, np.float32))
+            ring.loud = 0
+        def read(x, job):
+            if len(x) == listen.RATE:
+                ring.clear()
+                h.forget()
+                new(2)
+                return "Priya before"
+            return "Priya after"
+        h.finished, h.read = lambda *a: ready.set(), read
+        h.job = Fake(words=["Priya"], find=[("Priya", re.compile("Priya"))], mine="", told=-hearsay.REST)
+        thread = threading.Thread(target=h.follow, args=(h.job, Fake(ring=ring)), daemon=True)
+        thread.start()
+        try:
+            assert ready.wait(2)
+            new(1)
+            check("only the new name rings", until(lambda: messages, 2) and len(messages) == 1 and "after" in messages[0], messages)
+        finally:
+            h.job = None
+            thread.join(2)
+
+    voices = ears.voices
+    try:
+        for at in ("device", "filter"):
+            captured(at)
+        pc.playing = lambda: {}
+        for at in ("lookup", "stretch"):
+            playback(at)
+        replaced()
+        ears.voices = lambda: None
+        alert()
+    finally:
+        ears.voices = voices
+        listen.Tap, listen.Thin, hearsay.stretch, pc.playing = tap, thin, stretch, playing
+
+
 def replay_tap(stopped, drained, clock):
     """The speaker worker asks for the next block only after processing the previous one."""
     empty = np.zeros(0, np.float32)
@@ -91,7 +246,7 @@ def session():
     def begin(voice, **chosen):
         soak.how(); parts.NOW = parts.read("none"); parts.NOW["voice"]["use"], parts.NOW["ears"]["use"], parts.NOW["addons"]["use"] = voice, "off", ["listen", "hearsay", "habits", "privacy"]; soak.seen.clear()
         s = soak.app.Session(soak.push, set(), soak.OUT / "data/calls"); (soak.OUT / "data").mkdir(exist_ok=True); (soak.OUT / "data/settings.json").write_text(json.dumps(chosen), "utf-8")
-        s.ears = Fake(model=1, up=Fake(wait=lambda t: True), talking=False, since=0.0, close=lambda: None, failed=None); s.host.listen.checked = 0.0; return s
+        s.ears = Fake(model=1, up=Fake(wait=lambda t: True), talking=False, since=0.0, feed=lambda data: None, close=lambda: None, failed=None); s.host.listen.checked = 0.0; return s
     def asks(text, yes=None, wait=30):
         """(what came of it, the question he got)"""
         back = soak.later(s, text, wait); hold = until(lambda: s.pending and s.pending.get("card"), 1.5 if yes is None else 8)
@@ -116,6 +271,7 @@ def session():
     n = len(told()); Tap.waiting.clear(); plays("Priya?"); time.sleep(.8); check("then nothing is taken in or told any more", len(told()) == n and s.host.listen.ring.n == 0)
     check("nobody's words are in a log or on the disk, and no sound", not any(w in logs() for w in ("violet", "Could Priya look", "are you there")) and not [p for p in soak.OUT.rglob("*") if p.suffix in (".wav", ".raw", ".flac") or p.is_file() and p.stat().st_size > 1e6])
     asks("tell me when they say Priya", True); h.clicked(dict(t="hears", do="stop")); check("a click on the sign ends it", not h.on and until(lambda: not Tap.open, 2)); asks("tell me when they say Priya", True); s.goodbye("Okay, stop listening"); check("\u201cstop listening\u201d ends this as well", not h.on)
+    for long, want in (("100 minutes", "1 hour 40 minutes"), ("one minute", "1 minute"), ("two hours", "2 hours")): r = asks(f"tell me when they say Priya for {long}", True)[0]; check(f"it says how long: {want}", f" for the next {want}." in r[1], r); h.end()
     asks("tell me when they say Priya for 20 minutes", True); check("for as long as he said", h.job.until - time.monotonic() < 1201); h.job.until = 0; check("its time is over: told, and it ends", until(lambda: not h.on, 2) and until(lambda: any("time you gave me" in m["text"] for m in pushed("saying")), 2))
     asks("tell me when they say Priya", True); h.job.at = s.host.listen.ring.loud = -9e9; check("nothing was played for long: it ends", until(lambda: not h.on, 2) and until(lambda: any("quiet for 20" in m["text"] for m in pushed("saying")), 2)); until(lambda: not Tap.open, 2)
     asks("tell me when they say Priya", True); was = hearsay.BACK_TO; hearsay.BACK_TO = hearsay.WINDOW; hearsay.time = Fake(monotonic=time.monotonic, sleep=time.sleep, perf_counter=lambda: 50 * time.perf_counter()); hearsay.Hearsay.read, read_ = lambda self, x, job: time.sleep(.2) or "", hearsay.Hearsay.read
@@ -156,7 +312,14 @@ def session():
     players.clear(); now["playing"] = True; asks("play the last 2 seconds again"); h.clicked(dict(t="hears", n=h.n, do="over")); check("it is over: the player goes on", players == ["pause", "play"], players); 
     players.clear(); now["playing"] = True; asks("loop the last 2 seconds"); asks("loop the last second"); check("another piece while one plays: the player still waits", players == ["pause"] and h.now, players); h.clicked(dict(t="draw bar")); check("the page is gone: the player goes on", players == ["pause", "play"] and not h.now, players)
     page[0] = "broken"; r, q = asks("play it again slower"); check("the bar could not play it: he hears that", r[0] != "done" and "could not play" in r[1], r); page[0] = False
-    asks("forget the last ten minutes", True); check("he has it forget: the piece is gone too", h.clip is None and h.wav is None and s.host.listen.full.n < FULL, (s.host.listen.full.n,)); h.end(); s.close(); check("closed: nothing goes on", not h.on and until(lambda: not Tap.open, 2))
+    # With a direct request it forgets at once, while asks() is still waiting for a
+    # question. Silence keeps coming in. Look for the actual old sound, not its age.
+    part = s.host.listen
+    check("there is sound to forget", np.any(part.full.last(listen.AGAIN)) and np.any(part.ring.last(listen.KEEP)))
+    r, q = asks("forget the last ten minutes", True)
+    check("he has it forget: the piece is gone too", r[0] == "done" and h.clip is h.wav is h.flat is None and
+          not np.any(part.full.last(listen.AGAIN)) and not np.any(part.ring.last(listen.KEEP)), r)
+    h.end(); s.close(); check("closed: nothing goes on", not h.on and until(lambda: not Tap.open, 2))
 
     # in a call, with the switch on
     s = begin("chatgpt", listen=True); h = s.host.hearsay; s.start("v=0", None); until(lambda: s.state == "live"); n = len(soak.got("codex")); r, q = asks("tell me when they say Priya"); check("the switch is on: no question", h.on and not q, (r, q)); read = lambda: [m["what"] for m in soak.got("codex")[n:] if "They said" in m["what"]]
@@ -211,5 +374,5 @@ def session():
 
 
 if __name__ == "__main__":
-    t = time.time(); words(); sound(); session()
+    t = time.time(); words(); sound(); forgotten(); session()
     print(f"\n{'all good' if not soak.failed and not soak.died else f'{len(soak.failed)} FAILED: {soak.failed} {soak.died}'}, {time.time() - t:.0f} s"); sys.stdout.flush(); os._exit(bool(soak.failed or soak.died))

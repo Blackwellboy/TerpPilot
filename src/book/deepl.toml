@@ -1,0 +1,34 @@
+name = "DeepL"
+says = ["deepl", "deep l"]
+site = ["deepl.com"]
+tried = false
+sources = ["https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json"]
+note = "A translation has an address: www.deepl.com/translator#en/de/WORDS, with the language of the words first and then the one wanted."
+
+[[find]]
+say = ["english to spanish"]
+url = "https://www.deepl.com/translator#en/es/{}"
+
+[[find]]
+say = ["english to french"]
+url = "https://www.deepl.com/translator#en/fr/{}"
+
+[[find]]
+say = ["english to german"]
+url = "https://www.deepl.com/translator#en/de/{}"
+
+[[find]]
+say = ["spanish to english"]
+url = "https://www.deepl.com/translator#es/en/{}"
+
+[[find]]
+say = ["french to english"]
+url = "https://www.deepl.com/translator#fr/en/{}"
+
+[[find]]
+say = ["german to english"]
+url = "https://www.deepl.com/translator#de/en/{}"
+
+[[find]]
+say = ["portuguese to english"]
+url = "https://www.deepl.com/translator#pt/en/{}"

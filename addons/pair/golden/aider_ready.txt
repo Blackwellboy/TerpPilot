@@ -1,0 +1,15 @@
+source: Aider-AI/aider, aider/io.py and base_coder.py; the layout is guessed from it
+title: cmd
+----
+Aider v0.87.0
+Main model: gpt-5 with diff edit format
+Repo-map: using 4096 tokens, auto refresh
+────────────────────────────────────────────────────────────────
+> what does this do
+
+It resizes pictures and writes them to a folder.
+
+Tokens: 2.1k sent, 48 received.
+────────────────────────────────────────────────────────────────
+app.py
+> ▓

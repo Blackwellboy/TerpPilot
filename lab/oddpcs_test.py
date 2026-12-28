@@ -96,6 +96,27 @@ def rules():
         says.update(ProxyOverride="*.anthropic.com;<local>"); check("Anthropic is excepted from it: straight there", parts.way_out() == {}, parts.way_out())
         door.close(); says.update(ProxyOverride="<local>"); check("the VPN was closed and its address is still there: not told", parts.way_out() == {}, parts.way_out())
         says.update(ProxyServer="socks=" + at); check("a kind of proxy that Claude Code does not know: not told", parts.way_out() == {}, parts.way_out())
+        # a company's script names the proxy, and nothing else in Windows' settings says that there is one
+        door = socket.create_server(("127.0.0.1", 0)); at = f"127.0.0.1:{door.getsockname()[1]}"; want = {**want, "HTTPS_PROXY": f"http://{at}", "HTTP_PROXY": f"http://{at}"}; ran, run = [], parts.by_script
+        says.clear(); says.update(AutoConfigURL="http://wpad.example/proxy.pac"); parts.by_script = lambda script, url: ran.append(url[8:-1]) or f"http://{at}"
+        check("a script names the proxy: it is told", parts.way_out() == want, parts.way_out()); check("  and there it is looked whether Claude can be reached", parts.door("api.anthropic.com", 443) == ("127.0.0.1", int(at.split(":")[1])), parts.door("api.anthropic.com", 443))
+        check("  the script runs once for each name, not at every look", ran == ["api.anthropic.com"], ran); began.clear(); accounts.program, subprocess.Popen = lambda who: sys.executable, begin
+        import chatgpt
+        try:
+            for start in (chatgpt.app_server, lambda: accounts.start("chatgpt")):
+                try: start()
+                except Began: pass
+        finally: accounts.program, subprocess.Popen = accounts_program, popen
+        check("  Codex and its sign-in start with it too, asked for ChatGPT's own address", len(began) == 2 and all(e.get("HTTPS_PROXY") == want["HTTPS_PROXY"] for e in began) and ran == ["api.anthropic.com", "chatgpt.com"], ([e.get("HTTPS_PROXY") for e in began], ran))
+        used = [brain.ways(f"https://{host}/v1") for host in ("openrouter.ai", "api.anthropic.com")]
+        check("  and so does a service with a key", used == [f"http://{at}"] * 2 and ran[2:] == ["openrouter.ai"], (used, ran))
+        parts.KEPT.clear(); parts.by_script = lambda *a: ""; check("  it says to go straight there: nothing is told", parts.way_out() == {} and parts.door("api.anthropic.com", 443) == ("api.anthropic.com", 443))
+        parts.KEPT.clear(); parts.by_script = lambda *a: time.sleep(5); t = time.time(); check("  a script that does not come holds nothing up", parts.way_out() == {} and time.time() - t < 4, time.time() - t); parts.KEPT.clear(); parts.by_script = run; door.close()
+        class Script(http.server.BaseHTTPRequestHandler):
+            def do_GET(self): body = b'function FindProxyForURL(url, host) { return host == "api.anthropic.com" ? "PROXY proxy.example:3128; PROXY two.example:8080" : "DIRECT"; }'; self.send_response(200); self.send_header("Content-Type", "application/x-ns-proxy-autoconfig"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+            def log_message(self, *a): pass
+        web_ = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Script); threading.Thread(target=web_.serve_forever, daemon=True).start(); script = f"http://127.0.0.1:{web_.server_port}/proxy.pac"
+        got = [parts.by_script(script, f"https://{host}/") for host in ("api.anthropic.com", "elsewhere.example")]; web_.shutdown(); check("Windows itself runs such a script", got == ["http://proxy.example:3128", ""], got)
         winreg.OpenKey, winreg.QueryValueEx = real
 
         # a model at home, on a PC whose way out leads nowhere
@@ -124,6 +145,54 @@ def rules():
             says.clear(); check("nothing moved: as before, and not named twice", system.places()["screenshots"] == [plain / "TerpPilot", plain / "Screenshots"], system.places()["screenshots"])
         finally: winreg.OpenKey, winreg.QueryValueEx = real; Path.home = path_home
 
+        # Windows in another alphabet: names without one of our letters were all the same name, or none
+        import desktop, native, pickers, undo
+        S = system.System.__new__(system.System); S.windows = lambda: [(1, 1, "notepad.exe", "Безымянный — Блокнот"), (2, 2, "CalculatorApp.exe", "Калькулятор"), (3, 3, "chrome.exe", "天気 - Google Chrome")]
+        got = [(S.match(n) or [None])[0] for n in ("Блокнот", "калькулятор", "天気", "chrome", "Музыка")]; check("another alphabet: a window is found by its name", got == [1, 2, None, 3, None], got)
+        used, setting, undo.setting = [], undo.setting, lambda *a, **k: None; S.host = Fake(); S.sound = Fake(all=lambda flow=0: [("a", "Динамики (Realtek Audio)", not used), ("b", "Наушники (Arctis)", bool(used))], use=used.append)
+        try: S.do_output(dict(to="Наушники"), None)
+        finally: undo.setting = setting
+        check("  the sound goes to the headphones he named", used == ["b"], used)
+        for n in ("новый отчёт.docx", "отчёт 2023.docx", "отчёт.docx"): (home / n).write_text("x")
+        def chosen(*names):
+            class P(pickers.Pickers): files = Fake(found=[]); __init__ = lambda s: None; newest = lambda s, *a: [str(home / n) for n in names]
+            p = P(); p.host = Fake(said="attach отчёт")
+            try: return [Path(x).name for x in p.which(dict(words="отчёт"))]
+            except system.Trouble: return "asks"
+        check("  of two files that only have his word in their names none is taken: he is asked", chosen("новый отчёт.docx", "отчёт 2023.docx") == "asks", chosen("новый отчёт.docx", "отчёт 2023.docx"))
+        check("  the one that is called just that is", chosen("новый отчёт.docx", "отчёт 2023.docx", "отчёт.docx") == ["отчёт.docx"], chosen("новый отчёт.docx", "отчёт 2023.docx", "отчёт.docx"))
+        D, titles, native.titles = desktop.Desktop.__new__(desktop.Desktop), native.titles, lambda: []; D.listed, D.apps, D.front, D.front_of = ([], [], 0.0), None, None, lambda x: x["title"]
+        D.hands = Fake(call=lambda *a: dict(ok=True, data=dict(apps=[dict(name=n, launch_path=n) for n in ("Калькулятор", "Блокнот", "メモ帳", "Paint")])))
+        def begin(name):
+            D.windows = lambda age=2: []; D.start = lambda path: setattr(D, "windows", lambda age=2: [dict(window_id=5, app_name="x.exe", title="Без имени — " + path)])
+            try: return D.open(name)
+            except desktop.Stop as e: return str(e)
+        try: got = [begin(n) for n in ("Блокнот", "калькулятор", "メモ帳", "paint", "Музыка")]; check("  an app with such a name is started, and only the one he named", [x.rpartition(" ")[2] for x in got[:4]] == ["Блокнот", "Калькулятор", "メモ帳", "Paint"] and "no installed app" in got[4] and D.has("Блокнот") and not D.has("Музыка"), got)
+        finally: native.titles = titles
+
+        # what a command of an agent prints: dir writes the letters of the old console, Python writes UTF-8
+        import codecs, workers
+        os.name == "nt" or codecs.register(lambda name: codecs.lookup("cp850") if name == "oem" else None)
+        old, (out, into), real_k, real_end = "Angebot Müller.docx".encode("oem", "replace"), os.pipe(), workers.k, workers.end
+        os.write(into, old + "\r\nGrüße, 東京\r\n".encode()); os.close(into)
+        workers.k, workers.end = Fake(WaitForSingleObject=lambda *a: 0, GetExitCodeProcess=lambda *a: 1, CloseHandle=lambda *a: 1), lambda job: None
+        try: got = workers.follow(out, Fake(process=1, thread=2), None, 5)
+        finally: workers.k, workers.end = real_k, real_end
+        check("an agent's dir and its Python: both can be read, umlauts too", got == (0, old.decode("oem") + "\r\nGrüße, 東京\r\n"), got)
+
+        # a box with arrows that writes 1250 as this PC writes it
+        import knobs
+        names = ("java", "own", "uia", "send", "text_of", "local", "u"); real_knobs = {n: getattr(knobs, n) for n in names}; box = {}
+        spinner = Fake(ElementFromHandle=lambda h: Fake(CurrentControlType=knobs.SPINNER)); page_ = Fake(at={}, snapshot=1, hands=Fake(call=lambda *a, **k: dict(ok=True)))
+        for n, f in dict(java=lambda h: False, own=lambda w, r, kind: 7 if kind == "edit" else None, uia=lambda: [spinner], send=lambda *a: 0, text_of=lambda h: box["text"], local=lambda what: box["mark"] if what == 0xF else "", u=Fake(GetParent=lambda h: 8)).items(): setattr(knobs, n, f)
+        def turned(text, mark, value):
+            box.update(text=text, mark=mark); page_.at = dict(window_id=1)
+            try: return knobs.put(page_, dict(role="Edit", element_index=1), value)
+            except ValueError as e: return str(e)
+        try: got = [turned(*x) for x in (("1.250", ".", "1250"), ("1.250,50", ".", "1250,50"), ("1\u202f250", "\u202f", "1250"), ("1,250", ",", "1250"), ("1.5", ".", "1.5"), ("1.300", ".", "1250"))]
+        finally: [setattr(knobs, n, f) for n, f in real_knobs.items()]
+        check("a number box that shows 1250 as 1.250 has taken it, and one that shows 1.300 has not", got[:5] == [True] * 5 and "1.300" in str(got[5]), got)
+
         # the mouse
         pressed, mouse = [], strokes.u
         for swapped in 0, 1:
@@ -140,7 +209,7 @@ def rules():
         try: app.main(server, data)
         except Opened as e: check("Windows keeps the port: it takes the next one, without a wait", e.args == (spare,) and server.port == spare and time.time() - t < 6, (e.args, spare, time.time() - t))
         os.environ.pop("TERPPILOT_PORT", None); terppilot.DATA = data; check("  and other programs find it there", terppilot.port() == spare, terppilot.port())
-        seen, find, real_u = [], app.find_window, app.native.u; app.find_window = lambda pid=None: 77; app.native.u = Fake(SetForegroundWindow=seen.append)
+        seen, find, real_u = [], app.find_window, app.native.u; app.find_window = lambda pid=None: 77; app.native.u = Fake(SetForegroundWindow=lambda h: seen.append(h.value), GetWindowLongW=lambda *a: 0)
         try: app.main(app.Server(port=free(), logs=data / "calls"), data); check("started again meanwhile: the one that runs is shown, and there is no second", seen == [77], seen)
         except Opened as e: check("started again meanwhile: the one that runs is shown, and there is no second", False, e.args)
         finally: app.find_window, app.native.u = find, real_u

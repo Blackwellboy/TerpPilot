@@ -1,0 +1,5 @@
+<!doctype html><title>Post and quiz</title><meta charset=utf-8><style>body{font:14px system-ui;padding:14px}</style><script>window.did=[]</script>
+<!-- Nothing here is a shop: a list of mail with its own switches, a quiz about colours, a boot that is being bought. No filter word may press anything. -->
+<nav><a href="#b">Best sellers</a> <a href="#n">New arrivals</a> <a href="#blue">Blue</a></nav><h2>Mail</h2><label><input type=checkbox onchange="did.push('unread')">Unread</label><label><input type=checkbox onchange="did.push('starred')">Starred</label><button onclick="did.push('clear')">Clear all</button><p>1-50 of 1,234</p><p>Newest first</p>
+<h2>Which colour is the sky?</h2><label><input type=radio name=q onchange="did.push('blue')">Blue</label><label><input type=radio name=q onchange="did.push('red')">Red</label>
+<h2>Fell boot 12</h2><p>$79.99</p><h4>Size</h4><button aria-pressed=false onclick="did.push('42')">42</button><button aria-pressed=false onclick="did.push('43')">43</button><button onclick="did.push('cart')">Add to basket</button><p>3 items in your basket</p>

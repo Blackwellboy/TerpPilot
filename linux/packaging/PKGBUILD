@@ -1,0 +1,31 @@
+# For Arch. The tags v... are those of the Windows program, so this one waits for a tag linux-v... Not tried yet: written from the Arch packaging guidelines. Before it goes to the AUR, sha256sums needs the sum of a published version (updpkgsums), and pkgver has to be written out, because this file stands alone there.
+pkgname=terppilot
+pkgver=$(<"$(dirname "${BASH_SOURCE[0]}")/../VERSION")
+pkgrel=1
+pkgdesc='Voice assistant that works in your own apps'
+arch=(any)
+url='https://github.com/OnlyTerp/TerpPilot'
+license=(Apache-2.0)
+depends=(python python-gobject python-cairo python-dbus python-numpy python-xlib at-spi2-core gtk3)
+optdepends=('gtk-layer-shell: the bar above other windows on Wayland'
+            'grim: pictures of a window on Sway and Hyprland'
+            'wl-clipboard: the clipboard on Wayland'
+            'xclip: the clipboard on X11'
+            'python-pillow: pictures of a window for a brain'
+            'pipewire: the microphone'
+            'espeak-ng: a simple voice without a download'
+            'libpulse: volume and mute'
+            'playerctl: pause and next song'
+            'brightnessctl: brightness'
+            'tesseract-data-eng: words in windows without readable text'
+            'libayatana-appindicator: the icon next to the clock'
+            'libsecret: a key in the keyring'
+            'libnotify: messages when the bar is hidden')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/linux-v$pkgver.tar.gz")
+sha256sums=('PUT-THE-SUM-HERE')
+
+package() {
+  cd "TerpPilot-linux-v$pkgver"
+  bash linux/packaging/stage.sh "$pkgdir"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

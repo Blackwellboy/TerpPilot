@@ -1,0 +1,60 @@
+# The keys are those the main window handles itself. Not here: starting, pausing and stopping an encode, filling the queue, and ctrl+q for the queue window, which the engine keeps out.
+name = "HandBrake"
+exe = ["handbrake.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/HandBrake/HandBrake/master/win/CS/HandBrakeWPF/Commands/ProcessShortcutCommand.cs",
+  "https://raw.githubusercontent.com/HandBrake/HandBrake/master/win/CS/HandBrakeWPF/Views/ShellView.xaml.cs",
+  "https://raw.githubusercontent.com/HandBrake/HandBrake/master/win/CS/HandBrakeWPF/Views/MainView.xaml",
+]
+note = "Open a source and wait for its scan, choose the preset, and only then change the tabs: a preset replaces those changes. ctrl+q opens the queue, ctrl+e starts the encode at once, ctrl+k stops it."
+
+[[do]]
+say = ["open a source file", "choose a source file", "open a video to convert"]
+keys = "ctrl+o"
+told = "Opened the choice of a source file"
+
+[[do]]
+say = ["open a source folder", "choose a source folder", "scan a folder"]
+keys = "ctrl+shift+o"
+told = "Opened the choice of a source folder"
+
+[[do]]
+say = ["choose where to save", "change the destination", "choose the output file"]
+keys = "ctrl+s"
+told = "Opened the choice of the output file"
+
+[[do]]
+say = ["open the activity log", "show the activity log", "show the encode log"]
+keys = "ctrl+l"
+told = "Opened the activity log"
+
+[[do]]
+say = ["go to the dimensions tab", "open the dimensions tab", "show the dimensions tab"]
+keys = "ctrl+2"
+told = "Opened the dimensions tab"
+
+[[do]]
+say = ["go to the filters tab", "open the filters tab", "show the filters tab"]
+keys = "ctrl+3"
+told = "Opened the filters tab"
+
+[[do]]
+say = ["go to the video tab", "open the video tab", "show the video tab"]
+keys = "ctrl+4"
+told = "Opened the video tab"
+
+[[do]]
+say = ["go to the audio tab", "open the audio tab", "show the audio tab"]
+keys = "ctrl+5"
+told = "Opened the audio tab"
+
+[[do]]
+say = ["go to the subtitles tab", "open the subtitles tab", "show the subtitles tab"]
+keys = "ctrl+6"
+told = "Opened the subtitles tab"
+
+[[do]]
+say = ["go to the chapters tab", "open the chapters tab", "show the chapters tab"]
+keys = "ctrl+7"
+told = "Opened the chapters tab"

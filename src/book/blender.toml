@@ -1,0 +1,64 @@
+# The keys of Blender's own default keymap, the same in 4.2 and in 5. Its "Industry Compatible" keymap has others. Most of what people do in Blender is on bare letters, which do not work here.
+name = "Blender"
+exe = ["blender.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/blender/blender/main/scripts/presets/keyconfig/keymap_data/blender_default.py", "https://raw.githubusercontent.com/blender/blender/v4.2.0/scripts/presets/keyconfig/keymap_data/blender_default.py", "https://raw.githubusercontent.com/blender/blender/main/source/blender/windowmanager/intern/wm_event_system.cc"]
+note = "A key goes to the area under the mouse pointer and means something else in each area. Bare letters act at once: type only into an open text field. After g, r or s the object follows the mouse; escape cancels. Exact values: f9 right after the action, or the n sidebar. f12 starts a render; ctrl+a is the apply menu, not select all."
+
+[[do]]
+say = ["search for a command", "open the command search", "open the operator search"]
+keys = "f3"
+told = "Opened the command search"
+
+[[do]]
+say = ["adjust the last operation", "adjust the last action", "change the last operation"]
+keys = "f9"
+told = "Opened the settings of the last operation"
+
+[[do]]
+say = ["open the undo history", "show the undo history"]
+keys = "ctrl+alt+z"
+told = "Opened the undo history"
+
+[[do]]
+say = ["rename this object", "rename the active object", "rename the selected object"]
+keys = "f2"
+told = "Opened the name box"
+
+[[do]]
+say = ["open batch rename", "rename all selected objects", "batch rename these objects"]
+keys = "ctrl+f2"
+told = "Opened batch rename"
+
+[[do]]
+say = ["frame all objects", "frame the whole scene", "fit everything in view"]
+keys = "home"
+told = "Framed everything in the area under the mouse"
+
+[[do]]
+say = ["toggle quad view", "switch the quad view"]
+keys = "ctrl+alt+q"
+told = "Switched the quad view"
+toggle = true
+
+[[do]]
+say = ["toggle the render window", "toggle the render view"]
+keys = "f11"
+told = "Switched the render window"
+toggle = true
+
+[[do]]
+say = ["go to the next workspace", "switch to the next workspace"]
+keys = "ctrl+pagedown"
+told = "Went to the next workspace"
+
+[[do]]
+say = ["go to the previous workspace", "switch to the previous workspace"]
+keys = "ctrl+pageup"
+told = "Went to the previous workspace"
+
+[[do]]
+say = ["toggle the maximized area", "switch the maximized area"]
+keys = "ctrl+space"
+told = "Toggled the maximized area"
+toggle = true

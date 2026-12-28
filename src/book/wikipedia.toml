@@ -1,0 +1,44 @@
+name = "Wikipedia"
+says = ["wikipedia"]
+site = ["en.wikipedia.org"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://raw.githubusercontent.com/wikimedia/mediawiki/master/languages/messages/MessagesEn.php",
+  "https://raw.githubusercontent.com/wikimedia/mediawiki/master/includes/Specials/SpecialSearch.php",
+  "https://raw.githubusercontent.com/DIYgod/RSSHub/master/lib/routes/wikipedia/current-events.ts",
+]
+note = "The search box opens the article at once when a title matches exactly. For a list of results: en.wikipedia.org/w/index.php?search=WORDS&fulltext=1. Other languages are sites of their own, such as de.wikipedia.org."
+
+[[place]]
+say = ["watchlist"]
+url = "https://en.wikipedia.org/wiki/Special:Watchlist"
+
+[[place]]
+say = ["recent changes"]
+url = "https://en.wikipedia.org/wiki/Special:RecentChanges"
+
+[[place]]
+say = ["random article", "random page"]
+url = "https://en.wikipedia.org/wiki/Special:Random"
+
+[[place]]
+say = ["contributions", "edits"]
+url = "https://en.wikipedia.org/wiki/Special:MyContributions"
+
+[[place]]
+say = ["user talk page"]
+url = "https://en.wikipedia.org/wiki/Special:MyTalk"
+
+[[place]]
+say = ["current events", "current events portal"]
+url = "https://en.wikipedia.org/wiki/Portal:Current_events"
+
+[[find]]
+say = ["articles", "pages"]
+url = "https://en.wikipedia.org/w/index.php?search={}"
+main = true
+
+[[find]]
+say = ["full text", "article text"]
+url = "https://en.wikipedia.org/w/index.php?search={}&fulltext=1"

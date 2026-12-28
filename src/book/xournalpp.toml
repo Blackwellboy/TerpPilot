@@ -1,0 +1,56 @@
+# The same in 1.2.4 and 1.3.0.
+name = "Xournal++"
+exe = ["xournalpp.exe", "xournalpp-wrapper.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/xournalpp/xournalpp/v1.2.4/ui/main.glade",
+  "https://raw.githubusercontent.com/xournalpp/xournalpp/v1.3.0/ui/mainmenubar.xml",
+  "https://raw.githubusercontent.com/xournalpp/xournalpp/v1.2.4/windows-setup/xournalpp.nsi",
+  "https://raw.githubusercontent.com/xournalpp/xournalpp/master/windows-setup/xournalpp.nsi",
+]
+note = "With the pen, highlighter or eraser every drag on the page draws or erases: take the hand tool before moving the page with the mouse. Save writes Xournal's own file: for a pdf use export. Ctrl+d adds a page after this one, ctrl+m merges the layer into the one below, ctrl+shift+l deletes the layer."
+
+[[do]]
+say = ["use the pen", "switch to the pen", "take the pen"]
+keys = "ctrl+shift+p"
+told = "Took the pen"
+
+[[do]]
+say = ["use the highlighter", "switch to the highlighter", "take the highlighter"]
+keys = "ctrl+shift+h"
+told = "Took the highlighter"
+
+[[do]]
+say = ["use the text tool", "switch to the text tool"]
+keys = "ctrl+shift+t"
+told = "Took the text tool"
+
+[[do]]
+say = ["use the hand tool", "switch to the hand tool"]
+keys = "ctrl+shift+a"
+told = "Took the hand tool"
+
+[[do]]
+say = ["select a rectangle", "use the rectangle selection"]
+keys = "ctrl+shift+r"
+told = "Took the rectangle selection"
+
+[[do]]
+say = ["go to a page", "jump to a page", "go to a page number"]
+keys = "ctrl+g"
+told = "Opened go to page"
+
+[[do]]
+say = ["add a new layer", "make a new layer"]
+keys = "ctrl+l"
+told = "Added a layer"
+
+[[do]]
+say = ["change the text font", "choose the text font"]
+keys = "ctrl+shift+f"
+told = "Opened the choice of font"
+
+[[do]]
+say = ["open the export window", "export this document", "export these notes"]
+keys = "ctrl+e"
+told = "Opened the export"

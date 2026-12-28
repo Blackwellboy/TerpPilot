@@ -27,6 +27,7 @@ import native
 import page                                 # noqa: F401  it sets up COM the same way for every part
 import reflex
 import undo
+import when
 from pc import Declined, Trouble
 
 import pythoncom                            # noqa: E402
@@ -40,8 +41,15 @@ SUMS = dict(sum="SUM", total="SUM", average="AVERAGE", count="COUNT", max="MAX",
 ERRORS = {-2146826288: "#NULL!", -2146826281: "#DIV/0!", -2146826273: "#VALUE!", -2146826265: "#REF!", -2146826259: "#NAME?", -2146826252: "#NUM!", -2146826246: "#N/A", -2146826243: "#SPILL!", -2146826238: "#CALC!"}
 BLANK = re.compile(r"'?\s*|=\s*\"\s*\"\s*")       # a cell with this in it is as good as empty
 ADDED = re.compile(r"(?i)^(?:grand |sub)?(?:total|sum|average|gesamt|summe)\b")
+COLUMN_TOTAL = re.compile(r"(?i)=\s*(?:(?:SUM|AVERAGE|COUNT|MAX|MIN)\s*\(|SUBTOTAL\s*\(\s*\d+\s*[,;])\s*([^)]+)\)\s*")
+TOTAL_PARTS = re.compile(r'''(?ix)"(?:[^"]|"")*" | (?P<total>\b(?:SUM|AVERAGE|COUNT|MAX|MIN|SUBTOTAL)\s*\() | [()] |
+    (?<![\w.!]) (?:(?P<sheet>'(?:[^']|'')+'|[\w.]+)!)?
+    (?P<cells>\$?[A-Z]{1,3}\$?\d+(?:\s*:\s*\$?[A-Z]{1,3}\$?\d+)?) (?![\w.(])''')
+NUMBER_TEXT = re.compile(r"\W*\d[\d.,'’\s]*+\W*")          # also 1 250,50 and 1’250.50
 MANY = 10                                   # replacing more filled cells than this is asked first, as a "Replace all" button is
+MAX_CELLS = 200000                          # bound the range before the program builds an array of it
 PIECE = 6000                                # letters of a long text the planner gets at once
+PLAIN = str.maketrans("\u2018\u2019\u201a\u201c\u201d\u201e\u2010\u2011\u2013\u2014\u00a0\u202f", "'''\"\"\"----  ")      # what Word makes of plain quotes, lines and spaces, and what a model makes of those again
 
 Ask = collections.namedtuple("Ask", "what item state")      # a question for him. state is what it was about: a yes counts only while that is still so
 
@@ -81,6 +89,67 @@ def boxed(at):
     return rows[0], cols[0], rows[1], cols[1]
 
 
+def column_total(formula, first, last, col):
+    """A total of exactly these cells in its own column, including a table of one row."""
+    m = COLUMN_TOTAL.fullmatch(str(formula))
+    return m and boxed(m[1].replace(" ", "")) == (first, col, last, col)
+
+
+def overlaps(formula, area, sheet, sorting=None):
+    """An aggregate uses part of this range. For a sort, a sum across the row itself moves with it."""
+    if not isinstance(formula, str) or not formula.startswith("="):
+        return False
+    first, left, last, right = area
+    depth = 0
+    for m in TOTAL_PARTS.finditer(formula):
+        if m["total"] or depth and m[0] == "(":
+            depth += 1
+        elif depth and m[0] == ")":
+            depth -= 1
+        elif depth and m["cells"]:
+            if m["sheet"] and m["sheet"].strip("'").replace("''", "'").casefold() != sheet.casefold():
+                continue
+            box = boxed("".join(m["cells"].split()))
+            if not box or box[0] == box[2] == sorting:
+                continue
+            if box[0] <= last and first <= box[2] and box[1] <= right and left <= box[3]:
+                return True
+    return False
+
+
+def fixed_shares(rows, area, col):
+    """Every row's own amount divided by the same fixed sum, e.g. B2/SUM($B$2:$B$4)."""
+    first, left, last, right = area
+    m = re.match(r"(?i)=([A-Z]{1,3})\d+/", str(rows[0][col - left]))
+    if not m:
+        return False
+    name = m[1].upper()
+    source = number(name)
+    if source == col or not left <= source <= right:
+        return False
+    total = f"SUM(${name}${first + 1}:${name}${last + 1})"
+    for r, row in enumerate(rows, first + 1):
+        if str(row[col - left]).upper() != f"={name}{r}/{total}":
+            return False
+        # A calculated amount can itself depend on the order of the rows.
+        if not re.fullmatch(r"-?\d+(?:[.,]\d+)?(?:[Ee][+-]?\d+)?", str(row[source - left])):
+            return False
+    return True
+
+
+def year_heading(top, col):
+    """A year alone could be a price. Look for the month heading and two month names under it."""
+    if len(top) < 3 or not re.fullmatch(r"(?:19|20)\d\d", top[0][col].strip()):
+        return False
+    months = {word: name for name in when.MONTHS for word in (name, name[:3])}
+    for x, label in enumerate(top[0]):
+        if str(label).strip().casefold() == "month":
+            a, b = (months.get(str(row[x]).strip().rstrip(".").casefold()) for row in top[1:3])
+            if a and b and a != b:
+                return True
+    return False
+
+
 def lines(box):
     """Whole rows or columns, as 3:5 or C:C."""
     return f"{box[0] + 1}:{box[2] + 1}" if box[1] is None else f"{letters(box[1])}:{letters(box[3])}"
@@ -114,7 +183,7 @@ def cooked(v):
     return only_text(v), None
 
 
-TOKENS = re.compile(r'"(?:[^"]|"")*"|\{[^}]*\}|(?P<sheet>\'(?:[^\']|\'\')+\'|[A-Za-z_][\w.]*)!|\$?(?P<own>\'(?:[^\']|\'\')+\'|[A-Za-z_]\w*)\.(?=\$?[A-Z]{1,3}\$?\d)|[,;]')
+TOKENS = re.compile(r'"(?:[^"]|"")*"|\{[^}]*\}|(?P<sheet>\'(?:[^\']|\'\')+\'|[^\W\d][\w.]*)!|\$?(?P<own>\'(?:[^\']|\'\')+\'|[^\W\d]\w*)\.(?=\$?[A-Z]{1,3}\$?\d)|[,;]')
 
 
 def to_calc(f):
@@ -257,7 +326,10 @@ class Calc(Libre):
         if new:
             self.doc.getSheets().insertNewByName(name, len(self.names()))
         self.on(name)
+        if hidden := getattr(self.sheet, "IsVisible", None) is False:
+            self.sheet.IsVisible = True
         self.ctl.setActiveSheet(self.sheet)
+        return hidden
 
     def showing(self):
         return self.ctl.getActiveSheet().getName() == self.title()
@@ -303,7 +375,8 @@ class Calc(Libre):
                 for y in range(part[0] - box[0], part[2] - box[0] + 1):
                     for x in range(part[1] - box[1], part[3] - box[1] + 1):
                         if isinstance(rows[y][x], (int, float)):
-                            rows[y][x] = day(zero + dt.timedelta(days=rows[y][x]), kind & 2, kind & 4)
+                            with contextlib.suppress(OverflowError):            # 20260331 typed into a cell for dates is the year 57371: that one stays a number, and the rest of the table can be read
+                                rows[y][x] = day(zero + dt.timedelta(days=rows[y][x]), kind & 2, kind & 4)
         return rows
 
     def write(self, box, rows):
@@ -371,6 +444,15 @@ class Calc(Libre):
 
     def shut(self):
         return self.sheet.isProtected()
+
+    def free(self, box):
+        return False                                # nobody has tried yet what Calc says about cells of both kinds
+
+    def home(self, at):
+        return at                                   # what is put under merged cells is kept there
+
+    def filtered(self):
+        return False
 
 
 class Writer(Libre):
@@ -468,11 +550,19 @@ def grid(rows):
 
 class Excel:
     app = "Excel"
+    UNAVAILABLE = "I can't read a worksheet in this Excel window. Finish any open cell or dialog and select a worksheet in the workbook."
+    MIXED = 400                              # maximum individual entries kept for one format
+    RGB_CHECK = 1024                         # limit on checking an ambiguous range for one uniform colour
+    Theme = collections.namedtuple("Theme", "slot tint")
+    Pattern = collections.namedtuple("Pattern", "base style ink")
+    PATTERNS = {1, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, -4121, -4124, -4125, -4126, -4128, -4162, -4166}
     LOOKS = {"bold": "Font.Bold", "italic": "Font.Italic", "underline": "Font.Underline", "color": "Font.Color", "size": "Font.Size", "fill": "Interior.Color",
              "align": "HorizontalAlignment", "wrap": "WrapText", "as": "NumberFormat"}
 
     def __init__(self, win):
         self.win, self.book, self.sheet, self.saved, self.way = win, win.Parent, win.ActiveSheet, [], ""
+        if self.sheet is None:
+            raise Trouble(self.UNAVAILABLE)
 
     def typed(self):
         """The name under which formulas are read and written. An Excel that fills a whole list from one formula calls it Formula2. Under the old name it puts an @ into such a formula, and only one cell comes out."""
@@ -480,7 +570,9 @@ class Excel:
             try:
                 has = self.cells("A1").Formula2
                 self.way = "Formula" if has is None or callable(has) else "Formula2"          # a name that Excel does not know can come back as something to call
-            except (AttributeError, pythoncom.com_error):       # 2019 and older
+            except (AttributeError, pythoncom.com_error) as e:  # 2019 and older
+                if busy(e):
+                    raise
                 self.way = "Formula"
         return self.way
 
@@ -500,13 +592,14 @@ class Excel:
 
     def now(self, s):
         """What is in the cells of this change now. In new rows that is nothing, or else he wrote there and they stay."""
-        sheet, box = self.book.Worksheets(s[1]), s[2]
-        if s[0] == "lines":
-            return self.win.Application.WorksheetFunction.CountA(sheet.Range(lines(box)))
-        return self.formulas(box, sheet) if s[0] == "cells" else None
+        what, sheet, box, _ = s
+        self.on(sheet)
+        if what == "lines":
+            return self.win.Application.WorksheetFunction.CountA(self.cells(lines(box)))
+        return self.formulas(box) if what == "cells" else self.looked(box, what)
 
     def back(self, title, kept):
-        if not kept or [self.now(s) for s in kept[0]] != kept[1]:
+        if not kept or None in kept[1] or [self.now(s) for s in kept[0]] != kept[1]:
             return False
         for what, sheet, box, old in reversed(kept[0]):
             self.on(sheet)
@@ -516,7 +609,8 @@ class Excel:
                 self.cells(lines(box)).Delete()
             else:
                 for at, value in old:
-                    self.set(at, what, value)
+                    if self.get(at, what) != value:       # leave unchanged formats, including defaults, alone
+                        self.set(at, what, value)
         return True
 
     def title(self):
@@ -526,14 +620,21 @@ class Excel:
         return [self.book.Worksheets(i + 1).Name for i in range(self.book.Worksheets.Count)]
 
     def on(self, name):
-        self.sheet = self.book.Worksheets(name)
+        # A named background read or edit must respect the same boundary as showing the sheet.
+        sheet = self.book.Worksheets(name)
+        if (visible := sheet.Visible) == 2:       # not in the list of hidden sheets either
+            raise Trouble(f"whoever made this file keeps the sheet {name} hidden")
+        self.sheet = sheet
+        return visible
 
     def bring(self, name, new):
         if new:
             self.book.Worksheets.Add(pythoncom.ArgNotFound, self.book.Worksheets(self.book.Worksheets.Count)).Name = name
         self.saved.append(None)                     # deleting a sheet is never done without asking, so this is not taken back
-        self.on(name)
+        if hidden := self.on(name) == 0:
+            self.sheet.Visible = -1
         self.sheet.Activate()
+        return hidden
 
     def showing(self):
         return self.win.ActiveSheet.Name == self.title()
@@ -565,12 +666,16 @@ class Excel:
 
     def values(self, box):
         def one(v):
-            return day(v) if isinstance(v, dt.datetime) else ERRORS.get(v, v) if isinstance(v, int) else "" if v is None else float(v) if type(v).__name__ == "Decimal" else v
+            return day(v, v.timetuple()[:3] != (1899, 12, 30)) if isinstance(v, dt.datetime) else ERRORS.get(v, v) if isinstance(v, int) else "" if v is None else float(v) if type(v).__name__ == "Decimal" else v
         return [[one(v) for v in row] for row in rows_of(self.cells(box).Value)]
 
     def write(self, box, rows):
         self.saved.append(("cells", self.title(), box, self.formulas(box)))
+        turns = any(isinstance(v, str) and re.match(r"=|\d{4}-\d\d-\d\d$", v) for row in rows for v in row)
+        was = self.looked(box, "as") if turns else None
         setattr(self.cells(box), self.typed(), grid(rows))
+        if was and self.looked(box, "as") != was:       # Excel shows a cell as a date by itself once one is put in. Taken back without that, a 5 would come back as 1/5/1900
+            self.saved.append(("as", self.title(), box, was))
 
     def wrong(self, box):
         """A formula that Excel cannot work with. One it cannot even read it refuses by itself."""
@@ -591,51 +696,193 @@ class Excel:
     def like(self, box, other):
         self.apply(box, "as", self.cells(other).NumberFormat)
 
+    def rgb_box(self, at):
+        box = at if isinstance(at, tuple) else boxed(at)
+        if box and None not in box and (box[2] - box[0] + 1) * (box[3] - box[1] + 1) <= self.RGB_CHECK:
+            return box
+
+    def outside_theme(self, rgb):
+        """A uniform untinted RGB cannot hide a theme link if no slot has that colour.
+        Read the current scheme again at undo. Zero can also mean mixed colours."""
+        if not rgb:
+            return False
+        try:
+            scheme = self.book.Theme.ThemeColorScheme
+            for slot in range(1, 13):
+                colour = scheme.Colors(slot).RGB
+                if type(colour) is not int or not 0 <= colour <= 0xffffff or colour == rgb:
+                    return False
+        except (AttributeError, TypeError, pythoncom.com_error) as e:
+            if busy(e):
+                raise
+            return False
+        return True
+
+    def read_colour(self, at, k, paint=None):
+        if paint is None:
+            r = self.cells(at)
+            paint = r.Font if k == "color" else r.Interior
+        prefix = "Pattern" if k == "pattern" else ""
+        index = getattr(paint, prefix + "ColorIndex")
+        if k != "fill" and index == -4105:
+            return "none" if k != "pattern" or paint.PatternTintAndShade == 0 else None
+        if not isinstance(index, int) or index <= 0:  # a mixed range can report black for Color
+            return None
+        check = False
+        try:
+            slot = getattr(paint, prefix + "ThemeColor")
+        except pythoncom.com_error as e:
+            # Excel error 1004 on ThemeColor for a plain RGB. A range can
+            # also mix RGB with theme colours that look exactly the same.
+            if e.hresult != -2146827284 and not (e.hresult == -2147352567 and e.excepinfo and e.excepinfo[5] == -2146827284):
+                raise
+            slot, check = 0, True
+        tint = getattr(paint, prefix + "TintAndShade")
+        if not isinstance(tint, (int, float)) or not -1 <= tint <= 1:
+            return None
+        if slot == 0:
+            rgb = getattr(paint, prefix + "Color")
+            if tint != 0 or type(rgb) is not int or not 0 <= rgb <= 0xffffff:
+                return None                      # the untinted RGB is unknown
+            if check:
+                box = self.rgb_box(at)
+                if not box:
+                    return rgb if self.outside_theme(rgb) else None
+                a, b, c, d = box
+                if (a, b) != (c, d) and any(self.read_colour((r, x, r, x), k) != rgb for r in range(a, c + 1) for x in range(b, d + 1)):
+                    return None
+            return rgb
+        return self.Theme(slot, tint) if isinstance(slot, int) and 1 <= slot <= 12 else None
+
     def get(self, at, k):
+        if k == "color":
+            return self.read_colour(at, k)
         r = self.cells(at)
-        if k == "fill" and r.Interior.ColorIndex == -4142:
-            return "none"
+        if k == "fill":
+            paint = r.Interior
+            style = paint.Pattern
+            if style == -4142 and paint.ColorIndex == -4142:
+                return "none"
+            if style not in self.PATTERNS:            # mixed, automatic, or a gradient with its own stops
+                return None
+            ink = self.read_colour(at, "pattern", paint)
+            if ink is None:
+                return None
+            base = self.read_colour(at, "fill", paint)
+            if base is None or style == 1 and ink == "none":
+                return base
+            return self.Pattern(base, style, ink)
         for name in self.LOOKS[k].split("."):
             r = getattr(r, name)
         return r
+
+    def write_colour(self, paint, k, value):
+        prefix = "Pattern" if k == "pattern" else ""
+        if isinstance(value, self.Theme):
+            setattr(paint, prefix + "ThemeColor", value.slot)
+            setattr(paint, prefix + "TintAndShade", value.tint)
+        elif value == "none":
+            setattr(paint, prefix + "ColorIndex", -4142 if k == "fill" else -4105)
+        else:
+            setattr(paint, prefix + "Color", value)
 
     def set(self, at, k, value):
         r, (*way, last) = self.cells(at), self.LOOKS[k].split(".")
         for name in way:
             r = getattr(r, name)
-        if value == "none":
-            last, value = "ColorIndex", -4142 if k == "fill" else -4105
+        if k == "fill" and value != "none":
+            base, style, ink = value if isinstance(value, self.Pattern) else (value, 1, "none")
+            self.write_colour(r, k, base)
+            r.Pattern = style
+            self.write_colour(r, "pattern", ink)
+            if not isinstance(ink, self.Theme):
+                r.PatternTintAndShade = 0
+            return
+        if k in ("color", "fill"):
+            self.write_colour(r, k, value)
+            return
         setattr(r, last, value)
 
-    def apply(self, at, k, value):
-        """Change one thing about how cells look, and keep how it was. Where they differ, each is asked, as long as they are few."""
-        was, box, old = self.get(at, k), at if isinstance(at, tuple) else boxed(at), None
+    def looked(self, at, k):
+        """How cells look now, as [(cells, value)]. Where they differ, each is asked, as long as they are few. Nothing if they are too many."""
+        was, box = self.get(at, k), at if isinstance(at, tuple) else boxed(at)
         if was is not None:
-            old = [(at, was)]
-        elif None not in box and (box[2] - box[0] + 1) * (box[3] - box[1] + 1) <= 400:
-            old = [(a, self.get(a, k)) for a in ((r, x, r, x) for r in range(box[0], box[2] + 1) for x in range(box[1], box[3] + 1))]
+            return [(at, was)]
+        if None not in box and (box[2] - box[0] + 1) * (box[3] - box[1] + 1) <= self.MIXED:
+            cells = [(a, self.get(a, k)) for a in ((r, x, r, x) for r in range(box[0], box[2] + 1) for x in range(box[1], box[3] + 1))]
+            return cells if all(value is not None for _, value in cells) else None
+        return None
+
+    def before_paint(self, at, k, value):
+        old = self.looked(at, k)
+        if not old or value != "none" and not self.rgb_box(at) and not self.outside_theme(value):
+            raise Trouble("I cannot keep the colours for undo, so I left the formatting as it was")
+        return old
+
+    def apply(self, at, k, value, old=None):
+        """Change one thing about how cells look, and keep how it was."""
+        if old is None:
+            old = self.before_paint(at, k, value) if k in ("fill", "color") else self.looked(at, k)
         self.saved.append(old and (k, self.title(), at, old))
         self.set(at, k, value)
 
     def look(self, at, how):
+        # Check both colours before changing anything, including column widths.
+        paints = {k: bgr(colour(v), "none") for k, v in how.items() if k in ("fill", "color")}
+        before = {k: self.before_paint(at, k, v) for k, v in paints.items()}
         for k, v in how.items():
             if k == "as":
                 self.shown_as(at, v)
             elif k == "width":
                 self.cells(at).EntireColumn.AutoFit()
+            elif k in paints:
+                self.apply(at, k, paints[k], before[k])
             else:
                 self.apply(at, k, bool(v) if k in ("bold", "italic", "wrap") else (2 if v else -4142) if k == "underline" else float(v) if k == "size" else
-                           dict(left=-4131, center=-4108, right=-4152)[v] if k == "align" else bgr(colour(v), "none"))
+                           dict(left=-4131, center=-4108, right=-4152)[v])
 
     def sort(self, box, col, down):
-        self.saved.append(("cells", self.title(), box, self.formulas(box)))
+        area = self.cells(box)
+
+        def require_visible():
+            # Hidden is null for mixed rows. FilterMode alone is sheet-wide
+            # and misses rows hidden by hand.
+            try:
+                visible = area.EntireRow.Hidden is False
+            except (AttributeError, pythoncom.com_error):
+                visible = False
+            if not visible:
+                raise Trouble(f"I couldn't verify that every row in {called(box)} is visible. "
+                              "Clear any filters on those rows, unhide them and try again")
+
+        require_visible()
+        # Sort moves the formats too. Keep uniform columns cheap even in a long
+        # table, and refuse before changing anything if a snapshot is incomplete.
+        sheet, formats = self.title(), []
+        top, left, bottom, right = box
+        columns = [(top, x, bottom, x) for x in range(left, right + 1)] if right - left < self.MIXED else [box]
+        for k in self.LOOKS:
+            remaining = self.MIXED
+            for column in columns:
+                old = self.looked(column, k) if bottom - top < remaining else [(column, self.get(column, k))]
+                if not old or any(value is None for _, value in old):
+                    raise Trouble(f"I cannot keep all the formatting in {called(column)} for undo, so I left the table as it was")
+                if len(old) > 1:
+                    remaining -= len(old)
+                formats.append((k, sheet, column, old))
+        before = self.formulas(box)
         s = self.sheet.Sort
         s.SortFields.Clear()
-        s.SortFields.Add(self.cells((box[0], col, box[2], col)), 0, 2 if down else 1)
-        s.SetRange(self.cells(box))
-        s.Header = 2                                # there is none in it
-        s.Apply()
-        s.SortFields.Clear()
+        try:
+            s.SortFields.Add(self.cells((box[0], col, box[2], col)), 0, 2 if down else 1)
+            s.SetRange(area)
+            s.Header = 2                            # there is none in it
+            require_visible()                       # a filter could change during the snapshot or setup
+            self.saved.append(("cells", sheet, box, before))
+            self.saved.extend(formats)
+            s.Apply()
+        finally:
+            s.SortFields.Clear()
 
     def lines(self, act, box):
         self.saved.append(("lines", self.title(), box, None) if act == "insert" else None)
@@ -644,10 +891,22 @@ class Excel:
 
     def show(self, box):
         if self.showing():
-            self.cells(box).Select()
+            with contextlib.suppress(pythoncom.com_error):      # the work is done; that they cannot be marked is no reason to take it back
+                self.cells(box).Select()
 
     def shut(self):
         return bool(self.sheet.ProtectContents)
+
+    def free(self, box):
+        """May these cells be filled in although the sheet is protected? That is how a form is made."""
+        return self.cells(box).Locked is False      # nothing at all when only some are locked
+
+    def home(self, at):
+        """The first of the cells that this one is merged with, or itself."""
+        return self.place(self.cells((*at, *at)).MergeArea)[:2]
+
+    def filtered(self):
+        return self.sheet.FilterMode is True
 
 
 class Word:
@@ -793,11 +1052,16 @@ DOORS = {"SALFRAME": libre, "XLMAIN": lambda _, h: microsoft(h, Excel, "XLDESK",
 BUSY = {-2147418111, -2147417846, -2146777998}      # it is in the middle of something, or a cell is being typed in
 
 
+def busy(e):
+    """Was the call turned away, so that nothing came of it?"""
+    return isinstance(e, pythoncom.com_error) and bool(e.hresult in BUSY or e.excepinfo and e.excepinfo[5] in BUSY)
+
+
 def plainly(e, app):
     """Why it did not work, in words."""
     if not isinstance(e, pythoncom.com_error):
-        return f"that did not work in {app} ({type(e).__name__}: {str(e)[:100]})"
-    if e.hresult in BUSY or e.excepinfo and e.excepinfo[5] in BUSY:
+        return f"that did not work in {app} ({type(e).__name__}: {str(e)[:100]})" + (". A cell or a question may still be open there, or a chart is in front" if isinstance(e, AttributeError) else "")
+    if busy(e):
         return f"{app} is busy. Finish the cell or answer the question that is open there first"
     more = " ".join(str(x) for x in (e.excepinfo or ())[1:3] if x and "com.sun.star" not in str(x) and "automation bridge" not in str(x))
     return f"{app} did not allow that" + (f": {more[:140]}" if more else "")
@@ -815,15 +1079,22 @@ class Line(threading.Thread):
         pythoncom.CoInitializeEx(0)
         while not self.left and (job := self.jobs.get()):
             h, f, out = job
-            name = "the program"
-            try:
-                app = DOORS[native.kind(h)](self, h)
-                name = app.app if app else name
-                out.put((True, f(app)))
-            except Trouble as e:
-                out.put((False, e))
-            except Exception as e:
-                out.put((False, Trouble(plainly(e, name))))
+            name, end = "the program", time.monotonic() + 3
+            while True:
+                try:
+                    app = DOORS[native.kind(h)](self, h)
+                    name = app.app if app else name
+                    out.put((True, f(app)))
+                except Trouble as e:
+                    out.put((False, e))
+                except Exception as e:
+                    # While it saves or works something out it turns calls away, or knows none of its own names (that is the AttributeError). As long as nothing was changed, it is asked again.
+                    if getattr(f, "begun", True) or not (busy(e) or isinstance(e, AttributeError)) or time.monotonic() > end:
+                        out.put((False, Trouble(plainly(e, name))))
+                    else:
+                        time.sleep(.2)
+                        continue
+                break
             f = app = None                          # what they handed out is given back at once
 
 
@@ -882,20 +1153,31 @@ They are checked here, so end with done and no checks. Answer questions about th
         try:
             ok, got = out.get(timeout=wait)
         except queue.Empty:
-            line.left = True
-            if self.line is line:
+            ok, got = self.longer(out) if getattr(f, "begun", False) else (False, Trouble("the program does not answer. It may be waiting for something in another window"))
+            line.left = not ok
+            if self.line is line and not ok:
                 self.line = Line(line.jobs)
-            ok, got = False, Trouble("the program does not answer. It may be waiting for something in another window")
         if not ok and not soft:
             raise got
         return got if ok else None
+
+    def longer(self, out):
+        """The change has begun, and a big file is worked out again after each one. To say now that it failed would get it done twice."""
+        for _ in range(180):
+            self.host.terppilot.check()
+            with contextlib.suppress(queue.Empty):
+                return out.get(timeout=.5)
+        return False, Trouble("it was begun, but the program is still not done with it. Do not do it again; look at it first")
 
     # ---- what the planner is told -----------------------------------------
     def around(self):
         window = getattr(self.host.terppilot, "window", None)
         if not self.fits(window):
             return ""
-        return self.ask(window, lambda app: "" if app is None else self.table(app) if hasattr(app, "sheet") else self.paper(app), 1.5, True) or ""
+        hint = self.ask(window, lambda app: "" if app is None else self.table(app) if hasattr(app, "sheet") else self.paper(app), 1.5, True)
+        if not hint and native.kind(window.at["window_id"]) == "XLMAIN":
+            return Excel.UNAVAILABLE + " Do not click, type or press keys to edit cells."
+        return hint or ""
 
     def table(self, app):
         """The first 60 rows, the last three, and how to work with them."""
@@ -966,13 +1248,15 @@ They are checked here, so end with done and no checks. Answer questions about th
         title = f"TerpPilot: {act} ({next(self.count)})"        # each its own, or a step that failed would take back the one before it
 
         def work(app):
+            if app is None and sheet and native.kind(window.at["window_id"]) == "XLMAIN":
+                raise Trouble(Excel.UNAVAILABLE)
             if app is None or hasattr(app, "sheet") != sheet:
                 raise Trouble(f"there is no {kind} in front")
             if sheet and step.get("on"):
                 if not (name := self.sheet(app, step["on"])):
                     raise Trouble(f"there is no sheet called {step['on']}")
                 app.on(name)
-            if sheet and act not in ("read", "sheet") and app.shut():
+            if sheet and act not in ("read", "sheet", "put") and app.shut():        # put looks at the cells themselves
                 raise Trouble("this sheet is protected")
             plan = getattr(self, f"{step['do']}_{act}")(app, step[act], step)          # it looks at everything first and changes nothing yet
             if isinstance(plan, str):
@@ -981,14 +1265,18 @@ They are checked here, so end with done and no checks. Answer questions about th
                 return plan
             question, go = plan
             question = question and question._replace(state=(sheet and app.title(), question.state))        # not on another sheet that came to the front meanwhile
-            if question and question != yes:
+            if question != yes:
+                if yes:                         # even if the new plan would no longer ask
+                    raise Trouble("it changed while the question was open, so nothing was done")
                 return question
             if late:                                    # he was told already that it did not work, so it must not happen later on
                 raise Trouble("nobody waits for this any more")
+            work.begun = True                           # from here on it is never tried again, and he waits for as long as it takes
             with app.turn(title):
                 back = go()
             undo.note(self.host, "text", f"the {kind}", lambda kept=app.kept(): self.undo(window, title, kept), job=job)
             return back
+        work.begun = False
         while True:
             try:
                 got = self.ask(window, work)
@@ -997,8 +1285,6 @@ They are checked here, so end with done and no checks. Answer questions about th
                 raise
             if not isinstance(got, Ask):
                 break
-            if yes:
-                raise Trouble("it changed while the question was open, so nothing was done")
             if not self.host.approve(got.what, cut(got.item)):
                 raise Declined("the user said no, so nothing was changed")
             yes = got
@@ -1035,7 +1321,7 @@ They are checked here, so end with done and no checks. Answer questions about th
             return None, number(want)
         raise Trouble(f"there is no column called {text}")
 
-    def about(self, app, text, bare=False):
+    def about(self, app, text, bare=False, totalling=False):
         """The table with this column: its box, the first and last row of the data, the row with the totals or None, the column, and what it is called. bare: he says that it has no headings."""
         head, col = self.column(app, text)
         end, marked, self.guessed = app.used(), app.marked(), False
@@ -1061,11 +1347,22 @@ They are checked here, so end with done and no checks. Answer questions about th
             elif any(map(only_words, zip(top[at], top[at + 1]))):       # that can be one of the rows, with "tbd" for a price. The header is the fullest one then, and what is less full over it a title
                 at = max((i for i in rows if i <= at), key=lambda i: full(top[i]))
             head = None if at is None else box[0] + at
+            if totalling and at is not None:    # a price kept as text is not a heading
+                for i, row in enumerate(top[:at + 1]):
+                    v = row[col - box[1]]
+                    if isinstance(v, str) and NUMBER_TEXT.fullmatch(v):
+                        if i == at == 0 and year_heading(top, col - box[1]):
+                            continue
+                        raise Trouble(f"{letters(col)}{box[0] + i + 1} looks like a number but is text, so the formula would leave it out. Make it a number first")
         first, last, total = start if head is None else head + 1, box[2], None
         if last > first:
             low = (last, box[1], last, box[3])
-            adds = any(re.match(rf"=(?:SUM|SUBTOTAL|AVERAGE)\((?:\d+,)?[A-Z]+{first + 1}(?::[A-Z]+{last})?\)", str(f).replace("$", "")) for f in app.formulas(low)[0])
-            if adds or ADDED.match(str(next((v for v in app.values(low)[0] if v != ""), ""))):
+            formulas = app.formulas(low)[0]
+            adds = {x for x, f in enumerate(formulas, box[1]) if column_total(f, first, last - 1, x)}
+            label = ADDED.match(str(next((v for v in app.values(low)[0] if v != ""), "")))
+            if adds or label:
+                if col not in adds and formulas[col - box[1]] != "" and (totalling or not label):
+                    raise Trouble(f"{letters(col)}{last + 1} is filled in on a row that looks like totals, so I cannot tell if it is part of the table")
                 total, last = last, last - 1
         name = str(top[head - box[0]][col - box[1]]) if head is not None and head - box[0] < len(top) else ""
         return box, first, last, total, col, name or f"column {letters(col)}"
@@ -1074,13 +1371,20 @@ They are checked here, so end with done and no checks. Answer questions about th
         kind = SUMS.get(str(step.get("as") or "sum").casefold())
         if not kind:
             raise Trouble(f"I can put a sum, average, count, max or min there, not {step['as']}")
-        _, first, last, total, col, name = self.about(app, text)
+        _, first, last, total, col, name = self.about(app, text, totalling=True)
         data, at = (first, col, last, col), (last + 1, col, last + 1, col)
-        values = [v for v, in app.values(data) if v != ""]
+        sheet = app.title()
+        for r, (f,) in enumerate(app.formulas(data), first):
+            if overlaps(f, data, sheet):
+                raise Trouble(f"there is a total in {letters(col)}{r + 1} that would count some of these cells twice")
+        values = [v for v, in app.values(data)]
+        text_row = next((r for r, v in enumerate(values, first + 1) if isinstance(v, str) and NUMBER_TEXT.fullmatch(v)), None)
         if not any(isinstance(v, (int, float)) for v in values) and kind != "COUNT":
-            raise Trouble(f"there are no numbers in {name}" + (", only text that looks like numbers" if any(re.fullmatch(r"\W*\d[\d.,]*\W*", str(v)) for v in values) else ""))
+            raise Trouble(f"there are no numbers in {name}" + (", only text that looks like numbers" if text_row else ""))
         if total is not None and app.formulas(at)[0][0] != "":
             return f"There is a total in {called(at)} already."
+        if text_row:
+            raise Trouble(f"{letters(col)}{text_row} looks like a number but is text, so the formula would leave it out. Make it a number first")
 
         def go():
             app.write(at, [[f"={kind}({called(data)})"]])
@@ -1095,17 +1399,30 @@ They are checked here, so end with done and no checks. Answer questions about th
         guessed = self.guessed and not step.get("named")
         if last <= first:
             raise Trouble("there is nothing to sort there")
+        area, sheet = (first, box[1], last, box[3]), app.title()
+        rows, shares = app.formulas(area), set()
+        for r, row in enumerate(rows, first):
+            for x, f in enumerate(row, box[1]):
+                if x not in shares and overlaps(f, area, sheet, sorting=r):
+                    if r == first and fixed_shares(rows, area, x):
+                        shares.add(x)
+                        continue
+                    raise Trouble(f"{letters(x)}{r + 1} combines other rows in the table, so I cannot safely sort it")
         down, column = bool(step.get("down")), (first, col, last, col)
         now = [v for v, in app.values(column)]
         if sum(isinstance(v, str) and bool(re.fullmatch(r"\d{1,2}[./-]\d{1,2}[./-]\d{2,4}", v)) for v in now) > len(now) / 2:
             raise Trouble(f"the dates in {name} are only text, so they would be sorted by their first digit. Write them as real dates first")
 
         def go():
-            app.sort((first, box[1], last, box[3]), col, down)
+            app.sort(area, col, down)
+            for x in shares:       # each numerator must still refer to its own row
+                if app.formulas((first, x, last, x)) != [[row[x - box[1]]] for row in rows]:
+                    raise Trouble(f"the shares in column {letters(x)} no longer refer to the right rows")
             after = [v for v, in app.values(column)]
             order = [v for v in after if isinstance(v, (int, float))]
             if order != sorted(order, reverse=down) or len(after) - after.count("") != len(now) - now.count(""):
-                raise Trouble("it did not come out sorted. There may be merged cells, or formulas that point at other rows")
+                raise Trouble("a filter hides some of the rows, and those would stay where they are. Clear the filter first, then sort" if app.filtered() else
+                              "it did not come out sorted. There may be merged cells, or formulas that point at other rows")
             return f"Sorted {last - first + 1} rows by {name}." + " The first row stayed on top as the heading." * guessed
         return None, go
 
@@ -1137,15 +1454,20 @@ They are checked here, so end with done and no checks. Answer questions about th
             raise Trouble("say from which cell on, such as B5")
         rows = [r if isinstance(r, list) else [r] for r in (rows if isinstance(rows, list) else [rows])]
         wide = max(map(len, rows), default=0) if any(v is not None for r in rows for v in r) else 0
-        if not wide or len(rows) * wide > 200000:
+        if not wide or len(rows) * wide > MAX_CELLS:
             raise Trouble("that is more than I put in at once" if wide else "there is nothing to put there")
         if len(rows) == wide == 1 and at[:2] != at[2:]:         # one value for a whole block
-            if str(rows[0][0])[:1] == "=" or (at[2] - at[0] + 1) * (at[3] - at[1] + 1) > 200000:
+            if str(rows[0][0])[:1] == "=" or (at[2] - at[0] + 1) * (at[3] - at[1] + 1) > MAX_CELLS:
                 raise Trouble("write the formula for each cell of its own" if str(rows[0][0])[:1] == "=" else "that is more than I put in at once")
             wide = at[3] - at[1] + 1
             rows = [rows[0] * wide] * (at[2] - at[0] + 1)
         box = at[0], at[1], at[0] + len(rows) - 1, at[1] + wide - 1
+        if ":" in str(step["at"]) and (box[2] > at[2] or box[3] > at[3]):
+            raise Trouble(f"those values would go outside {called(at)}, so nothing was changed")
         new, was = [[cooked(v) for v in r + [None] * (wide - len(r))] for r in rows], app.formulas(box)
+        shut = app.shut()
+        if shut and not all(app.free((box[0] + y, box[1] + x, box[0] + y2, box[1] + x2)) for y, x, y2, x2 in self.pieces(new)):
+            raise Trouble("this sheet is protected")
         pairs = [(str(old), v) for a, b in zip(was, new) for old, (v, _) in zip(a, b) if v is not None and str(old) != v]
         lost, empty, reaches = [old for old, v in pairs if old], [old for old, v in pairs if not BLANK.fullmatch(old) and BLANK.fullmatch(v)], [v for _, v in pairs if effects.reaches(v)]
         cells = lambda them: f"{len(them)} filled cell{'s' * (len(them) != 1)} in {called(box)}"
@@ -1162,14 +1484,39 @@ They are checked here, so end with done and no checks. Answer questions about th
                     kind, start = new[r][x][1], r
                     while r < len(new) and new[r][x][1] == kind:
                         r += 1
-                    if kind:
+                    if kind and not shut:       # there only what is in the cells can be changed
                         app.shown_as((box[0] + start, box[1] + x, box[0] + r - 1, box[1] + x), kind, True)
             wrong = any(v[:1] == "=" for _, v in pairs) and app.wrong(box)
             if wrong:
                 raise Trouble(f"the formula does not work, it gives {wrong}. Nothing was changed")
+            def merged(y, x):                       # one title for all the cells that are merged into one: the first of them has it
+                r, c = app.home((box[0] + y, box[1] + x))
+                return (r, c) != (box[0] + y, box[1] + x) and r >= box[0] and c >= box[1] and new[r - box[0]][c - box[1]] == new[y][x]
+            if missing := [at for at in self.missing(new, was, app.formulas(box)) if not merged(*at)]:
+                y, x = missing[0]
+                raise Trouble(f"{called((box[0] + y, box[1] + x) * 2)} did not take what was put in, so nothing was changed. It may be inside merged cells, where only the first one holds something, or a filter hides its row")
             app.show(box)
             return f"{called(box)} is now {said(app.values(box)[0][0])}." if len(new) == wide == 1 and new[0][0][0][:1] == "=" else f"Filled in {called(box)}."
         return question, go
+
+    @staticmethod
+    def missing(new, was, now):
+        """The cells that do not have what was written: Excel says nothing when it drops a value inside merged cells, or in a row that a filter hides."""
+        def there(v, old, have):
+            if have in ("", None) or have != old:
+                return have not in ("", None)
+            v, have = (" ".join(str(x).removeprefix("'").split()) for x in (v, have))         # it is as it was before: is that what was asked for?
+            if v == have or "=" in (v[:1], have[:1]):
+                return v[:1] == have[:1]            # a formula can come back written in another way
+            try:
+                have = float(have)
+            except ValueError:                      # other words
+                return False
+            try:
+                return any(abs(have - x) <= 1e-9 * abs(x) for x in (float(v), float(v) / 100))         # 5 in a cell for percents can be 5%
+            except ValueError:
+                return bool(re.search(r"\d", v))    # a date is a number in there
+        return [(y, x) for y, row in enumerate(zip(new, was, now)) for x, ((v, _), old, have) in enumerate(zip(*row)) if v is not None and not BLANK.fullmatch(v) and not there(v, old, have)]
 
     @staticmethod
     def pieces(new):
@@ -1214,8 +1561,7 @@ They are checked here, so end with done and no checks. Answer questions about th
             raise Trouble(f"{name!r} cannot be the name of a sheet")
 
         if old:
-            app.bring(old, False)
-            return f"Showing {old}."
+            return f"Showing {old}{', which was hidden' if app.bring(old, False) else ''}."
 
         def go():
             app.bring(name, True)
@@ -1223,7 +1569,10 @@ They are checked here, so end with done and no checks. Answer questions about th
         return None, go
 
     def cells_read(self, app, at, step):
-        return "\n".join(self.rows(app, self.where(app, at)[1], 5500)) or "Nothing is in there."
+        box = self.where(app, at)[1]
+        if (box[2] - box[0] + 1) * (box[3] - box[1] + 1) > MAX_CELLS:
+            raise Trouble(f"read at most {MAX_CELLS:,} cells at once. Give a smaller range, such as A1:F100")
+        return "\n".join(self.rows(app, box, 5500)) or "Nothing is in there."
 
     # ---- documents --------------------------------------------------------
     def doc_add(self, app, text, step):
@@ -1244,14 +1593,24 @@ They are checked here, so end with done and no checks. Answer questions about th
             return "Wrote it."
         return None, go
 
+    @staticmethod
+    def spots(app, words):
+        """Where these words stand: exactly so, or else with other quotes, lines and spaces than the model wrote."""
+        if not words.strip() or (hits := app.find(words)):
+            return hits if words.strip() else []
+        want = re.compile(re.escape(words.translate(PLAIN)))
+        ways = {p[m.start():m.end()] for p in app.text() for m in want.finditer(p.translate(PLAIN))}
+        hits = [r for way in sorted(ways) for r in app.find(way)]
+        return sorted(hits, key=lambda r: r.Start) if app.app == "Word" else hits
+
     def doc_change(self, app, old, step):
         old, new = str(old), str(step.get("to") if step.get("to") is not None else "")
-        hits = app.find(old) if old.strip() else []
+        hits = self.spots(app, old)
         if not hits:
             raise Trouble(f"{old[:80]!r} is not in the text. Use words of one paragraph, exactly as they stand there")
         if len(hits) > 1 and not step.get("all"):
             raise Trouble(f"{old[:80]!r} is there {len(hits)} times. Give more of the words around the right one, or all")
-        times = f" in {len(hits)} places" if len(hits) > 1 else ""
+        old, times = app.words(hits[0]), f" in {len(hits)} places" if len(hits) > 1 else ""
         question = (Ask(f"Delete these words{times}", old, str(app.text())) if not new.strip() else
                     Ask(f"Replace{times}", f"{cut(old, 250)} becomes {cut(new, 250)}", str(app.text())) if len(hits) > 1 else None)
 
@@ -1263,7 +1622,7 @@ They are checked here, so end with done and no checks. Answer questions about th
 
     def doc_look(self, app, how, step):
         how, on = looks(how, {"bold", "italic", "underline", "color", "fill", "size", "align", "as"}, set(Word.STYLES)), step.get("on")
-        spots = [app.everything()] if on == "all" else app.find(str(on)) if on else app.marked() or [app.here()]
+        spots = [app.everything()] if on == "all" else self.spots(app, str(on)) if on else app.marked() or [app.here()]
         if not spots:
             raise Trouble(f"{str(on)[:80]!r} is not in the text")
 

@@ -1,0 +1,1802 @@
+{
+ "about": {
+  "what": "Java Edition 26.1.2, own server on the same PC, a new survival world for each run, counted by the server",
+  "date": "2026-12-23",
+  "note": "Every run that was started is under runs, in order, also those that broke off or were ended by hand before a check was reached. The program was improved between them. The second player is a program too",
+  "test": "lab/mate_night.js, lab/mate_skills.js and lab/mate_him.js",
+  "tasks": 211
+ },
+ "runs": [
+  {
+   "run": 1,
+   "part": "evening",
+   "test": "lab/mate_night.js",
+   "world": 31,
+   "deaths": {
+    "teammate": 0,
+    "player": 0
+   },
+   "note": "The house was not finished: a hole in the roof over its own head"
+  },
+  {
+   "run": 2,
+   "part": "evening",
+   "test": "lab/mate_night.js",
+   "world": 31,
+   "deaths": {
+    "teammate": 0,
+    "player": 0
+   },
+   "note": "It could not set up its furnace"
+  },
+  {
+   "run": 3,
+   "part": "evening",
+   "test": "lab/mate_night.js",
+   "world": 31,
+   "deaths": {
+    "teammate": 0,
+    "player": 0
+   },
+   "note": "Ended by hand while it loaded: the program was being changed",
+   "no_checks": true
+  },
+  {
+   "run": 4,
+   "part": "evening",
+   "test": "lab/mate_night.js",
+   "world": 32,
+   "deaths": {
+    "teammate": 0,
+    "player": 0
+   },
+   "note": "The program broke off: a mistake in its own record keeping",
+   "no_checks": true
+  },
+  {
+   "run": 5,
+   "part": "evening",
+   "test": "lab/mate_night.js",
+   "world": 31,
+   "deaths": {
+    "teammate": 0,
+    "player": 0
+   },
+   "note": "It hung the door sideways, so neither got in"
+  },
+  {
+   "run": 6,
+   "part": "evening",
+   "test": "lab/mate_night.js",
+   "world": 32,
+   "deaths": {
+    "teammate": 0,
+    "player": 0
+   },
+   "note": "His program could not walk through the door, and the tools came to him late. Both lived, the night was not over when the check ended"
+  },
+  {
+   "run": 7,
+   "part": "evening",
+   "test": "lab/mate_night.js",
+   "world": 33,
+   "deaths": {
+    "teammate": 0,
+    "player": 0
+   },
+   "note": "It stayed awake while he slept, so the night did not pass before the check ended. Both lived"
+  },
+  {
+   "run": 8,
+   "part": "evening",
+   "test": "lab/mate_night.js",
+   "world": 34,
+   "deaths": {
+    "teammate": 0,
+    "player": 0
+   }
+  },
+  {
+   "run": 9,
+   "part": "evening",
+   "test": "lab/mate_night.js",
+   "world": 35,
+   "deaths": {
+    "teammate": 0,
+    "player": 0
+   },
+   "note": "He had the iron tools; the food came out of the furnace after dark"
+  },
+  {
+   "run": 10,
+   "part": "evening",
+   "test": "lab/mate_night.js",
+   "world": 36,
+   "deaths": {
+    "teammate": 0,
+    "player": 0
+   }
+  },
+  {
+   "run": 11,
+   "part": "evening",
+   "test": "lab/mate_night.js",
+   "world": 31,
+   "deaths": {
+    "teammate": 0,
+    "player": 3
+   },
+   "note": "He was shot by day while he waited, his program could not walk after that, and he died three times outside. Both were alive in the morning"
+  },
+  {
+   "run": 12,
+   "part": "evening",
+   "test": "lab/mate_night.js",
+   "world": 32,
+   "deaths": {
+    "teammate": 0,
+    "player": 0
+   },
+   "note": "Ended by hand: running water carried it off again and again while it dug",
+   "no_checks": true
+  },
+  {
+   "run": 13,
+   "part": "evening",
+   "test": "lab/mate_night.js",
+   "world": 35,
+   "deaths": {
+    "teammate": 0,
+    "player": 0
+   }
+  },
+  {
+   "run": 14,
+   "part": "abilities",
+   "test": "lab/mate_skills.js",
+   "world": 41,
+   "deaths": {
+    "teammate": 0,
+    "player": 0
+   },
+   "note": "Ended by hand"
+  },
+  {
+   "run": 15,
+   "part": "abilities",
+   "test": "lab/mate_skills.js",
+   "world": 41,
+   "deaths": {
+    "teammate": 0,
+    "player": 0
+   }
+  },
+  {
+   "run": 16,
+   "part": "abilities",
+   "test": "lab/mate_skills.js",
+   "world": 42,
+   "deaths": {
+    "teammate": 0,
+    "player": 0
+   },
+   "note": "He stood on a treetop and did not come down, and the check looked for the chest too near"
+  },
+  {
+   "run": 17,
+   "part": "abilities",
+   "test": "lab/mate_skills.js",
+   "world": 43,
+   "deaths": {
+    "teammate": 0,
+    "player": 0
+   },
+   "note": "The check looked for the chest too near"
+  },
+  {
+   "run": 18,
+   "part": "abilities",
+   "test": "lab/mate_skills.js",
+   "world": 44,
+   "deaths": {
+    "teammate": 0,
+    "player": 1
+   },
+   "note": "Two skeletons and two zombies at once, and he stood still in the open"
+  },
+  {
+   "run": 19,
+   "part": "abilities",
+   "test": "lab/mate_skills.js",
+   "world": 45,
+   "deaths": {
+    "teammate": 0,
+    "player": 2
+   },
+   "note": "It saw no way back over a river valley. Since then it goes back the way it came"
+  },
+  {
+   "run": 20,
+   "part": "abilities",
+   "test": "lab/mate_skills.js",
+   "world": 46,
+   "deaths": {
+    "teammate": 0,
+    "player": 0
+   },
+   "note": "Its chest stood where the wood grew, too far off. Since then it stands where it was asked for"
+  },
+  {
+   "run": 21,
+   "part": "abilities",
+   "test": "lab/mate_skills.js",
+   "world": 45,
+   "deaths": {
+    "teammate": 0,
+    "player": 0
+   }
+  },
+  {
+   "run": 22,
+   "part": "abilities",
+   "test": "lab/mate_skills.js",
+   "world": 42,
+   "deaths": {
+    "teammate": 0,
+    "player": 0
+   },
+   "note": "He stood on a treetop: what it threw to him fell down beside the tree. In the dark a creeper went off beside him and left him 2 of 20 points"
+  },
+  {
+   "run": 23,
+   "part": "second player again",
+   "test": "lab/mate_him.js",
+   "world": 13,
+   "deaths": {
+    "teammate": 0,
+    "player": 0
+   }
+  },
+  {
+   "run": 24,
+   "part": "second player again",
+   "test": "lab/mate_him.js",
+   "world": 14,
+   "deaths": {
+    "teammate": 0,
+    "player": 0
+   }
+  },
+  {
+   "run": 25,
+   "part": "second player again",
+   "test": "lab/mate_him.js",
+   "world": 15,
+   "deaths": {
+    "teammate": 0,
+    "player": 0
+   }
+  },
+  {
+   "run": 26,
+   "part": "second player again",
+   "test": "lab/mate_him.js",
+   "world": 16,
+   "deaths": {
+    "teammate": 0,
+    "player": 0
+   },
+   "note": "He swam in the open sea: what it threw to him sank"
+  },
+  {
+   "run": 27,
+   "part": "second player again",
+   "test": "lab/mate_him.js",
+   "world": 17,
+   "deaths": {
+    "teammate": 0,
+    "player": 0
+   }
+  },
+  {
+   "run": 28,
+   "part": "second player again",
+   "test": "lab/mate_him.js",
+   "world": 16,
+   "deaths": {
+    "teammate": 0,
+    "player": 0
+   },
+   "note": "He swam in the open sea: what it threw to him sank, and it said so. Since then it throws nothing into deep water"
+  },
+  {
+   "run": 29,
+   "part": "second player again",
+   "test": "lab/mate_him.js",
+   "world": 18,
+   "deaths": {
+    "teammate": 0,
+    "player": 0
+   }
+  }
+ ],
+ "results": [
+  {
+   "task": "the house is there before it is dark",
+   "part": "evening",
+   "run": 1,
+   "world": 31,
+   "ok": false
+  },
+  {
+   "task": "he can get in, and nothing else can",
+   "part": "evening",
+   "run": 1,
+   "world": 31,
+   "ok": false
+  },
+  {
+   "task": "he has iron tools and food",
+   "part": "evening",
+   "run": 1,
+   "world": 31,
+   "ok": false
+  },
+  {
+   "task": "and so has it",
+   "part": "evening",
+   "run": 1,
+   "world": 31,
+   "ok": false
+  },
+  {
+   "task": "the house is there before it is dark",
+   "part": "evening",
+   "run": 2,
+   "world": 31,
+   "ok": false
+  },
+  {
+   "task": "he can get in, and nothing else can",
+   "part": "evening",
+   "run": 2,
+   "world": 31,
+   "ok": false
+  },
+  {
+   "task": "he has iron tools and food",
+   "part": "evening",
+   "run": 2,
+   "world": 31,
+   "ok": false
+  },
+  {
+   "task": "and so has it",
+   "part": "evening",
+   "run": 2,
+   "world": 31,
+   "ok": false
+  },
+  {
+   "task": "the house is there before it is dark",
+   "part": "evening",
+   "run": 5,
+   "world": 31,
+   "ok": true
+  },
+  {
+   "task": "he can get in, and nothing else can",
+   "part": "evening",
+   "run": 5,
+   "world": 31,
+   "ok": false
+  },
+  {
+   "task": "he has iron tools and food",
+   "part": "evening",
+   "run": 5,
+   "world": 31,
+   "ok": false
+  },
+  {
+   "task": "and so has it",
+   "part": "evening",
+   "run": 5,
+   "world": 31,
+   "ok": false
+  },
+  {
+   "task": "the house is there before it is dark",
+   "part": "evening",
+   "run": 6,
+   "world": 32,
+   "ok": true
+  },
+  {
+   "task": "he can get in, and nothing else can",
+   "part": "evening",
+   "run": 6,
+   "world": 32,
+   "ok": false
+  },
+  {
+   "task": "he has iron tools and food",
+   "part": "evening",
+   "run": 6,
+   "world": 32,
+   "ok": false
+  },
+  {
+   "task": "and so has it",
+   "part": "evening",
+   "run": 6,
+   "world": 32,
+   "ok": false
+  },
+  {
+   "task": "the night is over and both live",
+   "part": "evening",
+   "run": 6,
+   "world": 32,
+   "ok": false
+  },
+  {
+   "task": "the house is there before it is dark",
+   "part": "evening",
+   "run": 7,
+   "world": 33,
+   "ok": true
+  },
+  {
+   "task": "he can get in, and nothing else can",
+   "part": "evening",
+   "run": 7,
+   "world": 33,
+   "ok": true
+  },
+  {
+   "task": "he has iron tools and food",
+   "part": "evening",
+   "run": 7,
+   "world": 33,
+   "ok": true
+  },
+  {
+   "task": "and so has it",
+   "part": "evening",
+   "run": 7,
+   "world": 33,
+   "ok": true
+  },
+  {
+   "task": "the night is over and both live",
+   "part": "evening",
+   "run": 7,
+   "world": 33,
+   "ok": false
+  },
+  {
+   "task": "the house is there before it is dark",
+   "part": "evening",
+   "run": 8,
+   "world": 34,
+   "ok": true
+  },
+  {
+   "task": "he can get in, and nothing else can",
+   "part": "evening",
+   "run": 8,
+   "world": 34,
+   "ok": true
+  },
+  {
+   "task": "he has iron tools and food",
+   "part": "evening",
+   "run": 8,
+   "world": 34,
+   "ok": true
+  },
+  {
+   "task": "and so has it",
+   "part": "evening",
+   "run": 8,
+   "world": 34,
+   "ok": true
+  },
+  {
+   "task": "the night is over and both live",
+   "part": "evening",
+   "run": 8,
+   "world": 34,
+   "ok": true
+  },
+  {
+   "task": "the house is there before it is dark",
+   "part": "evening",
+   "run": 9,
+   "world": 35,
+   "ok": true
+  },
+  {
+   "task": "he can get in, and nothing else can",
+   "part": "evening",
+   "run": 9,
+   "world": 35,
+   "ok": true
+  },
+  {
+   "task": "he has iron tools and food",
+   "part": "evening",
+   "run": 9,
+   "world": 35,
+   "ok": false
+  },
+  {
+   "task": "and so has it",
+   "part": "evening",
+   "run": 9,
+   "world": 35,
+   "ok": false
+  },
+  {
+   "task": "the night is over and both live",
+   "part": "evening",
+   "run": 9,
+   "world": 35,
+   "ok": true
+  },
+  {
+   "task": "the house is there before it is dark",
+   "part": "evening",
+   "run": 10,
+   "world": 36,
+   "ok": true
+  },
+  {
+   "task": "he can get in, and nothing else can",
+   "part": "evening",
+   "run": 10,
+   "world": 36,
+   "ok": true
+  },
+  {
+   "task": "he has iron tools and food",
+   "part": "evening",
+   "run": 10,
+   "world": 36,
+   "ok": true
+  },
+  {
+   "task": "and so has it",
+   "part": "evening",
+   "run": 10,
+   "world": 36,
+   "ok": true
+  },
+  {
+   "task": "the night is over and both live",
+   "part": "evening",
+   "run": 10,
+   "world": 36,
+   "ok": true
+  },
+  {
+   "task": "the house is there before it is dark",
+   "part": "evening",
+   "run": 11,
+   "world": 31,
+   "ok": true
+  },
+  {
+   "task": "he can get in, and nothing else can",
+   "part": "evening",
+   "run": 11,
+   "world": 31,
+   "ok": false
+  },
+  {
+   "task": "he has iron tools and food",
+   "part": "evening",
+   "run": 11,
+   "world": 31,
+   "ok": false
+  },
+  {
+   "task": "and so has it",
+   "part": "evening",
+   "run": 11,
+   "world": 31,
+   "ok": true
+  },
+  {
+   "task": "the night is over and both live",
+   "part": "evening",
+   "run": 11,
+   "world": 31,
+   "ok": true
+  },
+  {
+   "task": "the house is there before it is dark",
+   "part": "evening",
+   "run": 13,
+   "world": 35,
+   "ok": true
+  },
+  {
+   "task": "he can get in, and nothing else can",
+   "part": "evening",
+   "run": 13,
+   "world": 35,
+   "ok": true
+  },
+  {
+   "task": "he has iron tools and food",
+   "part": "evening",
+   "run": 13,
+   "world": 35,
+   "ok": true
+  },
+  {
+   "task": "and so has it",
+   "part": "evening",
+   "run": 13,
+   "world": 35,
+   "ok": true
+  },
+  {
+   "task": "the night is over and both live",
+   "part": "evening",
+   "run": 13,
+   "world": 35,
+   "ok": true
+  },
+  {
+   "task": "five iron",
+   "part": "abilities",
+   "run": 14,
+   "world": 41,
+   "ok": true
+  },
+  {
+   "task": "'smelt the iron'",
+   "part": "abilities",
+   "run": 14,
+   "world": 41,
+   "ok": false
+  },
+  {
+   "task": "and its furnace comes along again",
+   "part": "abilities",
+   "run": 14,
+   "world": 41,
+   "ok": true
+  },
+  {
+   "task": "an iron sword of it",
+   "part": "abilities",
+   "run": 14,
+   "world": 41,
+   "ok": true
+  },
+  {
+   "task": "three pieces of meat from animals nobody keeps",
+   "part": "abilities",
+   "run": 14,
+   "world": 41,
+   "ok": false
+  },
+  {
+   "task": "it comes back",
+   "part": "abilities",
+   "run": 14,
+   "world": 41,
+   "ok": false
+  },
+  {
+   "task": "'put seven cobblestone away': its own chest, seven in it",
+   "part": "abilities",
+   "run": 14,
+   "world": 41,
+   "ok": false
+  },
+  {
+   "task": "'take three out'",
+   "part": "abilities",
+   "run": 14,
+   "world": 41,
+   "ok": false
+  },
+  {
+   "task": "five iron",
+   "part": "abilities",
+   "run": 15,
+   "world": 41,
+   "ok": true
+  },
+  {
+   "task": "'smelt the iron'",
+   "part": "abilities",
+   "run": 15,
+   "world": 41,
+   "ok": true
+  },
+  {
+   "task": "and its furnace comes along again",
+   "part": "abilities",
+   "run": 15,
+   "world": 41,
+   "ok": true
+  },
+  {
+   "task": "an iron sword of it",
+   "part": "abilities",
+   "run": 15,
+   "world": 41,
+   "ok": true
+  },
+  {
+   "task": "three pieces of meat from animals nobody keeps",
+   "part": "abilities",
+   "run": 15,
+   "world": 41,
+   "ok": true
+  },
+  {
+   "task": "'cook the meat'",
+   "part": "abilities",
+   "run": 15,
+   "world": 41,
+   "ok": true
+  },
+  {
+   "task": "it comes back",
+   "part": "abilities",
+   "run": 15,
+   "world": 41,
+   "ok": true
+  },
+  {
+   "task": "'put seven cobblestone away': its own chest, seven in it",
+   "part": "abilities",
+   "run": 15,
+   "world": 41,
+   "ok": true
+  },
+  {
+   "task": "'take three out'",
+   "part": "abilities",
+   "run": 15,
+   "world": 41,
+   "ok": true
+  },
+  {
+   "task": "it hands him a chest",
+   "part": "abilities",
+   "run": 15,
+   "world": 41,
+   "ok": true
+  },
+  {
+   "task": "and five dirt",
+   "part": "abilities",
+   "run": 15,
+   "world": 41,
+   "ok": true
+  },
+  {
+   "task": "four minutes outside in the dark, and he lives",
+   "part": "abilities",
+   "run": 15,
+   "world": 41,
+   "ok": true
+  },
+  {
+   "task": "five iron",
+   "part": "abilities",
+   "run": 16,
+   "world": 42,
+   "ok": true
+  },
+  {
+   "task": "'smelt the iron'",
+   "part": "abilities",
+   "run": 16,
+   "world": 42,
+   "ok": true
+  },
+  {
+   "task": "and its furnace comes along again",
+   "part": "abilities",
+   "run": 16,
+   "world": 42,
+   "ok": true
+  },
+  {
+   "task": "an iron sword of it",
+   "part": "abilities",
+   "run": 16,
+   "world": 42,
+   "ok": true
+  },
+  {
+   "task": "three pieces of meat from animals nobody keeps",
+   "part": "abilities",
+   "run": 16,
+   "world": 42,
+   "ok": true
+  },
+  {
+   "task": "'cook the meat'",
+   "part": "abilities",
+   "run": 16,
+   "world": 42,
+   "ok": true
+  },
+  {
+   "task": "it comes back",
+   "part": "abilities",
+   "run": 16,
+   "world": 42,
+   "ok": false
+  },
+  {
+   "task": "'put seven cobblestone away': its own chest, seven in it",
+   "part": "abilities",
+   "run": 16,
+   "world": 42,
+   "ok": false
+  },
+  {
+   "task": "'take three out'",
+   "part": "abilities",
+   "run": 16,
+   "world": 42,
+   "ok": false
+  },
+  {
+   "task": "it hands him a chest",
+   "part": "abilities",
+   "run": 16,
+   "world": 42,
+   "ok": false
+  },
+  {
+   "task": "and five dirt",
+   "part": "abilities",
+   "run": 16,
+   "world": 42,
+   "ok": false
+  },
+  {
+   "task": "five iron",
+   "part": "abilities",
+   "run": 17,
+   "world": 43,
+   "ok": true
+  },
+  {
+   "task": "'smelt the iron'",
+   "part": "abilities",
+   "run": 17,
+   "world": 43,
+   "ok": true
+  },
+  {
+   "task": "and its furnace comes along again",
+   "part": "abilities",
+   "run": 17,
+   "world": 43,
+   "ok": false
+  },
+  {
+   "task": "an iron sword of it",
+   "part": "abilities",
+   "run": 17,
+   "world": 43,
+   "ok": true
+  },
+  {
+   "task": "three pieces of meat from animals nobody keeps",
+   "part": "abilities",
+   "run": 17,
+   "world": 43,
+   "ok": true
+  },
+  {
+   "task": "'cook the meat'",
+   "part": "abilities",
+   "run": 17,
+   "world": 43,
+   "ok": true
+  },
+  {
+   "task": "it comes back",
+   "part": "abilities",
+   "run": 17,
+   "world": 43,
+   "ok": true
+  },
+  {
+   "task": "'put seven cobblestone away': its own chest, seven in it",
+   "part": "abilities",
+   "run": 17,
+   "world": 43,
+   "ok": false
+  },
+  {
+   "task": "'take three out'",
+   "part": "abilities",
+   "run": 17,
+   "world": 43,
+   "ok": false
+  },
+  {
+   "task": "it hands him a chest",
+   "part": "abilities",
+   "run": 17,
+   "world": 43,
+   "ok": true
+  },
+  {
+   "task": "and five dirt",
+   "part": "abilities",
+   "run": 17,
+   "world": 43,
+   "ok": true
+  },
+  {
+   "task": "'take two dirt out of my chest'",
+   "part": "abilities",
+   "run": 17,
+   "world": 43,
+   "ok": true
+  },
+  {
+   "task": "it never empties his",
+   "part": "abilities",
+   "run": 17,
+   "world": 43,
+   "ok": true
+  },
+  {
+   "task": "'put four cobblestone in my chest'",
+   "part": "abilities",
+   "run": 17,
+   "world": 43,
+   "ok": true
+  },
+  {
+   "task": "four minutes outside in the dark, and he lives",
+   "part": "abilities",
+   "run": 17,
+   "world": 43,
+   "ok": true
+  },
+  {
+   "task": "five iron",
+   "part": "abilities",
+   "run": 18,
+   "world": 44,
+   "ok": true
+  },
+  {
+   "task": "'smelt the iron'",
+   "part": "abilities",
+   "run": 18,
+   "world": 44,
+   "ok": true
+  },
+  {
+   "task": "and its furnace comes along again",
+   "part": "abilities",
+   "run": 18,
+   "world": 44,
+   "ok": true
+  },
+  {
+   "task": "an iron sword of it",
+   "part": "abilities",
+   "run": 18,
+   "world": 44,
+   "ok": true
+  },
+  {
+   "task": "three pieces of meat from animals nobody keeps",
+   "part": "abilities",
+   "run": 18,
+   "world": 44,
+   "ok": true
+  },
+  {
+   "task": "'cook the meat'",
+   "part": "abilities",
+   "run": 18,
+   "world": 44,
+   "ok": true
+  },
+  {
+   "task": "it comes back",
+   "part": "abilities",
+   "run": 18,
+   "world": 44,
+   "ok": true
+  },
+  {
+   "task": "'put seven cobblestone away': its own chest, seven in it",
+   "part": "abilities",
+   "run": 18,
+   "world": 44,
+   "ok": true
+  },
+  {
+   "task": "'take three out'",
+   "part": "abilities",
+   "run": 18,
+   "world": 44,
+   "ok": true
+  },
+  {
+   "task": "it hands him a chest",
+   "part": "abilities",
+   "run": 18,
+   "world": 44,
+   "ok": true
+  },
+  {
+   "task": "and five dirt",
+   "part": "abilities",
+   "run": 18,
+   "world": 44,
+   "ok": true
+  },
+  {
+   "task": "'take two dirt out of my chest'",
+   "part": "abilities",
+   "run": 18,
+   "world": 44,
+   "ok": true
+  },
+  {
+   "task": "it never empties his",
+   "part": "abilities",
+   "run": 18,
+   "world": 44,
+   "ok": true
+  },
+  {
+   "task": "'put four cobblestone in my chest'",
+   "part": "abilities",
+   "run": 18,
+   "world": 44,
+   "ok": true
+  },
+  {
+   "task": "four minutes outside in the dark, and he lives",
+   "part": "abilities",
+   "run": 18,
+   "world": 44,
+   "ok": false
+  },
+  {
+   "task": "five iron",
+   "part": "abilities",
+   "run": 19,
+   "world": 45,
+   "ok": true
+  },
+  {
+   "task": "'smelt the iron'",
+   "part": "abilities",
+   "run": 19,
+   "world": 45,
+   "ok": true
+  },
+  {
+   "task": "and its furnace comes along again",
+   "part": "abilities",
+   "run": 19,
+   "world": 45,
+   "ok": true
+  },
+  {
+   "task": "an iron sword of it",
+   "part": "abilities",
+   "run": 19,
+   "world": 45,
+   "ok": true
+  },
+  {
+   "task": "three pieces of meat from animals nobody keeps",
+   "part": "abilities",
+   "run": 19,
+   "world": 45,
+   "ok": true
+  },
+  {
+   "task": "'cook the meat'",
+   "part": "abilities",
+   "run": 19,
+   "world": 45,
+   "ok": true
+  },
+  {
+   "task": "it comes back",
+   "part": "abilities",
+   "run": 19,
+   "world": 45,
+   "ok": false
+  },
+  {
+   "task": "'put seven cobblestone away': its own chest, seven in it",
+   "part": "abilities",
+   "run": 19,
+   "world": 45,
+   "ok": false
+  },
+  {
+   "task": "'take three out'",
+   "part": "abilities",
+   "run": 19,
+   "world": 45,
+   "ok": false
+  },
+  {
+   "task": "it hands him a chest",
+   "part": "abilities",
+   "run": 19,
+   "world": 45,
+   "ok": false
+  },
+  {
+   "task": "and five dirt",
+   "part": "abilities",
+   "run": 19,
+   "world": 45,
+   "ok": false
+  },
+  {
+   "task": "four minutes outside in the dark, and he lives",
+   "part": "abilities",
+   "run": 19,
+   "world": 45,
+   "ok": false
+  },
+  {
+   "task": "five iron",
+   "part": "abilities",
+   "run": 20,
+   "world": 46,
+   "ok": true
+  },
+  {
+   "task": "'smelt the iron'",
+   "part": "abilities",
+   "run": 20,
+   "world": 46,
+   "ok": true
+  },
+  {
+   "task": "and its furnace comes along again",
+   "part": "abilities",
+   "run": 20,
+   "world": 46,
+   "ok": true
+  },
+  {
+   "task": "an iron sword of it",
+   "part": "abilities",
+   "run": 20,
+   "world": 46,
+   "ok": true
+  },
+  {
+   "task": "three pieces of meat from animals nobody keeps",
+   "part": "abilities",
+   "run": 20,
+   "world": 46,
+   "ok": true
+  },
+  {
+   "task": "'cook the meat'",
+   "part": "abilities",
+   "run": 20,
+   "world": 46,
+   "ok": true
+  },
+  {
+   "task": "it comes back",
+   "part": "abilities",
+   "run": 20,
+   "world": 46,
+   "ok": true
+  },
+  {
+   "task": "'put seven cobblestone away': its own chest, seven in it",
+   "part": "abilities",
+   "run": 20,
+   "world": 46,
+   "ok": false
+  },
+  {
+   "task": "'take three out'",
+   "part": "abilities",
+   "run": 20,
+   "world": 46,
+   "ok": false
+  },
+  {
+   "task": "it hands him a chest",
+   "part": "abilities",
+   "run": 20,
+   "world": 46,
+   "ok": true
+  },
+  {
+   "task": "and five dirt",
+   "part": "abilities",
+   "run": 20,
+   "world": 46,
+   "ok": true
+  },
+  {
+   "task": "'take two dirt out of my chest'",
+   "part": "abilities",
+   "run": 20,
+   "world": 46,
+   "ok": true
+  },
+  {
+   "task": "it never empties his",
+   "part": "abilities",
+   "run": 20,
+   "world": 46,
+   "ok": true
+  },
+  {
+   "task": "'put four cobblestone in my chest'",
+   "part": "abilities",
+   "run": 20,
+   "world": 46,
+   "ok": true
+  },
+  {
+   "task": "four minutes outside in the dark, and he lives",
+   "part": "abilities",
+   "run": 20,
+   "world": 46,
+   "ok": true
+  },
+  {
+   "task": "five iron",
+   "part": "abilities",
+   "run": 21,
+   "world": 45,
+   "ok": true
+  },
+  {
+   "task": "'smelt the iron'",
+   "part": "abilities",
+   "run": 21,
+   "world": 45,
+   "ok": true
+  },
+  {
+   "task": "and its furnace comes along again",
+   "part": "abilities",
+   "run": 21,
+   "world": 45,
+   "ok": true
+  },
+  {
+   "task": "an iron sword of it",
+   "part": "abilities",
+   "run": 21,
+   "world": 45,
+   "ok": true
+  },
+  {
+   "task": "three pieces of meat from animals nobody keeps",
+   "part": "abilities",
+   "run": 21,
+   "world": 45,
+   "ok": true
+  },
+  {
+   "task": "'cook the meat'",
+   "part": "abilities",
+   "run": 21,
+   "world": 45,
+   "ok": true
+  },
+  {
+   "task": "it comes back",
+   "part": "abilities",
+   "run": 21,
+   "world": 45,
+   "ok": true
+  },
+  {
+   "task": "'put seven cobblestone away': its own chest, seven in it",
+   "part": "abilities",
+   "run": 21,
+   "world": 45,
+   "ok": true
+  },
+  {
+   "task": "'take three out'",
+   "part": "abilities",
+   "run": 21,
+   "world": 45,
+   "ok": true
+  },
+  {
+   "task": "it hands him a chest",
+   "part": "abilities",
+   "run": 21,
+   "world": 45,
+   "ok": true
+  },
+  {
+   "task": "and five dirt",
+   "part": "abilities",
+   "run": 21,
+   "world": 45,
+   "ok": true
+  },
+  {
+   "task": "'take two dirt out of my chest'",
+   "part": "abilities",
+   "run": 21,
+   "world": 45,
+   "ok": true
+  },
+  {
+   "task": "it never empties his",
+   "part": "abilities",
+   "run": 21,
+   "world": 45,
+   "ok": true
+  },
+  {
+   "task": "'put four cobblestone in my chest'",
+   "part": "abilities",
+   "run": 21,
+   "world": 45,
+   "ok": true
+  },
+  {
+   "task": "four minutes outside in the dark, and he lives",
+   "part": "abilities",
+   "run": 21,
+   "world": 45,
+   "ok": true
+  },
+  {
+   "task": "five iron",
+   "part": "abilities",
+   "run": 22,
+   "world": 42,
+   "ok": true
+  },
+  {
+   "task": "'smelt the iron'",
+   "part": "abilities",
+   "run": 22,
+   "world": 42,
+   "ok": true
+  },
+  {
+   "task": "and its furnace comes along again",
+   "part": "abilities",
+   "run": 22,
+   "world": 42,
+   "ok": true
+  },
+  {
+   "task": "an iron sword of it",
+   "part": "abilities",
+   "run": 22,
+   "world": 42,
+   "ok": true
+  },
+  {
+   "task": "three pieces of meat from animals nobody keeps",
+   "part": "abilities",
+   "run": 22,
+   "world": 42,
+   "ok": true
+  },
+  {
+   "task": "'cook the meat'",
+   "part": "abilities",
+   "run": 22,
+   "world": 42,
+   "ok": true
+  },
+  {
+   "task": "it comes back",
+   "part": "abilities",
+   "run": 22,
+   "world": 42,
+   "ok": true
+  },
+  {
+   "task": "'put seven cobblestone away': its own chest, seven in it",
+   "part": "abilities",
+   "run": 22,
+   "world": 42,
+   "ok": true
+  },
+  {
+   "task": "'take three out'",
+   "part": "abilities",
+   "run": 22,
+   "world": 42,
+   "ok": true
+  },
+  {
+   "task": "it hands him a chest",
+   "part": "abilities",
+   "run": 22,
+   "world": 42,
+   "ok": false
+  },
+  {
+   "task": "and five dirt",
+   "part": "abilities",
+   "run": 22,
+   "world": 42,
+   "ok": false
+  },
+  {
+   "task": "four minutes outside in the dark, and he lives",
+   "part": "abilities",
+   "run": 22,
+   "world": 42,
+   "ok": true
+  },
+  {
+   "task": "he sees it come into the world",
+   "part": "second player again",
+   "run": 23,
+   "world": 13,
+   "ok": true
+  },
+  {
+   "task": "'come here': it stands beside him",
+   "part": "second player again",
+   "run": 23,
+   "world": 13,
+   "ok": true
+  },
+  {
+   "task": "'get three dirt'",
+   "part": "second player again",
+   "run": 23,
+   "world": 13,
+   "ok": true
+  },
+  {
+   "task": "'follow me': it stays with him",
+   "part": "second player again",
+   "run": 23,
+   "world": 13,
+   "ok": true
+  },
+  {
+   "task": "'stop': it stands still",
+   "part": "second player again",
+   "run": 23,
+   "world": 13,
+   "ok": true
+  },
+  {
+   "task": "'give me two dirt': he has two more",
+   "part": "second player again",
+   "run": 23,
+   "world": 13,
+   "ok": true
+  },
+  {
+   "task": "it leaves when nobody is there any more",
+   "part": "second player again",
+   "run": 23,
+   "world": 13,
+   "ok": true
+  },
+  {
+   "task": "he sees it come into the world",
+   "part": "second player again",
+   "run": 24,
+   "world": 14,
+   "ok": true
+  },
+  {
+   "task": "'come here': it stands beside him",
+   "part": "second player again",
+   "run": 24,
+   "world": 14,
+   "ok": true
+  },
+  {
+   "task": "'get three dirt'",
+   "part": "second player again",
+   "run": 24,
+   "world": 14,
+   "ok": true
+  },
+  {
+   "task": "'follow me': it stays with him",
+   "part": "second player again",
+   "run": 24,
+   "world": 14,
+   "ok": true
+  },
+  {
+   "task": "'stop': it stands still",
+   "part": "second player again",
+   "run": 24,
+   "world": 14,
+   "ok": true
+  },
+  {
+   "task": "'give me two dirt': he has two more",
+   "part": "second player again",
+   "run": 24,
+   "world": 14,
+   "ok": true
+  },
+  {
+   "task": "it leaves when nobody is there any more",
+   "part": "second player again",
+   "run": 24,
+   "world": 14,
+   "ok": true
+  },
+  {
+   "task": "he sees it come into the world",
+   "part": "second player again",
+   "run": 25,
+   "world": 15,
+   "ok": true
+  },
+  {
+   "task": "'come here': it stands beside him",
+   "part": "second player again",
+   "run": 25,
+   "world": 15,
+   "ok": true
+  },
+  {
+   "task": "'get three dirt'",
+   "part": "second player again",
+   "run": 25,
+   "world": 15,
+   "ok": true
+  },
+  {
+   "task": "'follow me': it stays with him",
+   "part": "second player again",
+   "run": 25,
+   "world": 15,
+   "ok": true
+  },
+  {
+   "task": "'stop': it stands still",
+   "part": "second player again",
+   "run": 25,
+   "world": 15,
+   "ok": true
+  },
+  {
+   "task": "'give me two dirt': he has two more",
+   "part": "second player again",
+   "run": 25,
+   "world": 15,
+   "ok": true
+  },
+  {
+   "task": "it leaves when nobody is there any more",
+   "part": "second player again",
+   "run": 25,
+   "world": 15,
+   "ok": true
+  },
+  {
+   "task": "he sees it come into the world",
+   "part": "second player again",
+   "run": 26,
+   "world": 16,
+   "ok": true
+  },
+  {
+   "task": "'come here': it stands beside him",
+   "part": "second player again",
+   "run": 26,
+   "world": 16,
+   "ok": true
+  },
+  {
+   "task": "'get three dirt'",
+   "part": "second player again",
+   "run": 26,
+   "world": 16,
+   "ok": true
+  },
+  {
+   "task": "'follow me': it stays with him",
+   "part": "second player again",
+   "run": 26,
+   "world": 16,
+   "ok": true
+  },
+  {
+   "task": "'stop': it stands still",
+   "part": "second player again",
+   "run": 26,
+   "world": 16,
+   "ok": false
+  },
+  {
+   "task": "'give me two dirt': he has two more",
+   "part": "second player again",
+   "run": 26,
+   "world": 16,
+   "ok": false
+  },
+  {
+   "task": "it leaves when nobody is there any more",
+   "part": "second player again",
+   "run": 26,
+   "world": 16,
+   "ok": true
+  },
+  {
+   "task": "he sees it come into the world",
+   "part": "second player again",
+   "run": 27,
+   "world": 17,
+   "ok": true
+  },
+  {
+   "task": "'come here': it stands beside him",
+   "part": "second player again",
+   "run": 27,
+   "world": 17,
+   "ok": true
+  },
+  {
+   "task": "'get three dirt'",
+   "part": "second player again",
+   "run": 27,
+   "world": 17,
+   "ok": true
+  },
+  {
+   "task": "'follow me': it stays with him",
+   "part": "second player again",
+   "run": 27,
+   "world": 17,
+   "ok": true
+  },
+  {
+   "task": "'stop': it stands still",
+   "part": "second player again",
+   "run": 27,
+   "world": 17,
+   "ok": true
+  },
+  {
+   "task": "'give me two dirt': he has two more",
+   "part": "second player again",
+   "run": 27,
+   "world": 17,
+   "ok": true
+  },
+  {
+   "task": "it leaves when nobody is there any more",
+   "part": "second player again",
+   "run": 27,
+   "world": 17,
+   "ok": true
+  },
+  {
+   "task": "he sees it come into the world",
+   "part": "second player again",
+   "run": 28,
+   "world": 16,
+   "ok": true
+  },
+  {
+   "task": "'come here': it stands beside him",
+   "part": "second player again",
+   "run": 28,
+   "world": 16,
+   "ok": true
+  },
+  {
+   "task": "'get three dirt'",
+   "part": "second player again",
+   "run": 28,
+   "world": 16,
+   "ok": true
+  },
+  {
+   "task": "'follow me': it stays with him",
+   "part": "second player again",
+   "run": 28,
+   "world": 16,
+   "ok": true
+  },
+  {
+   "task": "'stop': it stands still",
+   "part": "second player again",
+   "run": 28,
+   "world": 16,
+   "ok": false
+  },
+  {
+   "task": "'give me two dirt': he has two more",
+   "part": "second player again",
+   "run": 28,
+   "world": 16,
+   "ok": false
+  },
+  {
+   "task": "it leaves when nobody is there any more",
+   "part": "second player again",
+   "run": 28,
+   "world": 16,
+   "ok": true
+  },
+  {
+   "task": "he sees it come into the world",
+   "part": "second player again",
+   "run": 29,
+   "world": 18,
+   "ok": true
+  },
+  {
+   "task": "'come here': it stands beside him",
+   "part": "second player again",
+   "run": 29,
+   "world": 18,
+   "ok": true
+  },
+  {
+   "task": "'get three dirt'",
+   "part": "second player again",
+   "run": 29,
+   "world": 18,
+   "ok": true
+  },
+  {
+   "task": "'follow me': it stays with him",
+   "part": "second player again",
+   "run": 29,
+   "world": 18,
+   "ok": true
+  },
+  {
+   "task": "'stop': it stands still",
+   "part": "second player again",
+   "run": 29,
+   "world": 18,
+   "ok": true
+  },
+  {
+   "task": "'give me two dirt': he has two more",
+   "part": "second player again",
+   "run": 29,
+   "world": 18,
+   "ok": true
+  },
+  {
+   "task": "it leaves when nobody is there any more",
+   "part": "second player again",
+   "run": 29,
+   "world": 18,
+   "ok": true
+  }
+ ]
+}

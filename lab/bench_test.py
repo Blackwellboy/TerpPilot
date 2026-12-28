@@ -61,6 +61,58 @@ def update_controls():
 update_controls()
 
 
+def update_deadline():
+    process = SimpleNamespace(pid=41, poll=lambda: None)
+    dialog = dict(title="Update available", pid=41, window_id=7, minimized=False)
+    buttons = {i: dict(role="Button", label=name, enabled=True) for i, name in enumerate(("Install now", "Later"))}
+
+    def run(duration, *, listing=500, slow=False, overrun=0):
+        now, scans = 0, []
+        def advance(ms):
+            nonlocal now
+            now += ms
+        def windows():
+            advance(listing)
+            return [dialog]
+        def call(tool, *, timeout_ms):
+            assert tool == "get_window_state" and timeout_ms > 0
+            scans.append(timeout_ms)
+            advance(min(duration, timeout_ms) + overrun)
+            return buttons if duration <= timeout_ms else {}
+        class Window:
+            title = dialog["title"]
+            def read(self):
+                self.rows = self.hands.call("get_window_state", timeout_ms=6000 if slow else 2000)
+                if not slow and not self.rows:        # Window.patiently retries a timed-out scan
+                    self.rows = self.hands.call("get_window_state", timeout_ms=6000)
+                return self
+        hands = SimpleNamespace(call=call)
+        def at(x):
+            w = Window()
+            w.hands = hands
+            return w
+        desk = SimpleNamespace(hands=hands, windows=windows, at=at)
+        old = bench.time
+        bench.time = SimpleNamespace(monotonic=lambda: now / 1000, sleep=lambda s: advance(round(s * 1000)))
+        try:
+            return bench.update_dialog(desk, process), scans, now
+        except RuntimeError as e:
+            if "Update available" not in str(e): raise
+            return None, scans, now
+        finally:
+            bench.time = old
+
+    check("the second scan can still finish before the deadline", run(2400) == (7, [2000, 2500], 4900))
+    check("the retry cannot spend a fresh six seconds", run(6000) == (None, [2000, 2500], 5000))
+    check("a timeout right at the deadline leaves no retry", run(3000, listing=3000) == (None, [2000], 5000))
+    check("even a previously slow window gets only the remaining time", run(4500, slow=True) == (None, [4500], 5000))
+    check("a driver that returns late cannot supply the buttons", run(4400, slow=True, overrun=200) == (None, [4500], 5100))
+    check("no scan starts when listing windows took the whole budget", run(1, listing=5000) == (None, [], 5000))
+
+
+update_deadline()
+
+
 class Does(bench.Nobody):
     """Does this, one thing for each time it is spoken to."""
     def __init__(self, *steps): self.steps, self.heard = list(steps), []
@@ -119,6 +171,10 @@ check("38 of 48 right means 66 to 88 of 100", near(sums.span(one(38)), (.657, .8
 check("all right, or none, still leaves room", near(sums.span(one(48)), (.926, 1)) and near(sums.span(one(0)), (0, .074)), sums.span(one(48)))
 check("the same run three times says no more than one", near(sums.span(one(38), 3), sums.span(one(38))))
 check("three runs that went differently say more than one, but not more than three times as many jobs", (w := lambda x: x[1] - x[0])(sums.span([2 / 3] * 48, 3)) < w(sums.span(one(32))) and near(sums.span([2 / 3] * 48, 3), sums.span(one(96, 144))))
+import parts, re
+check("a record can be saved whatever the model is called", [sums.filed(x) for x in ("qwen3.8:27b", "maker/Model_7B", "claude-sonnet-5-6")] == ["qwen3.8-27b", "maker-model-7b", "claude-sonnet-5-6"])
+check("and every test that makes one uses that", not [f for f in ("suite.py", "bench.py") if not re.search(r"SCRATCH / f\"[^\n]*sums\.filed|sums\.filed\(who", (bench.HERE / f).read_text("utf-8"))])
+check("codex without a model is no Claude model", [sums.first(x) for x in ("codex", "claude", "api")] == [parts.MODELS[x][0] for x in ("chatgpt", "claude", "claude")])
 check("five jobs all one way can be luck, six cannot", sums.luck(one(5), one(0)) == .0625 and sums.luck(one(6), one(0)) == .03125)
 check("8 jobs one way and 2 the other: 11 in 100", abs(sums.luck([1] * 8 + [0] * 40, [0] * 8 + [1] * 2 + [0] * 38) - .109375) < 1e-9)
 check("the same results are never different, and the order does not matter", sums.luck(one(30), one(30)) == 1 and sums.luck(one(9), one(0)) == sums.luck(one(0), one(9)))
@@ -127,9 +183,9 @@ check("many comparisons make each one weaker", near(sums.fair([.01, .04, .03]), 
 
 # ---- records: whole, and scored again from what was in the windows ----
 pretend = [plain, dict(gone, name="u"), dict(kept, name="v"), dict(vague, name="w")]
-def says_so(*files):
+def says_so(*files, **more):
     out = io.StringIO()
-    with contextlib.redirect_stdout(out): bench.tables(files)
+    with contextlib.redirect_stdout(out): bench.tables(files, **more)
     return out.getvalue()
 with tempfile.TemporaryDirectory(dir=bench.HERE.parent) as folder:
     todo, bench.jobs = bench.jobs, lambda which="": (pretend, "test1"); folder = Path(folder)
@@ -168,7 +224,56 @@ with tempfile.TemporaryDirectory(dir=bench.HERE.parent) as folder:
     seen = says_so(A, many("A3.json", one(41), program="p2")); check("runs of two versions of the program are never put together", "**41 of 48**" in seen and "| B |" in seen, seen)
     seen = says_so(A, many("A4.json", one(41), test="test2")); check("two versions of the test are not compared", "Careful" in seen and "luck" not in seen, seen)
     seen = says_so(A, record("part.json", fine, of=48)); check("a part is no result and is not compared", "no result" in seen and "luck" not in seen, seen)
+
+    # what a job cost
+    spent = lambda right, *costs, **about: record(f"cost{len(list(folder.iterdir()))}.json", [], results=[dict(went[ok], task=f"{i}", **(dict(cost=c) if c else {})) for i, (ok, c) in enumerate(zip(right, costs))], tasks=len(costs), of=48, **about)
+    cost = lambda calls=1, read=1000, cached=800, wrote=50, steps=None: dict(steps=steps, calls=calls, input=read, output=wrote, cached=cached)
+    row = lambda text: next(x for x in text.partition("What a job cost")[2].splitlines() if x.startswith("| A |"))
+    seen = says_so(A, B); check("records from before show no costs, and look as they did", "What a job cost" not in seen and "not known" not in seen, seen)
+    seen = says_so(f := spent([1, 1, 0], cost(), cost(3, 5000, 0, 250), cost(2, 3000, 900, 300))); check("the middle over all jobs, and the tokens of the wrong ones are shared among the right ones", row(seen) == "| A | X | not known | 2 | 3,000 | 800 | 250 | 4,800 |", seen)
+    seen = says_so(f, price=(2, 10)); check("a price only when somebody gives one: 9000 read at 2 and 600 written at 10 a million, for 2 right jobs", row(seen).endswith("| 0.012 |") and "with 2 for a million tokens read and 10 for" in seen and "Price" not in says_so(f), seen)
+    seen = says_so(spent([1, 1], cost(), cost(2, None, None, None)), price=(2, 10)); check("what one job does not say is not taken for nothing", row(seen) == "| A | X | not known | 1.5 | 1,000 (known for 1 of 2 jobs) | 800 (known for 1 of 2 jobs) | 50 (known for 1 of 2 jobs) | at least 525 | at least 0.00125 |", seen)
+    seen = says_so(spent([0], cost())); check("no right job, no number for one", row(seen).endswith("| none was right |"), seen)
+    seen = says_so(A, f, price=(2, 10)); check("one without the numbers stands beside it as not known", row(seen) == "| A | X | " + " | ".join(["not known"] * 7) + " |", seen)
+    lines = lambda text: [x for x in text.partition("\n\n")[0].splitlines()]; plain_, dear = spent([1, 0], None, None), spent([1, 0], cost(), cost(9, 90000)); check("and the score is the same with it and without", lines(says_so(plain_)) == lines(says_so(dear)))
+    done = [played(t, *x) for t, x in zip(pretend, fine)]; good_, wrong_ = ([dict(x, cost=c) for x in done] for c in (cost(), cost(read=10))); check("a record with costs holds up, and one that cannot be true does not", bench.check(record("w.json", [], results=good_)) == ([], []) and bench.check(record("w2.json", [], results=wrong_))[0][:1] == ["t: more tokens from the cache than were read"], bench.check(folder / "w2.json"))
+    junk = ["x", [1], dict(steps=5), dict(calls=-1), dict(input="many"), dict(calls=True)]; check("nonsense in it is found, and the table still comes", all(len(bench.check(record("w3.json", [], results=[dict(x, cost=c) for x in done]))[0]) == 4 and "not known" in says_so(folder / "w3.json") for c in junk), bench.check(folder / "w3.json"))
+    check("a record of the second set keeps them packed", '"cost"' not in (p := record("w4.json", [], True, results=good_)).read_text("utf-8") and "1,000" in says_so(p))
     bench.jobs = todo
+
+told = [dict(steps=[1, 2]), dict(steps=[3])]; check("steps of all turns, and not known where one does not tell", sums.steps_of(told) == 3 and sums.steps_of([*told, dict(end="error")]) is None and sums.steps_of([]) is None)
+check("steps are found in a record from before", sums.cost_of(dict(turns=told)) == dict(steps=3, calls=None, input=None, output=None, cached=None), sums.cost_of(dict(turns=told)))
+for text, want in (("2,10", (2, 10)), ("0.5,1.5", (.5, 1.5)), ("0,0", (0, 0)), ("2", 0), ("a,b", 0), ("-1,2", 0), ("nan,1", 0), ("1,2,3", 0), ("", 0)):
+    try: got = sums.price_of(text)
+    except SystemExit: got = 0
+    check(f"price={text}", got == want, got)
+
+# the numbers come from the book that counts for the settings page as well
+import meter
+def listening(ready=True):
+    book = meter.Book(); ear = sums.Listener(book); ear.begin()
+    if ready: book.spent(book.turn("Claude"), 9000, 0, 5, more=False)
+    ear.ready(); return book, ear
+book, ear = listening(); e = book.turn("Claude"); book.spent(e, 1000, 800, 1); book.spent(e, 1000, 800, 40, more=False); e = book.turn("Claude"); book.spent(e, 1200, 1000, 1); book.spent(e, 1200, 1000, 60, more=False); seen = ear.cost(4)
+check("each question counts once, although Claude tells its numbers twice", {k: seen[k] for k in sums.COUNTS} == dict(steps=4, calls=2, input=2200, output=100, cached=1800), seen)
+check("getting it ready is kept beside it", seen["warm_up"] == dict(calls=1, input=9000, output=5, cached=0), seen); check("the book counts on as before", book.now.by == {"Claude": [3, 11200, 1800, 105]}, book.now.by)
+check("a job that never began does not get the numbers of the one before", ear.cost() is None and sums.Listener(meter.Book()).cost() is None)
+book, ear = listening(); book.spent(book.turn("Claude"), 1000, 800, 1); seen = ear.cost(); check("an answer that was cut off: what was read is known, what was written is not", (seen["input"], seen["cached"], seen["output"]) == (1000, 800, None), seen)
+book, ear = listening(); book.spent(book.turn("This PC"), 1000, 0, 50); book.turn("This PC"); seen = ear.cost(); check("one question without numbers, and the tokens are not known. The questions are", seen["calls"] == 2 and seen["input"] is seen["output"] is seen["cached"] is None, seen)
+for by, cached, want in (("This PC", 0, None), ("This PC", 7, 7), ("ChatGPT", 0, 0)):
+    book, ear = listening(); book.spent(book.turn(by), 1000, cached, 50); seen = ear.cost(); check(f"{cached} from the cache, says {by}: {want}", seen["cached"] == want and seen["input"] == 1000, seen)
+book, ear = listening(); book.spent(book.turn("This PC"), None, None, None); seen = ear.cost(); check("a server that says nothing has not used nothing", seen["input"] is seen["output"] is None, seen)
+book, ear = listening(); seen = ear.cost(2); check("a job done without a question has cost none", (seen["calls"], seen["input"], seen["output"]) == (0, 0, 0), seen)
+book, ear = listening(False); seen = ear.cost(2); check("a stand-in is no model, so nothing is known about one", seen == dict(steps=2, calls=None, input=None, output=None, cached=None), seen)
+book, ear = listening(); e, now = book.turn("ChatGPT"), [0]
+def nap(s): now[0] += s; now[0] > .5 and not e["tokens"] and book.spent(e, 500, 0, 20)
+ear.wait(lambda: now[0], nap); check("a number that comes a moment later is waited for", ear.cost()["input"] == 500 and now[0] < 1, now)
+took = []; book, ear = listening()
+for _ in range(4): ear.begin(); ear.ready(); book.turn("This PC"); now = [0]; ear.wait(lambda: now[0], lambda s: now.__setitem__(0, now[0] + s)); took.append(round(now[0]))
+check("one that never tells it holds up only two jobs", took == [2, 2, 0, 0], took)
+class Counts(Does):
+    def cost(self, turns=()): return dict(steps=sums.steps_of(turns), calls=1)
+check("a job is written down with its cost, and without one where nobody knows it", bench.play(plain, Counts(change), None)["cost"] == dict(steps=None, calls=1) and "cost" not in played(plain, change))
 
 # ---- the three stand-ins that show whether the test itself is right ----
 sample = [dict(plain, hasty=["x"]), dict(gone, name="u"), dict(vague, name="w", hasty=["x"])]
@@ -195,5 +300,5 @@ check("the 48 jobs are the ones the published results were made with", bench.VER
 second, version = bench.jobs("second"); check("a second set of 12, packed, none of them in the first", len(second) == 12 and not {t["goal"] for t in second} & {t["goal"] for t in TASKS} and not any(t["goal"] in (bench.HERE / "second.txt").read_text("utf-8") for t in second) and version == "787b6bab+caed533c", version)
 folder = next((p for p in (bench.HERE.parent / "results", bench.HERE.parent / "release/public/results") if list(p.glob("*-bench-*.json"))), None)
 if folder:
-    all_ = {f.name: bench.check(f) for f in sorted(folder.glob("*-bench-*.json"))}; check("nothing in the published results is wrong, as far as they can be checked", not any(b for b, _ in all_.values()), all_)
+    all_ = {f.name: bench.check(f) for f in sorted(folder.glob("*-bench-*.json"))}; wrong = {n: b for n, (bad, _) in all_.items() if (b := [x for x in bad if not x.startswith("it stopped after")])}; check("nothing in the published results is wrong, as far as they can be checked. One that was stopped says so, and what is missing counts as not done", not wrong, wrong)
 print(f"{good}/{good + bad}"); sys.exit(bool(bad))

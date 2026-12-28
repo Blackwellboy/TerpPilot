@@ -1,0 +1,41 @@
+name = "Logseq"
+exe = ["logseq.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/logseq/logseq/master/src/main/frontend/modules/shortcut/config.cljs", "https://raw.githubusercontent.com/logseq/logseq/0.10.9/src/main/frontend/modules/shortcut/config.cljs", "https://raw.githubusercontent.com/logseq/logseq/master/src/main/frontend/components/cmdk/core.cljs", "https://raw.githubusercontent.com/logseq/logseq/master/src/resources/dicts/en.edn"]
+note = "Everything is a block: enter starts a new one, shift+enter a new line. While no block is being edited, plain letters are commands: click into a block before typing. The search also offers to create a page with that name: look which result is selected."
+
+[[do]]
+say = ["search all pages", "jump to a page", "find a page", "search my graph"]
+keys = "ctrl+k"
+told = "Opened the search"
+
+[[do]]
+say = ["search in this page", "search this page"]
+keys = "ctrl+shift+k"
+told = "Opened the search in this page"
+
+[[do]]
+say = ["open the command palette", "show the command palette", "search commands"]
+keys = "ctrl+shift+p"
+told = "Opened the command search"
+
+[[do]]
+say = ["find text in page", "find text in this page"]
+keys = "ctrl+f"
+told = "Opened find in page"
+
+[[do]]
+say = ["follow this link", "follow the link"]
+keys = "ctrl+o"
+told = "Followed the link under the cursor"
+
+[[do]]
+say = ["open this link in the sidebar", "open the link in the sidebar"]
+keys = "ctrl+shift+o"
+told = "Opened the link in the sidebar"
+
+[[do]]
+say = ["toggle favorite", "toggle this page as a favorite"]
+keys = "ctrl+shift+f"
+told = "Switched whether this page is a favorite"
+toggle = true

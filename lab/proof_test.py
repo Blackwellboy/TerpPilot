@@ -120,9 +120,13 @@ def main():
             for n in web:
                 lc.reuse(h, f"http://127.0.0.1:{PORT}/silent.html?{n}")
                 t = lc.Tab(next(p for p in lc.pages() if "silent.html" in p["url"])["webSocketDebuggerUrl"])
+                chrome = n == "alert" and os.environ.get("TERPPILOT_BROWSER") != "firefox"
+                if chrome: t.call("Page.enable")
                 def state():
-                    for row in d.current().read().body if n == "alert" else ():       # a message box of the page holds everything up until it is closed
-                        if row["label"] == "OK": d.current().read().click(row); time.sleep(.3)
+                    if chrome: t.call("Page.handleJavaScriptDialog", accept=False)       # the page cannot answer while its alert is still open
+                    elif n == "alert":
+                        for row in d.current().read().body:
+                            if row["label"] == "OK": d.current().read().click(row); time.sleep(.3)
                     return t.js("Object.assign({}, S, {name: document.getElementById('name').value, table: document.getElementById('table').value})")
                 try: one(n, *WEB[n], state, d)
                 except Exception as e: check(n, False, repr(e))

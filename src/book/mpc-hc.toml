@@ -1,0 +1,56 @@
+# The keys of the maintained version by clsid2.
+name = "MPC-HC"
+exe = ["mpc-hc64.exe", "mpc-hc.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/clsid2/mpc-hc/develop/src/mpc-hc/AppSettings.cpp",
+  "https://raw.githubusercontent.com/clsid2/mpc-hc/develop/src/mpc-hc/MainFrm.cpp",
+  "https://raw.githubusercontent.com/clsid2/mpc-hc/develop/src/mpc-hc/mpc-hc.rc",
+]
+note = "Some keys differ here: ctrl+c closes the file, ctrl+v opens a capture device, ctrl+s saves the subtitles, ctrl+p switches shaders."
+
+[[do]]
+say = ["go to a specific time", "jump to a time", "jump to a specific time"]
+keys = "ctrl+g"
+told = "Opened the box for a time"
+
+[[do]]
+say = ["go forward one frame", "step forward one frame", "next frame"]
+keys = "ctrl+right"
+told = "Went one frame forward"
+
+[[do]]
+say = ["go back one frame", "step back one frame", "previous frame"]
+keys = "ctrl+left"
+told = "Went one frame back"
+
+[[do]]
+say = ["play it faster", "play the video faster", "speed up the video"]
+keys = "ctrl+up"
+told = "Raised the playing speed"
+
+[[do]]
+say = ["play it slower", "play the video slower", "slow down the video"]
+keys = "ctrl+down"
+told = "Lowered the playing speed"
+
+[[do]]
+say = ["play at normal speed", "go back to normal speed", "normal playback speed"]
+keys = "ctrl+r"
+told = "Went back to normal speed"
+
+[[do]]
+say = ["load a subtitle file", "load subtitles", "add a subtitle file"]
+keys = "ctrl+l"
+told = "Opened the choice of a subtitle file"
+
+[[do]]
+say = ["toggle the playlist", "toggle the playlist panel"]
+keys = "ctrl+7"
+told = "Toggled the playlist"
+toggle = true
+
+[[do]]
+say = ["open the file location", "show the file in its folder", "show this file in explorer"]
+keys = "ctrl+shift+f10"
+told = "Opened the folder of the file"

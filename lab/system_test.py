@@ -33,7 +33,7 @@ def station():
 if "clip" in sys.argv:              # makes the station, then starts the real test inside it
     import aside, msvcrt
     u.CreateWindowStationW.restype = u.CreateDesktopW.restype = w.HANDLE; u.CreateDesktopW.argtypes = [w.LPCWSTR, c.c_void_p, c.c_void_p, w.DWORD, w.DWORD, c.c_void_p]
-    k.CreateMutexW.restype = w.HANDLE; turn = k.CreateMutexW(None, False, "TerpPilotClipboardTest"); k.WaitForSingleObject(w.HANDLE(turn), 120000)          # Windows gives one user one spare station, so two of these tests at once would share a clipboard
+    aside.alone(2.4)            # Windows gives one user one spare station, so two of these tests at once would share a clipboard. lab/check.py ends every test after 170 s
     st = u.CreateWindowStationW(None, 0, 0x37F, None); assert st and u.SetProcessWindowStation(w.HANDLE(st)) and station() != "WinSta0"
     assert u.CreateDesktopW("d", None, None, 0, 0x10000000, None)
     s, p = aside.Startup(), aside.Made(); s.cb, s.desktop, s.flags = c.sizeof(s), station() + "\\d", 0x100
@@ -130,6 +130,8 @@ print("     his own clipboard was not touched by this:", before == u.GetClipboar
 now = dt.datetime(2026, 12, 22, 4, 40); T = lambda *a: dt.datetime(2026, 12, *a).timestamp(); inside = lambda when, *a, at=now: (lambda s: s[0] <= T(*a) <= s[1])(system.span(when, at))
 check("times, at 4:40 in the morning", lambda: inside("last night", 22, 2) and inside("today", 21, 22) and inside("yesterday", 21, 15) and not inside("last night", 21, 9) and inside("sunday", 20, 12) and inside("2 days ago", 20, 9) and inside("last week", 16, 1))
 check("times, in the afternoon", lambda: (lambda n: inside("last night", 21, 23, at=n) and not inside("last night", 22, 13, at=n) and not inside("today", 21, 23, at=n) and inside("last 3 hours", 22, 14, at=n))(dt.datetime(2026, 12, 22, 16)))
+check("February 29 is the last one there was, also in a year without one", lambda: [dt.datetime.fromtimestamp(system.span(t, dt.datetime(y, 7, 1, 12))[0]).strftime("%Y-%m-%d") for y, t in ((2026, "february 29"), (2027, "last february 29"), (2028, "29 feb"))] == ["2024-02-29", "2024-02-29", "2028-02-29"])
+check("and there is no February 31, nor a 29th in 2023", lambda: refuses(system.span, "february 31") and refuses(system.span, "february 29 2023"))
 check("a time nobody understands", lambda: refuses(system.span, "the before times"))
 
 D = ROOT / "files"; shutil.rmtree(D, True)
@@ -215,7 +217,7 @@ try:
     check("rename without his order asks, and no means no", lambda: refuses(lambda: do("file", how="rename", to="New name")) and H.asked == ["Rename Fresh one.pdf to New name.pdf"] and (D / "Downloads/Fresh one.pdf").exists())
     H.asked, H.said = [], "rename that to New name"; check("rename with his order does not ask", lambda: do("file", how="rename", to="New name") is None and not H.asked and (D / "Downloads/New name.pdf").exists() and S.found[0].endswith("New name.pdf"), 100)
     H.said = "move it to my documents"; check("move", lambda: do("file", how="move", to="documents") is None and (D / "Documents/New name.pdf").exists() and not (D / "Downloads/New name.pdf").exists(), 100)
-    check("move into a new folder", lambda: do("file", how="move", to="documents/2026") is None and (D / "Documents/2026/New name.pdf").exists(), 100); check("and it is found there", lambda: "in 2026" in do("find", words="new name"), 50)
+    H.said = "move it to documents/2026"; check("move into a new folder", lambda: do("file", how="move", to="documents/2026") is None and not H.asked and (D / "Documents/2026/New name.pdf").exists(), 100); check("and it is found there", lambda: "in 2026" in do("find", words="new name"), 50)
     check("a name that is a path is refused", lambda: refuses(lambda: do("file", how="rename", to="..\\up")) and refuses(lambda: do("file", how="rename", to="a:b"))); check("a folder nobody knows", lambda: refuses(lambda: do("file", how="move", to="attic")))
     check("copy to a folder", lambda: do("file", how="copy", to="pictures") is None and (D / "Pictures/New name.pdf").exists() and (D / "Documents/2026/New name.pdf").exists(), 100)
     kept, down, mine = (S.found, S.every), D / "Downloads", lambda *names: all((D / "Downloads" / n).read_bytes() == b"mine" for n in names) and len(list((D / "Downloads").glob("lease*"))) + len(list((D / "Downloads").glob("Site*"))) == len(names)
@@ -238,7 +240,22 @@ try:
     check("a folder with a link back to itself, and one to where the copy goes: copied once, and it ends", lambda: S.carry(str(ring), str(D / "Pictures/Ring"), False) or sorted(str(x.relative_to(D / "Pictures/Ring")) for x in (D / "Pictures/Ring").rglob("*.txt") if "away" not in x.parts) == ["a.txt", "b.txt", "in\\c.txt"] and not (D / "Pictures/Ring/in/back").exists() and not (D / "Pictures/Ring/away/Ring").exists(), 2000)
     pours, seen = system.poured, []
     def then_stop(x, y, stopped): seen.append(1); S.halt = len(seen) > 1; return pours(x, y, stopped)
-    system.poured = then_stop; check("a stop while a folder is copied: it ends there, and the half copy goes", lambda: refuses(lambda: S.carry(str(ring), str(D / "Pictures/Ring 2"), False), says="stopped") and len(seen) == 2 and not (D / "Pictures/Ring 2").exists() and (ring / "a.txt").exists()); S.halt, system.poured = False, pours
+    os.chmod(ring / "a.txt", 0o444)         # as in every git repository: Windows deletes such a file only when the mark is off
+    system.poured = then_stop; check("a stop while a folder is copied: it ends there, and the half copy goes, also a read-only file in it", lambda: refuses(lambda: S.carry(str(ring), str(D / "Pictures/Ring 2"), False), says="stopped") and len(seen) == 2 and not (D / "Pictures/Ring 2").exists() and (ring / "a.txt").exists()); S.halt = False; seen.clear(); keeps = []
+    def pulled(x, y, stopped):
+        seen.append(1)
+        if len(seen) < 2: return pours(x, y, stopped)
+        os.rename(ring, down / "Gone"); raise OSError(22, "the device is gone")
+    system.poured = pulled; check("the stick is pulled out halfway: the half copy goes as well", lambda: refuses(lambda: S.carry(str(ring), str(D / "Pictures/Ring 5"), False), says="could not be copied") and not (D / "Pictures/Ring 5").exists()); os.rename(down / "Gone", ring); system.poured = pours; seen.clear()
+    def grabs(x, y, stopped): pours(x, y, stopped); keeps or keeps.append(c.windll.kernel32.CreateFileW(str(y), 0x80000000, 1, None, 3, 0, None)); seen.append(1); raise pc.Trouble("stopped; the original is untouched")
+    c.windll.kernel32.CreateFileW.restype = w.HANDLE; system.poured = grabs; check("and what another program does not let go of is said, not called gone", lambda: refuses(lambda: S.carry(str(ring), str(D / "Pictures/Ring 6"), False), says="untouched. Part of the copy is still in Ring 6") and (D / "Pictures/Ring 6/a.txt").exists()); c.windll.kernel32.CloseHandle(w.HANDLE(keeps[0])); os.chmod(ring / "a.txt", 0o666); system.cleared(str(D / "Pictures/Ring 6"))
+    def rival(x, y, stopped): Path(y).write_text("theirs"); raise pc.Trouble("stopped; the original is untouched")
+    system.poured = rival; check("a stop in the moment somebody else takes the name of a file: theirs stays", lambda: refuses(lambda: S.carry(str(ring / "b.txt"), str(D / "Pictures/rival.txt"), False), says="stopped") and (D / "Pictures/rival.txt").read_text() == "theirs"); (D / "Pictures/rival.txt").unlink(); system.poured = pours
+    looks = os.lstat
+    def blind(path, *a, **k):
+        if os.path.basename(str(path)) == "in": raise PermissionError(13, "no")
+        return looks(path, *a, **k)
+    os.lstat = blind; leave = system.round_and_round(str(ring), str(D / "Pictures/Ring 7")); check("a folder that does not say what it is: its turn comes all the same", lambda: leave(str(ring), ["a.txt", "in"]) == [] and "c.txt" not in leave(str(ring / "in"), ["c.txt"])); os.lstat = looks
     shut = c.windll.kernel32.CreateFileW(str(ring / "b.txt"), 0x80000000, 0, None, 3, 0, None); check("one file in it is held by another program: its name is said, and no half copy stays", lambda: refuses(lambda: S.carry(str(ring), str(D / "Pictures/Ring 3"), False), says="b.txt could not be copied, so I took") and not (D / "Pictures/Ring 3").exists()); c.windll.kernel32.CloseHandle(shut)
     S.halt = True; check("the stop of an earlier task does not hold up what has a stop of its own, such as dragging", lambda: S.carry(str(ring), str(D / "Pictures/Ring 4"), False, stopped=lambda: False) or (D / "Pictures/Ring 4/in/c.txt").exists()); S.halt = False
     (ring / "b.txt:from").write_text("the internet"); os.utime(ring / "b.txt", (1.7e9, 1.7e9)); there = lambda p: (p.parent / (p.name + ":from")).read_text() == "the internet" and abs(p.stat().st_mtime - 1.7e9) < 3
@@ -265,10 +282,16 @@ try:
     check("one app's volume", lambda: do("app", app=me, to=30) is None and S.sound.v.v == .3 and do("app", app=me, to="quieter") is None and S.sound.v.v < .25 and do("app", app=me, to="mute") is None and S.sound.v.m == 1, 300)
     check("an app without sound", lambda: refuses(lambda: do("app", app="Discord", to=30), says="not making any sound")); check("microphone", lambda: "cannot hear you" in do("mic", to="mute") and S.sound.m.m == 1 and "muted" in do("mic") and do("mic", to="unmute") is None and S.sound.m.m == 0)
     lamp = [50]; S.lamps = lambda: [(lamp[0], 100, lambda v: lamp.__setitem__(0, v))]; check("brightness", lambda: do("brightness", to="down") is None and lamp == [30] and do("brightness", to=80) is None and lamp == [80]); S.lamps = lambda: []; check("no screen takes one, and a laptop is told about its own", lambda: refuses(lambda: do("brightness", to=50), says="DDC/CI") and refuses(lambda: do("brightness", to=50), says="laptop"))
-    system.LOOKS = r"Software\TerpPilotTest"; import winreg; winreg.CloseKey(winreg.CreateKey(winreg.HKEY_CURRENT_USER, system.LOOKS)); real = system.u.SendMessageTimeoutW; system.u.SendMessageTimeoutW = lambda *a: 0
+    system.LOOKS = "Software\\TerpPilotTest-" + os.environ.get("TERPPILOT_LAB", ""); import winreg; winreg.CloseKey(winreg.CreateKey(winreg.HKEY_CURRENT_USER, system.LOOKS)); real = system.u.SendMessageTimeoutW; system.u.SendMessageTimeoutW = lambda *a: 0
     check("dark and light (a scratch key)", lambda: do("theme", to="light") is None and do("theme", to="dark") is None); time.sleep(.1); system.u.SendMessageTimeoutW = real; winreg.DeleteKey(winreg.HKEY_CURRENT_USER, system.LOOKS)
     H.yes, H.asked = False, []; check("restart asks, and no means no", lambda: refuses(lambda: do("power", to="restart")) and H.asked == ["Restart the PC"] and not S.power.did)
     H.yes = True; check("shut down with a yes", lambda: "ten seconds" in do("power", to="shut down") and S.power.did == [("down", False)] and do("power", to="cancel") is None); check("stop, while it is about to go down", lambda: S.stop() is None and S.power.did[-1] == ("cancel",)); check("lock does not ask", lambda: do("power", to="lock") is None and S.power.did[-1] == ("lock",) and len(H.asked) == 2 and S.stop() is None and S.power.did[-1] == ("lock",))
+    S.down = time.time(); on = S.busy(); S.stop(); check("at work only while the PC is about to go down: every request asks for this", lambda: on is True and S.busy() is False)
+    went, shell = [], native.c.windll.shell32; real, shell.ShellExecuteW = shell.ShellExecuteW, lambda *a: went.append(a[2]) or 33
+    try: native.launch("https://example.com/"); no = ""
+    except OSError as e: no = str(e)
+    finally: shell.ShellExecuteW = real
+    check("no test opens a page in his own browser", lambda: "a test wanted" in no and not went)
     went = []; native.launch = lambda x: went.append(x); S.windows, old = (lambda: [(G, 1, "ApplicationFrameHost.exe", "Settings")]), S.windows
     check("settings pages", lambda: do("settings", to="bluetooth settings") is None and do("settings", to="default apps") is None and went == ["ms-settings:bluetooth", "ms-settings:defaultapps"] and refuses(lambda: do("settings", to="toaster"))); S.windows = old
     def setpage(title, owner):      # the frame of a Store app, and whose window is in it
@@ -321,8 +344,9 @@ try:
     # browser: selection, copy, paste
     import lab_chrome as lc, page
     (ROOT / "page.html").write_text('''<title>paste lab</title><p id=p>The quick brown fox jumps.</p><input id=i aria-label="Name"><textarea id=t aria-label="Note" rows=4></textarea><input id=c aria-label="Terminal input"><input id=s type=password aria-label="Secret" value=zzz>
-<script>getSelection().setBaseAndExtent(p.firstChild,4,p.firstChild,19)</script>''', "utf-8")
+''', "utf-8")
     pid, hwnd = lc.reuse(hands, "file:///" + SCRATCH + "/system/page.html"); H.desktop.only |= {pid}; P = page.Page(hands, pid, hwnd); P.app = "chrome.exe"; time.sleep(1); P.read(); box = lambda n: next(r for r in P.read().body if r["label"] == n)
+    lc.Tab(next(t["webSocketDebuggerUrl"] for t in lc.pages() if "system/page.html" in t["url"])).js("getSelection().setBaseAndExtent(p.firstChild,4,p.firstChild,19)"); time.sleep(.3)
     check("the selected text of a web page", lambda: do("read", P) == "quick brown fox", 150); check("copy it", lambda: do("copy", P) is None and S.clip.past[0] == "quick brown fox", 150)
     S.clip.text("older words"); S.clip.text("line one\nline two"); P.tap(*P.point(box("Name"))); time.sleep(.3)
     check("paste into the box with the cursor", lambda: do("paste", P, n=2) is None and P.value_of(box("Name")) == "older words", 400)

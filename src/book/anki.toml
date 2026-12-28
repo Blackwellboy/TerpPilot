@@ -1,0 +1,33 @@
+# The shortcuts are those of the Browse window: they do nothing in the main window, whose own ones are bare letters. Some versions of 2025 run as Python and are not recognised.
+name = "Anki"
+exe = ["anki.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/ankitects/anki/main/qt/aqt/forms/browser.ui",
+  "https://raw.githubusercontent.com/ankitects/anki/25.02/qt/aqt/forms/browser.ui",
+  "https://raw.githubusercontent.com/ankitects/anki/main/qt/aqt/main.py",
+  "https://raw.githubusercontent.com/ankitects/anki/25.02/qt/bundle/win/src/main.rs",
+  "https://raw.githubusercontent.com/ankitects/anki-manual/main/src/studying.md",
+]
+note = "In a review, space or Enter first shows the answer, and pressed again rates the card Good: press it once and look. 1 to 4 rate Again, Hard, Good, Easy, and only the user knows which. In the main window letters alone are commands: a adds, b browses, d shows the decks, t the statistics, y syncs. The same key can mean another thing in the main window, in Browse and in Add, so look which one is in front."
+
+[[do]]
+say = ["go to the card list", "jump to the card list"]
+keys = "ctrl+shift+l"
+told = "Went to the card list"
+
+[[do]]
+say = ["go to the browser sidebar", "jump to the browser sidebar"]
+keys = "ctrl+shift+r"
+told = "Went to the sidebar"
+
+[[do]]
+say = ["open find and replace", "find and replace"]
+keys = "ctrl+alt+f"
+told = "Opened find and replace"
+
+[[do]]
+say = ["toggle cards and notes", "switch between cards and notes"]
+keys = "ctrl+alt+t"
+told = "Switched between cards and notes"
+toggle = true

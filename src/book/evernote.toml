@@ -1,0 +1,61 @@
+name = "Evernote"
+exe = ["evernote.exe"]
+tried = false
+sources = ["https://help.evernote.com/hc/en-us/articles/34296687388307"]
+note = "While the cursor is in a note, ctrl+k adds a link; to search, click Search in the sidebar. ctrl+f finds only in the open note. Delete in the note list moves the note to the trash."
+
+[[do]]
+say = ["new note", "make a new note", "create a new note"]
+keys = "ctrl+n"
+told = "Made a new note"
+
+[[do]]
+say = ["find in this note", "search this note", "search in this note"]
+keys = "ctrl+f"
+told = "Opened the search in this note"
+
+[[do]]
+say = ["go to home", "show evernote home"]
+keys = "ctrl+alt+1"
+told = "Opened Home"
+
+[[do]]
+say = ["go to my notes"]
+keys = "ctrl+alt+2"
+told = "Opened your notes"
+
+[[do]]
+say = ["go to my tasks", "open my tasks"]
+keys = "ctrl+alt+3"
+told = "Opened your tasks"
+
+[[do]]
+say = ["show the evernote calendar", "go to the evernote calendar"]
+keys = "ctrl+alt+5"
+told = "Opened the calendar"
+
+[[do]]
+say = ["show my notebooks", "go to my notebooks", "open my notebooks"]
+keys = "ctrl+alt+6"
+told = "Opened your notebooks"
+
+[[do]]
+say = ["show my tags", "go to my tags", "open my tags"]
+keys = "ctrl+alt+7"
+told = "Opened your tags"
+
+[[do]]
+say = ["show my templates", "go to my templates", "open my templates"]
+keys = "ctrl+alt+9"
+told = "Opened your templates"
+
+[[do]]
+say = ["show the note info", "open the note info"]
+keys = "ctrl+shift+i"
+told = "Opened the note info"
+
+[[do]]
+say = ["toggle the sidebar", "switch the sidebar"]
+keys = "f10"
+told = "Switched the sidebar"
+toggle = true

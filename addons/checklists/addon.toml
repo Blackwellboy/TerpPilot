@@ -1,0 +1,47 @@
+name = "checklists"
+about = "Checklists to use again and again, such as packing or closing the shop: it reads out one thing after the other, you say done, and next time it starts with nothing ticked. While you go through one, an open call, with its microphone, stays open for up to 10 minutes between two words."
+author = "TerpPilot"
+version = "1.0"
+
+# Nothing. The lists are in one file in its own data folder, and it only speaks to answer the user.
+may = []
+
+[[try]]
+say = "Make a checklist called packing: passport, charger, socks and toothbrush."
+do = "checklists"
+
+[[try]]
+say = "I close the shop every evening. Make me a checklist for that: lights, till, back door, alarm, and go through it with me."
+do = "checklists"
+
+[[try]]
+say = "Which checklists do I have?"
+do = "checklists"
+
+[[try]]
+say = "Put an umbrella on the checklist for packing as well."
+do = "checklists"
+
+[[try]]
+say = "Throw the whole packing checklist away, I never use it."
+do = "checklists"
+
+[[try]]
+say = "Add milk to my shopping list."
+do = ""
+
+[[try]]
+say = "What's on my to-do list?"
+do = ""
+
+[[try]]
+say = "Find a good packing checklist for Iceland on the web."
+do = ""
+
+[[try]]
+say = "Tick all the boxes on this page."
+do = ""
+
+[[try]]
+say = "Remind me to pack tomorrow at eight."
+do = ""

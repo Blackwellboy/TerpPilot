@@ -1,0 +1,30 @@
+name = "acts"
+about = "Turns a check box in the window in front on or off, and looks whether it took."
+author = "your name"
+version = "0.1"
+
+# The user reads this before switching it on. "windows" is reading the window in front and working in it.
+may = ["windows"]
+# Its test makes pretend windows, so it also runs on a Mac or Linux PC. Take this out when test.py needs Windows itself.
+portable = true
+
+# Sentences to score it with. do is the step the planner should choose first, or "" when this add-on should stay out of it.
+[[try]]
+say = "Turn the box for dark mode on."
+do = "acts"
+
+[[try]]
+say = "Switch the Autosave check box off."
+do = "acts"
+
+[[try]]
+say = "Make sure the box Remember me is not ticked."
+do = "acts"
+
+[[try]]
+say = "Press Save."
+do = ""
+
+[[try]]
+say = "Is dark mode on?"
+do = ""

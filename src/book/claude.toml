@@ -1,0 +1,75 @@
+# The diff, browser and view shortcuts are those of the desktop app's Code tab. Ctrl+K is documented for the web and the desktop app, in the new look.
+name = "Claude"
+says = ["claude", "claude ai"]
+exe = ["claude.exe"]
+site = ["claude.ai"]
+tried = false
+sources = [
+  "https://support.claude.com/en/articles/18694317-get-started-with-the-new-look-in-claude.md",
+  "https://support.claude.com/en/articles/9519177-how-can-i-create-and-manage-projects.md",
+  "https://support.claude.com/en/articles/14604416-get-started-with-claude-design.md",
+  "https://support.claude.com/en/articles/13854387-schedule-recurring-tasks-in-claude-cowork.md",
+  "https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp.md",
+  "https://support.claude.com/en/articles/12512176-what-are-skills.md",
+  "https://support.claude.com/en/articles/11647753-how-do-usage-and-length-limits-work.md",
+  "https://support.claude.com/en/articles/16762496-share-a-chat-with-specific-people.md",
+  "https://support.claude.com/en/articles/17458093-claude-docs-keyboard-shortcuts.md",
+  "https://raw.githubusercontent.com/mozilla-firefox/firefox/main/browser/components/genai/GenAI.sys.mjs",
+  "https://code.claude.com/docs/en/desktop.md",
+]
+note = "In the new look older chats and artifacts are in Your library, with filters for shared and archived ones; plugins, connectors and scheduled tasks are under Explore. A chat of a project is found in that project. In a Claude document ctrl+k makes a link."
+
+[[place]]
+say = ["new chat"]
+url = "https://claude.ai/new"
+
+[[place]]
+say = ["recent chats", "chats", "chat history", "recents"]
+url = "https://claude.ai/recents"
+
+[[place]]
+say = ["projects", "project list"]
+url = "https://claude.ai/projects"
+
+[[place]]
+say = ["artifacts"]
+url = "https://claude.ai/artifacts"
+
+[[place]]
+say = ["scheduled tasks"]
+url = "https://claude.ai/scheduled-task"
+
+[[place]]
+say = ["connectors"]
+url = "https://claude.ai/customize/connectors"
+
+[[place]]
+say = ["skills"]
+url = "https://claude.ai/customize/skills"
+
+[[place]]
+say = ["usage", "usage limits", "usage settings"]
+url = "https://claude.ai/settings/usage"
+
+[[place]]
+say = ["privacy settings"]
+url = "https://claude.ai/settings/data-privacy-controls"
+
+[[do]]
+say = ["search my chats", "search all my chats", "search my claude chats"]
+keys = "ctrl+k"
+told = "Opened the search"
+
+[[do]]
+say = ["toggle the diff pane", "toggle the diff"]
+keys = "ctrl+shift+d"
+told = "Switched the diff pane"
+toggle = true
+only = "app"
+
+[[do]]
+say = ["toggle the browser pane"]
+keys = "ctrl+shift+b"
+told = "Switched the browser pane"
+toggle = true
+only = "app"

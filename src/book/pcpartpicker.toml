@@ -1,0 +1,10 @@
+name = "PCPartPicker"
+says = ["pcpartpicker", "pc part picker"]
+site = ["pcpartpicker.com"]
+tried = false
+sources = ["https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json"]
+
+[[find]]
+say = ["parts", "products"]
+url = "https://pcpartpicker.com/search/?q={}"
+main = true

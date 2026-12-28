@@ -1,0 +1,18 @@
+name = "BBC"
+says = ["bbc", "bbc news"]
+site = ["bbc.co.uk", "bbc.com"]
+tried = false
+sources = ["https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json"]
+
+[[find]]
+say = ["news", "articles", "stories"]
+url = "https://www.bbc.co.uk/search?q={}"
+main = true
+
+[[find]]
+say = ["iplayer", "shows", "programmes"]
+url = "https://www.bbc.co.uk/iplayer/search?q={}"
+
+[[find]]
+say = ["weather"]
+url = "https://www.bbc.co.uk/weather/search?s={}"

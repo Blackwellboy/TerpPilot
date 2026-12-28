@@ -9,7 +9,7 @@ No clock is read, no model, no window, nothing on Windows' list. It runs itself 
 from here import LAB, ROOT, SCRATCH
 import calendar, datetime as dt, functools, os, random, re, subprocess, sys
 if os.environ.get("TZ") != "EST5EDT":           # New York's rules: an hour is lost on the second Sunday of March, and one comes twice on the first Sunday of November
-    halves = [subprocess.Popen([sys.executable, os.path.abspath(__file__), half], env=dict(os.environ, TZ="EST5EDT"), stdout=subprocess.PIPE, encoding="utf-8") for half in ("english",)]
+    halves = [subprocess.Popen([sys.executable, os.path.abspath(__file__), half], env=dict(os.environ, TZ="EST5EDT"), stdout=subprocess.PIPE, encoding="utf-8") for half in ("english", "tongues")]       # side by side: half of the time goes into getting five languages ready
     said = [half.communicate()[0].rstrip().rpartition("\n") for half in halves]; sys.stdout.reconfigure(encoding="utf-8")
     print("\n".join(front if half.returncode in (0, 1) else front + "\n" + last for half, (front, _, last) in zip(halves, said)))
     broken = [half.args[-1] for half, (_, _, last) in zip(halves, said) if not re.fullmatch(r"\d+ of \d+", last)]
@@ -247,8 +247,11 @@ def again():
         except ValueError as e: return str(e)
     got = [rung(step, now) for now in (first, second) for step in (when.asked("remind me at 1 30 am to call", now), dict(at="01:30", on="2027-11-07"), dict(at="01:30"))]
     ok("said in the hour that comes twice, half past one is the next there is: in the second one it is not over", got == [0] * 3 + [3600] * 3, got)
+    got = [rung(dict(at="01:30", days=days), second) for days in ("daily", "weekdays", "weekends")]
+    ok("set a new repeating alarm in the second hour: today still counts if it is one of its days", got == [3600, 90000, 3600], got)
     ok("and what is over in the second one as well is over", rung(dict(at="01:05", on="2027-11-07"), second) == "that time is already over")
     row = when.row(dict(at="02:30", days="daily"), dt.datetime(2027, 3, 13, 12).timestamp()); a = when.ahead(row, 3); ok("the hour that is left out: half past two still rings on that day, once", [dt.datetime.fromtimestamp(x).day for x in a] == [14, 15, 16] and dt.datetime.fromtimestamp(a[1]).hour == 2, a)
+    ok("the hour that is left out does not change the time he hears for every day", when.at_times(row) == "every day at 2:30 AM", when.at_times(row))
 
 
 def lines():
@@ -335,6 +338,14 @@ def tongues():
                 yield (text, str(now)), step and step["at"] == f"{hour:02}:{m:02}" and step.get("days") == days and (days or step["on"] == want.date().isoformat()) and bool(step.get("alarm")) == alarm, (english, step)
     for code, L in TONGUES.items():
         many(f"{tongue.ALL[code]['english']}: the same days and minutes", all_of(code, L), 200)
+        early = dict(de="um {}", es="a las {}", fr="à {}", pt="às {}", it="alle {}")[code]
+        now = EDGES[0].replace(hour=17, minute=30)
+        got = [said(code, L["wake"].format(early.format(t)), now)[1] for t in ("07:00", "07:15")]
+        ok(f"{code}: 07:00 and 07:15 are in the morning even just before seven in the evening", [(s["at"], s["on"]) for s in got if s] == [("07:00", "2026-12-24"), ("07:15", "2026-12-24")], got)
+        tongue.code = code
+        clock = when.clock(now.replace(hour=2, minute=30).timestamp(), False, now.timestamp())
+        tongue.code = "en"
+        ok(f"{code}: the hour of 02:30 stays clear when he says it back", (said(code, L["wake"].format(f"{list(L['days'])[1]} {early.format(clock)}"), now)[1] or {}).get("at") == "02:30", clock)
         late, early = EDGES[0].replace(hour=22), EDGES[0]; t = lambda h: L["full"][0].format(h=h); tomorrow = list(L["days"])[1]
         ok(f"{tongue.ALL[code]['english']}: to wake up at 5 to 11 is the morning, and tomorrow at 3 is a question", all((said(code, L["wake"].format(t(h)), late)[1] or {}).get("at") == f"{h:02}:00" for h in range(5, 12)) and said(code, L["wake"].format(f"{tomorrow} {t(3)}"), early)[1] is None and said(code, L["wake"].format(f"{tomorrow} {t(4)}"), early)[1]["at"] == "04:00",
            [said(code, L["wake"].format(t(h)), late) for h in range(5, 12)])

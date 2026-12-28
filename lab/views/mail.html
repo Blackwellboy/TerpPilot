@@ -1,0 +1,58 @@
+<!doctype html><meta charset="utf-8"><title>A mail program</title>
+<!-- Folders, a list of mails in three lines each, and the open one. Toolbar buttons have a picture and words but no outline; round ones are for answering. -->
+<style>
+:root{--bg:#fff;--fg:#242424;--dim:#616161;--line:#e0e0e0;--soft:#f0f0f0;--on:#0f5bb5;--on-fg:#fff;--row:#cfe4fa}
+.dark{--bg:#292929;--fg:#f5f5f5;--dim:#adadad;--line:#3d3d3d;--soft:#1f1f1f;--on:#479ef5;--on-fg:#0a0a0a;--row:#17395c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--soft);color:var(--fg);font:13px "Liberation Sans",Arial,sans-serif;width:1000px;height:640px;overflow:hidden;position:relative}
+svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.4;vertical-align:-3px;flex:none}
+button{font:inherit;color:inherit;border:0;background:none;border-radius:4px;height:30px;padding:0 9px;display:inline-flex;gap:6px;align-items:center;white-space:nowrap}
+.i{width:30px;padding:0;justify-content:center}.main{background:var(--on);color:var(--on-fg);font-weight:600;padding:0 12px}
+.top{height:44px;display:flex;align-items:center;gap:10px;padding:0 12px}
+.find{width:360px;height:30px;margin-left:120px;border-radius:15px;border:1px solid var(--line);background:var(--bg);display:flex;align-items:center;gap:8px;padding:0 12px;color:var(--dim)}
+.find input{all:unset;flex:1;font:inherit;color:var(--fg)}.find input::placeholder{color:var(--dim)}
+.tools{height:40px;margin:0 8px;background:var(--bg);border-radius:6px;box-shadow:0 1px 3px #0003;display:flex;align-items:center;gap:2px;padding:0 6px}
+.tools i{width:1px;height:20px;background:var(--line);margin:0 6px}
+.side{position:absolute;left:0;top:92px;width:176px;padding:4px 8px}.side div{height:30px;display:flex;align-items:center;gap:9px;padding:0 8px;border-radius:4px}
+.side .on{background:var(--row);font-weight:700}.side b{margin-left:auto;color:var(--on);font-size:12px}.side h4{margin:10px 8px 4px;font-size:12px;color:var(--dim)}
+.list{position:absolute;left:184px;top:92px;bottom:0;width:306px;background:var(--bg);border:1px solid var(--line);border-radius:6px 6px 0 0;overflow:hidden}
+.tabs{height:42px;display:flex;align-items:center;gap:18px;padding:0 12px;border-bottom:1px solid var(--line)}.tabs span{line-height:40px;border-bottom:2px solid transparent}
+.tabs .on{font-weight:700;border-color:var(--on)}.tabs button{margin-left:auto;font-size:12px;color:var(--dim)}
+.day{font-size:12px;font-weight:700;color:var(--dim);padding:7px 12px 5px}
+.mail{display:grid;grid-template-columns:26px 1fr auto;padding:8px 10px 9px 12px;border-bottom:1px solid var(--line);row-gap:3px;align-items:center}
+.mail.on{background:var(--row)}.mail>:nth-child(n+5){grid-column:2/4}.mail .new{font-weight:700}.mail time,.mail p{font-size:12px;color:var(--dim)}.mail p{margin:0;white-space:nowrap}
+.tick{width:14px;height:14px;border:1px solid var(--dim);border-radius:2px;background:var(--bg)}.tick.set{background:var(--on);border-color:var(--on);color:var(--on-fg)}.tick svg{width:12px;height:12px;stroke-width:2;display:block}
+.read{position:absolute;left:498px;top:92px;right:8px;bottom:0;background:var(--bg);border:1px solid var(--line);border-radius:6px 6px 0 0;padding:14px 18px}
+h1{font-size:18px;margin:0 0 14px;font-weight:600}.who{display:flex;align-items:center;gap:10px}.face{width:36px;height:36px;border-radius:50%;background:#8a5a2b;color:#fff;display:grid;place-items:center;font-weight:700}
+.who small{color:var(--dim);display:block;margin-top:3px;font-size:12px}.who span{margin-left:auto;display:flex}.read p{line-height:19px;margin:14px 0}
+.chip{border:1px solid var(--line);height:38px;padding:0 12px}.pill{border:1px solid var(--dim);border-radius:15px;padding:0 16px}
+</style>
+<svg style="display:none"><symbol id="mail" viewBox="0 0 16 16"><path d="M1.5 3.5h13v9h-13zM1.5 4l6.5 5 6.5-5"/></symbol><symbol id="bin" viewBox="0 0 16 16"><path d="M2 4h12M6 4V2h4v2M3.5 4l1 10h7l1-10M6.5 7v4M9.5 7v4"/></symbol>
+<symbol id="box" viewBox="0 0 16 16"><path d="M1.5 2.5h13v3h-13zM2.5 5.5v8h11v-8M6 8.5h4"/></symbol><symbol id="back" viewBox="0 0 16 16"><path d="M6 3L2 7l4 4M2 7h7c3 0 5 2 5 6"/></symbol>
+<symbol id="all" viewBox="0 0 16 16"><path d="M4 3L1 7l3 4M8 3L4.5 7 8 11M4.5 7H10c3 0 4.5 2 4.5 6"/></symbol><symbol id="on" viewBox="0 0 16 16"><path d="M10 3l4 4-4 4M14 7H7c-3 0-5 2-5 6"/></symbol>
+<symbol id="flag" viewBox="0 0 16 16"><path d="M3.5 15V2h9l-2 3.5 2 3.5h-9"/></symbol><symbol id="glass" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14.5 14.5"/></symbol>
+<symbol id="gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.5"/><path d="M8 1v3M8 12v3M1 8h3M12 8h3M3 3l2 2M11 11l2 2M13 3l-2 2M5 11l-2 2"/></symbol><symbol id="more" viewBox="0 0 16 16"><path d="M3 7v2M8 7v2M13 7v2" stroke-width="2"/></symbol>
+<symbol id="tick" viewBox="0 0 12 12"><path d="M2 6l3 3 5-6"/></symbol><symbol id="down" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></symbol><symbol id="page" viewBox="0 0 16 16"><path d="M3 1.5h7l3 3v10H3zM5.5 8h5M5.5 11h5"/></symbol>
+<symbol id="folder" viewBox="0 0 16 16"><path d="M1.5 3h5l2 2h6v8.5h-13z"/></symbol><symbol id="send" viewBox="0 0 16 16"><path d="M2 2l12.5 6L2 14l2-6zM4 8h6"/></symbol></svg>
+<div class="top"><button class="i" data-is="Icon" data-name="menu"><svg><path d="M2 4h12M2 8h12M2 12h12"/></svg></button><b>Post</b>
+<label class="find" data-is="Edit" data-name=""><svg><use href="#glass"/></svg><input placeholder="Search mail and people"></label><span style="flex:1"></span>
+<button class="i" data-is="Icon" data-name="settings"><svg><use href="#gear"/></svg></button><button class="face" style="width:28px;height:28px;font-size:11px" data-is="Button">RK</button></div>
+<div class="tools"><button class="main" data-is="Button"><svg><use href="#mail"/></svg>New mail</button><i></i>
+<button data-is="Button"><svg><use href="#bin"/></svg>Delete</button><button data-is="Button"><svg><use href="#box"/></svg>Archive</button><button data-is="Button"><svg><use href="#folder"/></svg>Move to<svg style="width:10px"><use href="#down"/></svg></button><i></i>
+<button data-is="Button"><svg><use href="#back"/></svg>Reply</button><button data-is="Button"><svg><use href="#all"/></svg>Reply all</button><button data-is="Button"><svg><use href="#on"/></svg>Forward</button><i></i>
+<button class="i" data-is="Icon" data-name="flag"><svg><use href="#flag"/></svg></button><button class="i" data-is="Icon" data-name="more"><svg><use href="#more"/></svg></button></div>
+<div class="side"><h4>Favorites</h4><div class="on" data-is="Text Button" data-name="Inbox"><svg><use href="#mail"/></svg>Inbox<b>12</b></div><div data-is="Text"><svg><use href="#send"/></svg>Sent</div><div data-is="Text" data-name="Drafts"><svg><use href="#page"/></svg>Drafts<b>3</b></div>
+<h4>Folders</h4><div data-is="Text"><svg><use href="#box"/></svg>Archive</div><div data-is="Text"><svg><use href="#folder"/></svg>Club</div><div data-is="Text"><svg><use href="#folder"/></svg>House</div><div data-is="Text" data-name="Junk"><svg><use href="#folder"/></svg>Junk<b>41</b></div><div data-is="Text"><svg><use href="#bin"/></svg>Trash</div></div>
+<div class="list"><div class="tabs"><span class="on" data-is="Text">Focused</span><span data-is="Text">Other</span><button data-is="Button">By date<svg style="width:10px"><use href="#down"/></svg></button></div>
+<div class="day">Today</div>
+<div class="mail on"><div class="tick set" data-is="CheckBox" data-name="Lena Hartwig"><svg><use href="#tick"/></svg></div><span data-is="Text">Lena Hartwig</span><time>10:42</time><i></i><span data-is="Text">Summer party: the list</span><p>Hello, here is what we still need for</p></div>
+<div class="mail"><div class="tick" data-is="CheckBox" data-name="City Library"></div><span class="new" data-is="Text">City Library</span><time>09:15</time><i></i><span class="new" data-is="Text">Two books are due on Friday</span><p>You can renew them online until then</p></div>
+<div class="mail"><div class="tick" data-is="CheckBox" data-name="Tomas Berg"></div><span data-is="Text">Tomas Berg</span><time>08:03</time><i></i><span data-is="Text">Re: Offer for the roof</span><p>Thanks, that works for me. When could</p></div>
+<div class="day">Yesterday</div>
+<div class="mail"><div class="tick" data-is="CheckBox" data-name="Accounts"></div><span class="new" data-is="Text">Accounts</span><time>Thu 17:30</time><i></i><span class="new" data-is="Text">Invoice 2214</span><p>Please find your invoice attached. It is</p></div>
+<div class="mail"><div class="tick" data-is="CheckBox" data-name="Priya Nair"></div><span data-is="Text">Priya Nair</span><time>Thu 11:58</time><i></i><span data-is="Text">Photos from the hike</span><p>I put all of them into one folder, have</p></div>
+<div class="mail"><div class="tick" data-is="CheckBox" data-name="Lena Hartwig"></div><span data-is="Text">Lena Hartwig</span><time>Thu 08:20</time><i></i><span data-is="Text">Keys for the hall</span><p>They are with the caretaker until six</p></div></div>
+<div class="read"><h1>Summer party: the list</h1><div class="who"><div class="face" data-is="Button">LH</div><div>Lena Hartwig<small>To: Robin Kessler; Tomas Berg</small></div><span><button class="i" data-is="Icon" data-name="reply"><svg><use href="#back"/></svg></button><button class="i" data-is="Icon" data-name="reply to all"><svg><use href="#all"/></svg></button><button class="i" data-is="Icon" data-name="forward"><svg><use href="#on"/></svg></button><button class="i" data-is="Icon" data-name="more"><svg><use href="#more"/></svg></button></span></div>
+<p><button class="chip" data-is="Button" data-name="Shopping list.pdf 84 KB"><svg><use href="#page"/></svg>Shopping list.pdf 84 KB</button></p>
+<p>Hello,</p><p>here is what we still need for Saturday. Could you bring the two long tables and the speaker? Tomas has the grill, and I will take care of the drinks.</p><p>We meet at four behind the hall. If it rains, we move inside.</p><p>See you then<br>Lena</p>
+<p style="display:flex;gap:8px;margin-top:26px"><button class="pill" data-is="Button"><svg><use href="#back"/></svg>Reply</button><button class="pill" data-is="Button"><svg><use href="#on"/></svg>Forward</button></p></div>

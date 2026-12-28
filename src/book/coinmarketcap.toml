@@ -1,0 +1,10 @@
+name = "CoinMarketCap"
+says = ["coinmarketcap", "coin market cap"]
+site = ["coinmarketcap.com"]
+tried = false
+sources = ["https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json"]
+
+[[find]]
+say = ["coins", "tokens", "cryptocurrencies"]
+url = "https://coinmarketcap.com/search/?q={}"
+main = true

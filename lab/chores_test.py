@@ -102,6 +102,16 @@ try:
     F.found, F.fresh = [str(P / "beach.jpg")], time.time(); check("a photo he found a minute ago is meant when he says photo, not when he says it in a letter", H.quick("make this photo smaller", sheet) == dict(do="chore", act="small") and not hit("make it smaller", sheet) and not hit("turn this into a pdf", sheet)); F.found = []
     lines = [reflex.plain(x) for x in [*WORDS, *ELSE]]; t = time.perf_counter(); [C.quick(x, folder) for x in lines * 20]; ms = 1000 * (time.perf_counter() - t) / 20 / len(lines); check("under 1 ms for each", ms < 1, f"{ms:.3f}")
 
+    # ---- what a picture may be: what is in the file counts, not its ending ------------------------------------------------------
+    import pdfform; (ROOT / "kinds").mkdir(); odd, plain, given, others = [], [], [], ["JPEG2000", "PPM", "PCX", "TGA", "SGI", "ICO", "DDS"]; away, tidy.away = tidy.away, lambda p: False; windows, chores.by_windows = chores.by_windows, lambda p: given.append(Path(p).stem) or Image.new("RGB", (9, 9))
+    for kind in [*others, *tidy.OPENS]: Image.new("RGB", (64, 48), "red").save(ROOT / "kinds" / f"{kind}.png", kind)
+    def kept_out(f):
+        try: f()
+        except (Image.UnidentifiedImageError, pc.Trouble) as e: return "UnidentifiedImageError" in f"{type(e).__name__} {e}"
+    for kind in others: p = ROOT / "kinds" / f"{kind}.png"; next(chores.opened(p)); chores.moves(p) or kept_out(lambda: tidy.exif(p)) and kept_out(lambda: pdfform.ink(p)) or odd.append(kind)
+    for kind in tidy.OPENS: p = ROOT / "kinds" / f"{kind}.png"; next(chores.opened(p)).size == (64, 48) and not kept_out(lambda: pdfform.ink(p)) and not kept_out(lambda: tidy.exif(p)) or plain.append(kind)
+    chores.by_windows, tidy.away = windows, away; check("a rare kind of picture behind an everyday name is not opened by Pillow: at most by Windows", given == others and not odd, (given, odd)); check("the everyday kinds open as before", not plain, plain)
+
     # ---- which time he means: against a fixed day, a Wednesday -----------------------------------------------------------------
     now, d = day(2026, 12, 23, 15, 0), lambda *a: day(*a).timestamp(); south, system.south = system.south, lambda: False
     TIMES = {"last summer": (d(2026, 6, 1), d(2026, 9, 1)), "summer 2023": (d(2023, 6, 1), d(2023, 9, 1)), "the summer of 2023": (d(2023, 6, 1), d(2023, 9, 1)), "this summer": (d(2026, 6, 1), d(2026, 9, 1)), "last winter": (d(2025, 12, 1), d(2026, 3, 1)), "spring": (d(2026, 3, 1), d(2026, 6, 1)), "last fall": (d(2026, 9, 1), d(2026, 12, 1)),
@@ -160,6 +170,9 @@ try:
     # ---- other kinds, as phones make them -----------------------------------------------------------------------------------
     clear(); picture("Pictures/a.webp", when=summer, turn=6); r = do("turn this into a jpg", mark("a.webp")); im = seen(P / "a.jpg"); check("a JPG with the day it was taken, upright", im.size == (300, 400) and red(im, 290, 9) and im.getexif().get_ifd(0x8769).get(0x9003) == summer and 0x112 not in im.getexif() and "a.jpg" in r, (r, im.size)); check("one that is a JPG already", "already" in do("convert this to jpg", mark("a.jpg")))
     Image.new("I;16", (300, 200), 65535).save(P / "deep.png"); do("convert this to jpg", mark("deep.png")); Image.new("CMYK", (90, 90), (0, 255, 255, 0)).save(P / "print.tif"); do("convert this to jpg", mark("print.tif")); check("16 bits a dot, and the colors of a printer", seen(P / "deep.jpg").convert("L").getpixel((9, 9)) > 240 and red(seen(P / "print.jpg"), 9, 9))
+    from unittest.mock import patch
+    with patch.object(os, "utime", side_effect=PermissionError(13, "no")): r = do("convert this to png", mark("print.tif"))
+    check("when the date cannot be set the new picture still counts", "1 picture as PNG" in r and Path(F.found[0]) == P / "print.png" and seen(F.found[0]).size == (90, 90), r)
     from PIL import TiffImagePlugin as tiff; more = tiff.ImageFileDirectory_v2(); more[0x10f] = "Leica"; more[37724] = b"layers" * 50_000; more.tagtype[37724] = 7; Image.new("RGB", (300, 200), "red").save(P / "layers.tif", tiffinfo=more); r = do("convert this to jpg", mark("layers.tif")); got = seen(P / "layers.jpg").getexif(); check("a Photoshop TIFF: its layers and addresses do not go into the JPG, the camera does", got.get(0x10f) == "Leica" and set(got) <= chores.NOTES, (r, dict(got)))
     [Image.effect_noise((900, 700), 90).save(P / "moves.gif", save_all=True, append_images=[Image.effect_noise((900, 700), 90)])]; n = tree(); check("one that moves does not quietly become a still picture", refuses(lambda: do("make this picture smaller", mark("moves.gif")), "it moves") and tree() == n)
     raw = heic()
@@ -174,17 +187,27 @@ try:
     clear(); scans = [f"scan {i}.jpg" for i in range(1, 11)]; [picture(f"Pictures/{n}", (300 + 10 * i, 400), turn=6 if i == 2 else 1) for i, n in enumerate(scans)]; was = tree(); r = do("make a PDF out of these scans called tax receipts", mark(*reversed(scans))); out = P / "tax receipts.pdf"; raw = out.read_bytes()
     check("ten pictures are ten pages, scan 2 before scan 10, under his name", "One PDF with 10 pages" in r and raw.count(b"/Type/Page/") == 10 and [int(x.split(b"/")[0]) for x in raw.split(b"/Width ")[1:]] == [400 if i == 2 else 300 + 10 * i for i in range(10)], r)
     at = int(raw.rsplit(b"startxref\n", 1)[1].split()[0]); rows = raw[at:].split(b"\n")[3:35]; check("every address in it is right", raw[at:at + 4] == b"xref" and all(len(x) == 19 and raw[int(x[:10]):].startswith(b"%d 0 obj" % i) for i, x in enumerate(rows, 1)))
+    left = P / "after a crash.pdf.part"; left.write_bytes(b"%PDF half"); r = do("make a PDF out of these scans called after a crash", mark("scan 1.jpg")); check("half a PDF that a crash left does not stop the next one", (P / "after a crash.pdf").read_bytes().endswith(b"%%EOF\n") and left.read_bytes() == b"%PDF half" and len(list(P.glob("*.part"))) == 1, r); back(); left.unlink()
     try: import pypdf
     except ImportError: print("skip  no pypdf here to read it with")
     else: p = pypdf.PdfReader(out, strict=True); one = p.pages[2].images[0].image; check("another program reads it: ten pages, the turned one upright", len(p.pages) == 10 and one.size == (400, 320) and red(one, 390, 9) and float(p.pages[0].mediabox.height) == 842)
     check("the pictures are as they were", {k: v for k, v in tree().items() if k in was} == was); back(); check("undo", tree() == was)
     Image.new("1", (500, 700), 1).save(P / "two pages.tiff", save_all=True, append_images=[Image.new("L", (700, 500), 90)]); (P / "fake.png").write_bytes(b"x" * 99); r = do("turn these into one pdf", mark("two pages.tiff", "fake.png", "scan 1.jpg")); check("a scan with two pages gives both, and what cannot be read is named", "with 3 pages" in r and "fake.png" in r and Path(F.found[0]).name == "fake and 2 more.pdf", r)
+    n = tree(); check("a scan stays whole: no copy with just its first page", all(refuses(lambda: do(words, mark("two pages.tiff")), "pages") for words in ("convert this to jpg", "convert this to png", "compress this to 20 kb")) and tree() == n)
+    # Force the Windows decoder on synthetic files. It returns just frame
+    # zero unless the decoder is asked how many pages there are first.
+    with patch.object(Image, "open", side_effect=Image.UnidentifiedImageError):
+        scan = P / "two pages.tiff"
+        check("Windows fallback cannot flatten a scan", all(refuses(f, "pages") for f in (
+            lambda: chores.another(scan, "jpg"), lambda: chores.smaller(scan), lambda: list(chores.opened(scan)))) and tree() == n)
+        check("Windows fallback can still read one page", next(chores.opened(P / "scan 1.jpg", single=True)).size == (300, 400))
     n = tree(); check("only a broken one: no file is left", refuses(lambda: do("turn this into a pdf", mark("fake.png")), "I could not read") and tree() == n); (P / "x.pdf").write_bytes(b"%PDF"); n = tree(); check("PDFs are not joined, and he hears that", refuses(lambda: do("combine these into one pdf", mark("x.pdf")), "not join PDF"))
     (P / "letter.docx").write_bytes(b"PK")
     try: do("turn this into a pdf", mark("letter.docx")); got = None
     except pilot.Unsure as e: got = str(e)
     check("a letter that is marked is left to the brain", got and "letter.docx is no picture" in got, got); n = tree()
     look = chores.opened; chores.opened = lambda *a: (C.stop(), look(*a))[1]; check("stopped halfway: no half PDF", refuses(lambda: do("turn these into one pdf", mark(*scans)), "stopped") and tree() == n); chores.opened = look
+    n = tree(); look = chores.opened; chores.opened = lambda *a: (C.stop(), look(*a))[1]; check("stop in the last scan: no PDF", refuses(lambda: do("turn this into a pdf", mark("two pages.tiff")), "stopped") and tree() == n); chores.opened = look
 
     # ---- the bin ------------------------------------------------------------------------------------------------------------
     B.n, B.bytes, H.yes = 214, 3_400_000_000, False; check("the bin: how many and how much, and a no leaves it", refuses(lambda: do("Empty the recycle bin."), "said no") and "214 things" in H.cards[0][0] and system.size(B.bytes) in H.cards[0][0] and "for good" in H.cards[0][1] and not B.emptied, H.cards); H.yes = True
@@ -201,7 +224,7 @@ try:
     W.now[3] = "blocked"; check("airplane mode", refuses(lambda: do("turn on bluetooth"), "airplane mode")); del W.now[3]; check("none in this PC", refuses(lambda: do("turn on bluetooth"), "has no Bluetooth"))
 
     # ---- through the app itself: its queue, its card, his yes. Only the folders, the bin and the radios are ours --------------
-    F.close(); Path.home = home; import soak_test as soak; system.places = lambda: PLACES; chores.Bin, chores.Radios = lambda: B, lambda: W; pilot.native.u = types.SimpleNamespace(GetForegroundWindow=lambda: 0)
+    F.close(); Path.home = home; import soak_test as soak; system.places = lambda: PLACES; chores.Bin, chores.Radios = lambda: B, lambda: W; real = pilot.native.u; pilot.native.u = type("Desk", (), dict(__getattr__=lambda s, name: getattr(real, name), GetForegroundWindow=staticmethod(lambda: 0)))()
     soak.how(); soak.parts.NOW = n = soak.parts.read("none"); n["voice"]["use"], n["ears"]["use"], n["addons"]["use"] = "none", "off", ["chores", "system"]; W.now[3] = "off"; B.n, B.keeps, had = 7, 0, B.emptied
     A = soak.app.Session(soak.push, set(), soak.OUT / "data/calls"); check("it is in the app", {"chores", "system"} <= set(A.host.addons), A.host.failed); cards = lambda: [m for m in soak.seen if m["t"] == "hold"]
     go = lambda text, act=None: (r := soak.later(A, text), act and soak.until(lambda: A.pending) and act(), r(40))[-1]

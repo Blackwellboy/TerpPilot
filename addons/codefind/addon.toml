@@ -1,0 +1,44 @@
+name = "codefind"
+about = "Finds code in your project by how its name sounds: where something is defined, which files use it, what is in a folder, and opens it at the line in VS Code, Cursor or another editor made from VS Code. It only reads. The names it finds stay in memory; only the folders you name are written down."
+author = "TerpPilot"
+version = "0.1"
+
+# windows: the title of your editor says which project is meant, and whether the file came up. files: reading the project and the editors' lists of recent folders.
+# programs: git, to list the files that belong to the project, and your editor, to show one. private: names from your code stay out of the logs.
+may = ["windows", "files", "programs", "private"]
+
+[[try]]
+say = "Where is parse config defined?"
+do = "codefind"
+
+[[try]]
+say = "Find the function that is called load all settings."
+do = "codefind"
+
+[[try]]
+say = "Which files use max retries?"
+do = "codefind"
+
+[[try]]
+say = "In my code, what's in the auth folder?"
+do = "codefind"
+
+[[try]]
+say = "Go to the definition of get user by I D."
+do = "codefind"
+
+[[try]]
+say = "What's in my downloads folder?"
+do = ""
+
+[[try]]
+say = "Which files use the most space on my disk?"
+do = ""
+
+[[try]]
+say = "Find me a class on pottery for beginners."
+do = ""
+
+[[try]]
+say = "Search Google for how to parse a config file."
+do = ""

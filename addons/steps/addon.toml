@@ -1,0 +1,40 @@
+name = "steps"
+about = "For when it is hard to start: it makes a few small steps out of one thing and gives them to you one at a time. It never reminds you, and the list is only in memory."
+author = "TerpPilot"
+version = "0.1"
+
+# brain: it asks your fast model for the steps. private: the steps stay out of the logs. Your own sentence is in there like any other one.
+# speak: it never talks by itself. It needs this to see whether a question waits for your yes, and to tell the live voice that "done" and "smaller" are for the steps now.
+may = ["brain", "speak", "private"]
+
+[[try]]
+say = "Break this down, I can't start: tidy the kitchen."
+do = "steps"
+
+[[try]]
+say = "I need to do my taxes and I just can't get going. Give me one tiny step at a time."
+do = "steps"
+
+[[try]]
+say = "Split cleaning the bathroom into small steps and give me the first one."
+do = "steps"
+
+[[try]]
+say = "I'm overwhelmed by packing for the trip, break it down for me."
+do = "steps"
+
+[[try]]
+say = "Break down this chart for me."
+do = ""
+
+[[try]]
+say = "Add tidy the kitchen to my to-do list."
+do = ""
+
+[[try]]
+say = "I can't start Discord, it closes right away."
+do = ""
+
+[[try]]
+say = "Show me step by step how to turn on dark mode here."
+do = ""

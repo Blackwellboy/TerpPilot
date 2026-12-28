@@ -1,0 +1,1684 @@
+{
+ "version": "0.5.0",
+ "day": "2026-12-24",
+ "run": "https://github.com/OnlyTerp/TerpPilot/actions/runs/51617547614",
+ "how": "lab/real_test.py on machines of GitHub that are thrown away. The model is a script; every line is what Windows or the program answered afterwards.",
+ "parts": 24,
+ "parts_all_right": 24,
+ "right": 203,
+ "of": 203,
+ "not_tested": [
+  "brave: tabs in a group",
+  "brave: pinned tabs",
+  "brave: tabs that are asleep",
+  "brave: a split view",
+  "brave: an address in a new tab, because this browser is not the usual one of that machine",
+  "brave: tabs on the side",
+  "chrome: tabs in a group",
+  "chrome: pinned tabs",
+  "chrome: tabs that are asleep",
+  "chrome: a split view",
+  "chrome: an address in a new tab, because this browser is not the usual one of that machine",
+  "chrome: tabs on the side",
+  "edge: tabs in a group",
+  "edge: pinned tabs",
+  "edge: tabs that are asleep",
+  "edge: a split view",
+  "edge: an address in a new tab, because this browser is not the usual one of that machine",
+  "edge: tabs on the side",
+  "firefox: tabs in a group",
+  "firefox: pinned tabs",
+  "firefox: tabs that are asleep",
+  "firefox: a split view",
+  "firefox: an address in a new tab, because this browser is not the usual one of that machine",
+  "level: the rest of this part",
+  "network: the rest of this part",
+  "opera: tabs in a group",
+  "opera: pinned tabs",
+  "opera: tabs that are asleep",
+  "opera: a split view",
+  "opera: an address in a new tab, because this browser is not the usual one of that machine",
+  "opera: tabs on the side",
+  "question: the rest of this part",
+  "vivaldi: tabs in a group",
+  "vivaldi: pinned tabs",
+  "vivaldi: tabs that are asleep",
+  "vivaldi: a split view",
+  "vivaldi: an address in a new tab, because this browser is not the usual one of that machine",
+  "vivaldi: tabs on the side"
+ ],
+ "programs": {
+  "Brave": "159.1.101.68",
+  "Chrome": "159.0.8154.59",
+  "Edge": "159.0.4402.55",
+  "Firefox": "162.0",
+  "Opera": "142.0.6098.63",
+  "Vivaldi": "8.3.4191.64"
+ },
+ "results": [
+  {
+   "part": "alarm",
+   "asked": "",
+   "what": "TerpPilot's own rights",
+   "says": "it could only be started as administrator here",
+   "ok": true,
+   "took": 5.3
+  },
+  {
+   "part": "alarm",
+   "asked": "set an alarm for 3:50 pm",
+   "what": "what is planned",
+   "says": "15:50 Alarm | 3:50 PM",
+   "ok": true,
+   "took": 0.4
+  },
+  {
+   "part": "alarm",
+   "asked": "set an alarm for 3:50 pm",
+   "what": "what has rung",
+   "says": "Alarm | 3:50 PM",
+   "ok": true,
+   "took": 229.9
+  },
+  {
+   "part": "brave",
+   "asked": "",
+   "what": "TerpPilot's own rights",
+   "says": "it could only be started as administrator here",
+   "ok": true,
+   "took": 4.5
+  },
+  {
+   "part": "brave",
+   "asked": "(Brave)",
+   "what": "version",
+   "says": "159.1.101.68",
+   "ok": true,
+   "took": 0.2
+  },
+  {
+   "part": "brave",
+   "asked": "switch to the tab Practice Notes",
+   "what": "the page",
+   "says": "Notes: shown",
+   "ok": true,
+   "took": 0.6
+  },
+  {
+   "part": "brave",
+   "asked": "go to the tab with Practice Shop",
+   "what": "the page",
+   "says": "Shop: shown",
+   "ok": true,
+   "took": 0.0
+  },
+  {
+   "part": "brave",
+   "asked": "which page is this and what does it say",
+   "what": "what it read",
+   "says": "the word of shop",
+   "ok": true,
+   "took": 0.1
+  },
+  {
+   "part": "brave",
+   "asked": "press Order",
+   "what": "the page",
+   "says": "Shop: pressed Order",
+   "ok": true,
+   "took": 2.8
+  },
+  {
+   "part": "brave",
+   "asked": "put the word into Your name",
+   "what": "the field",
+   "says": "Shop: name is dekotine",
+   "ok": true,
+   "took": 0.7
+  },
+  {
+   "part": "brave",
+   "asked": "write two lines into the letter",
+   "what": "the editor",
+   "says": "Shop: letter is Dear dekotine / thank you",
+   "ok": true,
+   "took": 0.9
+  },
+  {
+   "part": "brave",
+   "asked": "make the colour blue",
+   "what": "the drop-down",
+   "says": "Shop: colour is blue",
+   "ok": true,
+   "took": 0.5
+  },
+  {
+   "part": "brave",
+   "asked": "scroll down",
+   "what": "the page",
+   "says": "Shop: scrolled down",
+   "ok": true,
+   "took": 0.6
+  },
+  {
+   "part": "brave",
+   "asked": "find lighthouse on this page",
+   "what": "the page",
+   "says": "Shop: lighthouse in view and Shop: scrolled down",
+   "ok": true,
+   "took": 0.2
+  },
+  {
+   "part": "brave",
+   "asked": "scroll to the top",
+   "what": "the page",
+   "says": "Shop: at the top",
+   "ok": true,
+   "took": 0.6
+  },
+  {
+   "part": "brave",
+   "asked": "open Next page",
+   "what": "the page",
+   "says": "Next: shown",
+   "ok": true,
+   "took": 0.2
+  },
+  {
+   "part": "brave",
+   "asked": "go back",
+   "what": "the page",
+   "says": "Shop: shown and Shop: shown",
+   "ok": true,
+   "took": 0.1
+  },
+  {
+   "part": "brave",
+   "asked": "choose the ticket as the file",
+   "what": "the page",
+   "says": "Shop: file is ticket.txt",
+   "ok": true,
+   "took": 1.1
+  },
+  {
+   "part": "brave",
+   "asked": "go to the garden page",
+   "what": "the address field, in the same tab",
+   "says": "Garden: shown",
+   "ok": true,
+   "took": 0.9
+  },
+  {
+   "part": "brave",
+   "asked": "go to the garden page",
+   "what": "the window in front",
+   "says": "not private",
+   "ok": true,
+   "took": 2.4
+  },
+  {
+   "part": "brave",
+   "asked": "press Order",
+   "what": "the page in the window in front",
+   "says": "Office: pressed Order",
+   "ok": true,
+   "took": 2.8
+  },
+  {
+   "part": "brave",
+   "asked": "press Order",
+   "what": "the window in front",
+   "says": "private",
+   "ok": true,
+   "took": 9.7
+  },
+  {
+   "part": "brave",
+   "asked": "press Order",
+   "what": "the page has come up",
+   "says": "Office: pressed Order and Secret: shown and Tools: shown",
+   "ok": true,
+   "took": 16.9
+  },
+  {
+   "part": "brave",
+   "asked": "which page is this and what does it say",
+   "what": "what it read",
+   "says": "the word of tools",
+   "ok": true,
+   "took": 0.1
+  },
+  {
+   "part": "brave",
+   "asked": "press Order",
+   "what": "the page beside the tools",
+   "says": "Tools: pressed Order",
+   "ok": true,
+   "took": 2.8
+  },
+  {
+   "part": "chrome",
+   "asked": "",
+   "what": "TerpPilot's own rights",
+   "says": "it could only be started as administrator here",
+   "ok": true,
+   "took": 5.3
+  },
+  {
+   "part": "chrome",
+   "asked": "(Chrome)",
+   "what": "version",
+   "says": "159.0.8154.59",
+   "ok": true,
+   "took": 0.3
+  },
+  {
+   "part": "chrome",
+   "asked": "switch to the tab Practice Notes",
+   "what": "the page",
+   "says": "Notes: shown",
+   "ok": true,
+   "took": 0.7
+  },
+  {
+   "part": "chrome",
+   "asked": "go to the tab with Practice Shop",
+   "what": "the page",
+   "says": "Shop: shown",
+   "ok": true,
+   "took": 0.1
+  },
+  {
+   "part": "chrome",
+   "asked": "which page is this and what does it say",
+   "what": "what it read",
+   "says": "the word of shop",
+   "ok": true,
+   "took": 0.1
+  },
+  {
+   "part": "chrome",
+   "asked": "press Order",
+   "what": "the page",
+   "says": "Shop: pressed Order",
+   "ok": true,
+   "took": 2.9
+  },
+  {
+   "part": "chrome",
+   "asked": "put the word into Your name",
+   "what": "the field",
+   "says": "Shop: name is kilosagi",
+   "ok": true,
+   "took": 0.7
+  },
+  {
+   "part": "chrome",
+   "asked": "write two lines into the letter",
+   "what": "the editor",
+   "says": "Shop: letter is Dear kilosagi / thank you",
+   "ok": true,
+   "took": 0.8
+  },
+  {
+   "part": "chrome",
+   "asked": "make the colour blue",
+   "what": "the drop-down",
+   "says": "Shop: colour is blue",
+   "ok": true,
+   "took": 0.5
+  },
+  {
+   "part": "chrome",
+   "asked": "scroll down",
+   "what": "the page",
+   "says": "Shop: scrolled down",
+   "ok": true,
+   "took": 0.7
+  },
+  {
+   "part": "chrome",
+   "asked": "find lighthouse on this page",
+   "what": "the page",
+   "says": "Shop: lighthouse in view and Shop: scrolled down",
+   "ok": true,
+   "took": 0.2
+  },
+  {
+   "part": "chrome",
+   "asked": "scroll to the top",
+   "what": "the page",
+   "says": "Shop: at the top",
+   "ok": true,
+   "took": 0.7
+  },
+  {
+   "part": "chrome",
+   "asked": "open Next page",
+   "what": "the page",
+   "says": "Next: shown",
+   "ok": true,
+   "took": 0.2
+  },
+  {
+   "part": "chrome",
+   "asked": "go back",
+   "what": "the page",
+   "says": "Shop: shown and Shop: shown",
+   "ok": true,
+   "took": 0.1
+  },
+  {
+   "part": "chrome",
+   "asked": "choose the ticket as the file",
+   "what": "the page",
+   "says": "Shop: file is ticket.txt",
+   "ok": true,
+   "took": 1.3
+  },
+  {
+   "part": "chrome",
+   "asked": "go to the garden page",
+   "what": "the address field, in the same tab",
+   "says": "Garden: shown",
+   "ok": true,
+   "took": 0.8
+  },
+  {
+   "part": "chrome",
+   "asked": "go to the garden page",
+   "what": "the window in front",
+   "says": "not private",
+   "ok": true,
+   "took": 2.3
+  },
+  {
+   "part": "chrome",
+   "asked": "press Order",
+   "what": "the page in the window in front",
+   "says": "Office: pressed Order",
+   "ok": true,
+   "took": 2.9
+  },
+  {
+   "part": "chrome",
+   "asked": "press Order",
+   "what": "the window in front",
+   "says": "private",
+   "ok": true,
+   "took": 9.8
+  },
+  {
+   "part": "chrome",
+   "asked": "press Order",
+   "what": "the page has come up",
+   "says": "Office: pressed Order and Secret: shown and Tools: shown",
+   "ok": true,
+   "took": 18.7
+  },
+  {
+   "part": "chrome",
+   "asked": "which page is this and what does it say",
+   "what": "what it read",
+   "says": "the word of tools",
+   "ok": true,
+   "took": 0.2
+  },
+  {
+   "part": "chrome",
+   "asked": "press Order",
+   "what": "the page beside the tools",
+   "says": "Tools: pressed Order",
+   "ok": true,
+   "took": 2.9
+  },
+  {
+   "part": "edge",
+   "asked": "",
+   "what": "TerpPilot's own rights",
+   "says": "it could only be started as administrator here",
+   "ok": true,
+   "took": 5.7
+  },
+  {
+   "part": "edge",
+   "asked": "put the word into Name and send it, No",
+   "what": "what the page's own server got",
+   "says": "nothing was sent",
+   "ok": true,
+   "took": 12.5
+  },
+  {
+   "part": "edge",
+   "asked": "put the word into Name and send it",
+   "what": "what the page's own server got",
+   "says": "name=kafakesa",
+   "ok": true,
+   "took": 2.7
+  },
+  {
+   "part": "edge",
+   "asked": "(Edge)",
+   "what": "version",
+   "says": "159.0.4402.55",
+   "ok": true,
+   "took": 0.3
+  },
+  {
+   "part": "edge",
+   "asked": "switch to the tab Practice Notes",
+   "what": "the page",
+   "says": "Notes: shown",
+   "ok": true,
+   "took": 0.6
+  },
+  {
+   "part": "edge",
+   "asked": "go to the tab with Practice Shop",
+   "what": "the page",
+   "says": "Shop: shown",
+   "ok": true,
+   "took": 0.0
+  },
+  {
+   "part": "edge",
+   "asked": "which page is this and what does it say",
+   "what": "what it read",
+   "says": "the word of shop",
+   "ok": true,
+   "took": 0.1
+  },
+  {
+   "part": "edge",
+   "asked": "press Order",
+   "what": "the page",
+   "says": "Shop: pressed Order",
+   "ok": true,
+   "took": 2.9
+  },
+  {
+   "part": "edge",
+   "asked": "put the word into Your name",
+   "what": "the field",
+   "says": "Shop: name is kibufidu",
+   "ok": true,
+   "took": 0.8
+  },
+  {
+   "part": "edge",
+   "asked": "write two lines into the letter",
+   "what": "the editor",
+   "says": "Shop: letter is Dear kibufidu / thank you",
+   "ok": true,
+   "took": 0.9
+  },
+  {
+   "part": "edge",
+   "asked": "make the colour blue",
+   "what": "the drop-down",
+   "says": "Shop: colour is blue",
+   "ok": true,
+   "took": 0.6
+  },
+  {
+   "part": "edge",
+   "asked": "scroll down",
+   "what": "the page",
+   "says": "Shop: scrolled down",
+   "ok": true,
+   "took": 0.7
+  },
+  {
+   "part": "edge",
+   "asked": "find lighthouse on this page",
+   "what": "the page",
+   "says": "Shop: lighthouse in view and Shop: scrolled down",
+   "ok": true,
+   "took": 0.2
+  },
+  {
+   "part": "edge",
+   "asked": "scroll to the top",
+   "what": "the page",
+   "says": "Shop: at the top",
+   "ok": true,
+   "took": 0.7
+  },
+  {
+   "part": "edge",
+   "asked": "open Next page",
+   "what": "the page",
+   "says": "Next: shown",
+   "ok": true,
+   "took": 0.2
+  },
+  {
+   "part": "edge",
+   "asked": "go back",
+   "what": "the page",
+   "says": "Shop: shown and Shop: shown",
+   "ok": true,
+   "took": 0.2
+  },
+  {
+   "part": "edge",
+   "asked": "choose the ticket as the file",
+   "what": "the page",
+   "says": "Shop: file is ticket.txt",
+   "ok": true,
+   "took": 1.4
+  },
+  {
+   "part": "edge",
+   "asked": "go to the garden page",
+   "what": "the address field, in the same tab",
+   "says": "Garden: shown",
+   "ok": true,
+   "took": 1.2
+  },
+  {
+   "part": "edge",
+   "asked": "go to the garden page",
+   "what": "the window in front",
+   "says": "not private",
+   "ok": true,
+   "took": 2.7
+  },
+  {
+   "part": "edge",
+   "asked": "press Order",
+   "what": "the page in the window in front",
+   "says": "Office: pressed Order",
+   "ok": true,
+   "took": 2.9
+  },
+  {
+   "part": "edge",
+   "asked": "press Order",
+   "what": "the window in front",
+   "says": "private",
+   "ok": true,
+   "took": 9.9
+  },
+  {
+   "part": "edge",
+   "asked": "press Order",
+   "what": "the page has come up",
+   "says": "Office: pressed Order and Secret: shown and Tools: shown",
+   "ok": true,
+   "took": 17.3
+  },
+  {
+   "part": "edge",
+   "asked": "which page is this and what does it say",
+   "what": "what it read",
+   "says": "the word of tools",
+   "ok": true,
+   "took": 0.2
+  },
+  {
+   "part": "edge",
+   "asked": "press Order",
+   "what": "the page beside the tools",
+   "says": "Tools: pressed Order",
+   "ok": true,
+   "took": 3.0
+  },
+  {
+   "part": "explorer",
+   "asked": "",
+   "what": "TerpPilot's own rights",
+   "says": "it could only be started as administrator here",
+   "ok": true,
+   "took": 5.2
+  },
+  {
+   "part": "explorer",
+   "asked": "(hides file endings, as on a new PC, and makes a file to look at)",
+   "what": "the file's name before",
+   "says": "real probe",
+   "ok": true,
+   "took": 0.4
+  },
+  {
+   "part": "explorer",
+   "asked": "show file endings",
+   "what": "the file's name",
+   "says": "real probe.txt",
+   "ok": true,
+   "took": 2.6
+  },
+  {
+   "part": "explorer",
+   "asked": "undo that",
+   "what": "the file's name after undo",
+   "says": "real probe",
+   "ok": true,
+   "took": 0.4
+  },
+  {
+   "part": "explorer",
+   "asked": "bring back the old right-click menu",
+   "what": "a right click on the desktop",
+   "says": "the old menu is open",
+   "ok": true,
+   "took": 13.1
+  },
+  {
+   "part": "explorer",
+   "asked": "undo that",
+   "what": "what was written for the old menu",
+   "says": "gone",
+   "ok": true,
+   "took": 0.3
+  },
+  {
+   "part": "firefox",
+   "asked": "",
+   "what": "TerpPilot's own rights",
+   "says": "it could only be started as administrator here",
+   "ok": true,
+   "took": 6.1
+  },
+  {
+   "part": "firefox",
+   "asked": "(Firefox)",
+   "what": "version",
+   "says": "162.0",
+   "ok": true,
+   "took": 0.3
+  },
+  {
+   "part": "firefox",
+   "asked": "put the word into Name and send it, No",
+   "what": "what the page's own server got",
+   "says": "nothing was sent",
+   "ok": true,
+   "took": 12.9
+  },
+  {
+   "part": "firefox",
+   "asked": "put the word into Name and send it",
+   "what": "what the page's own server got",
+   "says": "name=lipolika",
+   "ok": true,
+   "took": 3.2
+  },
+  {
+   "part": "firefox",
+   "asked": "switch to the tab Practice Notes",
+   "what": "the page",
+   "says": "Notes: shown",
+   "ok": true,
+   "took": 0.7
+  },
+  {
+   "part": "firefox",
+   "asked": "go to the tab with Practice Shop",
+   "what": "the page",
+   "says": "Shop: shown",
+   "ok": true,
+   "took": 0.1
+  },
+  {
+   "part": "firefox",
+   "asked": "which page is this and what does it say",
+   "what": "what it read",
+   "says": "the word of shop",
+   "ok": true,
+   "took": 0.1
+  },
+  {
+   "part": "firefox",
+   "asked": "press Order",
+   "what": "the page",
+   "says": "Shop: pressed Order",
+   "ok": true,
+   "took": 3.0
+  },
+  {
+   "part": "firefox",
+   "asked": "put the word into Your name",
+   "what": "the field",
+   "says": "Shop: name is ropedimu",
+   "ok": true,
+   "took": 1.0
+  },
+  {
+   "part": "firefox",
+   "asked": "write two lines into the letter",
+   "what": "the editor",
+   "says": "Shop: letter is Dear ropedimu / thank you",
+   "ok": true,
+   "took": 1.0
+  },
+  {
+   "part": "firefox",
+   "asked": "make the colour blue",
+   "what": "the drop-down",
+   "says": "Shop: colour is blue",
+   "ok": true,
+   "took": 1.0
+  },
+  {
+   "part": "firefox",
+   "asked": "scroll down",
+   "what": "the page",
+   "says": "Shop: scrolled down",
+   "ok": true,
+   "took": 0.7
+  },
+  {
+   "part": "firefox",
+   "asked": "find lighthouse on this page",
+   "what": "the page",
+   "says": "Shop: lighthouse in view and Shop: scrolled down",
+   "ok": true,
+   "took": 0.2
+  },
+  {
+   "part": "firefox",
+   "asked": "scroll to the top",
+   "what": "the page",
+   "says": "Shop: at the top",
+   "ok": true,
+   "took": 0.7
+  },
+  {
+   "part": "firefox",
+   "asked": "open Next page",
+   "what": "the page",
+   "says": "Next: shown",
+   "ok": true,
+   "took": 0.2
+  },
+  {
+   "part": "firefox",
+   "asked": "go back",
+   "what": "the page",
+   "says": "Shop: shown and Shop: shown",
+   "ok": true,
+   "took": 0.1
+  },
+  {
+   "part": "firefox",
+   "asked": "choose the ticket as the file",
+   "what": "the page",
+   "says": "Shop: file is ticket.txt",
+   "ok": true,
+   "took": 5.2
+  },
+  {
+   "part": "firefox",
+   "asked": "go to the garden page",
+   "what": "the address field, in the same tab",
+   "says": "Garden: shown",
+   "ok": true,
+   "took": 1.4
+  },
+  {
+   "part": "firefox",
+   "asked": "go to the garden page",
+   "what": "the window in front",
+   "says": "not private",
+   "ok": true,
+   "took": 3.0
+  },
+  {
+   "part": "firefox",
+   "asked": "press Order",
+   "what": "the page in the window in front",
+   "says": "Office: pressed Order",
+   "ok": true,
+   "took": 3.1
+  },
+  {
+   "part": "firefox",
+   "asked": "press Order",
+   "what": "the window in front",
+   "says": "private",
+   "ok": true,
+   "took": 10.3
+  },
+  {
+   "part": "firefox",
+   "asked": "press Order",
+   "what": "the page has come up",
+   "says": "Office: pressed Order and Secret: shown and Tools: shown",
+   "ok": true,
+   "took": 27.4
+  },
+  {
+   "part": "firefox",
+   "asked": "which page is this and what does it say",
+   "what": "what it read",
+   "says": "the word of tools",
+   "ok": true,
+   "took": 0.2
+  },
+  {
+   "part": "firefox",
+   "asked": "press Order",
+   "what": "the page beside the tools",
+   "says": "Tools: pressed Order",
+   "ok": true,
+   "took": 3.1
+  },
+  {
+   "part": "firefox",
+   "asked": "(a new profile without the pages of welcome)",
+   "what": "the page has come up",
+   "says": "Tools: pressed Order and Left: shown",
+   "ok": true,
+   "took": 7.2
+  },
+  {
+   "part": "firefox",
+   "asked": "go to the tab with Practice Right",
+   "what": "the page",
+   "says": "Right: shown",
+   "ok": true,
+   "took": 0.2
+  },
+  {
+   "part": "firefox",
+   "asked": "which page is this and what does it say",
+   "what": "what it read",
+   "says": "the word of right",
+   "ok": true,
+   "took": 0.2
+  },
+  {
+   "part": "fulldrive",
+   "asked": "",
+   "what": "TerpPilot's own rights",
+   "says": "it could only be started as administrator here",
+   "ok": true,
+   "took": 5.0
+  },
+  {
+   "part": "fulldrive",
+   "asked": "(makes a small drive and puts TerpPilot's folder there)",
+   "what": "TerpPilot's own rights",
+   "says": "it could only be started as administrator here",
+   "ok": true,
+   "took": 4.3
+  },
+  {
+   "part": "fulldrive",
+   "asked": "add milk to my shopping list",
+   "what": "the list",
+   "says": "milk",
+   "ok": true,
+   "took": 0.3
+  },
+  {
+   "part": "fulldrive",
+   "asked": "add eggs to my shopping list",
+   "what": "the list",
+   "says": "milk, eggs",
+   "ok": true,
+   "took": 6.5
+  },
+  {
+   "part": "fulldrive",
+   "asked": "add bread to my shopping list",
+   "what": "the list",
+   "says": "milk, eggs, bread",
+   "ok": true,
+   "took": 0.4
+  },
+  {
+   "part": "halt",
+   "asked": "",
+   "what": "TerpPilot's own rights",
+   "says": "it could only be started as administrator here",
+   "ok": true,
+   "took": 6.0
+  },
+  {
+   "part": "halt",
+   "asked": "install LibreOffice",
+   "what": "the download has begun",
+   "says": "winget is at work on it",
+   "ok": true,
+   "took": 7.4
+  },
+  {
+   "part": "halt",
+   "asked": "stop the installation",
+   "what": "the download",
+   "says": "winget has ended",
+   "ok": true,
+   "took": 2.0
+  },
+  {
+   "part": "halt",
+   "asked": "stop the installation",
+   "what": "LibreOffice",
+   "says": "not installed",
+   "ok": true,
+   "took": 62.3
+  },
+  {
+   "part": "install",
+   "asked": "",
+   "what": "TerpPilot's own rights",
+   "says": "it could only be started as administrator here",
+   "ok": true,
+   "took": 5.6
+  },
+  {
+   "part": "install",
+   "asked": "",
+   "what": "Notepad++ before",
+   "says": "not installed",
+   "ok": true,
+   "took": 6.4
+  },
+  {
+   "part": "install",
+   "asked": "install Notepad++, No",
+   "what": "Notepad++",
+   "says": "not installed",
+   "ok": true,
+   "took": 13.9
+  },
+  {
+   "part": "install",
+   "asked": "install Notepad++",
+   "what": "Notepad++",
+   "says": "Notepad++ (64-bit x64), version 8.9.9.1",
+   "ok": true,
+   "took": 28.2
+  },
+  {
+   "part": "later",
+   "asked": "",
+   "what": "TerpPilot's own rights",
+   "says": "it could only be started as administrator here",
+   "ok": true,
+   "took": 6.0
+  },
+  {
+   "part": "later",
+   "asked": "back up my documents to C:\\Users\\Public\\copies every day at 3:51 pm, No",
+   "what": "its scheduler",
+   "says": "no task",
+   "ok": true,
+   "took": 11.5
+  },
+  {
+   "part": "later",
+   "asked": "back up my documents to C:\\Users\\Public\\copies every day at 3:51 pm",
+   "what": "its scheduler",
+   "says": "\\TerpPilot\\Backup 1 (98e2e6bc) next at 12/24/2026 15:51:00",
+   "ok": true,
+   "took": 6.1
+  },
+  {
+   "part": "later",
+   "asked": "back up my documents to C:\\Users\\Public\\copies every day at 3:51 pm",
+   "what": "the copy, made while TerpPilot was closed",
+   "says": "the plan of today",
+   "ok": true,
+   "took": 281.4
+  },
+  {
+   "part": "later",
+   "asked": "back up my documents to C:\\Users\\Public\\copies every day at 3:51 pm",
+   "what": "TerpPilot's own rights",
+   "says": "it could only be started as administrator here",
+   "ok": true,
+   "took": 287.9
+  },
+  {
+   "part": "later",
+   "asked": "stop my backup",
+   "what": "its scheduler after the stop",
+   "says": "no task",
+   "ok": true,
+   "took": 4.6
+  },
+  {
+   "part": "later",
+   "asked": "stop my backup",
+   "what": "the copy",
+   "says": "the plan of today",
+   "ok": true,
+   "took": 11.8
+  },
+  {
+   "part": "network",
+   "asked": "",
+   "what": "TerpPilot's own rights",
+   "says": "it could only be started as administrator here",
+   "ok": true,
+   "took": 5.7
+  },
+  {
+   "part": "network",
+   "asked": "fix my wifi, No",
+   "what": "the spare card",
+   "says": "Disabled",
+   "ok": true,
+   "took": 10.3
+  },
+  {
+   "part": "network",
+   "asked": "fix my wifi",
+   "what": "the spare card",
+   "says": "Up",
+   "ok": true,
+   "took": 15.5
+  },
+  {
+   "part": "notes",
+   "asked": "",
+   "what": "TerpPilot's own rights",
+   "says": "it could only be started as administrator here",
+   "ok": true,
+   "took": 5.8
+  },
+  {
+   "part": "notes",
+   "asked": "(shows a notification)",
+   "what": "its list of notifications",
+   "says": "Maya | The parcel is at bokamumo",
+   "ok": true,
+   "took": 0.3
+  },
+  {
+   "part": "notes",
+   "asked": "read my Windows notifications",
+   "what": "while the setting is off",
+   "says": "Maya | The parcel is at bokamumo. TerpPilot did not tell it",
+   "ok": true,
+   "took": 0.3
+  },
+  {
+   "part": "notes",
+   "asked": "read my Windows notifications",
+   "what": "while the setting is on",
+   "says": "Maya | The parcel is at bokamumo. TerpPilot told it",
+   "ok": true,
+   "took": 0.3
+  },
+  {
+   "part": "opera",
+   "asked": "",
+   "what": "TerpPilot's own rights",
+   "says": "it could only be started as administrator here",
+   "ok": true,
+   "took": 4.5
+  },
+  {
+   "part": "opera",
+   "asked": "(Opera)",
+   "what": "version",
+   "says": "142.0.6098.63",
+   "ok": true,
+   "took": 0.5
+  },
+  {
+   "part": "opera",
+   "asked": "switch to the tab Practice Notes",
+   "what": "the page",
+   "says": "Notes: shown",
+   "ok": true,
+   "took": 0.7
+  },
+  {
+   "part": "opera",
+   "asked": "go to the tab with Practice Shop",
+   "what": "the page",
+   "says": "Shop: shown",
+   "ok": true,
+   "took": 0.1
+  },
+  {
+   "part": "opera",
+   "asked": "which page is this and what does it say",
+   "what": "what it read",
+   "says": "the word of shop",
+   "ok": true,
+   "took": 0.1
+  },
+  {
+   "part": "opera",
+   "asked": "press Order",
+   "what": "the page",
+   "says": "Shop: pressed Order",
+   "ok": true,
+   "took": 2.9
+  },
+  {
+   "part": "opera",
+   "asked": "put the word into Your name",
+   "what": "the field",
+   "says": "Shop: name is pisemubo",
+   "ok": true,
+   "took": 0.9
+  },
+  {
+   "part": "opera",
+   "asked": "write two lines into the letter",
+   "what": "the editor",
+   "says": "Shop: letter is Dear pisemubo / thank you",
+   "ok": true,
+   "took": 0.8
+  },
+  {
+   "part": "opera",
+   "asked": "make the colour blue",
+   "what": "the drop-down",
+   "says": "Shop: colour is blue",
+   "ok": true,
+   "took": 0.5
+  },
+  {
+   "part": "opera",
+   "asked": "scroll down",
+   "what": "the page",
+   "says": "Shop: scrolled down",
+   "ok": true,
+   "took": 0.6
+  },
+  {
+   "part": "opera",
+   "asked": "find lighthouse on this page",
+   "what": "the page",
+   "says": "Shop: lighthouse in view and Shop: scrolled down",
+   "ok": true,
+   "took": 0.2
+  },
+  {
+   "part": "opera",
+   "asked": "scroll to the top",
+   "what": "the page",
+   "says": "Shop: at the top",
+   "ok": true,
+   "took": 0.6
+  },
+  {
+   "part": "opera",
+   "asked": "open Next page",
+   "what": "the page",
+   "says": "Next: shown",
+   "ok": true,
+   "took": 0.2
+  },
+  {
+   "part": "opera",
+   "asked": "go back",
+   "what": "the page",
+   "says": "Shop: shown and Shop: shown",
+   "ok": true,
+   "took": 0.1
+  },
+  {
+   "part": "opera",
+   "asked": "choose the ticket as the file",
+   "what": "the page",
+   "says": "Shop: shown and Shop: file is ticket.txt",
+   "ok": true,
+   "took": 1.5
+  },
+  {
+   "part": "opera",
+   "asked": "go to the garden page",
+   "what": "the address field, in the same tab",
+   "says": "Garden: shown",
+   "ok": true,
+   "took": 0.9
+  },
+  {
+   "part": "opera",
+   "asked": "go to the garden page",
+   "what": "the window in front",
+   "says": "not private",
+   "ok": true,
+   "took": 2.4
+  },
+  {
+   "part": "opera",
+   "asked": "press Order",
+   "what": "the page in the window in front",
+   "says": "Office: pressed Order",
+   "ok": true,
+   "took": 2.9
+  },
+  {
+   "part": "opera",
+   "asked": "press Order",
+   "what": "the window in front",
+   "says": "private",
+   "ok": true,
+   "took": 10.1
+  },
+  {
+   "part": "opera",
+   "asked": "press Order",
+   "what": "the page has come up",
+   "says": "Office: pressed Order and Secret: shown and Tools: shown",
+   "ok": true,
+   "took": 16.9
+  },
+  {
+   "part": "opera",
+   "asked": "which page is this and what does it say",
+   "what": "what it read",
+   "says": "the word of tools",
+   "ok": true,
+   "took": 0.2
+  },
+  {
+   "part": "opera",
+   "asked": "press Order",
+   "what": "the page beside the tools",
+   "says": "Tools: pressed Order",
+   "ok": true,
+   "took": 2.8
+  },
+  {
+   "part": "pdf",
+   "asked": "",
+   "what": "TerpPilot's own rights",
+   "says": "it could only be started as administrator here",
+   "ok": true,
+   "took": 6.1
+  },
+  {
+   "part": "pdf",
+   "asked": "print this into a PDF called real",
+   "what": "the file",
+   "says": "%PDF- 35829 bytes",
+   "ok": true,
+   "took": 4.0
+  },
+  {
+   "part": "printer",
+   "asked": "",
+   "what": "TerpPilot's own rights",
+   "says": "it could only be started as administrator here",
+   "ok": true,
+   "took": 5.0
+  },
+  {
+   "part": "printer",
+   "asked": "fix my printer, No",
+   "what": "the print service",
+   "says": "Stopped",
+   "ok": true,
+   "took": 9.1
+  },
+  {
+   "part": "printer",
+   "asked": "fix my printer",
+   "what": "the print service",
+   "says": "Running",
+   "ok": true,
+   "took": 5.0
+  },
+  {
+   "part": "quiet",
+   "asked": "",
+   "what": "TerpPilot's own rights",
+   "says": "it could only be started as administrator here",
+   "ok": true,
+   "took": 5.5
+  },
+  {
+   "part": "quiet",
+   "asked": "(starts a stand-in for OBS)",
+   "what": "Do Not Disturb before",
+   "says": "off",
+   "ok": true,
+   "took": 0.5
+  },
+  {
+   "part": "quiet",
+   "asked": "(OBS goes live)",
+   "what": "Do Not Disturb while live",
+   "says": "priority only",
+   "ok": true,
+   "took": 6.2
+  },
+  {
+   "part": "quiet",
+   "asked": "(OBS stops)",
+   "what": "Do Not Disturb afterwards",
+   "says": "off",
+   "ok": true,
+   "took": 7.0
+  },
+  {
+   "part": "remove",
+   "asked": "",
+   "what": "TerpPilot's own rights",
+   "says": "it could only be started as administrator here",
+   "ok": true,
+   "took": 5.8
+  },
+  {
+   "part": "remove",
+   "asked": "(puts Notepad++ on the PC)",
+   "what": "Notepad++ before",
+   "says": "Notepad++ (64-bit x64), version 8.9.9.1",
+   "ok": true,
+   "took": 0.8
+  },
+  {
+   "part": "remove",
+   "asked": "uninstall Notepad++, No",
+   "what": "Notepad++",
+   "says": "Notepad++ (64-bit x64), version 8.9.9.1",
+   "ok": true,
+   "took": 11.3
+  },
+  {
+   "part": "remove",
+   "asked": "uninstall Notepad++",
+   "what": "Notepad++",
+   "says": "not installed",
+   "ok": true,
+   "took": 8.4
+  },
+  {
+   "part": "terminal",
+   "asked": "",
+   "what": "TerpPilot's own rights",
+   "says": "it could only be started as administrator here",
+   "ok": true,
+   "took": 4.8
+  },
+  {
+   "part": "terminal",
+   "asked": "make a folder in this terminal, No",
+   "what": "the folder",
+   "says": "no folder",
+   "ok": true,
+   "took": 8.5
+  },
+  {
+   "part": "terminal",
+   "asked": "make a folder in this terminal",
+   "what": "the folder",
+   "says": "the folder is there",
+   "ok": true,
+   "took": 3.4
+  },
+  {
+   "part": "update",
+   "asked": "",
+   "what": "TerpPilot's own rights",
+   "says": "it could only be started as administrator here",
+   "ok": true,
+   "took": 5.1
+  },
+  {
+   "part": "update",
+   "asked": "(puts an older Notepad++ on the PC)",
+   "what": "Notepad++ before",
+   "says": "Notepad++ (64-bit x64), version 8.9.7",
+   "ok": true,
+   "took": 0.6
+  },
+  {
+   "part": "update",
+   "asked": "update Notepad++, No",
+   "what": "Notepad++",
+   "says": "still Notepad++ (64-bit x64), version 8.9.7",
+   "ok": true,
+   "took": 12.9
+  },
+  {
+   "part": "update",
+   "asked": "update Notepad++",
+   "what": "Notepad++",
+   "says": "now Notepad++ (64-bit x64), version 8.9.9.1",
+   "ok": true,
+   "took": 14.5
+  },
+  {
+   "part": "updates",
+   "asked": "",
+   "what": "TerpPilot's own rights",
+   "says": "it could only be started as administrator here",
+   "ok": true,
+   "took": 5.8
+  },
+  {
+   "part": "updates",
+   "asked": "windows update fails, No",
+   "what": "the update service",
+   "says": "Stopped, Disabled",
+   "ok": true,
+   "took": 9.1
+  },
+  {
+   "part": "updates",
+   "asked": "windows update fails",
+   "what": "the update service",
+   "says": "Running, Manual",
+   "ok": true,
+   "took": 4.9
+  },
+  {
+   "part": "updates",
+   "asked": "windows update fails, No",
+   "what": "the broken download",
+   "says": "in Download",
+   "ok": true,
+   "took": 10.2
+  },
+  {
+   "part": "updates",
+   "asked": "windows update fails",
+   "what": "the broken download",
+   "says": "in Download.old-20261224-154643",
+   "ok": true,
+   "took": 10.4
+  },
+  {
+   "part": "vivaldi",
+   "asked": "",
+   "what": "TerpPilot's own rights",
+   "says": "it could only be started as administrator here",
+   "ok": true,
+   "took": 5.3
+  },
+  {
+   "part": "vivaldi",
+   "asked": "(Vivaldi)",
+   "what": "version",
+   "says": "8.3.4191.64",
+   "ok": true,
+   "took": 0.3
+  },
+  {
+   "part": "vivaldi",
+   "asked": "switch to the tab Practice Notes",
+   "what": "the page",
+   "says": "Notes: shown",
+   "ok": true,
+   "took": 0.6
+  },
+  {
+   "part": "vivaldi",
+   "asked": "go to the tab with Practice Shop",
+   "what": "the page",
+   "says": "Shop: shown",
+   "ok": true,
+   "took": 0.1
+  },
+  {
+   "part": "vivaldi",
+   "asked": "which page is this and what does it say",
+   "what": "what it read",
+   "says": "the word of shop",
+   "ok": true,
+   "took": 0.1
+  },
+  {
+   "part": "vivaldi",
+   "asked": "press Order",
+   "what": "the page",
+   "says": "Shop: pressed Order",
+   "ok": true,
+   "took": 2.9
+  },
+  {
+   "part": "vivaldi",
+   "asked": "put the word into Your name",
+   "what": "the field",
+   "says": "Shop: name is siropanu",
+   "ok": true,
+   "took": 0.7
+  },
+  {
+   "part": "vivaldi",
+   "asked": "write two lines into the letter",
+   "what": "the editor",
+   "says": "Shop: letter is Dear siropanu / thank you",
+   "ok": true,
+   "took": 0.9
+  },
+  {
+   "part": "vivaldi",
+   "asked": "make the colour blue",
+   "what": "the drop-down",
+   "says": "Shop: colour is blue",
+   "ok": true,
+   "took": 0.6
+  },
+  {
+   "part": "vivaldi",
+   "asked": "scroll down",
+   "what": "the page",
+   "says": "Shop: scrolled down",
+   "ok": true,
+   "took": 0.6
+  },
+  {
+   "part": "vivaldi",
+   "asked": "find lighthouse on this page",
+   "what": "the page",
+   "says": "Shop: lighthouse in view and Shop: scrolled down",
+   "ok": true,
+   "took": 0.2
+  },
+  {
+   "part": "vivaldi",
+   "asked": "scroll to the top",
+   "what": "the page",
+   "says": "Shop: at the top",
+   "ok": true,
+   "took": 0.7
+  },
+  {
+   "part": "vivaldi",
+   "asked": "open Next page",
+   "what": "the page",
+   "says": "Next: shown",
+   "ok": true,
+   "took": 0.3
+  },
+  {
+   "part": "vivaldi",
+   "asked": "go back",
+   "what": "the page",
+   "says": "Shop: shown",
+   "ok": true,
+   "took": 0.2
+  },
+  {
+   "part": "vivaldi",
+   "asked": "choose the ticket as the file",
+   "what": "the page",
+   "says": "Shop: file is ticket.txt",
+   "ok": true,
+   "took": 1.2
+  },
+  {
+   "part": "vivaldi",
+   "asked": "go to the garden page",
+   "what": "the address field, in the same tab",
+   "says": "Garden: shown",
+   "ok": true,
+   "took": 1.6
+  },
+  {
+   "part": "vivaldi",
+   "asked": "go to the garden page",
+   "what": "the window in front",
+   "says": "not private",
+   "ok": true,
+   "took": 3.1
+  },
+  {
+   "part": "vivaldi",
+   "asked": "press Order",
+   "what": "the page in the window in front",
+   "says": "Office: pressed Order",
+   "ok": true,
+   "took": 2.9
+  },
+  {
+   "part": "vivaldi",
+   "asked": "press Order",
+   "what": "the window in front",
+   "says": "private",
+   "ok": true,
+   "took": 11.1
+  },
+  {
+   "part": "vivaldi",
+   "asked": "press Order",
+   "what": "the page has come up",
+   "says": "Office: pressed Order and Secret: shown and Secret: shown and Tools: shown and Tools: shown",
+   "ok": true,
+   "took": 19.5
+  },
+  {
+   "part": "vivaldi",
+   "asked": "which page is this and what does it say",
+   "what": "what it read",
+   "says": "the word of tools",
+   "ok": true,
+   "took": 0.2
+  },
+  {
+   "part": "vivaldi",
+   "asked": "press Order",
+   "what": "the page beside the tools",
+   "says": "Tools: pressed Order",
+   "ok": true,
+   "took": 2.9
+  },
+  {
+   "part": "vscode",
+   "asked": "",
+   "what": "TerpPilot's own rights",
+   "says": "it could only be started as administrator here",
+   "ok": true,
+   "took": 4.2
+  },
+  {
+   "part": "vscode",
+   "asked": "(installs VS Code and makes a file)",
+   "what": "VS Code",
+   "says": "Microsoft Visual Studio Code (User), version 1.151.1",
+   "ok": true,
+   "took": 0.5
+  },
+  {
+   "part": "vscode",
+   "asked": "write the word at the end and save",
+   "what": "the file",
+   "says": "first line / / pepugupe",
+   "ok": true,
+   "took": 3.4
+  }
+ ]
+}

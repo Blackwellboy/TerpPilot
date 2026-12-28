@@ -1,0 +1,25 @@
+# Speech on this PC. Everything else comes from the distribution, see packages.txt. Made from pypi.org's own list: only Linux, Python 3.10 to 3.15.
+# To raise a version: change it here, take the new sums from https://pypi.org/pypi/NAME/VERSION/json, and run lab/check.py
+sherpa-onnx==2.0.4 \
+    --hash=sha256:0285ea980257ded94e114772ec6cae45dbf280ca35523bb8704d23cdf2b60de1 \
+    --hash=sha256:190f7fb4017e11978c63b86e7f77e252d965439628e0d2ebdb72009c5a09e033 \
+    --hash=sha256:1aad6a18842aa3661071ab258923b0acb6952aff3d122ffce6ca499106dab3f2 \
+    --hash=sha256:1f874cfe3d13aaf71b256a79bc4caf9ca62450a1d09721e799516eef293b0130 \
+    --hash=sha256:2995513aec4686ff2f47b50550a08455120543bf7093abdf69c0dc2aa13da901 \
+    --hash=sha256:2db83d51ffa329c96d5d8bfafcb75b8a09ad6867dc106f33c43198b2a9460d0b \
+    --hash=sha256:37ba598cf3ea371ff8542fc8096586bd5923a7caceacde0473267bfc9e88d02a \
+    --hash=sha256:3a9d8d0beb9a38f93e785928a5a94564fc368cc20be41696e0bc556b730cda53 \
+    --hash=sha256:4b624339ed3d98a72b76625d4dfde0743b191812e581227bbafb3301e6afad2a \
+    --hash=sha256:54bc9210a9b0c2a9d5aae54c2e5bccd0459709ecb2aae71c76bcf9f62b8733ff \
+    --hash=sha256:632fd9867cc35c6fe2541574659b0377313769f0db1804286491b4501c55a36e \
+    --hash=sha256:7b36dccf08068325026bd5424213c531620a2439b0e3486d8846e21a024d7210 \
+    --hash=sha256:7f7c2a8ba13506d3a0ac149939b5da541857c165d5df0c501db80d997df96a0f \
+    --hash=sha256:8ec2a24f41c9a7d2f0d46ceb063d2d79e001bd395b1268f748b47f3bafa1589a \
+    --hash=sha256:95bdde099e4dceb73d8579ee4a3840d0493522434345b80408f12cd1e2137079 \
+    --hash=sha256:d0616a24687c14d0e0edeb8345f16744065b6f5aa5cd5ddbb6c09ccf19e51177 \
+    --hash=sha256:e6d37cbc0c68f944e22dd920b26dcabf7a83c395ed05d99165c06ab8c1fc83e8 \
+    --hash=sha256:f24921c6f4ee774d6b2dccdf1626a110898eb6a3adc3d50731f9adc65b881b7d
+sherpa-onnx-core==2.0.4 \
+    --hash=sha256:085a997fd0d12f1b0dcc98c72dfeed8127be31d88399fb28122c524cb4585698 \
+    --hash=sha256:7b05d42a439be9aa2bc46ed77ef2ebf5006c641cf521d30978d3469524db9ce6 \
+    --hash=sha256:a3660eb06de68740740877fc9362ef871f2ea37f9bc4b9daf1b6309f5ede54a0

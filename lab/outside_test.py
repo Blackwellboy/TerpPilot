@@ -32,13 +32,64 @@ def raw(key="", host=None, body=None, **headers):
     except urllib.error.HTTPError as e: return e.code
 
 
+def omp_permissions():
+    """The same guest approval and action gate as Outside.visit, with inert hands."""
+    from unittest.mock import patch
+    p = outside.pilot
+    for yes in (False, True):
+        events = []
+        job = Fake(who="Codex", halted=False, state="running", tell=lambda text: None)
+        o = outside.Outside.__new__(outside.Outside)
+        o.s = Fake(approve=lambda what, chosen, who: events.append((job.state, who, what)) or yes)
+        g = outside.TerpPilot(None, None, lambda what, chosen: o.approve(job, what, chosen))
+        g.guest, g.waited = o, 0
+        w = Fake(at={"window_id": 0}, app="omp.exe", rows={}, title="Login", text="",
+                 read=lambda: w, describe=lambda: "", cursor=lambda: None)
+        g.beside = lambda *a: {}
+
+        class Typed(Exception):
+            pass
+
+        def send(window, action, **kw):
+            events.append((action, kw["text"]))
+            raise Typed
+
+        g.send = send
+        with patch.object(p.gaming, "closed", return_value=False), patch.object(p.handover, "above", return_value=False), \
+                patch.object(p.native, "kind", return_value=""), patch.object(p.held, "let_go"), \
+                patch.object(p.undo, "about"), patch.object(p.door, "ask"):
+            try:
+                g.act(dict(do="type", text="run tests"), w)
+            except (PermissionError, Typed) as e:
+                outcome = type(e)
+            else:
+                outcome = None
+        expected = [("waiting for the user", "Codex", 'Type "run tests" in omp.exe')]
+        if yes:
+            expected.append(("type_text", "run tests"))
+        check(f"another agent types into OMP only with his yes ({yes})",
+              events == expected and job.state == "running" and outcome is (Typed if yes else PermissionError), events)
+
+
 def rules():
+    omp_permissions()
     check("nobody can call itself TerpPilot or the user", [outside.name(x) for x in ("TerpPilot", "the user", "", "Codex", "<b>Codex</b>\n")] == ["Another program"] * 3 + ["Codex", "b Codex b"], outside.name("<b>Codex</b>\n"))
     o = outside.Outside.__new__(outside.Outside); o.s = Fake(host=Fake(owner=lambda do: Fake(OPEN={"drag"}) if do in ("drag", "sketch") else None))
     check("what others may not use", all(o.barred(dict(do=x)) for x in ("remember", "forget", "feedback", "undo", "timer", "agents", "sketch", "listen")) and all(o.barred(dict(do="pc", act=x)) for x in ("shut down", "close", "mute", "volume", "close tab"))
           and not any(o.barred(s) for s in (dict(do="click", id=1), dict(do="go", url="x"), dict(do="drag"), dict(do="pc", act="reload"))))
     w = lambda app, label="Allow once", role="Button", url="": Fake(app=app, url=url, rows={1: dict(label=label, role=role)})
     check("an agent never presses another agent's buttons unasked", o.risk(dict(do="click", id=1), w("Claude.exe", "Next")) and o.risk(dict(do="type", text="yes"), w("WindowsTerminal.exe codex")) and o.risk(dict(do="click", id=1), w("chrome.exe", "Next", url="https://claude.ai/code")))
+    check("OMP is an agent too, and a name that only begins like it is not", o.risk(dict(do="click", id=1), w("omp.exe", "Next")) and not o.risk(dict(do="click", id=1), w("ompare.exe", "Next")))
+    agents = [w(app, "Next") for app in ("Hermes.exe", "Hermes Agent.exe", "hermes-agent.exe", "HermesDesktop.exe", "T3 Code.exe", "T3 Code (Nightly).exe", "T3 Code (Alpha).exe", "t3.exe", "t3-code.exe", "T3Code.exe")]
+    agents += [w("chrome.exe", "Next", url=url) for url in ("https://app.t3.codes/", "t3code-nightly://app/#/settings", "http://localhost:3773", "http://127.0.0.1:9119/chat", "http://[::1]:9120/")]
+    term = w("WindowsTerminal.exe", "Next"); term.title = "Hermes Agent - project"; agents.append(term)
+    check("Hermes and T3 Code require a yes for input even on a neutral button",
+          all(o.risk(step, window) for window in agents for step in (dict(do="click", id=1), dict(do="key", keys="enter"), dict(do="type", text="y"), dict(do="set", id=1, value="y"))))
+    other = [w(app, "Next") for app in ("MyHermes.exe", "Hermescope.exe", "T3 Codec.exe", "AT3Code.exe")]
+    other += [w("chrome.exe", "Next", url=url) for url in ("https://app.t3.codes.example/", "http://localhost:37730/", "https://example.org/?q=http://localhost:9119")]
+    other[0].title = "Hermes Agent"
+    check("scrolling and similarly named apps keep their usual rules", not any(o.risk(dict(do="scroll"), window) for window in agents)
+          and not any(o.risk(dict(do="click", id=1), window) for window in other))
     o.s.desktop = Fake(numbers={7: 1, 8: 2}, windows=lambda: [dict(window_id=7, app_name="KeePass.exe", title="x"), dict(window_id=8, app_name="notepad.exe", title="y")])
     def private(app):
         try: o.risk(dict(do="click", id=1), w(app, "Next"))
@@ -62,8 +113,21 @@ def rules():
     try: o.note(job, dict(status="done"), 5); told = (HOME / "agents.jsonl").read_text("utf-8"); (HOME / "agents.jsonl").unlink()
     except Exception as e: told = repr(e)
     check("a goal with half an emoji is written down like any other", '"asked": "write to Ada ?"' in told, told)
+
     nothing()
     adding()
+
+def halves():
+    """Windows cuts a long title off after so many letters, and that can be in the middle of an emoji."""
+    import http.server
+    answer = json.dumps(dict(status="done", say="ok", view='Window "Trip \U0001f600 and \ud83d"')).encode()
+    class Stand(http.server.BaseHTTPRequestHandler):
+        def do_POST(s): s.rfile.read(int(s.headers["Content-Length"])); s.send_response(200); s.send_header("Content-Length", str(len(answer))); s.end_headers(); s.wfile.write(answer)
+        def log_message(s, *a): pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Stand); threading.Thread(target=server.serve_forever, daemon=True).start()
+    (HOME / "agents.key").write_text("k", "utf-8"); was, terppilot.port = terppilot.port, lambda: server.server_port
+    said = terppilot.words(terppilot.ask("look", "x")); terppilot.port = was; server.shutdown(); server.server_close(); (HOME / "agents.key").unlink()
+    check("half an emoji on the screen does not end the MCP server", said.encode("utf-8", "replace").decode() == said and "\U0001f600 and ?" in said, ascii(said))
 
 
 def nothing():
@@ -104,19 +168,6 @@ def adding():
     finally: terppilot.__file__ = had
     check("PowerShell ends such a text at a curly apostrophe as well, so each kind stands there twice", "O\u2019\u2019Neil''s $Work" in said, said)
     page = (Path(app.__file__).parent / "ui/panel.html").read_text("utf-8"); check("the settings page shows that line", "line=set.connect||" in page and "connect=terppilot.connect()" in Path(app.__file__).read_text("utf-8"))
-
-
-def halves():
-    """Windows cuts a long title off after so many letters, and that can be in the middle of an emoji."""
-    import http.server
-    answer = json.dumps(dict(status="done", say="ok", view='Window "Trip \U0001f600 and \ud83d"')).encode()
-    class Stand(http.server.BaseHTTPRequestHandler):
-        def do_POST(s): s.rfile.read(int(s.headers["Content-Length"])); s.send_response(200); s.send_header("Content-Length", str(len(answer))); s.end_headers(); s.wfile.write(answer)
-        def log_message(s, *a): pass
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Stand); threading.Thread(target=server.serve_forever, daemon=True).start()
-    (HOME / "agents.key").write_text("k", "utf-8"); was, terppilot.port = terppilot.port, lambda: server.server_port
-    said = terppilot.words(terppilot.ask("look", "x")); terppilot.port = was; server.shutdown(); server.server_close(); (HOME / "agents.key").unlink()
-    check("half an emoji on the screen does not end the MCP server", said.encode("utf-8", "replace").decode() == said and "\U0001f600 and ?" in said, ascii(said))
 
 
 def main():

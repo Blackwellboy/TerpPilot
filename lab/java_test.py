@@ -6,7 +6,7 @@
 import ctypes as c, json, os, shutil, subprocess, sys, tempfile, threading, time, traceback, types
 from pathlib import Path
 LAB = Path(__file__).resolve().parent; sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src"), str(LAB)]; sys.stdout.reconfigure(encoding="utf-8")
-import handover, java, native
+import handover, jab, java, native
 from native import u, w
 good, ON = [], "-Djavax.accessibility.assistive_technologies=com.sun.java.accessibility.AccessBridge"
 
@@ -65,8 +65,91 @@ def plain(folder):
     ready, java.ready = java.ready, lambda hwnd: p; p.p or p.start(); p.open, p.menus = 1, (0, 0, [])
     check("a program too busy to tell its menus: a shortcut is not taken for a harmless one", java.HUNG in error(java.says, 1, "ctrl+d", True) and java.says(2, "ctrl+d") is None)
     p.menus = 3, time.monotonic(), [[["File", "Print"], False, "ctrl+d"], [["File", "Delete"], True, "ctrl+d"]]; check("of two entries with the same keys, the one that works", java.says(3, "ctrl+d") == ["File", "Delete"])
+    p.menus = 3, time.monotonic(), [[["File", "Print"], True, "ctrl+p"], [["Run", "Stop"], True, "ctrl+p"], [["Bar", "Print"], True, "ctrl+q"], [["File", "Print"], True, "ctrl+q"]]
+    check("two that both work: not to be told apart, so none is pressed", "any of these here: File > Print, Run > Stop" in error(java.says, 3, "ctrl+p"), error(java.says, 3, "ctrl+p")); check("the same entry twice is no question", java.says(3, "ctrl+q") == ["Bar", "Print"])
     java.dialogs, java.SLOW, java.ready = tops, 1.0, ready
     turn = handover.WORDS["java"]; check("a question of the program is his turn", turn.startswith("Your turn: this program asks"))
+
+
+class Swing:
+    """Java's bridge without Java: a window as (kind, name, x, y, wide, high, more), answered as AccessBridge.java answers. more: about, states, kids, text, value, bindings, rows of cells, marked."""
+    def __init__(self, top, real=None, dpi=96):
+        self.top, self.out, self.given, self.n, self.real, self.dpi = top, {}, [], 100, real, dpi
+    def hold(self, x): self.n += 1; self.out[self.n] = x; return self.n
+    def more(self, ac): return (*self.out[ac], {})[6]
+    def kids(self, ac): m = self.more(ac); return [cell for r in m["rows"] for cell in r] if "rows" in m else m.get("kids", [])
+    isJavaWindow = lambda self, hwnd: 1
+    def getAccessibleContextFromHWND(self, hwnd, vm, ac): vm._obj.value, ac._obj.value = 1, self.hold(self.top); return 1
+    def getAccessibleContextInfo(self, vm, ac, i):
+        (kind, name, x, y, wide, high), m, i = self.out[ac][:6], self.more(ac), i._obj
+        i.name, i.about, i.role_en, i.states_en, i.kids, i.x, i.y, i.wide, i.high = name, m.get("about", ""), kind, m.get("states", "enabled,visible,showing"), len(self.kids(ac)), x, y, wide, high; return 1
+    def getAccessibleChildFromContext(self, vm, ac, n): return self.hold(self.kids(ac)[n])
+    def releaseJavaObject(self, vm, ac): self.given.append(ac); del self.out[ac]
+    def getAccessibleTableInfo(self, vm, ac, t): t._obj.rows, t._obj.cols = len(self.more(ac)["rows"]), len(self.more(ac)["rows"][0]); return 1
+    def isAccessibleChildSelectedFromContext(self, vm, ac, n): m = self.more(ac); return n // len(m["rows"][0]) in m.get("marked", ())
+    def getAccessibleKeyBindings(self, vm, ac, k):
+        k._obj.n = len(all_ := self.more(ac).get("bindings", []))
+        for i, (letter, held) in enumerate(all_): k._obj.all[i].letter, k._obj.all[i].held = letter, held
+        return 1
+    def getCurrentAccessibleValueFromContext(self, vm, ac, b, n): b.value = self.more(ac).get("value", ""); return 1
+    getMinimumAccessibleValueFromContext = getMaximumAccessibleValueFromContext = getCurrentAccessibleValueFromContext
+
+    def bridge(self):
+        b, me = jab.Bridge.__new__(jab.Bridge), self; b.d, b.vm, b.held, b.old, b.things, b.n, b.box, b.asking, b.told, b.fit, b.big = self, 1, [], [], {}, 1, None, None, 0, None, 1
+        class User:
+            def GetWindowRect(self, hwnd, r): r._obj.left, r._obj.top, r._obj.right, r._obj.bottom = me.real or (me.top[2], me.top[3], me.top[2] + me.top[4], me.top[3] + me.top[5]); return 1
+            def GetDpiForWindow(self, hwnd): return me.dpi
+        jab.u = User(); return b
+
+
+def reads():
+    """jab.py: what is made of what Java's bridge says. Its answers here are those that the bridge's own code gave for real Swing windows."""
+    kept, raw = jab.u, jab.Thing.raw; jab.Thing.raw = lambda self, most: (jab.coded(self.b.d.more(self.ac).get("text", "")), 0)
+    frame = lambda *kids, wide=800, high=600, **m: ("frame", "Shop", 0, 0, wide, high, dict(m, kids=kids)); by = lambda d, role: [r["label"] for r in d["elements"] if r["role"] == role]
+    writes, label = "enabled,editable,visible,showing", lambda text, x, y, wide, high=16: ("label", text, x, y, wide, high)
+    for name, want in {"<html><b>Save</b></html>": "Save", "<html><u>S</u>ave &amp; close</html>": "Save & close", "<html>Two<br>lines</html>": "Two lines", "<HTML><p>a</p><p>b</p>": "a b", "<html>5&nbsp;&lt; 6 &euro;": "5 < 6 \u20ac",
+                       "<html><head><style>b {color: red}</style></head><b>Go</b></html>": "Go", "<html><!-- old > name -->New": "New", "<html>Long name <font col": "Long name", "a < b > c &amp; d": "a < b > c &amp; d"}.items():
+        check(f"the name {name[:44]!r} is read as it is seen", jab.plain(name) == want, jab.plain(name))
+    d = Swing(frame(label("Name:", 10, 100, 40), ("text", "", 300, 98, 150, 20, dict(states=writes)), label("Address of the customer (optional):", 10, 130, 280), ("text", "", 300, 128, 150, 20, dict(states=writes)),
+                    label("Ready", 10, 160, 40), ("text", "", 600, 158, 150, 20, dict(states=writes)))).bridge().read([1])
+    check("a short label in a form belongs to its field, although it ends far before it", by(d, "Edit")[:2] == ["Name", "Address of the customer (optional)"], by(d, "Edit"))
+    check("and words far away that stand in no such column belong to none", by(d, "Edit")[2] == "", by(d, "Edit"))
+    d = Swing(frame(label("Nothing yet", 10, 100, 780), *(("combo box", "", x, 120, 60, 20) for x in (10, 100, 300)))).bridge().read([1])
+    check("a label as wide as the window does not name all that is below it", by(d, "ComboBox") == ["Nothing yet", "", ""], by(d, "ComboBox"))
+    d = Swing(frame(label("Code", 10, 100, 40), ("password text", "", 60, 100, 90, 20, dict(about="At least eight letters")), ("text", "", 500, 300, 90, 20, dict(about="Where it goes", states=writes)), ("text", "", 500, 400, 90, 20, dict(about="text/html", states=writes)))).bridge().read([1])
+    check("a field has the name beside it before its tool tip, and never the kind of its text", by(d, "Edit") == ["Code", "Where it goes", ""], by(d, "Edit"))
+    part = lambda title, y: ("panel", title, 0, y, 300, 60, dict(kids=[label("Street", 10, y + 20, 40), ("text", "", 60, y + 20, 90, 20, dict(states=writes)), ("radio button", "Yes", 160, y + 20, 40, 20), ("push button", "OK", 220, y + 20, 40, 20)]))
+    d = Swing(frame(part("Billing", 0), part("Shipping", 100), label("City", 10, 300, 40), ("text", "", 60, 300, 90, 20, dict(states=writes)))).bridge().read([1])
+    check("two that are called the same have the title of their part, the others do not", by(d, "Edit") == ["Billing: Street", "Shipping: Street", "City"] and by(d, "RadioButton") == ["Billing: Yes", "Shipping: Yes"], d["elements"])
+    check("a button keeps its words, by which it is judged, and the titles are told", by(d, "Button") == ["OK", "OK"] and all(f'- Text "{t}"' in d["tree_markdown"] for t in ("Billing", "Shipping")), d["tree_markdown"])
+    cells = lambda n, paid: [("label", f"Row {n}", -1, -1, -1, -1), ("check box", "", -1, -1, -1, -1, dict(states="enabled,visible" + ",checked" * paid)), ("label", str(n), -1, -1, -1, -1)]
+    d = Swing(frame(("table", "", 0, 0, 300, 48, dict(rows=[cells(1, True), cells(2, False), cells(3, True)], marked=[1])))).bridge().read([1])
+    check("a column of boxes to tick is read", by(d, "DataItem") == ["Row 1, checked, 1", "Row 2, not checked, 2", "Row 3, checked, 3"], by(d, "DataItem"))
+    check("the marked row of a table is told", [r["selected"] for r in d["elements"] if r["role"] == "DataItem"] == [None, True, None], d["elements"])
+    d = Swing(frame(("table", "", 0, 0, 300, 960, dict(rows=[cells(n, True) for n in range(60)])))).bridge().read([1])
+    check("a table that slides in no frame is not empty", 35 < len(by(d, "DataItem")) < 50 and "more rows of this table" in d["tree_markdown"], len(by(d, "DataItem")))
+    lists = ("popup menu", "", 0, 0, 0, 0, dict(kids=[("list", "", 0, 0, 0, 0, dict(kids=[("list item", "Red", 0, 0, 0, 0, dict(states="enabled,selected")), ("list item", "Green", 0, 0, 0, 0)]))]))
+    field = ("panel", "", 0, 0, 0, 0, dict(kids=[("text", "", 0, 0, 0, 0, dict(text="Monday"))]))
+    d = Swing(frame(("combo box", "", 0, 0, 90, 20, dict(kids=[lists, ("text", "", 0, 0, 80, 20, dict(text="Blue"))])), ("combo box", "", 0, 50, 90, 20, dict(kids=[lists])), ("spinbox", "", 0, 100, 90, 20, dict(kids=[field])), ("spinbox", "", 0, 150, 90, 20, dict(kids=[field], value="7")))).bridge().read([1])
+    check("what was written into a drop-down counts, not what was chosen before; a counter of days has its day", [r["value"] for r in d["elements"]] == ["Blue", "Red", "Monday", "7"], [r["value"] for r in d["elements"]])
+
+    small = frame(("push button", "Save", 110, 60, 80, 20)); small = ("frame", "Shop", 100, 40, 800, 600, small[6]); at = lambda s: tuple(s.bridge().read([1])["elements"][0]["frame"].values())
+    check("150 %, and Java's bridge does not know of it", at(Swing(small, (150, 60, 1350, 960), 144)) == (165, 90, 120, 30), at(Swing(small, (150, 60, 1350, 960), 144)))
+    check("one that does know, and a screen that is not enlarged", at(Swing(small, dpi=144)) == at(Swing(small)) == (110, 60, 80, 20), at(Swing(small, dpi=144)))
+    check("a frame that is another shape is no scaling", at(Swing(small, (100, 40, 1300, 700))) == (110, 60, 80, 20), at(Swing(small, (100, 40, 1300, 700))))
+    d = Swing(frame(label("Name", 10, 100, 40), ("text", "", 135, 100, 150, 20, dict(states=writes))), dpi=192).bridge().read([1]); check("on an enlarged screen a label may stand further away", by(d, "Edit") == ["Name"], by(d, "Edit"))
+
+    s = Swing(("menu bar", "", 0, 0, 0, 0)); b = s.bridge(); keys = lambda *all_: b.keys(types.SimpleNamespace(ac=s.hold(("menu item", "x", 0, 0, 0, 0, dict(bindings=all_)))))
+    for want, *all_ in (("ctrl+s", ("S", 2)), ("ctrl+,", (",", 2)), ("f5", ("\x05", 256)), ("ctrl+delete", ("\x7f", 512 | 2)), ("alt+up", ("&", 512 | 8)), ("shift+insert", ("\x9b", 512 | 1)), ("", ("\x7f", 512)), ("ctrl+enter", ("\n", 2)),
+                        ("ctrl+plus", ("\u0209", 2)), ("", ("a", 2)), ("", ("K", 2 | 4)), ("ctrl+o", ("O", 8), ("O", 2)), ("", ("O", 8))):
+        check(f"the keys {all_} of a menu entry", keys(*all_) == want, keys(*all_))
+
+    s = Swing(frame(*(("text", "", 0, 40 * n, 90, 20, dict(states=writes, kids=[])) for n in range(3)))); b = s.bridge()
+    for n in range(3):
+        d = b.read([1]); old, b.old = b.old, []; b.free(old); b.click(d["elements"][n]["element_token"])
+    for _ in range(2): b.read([1]); old, b.old = b.old, []; b.free(old)
+    check("everything is given back to Java, but for the last reading and the field that was used last", len(s.out) == 5 and len(set(s.given)) == len(s.given) and b.box.ac in s.out, (len(s.out), len(s.given)))
+    jab.u, jab.Thing.raw = kept, raw
 
 
 # ---- with one -------------------------------------------------------------------
@@ -80,8 +163,9 @@ class Shop:
     """One practice window."""
     def __init__(self, exe, folder, *how, on=True, more=()):
         self.file = folder / f"java-{time.time_ns()}.json"
-        self.p = subprocess.Popen([str(exe), "-XX:-UsePerfData", f"-Duser.home={folder}", *[ON] * on, *more, str(LAB / "java_window.java"), str(self.file), *how], creationflags=0x08000000, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        self.hwnd = until(lambda: self.file.exists() and next((h for h, q, t in native.titles() if t == "Java Practice" and q == self.p.pid), None) or self.p.poll() is not None, 40)
+        title = "Java Übungsfenster" if "-Duser.language=de" in more else "Java Practice"
+        self.p = subprocess.Popen([str(exe), f"-Dpractice.title={title}", "-XX:-UsePerfData", f"-Duser.home={folder}", *[ON] * on, *more, str(LAB / "java_window.java"), str(self.file), *how], creationflags=0x08000000, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        self.hwnd = until(lambda: self.file.exists() and next((h for h, q, t in native.titles() if t == title and q == self.p.pid), None) or self.p.poll() is not None, 40)
         time.sleep(.6)
     def state(self): return json.loads(self.file.read_text("utf-8"))
     def close(self): self.p.kill(); self.p.wait(5)
@@ -189,7 +273,7 @@ def windows(exe, folder):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as x:
-        plain(Path(x))
+        plain(Path(x)); reads()
         if "plain" not in sys.argv:
             if exe := jdk(): windows(exe, Path(x))
             else: print("no JDK here, so no window was tried")

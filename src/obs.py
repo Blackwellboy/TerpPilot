@@ -23,20 +23,25 @@ import media
 import pc
 import plain
 import privacy
+import reflex
 import stage
 import system
 import undo
 import words
-from pilot import No
+from pilot import MORE, No
 from pc import Trouble
 
 PORT, OUTPUTS = 4455, 64                    # where OBS listens unless he changed it; which events it sends: only those about the stream, recordings and replays
+METERS = 1 << 16                            # how loud each sound is, twenty times a second. Only asked for while he is live and muted
 QUESTION, ORDER = 1.5, 6                    # seconds until it counts as hung. Questions come before his first action, and OBS answers those at once
 WHERE = "In OBS: Tools, WebSocket Server Settings"
 OFF = f"OBS does not let me in yet. {WHERE}, tick Enable WebSocket server. Then ask again"
 LOCKED = f"OBS wants its password. {WHERE}, Show Connect Info. Paste it into my settings, under OBS"
 WRONG = f"OBS does not take the password I have. {WHERE}, Show Connect Info. Paste it into my settings"
 NO_REPLAY = "OBS keeps no replay. In OBS: Settings, Output, Replay Buffer, tick Enable. Then say start the replay buffer"
+
+NO_CHAPTER = "OBS cannot put chapters into this recording. In OBS: Settings, Output, Recording Format, Hybrid MP4, for the next one"
+OLD = "this OBS is too old for chapters. They came with OBS 30.2"
 
 
 def proof(password, salt, challenge):
@@ -70,6 +75,7 @@ class Wire:
 
     def __init__(self, port, password, knock=.4):
         self.port, self.password, self.count, self.rest, self.events, self.lock = port, password, 0, b"", collections.deque(maxlen=60), threading.Lock()
+        self.meters, self.loud = False, collections.Counter()          # is it telling how loud everything is; for how many twentieths of a second each was
         try:
             self.s = socket.create_connection(("127.0.0.1", port), knock)      # on the same PC it answers at once. A closed port takes Windows two seconds
         except OSError:
@@ -155,8 +161,34 @@ class Wire:
                 return False
 
     def keep(self, m):
-        if m.get("op") == 5:
+        if m.get("op") != 5:
+            return
+        if m["d"].get("eventType") != "InputVolumeMeters":
             self.events.append(m["d"])
+        elif self.meters:                       # counted and dropped: sixty of these would push out the event somebody waits for
+            for x in filter(None, m["d"]["eventData"].get("inputs") or []):       # one that was just taken out comes as null
+                if max((channel[2] for channel in x.get("inputLevelsMul") or [] if len(channel) > 2), default=0) > LOUD:       # the third is before the mute, the others are zero then
+                    self.loud[x.get("inputName")] += 1
+
+    def measure(self, on):
+        """Shall OBS tell how loud everything is? On this same line: a new one can show a notice in OBS."""
+        if on == self.meters:
+            return
+        with self.lock:
+            try:
+                self.send(3, dict(eventSubscriptions=OUTPUTS | METERS * on))
+            except (OSError, ValueError):
+                self.close()
+                raise Trouble("OBS stopped answering")
+            self.meters = on
+            self.loud.clear()
+
+    def heard(self, names):
+        """For how many twentieths of a second one of these was loud since the last time."""
+        with self.lock:
+            n = max((self.loud[x] for x in names), default=0)
+            self.loud.clear()
+        return n
 
     def ask(self, what, **data):
         """One order or question, and what OBS answers. If it breaks off nobody knows whether it was done, so it is never sent again here."""
@@ -199,6 +231,60 @@ def game():
     return "" if privacy.names.hides(title=title.value) else " ".join(re.sub(r'[<>:"/\\|?*\x00-\x1f™®©]+', " ", title.value).split())[:60].strip(". ")
 
 
+EVERY, SPAN, CALM = 3, 15, 15               # seconds between two looks at his stream; how far back frames are counted; how long it must be fine before that is said
+LOST, FINE = .03, .005                      # which share of the frames is worth a word, and which is none
+LOUD, TALK = .03, 60                        # a peak of about -30 dB; so many twentieths of a second of it within SPAN are somebody talking, not a door or a key
+
+
+class Health:
+    """What is wrong with his stream, said once when it begins and once when it is over. It is given numbers and gives lines, so it can be tried without waiting."""
+
+    def __init__(self):
+        self.open, self.frames, self.talk = {}, collections.deque(), collections.deque()       # open: what was said, and since when it has been fine again
+
+    def turn(self, what, wrong, right, now, calm):
+        """True: it begins. False: it is over. A moment that is neither changes nothing."""
+        if what not in self.open:
+            if wrong:
+                self.open[what] = None
+                return True
+        elif not right:
+            self.open[what] = None
+        else:
+            if self.open[what] is None:
+                self.open[what] = now
+            if now - self.open[what] >= calm:
+                del self.open[what]
+                return False
+
+    def see(self, now, live, muted, loud):
+        out, away, lost, every = [], bool(live.get("outputReconnecting")), live.get("outputSkippedFrames") or 0, live.get("outputTotalFrames") or 0
+        began = self.turn("line", away, not away, now, CALM)
+        if began is not None:
+            out.append("OBS lost the connection to your stream and is trying to get it back." if began else "Your stream is connected again.")
+        if away or self.frames and (now - self.frames[-1][0] > SPAN or lost < self.frames[-1][1] or every < self.frames[-1][2]):       # nobody looked for a while, or it counts from the start again
+            self.frames.clear()
+        if not away:
+            self.frames.append((now, lost, every))
+        while len(self.frames) > 1 and now - self.frames[1][0] >= SPAN:
+            self.frames.popleft()
+        sent = self.frames[-1][2] - self.frames[0][2] if self.frames and now - self.frames[0][0] >= SPAN else 0
+        share = (lost - self.frames[0][1]) / sent if sent > 0 else None
+        began = self.turn("frames", share is not None and share >= LOST, share is not None and share <= FINE, now, CALM)
+        if began is not None:
+            out.append(f"OBS is dropping frames: {100 * min(share, 1):.0f} percent in the last {SPAN} seconds." if began else "OBS drops no more frames.")
+        if not muted:
+            self.talk.clear()
+        else:
+            self.talk.append((now, loud))
+        while self.talk and now - self.talk[0][0] >= SPAN:
+            self.talk.popleft()
+        began = self.turn("mic", muted and sum(n for _, n in self.talk) >= TALK, not muted, now, 0)
+        if began is not None:
+            out.append("You are talking, but your microphone is muted in OBS." if began else "Your microphone is on again in OBS.")
+        return " ".join(out)                    # one line: a second would take the place of the first
+
+
 flat = lambda x: " ".join(words.clean(str(x)))
 CAM = re.compile(r"(?:the |my )?(?:web|face)? ?cam(?:era)?")
 CAMERA = re.compile(r"\b(?:web|face)?cam(?:era)?\b")
@@ -231,13 +317,19 @@ CLIP = re.compile(r"clip (?:that|this|it)(?P<tall>(?: and)?(?: make it)?(?: for)
                   r"save (?:the |that |a |my )?(?:instant )?replay(?: buffer)?")
 REPLAY = re.compile(r"(start|turn on|stop|turn off) (?:the |my |a )?(?:obs )?(?:instant )?replays?(?: buffer)?(?: in obs)?")
 LIVE = re.compile(rf"(start|begin) {WHAT}(?:a )?(?:live ?)?stream(?:ing)?(?: (?:in|on|with) obs)?|go live(?: (?:in|on|with) obs| now)?|(?:stop|end|finish) {WHAT}(?:live ?)?stream(?:ing)?(?: (?:in|on|with) obs)?")
+SPOT = r"(?: (?:moment|spot|part|point))?(?: in(?:to)? (?:the|my) recording)?"
+CHAPTER = r"(?:add|put|make|set|create) (?:a )?(?:new )?chapter(?: mark(?:er)?)?(?: here| now)?(?: in(?:to)? (?:the|my) recording)?"
+MARK = re.compile(rf"mark (?:that|this){SPOT}|{CHAPTER}")
+BEGINS = re.compile(rf"mark (?:that|this)\b|{CHAPTER}\b")
+THEN = re.compile(r"(?i)\bthen\b|\band (?:open|close|play|go|show|hide|start|stop|end|pause|switch|clip)\b")
+NAMED = re.compile(rf"(?i)(?:.{{0,20}}\W)??(?:mark (?:that|this){SPOT}(?:\s*[:\u2013\u2014]\s*|\s+-\s+)|{CHAPTER}(?:\s*[:\u2013\u2014]\s*|\s+-\s+|,? (?:called|named) ))(?P<name>.+)")      # "mark that as read" and "mark that, close the tab" are something else
 DROPS = r"(?:(?:how many|any) (?:dropped frames|frames (?:did i drop|have i dropped|am i dropping)))"
 HOW = re.compile(rf"(?:(?:am i|are we) (?:still )?(?:live|streaming|recording|on air)|is {WHAT}stream (?:still )?(?:live|up|on|running|okay|ok|fine|good)|how(?:'s| is) {WHAT}stream(?: (?:doing|going|running|holding up))?|{DROPS}|"
                  rf"how long have (?:i|we) been (?:live|streaming|recording)|(?:what|which) scene(?: am i on| is on| is live| are we on|s do i have|s are there)|(?:what(?:'s| is) )?(?:the )?obs status)(?: right now| now| yet| in obs)*(?: and {DROPS})?")
-ABOUT = re.compile(r"(?i)\b(?:obs|(?:live)?stream\w*|s[cz][eè]ne\w*|(?:es)?cenas?|live|clip\w*|replay\w*|mic|mi[ck]ro\w*|record\w*|webcam|camera|overlay|brb|frames)\b")
+ABOUT = re.compile(r"(?i)\b(?:obs|(?:live)?stream\w*|s[cz][eè]ne\w*|(?:es)?cenas?|live|clip\w*|replay\w*|mic|mi[ck]ro\w*|record\w*|webcam|camera|overlay|brb|frames|chapters?|mark (?:that|this))\b")
 CLEAR = dict(scene=r"\b(?:s[cz][eè]ne\w*|(?:es)?cena|obs|(?:live)?stream\w*|switch|change|cut|go|show|put)\b", source=r"\b(?:show|hide|turn|take|put|obs|(?:live)?stream\w*)\b", mute=r"\b(?:un)?mute|\bmi[ck]|\bturn\b|\b(?:silent|quiet)\b", unmute=r"\bunmute|\b(?:turn|switch|put|bring|get)\b.*\b(?:on|back)\b",
              **{"mic on": r"^unmute(?: it| that)?$|\bunmute (?:me|myself)\b|\bunmute(?: \w+){0,3} mi[ck]|\b(?:turn|switch|put|bring|get)\b(?: \w+){0,3} mi[ck]\w*(?: \w+){0,2} (?:on|back)\b|\b(?:turn|switch|put)(?: back)? on(?: \w+){0,3} mi[ck]"},
-             replay=r"\breplay|\bclip|\bbuffer\b", clip=r"\bclip|\breplay|\bsave\b")
+             replay=r"\breplay|\bclip|\bbuffer\b", clip=r"\bclip|\breplay|\bsave\b", chapter=r"\bmark\b|\bchapter")
 
 
 class Obs:
@@ -248,12 +340,15 @@ class Obs:
 {"do":"obs","act":"source","name":"Webcam","to":"hide"}  or show, in the scene that is on
 {"do":"obs","act":"mute"}  his microphone, in OBS only, or "name": another sound. "unmute" the same
 {"do":"obs","act":"clip"}  saves what just happened; "vertical":true, "subtitles":true make a short of it as well
+{"do":"obs","act":"chapter","name":"great fight"}  marks this moment in the recording that is running; the name only if they gave one
 {"do":"obs","act":"replay","to":"start"}  the replay buffer, or stop
 {"do":"obs","act":"stream","to":"start"}  or stop; it asks him itself
 {"do":"obs","act":"status"}  live or not, how long, dropped frames, the scene; then look'''
 
     def __init__(self, host):
         self.host, self.on, self.lock, self.file, self.halt = host, None, threading.RLock(), Path(host.data) / "obs.key", False
+        self.care, self.live, self.off = None, False, threading.Event()               # who looks after his stream while he is live
+        self.locked = None                      # the port and password that OBS did not take: only his own request tries them again
         self.before, self.mine, self.shut, self.seen = "", (), 0, (0, False)          # the scene before; the microphones it muted; when OBS did not let it in; when it looked whether OBS runs, and what it saw
 
     # ---- the way in -------------------------------------------------------------
@@ -284,12 +379,16 @@ class Obs:
             if not self.on:
                 if not there():
                     raise Trouble("OBS is not open")
-                self.on, self.shut = Wire(*key, knock), 0
+                try:
+                    self.on, self.shut, self.locked = Wire(*key, knock), 0, None
+                except Locked:
+                    self.locked = key
+                    raise
             return self.on
 
     def reach(self):
         """The connection if there is one to be had right now, for places that must not wait or complain."""
-        if time.time() - self.shut < 60 or not self.there():
+        if time.time() - self.shut < 60 or self.locked and self.locked == self.key() or not self.there():
             return None
         try:
             return self.wire(.1)
@@ -372,7 +471,7 @@ class Obs:
     def source(want, every, scene):
         """OBS itself calls a webcam "Video Capture Device", and he says webcam."""
         names, cams = [x[0] for x in every], {x[0] for x in every if x[4]}
-        if CAM.fullmatch(flat(want)) and len(cams) == 1 and not any(CAM.fullmatch(flat(n)) for n in names):
+        if CAM.fullmatch(flat(want)) and len(cams) == 1 and not any(CAM.fullmatch(flat(n)) for n in names if n not in cams):
             return cams.pop()
         return find(want, names, f"source in {scene}")
 
@@ -433,11 +532,13 @@ class Obs:
         def put(states):
             for n, s in zip(change, states):
                 self.wire().ask("SetInputMute", inputName=n, inputMuted=s)
+                if his:                         # one that he opened in OBS and has muted here again must not push the others off this list
+                    self.mine = tuple(x for x in self.mine if x != n) + (n,) * s
         put([on] * len(change))
         if not self.until(lambda: set(read()) == {on}, 2):
             raise Trouble(f"OBS did not {'mute' if on else 'unmute'} {what}")
-        if his:
-            self.mine = tuple(change) if on else ()
+        if his and not on:
+            self.mine = ()
         undo.setting(self.host, "other", f"{what} in OBS", (not on,) * len(change), read, put)
 
     def do_unmute(self, step):
@@ -473,7 +574,7 @@ class Obs:
 
         def saved():
             open_ = w.alive()
-            path = next((e["eventData"]["savedReplayPath"] for e in w.events if e.get("eventType") == "ReplayBufferSaved"), None)
+            path = next((e["eventData"]["savedReplayPath"] for e in list(w.events) if e.get("eventType") == "ReplayBufferSaved"), None)
             if not path and not open_:
                 raise Trouble("OBS went away while it saved the clip. Look in its folder")
             return path
@@ -524,6 +625,8 @@ class Obs:
         if to in ("start", "stop"):
             if now["outputActive"] == on:
                 undo.note(self.host, "other", "", undo.gone("The recording was like that before you asked, so I leave it."))
+                if on and now.get("outputPaused"):          # for OBS a paused one counts as running, and he would play on with nothing being recorded
+                    return "The recording is paused. Say resume the recording to go on with it."
                 return "It is already recording." if on else "It is not recording."
             path = w.ask("StartRecord" if on else "StopRecord").get("outputPath")
             if not self.until(lambda: state()["outputActive"] == on, 10):
@@ -551,7 +654,69 @@ class Obs:
                 raise Trouble("OBS did not " + to)
         undo.setting(self.host, "other", "the pause of the recording", now["outputPaused"], read, put, now=to == "pause")
 
+    def do_chapter(self, step):
+        w, name = self.wire(), " ".join(str(step.get("name") or "").split())[:80].strip()
+        now = w.ask("GetRecordStatus")
+        if not now["outputActive"]:
+            raise Trouble("OBS is not recording, so there is nothing to mark. Say start recording first")
+        if now.get("outputPaused"):
+            raise Trouble("the recording is paused, and OBS takes no chapter then")
+        self.allowed("chapter", "Put a chapter into the recording" + (f": {name}" if name else ""), name)
+        try:
+            w.ask("CreateRecordChapter", **(dict(chapterName=name) if name else {}))        # OBS has no way to list them, so its yes is all there is to read back
+        except Refused as e:
+            raise Trouble(OLD if e.code == 204 else NO_CHAPTER) if e.code in (204, 702) else e
+        undo.note(self.host, "other", "OBS cannot take a chapter out of a recording again.")
+        s = int((now.get("outputDuration") or 0) / 1000)
+        step["came"] = f"OBS marked {s // 3600}:{s // 60 % 60:02}:{s % 60:02} in the recording" + (f": {name}." if name else ".")
+        return None if step.get("more") else step["came"]
+
     # ---- the stream -----------------------------------------------------------------
+    def look_after(self, live):
+        """gaming.py sees in the log of OBS whether he is live, and tells it here every few seconds. Only with a connection he has set up."""
+        self.live = live
+        if live and not self.off.is_set() and (self.on or self.file.exists()) and not (self.care and self.care.is_alive()):
+            self.care = threading.Thread(target=self.watch, daemon=True)
+            self.care.start()
+
+    def watch(self):
+        health, trouble = Health(), ""
+        while not self.off.is_set():
+            last = not self.live
+            try:
+                health = self.look(health)
+            except Exception as e:              # nobody asked for this just now, so trouble with it is not worth a word
+                if trouble != repr(e):          # once, not every three seconds of a long stream
+                    trouble = repr(e)
+                    self.host.log("note", text=f"looking after the stream: {trouble}"[:200])
+            if last:
+                break
+            self.off.wait(EVERY)
+        try:
+            if self.on:
+                self.on.measure(False)          # if the last look broke off: nobody would read them any more
+        except Trouble:
+            pass
+
+    def look(self, health):
+        """One look. Only ever a line on the bar: what is said out loud his viewers would hear."""
+        if not (w := self.reach()):
+            return health
+        try:
+            live = w.ask("GetStreamStatus")
+            on = live["outputActive"]
+            mics = self.mics(w) if on else []
+            muted = bool(mics) and all(w.ask("GetInputMute", inputName=n)["inputMuted"] for n in mics)
+            w.measure(muted and self.live)
+            loud = w.heard(mics)
+        except Trouble:
+            self.hung(w)
+            return health
+        line = health.see(time.monotonic(), live, muted, loud) if on else "Your stream has ended. OBS had lost the connection." if health.open.get("line", 0) is None else ""
+        if line:
+            self.host.push(t="note", text=line)
+        return health if on else Health()
+
     def air(self, w):
         """What everybody would see and hear, for the question."""
         mics = self.mics(w)
@@ -575,7 +740,7 @@ class Obs:
         if state()["outputActive"] != on:
             w.events.clear()
             w.ask("StartStream" if on else "StopStream")
-            failed = lambda: on and any(e.get("eventType") == "StreamStateChanged" and str(e["eventData"].get("outputState")).endswith("_STOPPED") for e in w.events)
+            failed = lambda: on and any(e.get("eventType") == "StreamStateChanged" and str(e["eventData"].get("outputState")).endswith("_STOPPED") for e in list(w.events))
             self.until(lambda: state()["outputActive"] == on or failed(), 25)
             if state()["outputActive"] != on:
                 raise Trouble("OBS has the order, but you are not live yet; its window says why" if on else "OBS is still ending the stream; look at its window")
@@ -607,6 +772,8 @@ class Obs:
     # ---- his words --------------------------------------------------------------------
     def quick(self, text, window=None):
         t = " ".join(text.split())
+        if BEGINS.match(t):
+            return self.marks(t)
         p, m = next(((p, m) for p in (CLIP, LIVE, REPLAY, HOW, SCENE, MUTE, SOURCE) if len(t) < 110 and (m := p.fullmatch(t))), (None, None))
         if not m or not self.there():
             return None
@@ -636,8 +803,23 @@ class Obs:
                 if m[2]:
                     return dict(step, act="mute" if off else "unmute", name=find(name, self.inputs(way), "sound"))
                 return dict(step, act="source", name=self.source(name, self.items(way, now), now), to="hide" if off else "show")
+            if m[1] in ("turn off", "turn on") and m[2] in ("mic", "microphone"):        # "turn on Mike" may be about a guest
+                return dict(step, act="mute" if m[1] == "turn off" else "unmute")
             return dict(step, act="source", name=self.source(m[2], self.items(way, now), now), to="show" if m[1] in ("show", "turn on") else "hide")
         except Trouble:                         # not one of the names: whoever can think takes it
+            self.hung(way)
+            return None
+
+    def marks(self, t):
+        """ "Mark that: great fight". Only while OBS records: "mark that" can be about a mail as well."""
+        said = getattr(self.host, "asked", "") or ""
+        said = reflex.thanked(said) if reflex.plain(said) == t else ""         # his words as he wrote them. The colon is what tells a name from "mark that as read"
+        name = m["name"].strip(" .!\"'\u201c\u201d") if (m := NAMED.fullmatch(said)) else ""
+        if not (MARK.fullmatch(t) or name) or len(name) > 80 or MORE.search(name) or THEN.search(name) or not self.there() or not (way := self.reach()):
+            return None
+        try:
+            return dict(do="obs", act="chapter", **(dict(name=name) if name else {}), more=True) if way.ask("GetRecordStatus")["outputActive"] else None
+        except Trouble:
             self.hung(way)
             return None
 
@@ -658,7 +840,7 @@ class Obs:
 
     def told(self, s):
         act, to, name = s.get("act"), s.get("to"), s.get("name") or "your microphone"
-        return dict(scene=f"Switched OBS to {to}", source=f"{'Showed' if to == 'show' else 'Hid'} {name} in OBS", mute=f"Muted {name} in OBS", unmute=f"Unmuted {name} in OBS", clip=(s.get("came") or "Clipped it").rstrip("."),
+        return dict(scene=f"Switched OBS to {to}", source=f"{'Showed' if to == 'show' else 'Hid'} {name} in OBS", mute=f"Muted {name} in OBS", unmute=f"Unmuted {name} in OBS", clip=(s.get("came") or "Clipped it").rstrip("."), chapter=(s.get("came") or "Marked it").rstrip("."),
                     replay="Replay buffer stopped" if to == "stop" else "Replay buffer running", stream="Ended the stream" if to == "stop" else "You are live", status="Looked at OBS").get(act, "Worked in OBS")
 
     # ---- the settings page --------------------------------------------------------------
@@ -671,7 +853,8 @@ class Obs:
             port = int(d["port"]) if str(d.get("port") or "").isdecimal() and 0 < int(d["port"]) < 65536 else port
             pc.keep(self.file, json.dumps(dict(port=port, password=password)))
         try:
-            ok, say = True, f"Connected. {len(self.scenes(self.wire())[0])} scenes"
+            n = len(self.scenes(self.wire())[0])
+            ok, say = True, f"Connected. {n} scene{'s' * (n != 1)}"
         except Trouble as e:
             ok, say = False, str(e) if there() or d.get("do") != "key" else "Saved. OBS is not open, so I could not try it yet"
         self.shut, (port, password) = 0, self.key()
@@ -681,5 +864,6 @@ class Obs:
         self.halt = True
 
     def close(self):
+        self.off.set()
         if self.on:
             self.on.close()

@@ -1,0 +1,8 @@
+source: Aider-AI/aider, aider/io.py and base_coder.py; the layout is guessed from it
+title: cmd
+----
+Aider v0.87.0
+Main model: gpt-5 with diff edit format
+> what does this do
+
+░█        Waiting for gpt-5 ▓

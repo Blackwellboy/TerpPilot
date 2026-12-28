@@ -8,21 +8,31 @@ With a local brain and the local voice, what you say and what is on your screen 
 .\install.cmd -Brain local -Voice local
 ```
 
+**Nothing there yet?** Run that line all the same. It says what is missing: no program for models, Ollama that is not running, or Ollama without a model. It can start Ollama, and have it download the model for your card, after you said yes to the size. With `-Yes` it does neither, and only says what to do.
+
 ## 1. Pick a model
 
 TerpPilot reads the names of the buttons and fields in a window and writes short JSON steps. So it needs a model that follows rules well. It does not need to see pictures.
 
-**The best one measured so far is Qwen 3.8 27B at Q4, with thinking off.** It fills a 24 GB card and is as quick as the cloud. It made no wrong change in the small order program. In 48 harder jobs it got 46 right and changed something wrong in 1, where Claude Sonnet got 47 and 0. [Every score is in MODELS.md](MODELS.md), and you can [add yours](#add-your-model-to-the-table).
+**Four models of 26B to 35B have done well so far:** Qwen 3.8 27B, Muse-Glimmer 1.5 30B, Qwen4 35B A3B and Inkling 2 Mini 26B. In [the 48 harder jobs](BENCHMARK.md), the gaps between them can be luck. Each of them changed something wrong at times, and mostly said "done" all the same: Qwen4, the quickest, most often, and Inkling least often. Glimmer was the steadiest: it only ever missed the same two jobs. All four were community "uncensored" builds, so the originals may differ a little. [Every score is in MODELS.md](MODELS.md), and you can [add yours](#add-your-model-to-the-table).
 
-- **24 GB or more:** a 27B to 32B model at Q4. This is where it gets good.
-- **12 to 16 GB:** a 12B to 14B model with thinking **on**. Gemma 4 12B needs about 10 GB with a 32k context. It gets most things right, and you wait for it.
-- **Less than that:** nobody has measured it yet. Short commands such as "scroll down" or "open Discord" need no model and are quick on any PC.
+- **24 GB or more:** a 27B to 32B model at Q4. This is where it gets good. Start with Qwen 3.8 27B: it is the one that was measured on a 24 GB card. The other three ran on 32 GB: Glimmer and Inkling are files of 19 to 20 GB and need more than that to run, and Qwen4 took about 24 GB with a context of 131k.
+- **12 to 16 GB:** a 12B to 14B model with thinking **on**. Gemma 4 12B needs about 10 GB with a 32k context. It got most of the small order program right, and you wait for it. It has not been run on the harder jobs.
+- **Less than that:** no model to recommend yet. Models under 7B fit, most of them in about 7 GB, but none of those measured can be trusted alone: they change things you did not ask for, or get stuck ([small-model results in MODELS.md](MODELS.md#small-models-under-7b-25-december-2026)). Short commands such as "scroll down" or "open Discord" need no model and are quick on any PC.
 
-Leave room for speech recognition: about 2.5 GB on the card, or use `-Gpu off` to hear on the processor. A [better voice](#4-give-it-a-better-voice-or-other-ears) wants 1 to 3 GB more. The settings page says what is free.
+**A card from AMD or Intel?** Ollama, LM Studio and llama.cpp can use many of them, and what fits depends on the memory in the same way. The setup reads from Windows which card you have. The two models named here were measured on NVIDIA cards only, so nobody can say yet how quick yours is. The speech recognition of this PC uses only NVIDIA cards, from the GTX 10 series on, and the processor otherwise.
 
-**Thinking on or off?** It depends on the model, so measure it. With Qwen 3.8 27B, off is quicker and was at least as accurate, so the installer turns it off for Qwen 3 models of 27B to 32B. With Gemma 12B, off made it change the wrong thing far too often. It is one line in `data/setup.toml`: `effort = "none"`. Hard questions still get thought about either way.
+**Several cards?** Ollama puts a model on one of them if it fits there, and spreads it over all of them if not. The setup recommends a model for the biggest one, and counts all of them when it says that a model is too big.
+
+**No such card, but a lot of shared memory:** Mistral 5 Nano 95B A7B (59 GB) ran on a mini PC with 128 GB. It did well in its one run of the harder jobs, but it is slow: several seconds before the first action.
+
+On an NVIDIA card, leave room for speech recognition: about 2.5 GB, or use `-Gpu off` to hear on the processor. With a model on a card under 14 GB, a new setup does that by itself. A [better voice](#4-give-it-a-better-voice-or-other-ears) wants 1 to 3 GB more. The settings page says what is free on an NVIDIA card.
+
+**Thinking on or off?** It depends on the model, so measure it. With Qwen 3.8 27B, off is quicker and was at least as accurate, so the installer turns it off for Qwen 3 models of 27B to 32B. With Gemma 12B, off made it change the wrong thing far too often. Glimmer 1.5, Qwen4 35B and Inkling 2 Mini were measured with a little thinking, `effort = "low"`, and with their usual amount: low was quicker, and what they got right hardly changed, so the installer and the settings page choose low for those three. For any other model you set it yourself. It is one line under `[brain]` in `data/setup.toml`: `effort = "none"` or `effort = "low"`, and what you wrote there yourself stays for that model. With `"none"`, hard questions still get thought about. `"low"` counts for them as well, unless `[thinker]` says something else.
 
 **Help for smaller models.** TerpPilot looks at each step of a local model before it runs. It mends small slips, and asks which one you mean when two things fit. A model under 20 billion parameters also gets shorter rules. `rules = "full"` or `rules = "short"` under `[brain]` decides that yourself.
+
+**The card need not be NVIDIA's.** TerpPilot only talks to your model server, so an AMD or Intel card is fine for the model if the server can use it. Hearing on the card is for NVIDIA only; with another one the processor does it, with a smaller speech model. None of our scores comes from an AMD or Intel card, so [yours would help](#add-your-model-to-the-table).
 
 ## 2. Start your server
 
@@ -30,11 +40,19 @@ Leave room for speech recognition: about 2.5 GB on the card, or use `-Gpu off` t
 
 ```powershell
 winget install Ollama.Ollama
-ollama pull MODEL
-.\install.cmd -Brain local -Voice local -Model MODEL
+.\install.cmd -Brain local -Voice local
 ```
 
-Nothing else to set. Ollama gives a model only 4,000 tokens on cards under 24 GB and silently cuts off the rest, which here means the rules. So the installer makes a second name for your model, `terppilot-MODEL`, with room for 32,768. It uses the same files and takes no more disk space. Choosing the model on the settings page does the same. `ollama rm terppilot-MODEL` removes it.
+If Ollama has no model yet, the setup offers the one for your card, from 12 GB on. If the only one is a model that runs in Ollama's cloud, it says so and asks before it takes it. All of this was tested with a pretend Ollama, not yet with real cards and downloads. To get it yourself:
+
+| Your card | Command | Download |
+|---|---|---|
+| 24 GB or more | `ollama pull qwen3.8:27b-q4_K_M` | 18 GB |
+| 12 GB or more, but less than 24 | `ollama pull gemma4:12b-it-qat` | 7.2 GB |
+
+Sizes from Ollama's library, December 2026. For another model, `ollama pull MODEL`, and add `-Model MODEL` to the line above.
+
+Nothing else to set. Ollama gives a model only 4,000 tokens on cards under 24 GB and silently cuts off the rest, which here means the rules. So the installer makes a second name for your model, with room for 32,768: `qwen3.8:27b` becomes `terppilot-qwen3.8-27b`. It uses the same files and takes no more disk space. Choosing the model on the settings page does the same. `ollama rm` with the second name removes it.
 
 `ollama ps` should say `100% GPU`. If it does not, the model is too big for your card and will be slow.
 
@@ -47,6 +65,8 @@ lms load MODEL --context-length 32768 --gpu max
 lms server start --port 1234
 .\install.cmd -Brain local -Voice local
 ```
+
+LM Studio also lists models that are not loaded, and loads one when the first question comes (it calls that just-in-time loading). Then it takes the context length that is set for that model, which is often far less than 32768, and it takes the model out again after an hour without a question. So load it yourself as above, or set the context length for good: **My Models**, the gear beside the model. The setup tells you when the model you choose is not loaded or has too little room.
 
 ### llama.cpp
 
@@ -73,6 +93,8 @@ Start the server there so that your network can reach it (`--host 0.0.0.0` for l
 .\install.cmd -Brain local -Voice local -Address http://OTHER-PC:8080/v1
 ```
 
+Without a port, as in `-Address OTHER-PC`, it tries the usual ones. You can also type the address when the setup finds no model on this PC. If nothing answers, the firewall of the other PC may be in the way.
+
 The text of your windows then travels over your network without encryption, and these servers have no password. Do this only at home.
 
 ## 3. Check it
@@ -83,9 +105,17 @@ The text of your windows then travels over your network without encryption, and 
 
 It sends your model a request as long as a real one and checks that it saw the beginning. That catches the usual problem: a context that is too short.
 
+**Going on a plane?** `.venv\Scripts\python src\doctor.py --offline` says which parts work without internet, and what is still missing. [On a plane](OFFLINE.md) has the rest.
+
 ## 4. Give it a better voice, or other ears
 
-Windows' own voice needs nothing and is quick, but plain. A voice model on your graphics card sounds better, and the small ones fit beside the model that plans. It runs in a program of its own, a speech server. TerpPilot looks for one on this PC and shows it in **Settings** under **Voice** and **Ears**. Press **Hear it** or **Try**, then click the row.
+**Just the ears?** On Windows you can keep the voice you have. Start a server that answers like OpenAI's `/v1/audio/transcriptions`. The [Mac app](../mac/README.md) uses Apple's speech recognition and has no choice of a speech server yet.
+
+1. Open **Settings**, then **Ears**. If your server is missing, press **Look again**. If it still does not show up, type its address there and press **Find**. For Speaches on this PC that is usually `http://127.0.0.1:8000/v1`. TerpPilot adds `/audio/transcriptions` itself.
+2. Pick the model if there is a list, or type its name if there is a box. Press **Try**. TerpPilot sends a sample sentence in a Windows voice and shows what the server wrote down. Without a Windows voice it sends silence and checks only that the server answers. You need not speak.
+3. Click the row to use it from the next call. With ChatGPT's live voice, OpenAI still hears you too. To keep your voice here, run the speech server on this PC and choose **On this PC** under **Voice**.
+
+Windows' own voice needs nothing and is quick, but plain. A voice model on your graphics card sounds better, and the small ones fit beside the model that plans. It runs in a program of its own, a speech server. Look under **Voice**, press **Hear it**, then click the row.
 
 **KoboldCpp** is one file for Windows and needs no installation. Download `koboldcpp.exe` from [its releases](https://github.com/LostRuins/koboldcpp/releases) (`koboldcpp-nocuda.exe` for cards that are not NVIDIA's) and a voice from [its collection](https://huggingface.co/koboldcpp/tts/tree/main). Then:
 
@@ -105,9 +135,33 @@ Without `--quiet` it writes all it is given into its window. The first sentence 
 
 **Others that were tried:** [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI) (voices, port 8880) and [Speaches](https://github.com/speaches-ai/speaches) (voices and ears, port 8000), both in Docker. Anything else that answers like OpenAI's `/v1/audio/speech` or `/v1/audio/transcriptions` should work, if it can send the voice as WAV.
 
-**On another PC:** start it there so that your network can reach it, type its address on the settings page and press **Find**. What you say or hear then travels over your network without encryption, unless the address begins with https. A server that wants a password does not work yet. What it writes down counts as your words, also as your yes: [who can say yes](SAFETY.md#what-needs-your-yes).
+**On another PC:** start it there so that your network can reach it, type its address on the settings page and press **Find**. What you say or hear then travels over your network without encryption, unless the address begins with https. What it writes down counts as your words, also as your yes: [who can say yes](SAFETY.md#what-needs-your-yes).
 
-**When it is off,** this PC's own voice and ears take over with that very sentence, and TerpPilot tells you once. It looks every 20 seconds whether the server is back.
+**If the server needs a key** (a Bearer token), open *Edit environment variables for your account* in Windows. Add a variable called `SPEECH_KEY` and put the key there. In `data/setup.toml`, give the server's full address and the variable's name under `[ears]` to have it listen, or under `[voice]` to have it talk. For both, put the two lines in both places.
+
+```toml
+[ears]                       # or [voice]
+address = "https://speech.example.com/v1"
+key = "SPEECH_KEY"
+```
+
+Never put the key itself in the file or the address. On another PC the server needs HTTPS for a key. On this PC `http://127.0.0.1:8000/v1` works too. Start TerpPilot again and open **Settings**. It uses that key to list the models and voices at that address. Press **Try** or **Hear it**, then choose the row. Choosing another address drops the key for that part.
+
+**Without a server:** Kokoro and Piper are more natural English voices that run inside TerpPilot. This command says what it downloads and asks first. Then start TerpPilot again:
+
+```powershell
+.venv\Scripts\python src\configure.py --speaker kokoro
+```
+
+Or `--speaker piper`. With both on your PC, Kokoro talks, unless you write `engine = "piper"` under `[voice]`. `engine = "windows"` goes back to Windows' own voice.
+
+**Names for the ears.** In a call a speech server on this PC gets short names from the window in front and from **Your words** to help it spell them. Nothing goes with the sound when a private window is in front or a yes is wanted. Servers that turn the names down get the same sound again without them.
+
+On another PC or on the internet, the server gets no names unless you choose to share them. To do that, in `data/setup.toml` under `[ears]`, copy the whole line with `address`, change the copy to `names_at` and restart TerpPilot. For example, `names_at = "https://speech.example/v1"` works only for that exact address. With `http://` the names travel without encryption too. Remove the line and restart to stop sharing them.
+
+**When your speech server is off,** this PC takes over with that very sentence if it has the speech model it needs. TerpPilot tells you if it cannot hear you. It looks every 20 seconds whether the server is back.
+
+**In another language than English,** this PC's ears need one more model, and Windows a voice for it: [Other languages](LANGUAGES.md#hearing-you).
 
 ## Fine-tuning the settings
 
@@ -140,20 +194,58 @@ use = "auto"                    # "large" is the most accurate, "small" and "tin
 device = "auto"                 # "gpu" or "cpu"
 ```
 
-You can mix. A local brain with ChatGPT's live voice sounds better and keeps your screen's text at home, except for what is said about it. A local brain with a Claude thinker is quick at home and strong on hard questions.
+**A small model for small jobs.** A part called `[helper]`, with the same settings as `[brain]`, gives a second model the jobs that are only about a piece of text: tidying up what you dictate, summing up a page, a document or a video, finding a place in one, the weather in your language, what your live chat is about. Everything else stays with the brain and the thinker. Without `[helper]` nothing changes.
+
+```toml
+[helper]
+use = "local"
+address = "http://127.0.0.1:11434/v1"
+model = "a-small-one"
+```
+
+TerpPilot looks at what it answers. If nothing comes, the text is too long for it, or its answer changes a number in your dictation, the brain does that job. What it turns down is not put to another model. So with a brain in the cloud and a helper on this PC, most of those texts stay here, but not every one. With a helper somewhere else, they go there. Settings says which. There is no switch for it on the settings page yet: write it into `data/setup.toml` and start TerpPilot again. How well small models do these jobs has not been measured.
+
+You can mix. A local brain with ChatGPT's live voice sounds better and keeps your screen's text at home, except for what is said about it and the title of the window in front. OpenAI also gets what you told it to remember: [the whole table](PRIVACY.md#what-goes-where). A local brain with a Claude thinker is quick at home and strong on hard questions.
+
+## A second model that takes over
+
+Your plan can reach its limit, and the internet can go. Name a model for that time in `data/setup.toml`, then start TerpPilot again:
+
+```toml
+[spare]                         # anything that [brain] can be: a model at home, your other plan, a key
+use = "local"
+address = "http://127.0.0.1:11434/v1"
+model = "terppilot-gemma4-12b"
+context = 32768
+```
+
+When the model that plans or the one that thinks cannot be reached, or its limit is used up, the request goes on with the spare, and what was done already is not done again. The bar says once who took over. The usual one gets its place back by itself, and always between two requests: TerpPilot looks for it after half a minute, or two at a limit, and then less and less often, or when your plan starts again, if the service said when that is.
+
+- **Its server has to be running.** TerpPilot does not start it. It asks the model only when it is needed, so until then a server like Ollama keeps nothing in memory for it. The first answer takes longer, because the model is loaded then.
+- **It is not asked** when a model turned your request down, when you said stop, or when you are signed out.
+- **If the spare does not answer either,** it is as without one: TerpPilot waits up to ten minutes for the usual one, or tells you that the limit is reached.
+- **At the start,** when neither the usual one nor the spare can be reached, only short commands work until one is back. A used-up limit does not keep TerpPilot from starting.
+- **A spare that is not on this PC** gets what you ask while it stands in: [what goes where](PRIVACY.md#what-goes-where).
 
 ## When it does not work
 
 | What you see | Why, and what to do |
 |---|---|
 | "only read a part of what I sent" | The context is too short. Ollama: run `install.cmd` again. LM Studio and llama.cpp: load the model again with 32768 |
-| "Waiting for Ollama" (or another name), "Nothing answers at ..." | The server is not running, or on another port. `.venv\Scripts\python src\configure.py --servers` shows what it finds |
+| "That was too much at once for ..." | The same: the server itself says that the context is too short |
+| "has no model loaded" | LM Studio runs without a model. Load it there, then ask again |
+| "is still loading" | It waits up to three minutes and goes on by itself. Say "stop" if you do not want to wait |
+| "There is not enough memory" | Close what else uses the graphics card, such as a game, or pick a smaller model |
+| "no model is asked at that address" | The server runs, but the address is not the one for questions. Most end in `/v1`: `http://127.0.0.1:1234/v1` |
+| "is busy", "that is too much right now" | Another program uses the same server. It asks once more after a few seconds. If the server wants a longer wait, it tells you how long |
+| "Ollama does not answer" (or another name), "Nothing answers at ..." | The server is not running, or on another port. Short commands work meanwhile, and the rest joins by itself once it runs. `.venv\Scripts\python src\configure.py --servers` shows what it finds |
+| After a pause the first answer takes long | Ollama lets a model go five minutes after its last question. On this PC, TerpPilot keeps it loaded for half an hour after your last request, but not while you play a game. For longer, set `OLLAMA_KEEP_ALIVE` for Ollama |
 | Ten seconds before anything happens | The model thinks first, or part of it is on the processor. Check `ollama ps`, try `effort = "low"`, or use a smaller model |
 | It says done, but it is not | Too small a model, or thinking is off and yours needs it. Delete the `effort` line, or go one size up |
-| It mishears you | `install.cmd -Keep -Gpu on` with an NVIDIA card, or `use = "large"` under `[ears]` |
-| "Your speech server ... does not work" | The rest of that sentence says why. This PC does it meanwhile, and nothing is lost. Start the server again, and it goes back by itself |
+| It mishears you | `install.cmd -Keep -Gpu on` with an NVIDIA card (GTX 10 series or newer). Without one, write `use = "large"` under `[ears]` and run `install.cmd -Keep`, which downloads that model. It is more accurate, and slower |
+| "Your speech server ... does not work" | The rest of that sentence says why. If this PC has no speech model, type your request instead. Start the server again, and it goes back by itself |
 | The graphics card holds this PC's speech model as well | The start phrase, and "tell me when they say my name", listen all the time. That is always done here and never sent to a server. Once loaded for that, it stays until TerpPilot is started again |
-| Your model server or speech server is not on the settings page | By itself it looks only at the usual ports. Press **Look again**: that finds one at any port of this PC, if it answers `/v1/models` without a password. If not, type its address there and press **Find** |
+| Your model server or speech server is not on the settings page | By itself it looks only at the usual ports. Press **Look again** to try other ports on this PC. A speech server can list its models under `/v1/models` and still be missed if TerpPilot does not recognise their names. Type its address there and press **Find** |
 | It starts in the middle of your sentence | When the brain is ready, a good third of a second of quiet after a whole sentence is enough, otherwise it is half a second. When something is missing ("send the invoice") or more is likely to come it waits longer, up to three seconds, and after two long pauses it waits longer for you in general. Just go on: what you add counts as a change |
 | Diagrams come out empty or odd | They are the hardest thing it does. Give `[thinker]` a bigger model |
 
@@ -169,4 +261,4 @@ Compared with Claude and the live voice: Windows' own voice is plainer (you can 
 .venv\Scripts\python lab\aside.py lab\suite.py local MODEL 2 all http://127.0.0.1:11434/v1 effort=none
 ```
 
-The second one is the same without thinking. It works on an invisible desktop, so you can go on using your PC. Open a pull request with the file it names, put into `results/`, and say which card and server you used.
+The second one is the same without thinking. `effort=low` is a little of it. With Ollama, MODEL is the name that begins with `terppilot-`: the other one may have too little room. The test needs PowerShell 7 (`winget install Microsoft.PowerShell`). It works on an invisible desktop, so you can go on using your PC. Open a pull request with the file it names, put into `results/`, and say which card and server you used. [The 48 harder jobs](BENCHMARK.md#run-it-with-terppilot) tell good models apart better.

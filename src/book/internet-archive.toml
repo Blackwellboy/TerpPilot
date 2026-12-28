@@ -1,0 +1,33 @@
+name = "Internet Archive"
+says = ["internet archive", "archive org"]
+site = ["archive.org"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+]
+note = "Old copies of web pages are in the Wayback Machine: web.archive.org/web/*/ADDRESS. AND collection:NAME keeps a search to one collection."
+
+[[place]]
+say = ["tv news", "tv news archive"]
+url = "https://archive.org/details/tv"
+
+[[place]]
+say = ["prelinger archives"]
+url = "https://archive.org/details/prelinger"
+
+[[find]]
+say = ["items", "collections"]
+url = "https://archive.org/search.php?query={}"
+main = true
+
+[[find]]
+say = ["wayback machine", "saved pages", "old pages"]
+url = "https://web.archive.org/web/*/{}"
+
+[[find]]
+say = ["live music", "concerts", "live music archive"]
+url = "https://archive.org/search.php?query={}+AND+collection:etree"
+
+[[find]]
+say = ["tv news"]
+url = "https://archive.org/details/tv?q={}"

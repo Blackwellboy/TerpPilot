@@ -1,0 +1,39 @@
+name = "Letterboxd"
+says = ["letterboxd", "letterboxed", "letter boxd"]
+site = ["letterboxd.com"]
+tried = false
+sources = ["https://github.com/kagisearch/bangs/blob/main/data/bangs.json", "https://letterboxd.com/welcome/", "https://github.com/nmcassa/letterboxdpy/blob/main/tests/test_url_normalization.py", "https://github.com/DeclanChidlow/search/blob/main/script.js"]
+note = "letterboxd.com/NAME/films/ is what a member has watched, /NAME/watchlist/ their watchlist: read the user name NAME from the page. For a film use the search: several can share a title."
+
+[[place]]
+say = ["popular films", "popular movies"]
+url = "https://letterboxd.com/films/popular/"
+
+[[place]]
+say = ["upcoming films", "upcoming movies", "most anticipated films"]
+url = "https://letterboxd.com/films/upcoming/"
+
+[[place]]
+say = ["top 500", "top 500 films"]
+url = "https://letterboxd.com/official/list/letterboxds-top-500-films/"
+
+[[place]]
+say = ["popular lists"]
+url = "https://letterboxd.com/lists/"
+
+[[place]]
+say = ["journal", "news"]
+url = "https://letterboxd.com/journal/"
+
+[[place]]
+say = ["members", "members page"]
+url = "https://letterboxd.com/members/"
+
+[[place]]
+say = ["settings", "profile settings"]
+url = "https://letterboxd.com/settings/"
+
+[[find]]
+say = ["films", "movies"]
+main = true
+url = "https://letterboxd.com/search/{}"

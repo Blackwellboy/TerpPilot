@@ -1,0 +1,43 @@
+name = "Google Calendar"
+says = ["google calendar", "gcal"]
+site = ["calendar.google.com"]
+tried = false
+sources = ["https://github.com/snirsh/annie-bunny/blob/HEAD/src/utils/calendar.rs", "https://github.com/goyalmunish/reminder/blob/HEAD/pkg/calendar/calendar.go", "https://support.google.com/calendar/answer/37034?hl=en", "https://github.com/InteractionDesignFoundation/add-event-to-calendar-docs/blob/master/services/google.md", "https://github.com/alexis-jaksone/new-tab/blob/HEAD/google-calendar/data/options/index.html", "https://github.com/raycast/ray-so/blob/HEAD/app/(navigation)/quicklinks/quicklinks.ts", "https://github.com/redrob-labs/redrob-code/blob/HEAD/packages/core/src/plugin/skill/browser/google-calendar/SKILL.md", "https://github.com/github/how-engineering-communicates/blob/HEAD/how-github-engineering-communicates.md", "https://github.com/cameronraysmith/gitlab-handbook/blob/HEAD/content/handbook/tools-and-tips/_index.md", "https://github.com/automatisch/automatisch/blob/HEAD/packages/backend/src/apps/google-tasks/index.js"]
+note = "calendar.google.com/calendar/u/0/r/day/2026/10/19 (or week) opens that date; keep the /u/ number in front. .../r/eventedit?text=TITLE&dates=20261020T100000/20261020T110000 opens a filled-in event, not saved yet; also details= and location=. Outside a text box backspace or delete deletes the selected event."
+
+[[place]]
+say = ["day view", "daily view"]
+url = "https://calendar.google.com/calendar/u/0/r/day"
+
+[[place]]
+say = ["week view", "weekly view", "week"]
+url = "https://calendar.google.com/calendar/u/0/r/week"
+
+[[place]]
+say = ["month view", "monthly view", "month"]
+url = "https://calendar.google.com/calendar/u/0/r/month"
+
+[[place]]
+say = ["year view", "yearly view", "year"]
+url = "https://calendar.google.com/calendar/u/0/r/year"
+
+[[place]]
+say = ["schedule", "schedule view", "agenda", "agenda view"]
+url = "https://calendar.google.com/calendar/u/0/r/agenda"
+
+[[place]]
+say = ["tasks", "task list"]
+url = "https://calendar.google.com/calendar/u/0/r/tasks"
+
+[[place]]
+say = ["settings"]
+url = "https://calendar.google.com/calendar/u/0/r/settings"
+
+[[place]]
+say = ["trash", "bin", "deleted events"]
+url = "https://calendar.google.com/calendar/u/0/r/trash"
+
+[[find]]
+say = ["events", "meetings", "appointments"]
+main = true
+url = "https://calendar.google.com/calendar/u/0/r/search?q={}"

@@ -1,0 +1,24 @@
+name = "Quizlet"
+says = ["quizlet"]
+site = ["quizlet.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/vishnujayvel/flashcard-skill/HEAD/README.md",
+  "https://raw.githubusercontent.com/IvanWeissVanDerPol/aiw-istqb-prep/HEAD/04_flashcards/README.md",
+  "https://raw.githubusercontent.com/apple/password-manager-resources/main/quirks/change-password-URLs.json",
+  "https://raw.githubusercontent.com/nlweb-ai/MSR-Web-Verbs/HEAD/verbs-batch8/quizlet_com/quizlet_search.py",
+  "https://raw.githubusercontent.com/Lasyareddy26/EduAI/HEAD/ml_service/main.py",
+]
+
+[[place]]
+say = ["new set", "new set form", "new flashcard set"]
+url = "https://quizlet.com/create-set"
+
+[[place]]
+say = ["settings", "account settings"]
+url = "https://quizlet.com/settings"
+
+[[find]]
+say = ["sets", "flashcards", "flashcard sets", "study sets"]
+url = "https://quizlet.com/search?query={}&type=sets"
+main = true

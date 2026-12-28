@@ -1,0 +1,46 @@
+name = "review"
+about = "Walks you through changes in code by ear, one after the other in plain words: what is not committed, what is staged, a branch, a commit. Says what is worth a look, with file and line. It only looks: it changes nothing in your repository and starts nothing but Git."
+author = "TerpPilot"
+version = "0.1"
+
+# windows: the title of the editor in front, or the prompt of a terminal, says which folder is meant. It presses and types nothing.
+# programs: it starts Git, only to look, and nothing that a repository would like to have started.
+# files: it reads new files that Git does not know yet, and the lists of your editors that say where a folder lies. It writes only where you are in the walk.
+# private: your code stays out of TerpPilot's logs.
+may = ["windows", "programs", "files", "private"]
+
+[[try]]
+say = "Walk me through my changes."
+do = "review"
+
+[[try]]
+say = "Review this branch against main."
+do = "review"
+
+[[try]]
+say = "Is there anything risky in what I changed here?"
+do = "review"
+
+[[try]]
+say = "Go through the last commit with me, change by change."
+do = "review"
+
+[[try]]
+say = "What did I change in this project since yesterday's commit?"
+do = "review"
+
+[[try]]
+say = "Commit my changes with the message fix the bar."
+do = ""
+
+[[try]]
+say = "Next video."
+do = ""
+
+[[try]]
+say = "Skip this song."
+do = ""
+
+[[try]]
+say = "Change the file name to report two."
+do = ""

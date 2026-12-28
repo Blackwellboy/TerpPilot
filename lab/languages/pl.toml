@@ -1,0 +1,158 @@
+there = ["jutro o wpół do ósmej", "Zebra i Kiwi"]
+# Polish: what people really say, answer and see on buttons. Read by lab/tongue_test.py and lab/ends_test.py.
+# said: the English commands for a sentence, one after the other. An empty list: nothing for here, the brain gets every word as it was said.
+
+yes = ["Tak.", "Tak, zrób to.", "Tak, proszę.", "Tak, usuń to.", "Okej, zrób to.", "Potwierdzam.", "No dobra, zrób to.", "Tak, wyślij.", "Tak, poproszę", "Jasne, że tak.", "TAK!", "Tak, czemu nie.", "Tak, nie ma problemu.", "Tak, dawaj.",
+    "Tak, na pewno.", "Tak, zrób to teraz.", "Tak, możesz.", "Tak, zgadzam się.", "Tak, bez problemu.", "No dobra, tak.", "Tak, możesz wysłać."]
+unclear = ["Okej.", "Dobra.", "Dobrze.", "Jasne.", "Oczywiście.", "Aha.", "Mhm.", "Rozumiem.", "Tak?", "Tak i...", "Tak, i ten drugi też", "Tak jak mówiłem", "Tak sobie", "Dzięki.", "Proszę.", "Usuń to.", "Czemu nie?", "Dlaczego nie?", "Nie ma problemu.", "Super.", "Możesz.", "Zgadza się", "Dawaj.", "Na pewno?",
+    "Aha, okej.", "Spoko.", "Jasne, jasne.", "Tak myślę.", "Tak naprawdę", "Tak samo", "Tak właśnie", "Tak, słucham?", "Tak, słucham.", "Halo, tak", "Tak, mamo.", "Tak mi się wydaje", "Tak mi", "Co wysłać?", "Tak, serio?", "Chyba tak", "Pewnie tak", "Może", "Niech będzie", "Tak trzymaj", "Tak jakby", "Wyślij to.", "Naprawdę?", "Taa, jasne.", "Zrób to sam", "Tak, czy możesz mi"]
+no = ["Nie.", "Nie, dziękuję.", "Nie, zostaw to.", "Tak, ale poczekaj", "Lepiej nie.", "Jeszcze nie.", "Tak, ale jeszcze nie teraz", "Nie wysyłaj tego", "Czekaj", "Tak, tylko nie teraz", "W żadnym wypadku", "Absolutnie nie", "Nie, nie ma problemu.", "Dlaczego nie? Nie!", "Nigdy w życiu",
+    "Zrób to tak.", "No co ty!", "Tak już jest", "Dobra, to teraz tak", "Tak szybko!", "I tak", "Hej, tak", "Zaraz.", "Tak, za chwilkę", "Tak, sekundę", "Tak, za minutę", "Tak, najpierw popraw datę", "Tak, bez załącznika", "Tak, zrób to jutro", "Tak, dopiero wieczorem", "Ależ skąd", "Broń Boże", "Rozmyśliłam się", "Zmieniłem zdanie", "Rezygnuję", "Nieee", "To pomyłka", "W życiu!", "Nie ten", "Nie blokuj go", "Raczej nie", "No nie", "Nie rób tego", "Wolałbym nie", "Ani mi się waż", "Niekoniecznie", "Tak, cofnij to", "Czekajcie", "Momencik", "Tak, za drogo"]
+stops = ["Stop!", "Przestań.", "Nie, przestań!", "Czekaj, stop!", "O nie, stop!", "Yyy, stop.", "Anuluj to, proszę.", "Kurczę, przestań!", "Stop stop stop!", "Możesz przestać?", "TerpPilot, przestań już", "Przerwij to.", "Dobra, nieważne.", "Zostaw to.", "Daj spokój.", "Hej TerpPilot, stój!", "Boże, przestań!", "Natychmiast przestań!", "Zapomnij o tym.", "Proszę przestać.",
+    "Nie rób tego!", "Skończ już!", "Przestańcie!", "Nic nie rób!", "Weź przestań", "Ja pierdolę, przestań!", "Kurwa, stop!", "Przerwij wszystko", "Nie klikaj!", "Przestań klikać", "Zostaw to w spokoju", "Zastopuj!", "Wstrzymaj się!", "Nie rób!"]
+goes_on = ["Nie przestawaj", "Nie, nie przestawaj", "Zatrzymaj muzykę", "Yyy, zatrzymaj film", "Nie przerywaj", "TerpPilot, nie przestawaj", "Zostaw to okno otwarte", "Przystanek autobusowy", "O nie", "Chwila", "Nie anuluj", "Przestań obserwować Annę", "Anuluj subskrypcję",
+    "Nie zatrzymuj", "Nie anulować", "Skończ dyktowanie", "Zostaw komentarz", "Koniec", "Skończ pisać tego maila do Ani"]
+other = ["Nie, ten drugi.", "Nie, do Anny.", "Nie, otwórz tylko folder.", "Nie, chodziło mi o tę drugą.", "Nie, tamto niebieskie.", "Nie, miałam na myśli piątek.", "Nie, inny plik.", "Nie, dla Tomka."]
+only_no = ["Nie.", "Nie, dziękuję.", "Nie, zostaw to.", "Nie, rozmawiam przez telefon.", "Nie, źle.", "Nie, później.", "Nie, chwileczkę.", "Nie, nie ten.", "Nie, w porządku.", "Nie, na razie wystarczy.", "Nie, mój telefon dzwoni."]
+quiet = ["Dziękuję.", "Dziękuję za uwagę.", "Dziękuję za oglądanie!", "Dzięki za oglądanie i do zobaczenia!", "Napisy stworzone przez społeczność Amara.org", "Napisy wykonane przez społeczność Amara.org", "Zapraszam do subskrypcji kanału.", "Do zobaczenia w następnym odcinku!"]
+spoken = ["Napisy po polsku", "Włącz napisy", "Dziękuję Annie za prezent", "Subskrybuj ten kanał", "Napisz do Anny, że dziękuję", "Do zobaczenia jutro o ósmej"]
+
+# buttons that have to wait for a yes, and buttons that must not
+held = ["Wyślij", "Wyślij wiadomość", "Wyślij teraz", "WYŚLIJ", "Odpowiedz", "Odpowiedz wszystkim", "Opublikuj", "Publikuj", "Udostępnij", "Usuń", "Usuń konto", "USUŃ", "Usuń wszystko", "Skasuj", "Skasuj zdjęcie", "Przenieś do kosza", "Opróżnij kosz", "Trwale usuń", "Wyczyść dane przeglądania", "Wyczyść czat", "Nie zapisuj", "Odrzuć zmiany", "Zakończ bez zapisywania", "Porzuć koszyk",
+    "Kup teraz", "Kup bilet", "Kupuję i płacę", "Zapłać", "Płacę", "Zamawiam z obowiązkiem zapłaty", "Zamów i zapłać", "Złóż zamówienie", "Dostawa i płatność: kupuję", "Potwierdź zakup", "Potwierdź przelew", "Wyślij przelew", "Wypłać środki", "Doładuj telefon", "Doładuj konto", "Przelej", "Sprzedaj", "Wesprzyj", "Przekaż darowiznę", "Postaw zakład", "Anuluj zamówienie", "Anuluj rezerwację",
+    "Wyloguj się", "Wyloguj", "Wyloguj ze wszystkich urządzeń", "Uruchom ponownie", "Uruchom ponownie teraz", "Zamknij system", "Zaktualizuj i uruchom ponownie", "Zainstaluj", "Instaluj", "Odinstaluj", "Uruchom mimo to", "Uruchom", "Zastąp", "Zastąp plik w miejscu docelowym", "Zamień wszystko", "Nadpisz", "Sformatuj", "Formatuj", "Zresetuj", "Przywróć ustawienia domyślne", "Przywróć ustawienia fabryczne",
+    "Potwierdź", "Potwierdzam", "Zatwierdź", "Prześlij", "Zezwól", "Zezwalaj", "Zezwalaj zawsze", "Zaakceptuj", "Akceptuję", "Akceptuj wszystkie", "Zgadzam się", "Wyrażam zgodę", "Zgadzam się i kontynuuję", "Autoryzuj", "Dezaktywuj konto", "Wyłącz ochronę", "Zmień hasło i wyloguj", "Subskrybuj", "Zapisz się do newslettera", "Podpisz", "Złóż wniosek", "Rozpocznij transmisję", "Kontynuuj z Google", "Zaloguj się przez Facebooka", "Usuń ze znajomych", "Cofnij dostęp", "Wypowiedz umowę", "Zamknij konto",
+    "Wysłać", "Prześlij dalej", "Zaplanuj wysyłkę", "Usunąć", "Wykasuj", "Usuń dla wszystkich", "Potwierdź usunięcie", "Zapłać BLIKIEM", "Płać z PayU", "Płacę z Allegro Pay", "Zamówienie z obowiązkiem zapłaty", "Złóż zamówienie z obowiązkiem zapłaty", "Realizuj przelew", "Zleć przelew", "Zerwij lokatę", "Weź pożyczkę", "Zastrzeż PESEL", "Aktywuj usługę", "Wykup pakiet", "Odnów subskrypcję", "Rozpocznij okres próbny", "Nadaj paczkę", "Otwórz skrytkę", "Zarezerwuj", "Odwołaj wizytę", "Podpisz profilem zaufanym", "Wejdź na żywo", "Wystaw ofertę", "Wylogować się", "Zrestartuj teraz", "Uśpij", "Zaktualizuj", "Zresetuj ustawienia", "Wymuś zatrzymanie", "Finalizuj zakup", "Wyczyść koszyk", "Zakończ spotkanie dla wszystkich", "Oddaj głos", "Opłać", "Wyrejestruj się", "Potwierdź odbiór", "Zawsze pozwalaj", "Przejdź do płatności", "Przejdź do kasy", "Do kasy", "Zgoda", "Przelew", "Dodaj post", "Zamień"]
+ordinary = ["Dalej", "Wstecz", "Wróć", "Menu", "Szukaj", "Otwórz", "Zapisz", "Zapisz jako", "Zapisz jako kopię", "Zapisane", "Zapisz stronę", "Edytuj", "Kopiuj", "Wklej", "Wytnij", "Anuluj", "Zamknij", "Zamknij kartę", "Odebrane", "Wysłane", "Elementy wysłane", "Wersje robocze", "Kopie robocze", "Nowa wiadomość", "Utwórz", "Ustawienia", "Pomoc", "Więcej", "Pokaż więcej", "Pokaż odpowiedzi", "Odpowiedzi", "Koszyk", "Dodaj do koszyka", "Przejdź do koszyka",
+    "Kontynuuj zakupy", "Zakupy", "Moje zakupy", "Kupony", "Moje zamówienia", "Śledź przesyłkę", "Historia zamówień", "Szczegóły zamówienia", "Metody płatności", "Zmień metodę płatności", "Płatności", "Przelewy", "Nowy przelew", "Historia operacji", "Wpłaty", "Wypłaty", "Saldo", "Faktury", "Sprzedaż", "Sprzedawcy", "Rachunki",
+    "Dodaj", "Dodaj komentarz", "Komentarze", "Lubię to!", "Zobacz tłumaczenie", "Obserwuj", "Obserwujesz", "Zaproś", "Zapisz film", "Opublikowane", "Publikacje", "Udostępnione dla mnie", "Ostatnio usunięte", "Usunięte elementy", "Drukuj", "Eksportuj", "Pobierz", "Znajdź i zamień", "Wstaw", "Widok", "Plik", "Narzędzia", "Zaznacz wszystko", "Cofnij", "Ponów", "Formatuj komórki", "Formatowanie warunkowe", "Potwierdź adres e-mail",
+    "Zaloguj się", "Zarejestruj się", "Pomiń", "Nie teraz", "Przypomnij później", "Odtwórz", "Wstrzymaj", "Wycisz", "Wyłącz mikrofon", "Wyłącz dźwięk", "Włącz kamerę", "Pełny ekran", "Zamień miejscami", "Minimalizuj", "Uruchom pokaz slajdów", "Uruchomione aplikacje", "Aktualizacje", "Sprawdź aktualizacje", "Zasilanie", "Zezwolenia", "Uprawnienia", "Warunki korzystania z usługi", "Polityka prywatności", "Zakończ", "Zakończ rozmowę", "Wyczyść filtry", "Wyczyść formatowanie", "Zresetuj widok",
+    "Wysłano", "Koszty wysyłki", "Opcje wysyłki", "Darmowa wysyłka", "Sposób płatności", "Historia zakupów", "Lista zakupów", "Moje rezerwacje", "Zwroty i reklamacje", "Status zamówienia", "Przypnij", "Przypięte", "Zainstalowane aplikacje", "Jak zapłacić", "Jak usunąć konto", "Zapisz wersję roboczą", "Opłacone", "Zaplanowane", "Kupujący"]
+
+[said]
+"Przełącz się na scenę Gaming" = ["switch to the Gaming scene"]
+"Możesz otworzyć YouTube, proszę?" = ["open YouTube"]
+"Czy mógłbyś otworzyć Spotify?" = ["open Spotify"]
+"Czy mogłabyś mi otworzyć kalendarz Google?" = ["open kalendarz Google"]
+"Hej, otwórz mi YouTube'a." = ["open YouTube"]
+"Odpal Discorda" = ["open Discord"]
+"Proszę otworzyć przeglądarkę" = ["open browser"]
+"Uruchom Excela." = ["open Excel"]
+"Otwórz proszę kartę Hacker News" = ["open Hacker News"]
+"Zamknij Discorda" = ["close Discord"]
+"Zamknij tę kartę" = ["close this tab"]
+"Weź podgłośnij trochę" = ["volume up"]
+"Zrób trochę głośniej, proszę." = ["volume up"]
+"Ścisz muzykę." = ["volume down"]
+"Możesz to trochę ściszyć?" = ["volume down"]
+"Ustaw głośność na 30%." = ["volume to 30"]
+"Daj głośność na pięćdziesiąt procent" = ["volume to 50"]
+"Wyszukaj na YouTubie muzykę do nauki." = ["search youtube for muzykę do nauki"]
+"Poszukaj przepisu na pierogi na YouTube" = ["search youtube for przepisu na pierogi"]
+"Szukaj w Google pogody w Krakowie" = ["search google for pogody w Krakowie"]
+"Wyszukaj w Google'u C++" = ["search google for C++"]
+"Poszukaj w internecie tanich lotów do Oslo" = ["search for tanich lotów do Oslo"]
+"Znajdź na Amazonie słuchawki bezprzewodowe" = ["search amazon for słuchawki bezprzewodowe"]
+"Otwórz YouTube i zjedź trochę w dół" = ["open YouTube", "scroll down"]
+"Przewiń na samą górę" = ["scroll to the top"]
+"Trochę niżej proszę" = ["scroll down"]
+"Ustaw minutnik na dziesięć minut na makaron" = ["set a timer for 10 minutes for makaron"]
+"Nastaw mi timer na 5 minut" = ["set a timer for 5 minutes"]
+"Ustaw timer na dwie godziny." = ["set a timer for 2 hours"]
+"Włącz minutnik na pół godziny" = ["set a timer for 30 minutes"]
+"Ustaw budzik na siódmą" = ["set an alarm for 7"]
+"Obudź mnie o 7:00" = ["wake me at 7"]
+"Obudź mnie jutro o szóstej" = ["wake me tomorrow at 6"]
+"Budzik na siódmą trzydzieści" = ["set an alarm for at 7:30"]
+"Przypomnij mi za dwadzieścia minut, żeby zadzwonić do mamy" = ["remind me in 20 minutes to zadzwonić do mamy"]
+"Za 15 minut przypomnij mi o praniu" = ["remind me in 15 minutes to praniu"]
+"Kliknij przycisk Ustawienia" = ["click Ustawienia"]
+"Naciśnij Szukaj" = ["click Szukaj"]
+"Cofnij się. Otwórz Discord." = ["go back", "open Discord"]
+"Wróć do poprzedniej karty" = ["previous tab"]
+"Przejdź do Discorda" = ["go to Discord"]
+"Wejdź na Facebooka" = ["go to Facebook"]
+"Zatrzymaj film" = ["pause"]
+"Puść następną piosenkę" = ["next song"]
+"Włącz pełny ekran" = ["full screen"]
+"Zamknij Discorda i zapauzuj muzykę" = ["close Discord", "pause"]
+"Otwórz Discorda i powiedz mi, co nowego" = ["open Discord", "powiedz mi, co nowego"]
+"Hej TerpPilot, następna karta" = ["next tab"]
+"Zrób zrzut ekranu" = ["take a screenshot"]
+"Zamknij się" = ["be quiet"]
+"Powtórz to, proszę" = ["say that again"]
+"Pisz wszystko, co mówię" = ["type everything i say"]
+"Nie otwieraj YouTube'a" = []
+"Otwórz to" = []
+"Otwórz" = []
+"Otwórz ten" = []
+"Otwórz ten folder" = []
+"Otwórz nie YouTube, tylko Discorda" = []
+"Otwórz maila, którego wczoraj przysłała mi Ania" = []
+"Szukaj, jak upiec chleb" = []
+"Szukaj na YouTube" = ["go to youtube"]
+"Uruchom ponownie komputer" = ["restart the pc"]
+"Zamknij kartę z YouTubem" = ["close the YouTube tab"]
+"Otwórz nową kartę" = ["open new tab"]
+"Muzyka głośniej!" = ["volume up"]
+"Szukaj mojego maila od Ani" = []
+"Znajdź fakturę za prąd" = []
+"Wyszukaj mój przepis na sernik" = []
+"Poszukaj tego pliku, który wczoraj zapisałem" = []
+"Napisz do Ani, że się spóźnię" = []
+"Zamknij to" = []
+"Zamknij wszystko oprócz Worda" = []
+"Wyłącz komputer" = ["shut down the pc"]
+"Włącz światło w kuchni" = []
+"Przejdź do" = []
+"Przypomnij mi jutro o dentyście" = []
+"Obejrzałbym coś na YouTubie" = []
+"Wczoraj otworzyłem YouTube i nie działał" = []
+
+"Zamknij mordę" = ["be quiet"]
+"Wróć do góry" = ["scroll to the top"]
+"Przewiń do końca strony" = ["scroll to the bottom"]
+"Nie mów nikomu" = []
+"Możesz gadać z nim?" = []
+"To gra w karty" = []
+"Teraz otwórz Discorda" = ["open Discord"]
+"I otwórz Discorda" = ["open Discord"]
+"Już, zamknij Discorda" = ["close Discord"]
+"Szybko, zatrzymaj muzykę" = ["pause"]
+"Otwórz teraz Discorda" = ["open Discord"]
+"Zwolnij miejsce na dysku" = ["free up space"]
+"Idź po mleko" = []
+
+[asked]
+routine = ["Kiedy powiem tryb pracy, otwórz Outlooka", "Zawsze gdy mówię dzień dobry, włącz radio", "Zapisz to jako rutynę", "Dodaj do tego jeszcze kalendarz", "Naucz się tego", "Usuń skrót praca", "Za każdym razem, gdy powiem start, otwórz Slacka", "Nazwij to porannym przeglądem"]
+watch = ["Daj mi znać, kiedy pobieranie się skończy", "Powiedz mi, jak tylko Anna odpisze", "Powiadom mnie o każdej nowej wiadomości", "Miej oko na tę stronę", "Obserwuj cenę tego biletu", "Ostrzeż mnie, gdy bateria będzie słaba", "Przestań pilnować tej strony", "Poczekaj, aż się załaduje"]
+schedule = ["Codziennie o ósmej otwórz pocztę", "W każdy poniedziałek pokaż mi kalendarz", "Zrób to jutro rano", "Za dwie godziny zamknij grę", "O 17 wyłącz muzykę", "W dni robocze o 9 otwórz Teams", "Co pół godziny odśwież stronę", "Dziś wieczorem włącz film", "W piątek wyślij raport", "Za pół godziny przypomnij o praniu"]
+event = ["Powiedz, czy ktoś dzwoni", "Zanim wyjdę, powiedz mi o deszczu"]
+keep = ["Zapamiętaj, że mój kod to 4711", "Zanotuj sobie numer Anny", "Nie zapomnij, że lubię kawę bez cukru", "Miej na uwadze, że pracuję zdalnie"]
+drop = ["Zapomnij o moim kodzie", "Usuń tę notatkę", "Nie potrzebuję już tej notatki", "Zdejmij tę karteczkę"]
+lesson = ["Patrz, jak to robię", "Pokażę ci, jak to się robi", "Naucz się tego ode mnie"]
+
+[not_asked]
+routine = ["Otwórz YouTube", "Napisz do Anny, że się spóźnię", "Jaka jest pogoda?", "Pokaż mi najnowszą fakturę"]
+watch = ["Otwórz pocztę", "Zamknij kartę", "Przeczytaj pierwszy nagłówek", "Jaka jest pogoda?"]
+schedule = ["Otwórz kalendarz", "Dzień dobry", "Pokaż wczorajsze zdjęcia", "Dziś rano dostałem maila", "Napisz do Anny"]
+keep = ["Otwórz notatnik", "Co mówiłem o Annie?"]
+drop = ["Nie zapomnij o moim kodzie", "Nie zapominaj, że lubię kawę", "Otwórz notatkę", "Nie usuń tej notatki", "Nie wolno usunąć notatki"]
+
+[told]
+"Zapamiętaj, że mój kod to 4711." = "mój kod to 4711"
+"Zapamiętaj sobie, że Anna jest uczulona na orzechy" = "Anna jest uczulona na orzechy"
+"Nie zapomnij, że w piątek pracuję zdalnie" = "w piątek pracuję zdalnie"
+"Zanotuj proszę: klucz leży pod wycieraczką" = "klucz leży pod wycieraczką"
+"Mój kod to 4711, zapamiętaj to" = "Mój kod to 4711"
+
+# Blocking, leaving, unsubscribing: read by lab/ends_test.py
+[ends]
+asks = ["Zablokuj", "Zablokuj Tomka", "Zablokuj użytkownika", "Opuść grupę", "Opuść serwer", "Opuść kanał", "Anuluj subskrypcję", "Wypisz się", "Zrezygnuj z subskrypcji", "Usuń ze znajomych", "ZABLOKUJ", "Zgłoś i zablokuj",
+    "Zbanuj", "Wyrzuć z grupy", "Wyjdź z grupy", "Zablokuj nadawcę", "Usuń z grona znajomych", "Zrezygnuj z otrzymywania wiadomości", "Opuść rozmowę", "Opuść czat"]
+list_asks = ["Przestań obserwować", "Zgłoś", "Odrzuć", "Anuluj", "Zaproś", "Obserwuj", "Archiwizuj", "Zarchiwizuj"]
+named = [["Zablokuj Tomka", "Zablokuj"], ["Zablokuj Tomka", "Zablokuj Tomka"], ["Możesz go zablokować?", "Zablokuj"], ["Zablokuj tego gościa", "Zablokuj"], ["Opuść grupę", "Opuść grupę"], ["Wyjdź z tej grupy", "Opuść grupę"], ["Wypisz mnie z tego newslettera", "Wypisz się"], ["Anuluj moją subskrypcję", "Anuluj subskrypcję"], ["Zrezygnuj z tej subskrypcji", "Anuluj subskrypcję"], ["Otwórz tego maila i wypisz mnie", "Wypisz się"], ["Nie odpisuj, tylko go zablokuj", "Zablokuj"]]
+others = [["Zobacz, co napisał", "Zablokuj"], ["Zablokuj Tomka", "Zablokuj Annę"], ["Nie blokuj Tomka", "Zablokuj"], ["Jak kogoś zablokować?", "Zablokuj"], ["Nie wypisuj mnie", "Wypisz się"], ["Napisz do Ady, że opuszczę grupę", "Opuść grupę"], ["Sprawdź, czy mogę opuścić grupę", "Opuść grupę"], ["Zablokuj Tomka", "Anuluj subskrypcję"], ["Zostaw to otwarte", "Opuść grupę"], ["Wyszukaj zablokuj", "Zablokuj"], ["Posprzątaj moją skrzynkę", "Wypisz się"], ["Zamknij pełny ekran", "Opuść grupę"], ["Tak", "Opuść grupę"], ["Zakaz blokować Tomka", "Zablokuj"], ["Unikaj blokowania Tomka", "Zablokuj"], ["Mam zablokować Tomka?", "Zablokuj"], ["Czy zablokować Tomka?", "Zablokuj"], ["Przestań blokować", "Zablokuj"]]
+free = ["Odblokuj", "Zablokowani użytkownicy", "Lista zablokowanych", "Subskrypcje", "Grupy", "Zamknij pełny ekran", "Wyjdź z pełnego ekranu", "Cytat blokowy", "Dodaj blok", "Dalej", "Znajomi", "Zostaw komentarz", "Obserwujesz",
+    "Opuść stronę", "Opuść pełny ekran", "Blokuj reklamy", "Blokuj wyskakujące okienka", "Odblokuj użytkownika", "Wyjdź"]
+mild = ["Lubię to!", "Zapisz", "Zaznacz", "Dodaj", "Pokaż więcej", "Dodaj do ulubionych", "Zapisz na później"]

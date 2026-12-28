@@ -3,16 +3,22 @@
 "Undo that" takes back his last request, the last step of it first. Nothing goes back that is not as it was left: then he
 changed it himself since, and it is his. What cannot be taken back is said, never passed over for something older.
 """
-import bisect
+import contextlib
+import errno
+import hashlib
 import os
 import re
 import shutil
+import stat
 import threading
 import time
+import urllib.parse
 from types import SimpleNamespace as Deed
 
 import win32gui
 
+import door
+import extras
 import knobs
 import native
 import pc
@@ -28,6 +34,8 @@ ALL = re.compile(rf"{FRONT}(?:undo everything(?: (?:that )?(?:you|you've|you hav
                  rf"(?:(?:put|change|set|get|bring) (?:it|that|them|things|everything|it all) (?:all )?back(?: to)?|go back(?: to)?){WAS}? before you (?:started|began|did (?:anything|that|it|all that)|touched (?:it|anything)|changed (?:it|anything|things))(?: (?:it|this|that|all this))?){END}")
 ONE = {kind: re.compile(rf"{FRONT}(?:(?:undo|revert|take back) (?:the |that |your )?(?:last )?(?:{words})(?: change)?|(?:put|change|set|turn|take) (?:the |that )?(?:{words}) back{WAS}?){END}") for kind, words in {
     "text": "text|words|typing|what you (?:wrote|typed)", "files": "files?|folders?|rename|renaming|names?", "files window": "move|moving", "window": "window|snap", "sound": "volume|sound", "setting": "settings?|brightness|theme|dark mode|light mode"}.items()}
+# What was taken back is no step of his. There is nothing older that he means by this, so the brain does the thing again, if it can
+AGAIN = re.compile(rf"{FRONT}(?:(?:undo|revert|reverse|take back) (?:the|that|your|this|my)(?: last)? undo(?:ing)?|(?:put|bring) back what (?:you|i)(?: just)? (?:undid|took back|reverted)){END}")
 # Whose: "undo what Codex did". The name has to be one that is on the list
 THEIRS = re.compile(rf"{FRONT}(?:undo|revert|reverse|take back|put back) (?:(?:what(?:ever)?|everything|all|the (?:thing|change|last thing))(?: that)? (?P<a>.+?)(?: has| have| had)?(?: just)? (?:did|done|changed|made|wrote|written|typed|moved|pressed)|(?P<b>.+?)s (?:last )?(?:changes?|steps?|work|things?))(?: there)?{END}")
 MINE, BOTH = re.compile(r"(?:the first(?: one)?|mine|my own|my (?:one|thing|request)|yours|you|terp ?pilots?|what (?:i|you) .+)"), re.compile(r"(?:both|all|everything)(?: of (?:them|it|those))?")
@@ -36,26 +44,50 @@ AGE, DAY = 600, 86400           # after ten minutes "undo that" is about his own
 LOUDNESS, MEDIA = {"volume", "louder", "quieter", "mute", "unmute"}, {"play": "pause", "pause": "play", "next": "previous", "previous": "next"}
 FRAMES = {"minimize", "maximize", "restore", "move", "full screen"}
 # After these nothing is different, so they are not what he means. None: whatever the step says.
-QUIET = {"sys": {"find", "clipboard", "read", "pc", "power", "undo"}, "media": {"info", "stop", "undo"}, "obs": {"status"}, "agent": {"read", "status", "show", "watch", "drop", "waiting", "more", "yet"}, "work": {"open", "status"}, "habit": {"run", "list", "timers"}, "pick": {"download"}, "web": {"find"}, "privacy": {"have", "where", "list"}, "hello": None, "narrate": None,
+QUIET = {"sys": {"find", "clipboard", "read", "pc", "power", "undo"}, "media": {"info", "stop", "undo"}, "obs": {"status"}, "agent": {"read", "status", "go", "which", "show", "watch", "drop", "waiting", "more", "yet"}, "work": {"open", "status"}, "habit": {"run", "once", "list", "timers"}, "pick": {"download"}, "web": {"find"}, "privacy": {"have", "where", "list"}, "hello": None, "narrate": None,
          "drag": {"pan", "zoom", "hover", "undo", "redo", "double", "right"}, "pc": {"reload", "keep scrolling", "stop scrolling"}, "guide": None, "follow": None, "listen": None, "cells": None, "doc": None, "gsheet": None, "gdoc": None, "peek": None, "fill": None, "count": None, "space": None, "undo": None, "fix": None, "timer": None, "weather": None, "list": None, "remember": None, "forget": None, "recall": None, "page": None, "check": None, "papers": None, "tools": None, "tool": None, "teach": None, "rest": None, "agenda": None, "tweak": None, "skill": None, "pin": {"list", "there"}, "program": {"updates", "stop"}}
 QUIET["drag"] |= {"middle", "pick", "let go"}
-LOOSE = {"files", "files window", "window", "sound", "setting", "clipboard", "timer", "note", "list", "habit"}      # what goes back by itself, whatever was pressed after it
+LOOSE = {"files", "files window", "window", "sound", "setting", "clipboard", "timer", "note", "list", "habit", "addon"}      # what goes back by itself, whatever was pressed after it
+QUIET["results"] = {"", "best", "list", "compare", "count"}        # without "open" it only reads
 QUIET["pdf"] = None              # it notes its copies itself; without one nothing was changed
+QUIET["backup"] = None           # it writes down itself what can go back
 KEYS = re.compile(r"(?i)(?:shift\+)?(?:tab|escape|esc|home|end|page ?up|page ?down|(?:arrow)?(?:up|down|left|right))|ctrl\+(?:c|a|f|home|end)")
 QUIET["onair"] = {"look", "chat", "listen", "check"}
 QUIET["chore"] = None           # it writes down itself what can go back
 QUIET["inbox"] = {"", "missed", "read", "from"}
+QUIET["pointed"] = None         # pointat.py: what it does goes down by itself, and copying needs no way back
+QUIET["sums"] = None            # it only answers
 QUIET["gamefeed"] = None        # a connection to a game is noted by the part itself
 QUIET |= dict(mail=None, event=None)        # mailweb.py says itself what it did
+QUIET["headings"] = None             # it reads and scrolls, and what it presses counts by itself
 QUIET["lesson"] = None              # the file it makes is noted down by itself
+QUIET["captions"] = {"", "on", "off", "bigger", "smaller", "higher", "lower", "top", "bottom", "both", "single", "place"}
 PICKS = {"ListItem", "TabItem", "TreeItem", "DataItem", "RadioButton", "Text"}      # one of several: pressing it again changes nothing
 # The two names of one switch. "Save" that became "Saved" is none: pressed again, it saves again.
+QUIET["web"].add("close tabs")          # manytabs.py says itself which ones it closed
 QUIET["meter"] = {"used", "show"}; QUIET["work"].add("used")
 SIDES = [("like", "liked"), ("follow", "following"), ("star", "starred"), ("bookmark", "bookmarked"), ("upvote", "upvoted"), ("show", "hide"), ("expand", "collapse"), ("play", "pause"), ("on", "off"), ("enable", "disable"), ("add", "remove")]
+QUIET |= {"hearsay": None, "quiz": None, "his turn": None, "call": {"muted", "muted mic", "seen", "missed"}, "renew": {"look", "news"}, "saved": {"list", "how", "forget"}}       # they only look, listen or ask
+# What each kind of step leaves behind. A new one has to be put here, lab/undone_test.py sees to that. What QUIET names of a kind is only a look, whatever stands here.
+# reads: nothing. notes: the part notes what it changes, so without an entry nothing was changed. final: what the part has not noted is noted here, as done and not to be taken back, or something older would go back instead.
+# unknown: it can change something without an entry, and "undo that" passes over it.
+CONTRACT = {kind: how for how, kinds in dict(
+    reads=("scrolls", "agenda", "check", "sums", "checkout", "formcheck", "page state", "hearsay", "his turn", "page", "papers", "peek", "quiz", "recall", "tools"),
+    notes=("ease", "field", "headings", "keyboard", "menuing", "pointer", "retouch", "spell", "windowing", "appbook", "sift", "tabs", "cells", "chore", "count", "doc", "event", "fill", "fix", "forget", "gdoc", "gsheet", "lift", "list", "mail", "notice", "numbers", "pdf", "pointed", "remember", "space", "timer", "tool", "tweak", "undo"),
+    final=("barsize", "patience", "agent", "call", "captions", "drag", "draw", "each", "feedback", "gather", "results", "sitesearch", "trail", "gaming", "habit", "inbox", "java", "media", "meter", "obs", "onair", "pc", "pick", "pin", "play", "privacy", "program", "react", "renew", "rest", "saved", "sketch", "sys", "web", "work"),
+    unknown=("dwell", "backup", "follow", "gamefeed", "guide", "hello", "lesson", "listen", "narrate", "skill", "teach", "weather")).items() for kind in kinds}
 
 
 class Left(Exception):
     """It is not as it was left, so it stays. The message says why."""
+
+
+class Begun(str):
+    """What was to be typed somewhere when it ended in the middle. Perhaps only the beginning of it is there."""
+
+    def left(self, seen):
+        """Is that what is there now? A sheet can have put a mark before it."""
+        return bool(seen) and (self.startswith(seen) or seen[0] == "'" and self.startswith(seen[1:]))
 
 
 class Held(Left):
@@ -70,6 +102,7 @@ def gone(text):
     """The way back for something that changed nothing: he hears that, and the next "undo that" is about what came before it."""
     def back():
         raise Gone(text)
+    back.nothing = True             # so the bar offers no button for it
     return back
 
 
@@ -77,6 +110,8 @@ def asked(text):
     """The step for his words, or nothing. n: how many requests, or "all"; what: only things of that kind."""
     if SAID.match(text):
         return dict(do="undo", what="tab") if re.search(r"\btab\b", text) else dict(do="undo")       # he names it: one that he closed himself is nothing of mine, and no file goes back for it
+    if AGAIN.match(text):
+        return dict(do="undo", what="undo")         # nothing is ever noted down as that
     if m := SOME.match(text):
         return dict(do="undo", n=NUMBERS.get(m[1] or m[2]) or int(m[1]))
     if ALL.match(text):
@@ -97,7 +132,19 @@ def big(text):
     return text[:1].upper() + text[1:]
 
 
+QUIET["pointer"] = None         # moving the mouse changes nothing, and what it pressed counts by itself
+QUIET["dwell"] = None           # a switch with its own words for off
+QUIET["ease"] = None            # ease.py notes down what it changed, and a page that opened is nothing to put back
+QUIET["spell"] = None           # what it types it writes down itself
+QUIET["retouch"] = None           # it notes each change with its way back; selecting is none
+QUIET["keyboard"] = None        # keys.py: every key it presses counts by itself
+QUIET["windowing"] = None       # it writes down itself what can go back
+QUIET["notice"] = None              # what he takes is a habit, and habits.py notes that itself
+QUIET["appbook"] = None         # a page it opened goes back like any other, and a key is noted by the step it is
 QUIET["numbers"] = None         # what was pressed by its number counts by itself
+QUIET["scrolls"] = None         # a scroll changes nothing
+QUIET |= dict(menuing=None, field=None)         # a look into a menu or a form is nothing to take back, and what they press or fill in counts by itself
+QUIET |= dict(barsize={"tell"}, patience={"how"})
 
 
 def until(test, wait, every=.02):
@@ -109,8 +156,7 @@ def until(test, wait, every=.02):
 
 def routine(host):
     """The routine that is running, if one is."""
-    habits = (getattr(host, "addons", None) or {}).get("habits")
-    return habits and habits.busy() and habits.runs
+    return door.ask(host, "habits", "busy") and door.ask(host, "habits", "runs")
 
 
 class Past:
@@ -135,12 +181,29 @@ class Past:
         """said: what is put back ("the text in Notes"), or a sentence for when it is. Without back: what was done ("I pressed Send"), because then that is all there is to say."""
         if self.busy and job is None:
             return None                 # putting back is not one more thing to put back
-        deed = Deed(at=time.time(), job=job or self.job, kind=kind, said=said, back=back, **{**dict(do=None, settle=None, waits=lambda: False), **more})
+        deed = Deed(at=time.time(), job=job or self.job, kind=kind, said=said, back=back, **{**dict(do=None, settle=None, waits=bool, part=None), **more})
         with self.lock:                 # agents add theirs from the background
             self.count += 1
             deed.n = self.count
             self.done = self.done[-499:] + [deed]
+        self.expire()
         return deed
+
+    @staticmethod
+    def recent(d, now, later=None, files=False):
+        """A long request stays together while consecutive steps are less than ten minutes apart."""
+        return now - d.at < (DAY if files and d.kind == "files" else AGE) or later is not None and later.at - d.at < AGE
+
+    def expire(self):
+        """Lets go of what jobs() gives no more: the way back holds whole windows, documents and pictures. Asked now and then too, because he may do nothing more for hours."""
+        with self.lock:
+            later = {}                          # when the step after this one of the same request was: a long request is one thing, as in jobs()
+            for d in () if self.busy else reversed(self.done):        # not while some of it is being put back
+                if self.recent(d, time.time(), later.get(d.job)):
+                    later[d.job] = d
+                elif d.kind != "files":
+                    d.back = d.settle = d.was = None
+                    d.waits = bool          # no longer
 
     def drop(self, deed):
         with self.lock:
@@ -155,9 +218,62 @@ class Past:
         """The requests, the newest first, each with what was done for it, the last step first. who: only those of one program, or with "" his own."""
         out, now, kinds = {}, time.time(), (what or "").split()
         for d in reversed(self.done):
-            if now - d.at < (DAY if kinds and d.kind == "files" else AGE) and (d.kind in kinds if kinds else not d.waits()):
+            later = out[d.job][-1] if d.job in out else None
+            if self.recent(d, now, later, files=bool(kinds)) and (d.kind in kinds if kinds else not d.waits()):
                 out.setdefault(d.job, []).append(d)
         return [out[job] for job in sorted(out, reverse=True) if who in (None, self.names.get(job, ""))]      # what an agent did belongs to the request that started it
+
+    def preview(self):
+        """For History. Start with the newest request before leaving anything out: jobs() would ask agents and skip expired steps."""
+        done, now = self.done, time.time()
+        if not done or self.busy:
+            return
+        job = max(d.job for d in done)
+        deeds = [d for d in reversed(done) if d.job == job]
+        until = deeds[0].at + AGE
+        if until <= now:
+            return
+        labels = dict(files="files", text="text", mail="mail", sound="sound", window="windows", setting="settings", clipboard="the clipboard", timer="timers", note="notes", list="lists", habit="routines", drawing="drawings", click="button presses", pick="selections", agent="agent work", event="calendar entries", tab="tabs", page="pages", went="where you were")
+        active, old = [], []
+        for d in deeds:
+            if self.recent(d, now, active[-1] if active else None):
+                active.append(d)
+            else:
+                old.append(labels.get(d.kind, "other steps"))
+        other = any(d.kind != "went" for d in active)
+        try_it, stays, unsure, stuck, later = [], [], [], False, None
+        for d in active:
+            name = labels.get(d.kind, "other steps")
+            # Never call an agent to build a preview. Steps kept alive only by
+            # one that may still be waiting are uncertain too.
+            uncertain = d.waits is not bool or not self.recent(d, now, later)
+            if not uncertain:
+                later = d
+            if d.kind == "went" and other or getattr(d.back, "nothing", False):
+                continue
+            if d.settle or uncertain or stuck and d.kind not in LOOSE:
+                unsure.append(name)
+            elif d.back is None:
+                stays.append(name)
+            else:
+                try_it.append(name)
+            stuck |= d.back is None or d.kind == "page"
+        text = " ".join(title.format(listed(items)) for title, items in (("Undo can try to restore {}.", try_it), ("Undo leaves {} alone.", stays), ("Time has run out for {}.", old), ("I am unsure about {}.", unsure)) if items)
+        if text:
+            return dict(text=text, until=until)
+
+    def offer(self, job):
+        """Would "undo that" put something back right now, and is it something of this request? Then the bar may show a button for it.
+        Only where he is, a page or a window, is no reason for one. Nor is something that lies behind a press that stays: take() does not go past that either."""
+        deeds, stuck = next(iter(self.jobs()), []), False
+        for d in deeds if deeds and deeds[0].job == job else []:
+            if d.kind == "went" or stuck and d.kind not in LOOSE:
+                continue
+            if d.back is None or d.kind == "page":
+                stuck = True
+            elif not getattr(d.back, "nothing", False):
+                return True
+        return False
 
     def meant(self, text, goal):
         """The step for "undo what Codex did", or for his answer to which one he means. Nothing if it is neither."""
@@ -208,7 +324,7 @@ def take(me, step):
     n = 1000 if n == "all" else max(1, int(n))
     for deeds in jobs:
         theirs, had = past.names.get(deeds[0].job, ""), (len(good), len(bad))
-        before, away, stuck = len(good) + len(bad), False, False
+        before, away, stuck, alone = len(good) + len(bad), False, False, ""
         for d in deeds:
             me.check()
             if stuck and d.kind not in LOOSE:
@@ -237,18 +353,26 @@ def take(me, step):
                 raise
             except Gone as e:
                 bad += [str(e)] if str(e) else []
+                alone = alone or getattr(e, "alone", "")
             except Held as e:
-                bad.append(str(e))
+                bad += [str(e)] if str(e) else []
                 continue
             except Left as e:
                 bad += [] if away else [str(e)]         # it was on the page that he has just left again
+            except pc.Busy as e:            # as with Held: the file is as it was, and the way back is still good
+                bad.append(f"I could not put back {'it' if d.said.endswith('.') else d.said}: {e}.")
+                continue
             except PermissionError as e:
                 # his no has no number of an error, Windows' no has one: a file that another program holds, mostly
-                bad.append("You said no, so I left it." if e.errno is None else f"I could not put back {'it' if d.said.endswith('.') else d.said}: Windows did not let me. If it is open in another program, close it there and say undo that again.")
+                bad.append("You said no, so I left it." if e.errno is None else f"I could not put back {(os.path.basename(str(e.filename or '')) or 'it') if d.said.endswith('.') else d.said}: Windows did not let me. If it is open in another program, close it there and say undo that again.")
                 continue                # he may still want it later, as after a stop in the middle
             except Exception as e:
                 bad.append(f"I could not put back {'it' if d.said.endswith('.') else d.said}: {str(e).rstrip('.')[:160]}.")
+                if d.kind == "note" and isinstance(e, pc.Trouble):
+                    continue            # his notes are in one file, and another program holds it just now: this may be the only way back to all of them, so it stays on the list
             past.drop(d)
+        if alone and len(good) + len(bad) == before:
+            bad.append(alone)           # there was nothing else in that request: he hears it, and an older one is not put back in its place
         if theirs:                      # he hears whose it was
             done, things = good[had[0]:], [x for x in good[had[0]:] if x and not x.endswith(".")]
             good[had[0]:] = [f"Put back what {theirs} changed: {listed(things)}." for _ in things[:1]] + [f"That was {theirs}'s. {x}" for x in done if x.endswith(".")] or done
@@ -288,12 +412,26 @@ def after(me, step, window, known):
         return
     if do in ("draw", "media", "drag") and (act == "undo" or step.get("undo") or step.get("erase") or step.get("clear")):
         past.forget("sketch" if step.get("mine") else do, bool(step.get("clear")))
+    elif sent(me, step, known):
+        pass
+    elif do != "pc" and isinstance(part := (h := getattr(me, "host", None)) and h.owner(do), extras.Extra) and way_back(me, part, step, window):
+        pass                            # before the next line: what it did in a window has been written down by itself, what it did besides that has not
     elif past.count != count or do in QUIET and (QUIET[do] is None or act in QUIET[do]):
         pass
     elif do == "pc":
         on_pc(me, act, window, was)
     else:
         by_addon(me, step, window, do, act)
+
+
+def sent(me, step, known):
+    """A part that presses many times in one step counts them itself (lasting). Also after a step that was stopped or broke off: what went out is out. Says whether that settles it."""
+    part = (host := getattr(me, "host", None)) and host.owner(step["do"])
+    if me.past.busy or CONTRACT.get(step["do"]) != "final" or not hasattr(part, "lasting"):
+        return False
+    if me.past.count == known[0] and (said := part.lasting()):
+        me.past.add("other", said)
+    return True
 
 
 def by_addon(me, step, window, do, act):
@@ -307,7 +445,7 @@ def by_addon(me, step, window, do, act):
     elif do == "sketch":
         add("drawing", "Took my drawing off the board.", again(do="drag", act="undo", mine=True), do=do)
     elif do == "drag" and not step.get("select"):
-        canvas = me.host.owner("drag").quick("undo", window)
+        canvas = door.ask(me.host, "strokes", "quick", "undo", window, part=me.host.owner("drag"))
         add("drawing", "what I dragged", again(**canvas), do=do) if canvas else add("click", "I held something down there" if act == "hold" else "I dragged something there")
     elif do == "media" and act == "rename":
         add("files", "the old file names", again(do="media", act="undo"), do=do)
@@ -320,8 +458,49 @@ def by_addon(me, step, window, do, act):
     elif do == "feedback":
         add("note", "That is written down for whoever builds me, and stays there.")
     elif do != "drag":
-        extra = me.host and me.host.owner(do)
-        add("other", flat(extra.told(step)).rstrip(".") if extra else f"I did that ({do})")
+        said = door.told(me.host, step)
+        add("other", flat(said).rstrip(".") if said else f"I did that ({do})", part=me.host and me.host.owner(do))
+
+
+def way_back(me, part, step, window, job=None):
+    """For an add-on that somebody else wrote: writes down how it takes this back, and gives whether it can. It names a step of its own for that, right after the one that
+    it is about, and that one runs like any other step of it, with the same questions. {}: it only looked at something, so "undo that" is about what was done before it."""
+    from pilot import Halt
+    back = door.ask(me.host, part.name, "way_back", step, part=part)
+    if back == {}:
+        return True
+    if not back:
+        return False
+    past, what = me.past, f"what the add-on {part.name} did"
+
+    def go():
+        if me.host.owner(step["do"]) is not part:
+            raise Left(f"The add-on {part.name} was switched off or changed since, so {what} stays.")
+        if any(d.part is part and d.n > deed.n for d in past.done):         # most know only their last change, and that is another one by now
+            raise Held(f"The add-on {part.name} did something else after that, so I left what it did before.")
+        told = len(me.told)
+        try:
+            me.serve(dict(back), window)
+        except (PermissionError, Halt):
+            raise                               # he may still want it later
+        except Exception:
+            for d in past.done:                 # this one stays as it is and leaves the list, and the next "undo that" must not take the one before for it
+                if d.part is part and d.n < deed.n:
+                    d.back, d.said = None, f"The add-on {part.name} did something before that"
+            raise
+        said, me.told[told:] = flat(" ".join(me.told[told:])), []
+        if said:
+            deed.said = said[:300].rstrip(".!?") + "."          # in its words: it knows best how things are now
+    deed = past.add("addon", what, go, job, part=part)
+    return True
+
+
+def beside(me, part, step):
+    """An add-on did this while a job runs on the PC: a point for Alex. That is a request of its own, and a later one than the job: "undo that" must not take the job for it."""
+    with me.past.lock:
+        me.past.last += 1
+        job = me.past.last
+    way_back(me, part, step, None, job)
 
 
 def on_pc(me, act, window, was):
@@ -367,6 +546,8 @@ def on_pc(me, act, window, was):
 
         def reopen():
             now = {t["id"] for t in window.glance().tabs}
+            if not now and not there(window.at["window_id"]):
+                raise Left("That window is closed.")
             if left - now:              # the browser brings back the one that was closed last, and that is his
                 raise Left("You closed another tab since, so I cannot tell which one would come back.")
             window.chord("ctrl+shift+t")
@@ -421,6 +602,9 @@ def look(h):
 def windows(host, was, then=lambda: None, **more):
     """was: look() of each window before. Those that are different now were moved, and only what he left alone since goes back."""
     def name(h):
+        import privacy
+        if privacy.names.shut(h):       # one that he keeps private has no name here
+            return "the window"
         text = native.c.create_unicode_buffer(300)
         native.u.GetWindowTextW(native.w.HWND(h), text, 300)
         return short(re.split(r" [-\u2013\u2014] ", text.value)[-1]) or "the window"
@@ -428,6 +612,7 @@ def windows(host, was, then=lambda: None, **more):
     # A window that fills its screen grows into it for a moment, so there only the screen counts.
     like = lambda a, b: a[1] == b[1] and (a[1] == "small" or a[1] == "full" and home(a[2]) == home(b[2]) or all(abs(x - y) < 16 for x, y in zip(a[2], b[2])))
     pairs = [(old, new) for old in was if there(old[0]) and not like(old, new := look(old[0]))]
+    names, some = {old[0]: name(old[0]) for old, _ in pairs}, lambda hs: names[hs[0]] if len(hs) == 1 else f"{len(hs)} windows"
     if not pairs:
         return note(host, "window", "", gone("The windows were like that already, so there is nothing to put back."), **more)
 
@@ -436,15 +621,19 @@ def windows(host, was, then=lambda: None, **more):
         still = [(old, new) for old, new in pairs if there(old[0])]
         until(lambda: all(like(new, look(old[0])) for old, new in still), .5)      # what was put back a moment ago may still be on its way
         now = [(old, new, look(old[0])) for old, new in still]
+        shut = [old[0] for old, _ in pairs if old[0] not in {x[0] for x, _ in still}]
         his = [name(old[0]) for old, new, at in now if not like(new, at) and not like(old, at)]
         mine = [old for old, new, at in now if like(new, at)]
         system.restore(mine)
         then()
         told = [f"You moved {his[0] if len(his) == 1 else f'{len(his)} windows'} since, so I left {'it' if len(his) == 1 else 'those'}."] if his else []
+        told += [f"{big(some(shut))} {'is' if len(shut) == 1 else 'are'} closed by now."] if shut else []
         if not mine:
-            raise Left(told[0]) if told else Gone("The windows are as they were already.")
+            raise Left(" ".join(told)) if told else Gone("The windows are as they were already.")
+        if told and deed:
+            deed.said = some([old[0] for old in mine])          # he hears what went back, and not what I had moved
         return told
-    note(host, "window", name(pairs[0][0][0]) if len(pairs) == 1 else f"{len(pairs)} windows", back, **more)
+    deed = note(host, "window", some(list(names)), back, **more)
 
 
 # ---- where he was -------------------------------------------------------------
@@ -457,8 +646,9 @@ def travel(window, way, url):
 
 
 def spot(window):
-    """The window, its tab and its address."""
-    return window and (window.at["window_id"], next((t["id"] for t in getattr(window, "tabs", ()) if t["selected"]), None), getattr(window, "url", "").split("?")[0])
+    """The window, its tab, its address, and what stands behind the question mark: that alone tells one video or search from the next."""
+    url = getattr(window, "url", "").partition("?")
+    return window and (window.at["window_id"], next((t["id"] for t in getattr(window, "tabs", ()) if t["selected"]), None), url[0], url[2])
 
 
 def same_page(window, was):
@@ -471,6 +661,12 @@ def same_page(window, was):
     return now[1] == was[1] and site(now) == site(was)
 
 
+def moved_on(was, now):
+    """Is this another video or search than the one that was left? A page adds something behind the question mark by itself; what stood there and says something else now was he."""
+    was, now = (dict(urllib.parse.parse_qsl(at[3], True)) for at in (was, now))
+    return any(now[x] != was[x] for x in was.keys() & now.keys())
+
+
 def went(me, desktop, was):
     """He was brought somewhere else."""
     now = spot(me.window)
@@ -480,7 +676,7 @@ def went(me, desktop, was):
     def back():
         here = desktop.current()
         at = here and spot(here.read())
-        if not at or at[0] != now[0] or now[1] and at[1] != now[1] or was[:2] == now[:2] and at != now:
+        if not at or at[0] != now[0] or now[1] and at[1] != now[1] or was[:2] == now[:2] and (at[:3] != now[:3] or moved_on(now, at)):
             raise Left("You have gone somewhere else since, so I stay here.")
         if was[:2] == now[:2]:
             here.travel("back")
@@ -522,7 +718,7 @@ def full(window, row):
     if row.get("plain"):
         import page
         try:
-            return page.clean(row["el"].GetCurrentPattern(10014).QueryInterface(page.U.IUIAutomationTextPattern).DocumentRange.GetText(-1))
+            return page.clean(page.paragraphs(row["el"].GetCurrentPattern(10014).QueryInterface(page.U.IUIAutomationTextPattern).DocumentRange))
         except (page.comtypes.COMError, ValueError, AttributeError):
             pass
     return window.value_of(row) if hasattr(window, "tap") else str(row.get("value") or "")
@@ -570,7 +766,7 @@ def about(me, step, window, row, held=False):
     """The hands are about to do this. held: he had to say yes to it. Gives what to call afterwards, with the step as it really was, or nothing if it failed."""
     do, label, deed = step["do"], short((row or {}).get("label")) or "that", None
     painted = do == "point" or bool((row or {}).get("seen"))
-    if me.past.busy or do == "click" and row["role"] in ("Edit", "ComboBox") and not painted or do == "key" and KEYS.fullmatch(step["keys"]) or do == "menu" and len(step["path"]) < 2 and step.get("id") is None:
+    if me.past.busy or do == "click" and row["role"] in ("Edit", "ComboBox") and not painted or do == "key" and KEYS.fullmatch(step["keys"]) or do == "menu" and len(step["path"]) < (2 if step.get("id") is None else 1):
         pass
     elif do in ("click", "key", "menu", "point"):
         deed = pressed(me, window, "I pressed " + label if do == "click" else f"I pressed {step['keys']}" if do == "key" else f"I chose {short(' > '.join(step['path']))}" if do == "menu" else f"I pressed {short(step['target'])}", None if painted else row, step.get("id"))        # a painted thing is not pressed a second time to undo the first
@@ -589,18 +785,36 @@ def about(me, step, window, row, held=False):
 
     def done(step):
         if deed and not step:           # it failed, but a box may have made something else of the text, or got a part of it
+            if deed.kind == "text" and deed.settle:
+                return deed.settle()
             now = full(window, row) if row and deed.kind == "text" and deed.back else None
             if now is not None and flat(now) != flat(deed.was):
-                deed.ours, deed.whole = now, True
+                deed.ours, deed.whole, deed.interrupted = now, True, True
             else:
                 me.past.drop(deed)
         elif deed and not painted:
+            if deed.kind == "text":
+                deed.settle = None
             deed.ours = str(step.get("value", step.get("text")))
             if do == "set" and row["role"] == "TreeItem":
                 deed.ours = "open" if knobs.OPEN.get(flat(deed.ours).casefold()) else "closed"
             elif do == "set" and hasattr(window, "tap") and (now := full(window, row)) and flat(deed.ours).casefold() not in flat(now).casefold():
                 deed.ours, deed.whole = now, True       # a date, a slider, a drop-down: it says it in its own words
     return done
+
+
+def joined(left, right):
+    """Would removing text at this boundary split a word or an edited amount?"""
+    if not left or not right:
+        return False
+    if re.search(r"\w[-'’]?\Z", left) and re.match(r"[-'’]?\w", right):
+        return True
+    # A separator is part of a number only between digits. Keep "USD 12.50"
+    # intact, but still allow "USD 12, please" to go back to "USD 5, please".
+    separators = ".,٫٬ \u00a0\u202f\u2009"
+    if left[-1].isdecimal() and (right[0] in "%‰٪" or right[0] in separators and right[1:2].isdecimal()):
+        return True
+    return right[0].isdecimal() and (left[-1] in "+-−$£€" or left[-1] in separators and left[-2:-1].isdecimal())
 
 
 def wrote(me, window, row, id, was, ours, way="set"):
@@ -615,6 +829,63 @@ def wrote(me, window, row, id, was, ours, way="set"):
         return me.past.add("text", "I typed into a password box")
     place = stands(window, row)
     open_in = [(c, stands(window, c)) for r in window.rows.values() if (c := cell(window, r))] if not row else []
+
+    # A streamed replacement can end shorter than the selected text. Capture
+    # the selection before typing, while both it and the rest of the field
+    # still identify the exact span. Never infer a selection from length alone.
+    selected = None
+    if way == "type" and row and hasattr(ours, "text") and hasattr(window, "marked"):
+        selected = window.marked(row)
+
+    def interrupted(late=False):
+        """Stop can leave the stream before done() runs. Record what landed now, never at undo time."""
+        deed.settle = None
+        if late:
+            deed.back = None
+            return
+        try:
+            if row:
+                current = row if hasattr(window, "tap") else find(window, row, id, url)[1]
+                shown, old = full(window, current), before
+                if hasattr(window, "tap"):           # a busy page may still be showing the previous piece
+                    time.sleep(.05)
+                    last = full(window, current)
+                    if last.startswith(shown):
+                        shown = last
+            else:
+                now = boxes(window.read())
+                changes = [(new, old) for k, values in now.items() if len(values) == len(before.get(k, ()))
+                           for new, old in zip(values, before[k]) if new != old]
+                if len(changes) != 1:
+                    deed.back = None
+                    return
+                shown, old = changes[0]
+            if way == "set":
+                added = shown
+            elif selected and selected[0]:
+                removed, tail = selected
+                start = len(old) - len(removed) - len(tail)
+                end = len(shown) - len(tail)
+                if (start < 0 or end <= start or old[start:] != removed + tail
+                        or shown[:start] != old[:start] or shown[end:] != tail):
+                    deed.back = None
+                    return
+                added = shown[start:end]
+                if not ours.text.startswith(added):
+                    deed.back = None
+                    return
+            elif way == "type" and len(shown) > len(old):      # inserted at the cursor
+                at = len(os.path.commonprefix((old, shown)))
+                end = at + len(shown) - len(old)
+                added = shown[at:end] if shown[end:] == old[at:] else ""
+            else:
+                added = shown[len(old):] if shown.startswith(old) else ""
+            if not flat(added) or not flat(ours.text).startswith(flat(added)):
+                deed.back = None
+                return
+            deed.ours, deed.whole, deed.interrupted = shown, True, True
+        except Exception:                          # the window may have gone away with the stop
+            deed.back = None
 
     def back():
         ours, how = getattr(deed.ours, "text", deed.ours), "set" if deed.whole else way
@@ -640,12 +911,8 @@ def wrote(me, window, row, id, was, ours, way="set"):
             if len(same) != len(had):
                 raise Left("There are several boxes like that one, and I cannot tell what stood in it, so I left it.")
             was = had[same.index(at)]
-        cut = ours is not deed.ours     # he said stop while it was being written: as much of it as is there
-        if cut:
-            start = "" if how == "set" else flat(was)
-            tail = flat(have)[len(start):].strip() if flat(have).startswith(start) else ""
-            n = bisect.bisect(range(len(ours)), -1, key=lambda n: -(ours[:n + 1] in have))
-            ours = tail if tail and flat(ours).startswith(tail) else ours[:n] if n > 7 else ours
+        if getattr(deed, "interrupted", False) and have != ours:
+            raise Left(f"You changed {name} since, so I left it.")
         mine = list(re.finditer(r"\s+".join(map(re.escape, ours.split())), have)) if ours.strip() else []
         if how != "set":                # the same words may have been there before: mine are those without which it is as it was
             mine = [m for m in mine if flat(have[:m.start()] + have[m.end():]) == flat(was)][-1:] or mine
@@ -653,13 +920,15 @@ def wrote(me, window, row, id, was, ours, way="set"):
             raise Gone(f"{big(name)} is as it was already.")
         if flat(have) == flat(ours):
             part, instead, want = None, was, was
+        elif how == "set" and any(re.fullmatch(r"[+-]?[$€£]?\d[\d., ]*%?", flat(x)) for x in (have, ours)):
+            raise Left(f"You changed {name} since, so I left it.")
         elif len(mine) == 1:            # he wrote on, or it stands beside his own words: only my part goes
             part, left, right = mine[0][0], have[:mine[0].start()], have[mine[0].end():]
+            if (how == "set" or left + right != was) and (joined(left, part) or joined(part, right)):
+                raise Left(f"You changed {name} since, so I left it.")
             marked = was.startswith(left) and was.endswith(right) and was[len(left):len(was) - len(right)]
             if how == "type" and not marked and flat(was) not in flat(left + right):
                 raise Left(f"You changed {name} since, so I left it.")
-            if cut and how == "add" and flat(was) not in flat(left + right):
-                raise Left(f"I cannot tell which part of {name} is mine, so I left it.")
             instead = was if how == "set" else how == "type" and marked or ""
             want = left + instead + (right[1:] if not instead and left[-1:] == right[:1] == " " else right)
             want = was if flat(want) == flat(was) else want
@@ -673,7 +942,7 @@ def wrote(me, window, row, id, was, ours, way="set"):
     def value(at, now):                 # a drop-down, a slider, a number: it may have rounded what it was given
         have, new, old = (flat(x).casefold() for x in (full(window, now), getattr(deed.ours, "text", deed.ours), before))
         try:
-            mine = abs(float(have) - float(new)) <= abs(float(have) - float(old)) / 4
+            mine = have == new if now["role"] == "DataItem" else abs(float(have) - float(new)) <= abs(float(have) - float(old)) / 4
         except ValueError:
             mine = have == new
         if have == old:
@@ -682,15 +951,36 @@ def wrote(me, window, row, id, was, ours, way="set"):
             raise Left(f"You changed {name} since, so I left it.")
         me.act(dict(do="set", id=at, value=before), window)
 
-    deed = me.past.add("text", name if row and row["role"] not in ("Edit", "Document") else f"the text in {name}", back, ours=ours if hasattr(ours, "text") else str(ours), was=was, whole=False)
+    deed = me.past.add("text", name if row and row["role"] not in ("Edit", "Document") else f"the text in {name}", back, ours=ours if hasattr(ours, "text") else str(ours), was=was, whole=False,
+                       settle=interrupted if hasattr(ours, "text") else None)
     return deed
 
 
 def swap(window, row, part, instead, want, gap, left):
     """In a box of a page: mark my part of the text, or all of it, and type over it what was there before. The rest keeps its looks."""
     import page
-    window.tap(*window.point(row))
-    time.sleep(.06)
+    fox = getattr(window, "fox", False)
+
+    def shows():
+        now = full(window, row)
+        return "".join(now.split()) == "".join(want.split()) and ("\n" in now or "\n" not in want.strip())
+
+    def anew():                         # Firefox: the box is given all of its text, line breaks and all
+        with contextlib.suppress(page.Stop):        # an editor may keep one line break more or less, and what counts is looked at here
+            window.put(row, want)
+        if not until(shows, 1.5):
+            raise pc.Trouble("the box does not show it")
+    if fox and not page.gecko.wake(window.at["window_id"]):         # he is in another window of it, and that one gets everything that is typed
+        if part is not None and window.mixed(row):
+            raise Held("While you are in another window of Firefox I can only replace all of that text, and its links and pictures would be lost. Go to the one with the text and say it again.")
+        return anew()
+    if fox and not (mine := window.aim(row, window.point(row))):              # the press was lost, and the cursor is still where he was writing
+        if part is not None and window.mixed(row):
+            raise Held(f"{short(row['label']) or 'The box'} did not take the cursor, so I left it as it is. Say it again.")
+        return anew()
+    if not fox:
+        window.tap(*window.point(row))
+        time.sleep(.06)
     try:
         doc = row["el"].GetCurrentPattern(10014).QueryInterface(page.U.IUIAutomationTextPattern).DocumentRange
         mark = doc
@@ -715,10 +1005,13 @@ def swap(window, row, part, instead, want, gap, left):
     except (page.comtypes.COMError, ValueError, AttributeError):
         if part is not None:
             raise Left(f"I cannot take just my part out of {short(row['label']) or 'the box'}, so I left it.")
-        return window.set(row, instead)
-    window.write(instead, window.lines(row)) if instead else window.key("backspace")
-    if not until(lambda: "".join(full(window, row).split()) == "".join(want.split()), 1.5 + len(instead) / 500):
-        raise pc.Trouble("the box does not show it")
+        return anew() if fox else window.set(row, instead)
+    many, there = window.lines(row) or fox and "\n" in instead, lambda: not fox or window.cursor_in(row, mine)          # a text with line breaks can only have stood in a box that has lines
+    if not there():
+        raise Held(f"You went to another box meanwhile, so I left {short(row['label']) or 'that one'} as it is. Say it again.")
+    window.write(instead, many, **dict(still=there) if fox else {}) if instead else window.key("backspace")
+    if not until(shows, 1.5 + len(instead) / 500):
+        raise pc.Trouble("the words are back, but not the line breaks between them" if "".join(full(window, row).split()) == "".join(want.split()) else "the box does not show it")
 
 
 def pressed(me, window, said, row=None, id=None):
@@ -793,6 +1086,33 @@ def known(host, moved, folders):
         s.files.dirty |= set(folders)
 
 
+def carry(b, a):
+    """Move it back. While a program has it open, shutil.move makes a copy and then cannot delete the first one: there would be two of it."""
+    try:
+        os.rename(b, a)
+    except OSError as e:
+        if e.errno != errno.EXDEV:
+            raise
+        os.rename(b, b)                 # on another drive it has to be copied. This moves nothing, and Windows refuses it for a file that is open
+        if os.path.isdir(b):
+            shutil.move(b, a)
+            return
+        import system
+        # Workers pass Path objects, while the Windows wide-character API takes strings.
+        b, a = os.fsdecode(b), os.fsdecode(a)
+        stamp = None
+        try:
+            original = system.move_identity(b)
+            stamp = system.poured(b, a, lambda: False)
+            system.finish_move(b, a, original, stamp, lambda: False)
+        except system.Trouble as trouble:
+            raise OSError(str(trouble)) from trouble
+        except OSError:
+            if stamp:
+                system.discard_duplicate(b, a, original, stamp)
+            raise
+
+
 def files(host, pairs, said, ask=None, **more):
     """Moved or renamed: [(from, to)]. ask: the question for files that he did not move himself."""
     pairs = [(str(a), str(b)) for a, b in pairs]
@@ -803,7 +1123,7 @@ def files(host, pairs, said, ask=None, **more):
             his_order(host, f"Put back {said}")
         elif not host.approve(ask, ", ".join(sorted({place(b) for _, b in pairs}))[:180]):
             raise PermissionError(said)
-        bad, moved = [], {}
+        bad, moved, held, count = [], {}, [], len(pairs)
         for a, b in reversed(pairs):
             if not os.path.exists(b):
                 bad += [] if os.path.exists(a) else [f"{name(b)} is not in {place(b)} any more."]
@@ -812,15 +1132,22 @@ def files(host, pairs, said, ask=None, **more):
             else:
                 try:
                     os.makedirs(os.path.dirname(a), exist_ok=True)
-                    shutil.move(b, a)
+                    carry(b, a)
                     moved[os.path.normcase(b)] = a
                 except OSError as e:
                     bad.append(f"{name(b)} stays in {place(b)}: " + ("it is open in another program." if getattr(e, "winerror", 0) == 32 else f"Windows said no, {e.strerror or e}."))
+                    if isinstance(e, PermissionError):
+                        held.insert(0, (a, b))
         known(host, moved, {os.path.dirname(p) for pair in pairs for p in pair})
+        if held:
+            pairs[:] = held             # only these are left to do
+            raise Held((f"Put back {len(moved)} of {count} files. " if moved else "") + " ".join(bad[:3]))
         if not moved:
             raise Left(" ".join(bad[:3])) if bad else Gone(f"{big(said)} {'is' if len(pairs) == 1 else 'are'} back already.")
+        if bad and deed:
+            deed.said = f"{len(moved)} of {said}"
         return bad
-    note(host, "files", said, back, **more)
+    deed = note(host, "files", said, back, **more)
 
 
 def folder(host, path):
@@ -829,18 +1156,25 @@ def folder(host, path):
         try:
             os.rmdir(path)
         except OSError:
-            raise Gone
-    note(host, "files", "", back)
+            if os.path.isdir(path) and any(d.job == deed.job and d.n > deed.n and d.kind == "files" and d.back for d in past(host).done):
+                raise Held          # what was put into it can still go back later, when he said no to that just now: then the folder waits for it
+            e = Gone()
+            e.alone = "The folder I made is gone or has something in it, so I left it."
+            raise e
+    deed = note(host, "files", "", back)
 
 
-def recycled(host, paths, **more):
+def recycled(host, paths, *, receipts=None, **more):
     """Put into the Recycle Bin, and out of it again."""
     paths = [str(p) for p in paths]
     said, at = os.path.basename(paths[0]) if len(paths) == 1 else f"{len(paths)} files", time.time() - 60
     import system                               # which ones they are is looked up now: later there can be others from the same place
-    at_ = {p: system.really_at(p) for p in paths}
-    now = {d: system.bin_notes(d, 100 + len(paths)) for d in {os.path.splitdrive(x)[0] for x in at_.values()}}
-    notes = {p: n.name for p, x in at_.items() if (n := now[os.path.splitdrive(x)[0]].get(x.casefold()))}
+    if receipts is None:
+        at_ = {p: system.really_at(p) for p in paths}
+        now = {d: system.bin_notes(d, 100 + len(paths)) for d in {os.path.splitdrive(x)[0] for x in at_.values()}}
+        notes = {p: n.name for p, x in at_.items() if (n := now[os.path.splitdrive(x)[0]].get(x.casefold()))}
+    else:
+        notes = {str(p): name for p, name in receipts.items()}
 
     def back():
         his_order(host, f"Take {said} out of the Recycle Bin")
@@ -862,40 +1196,111 @@ def recycled(host, paths, **more):
             raise Held((f"Put back {count - len(bad)} of {count} files. " if len(bad) < count else "") + " ".join(bad[:3]))
         if len(bad) == len(paths):
             raise Left(" ".join(bad[:3]))
+        if bad and deed:
+            deed.said = f"{count - len(bad)} of {said}"
         return bad
-    note(host, "files", said, back, **more)
+    deed = note(host, "files", said, back, **more)
 
 
-def made(host, path, what):
+def file_digest(path, stopped):
+    """Read the whole file for a cleanup decision, even if its dates stayed the same."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            if stopped():
+                raise OSError("stopped")
+            piece = f.read(1 << 20)
+            if not piece:
+                if stopped() or f.tell() != os.fstat(f.fileno()).st_size:
+                    raise OSError("incomplete read")
+                return digest.digest()
+            digest.update(piece)
+
+
+def copied_file(source, destination, copy, stopped):
+    """Read while Stop can still prevent the copy. A successful Windows return only needs a stat."""
+    try:
+        before = os.stat(source)
+        digest = file_digest(source, stopped)
+    except OSError:
+        digest = None                           # no proof for Undo; Windows may still be able to copy it
+    copy(source, destination, stopped)
+    if digest is not None:
+        try:
+            after, made = os.stat(source), os.lstat(destination)
+            if (os.path.samestat(before, after) and before.st_mtime_ns == after.st_mtime_ns
+                    and before.st_size == after.st_size == made.st_size and made.st_ino
+                    and stat.S_ISREG(made.st_mode) and not getattr(made, "st_file_attributes", 0) & 0x401400):
+                return made.st_dev, made.st_ino, made.st_size, made.st_mtime_ns, digest
+        except OSError:
+            pass
+
+
+def made(host, path, what, *, was=None):
     """New files. Taking that back means deleting them, so that asks."""
     paths = [str(p) for p in (path if isinstance(path, (list, tuple)) else [path])]
     base = os.path.basename
 
-    def state(p):
-        inside = set()                          # stays empty for a file. A folder itself does not tell that a file in it was saved again
-        for at, folders, some in os.walk(p):
-            inside.update((at, x) for x in folders)
-            for x in some:
-                try:
-                    s = os.lstat(os.path.join(at, x))
-                    inside.add((at, x, s.st_size, s.st_mtime_ns))
-                except OSError:                 # its path is too long for Windows, or it is just going
-                    inside.add((at, x))
-        return os.path.getsize(p), os.path.getmtime(p), hash(frozenset(inside))
-    was, name, it = {p: state(p) for p in paths}, base(paths[0]) if len(paths) == 1 else f"{len(paths)} files", "it" if len(paths) == 1 else "them"
+    def stopped():
+        return getattr(getattr(host, "terppilot", None), "halted", False)
+
+    def state(p, expected=None):
+        # A replacement can have the same size and date. Folders keep their identity
+        # when a later step moves a file in and back out, but their dates change.
+        inside, todo = {}, [p]
+        try:
+            while todo:
+                path = todo.pop()
+                s = os.lstat(path)
+                if stopped() or not s.st_ino or getattr(s, "st_file_attributes", 0) & 0x401400:
+                    return None
+                identity = s.st_dev, s.st_ino
+                if expected is not None and expected.get(path, ())[:2] != identity:
+                    return None                 # never read a new file or descend into a replacement
+                if stat.S_ISDIR(s.st_mode):
+                    inside[path] = identity
+                    todo.extend(os.path.join(path, x) for x in os.listdir(path))
+                elif stat.S_ISREG(s.st_mode):
+                    digest = file_digest(path, stopped)
+                    now = os.lstat(path)
+                    if not os.path.samestat(s, now) or (s.st_size, s.st_mtime_ns) != (now.st_size, now.st_mtime_ns):
+                        return None
+                    inside[path] = (*identity, s.st_size, s.st_mtime_ns, digest)
+                else:
+                    return None
+        except OSError:                          # never claim an unreadable or incomplete tree
+            return None
+        return inside
+    if was is None:
+        was = {p: state(p) for p in paths}
+    name, it = (base(paths[0]), "it") if len(paths) == 1 else (f"{len(paths)} files", "them")
+
+    def unchanged(candidates):
+        mine = [p for p in candidates if was[p] is not None and state(p, was[p]) == was[p]]
+        if stopped():
+            from pilot import Halt
+            raise Halt()
+        if not mine:
+            raise Left(f"You changed {name} since, so I left {it}.")
+        return mine
 
     def back():
         import system
         here = [p for p in paths if os.path.exists(p)]
         if not here:
             raise Gone(f"{name} {'is' if it == 'it' else 'are'} gone already.")
-        mine = [p for p in here if state(p) == was[p]]
-        if not mine:
-            raise Left(f"You changed {name} since, so I left {it}.")
+        mine = unchanged(here)
         system.bin_takes(mine)
         if not host.approve(f"Move {base(mine[0]) if len(mine) == 1 else f'{len(mine)} files'} to the Recycle Bin", f"{what}, in {base(os.path.dirname(mine[0]))}" + (": " + ", ".join(map(base, mine)) if len(mine) > 1 else "")):
             raise PermissionError(name)
-        system.recycle(*mine)
+        mine = unchanged(mine)                  # the question may have been open while he worked
+        try:
+            system.recycle(*mine)
+        except pc.Trouble as e:
+            if not any(map(os.path.exists, mine)):
+                raise
+            known(host, {}, {os.path.dirname(p) for p in mine})
+            raise Held(f"{big(str(e).rstrip('.'))}, so {name} may be open in another program. Close it there and say undo that again.")
         known(host, {}, {os.path.dirname(p) for p in mine})
         return [f"You changed {base(p)} since, so I left it." for p in here if p not in mine]
     note(host, "files", f"Put {what} in the Recycle Bin.", back)

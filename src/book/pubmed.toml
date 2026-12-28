@@ -1,0 +1,22 @@
+name = "PubMed"
+says = ["pubmed", "pub med"]
+site = ["pubmed.ncbi.nlm.nih.gov", "www.ncbi.nlm.nih.gov/mesh"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://raw.githubusercontent.com/DIYgod/RSSHub/master/lib/routes/pubmed/trending.tsx",
+]
+note = "A paper is pubmed.ncbi.nlm.nih.gov/NUMBER, its PubMed number."
+
+[[place]]
+say = ["trending articles", "trending papers"]
+url = "https://pubmed.ncbi.nlm.nih.gov/trending/"
+
+[[find]]
+say = ["articles", "papers"]
+url = "https://pubmed.ncbi.nlm.nih.gov/?term={}"
+main = true
+
+[[find]]
+say = ["mesh terms", "mesh"]
+url = "https://www.ncbi.nlm.nih.gov/mesh/?term={}"

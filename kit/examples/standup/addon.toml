@@ -1,0 +1,31 @@
+# An add-on in words: no Python, only this file. kit/GUIDE.md, "Without programming", says what each line is for.
+name = "standup"
+about = "Asks you three short questions and writes your daily update from the answers into the box in front. You send it yourself."
+author = "your name"
+version = "0.1"
+may = ["windows"]
+
+say = [
+    "write my standup",
+    "help me with my daily update",
+    "time for the standup note",
+]
+
+steps = [
+    "If the user has not said it yet, ask in one question: what did you finish, what is next, and is anything in your way?",
+    "Write it from the user's answer and nothing else, in {language}. Add no work that the user did not name.",
+    "Take one line for each: Done, Next, Blocked. Leave out Blocked if nothing is in the way.",
+    "Put it into the message box of the window in front. If something is written there already, leave that alone and ask first.",
+    "Do not send it. Look whether it stands in the box, and tell the user that it is ready to be read.",
+]
+
+[options]
+language = {is = "English", about = "The language your update is written in"}
+
+[[try]]
+say = "When is the standup today?"
+do = ""
+
+[[try]]
+say = "Read me what the others wrote in the standup channel."
+do = ""

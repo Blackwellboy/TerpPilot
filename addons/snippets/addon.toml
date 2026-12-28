@@ -1,0 +1,48 @@
+name = "snippets"
+about = "Writes whole pieces of code by voice in the language of the open file: functions, classes, loops, imports, tests and more, in 14 languages. It pastes them at the cursor of your editor and puts back what you had copied. It asks before it replaces marked text. It never writes into a terminal. In an editor with Vim keys, be in insert mode. Your own snippets lie in a plain file on this PC."
+author = "TerpPilot"
+version = "0.1"
+
+# windows: it reads which file is open and where the cursor is, and presses ctrl+v there. programs: Windows' own clipboard (clipboard.py), because an
+# editor changes code while it is typed letter by letter. It starts no program.
+may = ["windows", "programs"]
+
+[[try]]
+say = "New function parse config with path and strict default true, returning a dict."
+do = "snippets"
+
+[[try]]
+say = "In this Python file, make a class user with name and email."
+do = "snippets"
+
+[[try]]
+say = "Write a for loop over items in JavaScript."
+do = "snippets"
+
+[[try]]
+say = "Add a to-do comment in the code that says fix the timeout."
+do = "snippets"
+
+[[try]]
+say = "Add an async arrow function called fetch user taking an id, in TypeScript."
+do = "snippets"
+
+[[try]]
+say = "Which code snippets have I saved?"
+do = "snippets"
+
+[[try]]
+say = "Explain what this function does."
+do = ""
+
+[[try]]
+say = "Put milk on my to-do list."
+do = ""
+
+[[try]]
+say = "What does a try catch block do?"
+do = ""
+
+[[try]]
+say = "Paste that."
+do = ""

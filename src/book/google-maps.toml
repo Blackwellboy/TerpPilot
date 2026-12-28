@@ -1,0 +1,51 @@
+name = "Google Maps"
+says = ["google maps"]
+site = ["google.com/maps"]
+tried = false
+sources = ["https://developers.google.com/maps/documentation/urls/get-started", "https://support.google.com/maps/answer/6396990?hl=en&co=GENIE.Platform%3DDesktop", "https://support.google.com/maps/answer/6258979?hl=en&co=GENIE.Platform%3DDesktop"]
+note = "A route: https://www.google.com/maps/dir/?api=1&origin=A&destination=B&travelmode=driving (walking, bicycling, transit). Without origin it may start at the PC's location or leave it blank: look before giving a time. Stops: &waypoints=C%7CD. Also &avoid=tolls,highways,ferries. Timeline is only in the phone app."
+
+[[place]]
+say = ["traffic", "traffic map", "live traffic"]
+url = "https://www.google.com/maps/@?api=1&map_action=map&layer=traffic"
+
+[[place]]
+say = ["satellite view", "satellite map", "satellite"]
+url = "https://www.google.com/maps/@?api=1&map_action=map&basemap=satellite"
+
+[[place]]
+say = ["terrain", "terrain map", "terrain view"]
+url = "https://www.google.com/maps/@?api=1&map_action=map&basemap=terrain"
+
+[[place]]
+say = ["transit map", "public transport map"]
+url = "https://www.google.com/maps/@?api=1&map_action=map&layer=transit"
+
+[[place]]
+say = ["cycling map", "bike map", "bicycling map"]
+url = "https://www.google.com/maps/@?api=1&map_action=map&layer=bicycling"
+
+[[find]]
+say = ["places"]
+url = "https://www.google.com/maps/search/?api=1&query={}"
+main = true
+
+[[find]]
+say = ["directions", "routes"]
+asks = ["directions to {}", "driving directions to {}"]
+url = "https://www.google.com/maps/dir/?api=1&destination={}"
+
+[[find]]
+say = ["walking directions"]
+asks = ["walking directions to {}"]
+url = "https://www.google.com/maps/dir/?api=1&travelmode=walking&destination={}"
+
+[[find]]
+say = ["transit directions", "public transport directions"]
+asks = ["transit directions to {}"]
+url = "https://www.google.com/maps/dir/?api=1&travelmode=transit&destination={}"
+
+[[find]]
+say = ["cycling directions", "bike directions"]
+asks = ["cycling directions to {}", "bike directions to {}"]
+url = "https://www.google.com/maps/dir/?api=1&travelmode=bicycling&destination={}"

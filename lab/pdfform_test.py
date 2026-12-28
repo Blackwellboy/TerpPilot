@@ -73,6 +73,17 @@ def facts():
     for value, source in [("Ada Byron", "My name is Ada Lovelace"), ("03/05/1990", "born March 4th, 1990"), ("San Francisco", "94110"), ("NY", "I live in California"), ("415-555-0198", "415-555-0199"), ("Bob", "My name is Bob"), ("3", "two cats"), ("12", ""),
                           ("1991", "born March 4th, 1990"), ("ada@example.com", "My name is Ada Lovelace"), ("US citizen", "I live in California")]:
         check(f"not known: {value!r} from {source!r}", not pdfform.proved(value, source, known))
+    form = Fake(blanks=[pdfpage.Blank("text", [], name="Cost", most=4)])
+    for v in ("12.50", "-1250", "$-125", "(125)", "12,50", "1250-"):
+        got = pdfform.Pdfform(None).sorted(form, pdfform.Copy(b"", "", "x"), [{"n": 1, "value": v, "from": v}], [("HE SAYS NOW", v)])
+        check(f"{v} keeps its point or sign, or stays out", got == ({}, ["Cost has room for 4 letters only, so I left it empty."]), got)
+    for source in ("12.50", "price: 12,50", "-1250", "$-1250", "(1250)", "1250-", "12/50"):
+        got = pdfform.Pdfform(None).sorted(form, pdfform.Copy(b"", "", "x"), [{"n": 1, "value": "1250", "from": source}], [("HE SAYS NOW", source)])
+        check(f"the model already shortened {source} to 1250: leave it out", not got[0], got)
+    for value, source in (("1250", "1250"), ("-125", "-125"), ("1.25", "$1.25"), ("4155550199", "(415) 555-0199"), ("021341234", "02134-1234")):
+        check(f"kept: {value} from {source}", pdfform.proved(value, source, source))
+    check("the minus is missing from the model's quote too", not pdfform.proved("1250", "1250", "Cost: -1250"))
+    check("a grouped amount keeps its decimal mark", all(not pdfform.proved("125050", s, s) for s in ("1 250.50", "1,250.50", "1.250,50")))
 
 
 # ---- blanks, and what is written into them -------------------------------------------------------------------
@@ -95,6 +106,14 @@ def paper():
     T = pdfpage.Form(made.pdf([("q 0 1 -1 0 595 0 cm\n" + made.text((50, 500, "Name")) + made.line(100, 498, 400) + "Q\n", [], "/Rotate 90")])); check("a wide page that is stored on its side reads as he sees it", [b.label for b in T.blanks] == ["Name"], [(b.label, b.spots) for b in T.blanks])
     if T.blanks: (OUT / "t.pdf").write_bytes(T.write({1: "Ada Lovelace"})); check("and is written the right way up", pdfpage.Form((OUT / "t.pdf").read_bytes()).reads(1, T) == "Ada Lovelace"); see = made.drawn(OUT / "t.pdf", OUT / "t.png"); check("in Windows' drawing too", see.width > see.height and dark(see, (102, 500, 160, 510), 595) > .02, see.size)
 
+    # what a program took out leaves a number that leads nowhere, and an empty page has nothing to draw with
+    name, bare = made.text((50, 700, "Name")) + made.line(100, 698, 400), lambda raw: (lambda at: raw[:at] + raw[at:].replace(b"<</Font<</F1 3 0 R/ZaDb 4 0 R>>>>", b"<<>>"))(raw.rindex(b"/Type/Page/")); one = made.pdf([(name, [made.box(100, 698, 400, 712, "Name")])])
+    for what, raw in (("a field that was taken out", one.replace(b"/Annots[", b"/Annots[99 0 R ")), ("a page without entries of its own", made.pdf([(name, [made.box(100, 698, 400, 712, "Name")]), ("", [])]).replace(b"/Annots[]", b"/Annots null")), ("a page whose words were taken out", bare(made.pdf([(name, []), ("", [])])).replace(b"/Contents 9 0 R", b"/Contents 99 0 R")),
+                      ("a last page with only a line on it", bare(made.pdf([(name, []), (made.line(50, 700, 300), [])])))):
+        try: F = pdfpage.Form(raw); got = [b.label for b in F.blanks], pdfpage.Form(F.write({1: "Ada"})).reads(1, F)
+        except pdfpage.Closed as e: got = e
+        check(f"nothing where something was does not make a form unreadable: {what}", got == (["Name"], "Ada"), got)
+
     # circles 1 to 5 that are called 0 to 4 inside, and a list like that
     said = [("HE SAYS NOW", "a 4")]; p, asked = pdfform.Pdfform(None), []; p.host = Fake(brain=lambda name: Fake(ask=lambda text: (asked.append(text.split("THE BLANKS:")[1]), dict(final="[]"))[1]))
     rate = made.pdf([(made.text((50, 700, "How satisfied were you?"), *((235 + 60 * i, 700, str(i + 1)) for i in range(5))), [("<</FT/Btn/Ff 49152/T(rate)/V/Off/Kids[{KIDS}]>>", [made.dot(220 + 60 * i, 698, str(i)) for i in range(5)])])], more=made.LOOKS)
@@ -105,6 +124,7 @@ def paper():
     R = pdfpage.Form(made.rental()); p.ask(R, pdfform.Copy(b"", "", "x"), said); check("where they cannot be mixed up both are told", '"CA" (California); "NY" (New York)' in asked[-1] and '"0" (single); "1" (married)' in asked[-1], asked[-1])
     # too long for its blank
     small = lambda most, value: (raw := made.pdf([(made.text((50, 700, "Entry")), [made.box(120, 696, 300, 712, "T1", f"/MaxLen {most}")])]), p.sorted(pdfpage.Form(raw), pdfform.Copy(raw, "", "x"), [{"n": 1, "value": value, "from": value}], [("HE SAYS NOW", value)]))[1]
+    check("a phone and a ZIP still fit without their marks", small(10, "(415) 555-0199")[0] == {1: "4155550199"} and small(9, "02134-1234")[0] == {1: "021341234"})
     long = [(15, "Anna Maria Huber"), (14, "Jean-Luc Picard"), (9, "Main St. 12"), (7, "J. R. Kim"), (4, "J. Li")]; got = [small(*x) for x in long]; check("a name is not written in one word to make it fit, he hears that it is too long", got == [({}, [f"Entry has room for {n} letters only, so I left it empty."]) for n, _ in long], got)
     got = [small(n, v)[0].get(1) for n, v in ((8, "03/04/1990"), (9, "123-45-6789"), (18, "NL91 ABNA 0417 1643 00"), (6, "K1A 0B1"), (9, "04 Mar 1990"), (3, "U.S.A."))]; check("a date, a number and an IBAN still go in without their marks", got == ["03041990", "123456789", "NL91ABNA0417164300", "K1A0B1", "04Mar1990", "USA"], got)
     # filled in before by a program that leaves the drawing to whoever shows it
@@ -233,7 +253,9 @@ def app():
     check("the real session and planner: the copy is there, and he hears our count and not the model's guess", got == {"City": "Oslo", "Full name of the applicant": "Ada Lovelace"} and "2 of 17" in r[1] and "signed!" not in r[1] and opened == [str(copy)], (r, got, opened))
     forget_test.yes[0] = False; r = tell("put my autograph into the filled lease where the applicant signs", dict(do="pdf", act="sign", file=copy.name, picture="autograph", where="signature of applicant"), end=dict(do="done", say="Signed."))
     check("his no to the signature: asked once, not signed, and nobody says it is", len(asked) == 1 and "autograph.png" in asked[0][0] and "Signed." not in r[1] and b"/TpS" not in copy.read_bytes(), (r, asked)); forget_test.yes[0] = True
-    r = tell("undo that"); check("undo that: it asks, and the copy is gone, the form is not", asked and not copy.exists() and p.exists(), (r, asked)); s.close()
+    r = tell("undo that"); check("undo that: it asks, and the copy is gone, the form is not", asked and not copy.exists() and p.exists(), (r, asked))
+    r = tell("Fill in this form, my name is Ada Lovelace.", dict(do="pdf", act="fill", file="lease")); got = {b.label: b.has for b in pdfpage.Form(copy.read_bytes()).blanks if b.has and not b.shut} if copy.exists() else {}
+    check("the sentence of the front page: his name is in it, and the city he named earlier in the call", got == {"City": "Oslo", "Full name of the applicant": "Ada Lovelace"}, (r, got)); s.close()
 
 
 # ---- in a browser -----------------------------------------------------------------------------------------------
@@ -252,8 +274,11 @@ def chrome():
                 time.sleep(.1)
         def photo(name): time.sleep(2); (OUT / name).write_bytes(base64.b64decode(native.photo(h, w.at))); return Image.open(OUT / name).convert("RGB")
         check("the file in front is known from the browser itself", until(lambda: r.p.shows(w) == str(p)), w.url); plain = photo("chrome0.png"); say = r.says("Fill in this form, my social is 123-45-6789", w); check("filled in, and the copy is in front", until(lambda: r.p.shows(w) == str(copy)) and "13 of 13" in say, (say, w.url)); a = photo("chrome1.png")
-        check("Chrome draws what was filled in", ImageChops.difference(a, plain).crop((a.width // 4, a.height // 5, a.width, a.height)).convert("L").point(lambda v: 255 * (v > 90)).histogram()[255] > 1500)
-        r.brain.say = {"City or town": ("Berkeley", "the city is Berkeley")}; say = r.says("no, the city is Berkeley", w); b = photo("chrome2.png"); spot = ImageChops.difference(a, b).crop((a.width // 4, 0, a.width, a.height)).getbbox(); check("a correction shows by itself, in one place", spot and spot[3] - spot[1] < 60 and "City or town" in say, (say, spot))
+        check("the browser draws what was filled in", ImageChops.difference(a, plain).crop((a.width // 4, a.height // 5, a.width, a.height)).convert("L").point(lambda v: 255 * (v > 90)).histogram()[255] > 1500)
+        r.brain.say = {"City or town": ("Berkeley", "the city is Berkeley")}; say = r.says("no, the city is Berkeley", w); b = photo("chrome2.png"); spot = ImageChops.difference(a, b).crop((a.width // 4, 0, a.width, a.height)).getbbox()
+        if "leaving?" in say:                 # Firefox takes some filled forms for changed as soon as it shows them, and asks before it shows them anew
+            check("a correction is in the file, and he hears why it does not show", "City or town" in say and "I could not show it" in say and r.reads(copy, p.read_bytes())["City or town"] == "Berkeley", say)
+        else: check("a correction shows by itself, in one place", spot and spot[3] - spot[1] < 60 and "City or town" in say, (say, spot))
     finally: q.kill(); q.wait(30)          # a busy PC takes its time
 
 

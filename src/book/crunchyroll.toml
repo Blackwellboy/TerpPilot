@@ -1,0 +1,10 @@
+name = "Crunchyroll"
+says = ["crunchyroll", "crunchy roll"]
+site = ["www.crunchyroll.com"]
+tried = false
+sources = ["https://github.com/kagisearch/bangs/blob/main/data/bangs.json", "https://github.com/MALSync/MALSync/blob/master/src/pages-chibi/implementations/Crunchyroll/main.ts"]
+
+[[find]]
+say = ["anime", "shows", "series", "titles", "episodes"]
+main = true
+url = "https://www.crunchyroll.com/search?q={}"

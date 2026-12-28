@@ -1,0 +1,55 @@
+name = "Discord"
+exe = ["discord.exe"]
+site = ["discord.com/channels"]
+tried = false
+sources = ["https://support.discord.com/hc/en-us/articles/225977308", "https://support.discord.com/hc/de/articles/31232432266647-Discord-Commands-Shortcuts-and-Navigation-Guide", "https://discord.com/blog/how-to-use-keyboard-shortcuts-on-discord-create-custom-keybinds"]
+note = "In the quick switcher @ finds a person, # a text channel, ! a voice channel, * a server. Escape marks the channel as read and declines a ringing call, shift+escape marks the whole server as read, ctrl+enter answers a call. Up in the message box edits the last message sent. On a highlighted message single keys act: backspace deletes, p pins."
+
+[[do]]
+say = ["open the quick switcher", "jump to a channel", "jump to a server", "find a direct message"]
+keys = "ctrl+k"
+told = "Opened the quick switcher"
+
+[[do]]
+say = ["search this channel", "search in this channel"]
+keys = "ctrl+f"
+told = "Opened the search for this channel"
+
+[[do]]
+say = ["next unread channel", "go to the next unread channel", "jump to the next unread channel"]
+keys = "alt+shift+down"
+told = "Went to the next unread channel"
+
+[[do]]
+say = ["next mention", "go to the next mention", "jump to the next mention"]
+keys = "ctrl+shift+alt+down"
+told = "Went to the next channel that mentions you"
+
+[[do]]
+say = ["jump to the oldest unread message", "go to the oldest unread message", "go to the first unread message"]
+keys = "shift+pageup"
+told = "Went to the oldest unread message"
+
+[[do]]
+say = ["toggle the member list", "switch the member list"]
+keys = "ctrl+u"
+told = "Switched the member list"
+toggle = true
+
+[[do]]
+say = ["toggle the pinned messages", "toggle the pins"]
+keys = "ctrl+p"
+told = "Switched the pinned messages"
+toggle = true
+
+[[do]]
+say = ["toggle the gif picker", "switch the gif picker"]
+keys = "ctrl+g"
+told = "Switched the GIF picker"
+toggle = true
+
+[[do]]
+say = ["toggle deafen", "toggle my deafen"]
+keys = "ctrl+shift+d"
+told = "Switched deafen"
+toggle = true

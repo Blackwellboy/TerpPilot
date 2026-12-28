@@ -4,14 +4,17 @@ What the body sends is data: only numbers, and names made of plain letters, get 
 import re
 
 LIMIT = 1500
-ITEM = dict(iron="raw_iron", iron_ore="raw_iron", coal_ore="coal", wood="log", logs="log", stone="cobblestone", table="crafting_table", pickaxe="stone_pickaxe", sword="stone_sword", sticks="stick", torches="torch")
-WAYS = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"}
+ITEM = dict(iron="raw_iron", iron_ore="raw_iron", coal_ore="coal", wood="log", logs="log", stone="cobblestone", table="crafting_table", pickaxe="stone_pickaxe", sword="stone_sword", sticks="stick", torches="torch",
+            ingot="iron_ingot", ingots="iron_ingot", iron_ingots="iron_ingot", beef="meat", porkchop="meat", mutton="meat", chicken="meat", rabbit="meat", raw_meat="meat", steak="food", bread="food", apple="food", meal="food", cooked_meat="food", beds="bed", doors="door")
+ITEM.update({f"{how}_{m}": k for how, k in (("raw", "meat"), ("cooked", "food")) for m in ("beef", "porkchop", "mutton", "chicken", "rabbit")})
+WAY = dict(N="north", NE="northeast", E="east", SE="southeast", S="south", SW="southwest", W="west", NW="northwest")
+WAYS = set(WAY)
 
 
 def item(what):
     """The name it has in the bag."""
     w = re.sub(r"[^a-z_]", "", str(what or "").casefold().strip().replace(" ", "_"))[:30]
-    w = re.sub(r"^(?:dark_)?[a-z]+_(?=(?:logs?|planks)$)", "", w)           # "oak_log": it takes any wood there is
+    w = re.sub(r"^(?:dark_)?[a-z]+_(?=(?:logs?|planks|wool|bed|door)$)", "", w)           # "oak_log": it takes any wood there is
     return ITEM.get(w, w)
 
 

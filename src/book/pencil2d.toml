@@ -1,0 +1,69 @@
+name = "Pencil2D"
+exe = ["pencil2d.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/pencil2d/pencil/v0.7.0/core_lib/data/resources/kb.ini",
+  "https://raw.githubusercontent.com/pencil2d/pencil/master/core_lib/data/resources/kb.ini",
+  "https://raw.githubusercontent.com/pencil2d/pencil/v0.7.0/app/src/mainwindow2.cpp",
+  "https://raw.githubusercontent.com/pencil2d/pencil/v0.7.0/app/ui/mainwindow2.ui",
+  "https://raw.githubusercontent.com/pencil2d/pencil/master/app/app.pro",
+]
+note = "ctrl+left pastes from the keyframe before, and ctrl+up and ctrl+down zoom: none of them moves in time. ctrl+h puts zoom and rotation back. Single letters choose tools: type only in a field that has the focus."
+
+[[do]]
+say = ["add a frame", "add a new frame"]
+keys = "f7"
+told = "Added a frame"
+
+[[do]]
+say = ["duplicate the frame", "duplicate this frame"]
+keys = "f6"
+told = "Duplicated the frame"
+
+[[do]]
+say = ["add a bitmap layer", "new bitmap layer"]
+keys = "ctrl+alt+b"
+told = "Opened the box for a new bitmap layer"
+
+[[do]]
+say = ["add a vector layer", "new vector layer"]
+keys = "ctrl+alt+v"
+told = "Opened the box for a new vector layer"
+
+[[do]]
+say = ["add a camera layer", "new camera layer"]
+keys = "ctrl+alt+c"
+told = "Opened the box for a new camera layer"
+
+[[do]]
+say = ["export an image sequence", "export the image sequence"]
+keys = "ctrl+r"
+told = "Opened the export of an image sequence"
+
+[[do]]
+say = ["export an image", "export this image", "export this frame"]
+keys = "ctrl+shift+r"
+told = "Opened the export of this image"
+
+[[do]]
+say = ["center the view", "center the canvas"]
+keys = "ctrl+shift+h"
+told = "Centered the view"
+
+[[do]]
+say = ["toggle the loop", "toggle looping"]
+keys = "ctrl+l"
+told = "Switched looping"
+toggle = true
+
+[[do]]
+say = ["toggle the onion skin panel", "toggle the onion skins panel"]
+keys = "ctrl+8"
+told = "Switched the onion skin panel"
+toggle = true
+
+[[do]]
+say = ["toggle the timeline", "toggle the timeline panel"]
+keys = "ctrl+6"
+told = "Switched the timeline"
+toggle = true

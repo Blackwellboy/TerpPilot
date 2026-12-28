@@ -6,18 +6,21 @@ import collections
 import contextlib
 import ctypes as c
 import datetime as dt
-import filecmp
+import errno
+import stat
 import html
 import os
 import re
 import shutil
 import time
 import zipfile
+import zlib
 from ctypes import wintypes as w
 from pathlib import Path
 
+import copies
 import page
-from pc import Trouble
+from pc import Trouble, barred, patient
 
 P = c.c_void_p
 PLAIN = set("txt md csv tsv json log srt vtt html htm rtf xml ini cfg toml yaml yml tex py js ts lua css ps1 bat sql c h cpp cs java go rs".split())
@@ -34,6 +37,7 @@ PROJECT = {".git", ".svn", "package.json", "pyproject.toml", "node_modules", "ca
 SETUP = re.compile(r"set-?up|install", re.I)
 AGAIN = re.compile(r"^(.+?)(?: ?\(\d{1,3}\)| - copy(?: \(\d+\))?)$", re.I)
 MONTH = 30 * 86400
+OPENS = "PNG", "JPEG", "WEBP", "GIF", "BMP", "TIFF", "AVIF"       # what Pillow may take a picture for. What is in the file counts, not its ending, and the rare kinds it also knows are of no use here
 SHOTS = set("jpg jpeg jfif heic heif tif tiff webp png avif dng nef cr2 arw".split())           # pictures that may say when they were taken
 CAMERA = re.compile(rb"Exif\0\0(?:II\*\0|MM\0\*)")
 BESIDE = set("jpg jpeg jfif heic heif mov mp4 aae thm xmp raf rw2 orf cr3 dng nef cr2 arw".split())     # what a camera or phone puts beside a photo under the same name
@@ -236,16 +240,16 @@ class Used:
 def windows_own(folder):
     """Is this a drive itself, or a place where Windows and the programs live?"""
     folder = Path(os.path.realpath(folder))
-    return folder.parent == folder or any(folder.is_relative_to(os.environ[x]) for x in ("SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "APPDATA", "LOCALAPPDATA") if os.environ.get(x))
+    return folder.parent == folder or any(folder.is_relative_to(os.path.realpath(os.environ[x])) for x in ("SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "APPDATA", "LOCALAPPDATA") if os.environ.get(x))
 
 
 def off_limits(folder, usual=()):
     """Why this folder is not one to tidy, or nothing. usual: his Downloads and the like. A package.json lies in there by chance."""
-    folder = Path(os.path.realpath(folder))
-    if folder == Path.home() or windows_own(folder):
+    folder, home = Path(os.path.realpath(folder)), Path(os.path.realpath(Path.home()))         # his user folder can be a link to another drive
+    if folder == home or windows_own(folder):
         return "Windows and your programs live there"
     for d in (folder, *folder.parents):         # a folder somewhere inside a project belongs to it as well
-        if d.parent == d or Path.home().is_relative_to(d):
+        if d.parent == d or home.is_relative_to(d):
             break
         if any((d / x).exists() for x in ({".git", ".svn"} if d in usual else PROJECT)):
             return "that is a project, and its files have to stay where they are"
@@ -262,7 +266,7 @@ def exif(path):
                 notes.load(f.read(65_536))
             return notes
     try:
-        im = Image.open(path)
+        im = Image.open(path, formats=OPENS)
     except Image.DecompressionBombError:        # 200 megapixels, as some phones make them. Here nothing of the picture itself is read
         im = JpegImagePlugin.JpegImageFile(path)
     with im:
@@ -296,18 +300,75 @@ def taken(path):
     return None
 
 
-def unpacked(path):
+def unpacked(path, end=float("inf")):
     """Is everything in this zip already in the folder beside it?"""
-    beside = os.path.splitext(path)[0]
+    beside = os.path.abspath(os.path.splitext(path)[0])
     if not path.casefold().endswith(".zip") or not os.path.isdir(beside):
         return False
     try:
         with zipfile.ZipFile(path) as z:
             every = [x for x in z.infolist() if not x.is_dir()]
         top = os.path.basename(beside) + "/"
-        return bool(every) and all(any(os.path.isfile(p) and os.path.getsize(p) == x.file_size for p in (os.path.join(beside, x.filename), os.path.join(beside, x.filename.removeprefix(top)))) for x in every)
+        def same(p, x):
+            if time.perf_counter() >= end or not Path(os.path.realpath(p)).is_relative_to(beside) or not os.path.isfile(p) or os.path.getsize(p) != x.file_size or away(p):
+                return False
+            crc = 0                             # the zip has this already. The same length alone says nothing after an edit
+            with open(p, "rb") as f:
+                while piece := f.read(1 << 20):
+                    if time.perf_counter() >= end:
+                        return False
+                    crc = zlib.crc32(piece, crc)
+            return crc == x.CRC
+        return bool(every) and all(not Path(x.filename).anchor and ".." not in Path(x.filename).parts and any(same(os.path.join(beside, n), x) for n in {x.filename, x.filename.removeprefix(top)}) for x in every)
     except (OSError, zipfile.BadZipFile, ValueError):
         return False
+
+
+def dated(t, how):
+    """A day in numbers. Python cannot ask Windows about one before 1970, and an old photo that was scanned can have the date it was taken."""
+    return time.strftime(how, time.localtime(t)) if t >= 0 else (dt.datetime(1970, 1, 1) + dt.timedelta(seconds=t - time.timezone)).strftime(how)
+
+
+def alike(a, b, end=float("inf")):
+    """Read both files again even if an edit kept their sizes and timestamps."""
+    try:
+        with open(a, "rb") as left, open(b, "rb") as right:
+            while time.perf_counter() < end:
+                chunk = left.read(1 << 20)
+                if chunk != right.read(1 << 20):
+                    return False
+                if not chunk:
+                    return True
+    except OSError:
+        pass
+    return False
+
+
+def file_mark(path):
+    """Identify the file that was offered for cleanup, including a replacement at the same path."""
+    try:
+        s = os.stat(path, follow_symlinks=False)
+        if stat.S_ISREG(s.st_mode) and not getattr(s, "st_file_attributes", 0) & 0x401400:
+            return s.st_size, s.st_mtime_ns, s.st_dev, s.st_ino
+    except OSError:
+        pass
+
+
+def still_spare(path, why, before, end):
+    """The approval can sit for minutes. Check the original and the copy that will stay."""
+    if before is None or before != file_mark(path):
+        return False
+    if why == "already unpacked":
+        return unpacked(path, end) and before == file_mark(path)
+    if why == "the same file twice":
+        stem, ext = os.path.splitext(os.path.basename(path))
+        if not (m := AGAIN.match(stem)):
+            return False
+        other = os.path.join(os.path.dirname(path), m[1] + ext)
+        kept = file_mark(other)
+        return kept is not None and kept[0] == before[0] and alike(path, other, end) and kept == file_mark(other) and before == file_mark(path)
+    return why == "an old installer"
+
 
 
 def plan(folder, kinds, by="kind", bin=True, now=None, only=None, photos=False, stopped=lambda: False):
@@ -332,21 +393,21 @@ def plan(folder, kinds, by="kind", bin=True, now=None, only=None, photos=False, 
         if ext in HALF or now - max(s.st_mtime, s.st_ctime) < (5 if photos else 120):        # it may still be arriving. Photos just copied from a phone are what he means
             continue
         first = bin and not away(e.path) and (m := AGAIN.match(stem)) and files.get((m[1] + "." + ext if ext else m[1]).casefold())
-        if first and first.stat().st_size == s.st_size < 5e8 and time.perf_counter() < end and not away(first.path) and filecmp.cmp(first.path, e.path, False):
+        if first and first.stat().st_size == s.st_size < 5e8 and time.perf_counter() < end and not away(first.path) and alike(first.path, e.path, end):
             out.append((e.path, "the same file twice"))
             continue
         kind = next((k for k in FOLDERS if k and ext in kinds.get(k, ())), "")
         if bin and kind == "app" and (ext != "exe" or SETUP.search(stem)) and now - max(s.st_mtime, s.st_ctime) > MONTH:
             out.append((e.path, "an old installer"))
             continue
-        if bin and kind == "archive" and not away(e.path) and unpacked(e.path):
+        if bin and kind == "archive" and not away(e.path) and time.perf_counter() < end and unpacked(e.path, end):
             out.append((e.path, "already unpacked"))
             continue
         day = s.st_mtime
         if by == "month" and (ext in SHOTS or stem.casefold() in days):
             day = ext in SHOTS and taken(e.path) or days.get(stem.casefold()) or min(s.st_mtime, s.st_ctime)
             days.setdefault(stem.casefold(), day)
-        name, *same = FOLDERS[kind] if by != "month" else (time.strftime("%Y-%m", time.localtime(day)),)
+        name, *same = FOLDERS[kind] if by != "month" else (dated(day, "%Y-%m"),)
         name = next((there[x] for x in (name.casefold(), *same) if x in there), name)
         moves.append((e.path, free(os.path.join(folder, name, e.name), spoken)))
     return moves, out
@@ -387,7 +448,7 @@ def names(paths, to="", swap=None):
         if swap:
             new = re.sub(re.escape(swap[0]), lambda m: str(swap[1]), stem, flags=re.I)
         else:
-            day = time.strftime("%Y-%m-%d", time.localtime(min(os.path.getctime(p), os.path.getmtime(p))))
+            day = dated(min(os.path.getctime(p), os.path.getmtime(p)), "%Y-%m-%d")
             new = re.sub(r"\{(n+|name|date)\}", lambda m: str(i).zfill(len(m[1])) if m[1][0] == "n" and m[1] != "name" else stem if m[1] == "name" else day, to)
         new = new.strip().rstrip(".")
         if not new or re.search(r'[<>:"/\\|?*\x00-\x1f{}]', new) or re.fullmatch(r"(?i)con|prn|aux|nul|(?:com|lpt)\d", new):
@@ -404,17 +465,30 @@ def names(paths, to="", swap=None):
     return out
 
 
+def again(a, b, wait=1.0):
+    """A new name, tried for a moment: a virus scanner looks at a file just after it got one, and Windows says then that it is in use."""
+    return patient(lambda: os.rename(a, b), wait)
+
+
 def rename(pairs):
     """All or none. Through names nobody has, because 1 may have to become 2."""
-    between, done = [(a, os.path.join(os.path.dirname(a), f"~{os.getpid()}-{i}{os.path.splitext(a)[1]}"), b) for i, (a, b) in enumerate(pairs)], []
+    between, done, left = [(a, os.path.join(os.path.dirname(a), f"~{os.getpid()}-{i}{os.path.splitext(a)[1]}"), b) for i, (a, b) in enumerate(pairs)], [], {}
     try:
         for step in (0, 1):
             for row in between:
-                os.rename(row[step], row[step + 1])
-                done.append((row[step], row[step + 1]))
+                again(row[step], row[step + 1])
+                done.append((row, step))
     except OSError as e:
-        for a, b in reversed(done):
-            os.rename(b, a)
+        for row, step in reversed(done):
+            try:
+                row[0] in left or again(row[step + 1], row[step])
+            except OSError:                     # held just now: the others get their old names all the same
+                left[row[0]] = row[step + 1]
+        if left:
+            a, b = next(iter(left.items()))
+            no = Trouble(f"another program held some of them halfway: {os.path.basename(a)} is called {os.path.basename(b)} now" + f", and {len(left) - 1} more have a wrong name" * (len(left) > 1) + ". Close it there and say undo that")
+            no.left = list(left.items())        # whoever asked for it can put these back later
+            raise no
         raise Trouble("one of them is open in another program, so I renamed nothing" if e.winerror == 32 else f"Windows said no, so I renamed nothing: {e.strerror}")
 
 
@@ -423,8 +497,13 @@ def unzip(path, stopped=lambda: False):
     """Into a new folder of the same name beside it. Everything has to land inside that folder, and has to fit on the disk."""
     if not zipfile.is_zipfile(path):
         raise Trouble("I can only unpack zip files")
-    with zipfile.ZipFile(path) as z:
-        every, to = z.infolist(), free(os.path.splitext(path)[0])
+    broken = "the zip is damaged, or packed in a way I cannot read"
+    try:
+        z = zipfile.ZipFile(path)
+    except (NotImplementedError, zipfile.BadZipFile, ValueError):       # its list of what is in it is broken: the end of the file, all that is looked at above, can still be whole
+        raise Trouble(broken)
+    with z:
+        every, to = z.infolist(), free(os.path.splitext(path)[0].rstrip(" ."), folder=True)        # Windows keeps no folder that ends like that
         if any(x.flag_bits & 1 for x in every):
             raise Trouble("it needs a password, and that is for you to type")
         if len(every) > 200_000 or shutil.disk_usage(os.path.dirname(path)).free < sum(x.file_size for x in every) + 1e9:
@@ -447,11 +526,17 @@ def unzip(path, stopped=lambda: False):
                     raise Trouble("stopped")
                 out = z.extract(x, into)
                 if mark and not x.is_dir():
-                    with open(out + ":Zone.Identifier", "wb") as f:
+                    with open(copies.long(os.path.abspath(out)) + ":Zone.Identifier", "wb") as f:         # the mark makes the path longer, and for a file that just fits it would be too long
                         f.write(mark)
-        except (OSError, RuntimeError, NotImplementedError, zipfile.BadZipFile, zipfile.zlib.error, Trouble) as e:
+        except (OSError, RuntimeError, NotImplementedError, EOFError, zipfile.BadZipFile, zipfile.zlib.error, Trouble) as e:
             shutil.rmtree(to, True)             # only what this very call has made
-            raise e if isinstance(e, Trouble) else Trouble("the zip is damaged, or packed in a way I cannot read")
+            if isinstance(e, OSError):          # the zip itself may be fine
+                if why := barred(e, to):
+                    raise Trouble(why)
+                if getattr(e, "winerror", 0) == 206 or len(str(e.filename or "")) >= 248 or isinstance(e, FileNotFoundError) and len(os.path.join(into, x.filename)) > 247:         # Windows ends at 260 characters unless that is switched off, and a company's OneDrive is long already
+                    raise Trouble("a name in it is too long for Windows in this folder. Move the zip to a folder with a short path and say it again")
+                raise Trouble("there is not enough room for what is in it" if e.errno == errno.ENOSPC else f"Windows did not let me write what is in it: {e.strerror or e}")
+            raise e if isinstance(e, Trouble) else Trouble(broken)
     return to, sum(not x.is_dir() for x in every)
 
 

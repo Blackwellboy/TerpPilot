@@ -1,0 +1,5 @@
+# Lets whoever sits at this PC make a virtual keyboard and mouse, which TerpPilot needs on desktops that offer no better way.
+# It holds for every program of that user, not only for TerpPilot. To take it back: delete this file and restart.
+# Goes to /etc/udev/rules.d/60-terppilot-uinput.rules, then: udevadm control --reload && udevadm trigger --name-match=uinput
+# If /dev/uinput is missing: echo uinput > /etc/modules-load.d/terppilot-uinput.conf && modprobe uinput
+KERNEL=="uinput", SUBSYSTEM=="misc", OPTIONS+="static_node=uinput", TAG+="uaccess"

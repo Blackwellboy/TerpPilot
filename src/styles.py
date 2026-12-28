@@ -4,7 +4,7 @@ In a chat the last full stop is left out, a mail gets its greeting and its closi
 no full stop he did not ask for. "Insert my address" puts in the text he saved under that name. All of it is one small file, data/dictation.toml:
 
   Kept       that file, read again whenever it has changed
-  shape()    what he said, as it is written in that kind of place. Rules only: no word is added, and none is lost
+  shape()    what he said, as it is written in that kind of place. Rules only: no word is added, and none is lost. Boxes of a form are in formboxes.py
   Styles     what he can say and click about it
 """
 import re
@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 import tomllib
 
+import formboxes
 import pilot
 import pc
 import privacy
@@ -25,9 +26,13 @@ import words
 from native import c, k
 from pc import Trouble
 
-KINDS = dict(plain="as you say it", chat="no full stop at the end", casual="small letters, no full stop at the end", mail="the greeting and the closing on lines of their own",
-             search="no capital and no full stop", code="no capital at the start, no full stop at the end")
-GROUPS = dict(chat=("Chats", ("plain", "chat", "casual")), mail=("Mail", ("plain", "mail")), search=("Search boxes", ("plain", "search")), code=("Code editors", ("plain", "code")))
+KINDS = dict(plain="as you say it", chat="no full stop at the end", casual="small letters where a sentence begins, no full stop at the end", mail="the greeting and the closing on lines of their own",
+             search="no capital and no full stop", code="no capital at the start, no full stop at the end",
+             cell="a number in digits, no full stop at the end", field="an address, a number, a date or a title in the way its box is called")
+GROUPS = dict(chat=("Chats", ("plain", "chat", "casual")), mail=("Mail", ("plain", "mail")), search=("Search boxes", ("plain", "search")), code=("Code editors", ("plain", "code")), cell=("Spreadsheets", ("plain", "cell")), field=("Boxes of a form, by their names", ("plain", "field")))
+# Whole sentences, as he says them, unless he wants another way. Two words each, because one could be a program that somebody has in the file already.
+WHOLE = {"social posts": "Social posts", "ai chats": "Chats with an AI", "documents and notes": "Documents and notes", "work tools": "Issues, code review, calendars, customers"}
+GROUPS |= {name: (title, ("plain", "chat", "casual")) for name, title in WHOLE.items()}
 flat = lambda name: " ".join(re.sub(r"[-_.\s]+", " ", re.sub(r"(?i)\.exe$", "", str(name or ""))).casefold().split())        # "ms-teams.exe" is "ms teams", and Notepad++ is not Notepad
 # What is known from the start: what he calls it, then its programs and sites.
 KNOWN = [(kind, name, {x if "." in x else flat(x) for x in also.split(", ")}) for kind, lines in dict(
@@ -41,14 +46,38 @@ KNOWN = [(kind, name, {x if "." in x else flat(x) for x in also.split(", ")}) fo
             google chat: chat.google.com
             element: element, app.element.io
             zulip: zulip, zulipchat.com
-            mattermost: mattermost""",
+            mattermost: mattermost
+            messenger: facebook.com/messages
+            instagram messages: instagram.com/direct
+            x messages: x.com/messages, x.com/i/chat, twitter.com/messages
+            linkedin messages: linkedin.com/messaging
+            reddit chat: chat.reddit.com, reddit.com/chat
+            google messages: messages.google.com
+            webex: ciscocollabhost, web.webex.com
+            wechat: wechat, weixin
+            viber: viber
+            line: line
+            kakaotalk: kakaotalk
+            beeper: beeper
+            rocket chat: rocket chat, open.rocket.chat
+            groupme: web.groupme.com
+            irccloud: irccloud.com""",
     mail="""outlook: outlook, olk, hxoutlook, outlook.live.com, outlook.office.com, outlook.office365.com, outlook.cloud.microsoft
             gmail: mail.google.com
             thunderbird: thunderbird, betterbird
             proton mail: proton mail, mail.proton.me
             yahoo mail: mail.yahoo.com
             fastmail: app.fastmail.com
-            mailspring: mailspring""",
+            mailspring: mailspring
+            icloud mail: icloud.com/mail
+            zoho mail: mail.zoho.com, mail.zoho.eu
+            aol mail: mail.aol.com
+            tuta: app.tuta.com, mail.tutanota.com
+            hey: hey, app.hey.com
+            superhuman: mail.superhuman.com
+            em client: mailclient
+            mailbird: mailbird
+            spark: spark desktop""",
     code="""vs code: code, code insiders, vscodium, vscode.dev, github.dev, visual studio code
             cursor: cursor
             windsurf: windsurf
@@ -57,15 +86,97 @@ KNOWN = [(kind, name, {x if "." in x else flat(x) for x in also.split(", ")}) fo
             notepad++: notepad++
             zed: zed
             jetbrains: idea64, pycharm64, webstorm64, phpstorm64, rider64, clion64, goland64, rustrover64
-            android studio: studio64""").items() for name, also in (line.strip().split(": ") for line in lines.splitlines())]
+            android studio: studio64
+            jetbrains data: datagrip64, dataspell64, rubymine64
+            positron: positron
+            rstudio: rstudio
+            neovide: neovide""",
+    cell="""excel: excel, excel.cloud.microsoft
+            google sheets: docs.google.com/spreadsheets
+            libreoffice calc: libreoffice calc""",
+    **{"social posts": """x: x, x.com, twitter.com
+            bluesky: bsky.app
+            mastodon: mastodon.social
+            threads: threads.com, threads.net
+            linkedin: linkedin, linkedin.com
+            facebook: facebook, facebook.com
+            instagram: instagram, instagram.com
+            reddit: reddit.com
+            tumblr: tumblr.com
+            youtube: youtube.com
+            hacker news: news.ycombinator.com""",
+       "ai chats": """claude: claude, claude.ai
+            chatgpt: chatgpt, chatgpt.com, chat.openai.com
+            gemini: gemini.google.com
+            copilot: copilot, copilot.microsoft.com, m365.cloud.microsoft
+            perplexity: perplexity, perplexity.ai
+            grok: grok.com, x.com/i/grok
+            deepseek: chat.deepseek.com
+            mistral: chat.mistral.ai
+            poe: poe, poe.com
+            meta ai: meta.ai
+            hugging face chat: huggingface.co/chat
+            ai studio: aistudio.google.com
+            notebooklm: notebooklm.google.com
+            lm studio: lm studio""",
+       "documents and notes": """word: winword, word.cloud.microsoft
+            powerpoint: powerpnt, powerpoint.cloud.microsoft
+            google docs: docs.google.com/document
+            google slides: docs.google.com/presentation
+            libreoffice writer: libreoffice writer
+            onenote: onenote, onenote.com, onenote.cloud.microsoft
+            notion: notion, notion.so, app.notion.com
+            obsidian: obsidian
+            evernote: evernote, evernote.com
+            google keep: keep.google.com
+            joplin: joplin
+            logseq: logseq
+            typora: typora
+            zettlr: zettlr
+            simplenote: simplenote, app.simplenote.com
+            dropbox paper: paper.dropbox.com
+            coda: coda.io
+            workflowy: workflowy.com
+            confluence: atlassian.net/wiki""",
+       "work tools": """github: github.com
+            github desktop: githubdesktop
+            gitlab: gitlab.com
+            bitbucket: bitbucket.org
+            jira: atlassian.net
+            linear: linear, linear.app
+            trello: trello, trello.com
+            asana: asana, app.asana.com
+            clickup: clickup, app.clickup.com
+            monday.com: monday.com
+            shortcut: app.shortcut.com
+            azure devops: dev.azure.com, visualstudio.com
+            stack overflow: stackoverflow.com
+            google calendar: calendar.google.com
+            notion calendar: calendar.notion.so
+            hubspot: app.hubspot.com
+            salesforce: lightning.force.com, my.salesforce.com
+            pipedrive: pipedrive.com
+            zendesk: zendesk.com
+            intercom: app.intercom.com
+            freshdesk: freshdesk.com
+            help scout: secure.helpscout.net
+            front: app.frontapp.com"""}).items() for name, also in (line.strip().split(": ") for line in lines.splitlines())]
+SITES = [(a, i) for i, x in enumerate(KNOWN) for a in x[2] if "." in a]
+ONE_LINE = {"search", "cell"}               # a new line in a cell is the next cell
+# What dictation does with the words themselves, each with a switch: its title and an example, as the settings page shows them.
+WRITING = dict(numbers=("Numbers as digits", '"Twenty five dollars" becomes $25. Off: numbers stay as they are heard.'), signs=("Signs by their names", '"Open bracket", "hashtag release", "thumbs up emoji". A comma and a question mark always work.'),
+               lists=("Numbered lists, to-do items and headings", '"Numbered list, buy milk, next item, call Sam". "Bullet point" and "new line" always work.'), slips=("Mend slips of the tongue", '"To the marketing team, no, to the sales team" keeps only the sales team. "Um" always goes, and "no, make that Thursday" always works.'))
 MOST, LONG = 200, 5000                      # how many texts, and how long one may be
 HEAD = """# How dictation writes in each kind of program, and your saved texts.
 # Change it here, in Settings or by voice. It counts from the next dictation. Lines like this one are not kept.
 #
 # [programs]  chat = "casual"  is for all chats, and  slack = "plain"  or  "news.example.com" = "chat"  for one program or site.
 #             There is: %s
+#             Groups are: %s
+# [writing]   numbers = false  leaves numbers as they are heard. signs, lists and slips are the others: signs by their names,
+#             numbered lists and headings, and slips of the tongue that are mended. Each is true if nothing is said about it.
 # [texts]     "my address" = "12 Oak Street"  goes in when you say "insert my address". {date}, {time} and {clipboard} are filled in.
-""" % ", ".join(KINDS)
+""" % (", ".join(KINDS), ", ".join(GROUPS))
 
 # A box to search in, in the languages it can be spoken to.
 SEARCH = re.compile(r"^\W*(?:search|find (?:in|on)|suchen?|buscar?|pesquisar?|procurar|recherche[rz]?|chercher|cerca)\b|^(?!\W*(?:message|reply|nachricht|mensaje|mensagem|messaggio)\b).*(?<![#\w-])(?:search(?: (?:box|bar|field))?|suche)\W*$", re.I)          # "Message #job-search" is a chat
@@ -75,12 +186,17 @@ squash = lambda name: "".join(words.DIGITS.get(w, w) for w in words.clean(str(na
 
 # ---- how it is written -------------------------------------------------------
 SHORT = {"etc", "inc", "ltd", "corp", "jr", "sr", "approx", "usw", "ecc"}       # their full stop is part of the word
-GREET = dict(en=r"dear|hi|hello|hey|good (?:morning|afternoon|evening)", de=r"sehr geehrte[rs]?|liebe[rs]?|hallo|guten (?:morgen|tag|abend)", es=r"querid[oa]s?|estimad[oa]s?|hola|buenos d\u00edas|buenas (?:tardes|noches)",
+GREET = dict(en=r"dear|hi|hello|hey|good (?:morning|afternoon|evening|day)|greetings", de=r"sehr geehrte[rs]?|liebe[rs]?|hallo|guten (?:morgen|tag|abend)", es=r"querid[oa]s?|estimad[oa]s?|hola|buenos d\u00edas|buenas (?:tardes|noches)",
              fr=r"cher|ch\u00e8re|chers|bonjour|bonsoir|salut", pt=r"prezad[oa]s?|car[oa]s?|ol\u00e1|oi|bom dia|boa (?:tarde|noite)", it=r"gentil[ei]|car[oaie]|ciao|buongiorno|buonasera")
-CLOSE = dict(en=r"(?:(?:kind|best|warm) )?regards|best wishes|yours (?:sincerely|truly|faithfully)|sincerely(?: yours)?|all the best", de=r"mit (?:freundlichen|besten|lieben|herzlichen) gr\u00fc\u00dfen|(?:viele|liebe|beste|sch\u00f6ne) gr\u00fc\u00dfe",
+CLOSE = dict(en=r"(?:(?:many |with )?thanks and )?(?:with )?(?:(?:kind|kindest|best|warm|warmest|many) )?regards|(?:with )?(?:best|warm|kind) wishes|yours (?:sincerely|truly|faithfully)|sincerely(?: yours)?|all the best", de=r"mit (?:freundlichen|besten|lieben|herzlichen) gr\u00fc\u00dfen|(?:viele|liebe|beste|sch\u00f6ne) gr\u00fc\u00dfe",
              es=r"(?:un )?saludos?(?: cordial(?:es)?)?|atentamente", fr=r"(?:bien )?cordialement|bien \u00e0 vous", pt=r"atenciosamente|cumprimentos|abra\u00e7os", it=r"(?:cordiali |distinti )?saluti")
-WEAK = r"(?:many )?thanks|thank you|cheers|best|talk soon"                       # these close a mail only with a name behind them, and only a mail that began with a greeting
-WHO = "(?:(?:Dr|Mr|Mrs|Ms|Prof|St)\\. ?|[A-Z\u00c0-\u00de][\\w'\u2019-]* ?|(?:all|everyone|everybody|team|both|there|again|folks|and|or|sir|madam)\\b ?)"
+WEAK = r"(?:many )?thanks|thank you|cheers|best|talk soon|(?:many )?thanks (?:again|so much|a lot|in advance)|thank you (?:again|(?:so|very) much|in advance)"                       # these close a mail only with a name behind them, and only a mail that began with a greeting
+COOL = r"love|lots of love|warmly|respectfully|take care|see you soon|speak soon|yours|with (?:many )?thanks"           # and these only behind a comma as well: "Love Berlin" and "Take care Anna" are sentences
+ALONE = r"(?:many )?thanks(?: (?:again|so much|a lot|in advance))?|thank you(?: (?:again|(?:so|very) much|in advance))?|cheers|(?:talk|speak|see you) soon|take care"         # without a name, as the last sentence
+NO_NAME = r"(?!(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|January|February|March|April|May|June|July|August|September|October|November|December|Tomorrow|Today|I)\b)"
+NOT_BYE = r"(?! (?:Bye|Goodbye|Yes|Yeah|No|Not|Please|Sorry|Really|Okay|OK|Ok|Again|Best|Cheers|Regards|Love|Great|Good|Perfect|Done|Wow|Thanks|Thank|See|Talk|Call|Take)\b)"          # "Thank you. Bye." is signed by nobody
+PS = re.compile(r"(?<=\S)\s+(P\.\s?)?(P\.\s?S\.?|PS(?=[.,:]))[.,:]*\s+(?=[^\W\d_])")
+WHO = "(?:(?:Dr|Mr|Mrs|Ms|Prof|St)\\. ?|(?!(?:Dr|Mr|Mrs|Ms|Prof|St)\\.)[A-Z\u00c0-\u00de][\\w'\u2019-]* ?|(?:all|everyone|everybody|team|both|there|again|folks|friends|guys|colleagues|hiring manager|and|or|sir|madam)\\b ?)"
 
 
 def unstopped(text):
@@ -99,19 +215,30 @@ def small(word):
 def letter(text):
     """A mail that was said in one go: "Hi Tom, thanks for the call. Best regards, Anna." The marks he puts himself stay as they are."""
     code = tongue.code if tongue.code in GREET else "en"
-    hello = re.match(rf"((?i:{GREET[code]}))\b(?:,? ((?:{WHO}){{1,5}}))?([,.!:]) +(?=\S)", text)
+    hello = re.match(rf"((?i:{GREET[code]}))\b(?:,? ((?:{WHO}){{1,5}}))?([,.!:])(?: +|\n+)(?=\S)", text)
     who = (hello[2] or "").strip(" ,") if hello else ""
-    if hello:
+    if hello and "\n" not in hello[0]:            # a line that they asked for stays as it is
         rest = text[hello.end():]
         text = hello[1] + (" " + who if who else "") + (hello[3] if hello[3] in "!:" else ",") + "\n\n" + (rest if code in ("de", "pt", "it") else rest[0].upper() + rest[1:])
-    name = rf"(?P<who>(?!(?:and|or) )(?:{WHO}){{1,3}})"
-    end = re.search(rf"(?:(?<=[.!?\u2026]) +|(?<=[\ue000-\uf8ff])\s+)(?P<bye>(?i:{CLOSE[code]}))(?:[,.]? {name})?(?:[.!,]? *$|[.!] +(?=\S))", text)
+    name = rf"(?P<who>(?!(?:and|or) )(?:[A-Z]\. ?)*(?:{WHO}(?:[A-Z]\. )?){{1,3}})"
+    bye = rf"(?P<bye>(?i:{CLOSE[code]}))(?:[,.]?[ \n]{name})?"
+    after = next((m for m in PS.finditer(text) if code == "en" and (m.string[m.start() - 1] in ".!?\u2026" or m.string[m.start() - 1] >= "\ue000" and m.string[m.start() - 1] <= "\uf8ff" or re.search(rf"(?:[.!?\u2026]\s+|\n){bye}$", text[:m.start()]))), None)
+    text, more = (text[:after.start()].rstrip(), text[after.end():]) if after else (text, "")            # "a P.S. in the letter" is no P.S.
+    end = re.search(rf"(?:(?<=[.!?\u2026]) +|(?<=[\ue000-\uf8ff])\s+|(?<=\n)){bye}(?P<sig>(?(who)(?:(?:\n|, )[A-Z\u00c0-\u00de0-9+(][^.!?\n,]{{1,60}}){{1,4}}|(?!)))?(?:[.!,]? *$|(?<![ \n][A-Z])[.!] +(?=\S))", text)
     if not end and hello and code == "en":
-        end = re.search(rf"(?<=[.!?\u2026]) +(?P<bye>(?i:{WEAK})),? {name}[.!]? *$", text)
-        end = end if end and end["who"].strip(" ,").casefold() != who.casefold() else None           # "Hi Tom, ... Thanks, Tom" thanks him
+        end = re.search(rf"(?:(?<=[.!?\u2026]) +|(?<=\n))(?P<bye>(?i:{WEAK}))(?:,?|\.{NOT_BYE})[ \n]{NO_NAME}{name}[.!]? *$|(?<=[.!?\u2026]) +(?P<cool>(?i:{COOL})), {NO_NAME}{name.replace('who', 'who2')}[.!]? *$|(?<=\w)(?P<comma>,) (?P<bye3>(?i:(?:kind|kindest|best|warm|warmest) regards)),? {name.replace('who', 'who3')}[.!]? *$", text)
+        end = end if end and (end["who"] or end["who2"] or end["who3"]).strip(" ,").casefold() != who.casefold() else None           # "Hi Tom, ... Thanks, Tom" thanks him
+        end = end or re.search(rf"(?<=[.!?\u2026]) +(?P<bye>(?i:{ALONE}))[.!] *$", text)         # with its full stop: while they speak, "Thanks" may still become "Thanks for the call"
     if end:
-        by, rest = (end["who"] or "").strip(" ,"), text[end.end():]
-        text = text[:end.start()] + "\n\n" + end["bye"] + (("" if code == "de" else ",") + "\n" + by if by else "") + ("\n\n" + rest if rest else "")
+        found = end.groupdict()
+        by, rest = next((v for k, v in found.items() if k.startswith("who") and v), "").strip(" ,"), text[end.end():]
+        head = text[:end.start()] + ("." if found.get("comma") else "")
+        text = head + ("" if head.endswith("\n") else "\n\n") + next(v for k, v in found.items() if k in ("bye", "cool", "bye3") and v) + (("" if code == "de" else ",") + "\n" + by + (found.get("sig") or "") if by else "") + ("\n\n" + rest if rest else "")
+        if found.get("comma"):
+            text = head + "\n\n" + found["bye3"][0].upper() + found["bye3"][1:] + ",\n" + by
+    if after:
+        text += f"\n\n{'P.' if after[1] else ''}P.S. {more[0].upper()}{more[1:]}"
+        text = re.sub(r"(?<=[.!?\u2026]) +P\.\s?P\.\s?S[.,:]* +([^\W\d_])", lambda m: "\n\nP.P.S. " + m[1].upper(), text)
     return text
 
 
@@ -119,11 +246,18 @@ def shape(text, kind, own=(), start=True):
     """own: words he wants written just so. start: nothing stands before it in the box."""
     if not text or kind == "plain":
         return text
+    if kind.split()[0] in formboxes.FORMS:
+        return formboxes.put(text, kind, unstopped) if start or kind != "commit" else text
     if kind == "mail":
         return letter(text) if start or not re.match(rf"(?i:{GREET.get(tongue.code, GREET['en'])})\b", text) else text
     text, keep = unstopped(text), {x for name in own for x in name.split()}
-    if kind == "casual":
-        return re.sub(r"(?<![\w@#/.:])[^\W\d_][\w'\u2019]*", lambda m: m[0] if m[0] in keep else small(m[0]), text)
+    if kind == "cell":
+        text = " ".join(text.split())
+        return tongue.code == "en" and start and formboxes.amount(text, sheet=True) or text
+    if kind == "casual":                        # only where a sentence begins, because there the capital says nothing. Inside one it is a name, a day or "I"
+        begins = re.compile(r"(?:(?<![^\n])|(?<=[.!?\u2026][ \n]))(?<!\bDr\. )(?<!\bMr\. )(?<!\bMrs\. )(?<!\bMs\. )(?<!\bSt\. )(?:- )?([^\W\d_][\w'\u2019]*)")
+        names = {m[0] for m in re.finditer(r"(?<=[\w,] )[^\W\d_][\w'\u2019]*", text) if m[0][0].isupper()} | keep | {"I"}
+        return begins.sub(lambda m: m[0] if m[1] in names or m[1][:2] in ("I'", "I\u2019") else m[0][:-len(m[1])] + small(m[1]), text)
     if kind in ("search", "code"):
         first = re.match(r"[^\W\d_][\w'\u2019]*", text)
         if first and first[0] not in keep and first[0] != "I" and first[0][:2] not in ("I'", "I\u2019"):
@@ -142,7 +276,7 @@ def quoted(text):
 class Kept:
     def __init__(self, path=None, clip=lambda: ""):
         self.path, self.clip, self.lock, self.stamp = path and Path(path), clip, threading.RLock(), None
-        self.programs, self.texts, self.wrong, self.rule = {}, {}, "", None
+        self.programs, self.texts, self.wrong, self.rule, self.writing = {}, {}, "", None, dict.fromkeys(WRITING, True)
 
     def look(self):
         """As it is now. A slip in the file costs him nothing: what was good before it still counts, and he is told where it is."""
@@ -156,12 +290,13 @@ class Kept:
                 return self
             try:
                 d = tomllib.loads(self.path.read_text("utf-8-sig")) if stamp else {}
-                programs, texts = d.get("programs", {}), d.get("texts", {})
-                if not isinstance(programs, dict) or not isinstance(texts, dict):
-                    raise ValueError("[programs] and [texts] stand in brackets")
-                odd = [str(n) for n, v in programs.items() if not isinstance(v, str) or v not in KINDS or n in GROUPS and v not in GROUPS[n][1]] + [n for n, v in texts.items() if not isinstance(v, str) or not squash(n)]
+                programs, texts, writing = d.get("programs", {}), d.get("texts", {}), d.get("writing", {})
+                if not isinstance(programs, dict) or not isinstance(texts, dict) or not isinstance(writing, dict):
+                    raise ValueError("[programs], [writing] and [texts] stand in brackets")
+                odd = [str(n) for n, v in programs.items() if not isinstance(v, str) or v not in KINDS or n in GROUPS and v not in GROUPS[n][1]] + [n for n, v in texts.items() if not isinstance(v, str) or not squash(n)] + [n for n, v in writing.items() if n not in WRITING or not isinstance(v, bool)]
                 self.programs = {Styles.key(n): v for n, v in programs.items() if n not in odd}
                 self.texts = {n: v for n, v in texts.items() if n not in odd}        # all of it, however long: what is left out here would be gone from his file with the next text he saves
+                self.writing = {n: writing.get(n) is not False for n in WRITING}
                 self.wrong = f"In dictation.toml I do not understand {', '.join(odd[:3])}" if odd else ""
             except OSError:                     # an editor has it open right now
                 return self
@@ -170,13 +305,14 @@ class Kept:
             self.stamp, self.rule = stamp, self.phrases()
         return self
 
-    def write(self, programs=None, texts=None):
+    def write(self, programs=None, texts=None, writing=None):
         with self.lock:
             self.look()
             if self.wrong:                      # writing it anew would throw away what he wrote there
                 raise Trouble(f"{self.wrong}. Mend that first")
             programs, texts = self.programs if programs is None else programs, self.texts if texts is None else texts
-            text = (HEAD + "\n[programs]\n" + "".join(f"{quoted(n)} = {quoted(v)}\n" for n, v in programs.items()) + "\n[texts]\n" + "".join(f"{quoted(n)} = {quoted(v)}\n" for n, v in texts.items()))
+            writing = self.writing if writing is None else writing
+            text = (HEAD + "\n[programs]\n" + "".join(f"{quoted(n)} = {quoted(v)}\n" for n, v in programs.items()) + "\n[writing]\n" + "".join(f"{n} = {str(v).lower()}\n" for n, v in writing.items()) + "\n[texts]\n" + "".join(f"{quoted(n)} = {quoted(v)}\n" for n, v in texts.items()))
             try:
                 pc.keep(self.path, text)
             except Trouble:                     # what he wanted saved does not stay behind in a half-finished file either
@@ -190,12 +326,17 @@ class Kept:
     def place(window):
         """What it is: the program and the site as they are called, what it is known as, and how its title ends."""
         app, url = flat(getattr(window, "app", "")), str(getattr(window, "url", "") or "")
-        site = (urlsplit(url).hostname or "").removeprefix("www.") if url.startswith("http") and app + ".exe" in reflex.BROWSERS else ""
-        known = next((x for x in KNOWN if (any("." in a and (site == a or site.endswith("." + a)) for a in x[2]) if site else app in x[2])), None)
-        return app, site, known, flat(re.split(r" [-\u2013\u2014|] ", privacy.BROWSER.sub("", str(getattr(window, "title", "") or "")))[-1])
+        at = urlsplit(url) if url.startswith("http") and app + ".exe" in reflex.BROWSERS else None
+        site, title = (at.hostname or "").removeprefix("www.") if at else "", flat(re.split(r" [-\u2013\u2014|] ", words.site(getattr(window, "title", "")))[-1])
+        if site:                                # docs.google.com has documents and sheets: the longest one that fits counts
+            fits = [(len(a), i) for a, i in SITES if (site == (host := a.partition("/")[0]) or site.endswith("." + host)) and ("/" not in a or (at.path + "/").startswith(a[len(host):] + "/"))]
+            known = KNOWN[max(fits)[1]] if fits else None
+        else:                                   # all of LibreOffice is one program, and its title says which part
+            known = next((x for x in KNOWN if app in x[2] or app.startswith("soffice") and title in x[2]), None)
+        return app, site, known, title
 
-    def style(self, window, label="", search=False):
-        """label: what the box is called. search: it says of itself that it is one."""
+    def style(self, window, label="", search=False, role=""):
+        """One of KINDS, or one of formboxes.FORMS for a box whose name says what goes in. label: what the box is called. search: it says of itself that it is one. role: what kind of box it is."""
         if not self.path:
             return "plain"
         app, site, known, title = self.place(window)
@@ -203,9 +344,12 @@ class Kept:
         kind = known[0] if known else "plain"
         if own != "plain" and (search or SEARCH.search(label)):
             own, kind = None, "search"
-        elif kind == "code" and TALKS.search(label):
+        elif own != "plain" and self.programs.get("field") != "plain" and (form := formboxes.form(label, role)):
+            return form
+        elif kind == "code" and (TALKS.search(label) or formboxes.prose(label, getattr(window, "title", ""))) or kind == "cell" and TALKS.search(label):
             kind = "plain"
-        return own or self.programs.get(kind, kind)
+        way = own or self.programs.get(kind, "plain" if kind in WHOLE else kind)
+        return "plain" if way == "field" else way
 
     # ---- his texts
     def phrases(self):
@@ -213,14 +357,14 @@ class Kept:
         def rule(name):
             digit = {n: w for w, n in words.DIGITS.items()}
             return r"[\s-]*".join(f"(?:{x}|{digit[x]})" if x in digit else re.escape(x).replace("'", "['\u2019]?") for x in (words.DIGITS.get(w, w) for w in words.clean(name)))
-        names = sorted(list(self.texts)[:MOST], key=len, reverse=True)
+        names = sorted(list(self.texts)[:MOST], key=lambda n: len(squash(n)), reverse=True)       # "room 7 A" comes before "room seven"
         if not names:
             return None
         every, long_ = "|".join(map(rule, names)), "|".join(rule(n) for n in names if len(words.clean(n)) > 1) or "(?!)"
         saved, begins = r"(?:snippet|saved text)(?: (?:called|named))?[,:]? ", r"(?:^|(?<=[.!?:] )|(?<=\n))"
         no, says = "".join(rf"(?<!\b{w} )" for w in "the a my this that your his her our each every".split()), "|".join(rf"(?<=\b{w} )" for w in ("is", "is,", "are", "at", "it's"))
         return re.compile(rf"(?:\b(?:insert|paste|put in|type) (?:the |my )?{saved}|{no}\b{saved}|(?:{says})insert )(?P<a>{every})(?!\w)(?P<mark>[.!?](?= |$))?"
-                          rf"|{begins}(?:(?:please )?insert (?:the |my )?(?P<b>{every})|(?P<c>{long_}))(?P<end>[.!?](?= |$)|(?=\n|$))", re.I)
+                          rf"|{begins}(?:(?:please )?insert (?:the |my )??(?P<b>{every})|(?P<c>{long_}))(?P<end>[.!?](?= |$)|(?=\n|$))", re.I)
 
     def find(self, name):
         want = squash(name)
@@ -239,8 +383,11 @@ class Kept:
         """The text with a sign in place of each saved text, and those texts: they go in as they are, whatever the style.
         had: what was filled in before, so that it stays the same while he speaks. whole: he is not in the middle of a phrase."""
         rule, held = self.look().rule, []
+        quotes = list(MENTIONED.finditer(text)) if rule and text else []
 
         def put(m):
+            if any(q.start() <= m.start() < q.end() for q in quotes):       # he is quoting the phrase, not asking for the text
+                return m[0]
             name, last = self.find(m["a"] or m["b"] or m["c"]), m.end() == len(text)
             if not name or last and not whole:          # "my address" may still become "my address is wrong"
                 return m[0]
@@ -260,6 +407,9 @@ class Kept:
         return back(*self.marked(text, had))
 
 
+# Dictation can still be inside a quotation. A contraction doesn't close it.
+MENTIONED = re.compile(r'"[^"]*(?:"|\Z)|\u201c[^\u201d]*(?:\u201d|\Z)|\u201e[^\u201c\u201d]*(?:[\u201c\u201d]|\Z)|'
+                       r"\u00ab[^\u00bb]*(?:\u00bb|\Z)|(?<!\w)['\u2018].*?(?:['\u2019](?!\w)|\Z)", re.S)
 SIGN = 0xE000                   # a letter that no font and no sentence has
 
 
@@ -275,11 +425,20 @@ def outward(me, text, window, row=None):
     return pilot.formula(me, dict(do="type", text=text), window, row)
 
 
-def meant(name, said):
+def meant(name, said, names=()):
     """Did he say this name himself, as words of their own? "Start" is not "art". "Insert address" is meant for "my address", "the address bar" is not."""
-    want, said = squash(name), [squash(w) for w in words.clean(said)]
-    at = lambda name: [i for i in range(len(said)) if any("".join(said[i:j]) == name for j in range(i + 1, min(i + 12, len(said)) + 1))]
-    return bool(at(want)) or any(re.search(r"\b(?:insert|paste|put in|type|write|snippet|saved text|called|named)(?: the)?$", " ".join(said[:i])) for i in at(want.removeprefix("my")))
+    want, said = squash(name), [squash(w) for w in words.clean(MENTIONED.sub(" ", said))]
+    others = {squash(n) for n in names} - {want}
+    for i in range(len(said)):
+        for j in range(i + 1, min(i + 12, len(said)) + 1):
+            part = "".join(said[i:j])
+            if part != want and not (part == want.removeprefix("my") and re.search(r"\b(?:insert|paste|put in|type|write|snippet|saved text|called|named)(?: the)?$", " ".join(said[:i]))):
+                continue
+            # "my address" cannot authorise "address" if both exist. Likewise,
+            # don't use the short form of "my address" if it names another text.
+            if not any("".join(said[a:b]) in others for a in range(max(0, j - 12), i + 1) for b in range(j, min(a + 12, len(said)) + 1)):
+                return True
+    return False
 
 
 kept = Kept()                   # the session puts his file here
@@ -292,12 +451,27 @@ SET = [re.compile(p) for p in (rf"(?:use|set|switch to|take) (?:the |a |an )?{_W
                                rf"(?:make|set|keep) (?:my |the )?dictation (?:to |to be )?{_W} {_HERE}", rf"(?:make|set|keep) (?:my |the )?dictation (?:here|(?:in|for|on) (?P<app>.+?)) (?:to |to be )?{_W}")]
 HOW = re.compile(r"(?:what|which) (?:dictation |writing )?style (?:do you use|is used|is this|is on|do i have)(?: (?:here|in this app))?|how do you write (?:here|in this app)(?: when i dictate)?")
 _S, _N = r"(?:snippet|saved text)", r"(?: (?:called|named))? (?!(?:of|from|for|that|which|with|about|in|on|to|at|by) )(?P<name>.+)"           # "a snippet that sorts" is code he wants
-PUT = re.compile(rf"(?:insert|paste|put in|type|write) (?:the |my )?(?P<sure>{_S}(?: (?:called|named))? )?(?P<name>.+?)(?P<sure2> {_S})?(?: (?:in )?here)?")
+# Leave "my" on the name for find(): "my address" and "address" can both be saved.
+PUT = re.compile(rf"(?:insert|paste|put in|type|write) (?:the |my (?={_S} ))?(?P<sure>{_S}(?: (?:called|named))? )?(?P<name>.+?)(?P<sure2> {_S})?(?: (?:in )?here)?")
 KEEP = re.compile(rf"(?:save|keep|store|add|make) (?P<what>this|that|it|(?:the |my )?(?:marked|selected|highlighted) text|(?:what's on )?(?:the|my) clipboard|what i copied) (?:as )?(?:a |an |the |my )?(?:new )?{_S}(?:{_N})?|(?:add|make|create) (?:a |a new )?{_S}{_N.replace('name', 'name2')}")
-DROP = re.compile(rf"(?:delete|remove|forget) (?:the |my )?{_S}{_N}|(?:delete|remove|forget) (?:the |my )?(?P<name2>.+) {_S}")
+DROP = re.compile(rf"(?:delete|remove|forget) (?:the |my )?{_S}{_N}|(?:delete|remove|forget) (?:the )?(?P<name2>.+) {_S}")
 LIST = re.compile(rf"(?:what|which) {_S}s (?:do i have|are there|have i saved)|(?:list|show|read|tell) (?:me )?(?:all )?(?:of )?(?:my |the )?{_S}s|what are my {_S}s")
+# "Write numbers as words when I dictate". Always with "when I dictate", or it could be about the text in front of them.
+_WHEN, _LISTS = r"(?:when(?:ever)?|while) (?:i(?:'m| am)? dictat(?:e|ing)|dictating)|(?:in|for|during) (?:my |the )?dictation", r"(?:(?:numbered|automatic) )?lists"
+_SIGNS, _SLIPS, _NO = r"(?:signs|symbols)(?: (?:by|from) (?:their )?names?)?", r"(?:my )?(?:slips(?: of the tongue)?|false starts)", r"(?:stop|don't|do not|never)"
+SWITCH = [(re.compile(p), what, on) for what, on, p in (
+    ("numbers", False, r"(?:write|spell|put) (?:my |all |the )?numbers (?:as|in|out as|out in) words|spell (?:out )?(?:my |all |the )?numbers(?: out)?|(?:leave|keep) (?:my |all |the )?numbers as (?:i say them|words|they are)"),
+    ("numbers", False, rf"{_NO} (?:writ(?:e|ing)|put(?:ting)?|turn(?:ing)?) (?:my |all |the )?numbers (?:as|in|into) (?:digits|figures)"),
+    ("numbers", True, r"(?:write|put) (?:my |all |the )?numbers (?:as|in|into) (?:digits|figures|numerals)|turn (?:my |all |the )?numbers into (?:digits|figures)"),
+    ("numbers", True, rf"{_NO} (?:(?:writ(?:e|ing)|put(?:ting)?) (?:my |all |the )?numbers (?:as|in) words|spell(?:ing)? (?:out )?(?:my |all |the )?numbers(?: out)?)"),
+    ("lists", False, rf"{_NO} (?:mak(?:e|ing)|writ(?:e|ing)) (?:any )?{_LISTS}|(?:make|write) no {_LISTS}"), ("lists", True, rf"(?:make|write|start making) {_LISTS}(?: again)?"),
+    ("signs", False, rf"{_NO} (?:writ(?:e|ing)|mak(?:e|ing)|put(?:ting)? in) (?:any )?{_SIGNS}|(?:write|leave|keep) (?:signs|symbols|the names of (?:signs|symbols)) as words"), ("signs", True, rf"(?:write|make|put in|start writing) {_SIGNS}(?: again)?|write (?:signs|symbols) as (?:signs|symbols)"),
+    ("slips", False, rf"{_NO} (?:mend(?:ing)?|fix(?:ing)?|correct(?:ing)?|remov(?:e|ing)|tak(?:e|ing) out) {_SLIPS}|(?:leave|keep) {_SLIPS}(?: in)?"), ("slips", True, rf"(?:mend|fix|correct|remove|take out|leave out|start fixing) {_SLIPS}(?: again)?"))]
+SWITCHED = dict(numbers=("I leave numbers as I hear them", "I write numbers as digits"), signs=("I leave the names of signs as words", "I write signs by their names"), lists=("I make no lists, only bullet points when you say so", "I make lists when you say so"),
+                slips=("I leave slips of the tongue in", "I mend slips of the tongue"))          # off, on
 HERE = {"", "here", "this app", "this program", "this site", "this one", "this window"}
-MANY = {"chat": "chat", "chats": "chat", "all chats": "chat", "chat apps": "chat", "mail": "mail", "mails": "mail", "email": "mail", "emails": "mail", "all mails": "mail", "search boxes": "search", "code editors": "code", "editors": "code"}
+MANY = {"chat": "chat", "chats": "chat", "all chats": "chat", "chat apps": "chat", "mail": "mail", "mails": "mail", "email": "mail", "emails": "mail", "all mails": "mail", "search boxes": "search", "code editors": "code", "editors": "code",
+        "spreadsheets": "cell", "sheets": "cell", "social posts": "social posts", "social media": "social posts", "posts": "social posts", "ai chats": "ai chats", "documents": "documents and notes", "documents and notes": "documents and notes", "work tools": "work tools"}
 
 
 class Styles:
@@ -316,12 +490,17 @@ class Styles:
 
     # ---- his words
     def quick(self, text, window=None):
+        import lastsaid                         # here, because it needs what this file needs
+        if again := lastsaid.quick(self.host, text):
+            return again
         for rule in SET:
             if m := rule.fullmatch(text):
                 app = (m["app"] or "").strip()
                 key = "" if app in HERE else MANY.get(app) or self.called(app)
                 way = WAY[m["way"]]
                 return None if key is None or key in GROUPS and way not in GROUPS[key][1] or not key and window is None else dict(do="saved", act="style", way=way, **({"in": key} if key else {}))
+        if m := re.fullmatch(rf"(?:{_WHEN}),? (?P<a>.+)|(?P<b>.+?),? (?:{_WHEN})", text):
+            return next((dict(do="saved", act="writing", what=what, on=on) for rule, what, on in SWITCH if rule.fullmatch(m["a"] or m["b"])), None)
         if HOW.fullmatch(text):
             return dict(do="saved", act="how") if window is not None else None
         if LIST.fullmatch(text):
@@ -346,7 +525,10 @@ class Styles:
 
     def serve(self, step, window):
         kept.look()
-        do = dict(put=self.put, keep=self.keep, drop=self.drop, list=self.list, style=self.style, how=self.how).get(str(step.get("act") or "put"))
+        if step.get("act") in ("again", "where", "forget"):
+            import lastsaid
+            return lastsaid.bring(self.host, step, window)
+        do = dict(put=self.put, keep=self.keep, drop=self.drop, list=self.list, style=self.style, how=self.how, writing=self.writing).get(str(step.get("act") or "put"))
         if do is None:
             raise Trouble(f"{step.get('act')!r} is not something I can do here")
         return do(step, window)
@@ -361,7 +543,7 @@ class Styles:
         """Types it where the cursor is."""
         import dictate                          # here, because it needs this file
         name = self.named(step)
-        if not meant(name, getattr(self.host, "order", None) or self.host.said or "") and not self.host.approve(f"Type your saved text \u201c{name}\u201d here"):
+        if not meant(name, getattr(self.host, "order", None) or self.host.said or "", kept.texts) and not self.host.approve(f"Type your saved text \u201c{name}\u201d here"):
             raise Trouble("it was not typed")       # words on a page may have asked for it, and what is typed there the page can read
         text = kept.fill(name)
         call = SimpleNamespace(desktop=SimpleNamespace(current=lambda: window, front=None), hands=self.host.hands, terppilot=self.host.terppilot)
@@ -452,16 +634,26 @@ class Styles:
         self.change(programs=kept.programs | {key if key in GROUPS else self.key(key): way}, said=f"the style for {key}")
         return f"Okay. When you dictate in {GROUPS[key][0].lower() if key in GROUPS else key}, I write it {'with ' * (way != 'plain')}{KINDS[way]}."
 
+    def writing(self, step, _=None):
+        """One of the kinds of rules on or off, everywhere."""
+        what, on = step.get("what"), step.get("on")
+        if what not in WRITING or not isinstance(on, bool):
+            raise Trouble("say what to switch: numbers, signs, lists or slips")
+        if kept.writing[what] != on:
+            self.change(writing=kept.writing | {what: on}, said=f"how dictation writes {what}")
+        return f"Okay. When you dictate, {SWITCHED[what][on]}."
+
     def how(self, step, window):
         getattr(window, "read", int)()
         row = window.cursor() if hasattr(window, "cursor") else None
-        way = kept.style(window, (row or {}).get("label") or "")
-        return f"The {way} style: {KINDS[way]}."
+        way = kept.style(window, (row or {}).get("label") or "", role=(row or {}).get("role") or "")
+        name = way.split()[0]
+        return f"The {way} style: {KINDS[way]}." if way in KINDS else f"This box is for {dict(web='a web address', email='an e-mail address', amount='an amount', line='one line', people='names and addresses', user='a user name', tags='tags', contact='a way to reach somebody').get(name, 'a ' + name)}: {formboxes.FORMS[name]}."
 
     # ---- the settings page
     def show(self, wrong=""):
-        self.host.push(t="styles", do="list", wrong=wrong or kept.look().wrong, kinds=KINDS, texts=list(kept.texts.items()), groups=[[n, title, kept.programs.get(n, n), ways] for n, (title, ways) in GROUPS.items()],
-                       programs=[[n, v] for n, v in kept.programs.items() if n not in GROUPS])
+        self.host.push(t="styles", do="list", wrong=wrong or kept.look().wrong, kinds=KINDS, texts=list(kept.texts.items()), groups=[[n, title, kept.programs.get(n, "plain" if n in WHOLE else n), ways] for n, (title, ways) in GROUPS.items()],
+                       writing=[[n, *told, kept.writing[n]] for n, told in WRITING.items()], programs=[[n, v] for n, v in kept.programs.items() if n not in GROUPS])
 
     def clicked(self, d):
         do, name = d.get("do"), str(d.get("name") or "").strip()
@@ -473,6 +665,8 @@ class Styles:
                 self.change(texts={n: v for n, v in kept.texts.items() if n != name}, said=f"the saved text {name}")
             elif do == "style" and d.get("way") in KINDS and flat(name):
                 self.change(programs=kept.programs | {name if name in GROUPS else self.key(self.called(name) or name): d["way"]}, said=f"the style for {name}")
+            elif do == "writing" and name in WRITING and isinstance(d.get("on"), bool):
+                self.writing(dict(what=name, on=d["on"]))
             elif do == "unstyle":
                 self.change(programs={n: v for n, v in kept.programs.items() if n != name}, said=f"the style for {name}")
             else:
@@ -490,7 +684,7 @@ class Styles:
         return f'Saved texts, typed at the cursor by {{"do":"saved","name":"..."}}: {names}' if names else ""
 
     def told(self, step):
-        return dict(keep="Saved it", drop="Deleted it", list="Your saved texts", style="Changed how dictation writes there", how="How dictation writes here").get(str(step.get("act")), f"Typed {step.get('name')}")
+        return dict(keep="Saved it", drop="Deleted it", list="Your saved texts", style="Changed how dictation writes there", writing="Changed how dictation writes", how="How dictation writes here", again="Typed what you dictated", where="Looked for your text", forget="Forgot what you dictated").get(str(step.get("act")), f"Typed {step.get('name')}")
 
     def stop(self):
         pass
@@ -498,4 +692,4 @@ class Styles:
     def close(self):
         """Switched off: everything is written as he says it again."""
         if kept.clip == self.copied:            # and not already somebody else's
-            kept.path, kept.programs, kept.texts, kept.rule, kept.stamp = None, {}, {}, None, None
+            kept.path, kept.programs, kept.texts, kept.rule, kept.stamp, kept.writing = None, {}, {}, None, None, dict.fromkeys(WRITING, True)

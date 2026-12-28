@@ -1,0 +1,30 @@
+name = "Bing"
+says = ["bing"]
+site = ["bing.com"]
+tried = false
+sources = ["https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json", "https://raw.githubusercontent.com/R74nCom/R74n-Main/HEAD/sitesearch/search_engines.js"]
+
+[[find]]
+say = ["web", "results"]
+url = "https://www.bing.com/search?q={}"
+main = true
+
+[[find]]
+say = ["images", "pictures"]
+url = "https://www.bing.com/images/search?q={}"
+
+[[find]]
+say = ["videos"]
+url = "https://www.bing.com/videos/search?q={}"
+
+[[find]]
+say = ["news"]
+url = "https://www.bing.com/news/search?q={}"
+
+[[find]]
+say = ["maps"]
+url = "https://www.bing.com/maps?q={}"
+
+[[find]]
+say = ["shopping", "products"]
+url = "https://www.bing.com/shop?q={}"

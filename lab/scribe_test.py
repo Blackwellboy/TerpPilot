@@ -1,10 +1,11 @@
 """ElevenLabs as the ears, against a stand-in server on this PC. Nothing goes out, no microphone, no window, no key.    python lab/scribe_test.py"""
-import asyncio, base64, sys, threading, time
+import asyncio, base64, os, sys, threading, time
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]; sys.stdout.reconfigure(encoding="utf-8")
 import numpy as np
 from aiohttp import web
+os.environ.setdefault("TERPPILOT_LAB", "scribe")
 import ears, page, scribe
 
 seen, mode, bad = [], dict(way="good"), 0
@@ -12,6 +13,8 @@ seen, mode, bad = [], dict(way="good"), 0
 
 async def server(request):
     ws = web.WebSocketResponse()
+    if mode["way"] == "sent on" and "again" not in request.query:
+        return web.Response(status=302, headers={"Location": f"http://localhost:{mode['port']}/?again=1"})
     if mode["way"] == "refused":
         return web.Response(status=401)
     await ws.prepare(request); seen.append(("open", request.headers.get("xi-api-key"), dict(request.query))); size = 0
@@ -22,6 +25,7 @@ async def server(request):
         if m["message_type"] == "update_keyterms":
             seen.append(("hints", m["keyterms"], size)); await ws.send_json(dict(message_type="keyterms_updated", keyterm_count=len(m["keyterms"]))); continue
         size += len(base64.b64decode(m["audio_base_64"]))
+        if mode.get("early"): await ws.send_json(dict(message_type="committed_transcript", text=mode.pop("early")))
         if m["commit"]:
             seen.append(("sound", size)); size = 0
             if mode["way"] == "silent": continue
@@ -30,6 +34,14 @@ async def server(request):
             if mode["way"] == "key": await ws.send_json(dict(message_type="auth_error", error="x")); continue
             if mode["way"] == "quota": await ws.send_json(dict(message_type="quota_exceeded", error="x")); continue
             if not ws.closed: await ws.send_json(dict(message_type="committed_transcript", text=mode.get("text", "Click Kubek.")))
+            if mode["way"] == "twice": await ws.send_json(dict(message_type="committed_transcript", text=mode.get("text")))
+            if mode["way"] == "goes": await ws.close(); break
+            if mode["way"] in ("leaves", "tells", "falls"):          # it answers, and some time later it ends the line by itself
+                await asyncio.sleep(.2)
+                if mode["way"] == "tells": await ws.send_json(dict(message_type="session_time_limit_exceeded", error="x"))
+                if mode["way"] == "falls": request.transport.abort()
+                else: await ws.close()
+                break
     return ws
 
 
@@ -55,19 +67,48 @@ def once(s, names=lambda: ["Kubek"]):
     return s.end()
 
 
+def while_opening(s):
+    usual, names = s.open, ["Marlo"]
+    async def slow():
+        await asyncio.sleep(.1)
+        names.clear()                    # he went to a private window
+        return await usual()
+    s.open = slow
+    try:
+        seen.clear(); once(s, lambda: [*scribe.OWN, *names])
+        check("the window became private while the line was opening", seen[0][:2] == ("hints", list(scribe.OWN)), seen[:1])
+    finally:
+        s.open = usual
+
+
 got = scribe.hints(["MARLO - KUBEK", "Marlo - River's End", page.Typed("my private note"), "someone@example.com", "sk-ant-api03-" + "a" * 40, "4111 1111 1111 1111", "https://x.com/abc", "Marlo", "a sentence that is much too long to be a name of anything"])
 check("hints", got == ["TerpPilot", "Terp", "Marlo", "Kubek", "River's End"], got)
 many = scribe.hints([f"Song number {chr(65 + i // 26)}{chr(97 + i % 26)}{'xyz' * 3}" for i in range(400)]); check("never more than they take", len(many) <= 100 and sum(map(len, many)) <= 1000, (len(many), sum(map(len, many))))
 s = new(); check("his words", once(s) == "Click Kubek.", f"{1000 * s.took:.0f} ms"); check("the hints come before the sound", [x[0] for x in seen] == ["open", "hints", "sound"] and seen[1][1:] == (["Kubek"], 0)); check("all of the sound", seen[2][1] == 30 * 512 * 2)
 seen.clear(); once(s); check("the same line, the same hints are not told twice", [x[0] for x in seen] == ["sound"])
+while_opening(s)
 seen.clear(); once(s, lambda: time.sleep(.15) or ["Marlo"]); check("a slow page is waited for", seen[0][:2] == ("hints", ["Marlo"]) and seen[0][2] == 0)
 seen.clear(); once(s, lambda: time.sleep(2) or ["Wrong"]); check("a very slow page: no hints rather than old ones", seen[0][:2] == ("hints", ["TerpPilot", "Terp"]), seen[:1])
 mode["text"] = "(laughs) Open YouTube."; check("noises are no words", once(s) == "Open YouTube.", s.failed); mode.pop("text")
 mode["way"] = "late"; t = time.perf_counter(); check("too late: None", once(s) is None and time.perf_counter() - t < 1.1); mode["way"], mode["text"] = "good", "Next one."; check("late words are never taken for the next ones", once(s) == "Next one."); mode.pop("text")
 s.begin(frames, lambda: []); s.drop(); check("a dropped noise, then a request", once(s) == "Click Kubek.")
 mode["way"] = "cut"; check("hung up: None", once(s) is None); mode["way"] = "good"; check("and back again", once(s) == "Click Kubek.")
+# whose words: an answer belongs to one phrase, whatever else is on the line
+def wrote(text, way="good", **more):
+    mode.update(way=way, text=text, **more)
+    try: return once(s)
+    finally: mode.update(way="good"); mode.pop("text")
+got = [wrote("First.", "twice")]; time.sleep(.05); got += [wrote("Second."), wrote("Third.")]; check("whose words: an answer that came twice is not the answer to the next phrase, and nothing after it is one behind", got == ["First.", "Second.", "Third."], got)
+got = [wrote("send it.", early="Do not"), wrote("Next one.")]; check("whose words: half of them came too early: this PC's count, not \"send it\", and the next are his next", got == [None, "Next one."], got)
+got = [wrote("One.", "goes")]; time.sleep(.1); got += [wrote("Two.")]; check("whose words: it hung up between two phrases, and nobody notices", got == ["One.", "Two."], got)
+got = [wrote(None), wrote("")]; check("whose words: null is no answer, and nothing is one", got == [None, ""], got)
+for text in ("Call (415) 555-0123.", "Send it (but not to Bob).", "Send it (cancel that).", "(stop)", "Verstuur het (niet nu)", "送って（送らないで）", "Post that (don't send it yet).", "Schick es (nicht an Bob).", "Play it (the live one)", "Pay it (up to a hundred and fifty dollars)", "Delete the file(s)", "Open :) please"): check(f"whose words: his own in brackets stay: {text}", wrote(text) == text)
+for text, want in (("Open it (laughs).", "Open it."), ("Well (sighs), send it.", "Well, send it."), ("[phone ringing] Hello", "Hello"), ("（笑）開いて", "開いて"), ("[no speech]", "")): check(f"whose words: a noise in brackets goes: {text}", wrote(text) == want)
+mode["way"] = "leaves"; once(s); time.sleep(.6); mode["way"] = "good"; seen.clear(); got = once(s); check("hung up while nobody spoke: the next sentence goes over a new line", got == "Click Kubek." and [x[0] for x in seen] == ["open", "hints", "sound"], (got, seen, s.failed))
+mode["way"] = "tells"; once(s); time.sleep(.6); mode["way"] = "good"; check("or it said that the time is up, and then hung up", (got := once(s)) == "Click Kubek.", (got, s.failed)); mode["way"] = "falls"; once(s); time.sleep(.6); mode["way"] = "good"; check("or the connection was gone without a word", (got := once(s)) == "Click Kubek.", (got, s.failed))
 mode["way"] = "quota"; check("no credits: None", once(s) is None); t = time.perf_counter(); check("then it is not asked at every sentence", once(s) is None and time.perf_counter() - t < .1)
 mode["way"] = "refused"; s = new(); check("wrong key: None, and it says so", once(s) is None and "does not accept the key" in s.trouble() and "test-key" not in s.failed + s.trouble(), s.failed)
+seen.clear(); mode["way"] = "sent on"; s = new(); check("sent on to another address: neither the key nor his voice goes there", once(s) is None and not seen and "another address" in (s.failed or ""), (seen, s.failed))
 mode["way"] = "good"
 
 
@@ -125,7 +166,7 @@ page.modern, at, privacy.program = lambda hwnd: True, dict(names=["Kubek", "Chas
 page.labels = lambda hwnd, inside=False: at["names"] + ([] if inside else ["Account overview", "Money folder"])         # the browser around the page: another tab and a bookmark
 page.address = lambda hwnd: at["url"] if not at.get("next") else at["next"].pop(0)
 class Desk:
-    front, private, inside = 7, desktop.Desktop.private, desktop.Desktop.inside
+    front, shy, inside = 7, desktop.Desktop.private, desktop.Desktop.inside
     def names(s, front): return page.labels(front)
 def named(far=True, **k):
     at.update(k); a = likely.Around(Desk()); a.far = far; a.look(); time.sleep(.05); got = a.hints(); at.pop("next", None); return got
@@ -141,7 +182,6 @@ check("names: none of a site that he has just made private", before == own + ["K
 check("names: with ears on this PC nothing is prepared for sending", named(far=False) == own); privacy.names = was; folder.cleanup()
 
 # the setup says ElevenLabs, and there is no key: this PC's model is loaded, and once more when it fails
-import os
 key, loads = os.environ.pop(scribe.KEY, None), []; told.clear(); ears.load = lambda use, *a: loads.append(use) or Local()
 n = ears.Ears(lambda *a: heard.append((a[0], n.best)), None, want=dict(use="elevenlabs", device="auto"), tell=lambda *a: told.append(a)); n.up.wait(5)
 check("ears: no key, so this PC's model hears, and he is told", loads == ["auto"] and n.model and not n.far and "no ElevenLabs key" in told[0][0], (loads, told))

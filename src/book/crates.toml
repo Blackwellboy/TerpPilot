@@ -1,0 +1,49 @@
+name = "crates.io"
+says = ["crates io", "crates dot io"]
+site = ["crates.io"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://raw.githubusercontent.com/rust-lang/crates.io/main/svelte/src/routes/search/+page.ts",
+  "https://raw.githubusercontent.com/rust-lang/crates.io/main/svelte/src/routes/dashboard/+page.svelte",
+  "https://raw.githubusercontent.com/rust-lang/crates.io/main/svelte/src/routes/me/following/+page.ts",
+  "https://raw.githubusercontent.com/rust-lang/crates.io/main/svelte/src/routes/settings/tokens/+page.svelte",
+  "https://raw.githubusercontent.com/rust-lang/crates.io/main/svelte/src/routes/settings/profile/+page.svelte",
+  "https://raw.githubusercontent.com/rust-lang/crates.io/main/svelte/src/routes/crates/+page.ts",
+  "https://raw.githubusercontent.com/rust-lang/crates.io/main/svelte/src/routes/categories/+page.svelte",
+  "https://raw.githubusercontent.com/rust-lang/crates.io/main/svelte/src/routes/keywords/+page.svelte",
+]
+note = "crates.io/crates/NAME is a crate; behind it /versions, /reverse_dependencies and /docs, its documentation."
+
+[[place]]
+say = ["dashboard"]
+url = "https://crates.io/dashboard"
+
+[[place]]
+say = ["followed crates", "crates i follow"]
+url = "https://crates.io/me/following"
+
+[[place]]
+say = ["api tokens", "tokens"]
+url = "https://crates.io/settings/tokens"
+
+[[place]]
+say = ["profile settings"]
+url = "https://crates.io/settings/profile"
+
+[[place]]
+say = ["all crates", "crate list"]
+url = "https://crates.io/crates"
+
+[[place]]
+say = ["categories"]
+url = "https://crates.io/categories"
+
+[[place]]
+say = ["keywords"]
+url = "https://crates.io/keywords"
+
+[[find]]
+main = true
+say = ["crates", "packages"]
+url = "https://crates.io/search?q={}"

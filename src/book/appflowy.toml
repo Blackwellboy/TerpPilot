@@ -1,0 +1,36 @@
+name = "AppFlowy"
+exe = ["appflowy.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/AppFlowy-IO/AppFlowy/main/frontend/appflowy_flutter/lib/workspace/presentation/home/hotkeys.dart",
+  "https://raw.githubusercontent.com/AppFlowy-IO/AppFlowy/main/frontend/appflowy_flutter/lib/workspace/presentation/command_palette/command_palette.dart",
+  "https://raw.githubusercontent.com/AppFlowy-IO/AppFlowy/main/frontend/scripts/windows_installer/inno_setup_config.iss",
+]
+note = "Ctrl+o does not open a file here: it goes to the next space. Ctrl+p does not print: it opens the search over all pages, and pressed again it shuts it. Ctrl+w shuts the tab."
+
+[[do]]
+say = ["toggle the page search", "switch the page search"]
+keys = "ctrl+p"
+told = "Switched the page search"
+toggle = true
+
+[[do]]
+say = ["make a new page", "create a new page", "add a new page"]
+keys = "ctrl+n"
+told = "Made a new page"
+
+[[do]]
+say = ["rename this page", "rename the page"]
+keys = "f2"
+told = "Opened the name of this page"
+
+[[do]]
+say = ["go to the next space", "switch to the next space"]
+keys = "ctrl+o"
+told = "Went to the next space"
+
+[[do]]
+say = ["toggle dark mode", "switch the theme", "toggle the theme"]
+keys = "ctrl+shift+l"
+told = "Switched between light and dark"
+toggle = true

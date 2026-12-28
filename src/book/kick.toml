@@ -1,0 +1,5 @@
+name = "Kick"
+site = ["kick.com"]
+tried = false
+sources = ["https://github.com/yt-dlp/yt-dlp/blob/master/yt_dlp/extractor/kick.py", "https://github.com/futo-org/grayjay-plugin-kick/blob/master/KickScript.js"]
+note = "kick.com/NAME is the live stream of a channel, /NAME/videos past streams, /NAME/clips its clips, /popout/NAME/chat the chat alone."

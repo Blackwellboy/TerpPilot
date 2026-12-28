@@ -1,0 +1,28 @@
+name = "keeps"
+about = "Counts things you name, such as coffees, and keeps the counts on this PC."
+author = "your name"
+version = "0.1"
+
+# Nothing: a file in its own folder needs no permission. "private" would keep what it says out of TerpPilot's logs.
+may = []
+
+# Sentences to score it with. do is the step the planner should choose first, or "" when this add-on should stay out of it.
+[[try]]
+say = "Count one more coffee."
+do = "keeps"
+
+[[try]]
+say = "How many coffees have I counted so far?"
+do = "keeps"
+
+[[try]]
+say = "I just did another push-up, add it to my count."
+do = "keeps"
+
+[[try]]
+say = "How many people live in Norway?"
+do = ""
+
+[[try]]
+say = "Count the words in this document."
+do = ""

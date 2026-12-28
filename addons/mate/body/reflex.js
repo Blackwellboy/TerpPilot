@@ -5,7 +5,8 @@
    s.ways   the cells it can step to now: {x, y, z, drop, lava, water, loose, seen: by a skeleton, out: how far from a creeper one gets that way, up: straight up in water}
    s.open   the cells beside and over it that nothing fills, s.above: something that falls hangs over its head
    s.mobs   {name, x, y, z, far, sees}      s.water: the nearest water, if any      s.next: what it is about to do anyway. A dig in it says holds: lava behind it, and stair: one block of headroom for a step up, and leaf: leaves over firm ground
-   s.bag, s.tool {name, left}, s.free: empty places in the bag, s.sky: nothing over it, s.night, s.light 0-15, s.idle: seconds without getting on, s.halt, s.resting */
+   s.bag, s.tool {name, left}, s.free: empty places in the bag, s.sky: nothing over it, s.night, s.light 0-15, s.idle: seconds without getting on, s.halt, s.resting
+   s.out: it is with him or on something that brings both in, so no walls round itself, s.guard: it watches over him, s.hidden: it is inside its closed house */
 
 const NAMES = ['', 'air', 'lava', 'footing', 'creeper', 'hurt', 'arrows', 'halt', 'fight', 'hungry', 'night', 'stuck', 'bag', 'dark']
 const BLOCKS = ['cobblestone', 'dirt', 'planks'], FOOD = ['bread', 'apple'], JUNK = ['sand', 'dirt', 'cobblestone'], ANGRY = new Set(['creeper', 'skeleton', 'zombie', 'spider'])
@@ -16,7 +17,7 @@ const step = w => ({ do: 'step', to: { x: w.x, y: w.y, z: w.z } })
 const least = (list, f) => list.reduce((a, b) => a === null || f(b) < f(a) ? b : a, null)
 const from = (s, m) => { const w = least(s.ways.filter(firm), w => -(w.out ?? away(w, m))); return w && (w.out ?? away(w, m)) > away(s.me, m) + .2 ? step(w) : null }      // out: how far one gets that way, where the world knows it
 const toward = (s, m) => least(s.open, o => away(o, m))
-const block = (s, at) => at && first(s.bag, BLOCKS) ? { do: 'place', what: first(s.bag, BLOCKS), at: { x: at.x, y: at.y, z: at.z } } : null
+const block = (s, at, dirt) => at && first(s.bag, BLOCKS) ? { do: 'place', what: dirt ? 'dirt' : first(s.bag, BLOCKS), at: { x: at.x, y: at.y, z: at.z } } : null
 
 const RULES = [null,
   s => {                                            // 1 it is about to drown
@@ -39,7 +40,7 @@ const RULES = [null,
     if (n.do === 'step') {
       const w = s.ways.find(w => w.x === n.to.x && w.y === n.to.y && w.z === n.to.z)
       if (w && w.lava) return { do: 'again', why: 'lava' }
-      if (w && w.drop > 3) return { do: 'again', why: 'a drop' }
+      if (w && w.drop > 3 && !w.water) return { do: 'again', why: 'a drop' }
       if (w && w.loose) return { do: 'again', why: 'falling sand' }
     }
     return null
@@ -61,7 +62,7 @@ const RULES = [null,
   },
   s => {                                            // 6 arrows: out of its sight
     const m = s.mobs.find(m => m.name === 'skeleton' && m.sees && m.far < 16)
-    if (!m) return null
+    if (!m || s.guard && s.me.hp > 10) return null          // on guard it goes for him instead
     if (m.far < 2.5) return { do: 'hit', id: m.id }
     const w = least(s.ways.filter(w => firm(w) && !w.seen), w => -away(w, m))
     return w ? step(w) : block(s, toward(s, m)) || from(s, m)
@@ -78,9 +79,9 @@ const RULES = [null,
     return what ? { do: 'eat', what } : null
   },
   s => {                                            // 10 night, and nothing over its head. Going in is as good as a wall, and to him it comes at any hour
-    if (!s.night || !s.sky && !s.resting || s.next?.inside || s.next?.him) return null
+    if (!s.night || !s.sky && !s.resting || s.next?.inside || s.next?.him || s.out || s.hidden) return null
     if (!s.open.length) return { do: 'still' }
-    return block(s, s.open[0])
+    return block(s, s.open[0], s.bag.dirt > 8)          // with dirt if it has it: in the morning it is out again at once, and stone is what he wants to build with
   },
   s => s.idle >= 10 ? { do: 'again', why: 'no way on' } : null,
   s => {                                            // 12 a tool that is about to break, and a bag that is full

@@ -35,6 +35,7 @@ if [[ -n "$revision" ]]; then
 fi
 cp build/TerpPilot.icns "$app/Contents/Resources/TerpPilot.icns"
 cp ../LICENSE ../NOTICE "$app/Contents/Resources/"
+cp -R Support/fr.lproj "$app/Contents/Resources/"
 strip -x "$app/Contents/MacOS/TerpPilot"
 
 if [[ -n "${SIGN_ID:-}" ]]; then

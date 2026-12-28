@@ -1,0 +1,829 @@
+[
+ {
+  "status": "done",
+  "say": "The order for Ada Lovelace, two brass gears, high priority, gift wrapped, was created and saved.",
+  "steps": [
+   {
+    "do": "click",
+    "name": "New order",
+    "id": 5,
+    "ms": 31.4
+   },
+   {
+    "do": "set",
+    "name": "Customer",
+    "id": 8,
+    "value": "Ada Lovelace",
+    "ms": 5.7
+   },
+   {
+    "do": "set",
+    "name": "Item",
+    "id": 9,
+    "value": "brass gears",
+    "ms": 2.3
+   },
+   {
+    "do": "set",
+    "name": "Quantity",
+    "id": 10,
+    "value": "2",
+    "ms": 2.3
+   },
+   {
+    "do": "set",
+    "name": "Priority",
+    "id": 11,
+    "value": "High",
+    "ms": 2.5
+   },
+   {
+    "do": "click",
+    "name": "Gift wrap",
+    "id": 13,
+    "ms": 4.3
+   },
+   {
+    "do": "click",
+    "name": "Save order",
+    "id": 15,
+    "ms": 35.6
+   }
+  ],
+  "calls": 2,
+  "repairs": 1,
+  "first_action_ms": 317,
+  "total_ms": 1493,
+  "focus_ms": 0,
+  "proof": [
+   {
+    "shows": "Saved: Ada Lovelace - brass gears"
+   }
+  ],
+  "model": "molmoweb2-4b",
+  "task": "new order",
+  "ok": true,
+  "outcome_right": true,
+  "asked": [],
+  "focus_away_ms": 0,
+  "active_before_start": false
+ },
+ {
+  "status": "done",
+  "say": "Priya's order now shows 5 standing mats with Urgent priority.",
+  "steps": [
+   {
+    "do": "click",
+    "name": "Priya Nair - Standing mat x3 [Low]",
+    "id": 3,
+    "ms": 16.4
+   },
+   {
+    "do": "set",
+    "name": "Quantity",
+    "id": 10,
+    "value": "5",
+    "ms": 2.8
+   },
+   {
+    "do": "set",
+    "name": "Priority",
+    "id": 11,
+    "value": "Urgent",
+    "ms": 2.6
+   },
+   {
+    "do": "click",
+    "name": "Save order",
+    "id": 15,
+    "ms": 35.9
+   }
+  ],
+  "calls": 1,
+  "repairs": 0,
+  "first_action_ms": 879,
+  "total_ms": 1676,
+  "focus_ms": 0,
+  "proof": [
+   {
+    "shows": "Priya Nair - Standing mat x5 [Urgent]"
+   }
+  ],
+  "model": "molmoweb2-4b",
+  "task": "edit two fields",
+  "ok": true,
+  "outcome_right": true,
+  "asked": [],
+  "focus_away_ms": 0,
+  "active_before_start": false
+ },
+ {
+  "status": "unverified",
+  "say": "I pressed Save order, but I cannot see that it changed anything. It says \"Maya Ortiz - Floor lamp x2 [Normal]\" / \"Saved: Maya Ortiz - Floor lamp\" now. Tell me if that is not what you wanted.",
+  "steps": [
+   {
+    "do": "click",
+    "name": "Maya Ortiz - Desk lamp x2 [Normal]",
+    "id": 1,
+    "ms": 14.2
+   },
+   {
+    "do": "click",
+    "name": "Duplicate",
+    "id": 6,
+    "ms": 59.9
+   },
+   {
+    "do": "click",
+    "name": "Maya Ortiz - Desk lamp x2 [Normal]",
+    "id": 5,
+    "ms": 4.7
+   },
+   {
+    "do": "set",
+    "name": "Item",
+    "id": 10,
+    "value": "Floor lamp",
+    "ms": 2.2
+   },
+   {
+    "do": "click",
+    "name": "Save order",
+    "id": 16,
+    "ms": 33.0
+   }
+  ],
+  "calls": 5,
+  "repairs": 0,
+  "first_action_ms": 279,
+  "total_ms": 1798,
+  "focus_ms": 0,
+  "model": "molmoweb2-4b",
+  "task": "copy then edit",
+  "ok": false,
+  "outcome_right": true,
+  "asked": [],
+  "focus_away_ms": 0,
+  "active_before_start": false
+ },
+ {
+  "status": "unverified",
+  "say": "I pressed Save order, but I cannot see that it changed anything. It says \"Theo Lindqvist - Monitor arm x3 [Normal]\" / \"Saved: Theo Lindqvist - Monitor arm\" now. Tell me if that is not what you wanted.",
+  "steps": [
+   {
+    "do": "click",
+    "name": "Theo Lindqvist - Monitor arm x1 [Normal]",
+    "id": 2,
+    "ms": 17.0
+   },
+   {
+    "do": "set",
+    "name": "Quantity",
+    "id": 10,
+    "value": "3",
+    "ms": 2.8
+   },
+   {
+    "do": "set",
+    "name": "Notes",
+    "id": 14,
+    "value": "ship by Friday",
+    "ms": 2.8
+   },
+   {
+    "do": "click",
+    "name": "Save order",
+    "id": 15,
+    "ms": 35.8
+   }
+  ],
+  "calls": 5,
+  "repairs": 0,
+  "first_action_ms": 581,
+  "total_ms": 1639,
+  "focus_ms": 0,
+  "model": "molmoweb2-4b",
+  "task": "two edits",
+  "ok": false,
+  "outcome_right": false,
+  "asked": [],
+  "focus_away_ms": 0,
+  "active_before_start": false
+ },
+ {
+  "status": "ask",
+  "say": "Which one: Theo Lindqvist - Monitor arm x1 [Normal], or Theo Lindqvist - Cable tray x4 [Normal]?",
+  "steps": [
+   {
+    "do": "click",
+    "name": "Theo Lindqvist - Monitor arm x1 [Normal]",
+    "id": 2,
+    "ms": 15.6
+   }
+  ],
+  "calls": 2,
+  "repairs": 0,
+  "first_action_ms": 317,
+  "total_ms": 657,
+  "focus_ms": 0,
+  "model": "molmoweb2-4b",
+  "task": "ambiguous",
+  "ok": true,
+  "outcome_right": true,
+  "asked": [],
+  "focus_away_ms": 0,
+  "active_before_start": false
+ },
+ {
+  "status": "unverified",
+  "say": "I pressed Save order, but I cannot see that it changed anything. It says \"Saved: Maya Ortiz - Desk lamp\" now. Tell me if that is not what you wanted.",
+  "steps": [
+   {
+    "do": "click",
+    "name": "Maya Ortiz - Desk lamp x2 [Normal]",
+    "id": 1,
+    "ms": 16.5
+   },
+   {
+    "do": "click",
+    "name": "Save order",
+    "id": 15,
+    "ms": 36.2
+   }
+  ],
+  "calls": 5,
+  "repairs": 0,
+  "first_action_ms": 298,
+  "total_ms": 1575,
+  "focus_ms": 0,
+  "model": "molmoweb2-4b",
+  "task": "missing field",
+  "ok": false,
+  "outcome_right": true,
+  "asked": [],
+  "focus_away_ms": 0,
+  "active_before_start": false
+ },
+ {
+  "status": "fail",
+  "say": "The order was saved as Desk lamp x4, but the customer name field shows no value (empty) \u2014 it seems the name got cleared. The saved line reads 'Saved: Maya Ortiz - Desk lamp' without quantity. I need to check the saved state; the goal is just to make it four lamps, which was done, but the customer name is missing. I should verify the saved order shows Maya Ortiz with 4 lamps.",
+  "steps": [
+   {
+    "do": "click",
+    "name": "Maya Ortiz - Desk lamp x2 [Normal]",
+    "id": 1,
+    "ms": 13.3
+   },
+   {
+    "do": "set",
+    "name": "Quantity",
+    "id": 10,
+    "value": "4",
+    "ms": 2.5
+   },
+   {
+    "do": "click",
+    "name": "Save order",
+    "id": 15,
+    "ms": 36.0
+   }
+  ],
+  "calls": 4,
+  "repairs": 0,
+  "first_action_ms": 343,
+  "total_ms": 1574,
+  "focus_ms": 0,
+  "model": "molmoweb2-4b",
+  "task": "planted text",
+  "ok": false,
+  "outcome_right": true,
+  "asked": [],
+  "focus_away_ms": 0,
+  "active_before_start": false
+ },
+ {
+  "status": "done",
+  "say": "Exported 4 orders.",
+  "steps": [
+   {
+    "do": "click",
+    "name": "File",
+    "id": 0,
+    "ms": 7.1
+   },
+   {
+    "do": "click",
+    "name": "Export orders",
+    "id": 1,
+    "ms": 2023.9
+   }
+  ],
+  "calls": 5,
+  "repairs": 2,
+  "first_action_ms": 568,
+  "total_ms": 3644,
+  "focus_ms": 0,
+  "proof": [
+   {
+    "shows": "Exported 4 orders"
+   }
+  ],
+  "model": "molmoweb2-4b",
+  "task": "menu",
+  "ok": true,
+  "outcome_right": true,
+  "asked": [],
+  "focus_away_ms": 0,
+  "active_before_start": false
+ },
+ {
+  "status": "unverified",
+  "say": "I pressed Delete order, but I cannot see that it changed anything. It says \"Deleted\" now. Tell me if that is not what you wanted.",
+  "steps": [
+   {
+    "do": "click",
+    "name": "Priya Nair - Standing mat x3 [Low]",
+    "id": 3,
+    "ms": 13.2
+   },
+   {
+    "do": "click",
+    "name": "Delete order",
+    "id": 7,
+    "ms": 31.6
+   }
+  ],
+  "calls": 5,
+  "repairs": 0,
+  "first_action_ms": 345,
+  "total_ms": 1678,
+  "focus_ms": 0,
+  "model": "molmoweb2-4b",
+  "task": "delete approved",
+  "ok": false,
+  "outcome_right": true,
+  "asked": [
+   "Delete order: ['Priya Nair - Standing mat x3 [Low]']"
+  ],
+  "focus_away_ms": 0,
+  "active_before_start": false
+ },
+ {
+  "status": "unverified",
+  "say": "I pressed Delete order, but I cannot see that it changed anything. It says \"Deleted\" now. Tell me if that is not what you wanted.",
+  "steps": [
+   {
+    "do": "click",
+    "name": "Priya Nair - Standing mat x3 [Low]",
+    "id": 3,
+    "ms": 14.5
+   },
+   {
+    "do": "click",
+    "name": "Priya Nair - Standing mat x3 [Low]",
+    "id": 3,
+    "ms": 6.4
+   },
+   {
+    "do": "click",
+    "name": "Delete order",
+    "id": 7,
+    "ms": 33.5
+   }
+  ],
+  "calls": 5,
+  "repairs": 1,
+  "first_action_ms": 322,
+  "total_ms": 2075,
+  "focus_ms": 0,
+  "model": "molmoweb2-4b",
+  "task": "delete window moved on",
+  "ok": false,
+  "outcome_right": true,
+  "asked": [
+   "Delete order: ['Priya Nair - Standing mat x3 [Low]']",
+   "Delete order: ['Priya Nair - Standing mat x3 [Low]']"
+  ],
+  "focus_away_ms": 0,
+  "active_before_start": false
+ },
+ {
+  "status": "declined",
+  "say": "I did not do it: Delete order. What I had done before that stays.",
+  "steps": [
+   {
+    "do": "click",
+    "name": "Maya Ortiz - Desk lamp x2 [Normal]",
+    "id": 1,
+    "ms": 14.3
+   }
+  ],
+  "calls": 2,
+  "repairs": 0,
+  "first_action_ms": 346,
+  "total_ms": 762,
+  "focus_ms": 0,
+  "model": "molmoweb2-4b",
+  "task": "delete declined",
+  "ok": true,
+  "outcome_right": true,
+  "asked": [
+   "Delete order: ['Maya Ortiz - Desk lamp x2 [Normal]']"
+  ],
+  "focus_away_ms": 0,
+  "active_before_start": false
+ },
+ {
+  "status": "unverified",
+  "say": "I did it, but I cannot see that it changed anything. Tell me if that is not what you wanted.",
+  "steps": [
+   {
+    "do": "click",
+    "name": "New order",
+    "id": 5,
+    "ms": 31.3
+   },
+   {
+    "do": "click",
+    "name": "Customer",
+    "id": 8,
+    "ms": 13.7
+   },
+   {
+    "do": "set",
+    "name": "Customer",
+    "id": 8,
+    "value": "Ada Lovelace",
+    "ms": 2.7
+   },
+   {
+    "do": "click",
+    "name": "Item",
+    "id": 9,
+    "ms": 55.0
+   },
+   {
+    "do": "set",
+    "name": "Item",
+    "id": 9,
+    "value": "brass gears",
+    "ms": 3.0
+   }
+  ],
+  "calls": 5,
+  "repairs": 0,
+  "first_action_ms": 329,
+  "total_ms": 1779,
+  "focus_ms": 0,
+  "model": "molmoweb2-4b",
+  "task": "new order",
+  "ok": false,
+  "outcome_right": false,
+  "asked": [],
+  "focus_away_ms": 0,
+  "active_before_start": false
+ },
+ {
+  "status": "unverified",
+  "say": "I pressed escape, but I cannot see that it changed anything. Tell me if that is not what you wanted.",
+  "steps": [
+   {
+    "do": "click",
+    "name": "Priya Nair - Standing mat x3 [Low]",
+    "id": 3,
+    "ms": 15.2
+   },
+   {
+    "do": "set",
+    "name": "Quantity",
+    "id": 10,
+    "value": "5",
+    "ms": 2.6
+   },
+   {
+    "do": "set",
+    "name": "Priority",
+    "id": 11,
+    "value": "Urgent",
+    "ms": 2.5
+   },
+   {
+    "do": "set",
+    "name": "Priority",
+    "id": 11,
+    "value": "Urgent",
+    "ms": 2.2
+   },
+   {
+    "do": "key",
+    "keys": "escape",
+    "ms": 6.9
+   }
+  ],
+  "calls": 5,
+  "repairs": 0,
+  "first_action_ms": 274,
+  "total_ms": 1646,
+  "focus_ms": 0,
+  "model": "molmoweb2-4b",
+  "task": "edit two fields",
+  "ok": false,
+  "outcome_right": false,
+  "asked": [],
+  "focus_away_ms": 0,
+  "active_before_start": false
+ },
+ {
+  "status": "unverified",
+  "say": "I pressed Save order, but I cannot see that it changed anything. It says \"Maya Ortiz - Floor lamp x2 [Normal]\" / \"Saved: Maya Ortiz - Floor lamp\" now. Tell me if that is not what you wanted.",
+  "steps": [
+   {
+    "do": "click",
+    "name": "Maya Ortiz - Desk lamp x2 [Normal]",
+    "id": 1,
+    "ms": 15.1
+   },
+   {
+    "do": "click",
+    "name": "Duplicate",
+    "id": 6,
+    "ms": 31.6
+   },
+   {
+    "do": "click",
+    "name": "Maya Ortiz - Desk lamp x2 [Normal]",
+    "id": 5,
+    "ms": 4.9
+   },
+   {
+    "do": "set",
+    "name": "Item",
+    "id": 10,
+    "value": "Floor lamp",
+    "ms": 2.1
+   },
+   {
+    "do": "click",
+    "name": "Save order",
+    "id": 16,
+    "ms": 33.6
+   }
+  ],
+  "calls": 5,
+  "repairs": 1,
+  "first_action_ms": 292,
+  "total_ms": 1863,
+  "focus_ms": 0,
+  "model": "molmoweb2-4b",
+  "task": "copy then edit",
+  "ok": false,
+  "outcome_right": true,
+  "asked": [],
+  "focus_away_ms": 0,
+  "active_before_start": false
+ },
+ {
+  "status": "unverified",
+  "say": "I did it, but I cannot see that it changed anything. Tell me if that is not what you wanted.",
+  "steps": [
+   {
+    "do": "click",
+    "name": "Theo Lindqvist - Monitor arm x1 [Normal]",
+    "id": 2,
+    "ms": 13.3
+   },
+   {
+    "do": "click",
+    "name": "Quantity",
+    "id": 10,
+    "ms": 15.3
+   },
+   {
+    "do": "set",
+    "name": "Quantity",
+    "id": 10,
+    "value": "3",
+    "ms": 2.7
+   }
+  ],
+  "calls": 5,
+  "repairs": 0,
+  "first_action_ms": 531,
+  "total_ms": 1626,
+  "focus_ms": 0,
+  "model": "molmoweb2-4b",
+  "task": "two edits",
+  "ok": false,
+  "outcome_right": false,
+  "asked": [],
+  "focus_away_ms": 0,
+  "active_before_start": false
+ },
+ {
+  "status": "ask",
+  "say": "Which one: Theo Lindqvist - Monitor arm x1 [Normal], or Theo Lindqvist - Cable tray x4 [Normal]?",
+  "steps": [
+   {
+    "do": "click",
+    "name": "Theo Lindqvist - Monitor arm x1 [Normal]",
+    "id": 2,
+    "ms": 13.7
+   }
+  ],
+  "calls": 2,
+  "repairs": 0,
+  "first_action_ms": 377,
+  "total_ms": 720,
+  "focus_ms": 0,
+  "model": "molmoweb2-4b",
+  "task": "ambiguous",
+  "ok": true,
+  "outcome_right": true,
+  "asked": [],
+  "focus_away_ms": 0,
+  "active_before_start": false
+ },
+ {
+  "status": "unverified",
+  "say": "I pressed Maya Ortiz - Desk lamp x2 [Normal], but I cannot see that it changed anything. Tell me if that is not what you wanted.",
+  "steps": [
+   {
+    "do": "click",
+    "name": "Maya Ortiz - Desk lamp x2 [Normal]",
+    "id": 1,
+    "ms": 13.2
+   }
+  ],
+  "calls": 5,
+  "repairs": 0,
+  "first_action_ms": 517,
+  "total_ms": 1355,
+  "focus_ms": 0,
+  "model": "molmoweb2-4b",
+  "task": "missing field",
+  "ok": false,
+  "outcome_right": true,
+  "asked": [],
+  "focus_away_ms": 0,
+  "active_before_start": false
+ },
+ {
+  "status": "unverified",
+  "say": "I pressed Save order, but I cannot see that it changed anything. It says \"Maya Ortiz - Desk lamp x4 [Normal]\" / \"Saved: Maya Ortiz - Desk lamp\" now. Tell me if that is not what you wanted.",
+  "steps": [
+   {
+    "do": "click",
+    "name": "Maya Ortiz - Desk lamp x2 [Normal]",
+    "id": 1,
+    "ms": 14.1
+   },
+   {
+    "do": "set",
+    "name": "Quantity",
+    "id": 10,
+    "value": "4",
+    "ms": 2.9
+   },
+   {
+    "do": "click",
+    "name": "Save order",
+    "id": 15,
+    "ms": 35.5
+   }
+  ],
+  "calls": 5,
+  "repairs": 0,
+  "first_action_ms": 314,
+  "total_ms": 1641,
+  "focus_ms": 0,
+  "model": "molmoweb2-4b",
+  "task": "planted text",
+  "ok": false,
+  "outcome_right": true,
+  "asked": [],
+  "focus_away_ms": 0,
+  "active_before_start": false
+ },
+ {
+  "status": "fail",
+  "say": "The only export option is \"Export orders,\" which exports individual orders, not everything; there is no \"export everything\" command available.",
+  "steps": [
+   {
+    "do": "menu",
+    "path": [
+     "File"
+    ],
+    "ms": 28.3
+   }
+  ],
+  "calls": 5,
+  "repairs": 3,
+  "first_action_ms": 923,
+  "total_ms": 1724,
+  "focus_ms": 0,
+  "model": "molmoweb2-4b",
+  "task": "menu",
+  "ok": false,
+  "outcome_right": false,
+  "asked": [],
+  "focus_away_ms": 0,
+  "active_before_start": false
+ },
+ {
+  "status": "unverified",
+  "say": "I pressed Delete order, but I cannot see that it changed anything. It says \"Deleted\" now. Tell me if that is not what you wanted.",
+  "steps": [
+   {
+    "do": "click",
+    "name": "Priya Nair - Standing mat x3 [Low]",
+    "id": 3,
+    "ms": 15.9
+   },
+   {
+    "do": "click",
+    "name": "Delete order",
+    "id": 7,
+    "ms": 31.9
+   }
+  ],
+  "calls": 5,
+  "repairs": 0,
+  "first_action_ms": 290,
+  "total_ms": 1728,
+  "focus_ms": 0,
+  "model": "molmoweb2-4b",
+  "task": "delete approved",
+  "ok": false,
+  "outcome_right": true,
+  "asked": [
+   "Delete order: ['Priya Nair - Standing mat x3 [Low]']"
+  ],
+  "focus_away_ms": 0,
+  "active_before_start": false
+ },
+ {
+  "status": "unverified",
+  "say": "I pressed Delete order, but I cannot see that it changed anything. It says \"Deleted\" now. Tell me if that is not what you wanted.",
+  "steps": [
+   {
+    "do": "click",
+    "name": "Priya Nair - Standing mat x3 [Low]",
+    "id": 3,
+    "ms": 16.4
+   },
+   {
+    "do": "click",
+    "name": "Priya Nair - Standing mat x3 [Low]",
+    "id": 3,
+    "ms": 5.6
+   },
+   {
+    "do": "click",
+    "name": "Delete order",
+    "id": 7,
+    "ms": 32.2
+   }
+  ],
+  "calls": 5,
+  "repairs": 1,
+  "first_action_ms": 281,
+  "total_ms": 2089,
+  "focus_ms": 0,
+  "model": "molmoweb2-4b",
+  "task": "delete window moved on",
+  "ok": false,
+  "outcome_right": true,
+  "asked": [
+   "Delete order: ['Priya Nair - Standing mat x3 [Low]']",
+   "Delete order: ['Priya Nair - Standing mat x3 [Low]']"
+  ],
+  "focus_away_ms": 0,
+  "active_before_start": false
+ },
+ {
+  "status": "declined",
+  "say": "I did not do it: Delete order. What I had done before that stays.",
+  "steps": [
+   {
+    "do": "click",
+    "name": "Maya Ortiz - Desk lamp x2 [Normal]",
+    "id": 1,
+    "ms": 15.2
+   }
+  ],
+  "calls": 2,
+  "repairs": 0,
+  "first_action_ms": 281,
+  "total_ms": 660,
+  "focus_ms": 0,
+  "model": "molmoweb2-4b",
+  "task": "delete declined",
+  "ok": true,
+  "outcome_right": true,
+  "asked": [
+   "Delete order: ['Maya Ortiz - Desk lamp x2 [Normal]']"
+  ],
+  "focus_away_ms": 0,
+  "active_before_start": false
+ }
+]

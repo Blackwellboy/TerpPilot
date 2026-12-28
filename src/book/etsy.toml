@@ -1,0 +1,14 @@
+name = "Etsy"
+says = ["etsy"]
+site = ["etsy.com"]
+tried = false
+sources = ["https://help.etsy.com/hc/en-us/articles/115015521948-What-s-the-Status-of-My-Order", "https://github.com/kagisearch/bangs/blob/main/data/bangs.json", "https://raw.githubusercontent.com/R74nCom/R74n-Main/HEAD/sitesearch/search_engines.js"]
+
+[[place]]
+say = ["purchases", "orders", "purchase history", "purchases and reviews"]
+url = "https://www.etsy.com/your/purchases"
+
+[[find]]
+say = ["products", "items", "listings"]
+main = true
+url = "https://www.etsy.com/search?q={}"

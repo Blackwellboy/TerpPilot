@@ -58,9 +58,35 @@ KEPT = [
 
 
 def rules():
+    intro, end = "The beginning. " * 20, " Here is the end." * 12
+    for a, b in (("the dog", "the big dog"), ("a word.", "a word!"), ("one", "two"), ("", "First.")):
+        for old, new in ((intro + a + end, intro + b + end), (a + end + intro, b + end + intro)):
+            for before, after in ((old, new), (new, old)):
+                edits = rewrite.changes(before, after)
+                out, at = "", 0
+                for i, was, want in edits:
+                    check("the old piece is really there", before[i:i + len(was)], was)
+                    out, at = out + before[at:i] + want, i + len(was)
+                check(f"leave both ends alone: {a} / {b}", (out + before[at:] == after, sum(len(y) for _, _, y in edits) < 18), (True, True))
+    for gap in (" " + "An unchanged sentence. " * 300, "\n" + intro + "\n\n" + end + "\n"):
+        a, b = "Start here." + gap + "See me by six.", "Start here!" + gap + "See me later?"
+        for before, after in ((a, b), (b, a)):
+            edits = rewrite.changes(before, after)
+            out = before
+            for i, old, new in reversed(edits):
+                check("no gap or line break in a change", old == out[i:i + len(old)] and "\n" not in old + new, True)
+                out = out[:i] + new + out[i + len(old):]
+            check("keep even a repeated paragraph", (out == after, len(edits), sum(len(y) for _, _, y in edits) < 40), (True, 2, True))
+    check("a line break of its own goes through the editor", rewrite.changes(intro + "\n" + end, intro + end), [])
+    check("a quote could surround the selection", rewrite.changes("name" + intro, "'name'" + intro), [])
+    check("a limited reading might be missing the rest", rewrite.entire(Fake(GetText=lambda n: "\U0001F642" * 2), 4), None)
     for x in ORDERS: check(f"an order: {x}", rewrite.order(x, MAIL))
     for x in WORDS: check(f"words to type: {x}", rewrite.order(x, MAIL), False)
     check("one word over another is only a word", (rewrite.order("Shorter.", "short"), rewrite.order("In Spanish.", "in French"), rewrite.order("Make it shorter.", "a long title")), (False, False, True))
+    import orders_said as o                     # the long lists: how many are taken for what they are. Before asks.py it was 133 of 270 and 269 of 286, and of the second set 68 of 115 and 157 of 167
+    for name, want, least in (("ORDERS", True, 266), ("WORDS", False, 283), ("FRESH_ORDERS", True, 110), ("FRESH_WORDS", False, 166)):
+        there = getattr(o, name); wrong = [x for x in there if rewrite.order(x + ".", o.TEXT) != want]; print(f"      {name}: {len(there) - len(wrong)} of {len(there)}. Not: {', '.join(wrong)}"); check(f"{name}: at least {least}", len(there) - len(wrong) >= least)
+    for old, said, new in [(MAIL, SAY[k], v) for k, v in dict(shorter=SHORT, list=LIST, polite=ANSWERS["polite"], even=SHORTER).items()] + [(MAIL, SAY["shorter"], SHORT)]: check(f"the written answers lose nothing: {said}", rewrite.lost(old, new, said)[::2], ([], []))
     try:
         for c, (yes, no) in OTHER.items():
             tongue.use(c)
@@ -68,7 +94,7 @@ def rules():
             for x in no: check(f"{c}: words to type: {x}", rewrite.order(x, MAIL), False)
         tongue.use("de"); es = "Hola Sam, ¿podemos quedar el jueves a las 16:30? Tengo 3 preguntas sobre el presupuesto y Anna viene."
         old, asked, wrote = MAIL + " And Anna will come.", [], []; s = Fake(host=Fake(brain=lambda kind: Fake(ask=lambda text: asked.append(1) or dict(final=es))), log=lambda *a, **k: None)
-        rewrite.change(Fake(s=s, own=[], on=True, tell=lambda *a: None, held=lambda: ""), Fake(text=old, write=lambda new: wrote.append(new) or ""), "Auf Spanisch."); check("de: into a third language: jueves is Thursday, and no second try", (len(asked), wrote), (1, [es]))
+        rewrite.change(Fake(s=s, own=[], on=True, tell=lambda *a: None, held=lambda: ""), Fake(text=old, write=lambda new, d: wrote.append(new) or ""), "Auf Spanisch."); check("de: into a third language: jueves is Thursday, and no second try", (len(asked), wrote), (1, [es]))
     finally: tongue.use("en")
     for old, said, new, must, may, extra in KEPT:
         got = rewrite.lost(old, new, said, "Spanish" in said); check(f"{said}: {new[:60]}", tuple(map(sorted, got)), tuple(map(sorted, (must, may, extra))))
@@ -82,8 +108,42 @@ def rules():
             if isinstance(a, Exception): raise a
             return dict(final=a)
         s = Fake(host=Fake(brain=lambda kind: Fake(ask=ask), system=Fake(clip=Fake(text=clip or clips.append))), log=lambda *a, **k: None); d = Fake(s=s, own=[], on=True, tell=lambda *a: None, held=lambda: held)
-        return rewrite.change(d, Fake(text=old, write=lambda new: (wrote.append(new), takes)[1]), said), len(asked), wrote, clips
+        return rewrite.change(d, Fake(text=old, write=lambda new, d: (wrote.append(new), takes)[1]), said), len(asked), wrote, clips
     good = "Sam, Thursday 4:30 pm? 3 budget questions."
+    from unittest.mock import patch
+    asked, wrote = [], []
+    s = Fake(host=Fake(brain=lambda kind: Fake(ask=lambda text: asked.append(text) or dict(final=good))), log=lambda *a, **k: None)
+    d = Fake(s=s, own=[], on=False, tell=lambda *a: None, held=lambda: "")
+    mark = rewrite.Marked.__new__(rewrite.Marked); mark.text, mark.held, mark.why, mark.same = MAIL, MAIL + " ", "", lambda: True
+    mark.box, mark.put, mark.keep, mark.shows = Fake(password=lambda: False, page=None, hwnd=1, many=True), wrote.append, lambda new: None, lambda new: True
+    def stop(value):
+        d.on = False
+        return value
+    check("stopped while waiting for the mark: no request", (rewrite.change(d, mark, "Shorter."), len(asked)), (None, 0))
+    d.on = True
+    with patch.object(rewrite.placed, "says", lambda *a: stop("")):
+        check("stopped during context lookup: no request", (rewrite.change(d, mark, "Shorter."), len(asked)), (None, 0))
+    d.on = True; asked.clear()
+    with patch.object(rewrite, "lost", lambda *a: stop((["Sam"], [], []))):
+        check("stopped while checking the first answer: no second request", (rewrite.change(d, mark, "Shorter."), len(asked)), (None, 1))
+    d.on = True; mark.narrow = lambda new, front, back: stop(new)
+    check("stopped while marking just the words: no typing", (rewrite.change(d, mark, "Shorter."), wrote), (None, []))
+    d.on, mark.held, mark.edges, mark.s = True, MAIL, None, s
+    del mark.put
+    calls = iter((True, False))
+    mark.same, mark.box.put = lambda: next(calls) or stop(True), wrote.append
+    check("stopped on the last selection read", (rewrite.change(d, mark, "Shorter."), wrote, mark.box.rewriting), (None, [], None))
+    d.on, mark.same = True, lambda: True
+    check("a fresh request can write", (mark.write(good, d), wrote, mark.box.rewriting), ("", [good], None))
+    box = rewrite.dictate.Box.__new__(rewrite.dictate.Box)
+    box.rewriting, box.session = d, Fake(dictation=d)
+    box.window, box.here, box.password = Fake(quit=lambda: False), lambda s: True, lambda: False
+    d.on = False
+    try: box.guard()()
+    except rewrite.dictate.NoBox: check("late browser guard honours the original request", True)
+    else: check("late browser guard honours the original request", False)
+    d.on = True; box.rewriting = None
+    check("a new edit has no stale guard", box.guard()(), None)
     check("the new text is written", go(MAIL, "Shorter.", good), (("Changed", 'Say "undo that" for the old text'), 1, [good], []))
     check("one that loses the time is asked for again", go(MAIL, "Shorter.", "Sam, Thursday? 3 budget questions.", good)[1:3], (2, [good]))
     check("and never used if it loses it twice", go(MAIL, "Shorter.", "Sam, Thursday? 3 budget questions.", "Sam, Thursday? 3 budget questions."), (("Left as it was", "4:30 would be gone"), 2, [], []))
@@ -106,8 +166,9 @@ def rules():
 
 SHORT = "Sam, can we meet Thursday at 4:30 pm? 3 budget questions."
 LIST = "- Meet on Thursday at 4:30 pm\n- 3 questions about the budget, Sam"
-SAY = dict(shorter="Make this shorter.", list="Make it a list.", undo="Undo that.", words="Thursday at four is fine.", polite="A bit more polite, please.")
-ANSWERS = {"shorter": SHORT, "list": LIST, "polite": "Hi Sam, could we please meet on Thursday at 4:30 pm? I have 3 questions about the budget."}
+SAY = dict(shorter="Make this shorter.", list="Make it a list.", undo="Undo that.", words="Thursday at four is fine.", polite="A bit more polite, please.", even="Make it even shorter, please.", first="Go back to the first version.", caps="Make this all capital letters.")
+SHORTER = "Sam, Thursday 4:30 pm? 3 budget questions."
+ANSWERS = {"even shorter": SHORTER, "shorter": SHORT, "list": LIST, "polite": "Hi Sam, could we please meet on Thursday at 4:30 pm? I have 3 questions about the budget."}
 
 
 class Bench:
@@ -181,6 +242,10 @@ def boxes():
         for name in ("plain", "rich"):
             whole = "One.\n" + MAIL + "\nTwo.\n"; put(name, whole, 5, 6 + len(MAIL)); b.say("list"); check(f"window, {name}: a whole line becomes a list, and the line behind it stays one", soon(lambda: box(name), "One.\n" + LIST + "\nTwo.\n"), "One.\n" + LIST + "\nTwo.\n")
             check(f"window, {name}: undo that in a call", (undo.take(b.s.terppilot, dict(do="undo")), soon(lambda: box(name), whole)), ((True, "Put back your old text."), whole))
+        for name in ("plain", "rich", "one"):
+            whole = FRONT + MAIL + BACK; put(name, whole, len(FRONT), len(FRONT + MAIL)); b.say("shorter"); soon(lambda: box(name), FRONT + SHORT + BACK); line, _ = b.say("even"); check(f"window, {name}: even shorter, with nothing marked", (soon(lambda: box(name), FRONT + SHORTER + BACK), line), (FRONT + SHORTER + BACK, CHANGED))
+            b.say("undo"); b.say("undo"); check(f"window, {name}: and undone twice", soon(lambda: box(name), whole), whole)
+        asked = len(b.asked); put("plain", FRONT + MAIL, len(FRONT)); line, took = b.say("caps"); check("window: capitals need no model", (soon(lambda: box("plain"), FRONT + MAIL.upper()), len(b.asked)), (FRONT + MAIL.upper(), asked)); print(f"      capitals: {1000 * took:.0f} ms after the key is up")
         put("one", MAIL); line, _ = b.say("list"); check("a list for one line is copied", (box("one"), b.clips[-1], line), (MAIL, LIST, ("The new text is copied", "That box has only one line")))
         put("plain", FRONT + MAIL, len(FRONT)); b.say("words"); check("words that are no order take its place, as ever", soon(lambda: box("plain"), FRONT + "Thursday at 4 is fine.").replace("four", "4"), FRONT + "Thursday at 4 is fine."); b.say("undo"); check("and undo that brings the old ones back", soon(lambda: box("plain"), FRONT + MAIL), FRONT + MAIL)
         put("plain", MAIL); line, _ = b.say("shorter", tap=True); check("tapped instead of held", (soon(lambda: box("plain"), SHORT), line), (SHORT, CHANGED))
@@ -205,6 +270,8 @@ def boxes():
             whole = FRONT + MAIL + BACK; put(name, whole, len(FRONT), len(FRONT + MAIL)); line, took = b.say("shorter")
             check(f"page, {name}: only the marked part is changed", (soon(lambda: value(name), FRONT + SHORT + BACK), line), (FRONT + SHORT + BACK, CHANGED)); print(f"      {name}: {1000 * took:.0f} ms after the key is up, with an answer that takes no time")
             line, _ = b.say("undo"); check(f"page, {name}: undo that", (soon(lambda: value(name), whole), line[0]), (whole, "Your old text is back"))
+        for name in ("body", "rich"):
+            whole = FRONT + MAIL + BACK; put(name, whole, len(FRONT), len(FRONT + MAIL)); b.say("shorter"); soon(lambda: value(name), FRONT + SHORT + BACK); line, _ = b.say("even"); check(f"page, {name}: even shorter, with nothing marked", (soon(lambda: value(name), FRONT + SHORTER + BACK), line), (FRONT + SHORTER + BACK, CHANGED))
         whole = "One.\n" + MAIL + "\nTwo."; put("body", whole, 5, 6 + len(MAIL)); b.say("list"); check("page: a whole line becomes a list, and the line behind it stays one", soon(lambda: value("body"), "One.\n" + LIST + "\nTwo."), "One.\n" + LIST + "\nTwo.")
         check("page: undo that in a call", (undo.take(b.s.terppilot, dict(do="undo")), soon(lambda: value("body"), whole)), ((True, "Put back your old text."), whole))
         long = (("The lamp is broken. " * 20).strip() + "\n") * 26 + MAIL; short, ANSWERS["shorter"] = SHORT, long.replace("broken", "gone"); put("body", long); line, _ = b.say("shorter"); ANSWERS["shorter"] = short; now = value("body"); b.say("undo")
@@ -246,7 +313,7 @@ def model():
         good = 0; print("\n==", said)
         for old in TEXTS:
             wrote, notes = [], []; s = Fake(host=Fake(brain=lambda kind: mind, system=Fake(clip=Fake(text=lambda t: None))), log=lambda *a, text="", **k: notes.append(text)); d = Fake(s=s, own=[], on=True, tell=lambda *a: None, held=lambda: "")
-            start = time.perf_counter(); line = rewrite.change(d, Fake(text=old, write=lambda new: wrote.append(new) or ""), said); took.append(time.perf_counter() - start); good += bool(wrote)
+            start = time.perf_counter(); line = rewrite.change(d, Fake(text=old, write=lambda new, d: wrote.append(new) or ""), said); took.append(time.perf_counter() - start); good += bool(wrote)
             print(f"{took[-1]:.1f} s {line} {notes}\n     {(wrote or ['-'])[0]!r}", flush=True)
         done += good; check(f"{said} at least 10 of 12", good >= 10)
     took.sort(); print(f"{done} of {len(took)} changed; {statistics.median(took):.2f} s in the middle, nine of ten under {took[int(.9 * len(took))]:.2f} s, longest {took[-1]:.2f} s"); mind.close()

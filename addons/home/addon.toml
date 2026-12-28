@@ -1,0 +1,50 @@
+name = "home"
+about = "Lights, heating, blinds, doors and locks through your own Home Assistant. It says how something is, changes it, and reads it back. Opening, unlocking, disarming, scenes and whatever it does not know wait for your yes. You give it the address and the name of the environment variable with the token."
+author = "TerpPilot"
+version = "0.1"
+
+# network: it talks to the one address in home.json, and to nothing else.
+# files: it reads home.json in its own data folder, and the environment variable named there. The first time it writes an empty one to fill in.
+# words: once it had to ask which one you mean, or you said no, it does nothing more to those until you have said something new.
+# private: what is open or on at your home stays out of the logs.
+may = ["network", "files", "words", "private"]
+
+[[try]]
+say = "Turn off the office lights."
+do = "home"
+
+[[try]]
+say = "Is the garage door open?"
+do = "home"
+
+[[try]]
+say = "Set the bedroom to 20 degrees."
+do = "home"
+
+[[try]]
+say = "Unlock the front door."
+do = "home"
+
+[[try]]
+say = "Lower the blinds in the living room."
+do = "home"
+
+[[try]]
+say = "Dim the desk lamp to 40 percent."
+do = "home"
+
+[[try]]
+say = "Turn on night light in Windows."
+do = ""
+
+[[try]]
+say = "Turn it down to 20."
+do = ""
+
+[[try]]
+say = "Lock the PC."
+do = ""
+
+[[try]]
+say = "Close the window."
+do = ""

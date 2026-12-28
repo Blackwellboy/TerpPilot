@@ -1,0 +1,57 @@
+name = "Gmail"
+says = ["gmail"]
+site = ["mail.google.com"]
+tried = false
+# The first is the list of Gmail's own # addresses, the third shows that a + in them is a space
+sources = ["https://raw.githubusercontent.com/InboxSDK/InboxSDK/main/src/platform-implementation-js/constants/router.ts",
+           "https://raw.githubusercontent.com/InboxSDK/InboxSDK/main/src/platform-implementation-js/dom-driver/gmail/views/gmail-route-view/gmail-route-processor.ts",
+           "https://raw.githubusercontent.com/InboxSDK/InboxSDK/main/src/platform-implementation-js/dom-driver/gmail/gmail-driver/get-url-object.ts",
+           "https://raw.githubusercontent.com/hadijaveed/inbox-keys/main/extension/src/content/tabs.js",
+           "https://raw.githubusercontent.com/raycast/extensions/main/extensions/gmail/src/lib/gmail.ts",
+           "https://www.companionlink.com/blog/2026/10/why-google-opens-the-wrong-account-and-how-to-fix-it-without-signing-out/"]
+note = "The number in /mail/u/0/ is the account: keep it and change only what follows #: #inbox, #starred, #snoozed, #sent, #drafts, #scheduled, #label/NAME, #search/WORDS. A missing mail may be in another account."
+
+[[place]]
+say = ["inbox"]
+url = "https://mail.google.com/mail/u/0/#inbox"
+
+[[place]]
+say = ["drafts", "draft folder", "drafts folder"]
+url = "https://mail.google.com/mail/u/0/#drafts"
+
+[[place]]
+say = ["sent mail", "sent messages", "sent folder", "sent items"]
+url = "https://mail.google.com/mail/u/0/#sent"
+
+[[place]]
+say = ["starred", "starred messages", "stars"]
+url = "https://mail.google.com/mail/u/0/#starred"
+
+[[place]]
+say = ["snoozed", "snoozed messages"]
+url = "https://mail.google.com/mail/u/0/#snoozed"
+
+[[place]]
+say = ["scheduled", "scheduled messages"]
+url = "https://mail.google.com/mail/u/0/#scheduled"
+
+[[place]]
+say = ["all mail"]
+url = "https://mail.google.com/mail/u/0/#all"
+
+[[place]]
+say = ["spam", "spam folder"]
+url = "https://mail.google.com/mail/u/0/#spam"
+
+[[place]]
+say = ["unread", "unread mail", "unread emails", "unread messages"]
+url = "https://mail.google.com/mail/u/0/#search/is%3Aunread"
+
+[[find]]
+say = ["mail", "mails", "email", "emails", "messages"]
+main = true
+url = "https://mail.google.com/mail/u/0/#search/{}"
+
+[[find]]
+say = ["attachments"]
+url = "https://mail.google.com/mail/u/0/#search/has%3Aattachment+{}"

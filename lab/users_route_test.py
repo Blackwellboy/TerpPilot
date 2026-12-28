@@ -49,25 +49,43 @@ MODEL = [
     "turn the volume to eighty and open Spotify, no make that twenty", "open Discord and open Spotify, scratch that, just Spotify", "close this tab and open Spotify actually no don't do any of that",
     "close the tab and open Discord, never mind, keep the tab", "search for cats, no, dogs, and open the first one",
     # all of it is for later
+    "Set a timer for twenty minutes for the pasta, not now", "Set a timer for ten minutes for tea not now please", "Remind me in an hour to call Sam, not now.",
     "open Netflix and turn the volume to 40 when I say movie night", "mute it and close this tab every night at eleven", "open Discord and turn the volume to 30 whenever I say stream mode", "open Netflix and turn the volume to 40, call that movie night",
     # what stands in front is no chatter
     "Don't do it yet. Close the calculator.", "Don't do anything yet. Close this tab.", "Wait until I say go. Close the calculator.", "Hold off for a second. Close this tab.", "Not yet. Close the calculator.", "Under no circumstances. Close the calculator.",
+    "Only if I say go. Close this tab.", "If you see the warning. Close the calculator.", "If you can see the button. Click Share.", "Hey TerpPilot, in five minutes. Close this tab.", "Well, unless I say otherwise. Close the calculator.", "A bit later. Close this tab.",
     "If my mom calls. Close the calculator.", "In ten minutes. Turn the volume to fifty.", "When I'm done eating. Close the calculator.", "At six o'clock. Turn the volume to fifty.", "Until I come back. Mute it.",
+    'Here is an example. "Close this tab."', 'The exact words were. "Open Discord."', 'Not a command. "Close the calculator."',
+    '"Close this tab."', 'Open Discord. "Close this tab."', "Open Discord. “Close this tab.”", "Open Discord. 'Close this tab.'",
+    'Open Disc. "Open Discord."', 'Close this tab. "Close this tab."', 'Search for cats. "Close this tab."',
     "And then my boss goes. Close the calculator.", "He was like. Open Discord.", "For example. Close the calculator.", "I didn't say. Close the calculator.",
     "no full screen", "no full screen please", "okay no full screen", "no scrolling", "no mute", "no alarm tomorrow at 7", "no timer for ten minutes",
+    # names of his own things, even with a change of language halfway through
+    "search mis correos for the dentist invoice", "search for invoice en mi correo", "search my correo for dentist", "search in mis files for contrato", "search for contrato en mis archivos",
+    "search in my mensajes for recibo", "search for payslip en mis emails", "search en mi carpeta de trabajo for nómina", "search correo en Gmail for the rent",
+    "search mis fotos for dentist", "search en mi computadora for the receipt", "search mi Gmail for bills", "search my Gmail for bills",
     # searches
+    "search the files on my laptop for payroll", "search the documents in my downloads for invoices",
+    "search for lunch spots on Maps", "search Maps for a pharmacy",
+    "Search for bread recipes later", "Google train times later please", "Close the calculator and open Spotify later.",
+    "Search for payroll in my files later today", "Search for a timeout in the logs later tonight", "Search for bread recipes later this afternoon, please.",
+    "Close the calculator and open Spotify later today.", "Close the calculator and open Spotify later this evening, thanks.",
+    'Search for "payroll" in my files later this morning.',
+    "Search for cats. Please don't.", "Google the concert, please do not do that.", "Search YouTube for cats only if I say go", "Search for cats unless I say stop", "Google train times when I say go",
+    "Search for cats only if you see the warning.", "Google train times only when the tab opens.",
     "search for cats, I mean dogs", "Search for Bitcoin, no, Ethereum.", "Search for Bitcoin. No wait, Ethereum.", "search for cats, scratch that, dogs", "search for cats, never mind", "google best pizza in Miami no wait Tampa", "Search YouTube for dinosaurs. No, sharks.",
     "Search for a used thinkpad on eBay.", "search eBay for a used thinkpad", "search Wikipedia for Alan Turing", "Search my downloads for the invoice.", "search the logs for timeout", "search online for tailwind templates",
     "Google the error on my screen.", "google this error message", "google the error I just got", "google the selected text", "google my clipboard", "Search for Bitcoin in a new tab.", "google sol price in another tab", "search in a new tab for figma plugins",
     "Search for the field trip form and print it", "search youtube for lofi and turn down the volume", "search for solana and close this tab", "search for sol, then close the youtube tab",
     # second wave: taken back with other words, at the end of two orders. Closing it first would be too late to listen
     *(f"close the calculator and open Discord{x}" for x in (", just kidding", " just kidding", ", cancel that", ", stop", " on second thought don't", ", on second thought leave it", ", keep the calculator", ", hang on, leave it open", ", hold on", " oh wait leave it open", ", ah leave it open", ". Oops, not that.")),
-    "no full screen, thanks", "Search for Rome or rather Milan", "search for cats, okay", "search for cats, that's it", "Search for cats. Stop.", "search bing for cats",
+    "no full screen, thanks", "Search for Rome or rather Milan", "search for cats, okay", "search for cats, that's it", "Search for cats. Stop.", "search bing for cats", "search mail for invoice",
     # and more that is no chatter in front
     "In a bit. Close the calculator.", "Soon. Close the calculator.", "On Friday. Open Discord.", "On weekdays. Open Discord.", "Next week. Open Discord.", "Each evening. Open Discord.", "In case it rains. Open Discord.", "At the end of the video. Close this tab.",
     "Repeat after me. Close the calculator.", "Say I say party. Open Discord.", "Let's say he calls. Close the calculator.", "I don't want you to do this. Close the calculator.", "You should never do this. Close the calculator.", "As he said. Close the calculator.",
     "go to to-do", "start recording", "start YouTube",
     # taken back at the very end
+    "Search receta de arroz, mejor no", "search for tickets, olvídalo", "search for train fares, déjalo", "close the calculator and open Discord, mejor no",
     "pause the video, never mind", "turn the volume to fifty. No. Stop.", "mute it, no, don't", "open Discord, actually no", "close the calculator... forget it",
     # another name, not another spelling
     "Click Christina", "Open Contacts"]
@@ -81,20 +99,27 @@ AT_ONCE = {
     "open notepad and type \"no wait\"": ["app notepad", "model"], "Open Hacker News and tell me the top story": ["tab Hacker News", "model"], "open Discord and tell me when Sam writes": ["app discord", "model"], "open Discord and tell me if I have messages": ["app discord", "model"],
     "mute the video and unmute it in five minutes": ["pc mute", "model"], "open Discord and turn it down a bit": ["app discord", "pc quieter"],
     "Don't worry. Close the calculator.": ["close calculator"], "My ears hurt. Turn it down.": ["pc quieter"], "Before I forget. Set a timer for ten minutes.": ["timer 10 minutes"], "When you get a chance. Open Discord.": ["app discord"], "If you don't mind. Turn it down.": ["pc quieter"],
+    "When you have a moment. Open Discord.": ["app discord"],
     "By the way. Open Discord.": ["app discord"], "While we're at it. Open Discord.": ["app discord"], "Okay he's asleep. Turn the volume to ten.": ["pc volume 10"], "My kid keeps yelling at it. Open Discord.": ["app discord"],
     "launch Discord": ["app discord"], "Open You Tube": ["tab A song - YouTube"], "Open Discord please dear": ["app discord"], "Set a timer for ten minutes for the tea please dear": ["timer 10 minutes, for tea"], "No, full screen.": ["full full screen"], "no, pause it": ["pc pause"], "no louder": ["pc louder"], "no, the home button": ["click Home"], "exit full screen": ["unfull normal size"],
     "Close this tab. Close this tab.": ["pc close tab"], "Next song. Next song.": ["pc next"] * 2, "Louder. Louder.": ["pc louder"] * 2,
+    "Open Discord. Close this tab.": ["app discord", "pc close tab"],
+    'Search for "Close this tab."': ["search results for Close this tab."], 'Search for "Cats Only If You See the Warning"': ["search results for Cats Only If You See the Warning"],
     "Search for lofi hip hop. Thank you for watching.": ["search results for lofi hip hop"], "Search for lofi hip hop. Bye.": ["search results for lofi hip hop"], "Pause. Thank you for watching.": ["pc pause"], "Search for thank you for watching.": ["search results for thank you for watching"],
-    "Search for the um the dinosaur song": ["search results for the dinosaur song"], "Stationary": ["click Stationery"], "Christian": ["click Christian"]}
+    "Search for the um the dinosaur song": ["search results for the dinosaur song"], "Direct massages.": ["click Direct Messages"], "Stationary": ["click Stationery"], "Christian": ["click Christian"]}
 AT_ONCE |= {
     # chatter in front that only looks like a condition
     "Like I said. Open Discord.": ["app discord"], "That's not what I said. Open Discord.": ["app discord"], "This Friday is my birthday. Open Discord.": ["app discord"], "Everybody is asleep. Turn it down.": ["pc quieter"], "I don't want this. Close the calculator.": ["close calculator"],
     "hey can you hear me, can you open Discord": ["app discord"], "close the calculator and open Discord, thanks": ["close calculator", "app discord"],
     "start Word": ["app word"], "start up the calculator": ["app calculator"], "fire up Discord please": ["app discord"], "open Discord and start Spotify": ["app discord", "app spotify"],
+    'Search for "Please Don\'t"': ["search results for Please Don't"], 'Search for "If I Say Go"': ["search results for If I Say Go"],
+    'Search for "See You Later"': ["search results for See You Later"],
+    'Search for "Later Today"': ["search results for Later Today"], 'Search for "See You Later Tonight"': ["search results for See You Later Tonight"],
+    "Search for 28 Weeks Later": ["search results for 28 weeks later"], "Search for later life insurance": ["search results for later life insurance"],
     "search here for refund": ["search results for refund"], "google search cats": ["site google results for cats"], "google search for cats": ["site google results for cats"], "google for cats": ["site google results for cats"], "google search console": ["site google results for search console"], "No. Full screen.": ["full full screen"]}
 for x in ("hold on by wilson phillips", "leave the door open", "keep the faith", "just kidding rowling", "oops I did it again", "that's it I'm done", "Yeah Yeah Yeahs", "stop",
-          "show and tell", "plug and play drivers", "point and click games", "no country for old men", "No Doubt", "love actually trailer", "sorry by justin bieber", "never mind by nirvana", "wait wait don't tell me podcast", "Actually Romantic", "i mean it lyrics", "salt and pepper",
-          "copy and paste in vim", "the web summit", "cats or dogs", "new tab page extension", "this is america", "the error function"):
+          "mejor no", "olvídalo", "show and tell", "plug and play drivers", "pause and play icons", "pause and play buttons", "point and click games", "no country for old men", "No Doubt", "love actually trailer", "sorry by justin bieber", "never mind by nirvana", "wait wait don't tell me podcast", "Actually Romantic", "i mean it lyrics", "salt and pepper",
+          "If Only", "Please Don't Go", "If I Say Go", "Don't Look Up", "28 Days Later", "copy and paste in vim", "the web summit", "cats or dogs", "new tab page extension", "this is america", "the error function", "mi gente", "receta de chilaquiles"):
     AT_ONCE["Search for " + x] = ["search results for " + x.lower()]
 AT_ONCE |= {"Search the web for free icon packs.": ["site google results for free icon packs"], "search Amazon for a used thinkpad": ["site amazon results for a used thinkpad"], "search for lofi and play the first one": ["search results for lofi", "model"]}
 

@@ -1,0 +1,64 @@
+# Only the desktop app: a Mattermost server has its own address, so there is no site to name.
+# ctrl+shift+i is left out: the guide says channel info, but the app's own menu gives it to the developer tools.
+name = "Mattermost"
+exe = ["mattermost.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/mattermost/docs/master/source/end-user-guide/collaborate/keyboard-shortcuts.rst",
+  "https://raw.githubusercontent.com/mattermost/docs/master/source/end-user-guide/collaborate/team-keyboard-shortcuts.rst",
+  "https://raw.githubusercontent.com/mattermost/docs/master/source/end-user-guide/collaborate/search-for-messages.rst",
+  "https://raw.githubusercontent.com/mattermost/desktop/master/package.json",
+  "https://raw.githubusercontent.com/mattermost/mattermost/master/webapp/channels/src/components/sidebar/sidebar_list/sidebar_list.tsx",
+  "https://raw.githubusercontent.com/mattermost/mattermost/master/webapp/channels/src/components/sidebar/channel_filter/channel_filter.tsx",
+  "https://raw.githubusercontent.com/mattermost/desktop/master/src/app/menus/appMenu/window.ts",
+]
+note = "With text selected ctrl+k makes a link. ctrl+shift+l goes to the message box, but leaves a call. Up in an empty message box edits the last message. Shift+enter makes a new line. Shift+escape is about marking everything as read: do not press it just to tidy up. A search takes from:name and in:channel."
+
+[[do]]
+say = ["jump to a channel", "find a channel", "switch to another channel", "toggle the channel switcher"]
+keys = "ctrl+k"
+told = "Toggled the channel search"
+toggle = true
+
+[[do]]
+say = ["search this channel", "search in this channel"]
+keys = "ctrl+shift+f"
+told = "Opened the search in this channel"
+
+[[do]]
+say = ["find a direct message", "toggle the direct messages list"]
+keys = "ctrl+shift+k"
+told = "Toggled the list of direct messages"
+toggle = true
+
+[[do]]
+say = ["toggle my recent mentions", "toggle the recent mentions"]
+keys = "ctrl+shift+m"
+told = "Toggled your recent mentions"
+toggle = true
+
+[[do]]
+say = ["toggle the unread filter", "toggle the unread channels filter"]
+keys = "ctrl+shift+u"
+told = "Toggled the unread filter"
+toggle = true
+
+[[do]]
+say = ["go to the next team", "switch to the next team", "next team"]
+keys = "ctrl+alt+down"
+told = "Went to the next team"
+
+[[do]]
+say = ["go to the previous team", "switch to the previous team", "previous team"]
+keys = "ctrl+alt+up"
+told = "Went to the previous team"
+
+[[do]]
+say = ["show my servers", "open the server list", "switch to another server"]
+keys = "ctrl+shift+s"
+told = "Opened the list of servers"
+
+[[do]]
+say = ["open mattermost settings", "open my mattermost settings"]
+keys = "ctrl+shift+a"
+told = "Opened the settings"

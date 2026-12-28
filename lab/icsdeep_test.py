@@ -190,6 +190,9 @@ def clocks():
     got = on(cal('DTSTART;TZID="Lab West":20261223T090000'), zone=UTC); check("the name of a place in quotes", got == "12-23 14:00", got)
     night = lambda more: [(e.end - e.start) / 3600 for e in ics.Calendar(cal(E + "20260327T220000\nRRULE:FREQ=DAILY;COUNT=3\n" + more), HOME).between(at("2026-03-01"), at("2026-05-01"))]
     check("a day lasts from clock to clock, 24 hours are 24 hours", night("DURATION:P1D") == [24, 23, 24] and night("DURATION:PT24H") == [24, 24, 24], (night("DURATION:P1D"), night("DURATION:PT24H")))
+    for day in ("20260329", "20261025"):
+        got = [e.whole for duration in ("P1D", "PT24H") for e in ics.Calendar(cal(E + day + "T000000\nDURATION:" + duration), HOME).single]
+        check(f"{day}: only midnight to midnight is all day when the clocks change", got == [True, False], got)
     whole = ics.Calendar(cal("DTSTART;VALUE=DATE:20260328\nRRULE:FREQ=DAILY;COUNT=3"), HOME).between(at("2026-03-01"), at("2026-05-01")); check("a whole day is the day on his wall, also when it is an hour short", [(HOME.wall(e.start).hour, HOME.wall(e.end).hour, e.end - e.start) for e in whole] == [(0, 0, DAY), (0, 0, 23 * 3600), (0, 0, DAY)], whole)
     got = on(cal(E + "20261020T100000\nRRULE:FREQ=WEEKLY;UNTIL=20261103T090000Z"), "2026-10-01", "2027-01-01"), on(cal(E + "20261020T100000\nRRULE:FREQ=WEEKLY;UNTIL=20261103T085959Z"), "2026-10-01", "2027-01-01")
     check("an end in world time, to the second, after the clocks changed", got == ("10-20 10:00, 10-27 10:00, 11-03 10:00", "10-20 10:00, 10-27 10:00"), got)
@@ -231,6 +234,7 @@ def entries():
             ("only single days and no rule", "12-20 10:00, 12-26 10:00", E + "20261220T100000\nRDATE;TZID=Lab East:20261226T100000"),
             ("a day more that is taken out again", "12-20 10:00", E + "20261220T100000\nRDATE;TZID=Lab East:20261226T100000\nEXDATE;TZID=Lab East:20261226T100000"),
             ("moved twice: the later version counts", "12-20 10:00, 12-22 10:00, 12-22 18:00, 12-23 10:00, 12-24 10:00", *same(daily, moved.format(21, "22T180000", 2), moved.format(21, "21T080000", 1))),
+            ("same number, cancelled later but written first", "12-20 10:00, 12-22 10:00, 12-23 10:00, 12-24 10:00", *same(daily, moved.format(21, "21T080000", 2) + "\nDTSTAMP:20261219T110000Z\nSTATUS:CANCELLED", moved.format(21, "21T080000", 2) + "\nDTSTAMP:20261219T090000Z")),
             ("two moved, and they changed places", "12-20 10:00, 12-21 09:00, 12-22 11:00, 12-23 10:00, 12-24 10:00", *same(moved.format(21, "22T110000", 0), daily, moved.format(22, "21T090000", 0))),
             ("a moved day whose series is not in the file", "12-21 08:00", *same(moved.format(21, "21T080000", 0))),
             ("this one and all that follow, moved by an hour", "12-20 10:00, 12-21 10:00, 12-22 11:00, 12-23 11:00, 12-24 11:00", *same(daily, onward.format(22, "22T110000"))),

@@ -19,6 +19,7 @@ UNITS = dict(ms="millisecond", sec="second", secs="second", min="minute", mins="
              kg="kilogram", km="kilometer", cm="centimeter", mm="millimeter", mph="mile per hour", fps="frame per second")
 WORDS = {"e.g.": "for example", "i.e.": "that is", "vs.": "versus", "vs": "versus", "approx.": "about", "w/o": "without", "w/": "with", "&": "and", "≈": "about", "≥": "at least", "≤": "at most", "≠": "is not"}
 SHORT = re.compile(r"(?:\b(?:Dr|Mr|Mrs|Ms|Prof|St|Jr|Sr|No|Nr|vs|approx|e\.g|i\.e|Inc|Ltd)|\b[A-Z]|^\d{1,2})\.$")       # a full stop that ends no sentence
+LETTERS = 20                                    # a second, said fast. He can have it faster still, see speed in the setup
 NUM = r"\d+(?:,\d{3})*(?:\.\d+)?"
 EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\u25A0-\u25FF\uFE0F\u200D\u20E3]+")
 
@@ -103,6 +104,21 @@ def pieces(text, most=170, least=0, whole=False):
     return out
 
 
+def opening(line, pace, least=0, quick=LETTERS, said=None):
+    """A voice that is slow to make its sound says the beginning of a long sentence while it makes the rest: [beginning, rest], or [line] as it is.
+    pace: the seconds it needs for a letter. quick: how many it says in a second. It is only cut where one breathes anyway, where that is worth it, and where the rest is there before the beginning is over.
+    said: what the voice is given for a piece. That is what takes time: of a long folder or address only a few words are said."""
+    said = said or spoken
+    for m in re.finditer(r"(?<=[^\W\d])[,;:\u2014\u2013](?= [^\W\d])", line):       # not in "December 6, 2026"
+        first, rest = line[:m.end()], line[m.end():].strip()
+        if min(len(first), len(rest)) < max(25, least):
+            continue
+        one, two = said(first), said(rest)
+        if pace * len(two) > .12 and 1.3 * pace * len(two) < len(one) / max(LETTERS, quick) and f"{one} {two}" == said(line):       # not the same: the comma is in the name of a folder, and either half would be read out wrong
+            return [first, rest]
+    return [line]
+
+
 # ---- how it is said -------------------------------------------------------
 def spaced(s):
     return " ".join(s)
@@ -122,6 +138,8 @@ def file(m):
 def path(m):
     whole = m[0].rstrip(".,;:!?)\"'")
     parts = [p for p in re.split(r"[\\/]+", whole) if p and p not in (".", "..", "~")]
+    if not parts:                               # "../../..": there is no name in it, only the way up
+        return ", ".join("home" if p == "~" else p.replace(".", " dot ") for p in re.split(r"[\\/]+", m[0]) if p)
     last = re.sub(rf"(?i)^[\w.\- ()]+\.(?:{KINDS})$", file, parts[-1]) if re.search(rf"(?i)\.(?:{KINDS})$", parts[-1]) else name(parts[-1])
     return last.replace(":", " drive") + (f" in {name(parts[-2]).replace(':', ' drive')}" if len(parts) > 1 else "") + m[0][len(whole):]
 
@@ -239,7 +257,10 @@ def spoken(text, whole=False):
     sub(r"\b([A-Za-z_]\w*)\(\)", r"\1")
     sub(r"(?<![\w-])--?(?=[A-Za-z][\w-]*)" if whole else r"(?<![\w-])--?(?=[A-Za-z][\w-]+)", "dash " if whole else "")
     sub(r"(?<!\w)_*[A-Za-z0-9]+(?:_+[A-Za-z0-9]+)+_*(?!\w)|(?<!\w)__\w+__(?!\w)|\b(?!mac[A-Z])[a-z]{2,}(?:[A-Z][a-z0-9]+)+\b", lambda m: name(m[0]))
+    sub(r"(?<![\w.,/$€£-])[$€£]?\d[\d.,]*%?(?: [-−–+*×x/÷] [$€£]?\d[\d.,]*%?)+(?= = [-−]?[$€£]?\d)", lambda m: re.sub(r" ([-−–+*×x/÷]) ", lambda s: dict(zip("+*×x/÷", (" plus ", *[" times "] * 3, *[" divided by "] * 2))).get(s[1], " minus "), m[0]))        # a sum: "10 - 7 = 3" is not "10, 7 equals 3"
     # money, dates, times
+    euro = r"(?:\d{1,3}(?:[. ]\d{3})+|\d+),\d\d"       # 1.234,56 € or 1 234,56 €: the last two digits are cents
+    sub(rf"€ ?({euro})(?!\d)|(?<![\d.,])({euro}) ?€(?!\d)", lambda m: "€" + (m[1] or m[2]).translate(str.maketrans(". ,", ",,.")))
     sub(rf"({NUM})\s?([€£])(?!\d)", r"\2\1")
     sub(rf"([$€£])({NUM})(\s?[kKmMbB])?\s?[-–]\s?\1?(?={NUM})", r"\2\3 to \1")
     sub(r"(?<!\w)[-−](?=[$€£]\d)", "minus ")
@@ -261,10 +282,11 @@ def spoken(text, whole=False):
     sub(r"(?<!\w)#(?=\d)", "number ")
     sub(r"(?<!\w)#(?=[A-Za-z])", "hashtag ")
     sub(r"(?<![\w/])24/7(?![\w/])", "24 7")
+    sub(r"(?<![\w/.,])(\d{1,3}) (?=(?:1/[234]|2/3|3/4)(?![\w/]))", r"\1 and ")      # 1 1/2 cups: "one one half cups" is no amount
     sub(r"(?<![\w/])([123])/([234])(?![\w/])", lambda m: {"1/2": "one half", "1/3": "one third", "2/3": "two thirds", "1/4": "one quarter", "3/4": "three quarters"}.get(m[0], f"{m[1]} out of {m[2]}"))
     sub(r"(?<![\w/.])(\d+)/(\d+)(?![\w/])", lambda m: f"{m[1]} out of {m[2]}" if int(m[1]) <= int(m[2]) else m[0])
     sub(r"(?<![\w.,-])(\d{1,4}(?:\.\d+)?)\s?[-–]\s?(\d{1,4}(?:\.\d+)?)(?![\d-])", lambda m: f"{m[1]} to {m[2]}" if float(m[1]) < float(m[2]) and (len(m[1]), len(m[2])) != (3, 4) else m[0])
-    sub(r"(?i)\b(\d+)\s?h\s?(\d+)\s?m(?:in)?\b", lambda m: f"{m[1]} hour{'s' * (m[1] != '1')} and {m[2]} minutes")
+    sub(r"(?i)\b(\d+)\s?h\s?(\d+)\s?m(?:in)?\b", lambda m: f"{m[1]} hour{'s' * (m[1] != '1')} and {m[2]} minute{'s' * (m[2] != '1')}")
     sub(rf"(?<![\w.])({NUM})\s?({'|'.join(UNITS)})\b", unit)
     sub(r"(?i)(\d)\s?[x×]\s?(?=\d)", r"\1 by ")
     sub(r"(?i)(?<![\w.])(\d+(?:\.\d+)?)[x×](?!\w)", lambda m: m[1] + (" time" if m[1] == "1" else " times"))

@@ -49,6 +49,8 @@ def words_alone():
     check("and nothing after a day", not late("play something else", 90000)); add.last = None; check("or without music", quick("something else") is None)
     t = clock(); [quick(x) for x in [*PLAY, *LEFT] * 5]; ms = 1000 * (clock() - t) / 5 / len([*PLAY, *LEFT]); check("in no time", ms < 1, f"{ms:.3f} ms each")
     m = [tunes.PLAYS.fullmatch(x) for x in ("Play Jazz Classics", "Jazz Classics abspielen", "Lire Jazz Classics", "Reproducir Jazz Classics")]; check("the buttons in other languages", all(x and (x["a"] or x["b"]) == "Jazz Classics" for x in m))
+    tab = lambda name, label: bool(tunes.PLACES[name].tab.search(label))
+    check("YouTube's own page is found, also while it counts his messages in front of its name", all(tab("youtube", x) for x in ("YouTube", "(3) YouTube", "(9+) YouTube", "One - YouTube", "(3) One - YouTube")) and not any(tab("youtube", x) for x in ("YouTube Music", "(3) YouTube Music", "How to use YouTube", "Top (5) YouTube")))
     check("a bare Play or a Playlist is none", not any(tunes.PLAYS.fullmatch(x) for x in ("Play", "Playlists", "Pause", "Add to Liked Songs")))
 
 
@@ -72,13 +74,14 @@ def with_players():
     class Popen(real):
         def __init__(s, a, *x, **k): super().__init__([y for y in a if "Occlusion" not in str(y)] + ["--enable-features=CalculateNativeWinOcclusion"] if isinstance(a, list) and "chrome" in str(a[0]) else a, *x, **k)
     visit, there, slow = page.Page.visit, [0], [0]
-    def go_there(s, url): visit(s, url.replace("https://", site.AT + "//")); there[0] = clock() - slow[0]
+    def go_there(s, url, *a): visit(s, url.replace("https://", site.AT + "//"), *a); there[0] = clock() - slow[0]
     page.Page.visit = go_there; tunes.host = lambda url: (url.rpartition("//")[2].partition("/")[0]).removeprefix("www."); tunes.tail = lambda url, was=tunes.tail: was(url).rpartition("//")[2]
     if "raw" in sys.argv: tunes.Tunes.songs = lambda s, p, n: [r for r in [reflex.nth(0, p.steady().body, p.url)] if r]           # failure control: the first result as it was picked before
     up = []; lift = tunes.Spot.raised; tunes.Spot.raised = lambda s, p: up.append(1) or lift(s, p)
     if "dark" in sys.argv: import contextlib; native.lit = contextlib.nullcontext                                               # failure control: a covered browser left asleep
     h = Hands("tunestest"); h.call("set_agent_cursor_enabled", enabled=False); lc.subprocess.Popen = Popen; p, hwnd = lc.start(h, site.AT + "work"); lc.subprocess.Popen = real; D = Desk("tunes")
-    d = Desktop(h, only={p.pid, D.pid}); d.watching = False; time.sleep(1); work = next(x["window_id"] for x in d.windows() if x["pid"] == D.pid); say, yes, old, socks = [], [True], {}, {}
+    # has: on a PC with Spotify the test would start his own
+    d = Desktop(h, only={p.pid, D.pid}); d.watching = False; d.has = lambda name: False; time.sleep(1); work = next(x["window_id"] for x in d.windows() if x["pid"] == D.pid); say, yes, old, socks = [], [True], {}, {}
 
     def top():                          # a hidden desktop has no window in front as Windows counts it, so: the one that lies over the others
         out = []; native.u.EnumWindows(native.PROC(lambda h, _: out.append(h) or True if native.kind(h) != "TaskListThumbnailWnd" and h in (work, hwnd, app[0]) and not page.u.IsIconic(native.w.HWND(h)) else True), 0); return out[0] if out else None
@@ -175,8 +178,8 @@ def with_players():
         def started(url): d.only.add(p.pid); real([lc.CH, "--user-data-dir=" + lc.PROFILE, url.replace("https://", site.AT + "//")])
         d.opener = started; r = go("play some ragtime"); time.sleep(.3); check("without a browser one is started, and his window is in front again", r["status"] == "done" and heard()[0][1] == "ragtime mix number 1" and top() == work and d.front == work, see(r)); cover()
         # the Spotify app: a window with that page and no tabs stands in for it
-        quiet(); known = {x["window_id"] for x in d.windows()}; real([lc.CH, "--user-data-dir=" + lc.PROFILE, "--app=" + site.AT + "//open.spotify.com/search/"]); time.sleep(2.5); app[0] = next(x["window_id"] for x in d.windows() if x["window_id"] not in known)
-        rows = d.windows; d.windows = lambda: [dict(x, app_name="Spotify.exe") if x["window_id"] == app[0] else x for x in rows()]; cover(); time.sleep(1); n = len(tabs())
+        quiet(); known = {x["window_id"] for x in d.windows()}; real([lc.CH, "--user-data-dir=" + lc.PROFILE, "--app=" + site.AT + "//open.spotify.com/search/"]); [time.sleep(.25) for _ in range(40) if not any(x["window_id"] not in known for x in d.windows())]; time.sleep(2.5); app[0] = next(x["window_id"] for x in d.windows() if x["window_id"] not in known)
+        rows = d.windows; d.windows = lambda *age: [dict(x, app_name="Spotify.exe") if x["window_id"] == app[0] else x for x in rows(*age)]; cover(); time.sleep(1); n = len(tabs())
         r = go("play some jazz"); check("the Spotify app comes first, behind his window, with a playlist", r["status"] == "done" and [x[2] for x in heard()] == ["jazz classics"] and "on Spotify" in r["say"] and r["front"] == work and len(tabs()) == n, f"{see(r)} {heard()} {n} {tabs()}")
         r = go("something else"); check("and something else in it", heard()[0][1] == "jazz for work" and r["front"] == work, see(r))
         r = go("play Blue Train by Lab Band"); check("a song by its name is not looked for among the playlists", heard()[0][1] == "blue train by lab band by Somebody Else", see(r)); d.windows = rows
@@ -191,6 +194,24 @@ def with_players():
         pc.playing, pc.media = true, None
         for s in socks.values(): s.close()
         lc.stop(); D.close(); h.close(); pc.player.close()
+
+
+def resumes():
+    """What "play" goes on with after a new song was asked for. Only the players are left out."""
+    import deck
+    was = pc.playing, pc.media, pc.player.forget; told = []; pc.playing = lambda: dict(playing=True, title="His old song"); pc.media = lambda act: told.append(act); pc.player.forget = lambda: told.append("forget")
+    L = types.SimpleNamespace(check=lambda: None, aim=lambda row, page: (row,), past=types.SimpleNamespace(last=1), note=lambda *a, **k: None); H = types.SimpleNamespace(terppilot=L, log=lambda *a, **k: None)
+    P = types.SimpleNamespace(tabs=[1], body=[1, 2, 3], url="https://www.youtube.com/", at=dict(window_id=0), tap=lambda *a: told.append("new one"), sounding=lambda: False, steady=lambda: P)
+    real, tunes.undo.note = tunes.undo.note, lambda *a, **k: None; pages, tunes.pages = tunes.pages, types.SimpleNamespace(u=types.SimpleNamespace(IsWindow=lambda h: True), w=types.SimpleNamespace(HWND=int))
+    try:
+        for plays in (True, False):
+            told.clear(); deck.last = "pause", deck.WINDOWS, False; add = tunes.Tunes(H); add.first, add.title, add.stops, add.plays = lambda *a: dict(label="Despacito", role="Hyperlink"), lambda r: r["label"], lambda p: False, lambda *a: plays
+            P.steady = lambda: types.SimpleNamespace(body=[]); why = ""
+            try: add.start("youtube", lambda address: P, "despacito", False, [], types.SimpleNamespace(up=None, last=(0, 1)))
+            except pc.Trouble as e: why = str(e)
+            if plays: check("Spotify was stopped for a new song, and that plays: resume is no longer for Spotify", told == ["pause", "new one", "forget"] and deck.last[0] == "play" and not why, (told, deck.last, why))
+            else: check("  the new one did not start: Spotify goes on, and stays what resume is for", told == ["pause", "new one", "play"] and deck.last[0] == "pause" and "does not play it" in why, (told, deck.last, why))
+    finally: pc.playing, pc.media, pc.player.forget = was; tunes.undo.note, tunes.pages, deck.last = real, pages, (None, None, False)
 
 
 def app_():
@@ -211,6 +232,6 @@ def app_():
     check("other programs have no such step", "no step 'play'" in str(__import__("outside").Outside.barred(types.SimpleNamespace(s=types.SimpleNamespace(host=s.host)), dict(do="play", what="jazz")))); check("no thread died", not soak.died, soak.died); s.close()
 
 
-words_alone()
+words_alone(); resumes()
 app_() if "plain" in sys.argv else with_players()
 print(f"{sum(good)} of {len(good)}"); sys.exit(not all(good))

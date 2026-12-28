@@ -1,0 +1,43 @@
+name = "Hacker News"
+says = ["hacker news", "hackernews"]
+site = ["news.ycombinator.com", "hn.algolia.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://raw.githubusercontent.com/DIYgod/RSSHub/master/lib/routes/hackernews/index.ts",
+  "https://raw.githubusercontent.com/algolia/hn-search/master/README.md",
+]
+note = "A title opens the article on another site; the comments link opens the discussion. Search: hn.algolia.com/?query=WORDS&sort=byDate gives the newest first."
+
+[[place]]
+say = ["newest", "new stories", "newest stories"]
+url = "https://news.ycombinator.com/newest"
+
+[[place]]
+say = ["ask hn", "ask", "ask section"]
+url = "https://news.ycombinator.com/ask"
+
+[[place]]
+say = ["show", "project showcase"]
+url = "https://news.ycombinator.com/show"
+
+[[place]]
+say = ["jobs", "job list"]
+url = "https://news.ycombinator.com/jobs"
+
+[[place]]
+say = ["best stories"]
+url = "https://news.ycombinator.com/best"
+
+[[place]]
+say = ["active discussions"]
+url = "https://news.ycombinator.com/active"
+
+[[find]]
+say = ["stories", "posts"]
+url = "https://hn.algolia.com/?q={}"
+main = true
+
+[[find]]
+say = ["newest stories", "latest stories", "recent stories"]
+url = "https://hn.algolia.com/?query={}&sort=byDate"

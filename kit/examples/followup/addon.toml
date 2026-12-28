@@ -1,0 +1,32 @@
+# An add-on in words: no Python, only this file. kit/GUIDE.md, "Without programming", says what each line is for.
+name = "followup"
+about = "Writes a short, polite reminder as a reply to the mail or chat in front, when somebody has not answered you. You send it yourself."
+author = "your name"
+version = "0.1"
+may = ["windows"]
+
+say = [
+    "write a follow up to this",
+    "nudge them about this",
+    "write them a reminder about this",
+]
+
+steps = [
+    "Read the conversation in the window in front. Find what the user asked for last, and whether an answer to it is there.",
+    "If it was answered already, tell the user what the answer was and write nothing.",
+    "If it is not clear who should answer, or what was asked, ask the user.",
+    "Open a reply to that person only, not to everybody, and write at most {sentences} sentences: what was asked, that an answer would help, and until when if the conversation says so. No blame.",
+    "Sign it with nothing but what the window puts there by itself.",
+    "Do not send it. Look whether the text stands in the reply, and tell the user to whom it is.",
+]
+
+[options]
+sentences = {is = 3, about = "How long the reminder may be, in sentences"}
+
+[[try]]
+say = "Remind me to call Sam at five."
+do = ""
+
+[[try]]
+say = "Did anybody answer me?"
+do = ""

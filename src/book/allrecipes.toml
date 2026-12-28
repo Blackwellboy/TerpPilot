@@ -1,0 +1,10 @@
+name = "Allrecipes"
+says = ["allrecipes"]
+site = ["allrecipes.com"]
+tried = false
+sources = ["https://raw.githubusercontent.com/remaudcorentin-dev/python-allrecipes/master/allrecipes/__init__.py"]
+
+[[find]]
+say = ["recipes"]
+url = "https://www.allrecipes.com/search?q={}"
+main = true

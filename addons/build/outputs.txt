@@ -1,0 +1,689 @@
+What these tools really print, for test.py. The three of dotnet and msvc are written from their documentation, all the others were recorded.
+
+@@@ cargo
+   Compiling demo v0.1.0 (/srv/code/rs)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.40s
+     Running unittests src/lib.rs (target/debug/build/demo/36f48c533e9a360e/out/demo-36f48c533e9a360e)
+
+running 4 tests
+test tests::later ... ignored
+test tests::adds ... ok
+test tests::adds_wrong ... FAILED
+test tests::panics ... FAILED
+
+failures:
+
+---- tests::adds_wrong stdout ----
+
+thread 'tests::adds_wrong' (12990) panicked at src/lib.rs:6:31:
+assertion `left == right` failed: sum is off
+  left: 3
+ right: 4
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- tests::panics stdout ----
+
+thread 'tests::panics' (12991) panicked at src/lib.rs:7:27:
+oh no
+
+
+failures:
+    tests::adds_wrong
+    tests::panics
+
+test result: FAILED. 1 passed; 2 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--lib`
+
+@@@ cargo_err
+   Compiling demo v0.1.0 (/srv/code/rs)
+error[E0308]: mismatched types
+  --> src/lib.rs:10:19
+   |
+10 | fn bad() -> i32 { "a" }
+   |             ---   ^^^ expected `i32`, found `&str`
+   |             |
+   |             expected `i32` because of return type
+
+error[E0425]: cannot find function `nope` in this scope
+  --> src/lib.rs:11:22
+   |
+11 | fn b2() { let z = 1; nope(); }
+   |                      ^^^^ not found in this scope
+
+Some errors have detailed explanations: E0308, E0425.
+For more information about an error, try `rustc --explain E0308`.
+error: could not compile `demo` (lib) due to 2 previous errors
+
+@@@ clang
+a.c:2:29: error: use of undeclared identifier 'x'
+    2 | int main(void){ int unused; x = 3; return y; }
+      |                             ^
+a.c:2:43: error: use of undeclared identifier 'y'
+    2 | int main(void){ int unused; x = 3; return y; }
+      |                                           ^
+2 errors generated.
+
+@@@ ctest
+Internal ctest changing into directory: /srv/code/cm/build
+Test project /srv/code/cm/build
+    Start 1: parser_empty
+1/2 Test #1: parser_empty .....................***Failed    0.00 sec
+
+    Start 2: fine
+2/2 Test #2: fine .............................   Passed    0.00 sec
+
+50% tests passed, 1 tests failed out of 2
+
+Total Test time (real) =   0.00 sec
+
+The following tests FAILED:
+	  1 - parser_empty (Failed)
+Errors while running CTest
+
+@@@ dotnet
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+  Shop -> C:\src\Shop\bin\Debug\net8.0\Shop.dll
+Test run for C:\src\Shop.Tests\bin\Debug\net8.0\Shop.Tests.dll (.NETCoreApp,Version=v8.0)
+Starting test execution, please wait...
+A total of 1 test files matched the specified pattern.
+[xUnit.net 00:00:00.55]     Shop.Tests.ParserTests.HandlesEmpty [FAIL]
+  Failed Shop.Tests.ParserTests.HandlesEmpty [12 ms]
+  Error Message:
+   Assert.Equal() Failure: Values differ
+Expected: 4
+Actual:   3
+  Stack Trace:
+     at Shop.Tests.ParserTests.HandlesEmpty() in C:\src\Shop.Tests\ParserTests.cs:line 12
+   at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments)
+  Failed Shop.Tests.ParserTests.Throws [< 1 ms]
+  Error Message:
+   System.InvalidOperationException : no such thing
+  Stack Trace:
+     at Shop.Parser.Read(String s) in C:\src\Shop\Parser.cs:line 7
+
+Failed!  - Failed:     2, Passed:     5, Skipped:     1, Total:     8, Duration: 24 ms - Shop.Tests.dll (net8.0)
+
+@@@ dotnet_err
+  Determining projects to restore...
+C:\src\Shop\Parser.cs(7,16): error CS0103: The name 'nope' does not exist in the current context [C:\src\Shop\Shop.csproj]
+C:\src\Shop\Parser.cs(9,13): warning CS0219: The variable 'x' is assigned but its value is never used [C:\src\Shop\Shop.csproj]
+
+Build FAILED.
+
+C:\src\Shop\Parser.cs(9,13): warning CS0219: The variable 'x' is assigned but its value is never used [C:\src\Shop\Shop.csproj]
+C:\src\Shop\Parser.cs(7,16): error CS0103: The name 'nope' does not exist in the current context [C:\src\Shop\Shop.csproj]
+    1 Warning(s)
+    1 Error(s)
+
+Time Elapsed 00:00:01.52
+
+@@@ eslint
+/srv/code/js/lint.js
+  1:7   error    'q' is assigned a value but never used  no-unused-vars
+  1:14  error    'nope' is not defined                   no-undef
+  1:20  warning  Missing semicolon                       semi
+
+✖ 3 problems (2 errors, 1 warning)
+  0 errors and 1 warning potentially fixable with the `--fix` option.
+
+@@@ gcc
+a.c: In function 'main':
+a.c:2:29: error: 'x' undeclared (first use in this function)
+    2 | int main(void){ int unused; x = 3; return y; }
+      |                             ^
+a.c:2:29: note: each undeclared identifier is reported only once for each function it appears in
+a.c:2:43: error: 'y' undeclared (first use in this function)
+    2 | int main(void){ int unused; x = 3; return y; }
+      |                                           ^
+a.c:2:21: warning: unused variable 'unused' [-Wunused-variable]
+    2 | int main(void){ int unused; x = 3; return y; }
+      |                     ^~~~~~
+
+@@@ go
+--- FAIL: TestParserEmpty (0.00s)
+    a_test.go:4: got 3, want 4
+--- FAIL: TestSub (0.00s)
+    --- FAIL: TestSub/neg_one (0.00s)
+        a_test.go:5: subtest bad
+FAIL
+FAIL	example.com/demo	0.002s
+FAIL
+
+@@@ go_build
+# example.com/demo
+./a.go:3:31: undefined: nope
+
+@@@ go_err
+# example.com/demo [example.com/demo.test]
+./a.go:3:31: undefined: nope
+FAIL	example.com/demo [build failed]
+FAIL
+
+@@@ go_none
+ok  	example.com/demo	0.002s [no tests to run]
+
+@@@ go_v
+=== RUN   TestAdd
+--- PASS: TestAdd (0.00s)
+=== RUN   TestParserEmpty
+    a_test.go:4: got 3, want 4
+--- FAIL: TestParserEmpty (0.00s)
+=== RUN   TestSub
+=== RUN   TestSub/neg_one
+    a_test.go:5: subtest bad
+--- FAIL: TestSub (0.00s)
+    --- FAIL: TestSub/neg_one (0.00s)
+FAIL
+FAIL	example.com/demo	0.002s
+FAIL
+
+@@@ go_vet
+# example.com/demo
+# [example.com/demo]
+vet: ./a.go:3:31: undefined: nope
+
+@@@ gradle
+Starting a Gradle Daemon, 1 stopped Daemon could not be reused, use --status for details
+> Task :compileJava
+> Task :processResources NO-SOURCE
+> Task :classes
+> Task :compileTestJava
+> Task :processTestResources NO-SOURCE
+> Task :testClasses
+
+> Task :test FAILED
+
+ParserTest > handlesEmpty FAILED
+    java.lang.AssertionError at ParserTest.java:2
+
+3 tests completed, 1 failed, 1 skipped
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':test'.
+> There were failing tests. See the report at: file:///srv/code/gr/build/reports/tests/test/index.html
+
+* Try:
+> Run with --scan to get full insights.
+
+BUILD FAILED in 6s
+3 actionable tasks: 3 executed
+
+@@@ gradle_err
+> Task :compileJava FAILED
+/srv/code/gr/src/main/java/A.java:1: error: incompatible types: String cannot be converted to int
+public class A { int f() { return "a"; } }
+                                  ^
+1 error
+
+[Incubating] Problems report is available at: file:///srv/code/gr/build/reports/problems/problems-report.html
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':compileJava'.
+> Compilation failed; see the compiler output below.
+  /srv/code/gr/src/main/java/A.java:1: error: incompatible types: String cannot be converted to int
+  public class A { int f() { return "a"; } }
+                                    ^
+  1 error
+
+* Try:
+> Check your code and dependencies to fix the compilation error(s)
+> Run with --scan to get full insights.
+
+BUILD FAILED in 952ms
+1 actionable task: 1 executed
+
+@@@ gradle_none
+> Task :compileJava NO-SOURCE
+> Task :processResources NO-SOURCE
+> Task :classes UP-TO-DATE
+> Task :compileTestJava UP-TO-DATE
+> Task :processTestResources NO-SOURCE
+> Task :testClasses UP-TO-DATE
+
+> Task :test FAILED
+
+FAILURE: Build failed with an exception.
+
+* What went wrong:
+Execution failed for task ':test'.
+> No tests found for given includes: [*.*Nope*](--tests filter)
+
+* Try:
+> Run with --stacktrace option to get the stack trace.
+> Run with --info or --debug option to get more log output.
+> Run with --scan to get full insights.
+> Get more help at https://help.gradle.org.
+
+BUILD FAILED in 1s
+2 actionable tasks: 1 executed, 1 up-to-date
+
+@@@ jest
+FAIL ./sum.test.js
+  ● sum › handles empty input
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: 4
+    Received: 3
+
+    > 1 | describe("sum", () => { it("adds", () => {}); it("handles empty input", () => { expect(3).toBe(4); }); it.skip("later", () => {}); });
+        |                                                                                           ^
+      2 | test("throws", () => { throw new TypeError("no such thing"); });
+      3 |
+
+      at Object.toBe (sum.test.js:1:91)
+
+  ● throws
+
+    TypeError: no such thing
+
+      1 | describe("sum", () => { it("adds", () => {}); it("handles empty input", () => { expect(3).toBe(4); }); it.skip("later", () => {}); });
+    > 2 | test("throws", () => { throw new TypeError("no such thing"); });
+        |                              ^
+      3 |
+
+      at Object.<anonymous> (sum.test.js:2:30)
+
+FAIL ./broken.test.js
+  ● Test suite failed to run
+
+    Jest encountered an unexpected token
+
+    Details:
+
+    SyntaxError: /srv/code/js/broken.test.js: Unexpected token (1:10)
+
+    > 1 | const x = ;
+        |           ^
+      2 |
+
+      at constructor (node_modules/@babel/parser/src/parse-error.ts:96:45)
+
+Test Suites: 2 failed, 1 passed, 3 total
+Tests:       2 failed, 1 skipped, 2 passed, 5 total
+Snapshots:   0 total
+Time:        0.414 s
+Ran all test suites.
+
+@@@ jest_none
+No tests found, exiting with code 1
+Run with `--passWithNoTests` to exit with code 0
+In /srv/code/js
+  5 files checked.
+  testMatch: **/__tests__/**/*.?([mc])[jt]s?(x), **/?(*.)+(spec|test).?([mc])[jt]s?(x) - 3 matches
+  testPathIgnorePatterns: /node_modules/ - 5 matches
+  testRegex:  - 0 matches
+Pattern: nothinghere - 0 matches
+
+@@@ maven
+[INFO] Scanning for projects...
+[INFO] -------------------------------< d:demo >-------------------------------
+[INFO] Building demo 1
+[INFO]   from pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] --- resources:3.3.1:resources (default-resources) @ demo ---
+[WARNING] Using platform encoding (UTF-8 actually) to copy filtered resources, i.e. build is platform dependent!
+[INFO] skip non existing resourceDirectory /srv/code/mv/src/main/resources
+[INFO] --- compiler:3.13.0:compile (default-compile) @ demo ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ demo ---
+[WARNING] Using platform encoding (UTF-8 actually) to copy filtered resources, i.e. build is platform dependent!
+[INFO] skip non existing resourceDirectory /srv/code/mv/src/test/resources
+[INFO] --- compiler:3.13.0:testCompile (default-testCompile) @ demo ---
+[INFO] Recompiling the module because of changed source code.
+[WARNING] File encoding has not been set, using platform encoding UTF-8, i.e. build is platform dependent!
+[INFO] Compiling 1 source file with javac [debug target 17] to target/test-classes
+[WARNING] system modules path not set in conjunction with -source 17
+[INFO] --- surefire:3.2.5:test (default-test) @ demo ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junit4.JUnit4Provider
+[INFO]  T E S T S
+[INFO] Running ParserTest
+[ERROR] Tests run: 3, Failures: 1, Errors: 0, Skipped: 1, Time elapsed: 0.045 s <<< FAILURE! -- in ParserTest
+[ERROR] ParserTest.handlesEmpty -- Time elapsed: 0.008 s <<< FAILURE!
+java.lang.AssertionError: expected:<4> but was:<3>
+	at org.junit.Assert.fail(Assert.java:89)
+	at org.junit.Assert.failNotEquals(Assert.java:835)
+	at org.junit.Assert.assertEquals(Assert.java:647)
+	at org.junit.Assert.assertEquals(Assert.java:633)
+	at ParserTest.handlesEmpty(ParserTest.java:2)
+
+[INFO] Results:
+[ERROR] Failures: 
+[ERROR]   ParserTest.handlesEmpty:2 expected:<4> but was:<3>
+[ERROR] Tests run: 3, Failures: 1, Errors: 0, Skipped: 1
+[INFO] BUILD FAILURE
+[INFO] Total time:  10.092 s
+[INFO] Finished at: 2026-12-25T05:53:46Z
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.2.5:test (default-test) on project demo: There are test failures.
+
+@@@ maven_err
+[INFO] Scanning for projects...
+[INFO] -------------------------------< d:demo >-------------------------------
+[INFO] Building demo 1
+[INFO]   from pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] --- resources:3.3.1:resources (default-resources) @ demo ---
+[WARNING] Using platform encoding (UTF-8 actually) to copy filtered resources, i.e. build is platform dependent!
+[INFO] skip non existing resourceDirectory /srv/code/mv/src/main/resources
+[INFO] --- compiler:3.13.0:compile (default-compile) @ demo ---
+[INFO] Recompiling the module because of changed source code.
+[WARNING] File encoding has not been set, using platform encoding UTF-8, i.e. build is platform dependent!
+[INFO] Compiling 1 source file with javac [debug target 17] to target/classes
+[WARNING] COMPILATION WARNING : 
+[WARNING] system modules path not set in conjunction with -source 17
+[INFO] 1 warning
+[ERROR] COMPILATION ERROR : 
+[ERROR] /srv/code/mv/src/main/java/A.java:[1,35] incompatible types: java.lang.String cannot be converted to int
+[INFO] 1 error
+[INFO] BUILD FAILURE
+[INFO] Total time:  0.572 s
+[INFO] Finished at: 2026-12-25T05:53:48Z
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.13.0:compile (default-compile) on project demo: Compilation failure
+[ERROR] /srv/code/mv/src/main/java/A.java:[1,35] incompatible types: java.lang.String cannot be converted to int
+
+@@@ mocha
+  sum
+    ✔ adds
+    1) handles empty input
+    - later
+
+
+  1 passing (3ms)
+  1 pending
+  1 failing
+
+  1) sum
+       handles empty input:
+
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+3 !== 4
+
+      + expected - actual
+
+      -3
+      +4
+      
+      at Context.<anonymous> (t/m.js:2:88)
+      at process.processImmediate (node:internal/timers:484:21)
+
+@@@ msvc
+  main.cpp
+C:\src\app\main.cpp(12,5): error C2065: 'x': undeclared identifier [C:\src\app\build\app.vcxproj]
+C:\src\app\main.cpp(20): warning C4101: 'y': unreferenced local variable
+util.obj : error LNK2019: unresolved external symbol "void __cdecl f(void)" (?f@@YAXXZ) referenced in function main [C:\src\app\build\app.vcxproj]
+LINK : fatal error LNK1104: cannot open file 'foo.lib'
+
+@@@ node
+TAP version 13
+# Subtest: ok
+ok 1 - ok
+  ---
+  duration_ms: 0.566094
+  type: 'test'
+  ...
+# Subtest: bad one
+not ok 2 - bad one
+  ---
+  duration_ms: 0.746161
+  type: 'test'
+  location: '/srv/code/js/t/n.js:2:20'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    1 !== 2
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 2
+  actual: 1
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (/srv/code/js/t/n.js:2:47)
+    Test.runInAsyncScope (node:async_hooks:214:14)
+    Test.run (node:internal/test_runner/test:1047:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+    Test.postRun (node:internal/test_runner/test:1173:19)
+    Test.run (node:internal/test_runner/test:1101:12)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+  ...
+1..2
+# tests 2
+# suites 0
+# pass 1
+# fail 1
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 50.224972
+
+@@@ node_spec
+✔ ok (0.590172ms)
+✖ bad one (0.732428ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 1
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 47.810649
+
+✖ failing tests:
+
+test at t/n.js:2:20
+✖ bad one (0.732428ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  1 !== 2
+  
+      at TestContext.<anonymous> (/srv/code/js/t/n.js:2:47)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1047:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:744:18)
+      at Test.postRun (node:internal/test_runner/test:1173:19)
+      at Test.run (node:internal/test_runner/test:1101:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+@@@ pytest
+.F.FFEs                                                                  [100%]
+==================================== ERRORS ====================================
+__________________________ ERROR at setup of test_fix __________________________
+
+    @pytest.fixture
+>   def broke(): raise RuntimeError("fixture broke")
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   RuntimeError: fixture broke
+
+test_parser.py:11: RuntimeError
+=================================== FAILURES ===================================
+______________________________ test_handles_empty ______________________________
+
+    def test_handles_empty():
+        x = 3
+>       assert x == 4
+E       assert 3 == 4
+
+test_parser.py:5: AssertionError
+_________________________________ test_num[2] __________________________________
+
+a = 2
+
+    @pytest.mark.parametrize("a", [1, 2])
+>   def test_num(a): assert a == 1, "bad number"
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: bad number
+E   assert 2 == 1
+
+test_parser.py:7: AssertionError
+_____________________________ TestThing.test_boom ______________________________
+
+self = <test_parser.TestThing object at 0x7fb01a8d6ad0>
+
+>   def test_boom(self): raise ValueError("no such thing")
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   ValueError: no such thing
+
+test_parser.py:9: ValueError
+=========================== short test summary info ============================
+FAILED test_parser.py::test_handles_empty - assert 3 == 4
+FAILED test_parser.py::test_num[2] - AssertionError: bad number
+FAILED test_parser.py::TestThing::test_boom - ValueError: no such thing
+ERROR test_parser.py::test_fix - RuntimeError: fixture broke
+3 failed, 2 passed, 1 skipped, 1 error in 0.02s
+
+@@@ pytest_col
+==================================== ERRORS ====================================
+_______________________ ERROR collecting test_syntax.py ________________________
+/usr/local/lib/python3.13/site-packages/_pytest/python.py:508: in importtestmodule
+/usr/local/lib/python3.13/ast.py:50: in parse
+    return compile(source, filename, mode, flags,
+E     File "/srv/code/py/test_syntax.py", line 1
+E       def x(:
+E             ^
+E   SyntaxError: invalid syntax
+=========================== short test summary info ============================
+ERROR test_syntax.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.13s
+
+@@@ pytest_none
+7 deselected in 0.00s
+
+@@@ tsc
+a.ts(1,7): error TS2322: Type 'string' is not assignable to type 'number'.
+a.ts(2,1): error TS2304: Cannot find name 'nope'.
+
+@@@ tsc_pretty
+<ESC>[96ma.ts<ESC>[0m:<ESC>[93m1<ESC>[0m:<ESC>[93m7<ESC>[0m - <ESC>[91merror<ESC>[0m<ESC>[90m TS2322: <ESC>[0mType 'string' is not assignable to type 'number'.
+
+<ESC>[7m1<ESC>[0m const a: number = "x";
+<ESC>[7m <ESC>[0m <ESC>[91m      ~<ESC>[0m
+
+<ESC>[96ma.ts<ESC>[0m:<ESC>[93m2<ESC>[0m:<ESC>[93m1<ESC>[0m - <ESC>[91merror<ESC>[0m<ESC>[90m TS2304: <ESC>[0mCannot find name 'nope'.
+
+<ESC>[7m2<ESC>[0m nope();
+<ESC>[7m <ESC>[0m <ESC>[91m~~~~<ESC>[0m
+
+
+Found 2 errors in the same file, starting at: a.ts<ESC>[90m:1<ESC>[0m
+
+@@@ unittest
+.FEsE
+======================================================================
+ERROR: test_c (test_u.T.test_c)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/srv/code/un/test_u.py", line 5, in test_c
+    def test_c(self): raise KeyError("x")
+                      ^^^^^^^^^^^^^^^^^^^
+KeyError: 'x'
+
+======================================================================
+ERROR: test_v (unittest.loader._FailedTest.test_v)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: test_v
+Traceback (most recent call last):
+  File "/usr/local/lib/python3.13/unittest/loader.py", line 403, in _find_test_path
+    module = self._get_module_from_name(name)
+  File "/usr/local/lib/python3.13/unittest/loader.py", line 346, in _get_module_from_name
+    __import__(name)
+    ~~~~~~~~~~^^^^^^
+  File "/srv/code/un/test_v.py", line 1, in <module>
+    import missing_mod
+ModuleNotFoundError: No module named 'missing_mod'
+
+
+======================================================================
+FAIL: test_b (test_u.T.test_b)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/srv/code/un/test_u.py", line 4, in test_b
+    def test_b(self): self.assertEqual(1, 2, "sums")
+                      ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 1 != 2 : sums
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.001s
+
+FAILED (failures=1, errors=2, skipped=1)
+
+@@@ vitest
+ RUN  v5.1.2 /srv/code/js
+
+ ❯ sum.test.js (4 tests | 2 failed | 1 skipped) 7ms
+   ❯ sum (3)
+     × handles empty input 4ms
+   × throws 0ms
+ ❯ broken.test.js (0 test)
+
+⎯⎯⎯⎯⎯⎯ Failed Suites 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  broken.test.js [ broken.test.js ]
+RolldownError: Parse failure: Parse failed with 1 error:
+Unexpected token
+1: const x = ;
+             ^
+At file: /broken.test.js:1:10
+  File: /broken.test.js:1:10
+  1  |  const x = ;
+     |            ^
+  2  |  
+ ❯ error node_modules/rolldown/dist/shared/logs-DLa4CA2_.mjs:195:24
+ ❯ normalizeParseError node_modules/rolldown/dist/parse-ast-index.mjs:25:9
+ ❯ wrap node_modules/rolldown/dist/parse-ast-index.mjs:5:39
+ ❯ parseAstAsync node_modules/rolldown/dist/parse-ast-index.mjs:54:9
+ ❯ ssrTransformScript node_modules/vite/dist/node/chunks/node.js:22363:9
+ ❯ loadAndTransform node_modules/vite/dist/node/chunks/node.js:25067:64
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
+
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  sum.test.js > sum > handles empty input
+AssertionError: expected 3 to be 4 // Object.is equality
+
+- Expected
++ Received
+
+- 4
++ 3
+
+ ❯ sum.test.js:1:91
+      1| describe("sum", () => { it("adds", () => {}); it("handles empty input"…
+       |                                                                                           ^
+      2| test("throws", () => { throw new TypeError("no such thing"); });
+      3|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
+
+ FAIL  sum.test.js > throws
+TypeError: no such thing
+ ❯ sum.test.js:2:30
+      1| describe("sum", () => { it("adds", () => {}); it("handles empty input"…
+      2| test("throws", () => { throw new TypeError("no such thing"); });
+       |                              ^
+      3|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
+
+
+ Test Files  2 failed | 1 passed (3)
+      Tests  2 failed | 2 passed | 1 skipped (5)
+   Start at  05:53:19
+   Duration  155ms (transform 58%, import 18%, worker 14%, tests 10%, environment 1%)

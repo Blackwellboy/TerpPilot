@@ -1,0 +1,69 @@
+# The official download has its version in the program's name, so each version stands here: a new one needs its two names in exe (plain and .NET).
+# godot.exe is what Scoop makes of it. The keys are the same in 4.3, 4.5 and 4.8. ctrl+f4 is left out: the asset library in 4.3, the game view later.
+name = "Godot"
+exe = ["godot.exe", "godot_v4.3-stable_win64.exe", "godot_v4.3-stable_mono_win64.exe", "godot_v4.4-stable_win64.exe", "godot_v4.4-stable_mono_win64.exe", "godot_v4.4.1-stable_win64.exe", "godot_v4.4.1-stable_mono_win64.exe", "godot_v4.5-stable_win64.exe", "godot_v4.5-stable_mono_win64.exe", "godot_v4.5.1-stable_win64.exe", "godot_v4.5.1-stable_mono_win64.exe", "godot_v4.5.2-stable_win64.exe", "godot_v4.5.2-stable_mono_win64.exe", "godot_v4.6-stable_win64.exe", "godot_v4.6-stable_mono_win64.exe", "godot_v4.6.1-stable_win64.exe", "godot_v4.6.1-stable_mono_win64.exe", "godot_v4.6.2-stable_win64.exe", "godot_v4.6.2-stable_mono_win64.exe", "godot_v4.6.3-stable_win64.exe", "godot_v4.6.3-stable_mono_win64.exe", "godot_v4.7-stable_win64.exe", "godot_v4.7-stable_mono_win64.exe", "godot_v4.7.1-stable_win64.exe", "godot_v4.7.1-stable_mono_win64.exe", "godot_v4.7.2-stable_win64.exe", "godot_v4.7.2-stable_mono_win64.exe", "godot_v4.8-stable_win64.exe", "godot_v4.8-stable_mono_win64.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/godotengine/godot/4.8-stable/editor/editor_node.cpp", "https://raw.githubusercontent.com/godotengine/godot/4.5-stable/editor/editor_node.cpp", "https://raw.githubusercontent.com/godotengine/godot/4.3-stable/editor/editor_node.cpp", "https://raw.githubusercontent.com/godotengine/godot/4.8-stable/editor/run/editor_run_bar.cpp", "https://raw.githubusercontent.com/godotengine/godot/4.8-stable/editor/run/editor_run.cpp", "https://raw.githubusercontent.com/godotengine/godot-build-scripts/main/build-release.sh", "https://raw.githubusercontent.com/ScoopInstaller/Extras/master/bucket/godot.json"]
+note = "The running game is a window of its own of the same program: check which one is in front. f5 runs the project, f6 the current scene, f8 stops it. ctrl+f searches only the open script. The command palette has what has no button."
+
+[[do]]
+say = ["quick open a file", "quick open something"]
+keys = "ctrl+p"
+told = "Opened Quick Open"
+
+[[do]]
+say = ["quick open a scene", "find a scene"]
+keys = "ctrl+shift+o"
+told = "Opened the list of scenes"
+
+[[do]]
+say = ["quick open a script", "find a script"]
+keys = "ctrl+alt+o"
+told = "Opened the list of scripts"
+
+[[do]]
+say = ["open the command palette", "show the command palette"]
+keys = "ctrl+shift+p"
+told = "Opened the command palette"
+
+[[do]]
+say = ["go to the 2d editor", "switch to the 2d editor", "switch to 2d"]
+keys = "ctrl+f1"
+told = "Went to the 2D editor"
+
+[[do]]
+say = ["go to the 3d editor", "switch to the 3d editor", "switch to 3d"]
+keys = "ctrl+f2"
+told = "Went to the 3D editor"
+
+[[do]]
+say = ["go to the script editor", "switch to the script editor", "open the script editor"]
+keys = "ctrl+f3"
+told = "Went to the script editor"
+
+[[do]]
+say = ["search the godot help", "search the class reference", "search the documentation"]
+keys = "f1"
+told = "Opened the help search"
+
+[[do]]
+say = ["search in all files", "search the whole project", "find in files"]
+keys = "ctrl+shift+f"
+told = "Opened Find in Files"
+
+[[do]]
+say = ["filter the files", "search the file system dock"]
+keys = "ctrl+alt+p"
+told = "Went to the filter of the FileSystem dock"
+
+[[do]]
+say = ["toggle the bottom panel", "switch the bottom panel"]
+keys = "ctrl+j"
+told = "Switched the bottom panel"
+toggle = true
+
+[[do]]
+say = ["toggle distraction free mode", "switch distraction free mode"]
+keys = "ctrl+shift+f11"
+told = "Switched distraction free mode"
+toggle = true

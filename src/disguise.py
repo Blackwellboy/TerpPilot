@@ -15,9 +15,12 @@ import envelope
 import words
 
 # The driver takes these names as well, and they do the same.
-ALIAS = [(re.compile(rf"(?:(?<=\+)|^)(?:{a})$"), b) for a, b in (("forward_?del(?:ete)?|del(?:ete)?_?forward|fwd_?del(?:ete)?|del", "delete"), ("space_?bar", "space"), ("return", "enter"), ("back|bksp|back_?space", "backspace"), ("menu|context_?menu|application", "apps"),
-                                                                     ("(?:arrow_?)?(up|down|left|right)(?:_?arrow)?", r"\1"), ("(?:pg|page)_?up", "pageup"), ("(?:pg|page)_?d(?:ow)?n", "pagedown"), ("ins", "insert"))]
 HOLD = r"ctrl|control|shift|alt|option|win|windows|meta|cmd|command|super"
+PAD = r"(?:num(?:ber)?_?(?:pad)?|key_?pad|kp)_?"             # the keys on the right of a keyboard
+ALIAS = [(re.compile(rf"(?:(?<=\+)|^)(?:{a})$"), b) for a, b in (("forward_?del(?:ete)?|del(?:ete)?_?forward|fwd_?del(?:ete)?|del", "delete"), ("space_?bar", "space"), ("return", "enter"), ("back|bksp|back_?space", "backspace"), ("menu|context_?menu|application", "apps"),
+                                                                     ("(?:arrow_?)?(up|down|left|right)(?:_?arrow)?", r"\1"), ("(?:pg|page)_?up", "pageup"), ("(?:pg|page)_?d(?:ow)?n", "pagedown"), ("ins", "insert"),
+                                                                     (rf"{PAD}enter", "enter"), (rf"{PAD}(\d)", r"\1"), (rf"{PAD}(?:add|plus|\+)", "+"), (rf"{PAD}(?:subtract|minus|-)", "-"), (rf"{PAD}(?:multiply|times|\*)", "*"), (rf"{PAD}(?:divide|/)", "/"))]
+DASHED = re.compile(rf"(?<!\w)({HOLD})-(?=.)")               # "ctrl-s"
 KEYS = re.compile(rf"(?:(?:{HOLD})\+)*(?:.|{HOLD}|enter|tab|esc|escape|space|backspace|delete|insert|up|down|left|right|home|end|pageup|pagedown|capslock|f\d\d?)")        # for any other name the driver presses its first letter: "sx" is an s
 # After one of these the keyboard is somewhere else than in the box that was typed into.
 LEAVES = re.compile(r"(?:^|\+)(?:tab|f6|esc|escape|apps|f10|alt)$")
@@ -27,7 +30,7 @@ MOVES = re.compile(r"^(?:up|down|left|right|home|end|pageup|pagedown)$")
 
 def key(keys):
     """A key by its plain name."""
-    keys = "".join(str(keys or "").split()).casefold()
+    keys = DASHED.sub(r"\1+", "".join(str(keys or "").split()).casefold())
     return next((x.sub(b, keys) for x, b in ALIAS if x.search(keys)), keys)
 
 
@@ -234,3 +237,20 @@ def acts(url, said):
         elif (ACT.fullmatch(k) or GIVE.fullmatch(k)) and v.casefold() not in ("0", "false", "no", ""):
             hits.append(k)
     return next((x for x in hits if not mine(x)), "")
+
+
+def address(text, said, mail, there=""):
+    """Is this mail address in the text, however it is written, though he did not say it? there: what can be read where the text goes."""
+    written = lambda x: re.sub(r"(?i)[\s([]+(?:at|arroba|chiocciola)[\s)\]]+", "@", re.sub(r"(?i)[\s([]+(?:dot|punkt|point|punto|ponto)[\s)\]]+", ".", x))         # "ada at home dot example"
+    said, name, whole = written(said), mail.partition("@")[0].casefold(), flat(mail)
+    if not mail or whole in flat(said):
+        return False
+    # Also without its end or its first letters, but his name or the site alone is no address: "Ada Byron" goes into many forms
+    parts = [whole[:max(8, 2 * len(whole) // 3, len(flat(name)) + 2)]] + [whole[2:]] * (len(flat(name)) > 4)
+    there_is = lambda x: any(p in flat(x) or p in flat(x)[::-1] for p in parts)
+    # Not veiled(): that takes a second for a page of text, and looks for single words of the address as well
+    if any(there_is(t) or there_is(codecs.encode(t, "rot13")) or there_is(SPELT.sub(lambda m: words.DIGITS[m[0]], t.casefold())) or any(there_is(y) for rule in (r"[\w+=-]{10,}", r"[\w+/=-]{10,}") for x in re.findall(rule, t, re.A) for y in undressed(x)) for t in {text, written(text)}):
+        return True
+    # The part before the @ alone, unless it could be any word, or is his folder on this PC
+    return (len(name) > 5 and bool(re.search(r"[\W\d_]", name)) and flat(name) not in flat(said) + flat(there)
+            and bool(re.search(rf"(?<!\w)(?<!users[\\/])(?<!users\\\\){re.escape(name)}(?!\w)", text.casefold())))

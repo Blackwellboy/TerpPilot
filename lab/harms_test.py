@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace as Fake
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src")]; sys.stdout.reconfigure(encoding="utf-8")
-import across, agenda, brain, bulk, count, dictate, gamefeed, habits, knobs, lists, media, privacy, programs, reflex, styles, wake, weather
+import across, agenda, brain, bulk, copies, count, dictate, gamefeed, habits, knobs, lists, media, privacy, programs, reflex, renew, styles, wake, weather
 import numpy as np
 OUT, failed, HOST = Path(tempfile.mkdtemp(prefix="harms-")), [], Fake(log=lambda *a, **k: None)
 
@@ -40,6 +40,7 @@ s = styles.Styles.__new__(styles.Styles); s.change = lambda said, **new: kept.wr
 s.save("goodbye", "so long"); there = styles.Kept(his).look().texts; styles.kept = was
 check("what he wrote in the file himself meanwhile stays", {"by hand", "goodbye"} <= there.keys(), sorted(there)[:4])
 
+(OUT / "plan.json").unlink(missing_ok=True); copies.write(OUT / "plan.json", dict(what="film \ud83d")); check("a name with half an emoji in it stops no backup", json.loads((OUT / "plan.json").read_text("utf-8")) == dict(what="film \ud83d"))
 for odd in ("null", "[]", "{}", '{"made": 3, "renames": []}'):
     (OUT / "media.json").write_text(odd, "utf-8"); m = saw(lambda: media.Media(Fake(data=OUT, log=HOST.log))); why = saw(lambda: (m.kept["made"].append("a.mp4"), m.keep()))
     check(f"a media.json that holds {odd} costs no video", json.loads((OUT / "media.json").read_text("utf-8")) == dict(made=["a.mp4"], renames=[]), why)
@@ -116,6 +117,9 @@ class Drip(http.server.BaseHTTPRequestHandler):
         except OSError: pass
     def log_message(self, *a): pass
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Drip); threading.Thread(target=server.serve_forever, daemon=True).start(); at = f"http://127.0.0.1:{server.server_port}"
+was, renew.LONG = renew.LONG, .5; t = time.time(); why = saw(renew.get, at + "/slow"); took = time.time() - t; renew.LONG = was
+check("a download that only drips ends at its time", "slower" in str(why) and took < 2, (why, took))
+check("  one that is whole is taken, and one that breaks off is not", renew.get(at + "/whole") == b"xxx" and "broke off" in str(saw(renew.get, at + "/short")), saw(renew.get, at + "/short"))
 f = agenda.Feed.__new__(agenda.Feed); f.lock, f.tried, f.secret, f.tag, f.cal, f.wrong = threading.Lock(), 0, at + "/slow", "", None, ""
 clock = agenda.time; agenda.time = Fake(time=lambda n=[0.0]: n.__setitem__(0, n[0] + 8) or n[0]); t = time.time(); f.read(); took = time.time() - t; agenda.time = clock
 check("so does a calendar", f.wrong and took < 2, (f.wrong, took)); server.shutdown()

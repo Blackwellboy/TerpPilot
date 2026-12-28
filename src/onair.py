@@ -19,17 +19,20 @@ from types import SimpleNamespace as Site
 import page                                 # first: it decides how COM runs in this program
 import comtypes
 import gaming
+import gecko
 import habits
 import handover
+import helper
 import obs
 import pc
 import privacy
 import reader
 import reflex
+import sent
 import system
 import undo
 import words
-from pilot import No, Stop
+from pilot import No, Stop, staying, visits
 from pc import Trouble
 
 # home: where the site sends him to his own dashboard. form: the page with title and category, for a site that has one by itself. mine, chat: which pages are his dashboard, and which can show a chat.
@@ -86,7 +89,7 @@ TELL = re.compile(rf"(?i)(?:tell|say to|write to) {CHAT}(?! ?gpt)(?: that\b|:|,)
 SAYS = re.compile(r"(?i)\b(?:twitch|youtube|kick|stream)\b")
 ABOUT = re.compile(r"(?i)\b(?:twitch|kick|viewers)\b|\b(?:stream|streaming|live|broadcast)\b.*\b(?:title|category|chat|game|called)\b|\b(?:title|category)\b.*\b(?:stream|live|category|title)\b")
 ANY_CHAT = re.compile(r"(?i)\b(?:tell|in|my|read|the) chat\b")         # about his stream only once he has one
-TALKS = {"discord.exe", "whatsapp.exe", "telegram.exe", "slack.exe", "ms-teams.exe", "teams.exe", "signal.exe", "claude.exe", "chatgpt.exe"}      # there "the chat" is another one
+TALKS = {"discord.exe", "whatsapp.exe", "whatsapp.root.exe", "telegram.exe", "slack.exe", "ms-teams.exe", "teams.exe", "signal.exe", "claude.exe", "chatgpt.exe"}      # there "the chat" is another one
 TALKS_ON = re.compile(r"(?i)\b(?:discord|whatsapp|messenger|telegram|slack|teams|instagram|google chat|claude|chatgpt|gemini)\b")       # the same in a browser, by its title
 
 flat = lambda x: " ".join(words.clean(str(x)))
@@ -150,7 +153,7 @@ def fit(want, names):
     """The category he means among those the site offers. Between two it never guesses."""
     w = set(flat(want).split())
     for test in (lambda n: flat(n) == flat(want), lambda n: joined(n) == joined(want), lambda n: w and w <= set(flat(n).split())):
-        if hits := [n for n in dict.fromkeys(names) if test(n)]:
+        if hits := [n for n in dict.fromkeys(names) if test(n) and words.same_numbers(want, n)]:
             return hits[0] if len(hits) == 1 else None
     return None
 
@@ -197,12 +200,13 @@ def lines(items, site):
 
 
 def fresh(had, now):
-    """The lines that have come in since. A chat moves up, and old lines leave at the top or are taken out by a moderator."""
-    for most in dict.fromkeys((len(had), 4, 2, 1)):
-        for i in range(len(now), 0, -1):
-            n = min(i, len(had), most)
-            if n and now[i - n:i] == had[-n:]:
-                return now[i:]
+    """The lines that have come in since. A chat moves up, and old lines leave at the top or are taken out by a moderator, mostly the newest: then the last one that is still there counts."""
+    for end in range(len(had), 0, -1):
+        for most in dict.fromkeys((end, 4, 2, 1)):
+            for i in range(len(now), 0, -1):
+                n = min(i, end, most)
+                if now[i - n:i] == had[end - n:end]:
+                    return now[i:]
     return now
 
 
@@ -235,7 +239,7 @@ class Onair:
             self.state = now
             try:
                 pc.keep(self.file, json.dumps(now))
-            except OSError as e:                # it is known until he closes the program
+            except (OSError, Trouble) as e:     # it is known until he closes the program
                 self.host.log("note", text=f"stream.json: {e!r}"[:200])
 
     def over(self):
@@ -252,7 +256,7 @@ class Onair:
     def browsers(self):
         """His browser windows that are showing, the one used last first. Not the private ones: nobody is signed in there."""
         return [self.host.desktop.at(x) for x in self.host.desktop.windows() if x["app_name"].casefold() in reflex.BROWSERS and not x["minimized"]
-                and not reader.PRIVATE.search(x["title"]) and not privacy.names.shut(x["window_id"])]
+                and not reader.PRIVATE.search(x["title"]) and not sent.BOOK.shut(x["window_id"]) and not privacy.names.shut(x["window_id"])]
 
     def named(self, step):
         """The site he said, if he said one."""
@@ -270,8 +274,9 @@ class Onair:
         return site
 
     def window(self, site):
-        """A window of his browser to work in: the one with his dashboard, or else the last one."""
-        some = lambda: sorted((x for x in self.browsers() if page.tabs(x.at["window_id"])), key=lambda x: (key(page.address(x.at["window_id"])) or [""])[0] != site)
+        """A window of his browser to work in: the one with his dashboard, or else the last one. While he is in one window of Firefox, its others come last, see gecko.raised."""
+        behind = lambda x: getattr(x, "fox", False) and gecko.elsewhere(x.at["window_id"])
+        some = lambda: sorted((x for x in self.browsers() if page.tabs(x.at["window_id"])), key=lambda x: ((key(page.address(x.at["window_id"])) or [""])[0] != site, behind(x)))
         if not (found := some()):
             if gaming.games.at(page.u.GetForegroundWindow()):
                 raise Trouble("I need your browser for that. Open it behind the game, then ask me again")
@@ -295,7 +300,12 @@ class Onair:
             if not undo.until(lambda: showing().get("id", was) not in had, 2):
                 raise Trouble("your browser did not open another tab")
             new = side.mine = showing()["id"]
-            side.visit(url)
+            self.check()
+            try:
+                side.visit(url)
+            except Stop:
+                self.check()                    # he said stop while the address was typed: then that is all
+                raise
             yield side
         except comtypes.COMError:
             raise Trouble("your browser does not answer")
@@ -315,18 +325,17 @@ class Onair:
             if id_ is None or not (mine := find(id_)):
                 return
             here = mine["selected"]
-            x = mine["el"].FindFirst(4, page.client().CreatePropertyCondition(page.KIND, 50000))
-            b = x and x.CurrentBoundingRectangle
-            if b and b.right > b.left:
-                side.tap((b.left + b.right) // 2, (b.top + b.bottom) // 2)
-            elif here:
-                side.close_tab()
+            side.close_that(id_)
             end = time.perf_counter() + 3
+            again = end - 2.5
             while find(id_) and time.perf_counter() < end:
                 time.sleep(.05)
                 if leave := self.leaves(side):
                     side.click(leave)
                     undo.until(lambda: not find(id_), 1)
+                elif time.perf_counter() > again:
+                    again += .8
+                    side.close_that(id_)
             shows = lambda: (t := find(was)) and t["selected"]
             if here and not find(id_) and find(was) and not undo.until(shows, .3):
                 side.click(find(was))
@@ -352,16 +361,18 @@ class Onair:
         open_ = key(page.address(window.at["window_id"])) or ("", "")
         whose = open_[1] if open_[0] == site else ""
         whose = whose or self.state.get("site") == site and self.state.get("name") or ""
-        with self.aside(window, x.form.format(whose) if x.form and whose else x.home) as side:
+        with gecko.raised(self.host, window, threading.current_thread() is not self.looks), self.aside(window, x.form.format(whose) if x.form and whose else x.home) as side:
             if x.form and not whose:
+                still = staying(side)
+
                 def came():
                     self.check()
-                    self.signed(side.steady(), x)
+                    self.signed_in(side.steady(), x)
                     return (key(side.url) or ("", ""))[1]
                 whose = undo.until(came, 12)
                 if not whose:
                     raise Trouble(f"{x.called} did not open your dashboard")
-                side.visit(x.form.format(whose))
+                visits(side, x.form.format(whose), still)
             try:
                 form = self.form(side, x)
             except Trouble:
@@ -372,7 +383,7 @@ class Onair:
             yield side, form
 
     @staticmethod
-    def signed(side, x):
+    def signed_in(side, x):
         if LOGIN.match(side.url or "") or handover.wall(side):
             raise Trouble(f"{x.called} wants you to sign in first. Do that in your browser, then ask me again")
 
@@ -381,7 +392,7 @@ class Onair:
         begun, last, since, pressed = time.perf_counter(), None, 0, 0
         while (now := time.perf_counter()) < begun + wait:
             self.check()
-            self.signed(side.steady(), x)
+            self.signed_in(side.steady(), x)
             if form := form_in(side.body):
                 seen = self.says(side, form)
                 if seen != last:
@@ -420,7 +431,7 @@ class Onair:
                 if [r["label"] for r in rows] != last:
                     last, since = [r["label"] for r in rows], time.perf_counter()
             names = last or names
-            if not (name := fit(text, last) or (last[0] if len(last) == 1 else None)):
+            if not (name := fit(text, last) or (last[0] if len(last) == 1 and words.same_numbers(digits(text), last[0]) else None)):
                 continue
             row = next(r for r in rows if r["label"] == name)
             if side.named(row) != name:
@@ -511,7 +522,7 @@ class Onair:
     def seen(hwnd, site):
         """The lines that chat shows now."""
         a, x = page.client(), SITES[site]
-        doc = page.showing(a.ElementFromHandle(hwnd), hwnd)
+        doc = page.awake(a.ElementFromHandle(hwnd), hwnd)
         if not doc or (talks(doc.GetCurrentPropertyValue(page.VALUE) or "") or [""])[0] != site:
             raise Trouble("the chat is not showing any more")
         if x.list:
@@ -533,6 +544,8 @@ class Onair:
                 got = self.seen(c[3].at["window_id"], c[1])
             except (Trouble, comtypes.COMError):
                 continue
+            if not got and c[1] == "youtube" and page.fox(c[3].at["window_id"]):
+                raise Trouble("Firefox does not say who wrote what in YouTube's chat, so I cannot work with it there. Open the chat in Chrome or Edge")
             if got or c[0]:
                 return c, got
         raise Trouble("your chat is not showing in any window. Open it in a window of its own, it may lie behind the game")
@@ -547,8 +560,8 @@ class Onair:
             return f"Nobody has written in {self.where(*whose)} yet."
         if step.get("sum") and len(got) > 6:
             asks = "\n".join(json.dumps(x, ensure_ascii=False) for x in got[-40:])
-            return self.host.brain("fast").ask("These are the last messages in the live chat of a streamer, each with who wrote it. In at most two short spoken sentences, tell the streamer what the chat is about. "
-                                               f"If somebody asks the streamer something, say who and what. No list.\n{asks}")["final"].strip()
+            return helper.ask(self.host, "These are the last messages in the live chat of a streamer, each with who wrote it. In at most two short spoken sentences, tell the streamer what the chat is about. "
+                                               f"If somebody asks the streamer something, say who and what. No list.\n{asks}", lambda new: 0 < len(new) < 600)["final"].strip()
         self.host.quote(" ".join(f"{who}: {short(text)}{'' if text[-1:] in '.?!' else '.'}" for who, text in got[-5:]))         # other people's words, word for word
 
     def do_listen(self, step):
@@ -557,6 +570,7 @@ class Onair:
             was, self.on = self.on, None
             return "Okay, I stopped reading your chat." if was else "I was not reading your chat."
         (own, site, channel, x), got = self.open_chat(step)
+        self.check()                        # Stop may have arrived while the chat was opening
         self.on = mine = Site(all=to == "all", site=site, channel=channel or self.state.get("name") or "", hwnd=x.at["window_id"], had=got)
         threading.Thread(target=self.listen, args=(mine,), daemon=True).start()
         return f"Okay, I read you {self.where(own, site, channel) if mine.all else 'what ' + self.where(own, site, channel) + ' asks'}. Say stop reading chat to end it."
@@ -570,7 +584,7 @@ class Onair:
                 new, mine.had, lost = fresh(mine.had, now), now or mine.had, 0
             except (Trouble, comtypes.COMError, OSError):
                 lost += 1
-                if lost == 5:                   # a page that only loads again is back by then
+                if lost == 5 and self.on is mine:       # never retire a replacement listener
                     self.on = None
                     self.host.say("Your chat is not showing any more, so I stopped reading it.")
                 continue
@@ -600,19 +614,36 @@ class Onair:
         site, where, hwnd = SITES[whose[1]], self.where(*whose), x.at["window_id"]
         if len(text) > site.long:
             raise Trouble(f"that has {len(text)} characters, and the chat takes {site.long}")
-        if x.value_of(self.box(x.steady())):
+        box = self.box(x.steady())
+        address, target = x.url, box["id"]
+        if talks(address) != tuple(whose[1:]):
+            raise Trouble("the chat changed, so nothing was sent. Ask me again")
+        if x.value_of(box):
             raise Trouble("there is something of yours in the box of the chat already, so I leave it alone")
         if not self.host.approve(f'Send "{text}" to {where}'):      # always, and to the letter
             raise No("you said no")
+
+        def current():
+            now = self.box(x.steady())
+            if x.url != address or now["id"] != target:
+                raise Trouble("the page or the box of the chat changed, so nothing was sent. Ask me again")
+            return now
+
         self.check()
-        if talks(x.steady().url) != tuple(whose[1:]) or x.value_of(self.box(x)):
-            raise Trouble("the page or the box of the chat changed while I asked, so nothing was sent. Ask me again")
-        box, had = self.box(x), self.seen(hwnd, whose[1])
+        if x.value_of(current()):
+            raise Trouble("the box of the chat changed while I asked, so nothing was sent. Ask me again")
+        had = self.seen(hwnd, whose[1])
+        box = current()
+        if x.value_of(box):
+            raise Trouble("the box of the chat is no longer empty, so nothing was sent")
+        self.check()
         x.set(box, text)
+        box = current()
         if bare(x.value_of(box)) != text:
             raise Trouble("the box of the chat does not say exactly that, so nothing was sent. It is still in there")
-        send = [r for r in x.steady().body if r["role"] == "Button" and r["enabled"] and SEND.fullmatch(bare(r["label"])) and r["at"][0] >= box["at"][0] and box["at"][1] - 20 <= r["at"][1] < box["at"][3] + 90]
-        x.click(send[0]) if len(send) == 1 else x.key("enter")          # once
+        send = [r for r in x.body if r["role"] == "Button" and r["enabled"] and SEND.fullmatch(bare(r["label"])) and r["at"][0] >= box["at"][0] and box["at"][1] - 20 <= r["at"][1] < box["at"][3] + 90]
+        self.check()
+        x.click(send[0]) if len(send) == 1 else x.key("enter", stay=self.check)          # once
         undo.note(self.host, "other", f"I wrote {short(text, 60)!r} in {where}")
         if not undo.until(lambda: not x.value_of(box), 4):
             raise Trouble("the chat did not take it. It still stands in its box")
@@ -692,14 +723,20 @@ class Onair:
         if (m := next((m for p in PUT if (m := p.fullmatch(said))), None)) and (m.re is not PUT[1] or self.state.get("site") or SAYS.search(said)):       # "set the title to Budget, category Finance" can be any form
             new = {k: clean(v) for k, v in (("title", m.groupdict().get("t")), ("category", m["c"])) if v}
             return None if any(LOOSE.match(x) or MORE.search(x) for x in new.values()) else go("info", more=True, **new)        # more: a title has no clear end
-        if not SAYS.search(said) and (not self.state.get("site") or str(getattr(window, "app", "") or "").casefold() in TALKS or TALKS_ON.search((getattr(window, "at", None) or {}).get("title", ""))):
+        tell = TELL.fullmatch(said)
+        where = said[:tell.start("a")] if tell and tell["a"] else said[tell.end("b"):] if tell else said         # "I might stream later" is the message, not the chat
+        if not SAYS.search(where) and (not self.state.get("site") or str(getattr(window, "app", "") or "").casefold() in TALKS or TALKS_ON.search((getattr(window, "at", None) or {}).get("title", ""))):
             return None                         # "the chat" can be any other
         if m := LISTEN.fullmatch(text):
             return go("listen", to="all" if m["all"] else "questions")
         if m := READ.fullmatch(text):
             return go("chat", **(dict(sum=True) if m["sum"] or m["gist"] else {}))
-        if (m := TELL.fullmatch(said)) and not MORE.search(said) and not LOOSE.match(m["a"] or m["b"]):
-            return go("say", text=(m["a"] or m["b"]).strip("\"\u201c\u201d "), more=True)
+        if tell and not MORE.search(said) and not LOOSE.match(tell["a"] or tell["b"]):
+            # The same word can also be the entire message. Preserve the destination separately.
+            sites = [s for s in SITES if re.search(rf"(?i)\b{s}\b", where)]
+            if len(sites) > 1:
+                return None
+            return go("say", text=(tell["a"] or tell["b"]).strip("\"\u201c\u201d "), more=True, **(dict(site=sites[0]) if sites else {}))
         return None
 
     def around(self):

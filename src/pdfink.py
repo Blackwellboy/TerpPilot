@@ -89,7 +89,8 @@ def laid(text, wide, high, size, many=False, comb=False):
     size = size if many else max(5.5, min(size, high * .8))
     while size >= 5.5:
         lines = wrapped(text, wide, size) if many else [re.sub(r"\s+", " ", text)]
-        if (comb or all(width(x, size) <= wide + .5 for x in lines)) and (not many or size * 1.15 * len(lines) <= high):
+        fits = all(width(ch, size) <= wide for ch in lines[0]) if comb else all(width(x, size) <= wide + .5 for x in lines)
+        if fits and (not many or size * 1.15 * len(lines) <= high):
             return lines, size
         size -= .5
     raise Tight("it does not fit")

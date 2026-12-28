@@ -1,0 +1,51 @@
+# From Unity's own published editor source, the same in 2021.3, 2022.3, 6000.0 and 6000.3. The search on ctrl+k was only seen in 2021.3 and 2022.3.
+name = "Unity"
+exe = ["unity.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/Unity-Technologies/UnityCsReference/6000.3/Editor/Mono/GUI/WindowLayout.cs", "https://raw.githubusercontent.com/Unity-Technologies/UnityCsReference/2021.3/Editor/Mono/GUI/WindowLayout.cs", "https://raw.githubusercontent.com/Unity-Technologies/UnityCsReference/2022.3/Modules/QuickSearch/Editor/UI/QuickSearch.cs", "https://raw.githubusercontent.com/Unity-Technologies/UnityCsReference/6000.3/Editor/Mono/SceneView/SceneView.cs", "https://raw.githubusercontent.com/Unity-Technologies/UnityCsReference/6000.3/Editor/Mono/Commands/GOCreationCommands.cs"]
+note = "ctrl+shift+f moves the selected object to where the Scene view looks from, it does not search. ctrl+shift+n makes an empty object. A panel gets keys only when it is in focus: go to Scene, Hierarchy or Project first."
+
+[[do]]
+say = ["search everything in unity", "open unity search", "search the whole project"]
+keys = "ctrl+k"
+told = "Opened the search"
+
+[[do]]
+say = ["go to the scene view", "open the scene view", "show the scene view"]
+keys = "ctrl+1"
+told = "Went to the Scene view"
+
+[[do]]
+say = ["go to the game view", "open the game view", "show the game view"]
+keys = "ctrl+2"
+told = "Went to the Game view"
+
+[[do]]
+say = ["go to the inspector", "open the inspector", "show the inspector"]
+keys = "ctrl+3"
+told = "Went to the Inspector"
+
+[[do]]
+say = ["go to the hierarchy", "open the hierarchy", "show the hierarchy"]
+keys = "ctrl+4"
+told = "Went to the Hierarchy"
+
+[[do]]
+say = ["go to the project window", "open the project window", "show the project window"]
+keys = "ctrl+5"
+told = "Went to the Project window"
+
+[[do]]
+say = ["open the animation window", "show the animation window", "go to the animation window"]
+keys = "ctrl+6"
+told = "Opened the Animation window"
+
+[[do]]
+say = ["open the audio mixer", "show the audio mixer", "go to the audio mixer"]
+keys = "ctrl+8"
+told = "Opened the Audio Mixer"
+
+[[do]]
+say = ["open the console", "show the console", "go to the console"]
+keys = "ctrl+shift+c"
+told = "Opened the Console"

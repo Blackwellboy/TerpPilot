@@ -1,0 +1,40 @@
+name = "Classic Outlook"
+exe = ["outlook.exe"]
+tried = false
+sources = ["https://www.slipstick.com/outlook/keyboard-shortcuts-outlook/", "https://learn.microsoft.com/en-us/answers/questions/4732975/the-executable-file-path-of-outlook-new"]
+note = "ctrl+f forwards the chosen message, it does not search. ctrl+enter can send. ctrl+y opens the folder picker."
+
+[[do]]
+say = ["open the search", "go to the search box", "jump to the search box"]
+keys = "f3"
+told = "Opened the search"
+
+[[do]]
+say = ["open the address book", "show the address book"]
+keys = "ctrl+shift+b"
+told = "Opened the address book"
+
+[[do]]
+say = ["start a new email", "create a new email", "write a new email"]
+keys = "ctrl+shift+m"
+told = "Opened a new message"
+
+[[do]]
+say = ["create a new appointment", "start a new appointment", "make a new appointment"]
+keys = "ctrl+shift+a"
+told = "Opened a new appointment window"
+
+[[do]]
+say = ["create a new contact", "add a new contact"]
+keys = "ctrl+shift+c"
+told = "Opened a new contact window"
+
+[[do]]
+say = ["create a new task", "add a new task"]
+keys = "ctrl+shift+k"
+told = "Opened a new task window"
+
+[[do]]
+say = ["go to a date in the calendar", "jump to a date in the calendar"]
+keys = "ctrl+g"
+told = "Opened the box to choose a date"

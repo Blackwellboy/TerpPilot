@@ -1,0 +1,56 @@
+name = "Kate"
+exe = ["kate.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/KDE/kate/master/apps/lib/katemainwindow.cpp",
+  "https://raw.githubusercontent.com/KDE/kate/master/addons/search/SearchPlugin.cpp",
+  "https://raw.githubusercontent.com/KDE/kate/master/apps/kate/CMakeLists.txt",
+  "https://raw.githubusercontent.com/KDE/ktexteditor/master/src/view/kateview.cpp",
+  "https://raw.githubusercontent.com/KDE/kconfig/master/src/gui/kstandardshortcut.cpp",
+]
+note = "Some keys differ from other editors: ctrl+l saves all files, ctrl+d turns the line into a comment, ctrl+k deletes the line, ctrl+h finds the selected text and replace is ctrl+r. F7 opens a command line at the bottom, where Enter runs what stands there. Find in files belongs to a plugin that can be switched off."
+
+[[do]]
+say = ["find a file by name", "jump to a file"]
+keys = "ctrl+alt+o"
+told = "Opened quick open"
+
+[[do]]
+say = ["find in files", "search in all files", "search all files"]
+keys = "ctrl+shift+f"
+told = "Opened find in files"
+
+[[do]]
+say = ["go to a line", "jump to a line", "go to a line number"]
+keys = "ctrl+g"
+told = "Opened go to line"
+
+[[do]]
+say = ["save all files", "save all documents"]
+keys = "ctrl+l"
+told = "Saved all files"
+
+[[do]]
+say = ["go to the matching bracket", "jump to the matching bracket"]
+keys = "ctrl+6"
+told = "Went to the matching bracket"
+
+[[do]]
+say = ["go to the previous location", "go back to the previous location"]
+keys = "ctrl+1"
+told = "Went to the previous location"
+
+[[do]]
+say = ["go to the next location", "jump to the next location"]
+keys = "ctrl+shift+1"
+told = "Went to the next location"
+
+[[do]]
+say = ["go to my last edit", "go to the last edit", "jump to the last edit"]
+keys = "ctrl+e"
+told = "Went to the last edit"
+
+[[do]]
+say = ["open find and replace", "find and replace"]
+keys = "ctrl+r"
+told = "Opened find and replace"

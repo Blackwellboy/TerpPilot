@@ -52,7 +52,6 @@ Line 1, the step he does now:
  "warn":"deletes" | "buys" | "sends" | "security": add it if this press deletes, spends money, sends or publishes, or changes sign-in, access or protection. Then the line starts with a plain warning, such as "Careful, this deletes it for good."
 or {"end":"..."}: the goal is reached and the window shows it. One short friendly line.
 or {"stuck":"..."}: it cannot be done here. One line on what to do instead.
-or {"look":true}: the control he needs is not listed, such as an icon without a name or a drawing. You then get a picture and answer with "at":[x,y,w,h] instead of on, in thousandths of the picture.
 Line 2, about that step:
 {"seen":[...],"hint":"...","why":"..."}
  seen: 1 or 2 checks that hold only once he did exactly this, and do not hold now: {"shows":"short text"} {"gone":"short text"} {"address":"/part"} {"id":13,"selected":true} {"id":8,"value":"text"}. Leave it empty rather than guess.
@@ -84,7 +83,7 @@ IT = r"(?:it|this|that|(?:this|that) (?:one|step|part|bit))"
 SAID = [(k, re.compile(f"^{SOFT}(?:{x})(?: (?:please|now|terp|bro|man|for now))*$")) for k, x in (
     ("next", rf"next(?: one| step)?|(?:already )?done|(?:i )?(?:already )?did {IT}(?: already)?|im done|thats done|its done|whats next|(?:now|then) what|what now|go on|continue|keep going|its already (?:on|off|there|done|filled in)"),
     ("skip", rf"skip(?: (?:{IT}|the step))?|i dont (?:need|want) (?:that|this)(?: one| step)?"),
-    ("back", r"back|(?:go )?back (?:a|one) step|(?:one|a) step back|(?:go (?:back )?to )?(?:the )?(?:previous|last) (?:step|one)|previous"),
+    ("back", r"(?:go )?back(?: (?:a|one) step)?|(?:one|a) step back|(?:go (?:back )?to )?(?:the )?(?:previous|last) (?:step|one)|previous"),
     ("again", r"(?:say|show me) (?:that|it) again|again|repeat(?: (?:that|it))?|where|where is (?:it|that(?: button)?)|wheres (?:it|that(?: button)?)|i (?:still )?(?:dont|cant) (?:see|find) (?:it|that)|which one|im (?:lost|stuck)|what was that"),
     ("why", rf"why(?: (?:{IT}|though))*|how come|what(?:s| is) {IT} for|what(?:s| does) {IT} do|why (?:do|should|would|am) i (?:need to |have to )?(?:do|doing|click|press) {IT}|why do i need {IT}"),
     ("rest", r"(?:you )?(?:do|finish) (?:the rest|all of it|it all|everything)(?: for me)?|(?:you )?(?:finish (?:it|this)|take over)(?: for me| from here)?"),
@@ -99,6 +98,10 @@ ON_PC = re.compile(r"^(?:change|turn|add|create|open|set|find|delete|remove|enab
                    r"download|record|edit|switch|hide|pin|unpin|print|sign|log|search|schedule|crop|copy|paste|update|reset|clear|post|send|reply|see|check|use) ")
 FAR = re.compile(r" (?:in|on|with|using) (?!this|here|the (?:app|page|site|window|screen)|my (?:pc|computer))(?:the )?\w+(?: \w+)?$")
 WHERE = re.compile(rf"^{SOFT}(?:where is|wheres|where are|point at|point to|show me where) (?:the |my )?(.+?)(?: (?:is|are))?(?: (?:button|link|tab|field|box|menu|option|setting))?$")
+KEYS = r"(?:with|using|by|without) (?:just |only )?(?:the |my |a )?(?:keyboard|mouse)(?: only| alone)?"
+BY_KEYS = re.compile(rf" (?P<how>{KEYS})$")                       # "show me how to turn on dark mode with the keyboard"
+FIRST_KEYS = re.compile(rf"^({SOFT}(?:show|teach|guide|walk) me) (?P<how>{KEYS}) (?=how |to |through )")
+NOW_KEYS = re.compile(rf"^{SOFT}(?:(?:show|teach|guide|tell) me )?(?:how (?:to |do i |i |can i )?do {IT} )?(?P<how>{KEYS})$")       # while a guide is open
 THING = re.compile(r" (?:button|link|tab|field|box|menu|option|setting)$")
 
 
@@ -107,9 +110,14 @@ def flat(text):
     return " ".join(re.sub(r"[^\w&+#]+", " ", re.sub(r"\([^)]*\)", " ", str(text or "").casefold())).split())
 
 
+def by_keys(m):
+    """"With the keyboard" or "without the mouse", and not the other way round."""
+    return bool(m) and m["how"].startswith("without") == ("mouse" in m["how"])
+
+
 def tabbed():
     """Has the tab key been pressed since this was last asked?"""
-    return bool(u.GetAsyncKeyState(9) & 1)
+    return bool(native.since(9, "guide", u.GetAsyncKeyState) & 1)
 
 
 def line_of(text, most=14):
@@ -119,6 +127,14 @@ def line_of(text, most=14):
         return " ".join(words)
     cut = next((n for n in range(most - 1, 3, -1) if words[n - 1][-1:] in ".,;:!?"), most - 1)
     return " ".join(words[:cut]).rstrip(",;:") + ("" if words[cut - 1][-1:] in ".!?" else ".")
+
+
+def sound(raw):
+    """Is each part of a brain's line what it has to be? Small models write "on":[14] now and then. Such a line is left out like one that is no JSON, else it would end the whole guide."""
+    fits = lambda k, *kinds: raw.get(k) is None or isinstance(raw[k], kinds)
+    return (fits("on", int, float, str) and fits("at", list) and all(isinstance(v, (int, float)) for v in raw.get("at") or ()) and (not raw.get("seen") or fits("seen", list, dict, str))
+            and all(fits(k, str, int, float) for k in ("act", "warn")) and (not raw.get("way") or fits("way", str))         # "warn":false, or one check that is not in a list, says less than it could and breaks nothing: the step itself is still good
+            and (not isinstance(raw.get("then"), dict) or sound(raw["then"])))
 
 
 MINE, ODD = "Do the step of the guide", "Do the step of the guide with some thought"      # the lead's requests: pressed at once; or left to its model, which finds the step in around(). No "this" in them: that would mean his mouse
@@ -147,6 +163,18 @@ class Bell:
             u.PostThreadMessageW(self.tid, 0x12, 0, 0)
 
 
+TEXT_ONLY = "I can't lead you there with a text-only guide. Open a view with named controls or choose a model in Settings that can see pictures."
+NO_PICTURE = "I couldn't place a pointer from this window. Try a view with named controls."
+
+
+def usable(row, title):
+    """A sparse window can still list an unnamed field or button by id."""
+    if row.get("label"):
+        return row["role"] != "Text" and row["label"] not in CAPTION and row["label"] != title
+    return row["role"] in {"Edit", "ComboBox", "Spinner", "Button", "SplitButton", "CheckBox", "RadioButton",
+                           "Hyperlink", "MenuItem", "TabItem", "ListItem", "DataItem", "TreeItem"}
+
+
 class Mind:
     """A brain on a thread of its own: one question at a time, and of those waiting only the newest."""
     one = dict(deep=threading.Lock(), fast=threading.Lock())        # a new guide waits until the brain has finished its answer to the last one
@@ -163,6 +191,7 @@ class Mind:
             self.more.notify()
 
     def work(self):
+        from host import Mind as Conversation
         page.client()
         while True:
             with self.more:
@@ -171,7 +200,16 @@ class Mind:
                 make, self.waiting = self.waiting, None
             if make == "home":
                 return
-            buffer, key, start, first = "", None, 0, None
+            buffer, key, start, first, text = "", None, 0, None, None
+
+            def prepare(brain):
+                nonlocal key, text, start
+                if self.waiting:
+                    return
+                self.target = brain
+                (key, text, picture), start = make(self), time.perf_counter()
+                if text is not None:
+                    return text, picture
 
             def feed(text):
                 nonlocal buffer, first
@@ -186,20 +224,27 @@ class Mind:
                 x = x.strip().strip("`").strip()
                 if x.startswith("{"):
                     try:
-                        self.hear(key, json.loads(x))
+                        raw = json.loads(x)
                     except ValueError:
-                        pass
+                        return
+                    if sound(raw):
+                        self.hear(key, raw)
             try:
                 with self.one[self.kind]:
                     if self.waiting:        # something newer came while the brain was busy
                         continue
                     self.busy = True
-                    (key, text, picture), start = make(self), time.perf_counter()
-                    self.host.brain(self.kind).ask(text, feed, **(dict(picture=picture) if picture else {}))
+                    client = self.host.brain(self.kind)
+                    if isinstance(client, Conversation):
+                        client.ask("", feed, prepare=prepare)
+                    elif request := prepare(client):
+                        client.ask(text, feed, **(dict(picture=request[1]) if request[1] else {}))
+                    if text is None:
+                        continue
                 put(buffer)
                 self.hear(key, dict(over=True, who=self.kind, first=first, ms=round(1000 * (time.perf_counter() - start)), size=len(text)))
             except Exception as e:
-                self.hear(key, dict(over=True, broken=repr(e)[:200]))
+                self.hear(key, dict(over=True, broken=repr(e)[:200], **(dict(told=str(e)) if hasattr(e, "kept") else {})))       # brain.Unchecked: the same again would not help
             finally:
                 self.busy = False
 
@@ -234,7 +279,8 @@ class Sight(page.Page):
             a = page.client()
             try:
                 if getattr(known, "bar", None) is None:
-                    known.bar = a.ElementFromHandle(self.at["window_id"]).FindFirst(4, a.CreatePropertyCondition(KIND, 50021))
+                    window = a.ElementFromHandle(self.at["window_id"])
+                    known.bar = page.part(window, "nav-bar") if self.fox else window.FindFirst(4, a.CreatePropertyCondition(KIND, 50021))      # in Firefox the first one has the tabs
                 for part in ([known.bar] if known.bar else []) + [a.ElementFromHandle(h) for h in self.popped()]:
                     self.extra += [r for r in page.tidy(page.rows_of(part.FindAllBuildCache(4, a.visible, a.wanted), known, False)) if r["label"]]
             except page.comtypes.COMError:
@@ -285,9 +331,11 @@ class Sight(page.Page):
 class Step:
     def __init__(self, raw):
         get = raw.get
+        self.pictured = False                   # only a step from an actual picture needs a thumbnail to follow it
         self.on, self.at, self.role = get("on"), get("at"), str(get("role") or "")
         self.act = get("act") if get("act") in ACTS else "click" if self.on is not None or self.at else "do"
         self.say, self.text, self.keys, self.way = line_of(get("say")), get("text"), get("keys"), get("way") or "down"
+        self.short = get("short")               # a shortcut the model knows, only for bykeys.py
         self.seen = [x for x in get("seen") or [] if isinstance(x, dict)]
         self.hint, self.why, self.warn, self.end = line_of(get("hint")), line_of(get("why")), get("warn"), get("end")
         self.name = self.row = self.pressed = self.last = None
@@ -301,10 +349,13 @@ class Step:
 
 class Lesson:
     """One guide, from "show me" to the end, on its own thread."""
+    rules = RULES                           # with the keyboard there are some more, see bykeys.py
+    pictures = True
     of = 0                                  # how many steps there are, if that is known: a lesson from a file, see lesson.py
 
     def __init__(self, host, goal, window, one=False, video=None):
         """video: this is one step of a video he follows (follow.py): note, what it said; beside, its window; step, which one; first, what it said to press, if it did; after(say, good), who hears the end."""
+        self.phone = getattr(host, "by_phone", False)          # it was asked for there, so what is handed over is not his own word either
         self.host, self.goal, self.one, self.window, self.video = host, goal, one, window, video or {}       # one: "where is it?", a single pointer
         self.open, self.bell, self.inbox = True, threading.Event(), deque()
         self.n, self.step, self.past, self.ahead = 1, None, [], {}
@@ -416,7 +467,7 @@ class Lesson:
             self.hidden = False
             if s:
                 self.draw(s)
-        if self.sight.blind or s and s.at:
+        if (not s and self.sight.blind) or (s and s.pictured):
             return self.watch_picture(s, now)
         due = self.hot and now - self.looked > (self.took / 2 if self.dull < 5 else max(.3, 2 * self.took)) or self.noise and now - self.looked > max(.6, 4 * self.took) or now - self.looked > 3
         if not s:
@@ -663,28 +714,62 @@ class Lesson:
 
     def question(self, mind, what, picture, at):
         """Made when the brain is free, about the window and the step as they are then."""
-        shot = self.shot(1500) if picture or self.sight.blind else None
         with self.busy:
+            if not self.open:
+                return None, None, None
             if self.looked < self.since:        # the control itself told that he did it, so the window as last read is from before that
                 self.look()
             v, s = self.sight, self.step
+            brain = mind.target
+            sees = self.pictures and mind is self.mind and getattr(brain, "sees", False)
+            shot = self.shot(1500) if sees and (picture or v.blind) else None
+            if not self.open:
+                return None, None, None
+            mode = "image" if shot else "controls" if sees else "text"
+            key, self.wanted = (self.turn, self.n, self.asks, mind.kind, mode, s), self.n
+            if mind is self.mind:
+                self.asked = key
+            if not shot and (picture or v.blind and not any(usable(r, v.title) for r in v.rows.values())):
+                self.post("line", (key, None))
+                return key, None, None
             what = what if at == self.n else self.what
             now = f" I am already pointing at {self.words(s)}." if s and "pointing at" not in what else ""
             told = json.dumps([p.say for p in self.past][-12:], ensure_ascii=False)
             skip = f"\nHe does not want these: {json.dumps(self.skipped, ensure_ascii=False)}" if self.skipped else ""
-            brain = self.host.brain(mind.kind)
-            brain = getattr(brain, "real", brain)
-            rules, mind.briefed = "" if brain and brain is mind.briefed else RULES + "\n\n", brain
-            key, self.wanted = (self.turn, self.n, self.asks, mind.kind, s), self.n
-            if mind is self.mind:
-                self.asked = key
+            rules, mind.briefed = "" if brain and brain is mind.briefed else self.rules + "\n\n", brain
+            how = ('The picture is the whole window. Use "at":[x,y,w,h] in thousandths of it instead of on.\n' if shot else
+                   'If the control is not listed, answer {"look":true} to request a picture.\n' if sees else
+                   'Use listed controls by id. If a control is missing, answer with stuck.\n')
             return key, (rules + f"Goal: {json.dumps(self.goal, ensure_ascii=False)}{self.video.get('note', '')}\nSteps he did: {told}{skip}\n{what}{now}\n\n" +
-                                ("The picture is the whole window. Use at, in thousandths of it.\n" if shot else "") + v.describe() + "\n\nAnswer in the JSON lines."), shot
+                                how + v.describe() + "\n\nAnswer in the JSON lines."), shot
 
     def shot(self, size):
         return native.photo(self.host.hands, self.sight.at, size)
 
+    def no_picture(self, mode):
+        self.finish(TEXT_ONLY if mode == "text" else NO_PICTURE, False)
+
     def hear(self, key, raw):
+        """Coordinates belong only to this answer's picture, never to a predicted future step."""
+        if not self.open or key and key[0] != self.turn:
+            return
+        if raw and raw.get("stuck") and key != self.asked:
+            return  # The fast reader can suggest a control, but only the current deep reader can give up.
+        mode = key[-2] if key and len(key) == 6 else "text"
+        if raw is None or raw.get("at") or raw.get("look"):
+            if key != self.asked or not key or key[1] != self.n:
+                return
+            if raw is None or (raw.get("at") and mode != "image") or (raw.get("look") and mode != "controls"):
+                if raw and raw.get("on") is not None:
+                    raw = dict(raw, at=None, look=False)
+                else:
+                    return self.no_picture(mode)
+        if isinstance(raw.get("then"), dict) and raw["then"].get("at"):
+            later = raw["then"]
+            raw = dict(raw, then=None if later.get("on") is None else dict(later, at=None))
+        self.reply(key, raw)
+
+    def reply(self, key, raw):
         """One line of the brain. Lines count up from the step the question was about, so an answer that comes late still helps."""
         if key is None:                         # the question could not even be put together
             key = self.asked = (self.turn, self.n, self.asks, "", None)
@@ -694,7 +779,9 @@ class Lesson:
         if raw.get("over"):
             self.host.log("guide", do="brain", **{k: v for k, v in raw.items() if k != "over"})
             if key == self.asked and self.step is None:
-                if self.n not in self.ahead:
+                if raw.get("told"):
+                    self.finish(raw["told"], False)
+                elif self.n not in self.ahead:
                     self.no_answer()
                 elif n == self.n:
                     self.vain = n               # a slow page may still bring up what was foreseen, see arrive()
@@ -730,7 +817,7 @@ class Lesson:
             return self.finish(line_of(raw["end"]), True)
         if not {"on", "at", "say", "act"} & set(raw):       # nothing but the answer to what he said
             return self.tell(raw)
-        self.take(raw, shown)
+        self.take(raw, shown, key[-2] == "image")
 
     def no_answer(self):
         """There is no step to show. It is asked once more, and then he is told."""
@@ -752,9 +839,10 @@ class Lesson:
             self.speak(line, False)
             self.host.log("guide", do="tell", n=self.n)
 
-    def take(self, raw, shown):
+    def take(self, raw, shown, pictured=False):
         """The step the brain gives now: new, or the one that is showing already. shown: what was pointed at when it was asked."""
         s, did = Step(raw), bool(raw.get("did"))
+        s.pictured = pictured and (self.sight.blind or bool(s.at))
         old = self.step
         self.stamp(s)
         row = self.find(s)
@@ -828,7 +916,7 @@ class Lesson:
         if s.say and not (self.video and old and old.row and row and old.row["id"] == row["id"] and not aside):      # the brain only knew it better, and the place is the same
             self.speak(f"{aside} {s.say}".strip())
         self.host.log("guide", do="show", n=self.n, act=s.act, role=row and row["role"], asks=self.asks)
-        if self.sight.blind or s.at:
+        if s.pictured:
             self.thumb = self.last = self.glimpse()
         if self.wish:
             self.wish = False
@@ -896,6 +984,9 @@ class Lesson:
 
     # ---- windows that can only be looked at --------------------------------------------
     def glimpse(self):
+        client = self.host.brain("deep")
+        if not getattr(getattr(client, "real", client), "sees", False):
+            return
         from PIL import Image
         shot = self.shot(320)
         return shot and Image.open(io.BytesIO(base64.b64decode(shot))).convert("L")
@@ -908,7 +999,9 @@ class Lesson:
         if not s:
             return self.arrive(now)
         new = self.glimpse()
-        if new and self.last and self.differs(new, self.thumb) and not self.differs(new, self.last):
+        if new and self.thumb is None:           # the conversation may have been renewing when this step appeared
+            self.thumb = new
+        elif new and self.last and self.differs(new, self.thumb) and not self.differs(new, self.last):
             self.thumb = self.last = new
             self.look()
             return self.other(s, "maybe")
@@ -1030,7 +1123,7 @@ class Lesson:
 
     def hand(self, request, s=None):
         def work():
-            r = self.host.do(request, **(dict(window=self.sight.at["window_id"]) if self.video else {})) or {}      # he may still have the video in front
+            r = self.host.do(request, **(dict(phone=self.phone) if self.phone else {}), **(dict(window=self.sight.at["window_id"]) if self.video else {})) or {}      # he may still have the video in front
             if not self.open:
                 self.lending = None             # nobody reads the inbox any more
             elif s:
@@ -1053,7 +1146,8 @@ class Lesson:
 
 class Guide:
     DO = {"guide"}
-    PROMPT = '''{"do":"guide","goal":"turn on dark mode"}  the user wants to be SHOWN or TAUGHT how to do something himself: "show me how to", "teach me", "walk me through", "how do I ... here". It leads him through all of it. Put the whole goal in, with every detail he gave. Never do the steps yourself.
+    SHORT = '''guide: {"do":"guide","goal":"turn on dark mode, with his details"} "show me how to", "teach me", "how do I ... here". Do not do it for him. "keys":true if with the keyboard. {"do":"guide","where":"the export button"} "where is ...?" Both without say.'''
+    PROMPT = '''{"do":"guide","goal":"turn on dark mode"}  the user wants to be SHOWN or TAUGHT how to do something himself: "show me how to", "teach me", "walk me through", "how do I ... here". It leads him through all of it. Put the whole goal in, with every detail he gave. Never do the steps yourself. "with the keyboard", "without the mouse": add "keys":true. If "this" is not clear, ask what he wants to do.
 {"do":"guide","where":"the export button"}  "where is ...?" about a button, setting or thing in the window.
 If the goal belongs in another app or site, use open, tab or go first (without "say"), then guide. After guide, end with {"do":"done"} and no say: the guide does the talking.'''
 
@@ -1091,18 +1185,29 @@ If the goal belongs in another app or site, use open, tab or go first (without "
             raise pc.Trouble("no window is open to point in")
         self.stop()
         self.host.push(t="guide", do="start", n=0, say=goal, done=False)
-        self.lesson = Lesson(self.host, goal, window, "where" in step)
+        kind = Lesson
+        if step.get("keys") and "where" not in step:
+            import bykeys                       # it needs this file itself
+            kind = bykeys.ByKeys
+        self.lesson = kind(self.host, goal, window, "where" in step)
         return None
 
     def quick(self, text, window):
         text = text.replace("'", "").replace("\u2019", "").strip()
         if self.lesson and self.lesson.lending and text == self.lesson.request:       # also when he was faster and the guide is through: then nothing is left to press
             return dict(do="guide", act="press")
-        if self.going():
+        if g := self.going():
             for act, x in SAID:
-                if x.match(text):
+                if x.match(text) and (g.past or not text.endswith("go back")):        # at the first step there is none to go back to, so that means the page
                     return dict(do="guide", act=act, **(dict(text=text) if act == "says" else {}))
+            if by_keys(NOW_KEYS.match(text)) and not (self.lesson.of or self.lesson.video or self.lesson.one):       # the same thing once more, by keys
+                return dict(do="guide", goal=self.lesson.goal, keys=True)
         if window is None:
+            return None
+        if by_keys(m := BY_KEYS.search(text) or FIRST_KEYS.match(text)):
+            said = text[:m.start()] if m.re is BY_KEYS else f"{m[1]} {text[m.end():]}"
+            if (m := SHOW.match(said)) and ON_PC.match(m[1] + " ") and not FAR.search(m[1]) and not re.fullmatch(rf"\S+ (?:{IT}|on|off)", m[1]):
+                return dict(do="guide", goal=m[1], keys=True)
             return None
         if (m := SHOW.match(text)) and ON_PC.match(m[1] + " ") and not FAR.search(m[1]):
             return dict(do="guide", goal=m[1])
@@ -1140,7 +1245,7 @@ If the goal belongs in another app or site, use open, tab or go first (without "
         if step.get("act"):
             return dict(next="Next step", skip="Skipped a step", back="One step back", again="Showing it again", why="Why this step", says="Looking", do="Doing this step", press="Did this step",
                         rest="Doing the rest", stop="Guide closed").get(step["act"], "Guide")
-        return f"Pointing at {step['where']}" if step.get("where") else f"Showing you how to {step.get('goal', '')}"
+        return f"Pointing at {step['where']}" if step.get("where") else f"Showing you how to {step.get('goal', '')}" + " with the keyboard" * bool(step.get("keys"))
 
     def stop(self):
         g, self.lesson = self.lesson, None

@@ -1,0 +1,12 @@
+source: wording from code.claude.com/docs and public issues of anthropics/claude-code (12875, 61048); the layout around it is guessed
+title: ✳ Fix the login
+----
+❯ fix the login test
+
+● I'll look at the test first.
+  ⎿  Interrupted · What should Claude do instead?
+
+────────────────────────────────────────────────────────────────────────────────
+❯ ▓
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ accept edits on (shift+tab to cycle)

@@ -4,7 +4,7 @@
     python lab/obs_test.py short        "clip that" up to the finished vertical video, with ffmpeg and a made-up recording
     python lab/obs_test.py page         the box in the settings, on the hidden desktop: TERPPILOT_LAB=obs python lab/aside.py lab/obs_test.py page
 """
-import asyncio, base64, hashlib, json, os, shutil, socket, subprocess, sys, tempfile, threading, time
+import asyncio, base64, hashlib, itertools, json, os, shutil, socket, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 from types import SimpleNamespace as Fake
 os.environ["APPDATA"] = tempfile.mkdtemp(prefix="obs-appdata-")         # nothing is looked up in the settings of a real OBS
@@ -16,7 +16,7 @@ else:
     import soak_test as soak                # the app with every other program around it as a stand-in
     from soak_test import app, ask, check, failed, how, later, parts, until
 from aiohttp import WSMsgType, web
-import media, obs, reflex
+import media, obs, pace, reflex
 PASSWORD, SALT, CHALLENGE = "supersecretpassword", "lM1GncleQOaCu9lT1yeUZhFYnqhsLLP1G5lAGo3ixaI=", "+IxH4CnCiqpX1rM9scsNynZzbOe4KhDeYcTNS3PDaeY="
 KNOWN = "1Ct943GAT+6YQUUX47Ia/ncufilbe6+oD6lY+5kaCu4="               # worked out with Node's crypto, not with the code under test
 MADE = Path(tempfile.mkdtemp(prefix="obs-clips-"))
@@ -33,6 +33,7 @@ class Stand:
         self.items["Gaming"] = [dict(sourceName="Video Capture Device", sceneItemId=1, sceneItemEnabled=True, isGroup=False, inputKind="dshow_input"), dict(sourceName="Alerts", sceneItemId=2, sceneItemEnabled=True, isGroup=True), dict(sourceName="Video Capture Device", sceneItemId=7, sceneItemEnabled=True, isGroup=False, inputKind="dshow_input")]
         self.items["Alerts"] = [dict(sourceName="Chat Overlay", sceneItemId=1, sceneItemEnabled=False, isGroup=None)]
         self.inputs = {"Mic/Aux": ["wasapi_input_capture", False], "Zweites Mikrofon": ["wasapi_input_capture", True], "Desktop Audio": ["wasapi_output_capture", False], "Music": ["ffmpeg_source", False]}
+        self.away, self.dropped, self.frames, self.kind, self.voice, self.told, self.chapters = False, 1200, 60000, "hybrid", 0, [], []       # kind: of recording; voice: how loud he is before the mute
         self.sockets, up = set(), threading.Event(); self.loop = asyncio.new_event_loop()
         async def serve():
             site = web.Application(); site.add_routes([web.get("/", self.talk)]); self.runner = web.AppRunner(site); await self.runner.setup()
@@ -54,9 +55,16 @@ class Stand:
         async def event(kind, **data):
             if wants & 64: await send(5, dict(eventType=kind, eventIntent=64, eventData=data))
         self.event = event
+        async def meters():                 # as obs-websocket's own source has it: per channel magnitude, peak, and the peak before volume and mute
+            while not ws.closed:
+                if wants & 1 << 16: await send(5, dict(eventType="InputVolumeMeters", eventIntent=1 << 16, eventData=dict(inputs=[dict(inputName=n, inputLevelsMul=[[0 if m else self.voice / 2, 0 if m else self.voice, self.voice]] * 2 if "Mi" in n else [[.5, .9, .9]]) for n, (_, m) in self.inputs.items()])))
+                await asyncio.sleep(.05)
+        self.loop.create_task(meters())
         async for m in ws:
             if m.type != WSMsgType.TEXT: break
-            r = json.loads(m.data)["d"]; kind, data = r["requestType"], r.get("requestData") or {}
+            r = json.loads(m.data)
+            if r["op"] == 3: wants = r["d"]["eventSubscriptions"]; self.told.append(wants); await send(2, dict(negotiatedRpcVersion=1)); continue
+            r = r["d"]; kind, data = r["requestType"], r.get("requestData") or {}
             if not kind.startswith("Get"): self.got.append((kind, data))
             if self.break_on == kind: await ws.close(code=1001); break
             await asyncio.sleep(self.lag)
@@ -85,7 +93,7 @@ class Stand:
         if kind == "GetInputList": return 100, dict(inputs=[dict(inputName=n, inputKind=k, unversionedInputKind=k) for n, (k, _) in self.inputs.items()])
         if kind == "GetInputMute": return 100, dict(inputMuted=self.inputs[d["inputName"]][1])
         if kind == "SetInputMute": self.inputs[d["inputName"]][1] = d["inputMuted"] != self.stuck; return 100, None
-        if kind == "GetStreamStatus": return out(self.live, outputReconnecting=False, outputCongestion=0, outputSkippedFrames=1200 if self.live else 0, outputTotalFrames=60000 if self.live else 0)
+        if kind == "GetStreamStatus": return out(self.live, outputReconnecting=self.away, outputCongestion=0, outputSkippedFrames=self.dropped if self.live else 0, outputTotalFrames=self.frames if self.live else 0)
         if kind == "GetRecordStatus": return out(self.rec, outputPaused=self.paused)
         if kind == "GetReplayBufferStatus": return out(self.replay) if self.offers else (604, "Replay buffer is not available.")
         if kind in ("StartReplayBuffer", "StopReplayBuffer"): late(lambda: setattr(self, "replay", kind[2] == "a")); return 100, None
@@ -107,6 +115,10 @@ class Stand:
         if kind == "StopStream": late(lambda: setattr(self, "live", False)); return (100, None) if self.live else (501, None)
         if kind == "StartRecord": self.rec = True; return 100, None
         if kind == "StopRecord": self.rec = False; f = MADE / "2026-12-23 10-00-00.mkv"; f.write_bytes(b"x" * 2_000_000); return 100, dict(outputPath=f.as_posix())
+        if kind == "CreateRecordChapter" and self.kind != "old":
+            if not self.rec: return 501, None
+            if self.kind != "hybrid" or self.paused: return 702, "Verify that the output being used supports chapter markers."
+            self.chapters.append(d.get("chapterName")); return 100, None
         if kind in ("PauseRecord", "ResumeRecord"): self.paused = kind[0] == "P"; return 100, None
         return 204, "Your request type is not valid."
 
@@ -156,9 +168,20 @@ OTHERS = ["go to the fight scene", "mute my mic", "mute the TV on stream", "show
 
 def talk():
     o, s = Stand(), session(); key(s, o.port, PASSWORD); a = s.host.obs; quick = lambda t: a.quick(reflex.plain(t))
+    o.items["Gaming"].append(dict(sourceName="Mic", sceneItemId=8, sceneItemEnabled=True, inputKind="wasapi_input_capture"))
+    for way, act in (("off", "mute"), ("on", "unmute")):
+        got = quick(f"turn {way} my mic in OBS"); check(f"turn {way} my mic means all microphones, even with a source called Mic", got == dict(do="obs", act=act), got)
+    o.items["Gaming"].append(dict(sourceName="Mike", sceneItemId=10, sceneItemEnabled=False, inputKind="browser_source"))
+    got = quick("turn on Mike in OBS"); check("show a guest called Mike without opening my microphone", got == dict(do="obs", act="source", name="Mike", to="show"), got)
     for said, want in WORDS.items():
         got = quick(said); check(f"{said!r}", got == (want and dict(want, do="obs")), got if got != (want and dict(want, do="obs")) else "")
     for said in OTHERS: check(f"{said!r} is not for OBS", quick(said) is None, quick(said) or "")
+    for item in o.items["Gaming"]:
+        if item.get("inputKind") == "dshow_input": item["sourceName"] = "Camera"
+    o.items["Gaming"].append(dict(sourceName="Webcam Frame", sceneItemId=9, sceneItemEnabled=True, inputKind="image_source"))
+    got = quick("hide my webcam on stream"); check("hide the camera, not its frame", got == dict(do="obs", act="source", name="Camera", to="hide"), got)
+    o.items["Gaming"][-1]["sourceName"] = "Webcam"
+    check("another source with that exact name still counts", quick("hide my webcam on stream")["name"] == "Webcam")
     asks, l, h = [], s.terppilot, s.host; h.approve = lambda what: asks.append(what) or True
     def must(how, text, name=""): asks.clear(); l.goal = text; a.allowed(how, "x", name); return bool(asks)
     named = [("scene", "switch to the game", "Gaming"), ("scene", "go to starting soon", "StartingSoon"), ("scene", "switch to scene 2", "Scene 2"), ("scene", "wechsle zur Szene Pause", "Pause"), ("scene", "switch to 游戏", "游戏"), ("source", "hide my cam", "Main Camera"), ("mic on", "turn my mic back on"), ("mic on", "unmute me")]
@@ -190,6 +213,8 @@ def way():
     mics = lambda: (o.inputs["Mic/Aux"][1], o.inputs["Zweites Mikrofon"][1]); o.inputs["Zweites Mikrofon"][1] = False
     r = said("mute my mic in obs"); check("mute: every microphone, also one added as a source", mics() == (True, True) and r[1] == "Muted your microphone in OBS.", (r, mics())); said("unmute my mic in obs"); check("unmute: those it muted", mics() == (False, False), mics())
     o.inputs["Zweites Mikrofon"][1] = True; said("mute my mic in obs"); said("unmute my mic in obs"); check("one that he had muted himself stays muted", mics() == (False, True), mics())
+    o.inputs["Zweites Mikrofon"][1] = False; said("mute my mic in obs"); o.inputs["Mic/Aux"][1] = False; said("mute my mic in obs"); said("unmute my mic in obs"); check("he opened one in OBS and had it muted again: unmute opens both, not only that one", mics() == (False, False), mics())
+    said("mute my mic in obs"); said("undo that"); o.inputs["Zweites Mikrofon"][1] = True; said("mute my mic in obs"); said("unmute my mic in obs"); check("muted here, undone, then muted by himself: that one stays muted", mics() == (False, True), mics())
     r = said("am i live"); check("am I live: no", r[1] == "You are not live. The scene is Gaming.", r); r = said("am i recording"); check("am I recording: no", "not recording" in r[1], r); check("nothing of all this asked him", not cards())
 
     # the stream: every way asks
@@ -224,7 +249,8 @@ def way():
 
     # recording, as system.py asks for it
     import system; sys_ = system.System.__new__(system.System); sys_.host, sys_.button = s.host, lambda n: 1 / 0
-    check("recording goes over the remote control once it is set up", sys_.do_record(dict(to="start"), None) is None and o.rec); check("already recording", "already" in sys_.do_record(dict(to="start"), None)); sys_.do_record(dict(to="pause"), None); check("pause and resume", o.paused and sys_.do_record(dict(to="resume"), None) is None and not o.paused)
+    check("recording goes over the remote control once it is set up", sys_.do_record(dict(to="start"), None) is None and o.rec); check("already recording", "already" in sys_.do_record(dict(to="start"), None)); sys_.do_record(dict(to="pause"), None); check("start while it is paused: it does not say that it is recording", o.paused and "is paused" in (sys_.do_record(dict(to="start"), None) or ""))
+    check("pause and resume", o.paused and sys_.do_record(dict(to="resume"), None) is None and not o.paused)
     check("stop: the very file", sys_.do_record(dict(to="stop"), None) == "Stopped. The recording is 2026-12-23 10-00-00.mkv, 2 MB." and not o.rec); check("pause without a recording", refuses(lambda: sys_.do_record(dict(to="pause"), None), "not recording"))
 
     # it goes away and comes back; what is written down
@@ -232,10 +258,68 @@ def way():
     n = o.joined; o.hang_up(); r = said("mute the music on stream"); check("OBS was started again in between: the next request connects anew", o.inputs["Music"][1] and o.joined == n + 1, (r, o.joined - n))
     o.got.clear(); o.break_on = "SetInputMute"; r = said("unmute the music in obs"); check("the line breaks in the middle: one order, and it does not say done", orders() == ["SetInputMute"] and r[0] == "fail" and "stopped answering" in r[1], (r, orders())); o.break_on = ""
     s.log("said", text=f"the word is {PASSWORD}, really"); logs = "".join(p.read_text("utf-8") for p in soak.OUT.rglob("*") if p.is_file() and p.name != "obs.key"); check("the password is in no log and went to no model", PASSWORD not in logs and "Go live in OBS" in logs)
-    s.host.approve, ms = lambda *x: True, []
-    for n in range(20): t = time.perf_counter(); a.serve(dict(do="obs", act="scene", to=["Gaming", "Be Right Back"][n % 2])); ms.append(1000 * (time.perf_counter() - t))
-    ms.sort(); check("20 orders in a row, each read back, none over 100 ms", ms[-1] < 100, f"middle {ms[10]:.0f} ms, slowest {ms[-1]:.0f} ms")
+    s.host.approve, turn = lambda *x: True, itertools.cycle(["Gaming", "Be Right Back"])
+    def order(): t = time.perf_counter(); a.serve(dict(do="obs", act="scene", to=next(turn))); return 1000 * (time.perf_counter() - t)
+    good, ms = pace.within(100, order); ms.sort(); check("20 orders in a row, each read back, none over 100 ms", good, f"middle {ms[10]:.0f} ms, slowest {ms[-1]:.0f} ms")
     s.host.clicked(dict(t="obs", do="forget")); m = [m for m in soak.seen if m["t"] == "obs"][-1]; check("forget it: gone, and the old line is not used on", not (s.data / "obs.key").exists() and not m["has"] and not m["ok"], m); return s
+
+
+# ---- while he is live, and chapters ---------------------------------------------------
+def health():
+    """The rules by themselves: numbers in, lines out, no waiting."""
+    def run(looks):                         # (seconds, dropped, all, reconnecting, muted, loud) every 3 seconds
+        h, out = obs.Health(), []
+        for n, (lost, every, away, muted, loud) in enumerate(looks):
+            if line := h.see(3.0 * n, dict(outputSkippedFrames=lost, outputTotalFrames=every, outputReconnecting=away), muted, loud): out.append((3 * n, line))
+        return out
+    calm = [(1200, 180 * n, False, False, 60) for n in range(40)]; check("a good stream, though frames were lost before: no word", run(calm) == [], run(calm))
+    drops = [(18 * min(n, 10), 180 * n, False, False, 0) for n in range(60)]; got = run(drops); check("frames drop: once, and once when it is over", [x for _, x in got] == ["OBS is dropping frames: 10 percent in the last 15 seconds.", "OBS drops no more frames."] and got[0][0] == 15 and got[1][0] >= 45, got)
+    got = run([(n // 2, 180 * n, False, False, 0) for n in range(60)]); check("one frame in 360: no word", got == [], got)
+    got = run([(18 * n if n % 8 < 6 else 18 * (n - n % 8 + 6), 180 * n, False, False, 0) for n in range(80)]); check("drops that come and go: one line, not ten", len(got) == 1, got)
+    got = run([(5000, 180 * n, False, False, 0) for n in range(9)] + [(0, 180 * n, False, False, 0) for n in range(9)]); check("a new count from zero is no trouble", got == [], got)
+    got = run([(0, 180 * n, 5 <= n < 9 or n == 11, False, 0) for n in range(30)]); check("the connection: once, also when it goes again at once, and once when it holds", [x for _, x in got] == ["OBS lost the connection to your stream and is trying to get it back.", "Your stream is connected again."] and got[0][0] == 15 and got[1][0] >= 48, got)
+    got = run([(0, 180 * n, False, 3 <= n < 20, 25) for n in range(30)]); check("he talks while muted: once, and once when it is on", [x for _, x in got] == ["You are talking, but your microphone is muted in OBS.", "Your microphone is on again in OBS."] and got[1][0] == 60, got)
+    check("muted and quiet, or a door that slams: no word", run([(0, 180 * n, False, True, 20 * (n % 9 == 4)) for n in range(60)]) == []); check("he talks and is not muted: no word", run([(0, 180 * n, False, False, 60) for n in range(60)]) == [])
+    h = obs.Health(); [h.see(3.0 * n, dict(outputSkippedFrames=0, outputTotalFrames=180 * n), False, 0) for n in range(7)]; got = h.see(300, dict(outputSkippedFrames=900, outputTotalFrames=18000), False, 0); check("nobody looked for minutes: that is not taken for the last 15 seconds", got == "", got)
+    got = run([(0, 180 * n, n == 5, 2 <= n, 60 * (n >= 5)) for n in range(6)]); check("two at once stand in one line, or the second would hide the first", len(got) == 1 and "lost the connection" in got[0][1] and "muted" in got[0][1], got)
+
+
+def live():
+    """The same over the line, with the whole app around it. Three seconds are a tenth here."""
+    o, s = Stand(), session(); key(s, o.port, PASSWORD); a = s.host.obs; notes = lambda: [m["text"] for m in soak.seen if m["t"] == "note"]; obs.EVERY = .1; soak.seen.clear()
+    o.inputs["Zweites Mikrofon"][1] = False; a.look_after(False); check("not live: nobody looks", a.care is None and not o.joined)
+    o.live, o.voice = True, .4; a.look_after(True); one = a.care; a.look_after(True); time.sleep(.6); check("live: one looks, and all is well", a.care is one and one.is_alive() and not notes(), notes()); check("levels are not asked for while the microphone is on", not o.told, o.told)
+    o.inputs["Mic/Aux"][1] = True; time.sleep(.4); check("one of two microphones is muted: he is heard, no word", not notes() and not o.told, notes()); n = o.joined
+    o.inputs["Zweites Mikrofon"][1] = True; check("both are, and he talks: one line", until(lambda: notes() == ["You are talking, but your microphone is muted in OBS."], 12), notes()); time.sleep(.5); check("not again, and over the same line", len(notes()) == 1 and o.told == [64 | 1 << 16] and o.joined == n, (notes(), o.told))
+    r = ask(s, "clip that")[:2]; check("clip that still hears of its clip among all the levels", r[0] == "done" and "Clipped" in r[1], r)
+    soak.seen.clear(); o.inputs["Mic/Aux"][1] = False; check("on again: said, and no more levels", until(lambda: notes() == ["Your microphone is on again in OBS."], 5) and until(lambda: o.told[-1] == 64, 2), (notes(), o.told))
+    soak.seen.clear(); o.away = True; check("OBS reconnects: one line", until(lambda: len(notes()) == 1 and "lost the connection" in notes()[0], 5), notes()); o.live = o.away = False; check("and it did not come back: said", until(lambda: "has ended" in notes()[-1], 5), notes())
+    check("none of it is ever said out loud: viewers would hear it", not [m for m in soak.seen if m["t"] in ("saying", "say")], soak.seen); check("nothing in OBS was changed by looking", {k for k, _ in o.got} <= {"SaveReplayBuffer"}, o.got)
+    a.look_after(False); check("the stream is over: nobody looks any more", until(lambda: not one.is_alive(), 3))
+    w = a.wire(); w.meters = True; w.keep(dict(op=5, d=dict(eventType="InputVolumeMeters", eventData=dict(inputs=[None, dict(inputName="Mic/Aux", inputLevelsMul=[[0, 0, .5]])])))); check("a sound that was just taken out does no harm", w.loud["Mic/Aux"] == 1); w.meters = False
+    keep, w.events, busy = w.events, obs.collections.deque(), [1]; sys.setswitchinterval(1e-5); threading.Thread(target=lambda: [w.events.append(dict(eventType="ReplayBufferStateChanged", eventData={})) or time.sleep(0) for _ in iter(lambda: bool(busy), False)], daemon=True).start()       # as the thread that looks after the stream does
+    r = ask(s, "clip that")[:2]; busy.clear(); w.events = keep; sys.setswitchinterval(.005); check("another thread puts events in while the clip waits for its own: it is found", r[0] == "done" and "Clipped" in r[1], r)
+    look, logs, a.host.log, was = a.look, [], lambda *x, **k: logs.append(k), a.host.log; a.look = lambda h: 1 / 0; a.look_after(True); time.sleep(.5); a.look_after(False); a.care.join(3); a.look, a.host.log = look, was; check("the same trouble is written down once, not every three seconds", len(logs) == 1, logs)
+    o.live = o.inputs["Mic/Aux"][1] = True; a.look_after(True); until(lambda: w.meters, 3); had = w.meters; a.look = lambda h: 1 / 0; a.look_after(False); a.care.join(3); a.look = look; check("the last look broke off: levels are off all the same", had and not w.meters and until(lambda: o.told[-1] == 64, 2), (had, w.meters, o.told[-2:]))
+    key(s, o.port, "wrong one"); n = o.joined; a.look_after(True)
+    for _ in range(5): time.sleep(.15); a.shut = 0
+    check("a wrong password is not tried again and again while he streams", o.joined == n + 1, o.joined - n); key(s, o.port, PASSWORD); check("the right one counts at once", until(lambda: setattr(a, "shut", 0) or a.on, 3)); a.look_after(False); a.care.join(3); obs.EVERY = 3; return s
+
+
+def chapters():
+    o, s = Stand(), session(); key(s, o.port, PASSWORD); a = s.host.obs; said = lambda t: ask(s, t)[:2]
+    def quick(t): s.host.asked = reflex.smooth(t); return a.quick(reflex.plain(s.host.asked))
+    names = {"Mark that: great fight": "great fight", "mark that moment: Boss down!": "Boss down", "can you mark this: Ada's best run, please": "Ada's best run", "add a chapter called The Long Way": "The Long Way", "Mark that.": None, "mark this moment": None, "add a chapter here": None, "put a chapter mark in the recording": None}
+    others = ["mark that as read", "mark that mail as unread", "mark that, close the tab", "mark this row yellow", "mark that: great fight, then open Discord", "mark that: great and close the window", "don't mark that: great fight", "read me chapter two", "make a chapter about birds", "bookmark that", "question mark that"]
+    check("OBS does not record: none of it is about OBS", not any(quick(t) for t in [*names, *others])); o.rec = True
+    for t, name in names.items(): got = quick(t); check(f"{t!r}", got == dict(do="obs", act="chapter", more=True, **(dict(name=name) if name else {})), got)
+    for t in others: check(f"{t!r} is not a chapter", quick(t) is None, quick(t))
+    soak.seen.clear(); r = said("mark that: great fight"); check("mark that: great fight", o.chapters == ["great fight"] and r == ("done", "OBS marked 1:02:05 in the recording: great fight.") and not cards(), (r, o.chapters)); r = said("mark that"); check("without a name", o.chapters[1:] == [None] and r[1] == "OBS marked 1:02:05 in the recording.", (r, o.chapters))
+    r = said("undo that"); check("undo: it says that it cannot", "cannot take a chapter out" in r[1] and len(o.chapters) == 2, r)
+    o.kind = "mkv"; r = said("mark that: great fight"); check("a file that takes none: he hears which one does", r[0] == "fail" and "Hybrid MP4" in r[1] and len(o.chapters) == 2, r); o.kind = "old"; r = said("mark that"); check("an OBS that is too old: said", r[0] == "fail" and "30.2" in r[1], r); o.kind = "hybrid"
+    o.paused = True; r = said("mark that"); check("paused: said, and nothing sent", r[0] == "fail" and "paused" in r[1] and len(o.chapters) == 2, r); o.paused = False
+    how(steps=[dict(do="obs", act="chapter", name="visit example dot com"), dict(do="answer", say="ok")]); card, r = asked(s, "what does this page say about my stream", False); check("a page wants a chapter: asks, and no is no", card and "visit example dot com" in card[0] and len(o.chapters) == 2, (card, r))
+    o.rec = False; how(steps=[dict(do="obs", act="chapter", name="great fight"), dict(do="done", say="Marked.")]); r = said("mark that moment as great fight in obs"); check("no recording: nothing is claimed", len(o.chapters) == 2 and r[1] != "Marked." and any("not recording" in str(m) for m in soak.got("claude")) or "not recording" in r[1], r); return s
 
 
 def short():
@@ -277,7 +361,7 @@ def page():
 obs.there = lambda: True                    # from here on "OBS" is the stand-in, and only at the port in obs.key
 if __name__ == "__main__" and part == "page": page()
 elif __name__ == "__main__":
-    for name, f in {n: globals()[n] for n in ([part] if part else ["wire", "talk", "way"])}.items():
+    for name, f in {n: globals()[n] for n in ([part] if part else ["wire", "talk", "way", "health", "live", "chapters"])}.items():
         print("==", name, flush=True); s = None
         try: s = f()
         except Exception as e: import traceback; traceback.print_exc(); check(f"{name} ran", False, repr(e))

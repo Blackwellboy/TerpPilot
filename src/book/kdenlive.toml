@@ -1,0 +1,60 @@
+# The same in 25.08 and 25.12. Most of its other keys are bare letters, and the render window has ctrl+enter: neither can be used here.
+name = "Kdenlive"
+exe = ["kdenlive.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/KDE/kdenlive/release/25.12/src/mainwindow.cpp",
+  "https://raw.githubusercontent.com/KDE/kdenlive/release/25.08/src/mainwindow.cpp",
+]
+note = "Single letters are commands here, such as x for the razor: type only in a field that has the focus. Guides are found only from the project monitor, and a zone goes into the bin only from the clip monitor: click the right one first. Render only opens the settings."
+
+[[do]]
+say = ["go to the next guide", "jump to the next guide", "next guide"]
+keys = "ctrl+right"
+told = "Went to the next guide or snap point"
+
+[[do]]
+say = ["go to the previous guide", "jump to the previous guide", "previous guide"]
+keys = "ctrl+left"
+told = "Went to the previous guide or snap point"
+
+[[do]]
+say = ["go to the next snap point", "jump to the next snap point", "next snap point"]
+keys = "alt+right"
+told = "Went to the next snap point"
+
+[[do]]
+say = ["go to the previous snap point", "jump to the previous snap point", "previous snap point"]
+keys = "alt+left"
+told = "Went to the previous snap point"
+
+[[do]]
+say = ["group the clips", "group these clips", "group the selected clips"]
+keys = "ctrl+g"
+told = "Grouped the clips"
+
+[[do]]
+say = ["ungroup the clips", "ungroup these clips", "ungroup the selected clips"]
+keys = "ctrl+shift+g"
+told = "Ungrouped the clips"
+
+[[do]]
+say = ["play the zone", "play the selected zone", "play this zone"]
+keys = "ctrl+space"
+told = "Played the zone"
+
+[[do]]
+say = ["loop the zone", "loop the selected zone", "loop this zone"]
+keys = "ctrl+shift+space"
+told = "Looped the zone"
+
+[[do]]
+say = ["add the zone to the project bin", "insert the zone in the project bin"]
+keys = "ctrl+i"
+told = "Added the zone to the project bin"
+
+[[do]]
+say = ["toggle all track locks", "toggle the lock of all tracks"]
+keys = "ctrl+shift+l"
+told = "Toggled the lock of all tracks"
+toggle = true

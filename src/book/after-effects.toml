@@ -1,0 +1,58 @@
+# Default Windows shortcuts, from the list that Microsoft's PowerToys ships for its Shortcut Guide. Adobe's own page could not be read when this was written.
+name = "After Effects"
+exe = ["afterfx.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/microsoft/PowerToys/main/src/modules/ShortcutGuide/ShortcutGuide.Ui/Assets/ShortcutGuide/Manifests/Adobe.AfterEffects.en-US.yml"]
+note = "Letters alone switch tools or show properties, so click into a field before typing. Many shortcuts depend on the active panel: click the timeline before working on layers. Traps: ctrl+shift+e takes all effects off the selected layers, ctrl+h replaces the selected footage. Splitting with no layer selected splits all layers, so select the right one first."
+
+[[do]]
+say = ["create a new composition", "make a new composition", "start a new composition"]
+keys = "ctrl+n"
+told = "Opened the new composition window"
+
+[[do]]
+say = ["open the composition settings", "show the composition settings"]
+keys = "ctrl+k"
+told = "Opened the composition settings"
+
+[[do]]
+say = ["import a file", "import footage", "import some footage"]
+keys = "ctrl+i"
+told = "Opened the import window"
+
+[[do]]
+say = ["add a new solid", "create a new solid", "make a new solid"]
+keys = "ctrl+y"
+told = "Opened the new solid window"
+
+[[do]]
+say = ["add an adjustment layer", "create an adjustment layer", "make an adjustment layer"]
+keys = "ctrl+alt+y"
+told = "Added an adjustment layer"
+
+[[do]]
+say = ["precompose these layers", "precompose the selected layers", "precompose this layer"]
+keys = "ctrl+shift+c"
+told = "Opened the precompose window"
+
+[[do]]
+say = ["easy ease these keyframes", "easy ease the keyframes", "add easy ease"]
+keys = "f9"
+told = "Eased the selected keyframes"
+
+[[do]]
+say = ["toggle the graph editor", "switch the graph editor"]
+keys = "shift+f3"
+told = "Switched the graph editor"
+toggle = true
+
+[[do]]
+say = ["fit the layer to the composition", "scale the layer to fit the composition", "fit this layer to the comp"]
+keys = "ctrl+alt+f"
+told = "Fitted the layer to the composition"
+
+[[do]]
+say = ["toggle the effects and presets panel", "toggle effects and presets"]
+keys = "ctrl+5"
+told = "Switched the effects and presets panel"
+toggle = true

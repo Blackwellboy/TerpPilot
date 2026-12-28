@@ -1,0 +1,63 @@
+# The shortcuts are those of the desktop app, from its own list for Windows. For the page in a browser no list could be read, so there are none.
+name = "ChatGPT"
+says = ["chatgpt", "chat gpt"]
+exe = ["chatgpt.exe"]
+site = ["chatgpt.com"]
+tried = false
+sources = [
+  "https://learn.chatgpt.com/docs/reference/commands",
+  "https://raw.githubusercontent.com/openai/codex/main/README.md",
+  "https://raw.githubusercontent.com/openai/codex/main/codex-rs/tui/src/status/card.rs",
+]
+note = "The desktop app holds ChatGPT and Codex: temporary chats are only in ChatGPT, the review tab, terminal and file search only in Codex. ctrl+f looks only in the open chat; searching all chats has no shortcut by default."
+
+[[place]]
+say = ["codex", "codex web", "codex on the web"]
+url = "https://chatgpt.com/codex"
+
+[[place]]
+say = ["usage", "usage settings", "usage limits"]
+url = "https://chatgpt.com/settings/usage"
+
+[[do]]
+say = ["open the command menu", "show the command menu"]
+keys = "ctrl+shift+p"
+told = "Opened the command menu"
+only = "app"
+
+[[do]]
+say = ["start a new chat", "open a new chat"]
+keys = "ctrl+n"
+told = "Opened a new chat"
+only = "app"
+
+[[do]]
+say = ["start a temporary chat", "open a temporary chat", "start a new temporary chat"]
+keys = "ctrl+shift+n"
+told = "Opened a temporary chat"
+only = "app"
+
+[[do]]
+say = ["find in this chat", "search in this chat", "search this chat"]
+keys = "ctrl+f"
+told = "Opened the search in this chat"
+only = "app"
+
+[[do]]
+say = ["open the model picker", "show the model picker"]
+keys = "ctrl+shift+m"
+told = "Opened the model picker"
+only = "app"
+
+[[do]]
+say = ["toggle the sidebar", "toggle the side bar"]
+keys = "ctrl+shift+s"
+told = "Switched the sidebar"
+toggle = true
+only = "app"
+
+[[do]]
+say = ["open the review tab", "show the review tab"]
+keys = "ctrl+shift+g"
+told = "Opened the review tab"
+only = "app"

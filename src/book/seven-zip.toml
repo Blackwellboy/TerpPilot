@@ -1,0 +1,51 @@
+name = "7-Zip File Manager"
+exe = ["7zfm.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/ip7z/7zip/main/CPP/7zip/UI/FileManager/PanelKey.cpp", "https://raw.githubusercontent.com/ip7z/7zip/main/CPP/7zip/UI/FileManager/resource.rc"]
+note = "ctrl+z opens Comment, it is not undo. f5 is Copy To and f6 Move To; ctrl+r refreshes. Backspace goes up one folder. With two panels each has its own folder and selection: check which one is meant."
+
+[[do]]
+say = ["make a new folder", "create a new folder", "create a folder"]
+keys = "f7"
+told = "Opened the box for a new folder"
+
+[[do]]
+say = ["move the selected files", "move the selected files to another folder"]
+keys = "f6"
+told = "Opened the box to move the files"
+
+[[do]]
+say = ["toggle two panels", "toggle the second panel", "switch between one and two panels"]
+keys = "f9"
+told = "Switched between one and two panels"
+toggle = true
+
+[[do]]
+say = ["show the folder history", "open the folder history", "show the folders history"]
+keys = "alt+f12"
+told = "Opened the folder history"
+
+[[do]]
+say = ["sort by name", "sort the files by name"]
+keys = "ctrl+f3"
+told = "Sorted by name"
+
+[[do]]
+say = ["sort by date", "sort the files by date"]
+keys = "ctrl+f5"
+told = "Sorted by date"
+
+[[do]]
+say = ["sort by size", "sort the files by size"]
+keys = "ctrl+f6"
+told = "Sorted by size"
+
+[[do]]
+say = ["show large icons", "switch to large icons"]
+keys = "ctrl+1"
+told = "Switched to large icons"
+
+[[do]]
+say = ["show the details view", "switch to the details view", "switch to details view"]
+keys = "ctrl+4"
+told = "Switched to the details view"

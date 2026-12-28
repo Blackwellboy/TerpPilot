@@ -1,0 +1,11 @@
+name = "Google Images"
+says = ["google images"]
+site = ["www.google.com/search"]
+tried = false
+sources = ["https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json", "https://raw.githubusercontent.com/R74nCom/R74n-Main/HEAD/sitesearch/search_engines.js"]
+note = "Every Google search has the address /search. It shows pictures only with tbm=isch or udm=2 in the address."
+
+[[find]]
+say = ["pictures", "photos"]
+url = "https://www.google.com/search?tbm=isch&q={}"
+main = true

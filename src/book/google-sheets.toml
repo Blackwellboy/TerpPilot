@@ -1,0 +1,30 @@
+name = "Google Sheets"
+site = ["docs.google.com/spreadsheets"]
+tried = false
+sources = ["https://support.google.com/docs/answer/181110?hl=en&co=GENIE.Platform%3DDesktop"]
+note = "Some keys change cells here: ctrl+r fills to the right and does not reload, ctrl+d fills down, ctrl+enter fills the marked range. alt+down and alt+up go to the next and the previous sheet."
+
+[[do]]
+say = ["add a new sheet", "insert a new sheet", "add another sheet"]
+keys = "shift+f11"
+told = "Added a new sheet"
+
+[[do]]
+say = ["open find and replace", "find and replace"]
+keys = "ctrl+h"
+told = "Opened find and replace"
+
+[[do]]
+say = ["add a comment", "insert a comment", "comment on this cell"]
+keys = "ctrl+alt+m"
+told = "Opened a new comment"
+
+[[do]]
+say = ["open the comments", "open the comment history"]
+keys = "ctrl+alt+shift+a"
+told = "Opened the comments"
+
+[[do]]
+say = ["open the version history", "show the version history", "open the revision history"]
+keys = "ctrl+alt+shift+h"
+told = "Opened the version history"

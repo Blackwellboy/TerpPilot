@@ -1,0 +1,40 @@
+name = "Zotero"
+exe = ["zotero.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/zotero/zotero/9.0/chrome/content/zotero/zoteroPane.xhtml", "https://raw.githubusercontent.com/zotero/zotero/9.0/chrome/content/zotero/zoteroPane.js", "https://raw.githubusercontent.com/zotero/zotero/9.0/defaults/preferences/zotero.js", "https://raw.githubusercontent.com/zotero/zotero/9.0/chrome/locale/en-US/zotero/standalone.dtd"]
+note = "A new note goes under the chosen item: choose the item first. The quick search looks only in the collection chosen on the left; My Library searches everything. A new item gets the type used last: check it before filling it in."
+
+[[do]]
+say = ["search my library", "go to the quick search", "jump to the quick search"]
+keys = "ctrl+shift+k"
+told = "Went to the quick search"
+
+[[do]]
+say = ["open the advanced search", "show the advanced search"]
+keys = "ctrl+shift+f"
+told = "Opened the advanced search"
+
+[[do]]
+say = ["create a new item", "add a new item", "make a new item"]
+keys = "ctrl+shift+n"
+told = "Made a new item"
+
+[[do]]
+say = ["create a new note", "add a new note", "make a new note"]
+keys = "ctrl+shift+o"
+told = "Made a new note"
+
+[[do]]
+say = ["go to the library pane", "go to my collections", "jump to my collections"]
+keys = "ctrl+shift+l"
+told = "Went to the collections"
+
+[[do]]
+say = ["go to the library tab", "switch to the library tab", "back to the library tab"]
+keys = "ctrl+1"
+told = "Went to the library tab"
+
+[[do]]
+say = ["import a file", "import a library"]
+keys = "ctrl+shift+i"
+told = "Opened the import"

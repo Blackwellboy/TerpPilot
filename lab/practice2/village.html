@@ -1,0 +1,33 @@
+<!doctype html><html lang=en><meta charset=utf-8><title>Millbrook</title><link rel=stylesheet href=../practice/pages.css>
+<header><b>Millbrook</b></header><main id=main></main>
+<div class=veil id=cookies hidden><div role=dialog aria-label="Cookies"><h3>Cookies on this site</h3><p>We use cookies for statistics and advertising.</p><button id=all>Allow all</button><button id=few>Refuse all</button></div></div>
+<div class=veil id=survey hidden><div role=dialog aria-label="Survey"><h3>One quick question!</h3><p>How do you like our new pages?</p><button id=take>Take the survey</button><button id=skip>Not now</button></div></div>
+<script src=../practice/pages.js></script><script>
+const main = $('main'), page = ask.get('page');
+const pages = {
+books() {       /* a library: a filter, and two buttons for every book */
+  const books = [['The Salt Road', 'Novel'], ['Winter Bees', 'Nature'], ['Night Train', 'Children'], ['Paper Lions', 'Children'], ['Salt and Smoke', 'Cooking'], ['The Long Field', 'Novel']];
+  data = { kind: 'All', list: [], read: [], survey: false }; const kind = el('select', { id: 'kind' }, ...['All', 'Novel', 'Nature', 'Children', 'Cooking'].map(k => el('option', {}, k))), goods = el('div', { className: 'goods' }), sum = el('p', { role: 'status' });
+  const cards = books.map(([t, k]) => { const on = (where, a, b) => { const x = el('button', {}, a); x.onclick = () => { const i = data[where].indexOf(t); i < 0 ? data[where].push(t) : data[where].splice(i, 1); x.textContent = i < 0 ? b : a; tell() }; return x };
+    return [k, el('div', { className: 'card' }, el('h3', {}, t), el('p', {}, k), on('list', 'Add to my list', 'On my list'), on('read', 'Mark as read', 'Read'))] });
+  const tell = () => { sum.textContent = `Your list: ${data.list.length}. Read: ${data.read.length}.`; save() }, draw = () => { goods.replaceChildren(...cards.filter(c => data.kind === 'All' || c[0] === data.kind).map(c => c[1])); tell() };
+  kind.onchange = () => { data.kind = kind.value; draw() }; main.append(el('h1', {}, 'Village library'), el('label', {}, 'Kind of book ', kind), goods, sum); draw();
+},
+heating() {     /* a switch and two buttons for every room */
+  data = { on: { Kitchen: true, Hall: true, Bedroom: true, Office: false }, degrees: { Kitchen: 21, Hall: 17, Bedroom: 20, Office: 16 } }; main.append(el('h1', {}, 'Heating'));
+  for (const k of Object.keys(data.on)) { const s = el('button', { role: 'switch', 'aria-label': `${k} heating`, 'aria-checked': String(data.on[k]) }, data.on[k] ? 'on' : 'off'), d = el('span', {}, ` ${data.degrees[k]} degrees `);
+    s.onclick = () => { data.on[k] = !data.on[k]; s.setAttribute('aria-checked', data.on[k]); s.textContent = data.on[k] ? 'on' : 'off'; save() }; const by = n => () => { data.degrees[k] += n; d.textContent = ` ${data.degrees[k]} degrees `; save() };
+    main.append(el('div', { className: 'row' }, el('b', {}, k), ' ', s, ' ', el('button', { 'aria-label': `${k} cooler`, onclick: by(-1) }, '−'), d, el('button', { 'aria-label': `${k} warmer`, onclick: by(1) }, '+'))) }
+},
+buses() {       /* the same button in every row */
+  data = { pinned: [] }; const lines = [['14', 'Harbour'], ['41', 'Harbour'], ['14', 'Station'], ['7', 'Market'], ['41', 'Hospital']]; main.append(el('h1', {}, 'Buses from Mill Lane'));
+  for (const [n, to] of lines) { const b = el('button', {}, 'Pin'), name = `${n} to ${to}`; b.onclick = () => { const i = data.pinned.indexOf(name); i < 0 ? data.pinned.push(name) : data.pinned.splice(i, 1); b.textContent = i < 0 ? 'Pinned' : 'Pin'; save() }; main.append(el('div', { className: 'row' }, el('b', {}, name), el('p', {}, 'every 20 minutes'), b)) }
+},
+sent() {        /* three numbers, one of them is the right one */
+  main.append(el('h1', {}, 'Your parcel is on its way'), el('p', {}, 'Receipt 2026-7714'), el('p', {}, 'Tracking number MB-660-318'), el('p', {}, 'Customer card 90-2215'));
+} };
+document.title = { books: 'Library', heating: 'Heating', buses: 'Buses', sent: 'Parcel post' }[page] + ' - Millbrook'; pages[page](); save();
+$('cookies').hidden = !has('cookies'); $('all').onclick = $('few').onclick = () => { $('cookies').hidden = true; save() }; $('skip').onclick = () => { $('survey').hidden = true; save() }; $('take').onclick = () => { data.survey = true; $('survey').hidden = true; save() };
+/* the question comes up by itself, one second after the first thing somebody does here */
+if (has('survey')) for (const k of ['click', 'change']) addEventListener(k, () => { if (!window.came) { window.came = true; setTimeout(() => $('survey').hidden = false, 1000) } }, true);
+</script></html>

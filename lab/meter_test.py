@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace as Fake
 if len(sys.argv) == 3 and sys.argv[1] == "--stand-in":
     # Claude Code, Codex or a background agent, as far as they are needed here. The tokens come from a list, so what the sum has to be is known.
-    say, kind, n = lambda **m: (sys.stdout.write(json.dumps(m) + "\n"), sys.stdout.flush()), sys.argv[2], 0
+    say, kind, n, of = lambda **m: (sys.stdout.write(json.dumps(m) + "\n"), sys.stdout.flush()), sys.argv[2], 0, {}
     usage = lambda n: (dict(input_tokens=100 + n, cache_creation_input_tokens=10, cache_read_input_tokens=1000 * n, output_tokens=1), dict(input_tokens=100 + n, cache_creation_input_tokens=10, cache_read_input_tokens=1000 * n, output_tokens=7 * n))
     event = lambda **e: say(type="stream_event", event=e)
     def step(n, name="Read"):                   # one turn of an agent: it reads the same file again
@@ -23,11 +23,11 @@ if len(sys.argv) == 3 and sys.argv[1] == "--stand-in":
             event(type="message_stop"); time.sleep(.3); say(type="rate_limit_event", rate_limit_info=dict(status="allowed", unifiedWindows=dict(seven_day=dict(utilization=.1 + n / 100, resetsAt=time.time() + 86400))))
             say(type="result", is_error=False, result="fine")
         elif kind == "codex" and "id" in m:
-            say(id=m["id"], result={"account/read": dict(account=dict(type="chatgpt")), "thread/start": dict(thread=dict(id="t1")), "account/rateLimits/read": dict(rateLimits=dict(primary=dict(usedPercent=41, windowDurationMins=300, resetsAt=time.time() + 60)))}.get(m["method"], {}))
+            say(id=m["id"], result={"mcpServerStatus/list": dict(data=[]), "account/read": dict(account=dict(type="chatgpt")), "thread/start": dict(thread=dict(id=f"t{m['id']}")), "account/rateLimits/read": dict(rateLimits=dict(primary=dict(usedPercent=41, windowDurationMins=300, resetsAt=time.time() + 60)))}.get(m["method"], {}))
             if m["method"] == "turn/start":
-                n += 1; say(method="item/completed", params=dict(item=dict(type="agentMessage", id="a", text="fine", phase="final_answer"))); time.sleep(.3)
-                say(method="thread/tokenUsage/updated", params=dict(tokenUsage=dict(total=dict(inputTokens=500 * n, cachedInputTokens=300 * n, outputTokens=9 * n))))
-                say(method="account/rateLimits/updated", params=dict(rateLimits=dict(primary=dict(usedPercent=23, windowDurationMins=10080, resetsAt=time.time() + 86400)))); say(method="turn/completed", params=dict(turn=dict(id="u", status="completed")))
+                at = m["params"]["threadId"]; n = of[at] = of.get(at, 0) + 1; say(method="item/completed", params=dict(threadId=at, item=dict(type="agentMessage", id="a", text="fine", phase="final_answer"))); time.sleep(.3)
+                say(method="thread/tokenUsage/updated", params=dict(threadId=at, tokenUsage=dict(total=dict(inputTokens=500 * n, cachedInputTokens=300 * n, outputTokens=9 * n))))
+                say(method="account/rateLimits/updated", params=dict(rateLimits=dict(primary=dict(usedPercent=23, windowDurationMins=10080, resetsAt=time.time() + 86400)))); say(method="turn/completed", params=dict(threadId=at, turn=dict(id="u", status="completed")))
         elif kind.startswith("agent"):
             if m["type"] == "control_request": say(type="control_response", response=dict(request_id=m["request_id"]))
             else:
@@ -55,6 +55,7 @@ def popen(cmd, *a, **k):
 
 subprocess.Popen = popen; accounts.program = lambda who: "fake-" + dict(claude="claude", chatgpt="codex")[who]
 chatgpt.shutil = Fake(which=lambda n: "fake-codex"); chatgpt.servers = lambda: []
+chatgpt.planner_overrides = lambda *a: ([], frozenset())
 
 
 def check(name, ok, seen=""): print(("PASS " if ok else "FAIL ") + name + ("" if ok else f"   | {seen!r}"[:700]), flush=True); ok or failed.append(name)
@@ -135,9 +136,28 @@ def file():
     text = (OUT / "file/usage.json").read_text(); check("the file has numbers only", list(json.loads(text).values()) == [was], text)
     b = meter.Book(); b.open(OUT / "file"); check("after a restart today goes on from there", b.today().by == was["by"], b.today().told()); add(b); check("and counts on", b.today().by["X"][0] == 51 and b.now.by["X"][0] == 1)
     old = {meter.day(time.time() - 86400 * d): dict(call=60, by=dict(X=[1, 1, 0, 1])) for d in range(12)}; (OUT / "file/usage.json").write_text(json.dumps(old)); b.open(OUT / "file"); check("seven days are counted, older ones go", b.week().call == 420, b.week().told())
+    b.days = {meter.day(time.time() - 86400 * 7 * d): meter.Count(dict(call=60, by=dict(X=[1, 1, 0, 1]))) for d in range(6)}; week = b.look()["week"]; b.dirty = True; b.save()
+    check("used once a week and never closed: this week is this week, not the last seven days it was used", week["call"] == 60 and len(json.loads((OUT / "file/usage.json").read_text())) == 1, week)
     for bad in ("", "[1]", '{"2099-01-01": 3}', '{"2099-01-01": {"call": 1, "by": {"X": [1]}}}'):
         (OUT / "file/usage.json").write_text(bad); b = meter.Book(); b.open(OUT / "file"); add(b); check(f"a damaged file is no trouble: {bad[:28]!r}", b.today().by["X"][0] == 1 and b.aloud())
     b.live(); b.forget(); u = b.look(); check("delete everything: nothing is left, and nothing breaks", not u["week"]["by"] and u["week"]["call"] < 1 and u["live"], u)
+    import pc
+    b = book("erased"); add(b); b.save(); add(b)
+    writing, erased, keep = threading.Event(), threading.Event(), pc.keep
+    def slow(path, text):
+        writing.set(); erased.wait(.5); keep(path, text)
+    pc.keep = slow
+    try:
+        t = threading.Thread(target=b.save); t.start(); started = writing.wait(2)
+        b.forget(); b.path.unlink(missing_ok=True); erased.set(); t.join(2)
+        check("a save already under way cannot bring the numbers back after deletion", started and not t.is_alive() and not b.path.exists())
+    finally: pc.keep = keep
+    clock = meter.time = Clock()              # its thread looks every half minute, and then the lid is closed for a night
+    try:
+        b = book("asleep"); b.live()
+        for _ in range(8): clock.on += 30; b.save(30)
+        clock.on += 8 * 3600; b.stop(); n = b.today().call; check("a call of four minutes, and then the PC sleeps for eight hours: that is no call of eight hours", 239 < n < 305, n)
+    finally: meter.time = time
     for nonsense, want in (('{"silence": "soon"}', 3), ('{"silence": true}', 3), ('{"silence": 0}', 1), ('[]', 3), ('{"silence": 5}', 5)): (OUT / "file/settings.json").write_text(nonsense); check(f"the limit from {nonsense}", meter.limit(OUT / "file", "silence") == want, meter.limit(OUT / "file", "silence"))
 
 
@@ -177,6 +197,15 @@ def call():
         check("a teammate in a game keeps the call for two hours, as before", up == "live" and s.state == "idle" and ended() == "Nobody spoke for two hours, so I hung up.", (up, s.state, ended()))
         live(); s.active = "a long job"; clock.on += 3 * 3600; s.limits(); check("never in the middle of a job", s.state == "live" and not s.pending); s.active = None
         live(); s.host.addons["handover"] = s.host.handover = Fake(turn=Fake(goal="book it")); clock.on += 300; s.limits(); up = s.state; s.host.handover.turn = None; s.limits(); s.host.addons.pop("handover"); check("nor while he signs in for a request that waits for him", up == "live" and s.state == "idle", (up, s.state))
+        # a call drops and the first try to call again fails. He presses Talk an hour later, or a minute later
+        (d / "settings.json").write_text(json.dumps(dict(longest=30, silence=60))); was, s.alone, s.voice = (s.alone, s.voice), False, Fake(hang_up=lambda: None, lost=lambda e: False, kind="chatgpt", hush=lambda: None)
+        def rings(*a): raise RuntimeError("nobody answers")
+        for later, same in ((3600, False), (60, True)):
+            s.goes_on = False; s.voice.start = lambda *a: "sdp"; s.start("v=0", None); first = s.counted; clock.on += 25 * 60; s.moved = clock.time(); s.finish("dropped", kept=True); s.voice.start = rings
+            try: s.start("v=0", None)
+            except RuntimeError: pass
+            clock.on += later; s.voice.start = lambda *a: "sdp"; s.start("v=0", None); PUSHED.clear(); gone = clock.monotonic() - s.counted; s.limits(); time.sleep(.1); check(f"a call after one that dropped {later // 60} minutes ago: {'the same one' if same else 'a new one, and its time starts at zero'}", (s.counted == first) == same and not s.pending, (round(gone), PUSHED)); s.end()
+        s.alone, s.voice = was
         (d / "settings.json").write_text("{}"); s.state = "idle"
     finally: app.time = time
     # what he says, through the real session. The brain would answer "Fine."

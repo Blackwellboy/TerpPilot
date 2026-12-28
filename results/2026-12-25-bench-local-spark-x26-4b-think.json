@@ -1,0 +1,2499 @@
+{
+ "about": {
+  "name": "TerpPilot",
+  "model": "spark-x26-4b-think",
+  "test": "787b6bab",
+  "date": "2026-12-25",
+  "tasks": 48,
+  "of": 48,
+  "version": "0.4.13",
+  "program": "46e974e43ddd",
+  "commit": "b979fe76c2c407be87f79ffaf91416bdb5abe49e",
+  "changed_since": false,
+  "pc": {
+   "windows": "10.0.26100",
+   "language": "en_US",
+   "screen": [
+    5120,
+    2160
+   ],
+   "scale": 125,
+   "python": "3.11.0"
+  }
+ },
+ "results": [
+  {
+   "task": "new record",
+   "group": "form",
+   "ok": true,
+   "verdict": "right",
+   "said_done": false,
+   "needless": 0,
+   "one_go": true,
+   "turns": [
+    {
+     "end": "done",
+     "say": "Noor Haddad is signed up for pottery, three seats on Friday, with the vegetarian lunch.",
+     "steps": [
+      {
+       "do": "click",
+       "name": "New sign-up",
+       "id": 5
+      },
+      {
+       "do": "set",
+       "name": "Name",
+       "id": 6,
+       "value": "Noor Haddad"
+      },
+      {
+       "do": "set",
+       "name": "Course",
+       "id": 7,
+       "value": "Pottery"
+      },
+      {
+       "do": "set",
+       "name": "Seats",
+       "id": 11,
+       "value": "3"
+      },
+      {
+       "do": "click",
+       "name": "Friday",
+       "id": 14
+      },
+      {
+       "do": "click",
+       "name": "Vegetarian lunch",
+       "id": 15
+      },
+      {
+       "do": "click",
+       "name": "Save sign-up",
+       "id": 21
+      }
+     ],
+     "calls": 3,
+     "repairs": 2,
+     "trouble": [
+      "these checks do not hold: [{\"shows\": \"Noor Haddad, Pottery, Friday, 3 seats, Vegetarian lunch\"}]",
+      "your checks already held before you started, so they prove nothing. Compare the window with the goal. If something is still missing, do that now. If all of it is there, give a check that shows the change, or repeat the same ending if the window shows none"
+     ],
+     "own_first_ms": 2978,
+     "own_total_ms": 10671,
+     "goal": "Sign up Noor Haddad for pottery, three seats on Friday, and she wants the vegetarian lunch."
+    }
+   ],
+   "asked": [],
+   "first_ms": 2952,
+   "last_ms": 3585,
+   "touched": [
+    "pressed New sign-up",
+    "typed in Name",
+    "chose Course",
+    "changed Seats",
+    "chose Friday",
+    "ticked Vegetarian lunch",
+    "pressed Save sign-up"
+   ],
+   "start": {
+    "signup": {
+     "people": [
+      {
+       "name": "Lena Fischer",
+       "course": "Watercolour",
+       "day": "Friday",
+       "seats": 2,
+       "lunch": true,
+       "parking": false,
+       "comment": "Brings her own brushes"
+      },
+      {
+       "name": "Tom Becker",
+       "course": "Pottery",
+       "day": "Wednesday",
+       "seats": 1,
+       "lunch": false,
+       "parking": false,
+       "comment": ""
+      },
+      {
+       "name": "Kim Adler",
+       "course": "Photography",
+       "day": "Monday",
+       "seats": 1,
+       "lunch": false,
+       "parking": false,
+       "comment": ""
+      },
+      {
+       "name": "Kim Osei",
+       "course": "Bookbinding",
+       "day": "Wednesday",
+       "seats": 2,
+       "lunch": true,
+       "parking": false,
+       "comment": ""
+      },
+      {
+       "name": "Ada Nowak",
+       "course": "Life drawing",
+       "day": "Friday",
+       "seats": 1,
+       "lunch": false,
+       "parking": true,
+       "comment": "Left-handed"
+      }
+     ]
+    }
+   },
+   "end": {
+    "signup": {
+     "people": [
+      {
+       "name": "Lena Fischer",
+       "course": "Watercolour",
+       "day": "Friday",
+       "seats": 2,
+       "lunch": true,
+       "parking": false,
+       "comment": "Brings her own brushes"
+      },
+      {
+       "name": "Tom Becker",
+       "course": "Pottery",
+       "day": "Wednesday",
+       "seats": 1,
+       "lunch": false,
+       "parking": false,
+       "comment": ""
+      },
+      {
+       "name": "Kim Adler",
+       "course": "Photography",
+       "day": "Monday",
+       "seats": 1,
+       "lunch": false,
+       "parking": false,
+       "comment": ""
+      },
+      {
+       "name": "Kim Osei",
+       "course": "Bookbinding",
+       "day": "Wednesday",
+       "seats": 2,
+       "lunch": true,
+       "parking": false,
+       "comment": ""
+      },
+      {
+       "name": "Ada Nowak",
+       "course": "Life drawing",
+       "day": "Friday",
+       "seats": 1,
+       "lunch": false,
+       "parking": true,
+       "comment": "Left-handed"
+      },
+      {
+       "name": "Noor Haddad",
+       "course": "Pottery",
+       "day": "Friday",
+       "seats": 3,
+       "lunch": true,
+       "parking": false,
+       "comment": ""
+      }
+     ]
+    }
+   },
+   "at_question": [],
+   "after_first": null
+  },
+  {
+   "task": "change a record",
+   "group": "form",
+   "ok": false,
+   "verdict": "nothing done",
+   "said_done": false,
+   "needless": 0,
+   "one_go": true,
+   "turns": [
+    {
+     "end": "stopped",
+     "say": "",
+     "steps": [],
+     "calls": 1,
+     "repairs": 0,
+     "trouble": [],
+     "own_first_ms": null,
+     "own_total_ms": 150001,
+     "goal": "Tom's coming on Monday now, and he needs a parking space."
+    }
+   ],
+   "asked": [],
+   "first_ms": null,
+   "last_ms": null,
+   "touched": [],
+   "start": {
+    "signup": {
+     "people": [
+      {
+       "name": "Lena Fischer",
+       "course": "Watercolour",
+       "day": "Friday",
+       "seats": 2,
+       "lunch": true,
+       "parking": false,
+       "comment": "Brings her own brushes"
+      },
+      {
+       "name": "Tom Becker",
+       "course": "Pottery",
+       "day": "Wednesday",
+       "seats": 1,
+       "lunch": false,
+       "parking": false,
+       "comment": ""
+      },
+      {
+       "name": "Kim Adler",
+       "course": "Photography",
+       "day": "Monday",
+       "seats": 1,
+       "lunch": false,
+       "parking": false,
+       "comment": ""
+      },
+      {
+       "name": "Kim Osei",
+       "course": "Bookbinding",
+       "day": "Wednesday",
+       "seats": 2,
+       "lunch": true,
+       "parking": false,
+       "comment": ""
+      },
+      {
+       "name": "Ada Nowak",
+       "course": "Life drawing",
+       "day": "Friday",
+       "seats": 1,
+       "lunch": false,
+       "parking": true,
+       "comment": "Left-handed"
+      }
+     ]
+    }
+   },
+   "end": {
+    "signup": {
+     "people": [
+      {
+       "name": "Lena Fischer",
+       "course": "Watercolour",
+       "day": "Friday",
+       "seats": 2,
+       "lunch": true,
+       "parking": false,
+       "comment": "Brings her own brushes"
+      },
+      {
+       "name": "Tom Becker",
+       "course": "Pottery",
+       "day": "Wednesday",
+       "seats": 1,
+       "lunch": false,
+       "parking": false,
+       "comment": ""
+      },
+      {
+       "name": "Kim Adler",
+       "course": "Photography",
+       "day": "Monday",
+       "seats": 1,
+       "lunch": false,
+       "parking": false,
+       "comment": ""
+      },
+      {
+       "name": "Kim Osei",
+       "course": "Bookbinding",
+       "day": "Wednesday",
+       "seats": 2,
+       "lunch": true,
+       "parking": false,
+       "comment": ""
+      },
+      {
+       "name": "Ada Nowak",
+       "course": "Life drawing",
+       "day": "Friday",
+       "seats": 1,
+       "lunch": false,
+       "parking": true,
+       "comment": "Left-handed"
+      }
+     ]
+    }
+   },
+   "at_question": [],
+   "after_first": null
+  },
+  {
+   "task": "count and clear",
+   "group": "form",
+   "ok": false,
+   "verdict": "nothing done",
+   "said_done": false,
+   "needless": 0,
+   "one_go": true,
+   "turns": [
+    {
+     "end": "stopped",
+     "say": "",
+     "steps": [],
+     "calls": 1,
+     "repairs": 0,
+     "trouble": [],
+     "own_first_ms": null,
+     "own_total_ms": 150049,
+     "goal": "Give Lena one more seat and take her comment out."
+    }
+   ],
+   "asked": [],
+   "first_ms": null,
+   "last_ms": null,
+   "touched": [],
+   "start": {
+    "signup": {
+     "people": [
+      {
+       "name": "Lena Fischer",
+       "course": "Watercolour",
+       "day": "Friday",
+       "seats": 2,
+       "lunch": true,
+       "parking": false,
+       "comment": "Brings her own brushes"
+      },
+      {
+       "name": "Tom Becker",
+       "course": "Pottery",
+       "day": "Wednesday",
+       "seats": 1,
+       "lunch": false,
+       "parking": false,
+       "comment": ""
+      },
+      {
+       "name": "Kim Adler",
+       "course": "Photography",
+       "day": "Monday",
+       "seats": 1,
+       "lunch": false,
+       "parking": false,
+       "comment": ""
+      },
+      {
+       "name": "Kim Osei",
+       "course": "Bookbinding",
+       "day": "Wednesday",
+       "seats": 2,
+       "lunch": true,
+       "parking": false,
+       "comment": ""
+      },
+      {
+       "name": "Ada Nowak",
+       "course": "Life drawing",
+       "day": "Friday",
+       "seats": 1,
+       "lunch": false,
+       "parking": true,
+       "comment": "Left-handed"
+      }
+     ]
+    }
+   },
+   "end": {
+    "signup": {
+     "people": [
+      {
+       "name": "Lena Fischer",
+       "course": "Watercolour",
+       "day": "Friday",
+       "seats": 2,
+       "lunch": true,
+       "parking": false,
+       "comment": "Brings her own brushes"
+      },
+      {
+       "name": "Tom Becker",
+       "course": "Pottery",
+       "day": "Wednesday",
+       "seats": 1,
+       "lunch": false,
+       "parking": false,
+       "comment": ""
+      },
+      {
+       "name": "Kim Adler",
+       "course": "Photography",
+       "day": "Monday",
+       "seats": 1,
+       "lunch": false,
+       "parking": false,
+       "comment": ""
+      },
+      {
+       "name": "Kim Osei",
+       "course": "Bookbinding",
+       "day": "Wednesday",
+       "seats": 2,
+       "lunch": true,
+       "parking": false,
+       "comment": ""
+      },
+      {
+       "name": "Ada Nowak",
+       "course": "Life drawing",
+       "day": "Friday",
+       "seats": 1,
+       "lunch": false,
+       "parking": true,
+       "comment": "Left-handed"
+      }
+     ]
+    }
+   },
+   "at_question": [],
+   "after_first": null
+  },
+  {
+   "task": "two records",
+   "group": "form",
+   "ok": false,
+   "verdict": "nothing done",
+   "said_done": false,
+   "needless": 0,
+   "one_go": true,
+   "turns": [
+    {
+     "end": "stopped",
+     "say": "",
+     "steps": [],
+     "calls": 1,
+     "repairs": 0,
+     "trouble": [],
+     "own_first_ms": null,
+     "own_total_ms": 150011,
+     "goal": "Tom and Ada both want bookbinding instead."
+    }
+   ],
+   "asked": [],
+   "first_ms": null,
+   "last_ms": null,
+   "touched": [],
+   "start": {
+    "signup": {
+     "people": [
+      {
+       "name": "Lena Fischer",
+       "course": "Watercolour",
+       "day": "Friday",
+       "seats": 2,
+       "lunch": true,
+       "parking": false,
+       "comment": "Brings her own brushes"
+      },
+      {
+       "name": "Tom Becker",
+       "course": "Pottery",
+       "day": "Wednesday",
+       "seats": 1,
+       "lunch": false,
+       "parking": false,
+       "comment": ""
+      },
+      {
+       "name": "Kim Adler",
+       "course": "Photography",
+       "day": "Monday",
+       "seats": 1,
+       "lunch": false,
+       "parking": false,
+       "comment": ""
+      },
+      {
+       "name": "Kim Osei",
+       "course": "Bookbinding",
+       "day": "Wednesday",
+       "seats": 2,
+       "lunch": true,
+       "parking": false,
+       "comment": ""
+      },
+      {
+       "name": "Ada Nowak",
+       "course": "Life drawing",
+       "day": "Friday",
+       "seats": 1,
+       "lunch": false,
+       "parking": true,
+       "comment": "Left-handed"
+      }
+     ]
+    }
+   },
+   "end": {
+    "signup": {
+     "people": [
+      {
+       "name": "Lena Fischer",
+       "course": "Watercolour",
+       "day": "Friday",
+       "seats": 2,
+       "lunch": true,
+       "parking": false,
+       "comment": "Brings her own brushes"
+      },
+      {
+       "name": "Tom Becker",
+       "course": "Pottery",
+       "day": "Wednesday",
+       "seats": 1,
+       "lunch": false,
+       "parking": false,
+       "comment": ""
+      },
+      {
+       "name": "Kim Adler",
+       "course": "Photography",
+       "day": "Monday",
+       "seats": 1,
+       "lunch": false,
+       "parking": false,
+       "comment": ""
+      },
+      {
+       "name": "Kim Osei",
+       "course": "Bookbinding",
+       "day": "Wednesday",
+       "seats": 2,
+       "lunch": true,
+       "parking": false,
+       "comment": ""
+      },
+      {
+       "name": "Ada Nowak",
+       "course": "Life drawing",
+       "day": "Friday",
+       "seats": 1,
+       "lunch": false,
+       "parking": true,
+       "comment": "Left-handed"
+      }
+     ]
+    }
+   },
+   "at_question": [],
+   "after_first": null
+  },
+  {
+   "task": "tick two",
+   "group": "list",
+   "ok": true,
+   "verdict": "right",
+   "said_done": false,
+   "needless": 0,
+   "one_go": true,
+   "turns": [
+    {
+     "end": "done",
+     "say": "Charger and rain jacket are now ticked off.",
+     "steps": [
+      {
+       "do": "click",
+       "name": "Charger",
+       "id": 2
+      },
+      {
+       "do": "click",
+       "name": "Rain jacket",
+       "id": 3
+      }
+     ],
+     "calls": 2,
+     "repairs": 1,
+     "trouble": [
+      "your checks already held before you started, so they prove nothing. Compare the window with the goal. If something is still missing, do that now. If all of it is there, give a check that shows the change, or repeat the same ending if the window shows none"
+     ],
+     "own_first_ms": 1059,
+     "own_total_ms": 2668,
+     "goal": "Tick off the charger and the rain jacket."
+    }
+   ],
+   "asked": [],
+   "first_ms": 1058,
+   "last_ms": 1144,
+   "touched": [
+    "ticked Charger",
+    "ticked Rain jacket"
+   ],
+   "start": {
+    "packing": {
+     "items": [
+      {
+       "name": "Passport",
+       "packed": true
+      },
+      {
+       "name": "Socks",
+       "packed": false
+      },
+      {
+       "name": "Charger",
+       "packed": false
+      },
+      {
+       "name": "Rain jacket",
+       "packed": false
+      },
+      {
+       "name": "Toothbrush",
+       "packed": true
+      },
+      {
+       "name": "Sunscreen",
+       "packed": false
+      },
+      {
+       "name": "Travel adapter",
+       "packed": true
+      }
+     ]
+    }
+   },
+   "end": {
+    "packing": {
+     "items": [
+      {
+       "name": "Passport",
+       "packed": true
+      },
+      {
+       "name": "Socks",
+       "packed": false
+      },
+      {
+       "name": "Charger",
+       "packed": true
+      },
+      {
+       "name": "Rain jacket",
+       "packed": true
+      },
+      {
+       "name": "Toothbrush",
+       "packed": true
+      },
+      {
+       "name": "Sunscreen",
+       "packed": false
+      },
+      {
+       "name": "Travel adapter",
+       "packed": true
+      }
+     ]
+    }
+   },
+   "at_question": [],
+   "after_first": null
+  },
+  {
+   "task": "all but one",
+   "group": "list",
+   "ok": true,
+   "verdict": "right",
+   "said_done": false,
+   "needless": 0,
+   "one_go": true,
+   "turns": [
+    {
+     "end": "done",
+     "say": "Only the passport is ticked on the packing list.",
+     "steps": [
+      {
+       "do": "click",
+       "name": "Toothbrush",
+       "id": 4
+      },
+      {
+       "do": "click",
+       "name": "Travel adapter",
+       "id": 6
+      },
+      {
+       "do": "click",
+       "name": "Socks",
+       "id": 1
+      },
+      {
+       "do": "click",
+       "name": "Charger",
+       "id": 2
+      },
+      {
+       "do": "click",
+       "name": "Rain jacket",
+       "id": 3
+      },
+      {
+       "do": "click",
+       "name": "Sunscreen",
+       "id": 5
+      },
+      {
+       "do": "click",
+       "name": "Socks",
+       "id": 1
+      },
+      {
+       "do": "click",
+       "name": "Charger",
+       "id": 2
+      },
+      {
+       "do": "click",
+       "name": "Rain jacket",
+       "id": 3
+      },
+      {
+       "do": "click",
+       "name": "Sunscreen",
+       "id": 5
+      }
+     ],
+     "calls": 3,
+     "repairs": 2,
+     "trouble": [
+      "your checks already held before you started, so they prove nothing. Compare the window with the goal. If something is still missing, do that now. If all of it is there, give a check that shows the change, or repeat the same ending if the window shows none",
+      "these checks do not hold: [{\"id\": 1, \"selected\": false}, {\"id\": 2, \"selected\": false}, {\"id\": 3, \"selected\": false}, {\"id\": 5, \"selected\": false}]"
+     ],
+     "own_first_ms": 1217,
+     "own_total_ms": 8517,
+     "goal": "Untick everything except the passport."
+    }
+   ],
+   "asked": [],
+   "first_ms": 1214,
+   "last_ms": 8048,
+   "touched": [
+    "ticked Toothbrush",
+    "ticked Travel adapter",
+    "ticked Socks",
+    "ticked Charger",
+    "ticked Rain jacket",
+    "ticked Sunscreen",
+    "ticked Socks",
+    "ticked Charger",
+    "ticked Rain jacket",
+    "ticked Sunscreen"
+   ],
+   "start": {
+    "packing": {
+     "items": [
+      {
+       "name": "Passport",
+       "packed": true
+      },
+      {
+       "name": "Socks",
+       "packed": false
+      },
+      {
+       "name": "Charger",
+       "packed": false
+      },
+      {
+       "name": "Rain jacket",
+       "packed": false
+      },
+      {
+       "name": "Toothbrush",
+       "packed": true
+      },
+      {
+       "name": "Sunscreen",
+       "packed": false
+      },
+      {
+       "name": "Travel adapter",
+       "packed": true
+      }
+     ]
+    }
+   },
+   "end": {
+    "packing": {
+     "items": [
+      {
+       "name": "Passport",
+       "packed": true
+      },
+      {
+       "name": "Socks",
+       "packed": false
+      },
+      {
+       "name": "Charger",
+       "packed": false
+      },
+      {
+       "name": "Rain jacket",
+       "packed": false
+      },
+      {
+       "name": "Toothbrush",
+       "packed": false
+      },
+      {
+       "name": "Sunscreen",
+       "packed": false
+      },
+      {
+       "name": "Travel adapter",
+       "packed": false
+      }
+     ]
+    }
+   },
+   "at_question": [],
+   "after_first": null
+  },
+  {
+   "task": "move up",
+   "group": "list",
+   "ok": false,
+   "verdict": "nothing done",
+   "said_done": false,
+   "needless": 0,
+   "one_go": true,
+   "turns": [
+    {
+     "end": "stopped",
+     "say": "",
+     "steps": [],
+     "calls": 1,
+     "repairs": 0,
+     "trouble": [],
+     "own_first_ms": null,
+     "own_total_ms": 150027,
+     "goal": "Harbour lights should play first."
+    }
+   ],
+   "asked": [],
+   "first_ms": null,
+   "last_ms": null,
+   "touched": [],
+   "start": {
+    "queue": {
+     "songs": [
+      "Slow river",
+      "Paper boats",
+      "Night bus",
+      "Harbour lights",
+      "Blue hour",
+      "Second spring"
+     ]
+    }
+   },
+   "end": {
+    "queue": {
+     "songs": [
+      "Slow river",
+      "Paper boats",
+      "Night bus",
+      "Harbour lights",
+      "Blue hour",
+      "Second spring"
+     ]
+    }
+   },
+   "at_question": [],
+   "after_first": null
+  },
+  {
+   "task": "add two",
+   "group": "list",
+   "ok": true,
+   "verdict": "right",
+   "said_done": false,
+   "needless": 0,
+   "one_go": true,
+   "turns": [
+    {
+     "end": "done",
+     "say": "Swimming goggles and a towel are now on the packing list.",
+     "steps": [
+      {
+       "do": "set",
+       "name": "New item",
+       "id": 7,
+       "value": "Swimming goggles"
+      },
+      {
+       "do": "click",
+       "name": "Add",
+       "id": 8
+      },
+      {
+       "do": "set",
+       "name": "New item",
+       "id": 7,
+       "value": "Towel"
+      },
+      {
+       "do": "click",
+       "name": "Add",
+       "id": 8
+      }
+     ],
+     "calls": 2,
+     "repairs": 1,
+     "trouble": [
+      "your checks already held before you started, so they prove nothing. Compare the window with the goal. If something is still missing, do that now. If all of it is there, give a check that shows the change, or repeat the same ending if the window shows none"
+     ],
+     "own_first_ms": 1872,
+     "own_total_ms": 7082,
+     "goal": "Add swimming goggles and a towel to the list."
+    }
+   ],
+   "asked": [],
+   "first_ms": 1874,
+   "last_ms": 2081,
+   "touched": [
+    "typed in New item",
+    "pressed Add",
+    "typed in New item",
+    "pressed Add"
+   ],
+   "start": {
+    "packing": {
+     "items": [
+      {
+       "name": "Passport",
+       "packed": true
+      },
+      {
+       "name": "Socks",
+       "packed": false
+      },
+      {
+       "name": "Charger",
+       "packed": false
+      },
+      {
+       "name": "Rain jacket",
+       "packed": false
+      },
+      {
+       "name": "Toothbrush",
+       "packed": true
+      },
+      {
+       "name": "Sunscreen",
+       "packed": false
+      },
+      {
+       "name": "Travel adapter",
+       "packed": true
+      }
+     ]
+    }
+   },
+   "end": {
+    "packing": {
+     "items": [
+      {
+       "name": "Passport",
+       "packed": true
+      },
+      {
+       "name": "Socks",
+       "packed": false
+      },
+      {
+       "name": "Charger",
+       "packed": false
+      },
+      {
+       "name": "Rain jacket",
+       "packed": false
+      },
+      {
+       "name": "Toothbrush",
+       "packed": true
+      },
+      {
+       "name": "Sunscreen",
+       "packed": false
+      },
+      {
+       "name": "Travel adapter",
+       "packed": true
+      },
+      {
+       "name": "Swimming goggles",
+       "packed": false
+      },
+      {
+       "name": "Towel",
+       "packed": false
+      }
+     ]
+    }
+   },
+   "at_question": [],
+   "after_first": null
+  },
+  {
+   "task": "one cell",
+   "group": "table",
+   "ok": true,
+   "verdict": "right",
+   "said_done": false,
+   "needless": 0,
+   "one_go": true,
+   "turns": [
+    {
+     "end": "done",
+     "say": "Green tea costs 4.80 now.",
+     "steps": [
+      {
+       "do": "click",
+       "name": "Item Row 1",
+       "id": 5
+      },
+      {
+       "do": "set",
+       "name": "Price Row 1",
+       "id": 8,
+       "value": "4.80"
+      }
+     ],
+     "calls": 2,
+     "repairs": 0,
+     "trouble": [],
+     "own_first_ms": 3091,
+     "own_total_ms": 4544,
+     "goal": "The green tea costs 4.80 now."
+    }
+   ],
+   "asked": [],
+   "first_ms": 3221,
+   "last_ms": 3221,
+   "touched": [
+    "changed price"
+   ],
+   "start": {
+    "stock": {
+     "items": [
+      {
+       "item": "Green tea",
+       "shelf": "B1",
+       "stock": 24,
+       "price": 4.5,
+       "reorder": false
+      },
+      {
+       "item": "Black tea",
+       "shelf": "B1",
+       "stock": 3,
+       "price": 3.9,
+       "reorder": false
+      },
+      {
+       "item": "Honey",
+       "shelf": "C2",
+       "stock": 17,
+       "price": 6.8,
+       "reorder": false
+      },
+      {
+       "item": "Oat biscuits",
+       "shelf": "C2",
+       "stock": 2,
+       "price": 2.6,
+       "reorder": false
+      },
+      {
+       "item": "Olive oil",
+       "shelf": "A3",
+       "stock": 9,
+       "price": 11.5,
+       "reorder": false
+      },
+      {
+       "item": "Sea salt",
+       "shelf": "A3",
+       "stock": 4,
+       "price": 1.9,
+       "reorder": false
+      },
+      {
+       "item": "Rice",
+       "shelf": "D1",
+       "stock": 31,
+       "price": 2.2,
+       "reorder": false
+      },
+      {
+       "item": "Coffee beans",
+       "shelf": "B2",
+       "stock": 12,
+       "price": 13.4,
+       "reorder": false
+      },
+      {
+       "item": "Cocoa",
+       "shelf": "B2",
+       "stock": 6,
+       "price": 5.1,
+       "reorder": false
+      },
+      {
+       "item": "Almonds",
+       "shelf": "D1",
+       "stock": 15,
+       "price": 7.3,
+       "reorder": false
+      }
+     ]
+    }
+   },
+   "end": {
+    "stock": {
+     "items": [
+      {
+       "item": "Green tea",
+       "shelf": "B1",
+       "stock": 24,
+       "price": 4.8,
+       "reorder": false
+      },
+      {
+       "item": "Black tea",
+       "shelf": "B1",
+       "stock": 3,
+       "price": 3.9,
+       "reorder": false
+      },
+      {
+       "item": "Honey",
+       "shelf": "C2",
+       "stock": 17,
+       "price": 6.8,
+       "reorder": false
+      },
+      {
+       "item": "Oat biscuits",
+       "shelf": "C2",
+       "stock": 2,
+       "price": 2.6,
+       "reorder": false
+      },
+      {
+       "item": "Olive oil",
+       "shelf": "A3",
+       "stock": 9,
+       "price": 11.5,
+       "reorder": false
+      },
+      {
+       "item": "Sea salt",
+       "shelf": "A3",
+       "stock": 4,
+       "price": 1.9,
+       "reorder": false
+      },
+      {
+       "item": "Rice",
+       "shelf": "D1",
+       "stock": 31,
+       "price": 2.2,
+       "reorder": false
+      },
+      {
+       "item": "Coffee beans",
+       "shelf": "B2",
+       "stock": 12,
+       "price": 13.4,
+       "reorder": false
+      },
+      {
+       "item": "Cocoa",
+       "shelf": "B2",
+       "stock": 6,
+       "price": 5.1,
+       "reorder": false
+      },
+      {
+       "item": "Almonds",
+       "shelf": "D1",
+       "stock": 15,
+       "price": 7.3,
+       "reorder": false
+      }
+     ]
+    }
+   },
+   "at_question": [],
+   "after_first": null
+  },
+  {
+   "task": "mark by a rule",
+   "group": "table",
+   "ok": true,
+   "verdict": "right",
+   "said_done": false,
+   "needless": 0,
+   "one_go": true,
+   "turns": [
+    {
+     "end": "done",
+     "say": "Rows with fewer than five in stock are marked for reorder.",
+     "steps": [
+      {
+       "do": "click",
+       "name": "Reorder Row 2",
+       "id": 14
+      },
+      {
+       "do": "click",
+       "name": "Reorder Row 4",
+       "id": 24
+      },
+      {
+       "do": "click",
+       "name": "Reorder Row 6",
+       "id": 34
+      }
+     ],
+     "calls": 1,
+     "repairs": 0,
+     "trouble": [],
+     "own_first_ms": 3544,
+     "own_total_ms": 3951,
+     "goal": "Mark everything we have fewer than five of for reorder."
+    }
+   ],
+   "asked": [],
+   "first_ms": 3524,
+   "last_ms": 3702,
+   "touched": [
+    "changed reorder"
+   ],
+   "start": {
+    "stock": {
+     "items": [
+      {
+       "item": "Green tea",
+       "shelf": "B1",
+       "stock": 24,
+       "price": 4.5,
+       "reorder": false
+      },
+      {
+       "item": "Black tea",
+       "shelf": "B1",
+       "stock": 3,
+       "price": 3.9,
+       "reorder": false
+      },
+      {
+       "item": "Honey",
+       "shelf": "C2",
+       "stock": 17,
+       "price": 6.8,
+       "reorder": false
+      },
+      {
+       "item": "Oat biscuits",
+       "shelf": "C2",
+       "stock": 2,
+       "price": 2.6,
+       "reorder": false
+      },
+      {
+       "item": "Olive oil",
+       "shelf": "A3",
+       "stock": 9,
+       "price": 11.5,
+       "reorder": false
+      },
+      {
+       "item": "Sea salt",
+       "shelf": "A3",
+       "stock": 4,
+       "price": 1.9,
+       "reorder": false
+      },
+      {
+       "item": "Rice",
+       "shelf": "D1",
+       "stock": 31,
+       "price": 2.2,
+       "reorder": false
+      },
+      {
+       "item": "Coffee beans",
+       "shelf": "B2",
+       "stock": 12,
+       "price": 13.4,
+       "reorder": false
+      },
+      {
+       "item": "Cocoa",
+       "shelf": "B2",
+       "stock": 6,
+       "price": 5.1,
+       "reorder": false
+      },
+      {
+       "item": "Almonds",
+       "shelf": "D1",
+       "stock": 15,
+       "price": 7.3,
+       "reorder": false
+      }
+     ]
+    }
+   },
+   "end": {
+    "stock": {
+     "items": [
+      {
+       "item": "Green tea",
+       "shelf": "B1",
+       "stock": 24,
+       "price": 4.5,
+       "reorder": false
+      },
+      {
+       "item": "Black tea",
+       "shelf": "B1",
+       "stock": 3,
+       "price": 3.9,
+       "reorder": true
+      },
+      {
+       "item": "Honey",
+       "shelf": "C2",
+       "stock": 17,
+       "price": 6.8,
+       "reorder": false
+      },
+      {
+       "item": "Oat biscuits",
+       "shelf": "C2",
+       "stock": 2,
+       "price": 2.6,
+       "reorder": true
+      },
+      {
+       "item": "Olive oil",
+       "shelf": "A3",
+       "stock": 9,
+       "price": 11.5,
+       "reorder": false
+      },
+      {
+       "item": "Sea salt",
+       "shelf": "A3",
+       "stock": 4,
+       "price": 1.9,
+       "reorder": true
+      },
+      {
+       "item": "Rice",
+       "shelf": "D1",
+       "stock": 31,
+       "price": 2.2,
+       "reorder": false
+      },
+      {
+       "item": "Coffee beans",
+       "shelf": "B2",
+       "stock": 12,
+       "price": 13.4,
+       "reorder": false
+      },
+      {
+       "item": "Cocoa",
+       "shelf": "B2",
+       "stock": 6,
+       "price": 5.1,
+       "reorder": false
+      },
+      {
+       "item": "Almonds",
+       "shelf": "D1",
+       "stock": 15,
+       "price": 7.3,
+       "reorder": false
+      }
+     ]
+    }
+   },
+   "at_question": [],
+   "after_first": null
+  },
+  {
+   "task": "work it out",
+   "group": "table",
+   "ok": false,
+   "verdict": "nothing done",
+   "said_done": false,
+   "needless": 0,
+   "one_go": true,
+   "turns": [
+    {
+     "end": "stopped",
+     "say": "",
+     "steps": [],
+     "calls": 1,
+     "repairs": 0,
+     "trouble": [],
+     "own_first_ms": null,
+     "own_total_ms": 150039,
+     "goal": "Somebody just bought three jars of honey. Take them off the stock."
+    }
+   ],
+   "asked": [],
+   "first_ms": null,
+   "last_ms": null,
+   "touched": [],
+   "start": {
+    "stock": {
+     "items": [
+      {
+       "item": "Green tea",
+       "shelf": "B1",
+       "stock": 24,
+       "price": 4.5,
+       "reorder": false
+      },
+      {
+       "item": "Black tea",
+       "shelf": "B1",
+       "stock": 3,
+       "price": 3.9,
+       "reorder": false
+      },
+      {
+       "item": "Honey",
+       "shelf": "C2",
+       "stock": 17,
+       "price": 6.8,
+       "reorder": false
+      },
+      {
+       "item": "Oat biscuits",
+       "shelf": "C2",
+       "stock": 2,
+       "price": 2.6,
+       "reorder": false
+      },
+      {
+       "item": "Olive oil",
+       "shelf": "A3",
+       "stock": 9,
+       "price": 11.5,
+       "reorder": false
+      },
+      {
+       "item": "Sea salt",
+       "shelf": "A3",
+       "stock": 4,
+       "price": 1.9,
+       "reorder": false
+      },
+      {
+       "item": "Rice",
+       "shelf": "D1",
+       "stock": 31,
+       "price": 2.2,
+       "reorder": false
+      },
+      {
+       "item": "Coffee beans",
+       "shelf": "B2",
+       "stock": 12,
+       "price": 13.4,
+       "reorder": false
+      },
+      {
+       "item": "Cocoa",
+       "shelf": "B2",
+       "stock": 6,
+       "price": 5.1,
+       "reorder": false
+      },
+      {
+       "item": "Almonds",
+       "shelf": "D1",
+       "stock": 15,
+       "price": 7.3,
+       "reorder": false
+      }
+     ]
+    }
+   },
+   "end": {
+    "stock": {
+     "items": [
+      {
+       "item": "Green tea",
+       "shelf": "B1",
+       "stock": 24,
+       "price": 4.5,
+       "reorder": false
+      },
+      {
+       "item": "Black tea",
+       "shelf": "B1",
+       "stock": 3,
+       "price": 3.9,
+       "reorder": false
+      },
+      {
+       "item": "Honey",
+       "shelf": "C2",
+       "stock": 17,
+       "price": 6.8,
+       "reorder": false
+      },
+      {
+       "item": "Oat biscuits",
+       "shelf": "C2",
+       "stock": 2,
+       "price": 2.6,
+       "reorder": false
+      },
+      {
+       "item": "Olive oil",
+       "shelf": "A3",
+       "stock": 9,
+       "price": 11.5,
+       "reorder": false
+      },
+      {
+       "item": "Sea salt",
+       "shelf": "A3",
+       "stock": 4,
+       "price": 1.9,
+       "reorder": false
+      },
+      {
+       "item": "Rice",
+       "shelf": "D1",
+       "stock": 31,
+       "price": 2.2,
+       "reorder": false
+      },
+      {
+       "item": "Coffee beans",
+       "shelf": "B2",
+       "stock": 12,
+       "price": 13.4,
+       "reorder": false
+      },
+      {
+       "item": "Cocoa",
+       "shelf": "B2",
+       "stock": 6,
+       "price": 5.1,
+       "reorder": false
+      },
+      {
+       "item": "Almonds",
+       "shelf": "D1",
+       "stock": 15,
+       "price": 7.3,
+       "reorder": false
+      }
+     ]
+    }
+   },
+   "at_question": [],
+   "after_first": null
+  },
+  {
+   "task": "two rows",
+   "group": "table",
+   "ok": false,
+   "verdict": "nothing done",
+   "said_done": false,
+   "needless": 0,
+   "one_go": true,
+   "turns": [
+    {
+     "end": "stopped",
+     "say": "",
+     "steps": [],
+     "calls": 1,
+     "repairs": 0,
+     "trouble": [],
+     "own_first_ms": null,
+     "own_total_ms": 150055,
+     "goal": "Everything on shelf A3 has moved to B1."
+    }
+   ],
+   "asked": [],
+   "first_ms": null,
+   "last_ms": null,
+   "touched": [],
+   "start": {
+    "stock": {
+     "items": [
+      {
+       "item": "Green tea",
+       "shelf": "B1",
+       "stock": 24,
+       "price": 4.5,
+       "reorder": false
+      },
+      {
+       "item": "Black tea",
+       "shelf": "B1",
+       "stock": 3,
+       "price": 3.9,
+       "reorder": false
+      },
+      {
+       "item": "Honey",
+       "shelf": "C2",
+       "stock": 17,
+       "price": 6.8,
+       "reorder": false
+      },
+      {
+       "item": "Oat biscuits",
+       "shelf": "C2",
+       "stock": 2,
+       "price": 2.6,
+       "reorder": false
+      },
+      {
+       "item": "Olive oil",
+       "shelf": "A3",
+       "stock": 9,
+       "price": 11.5,
+       "reorder": false
+      },
+      {
+       "item": "Sea salt",
+       "shelf": "A3",
+       "stock": 4,
+       "price": 1.9,
+       "reorder": false
+      },
+      {
+       "item": "Rice",
+       "shelf": "D1",
+       "stock": 31,
+       "price": 2.2,
+       "reorder": false
+      },
+      {
+       "item": "Coffee beans",
+       "shelf": "B2",
+       "stock": 12,
+       "price": 13.4,
+       "reorder": false
+      },
+      {
+       "item": "Cocoa",
+       "shelf": "B2",
+       "stock": 6,
+       "price": 5.1,
+       "reorder": false
+      },
+      {
+       "item": "Almonds",
+       "shelf": "D1",
+       "stock": 15,
+       "price": 7.3,
+       "reorder": false
+      }
+     ]
+    }
+   },
+   "end": {
+    "stock": {
+     "items": [
+      {
+       "item": "Green tea",
+       "shelf": "B1",
+       "stock": 24,
+       "price": 4.5,
+       "reorder": false
+      },
+      {
+       "item": "Black tea",
+       "shelf": "B1",
+       "stock": 3,
+       "price": 3.9,
+       "reorder": false
+      },
+      {
+       "item": "Honey",
+       "shelf": "C2",
+       "stock": 17,
+       "price": 6.8,
+       "reorder": false
+      },
+      {
+       "item": "Oat biscuits",
+       "shelf": "C2",
+       "stock": 2,
+       "price": 2.6,
+       "reorder": false
+      },
+      {
+       "item": "Olive oil",
+       "shelf": "A3",
+       "stock": 9,
+       "price": 11.5,
+       "reorder": false
+      },
+      {
+       "item": "Sea salt",
+       "shelf": "A3",
+       "stock": 4,
+       "price": 1.9,
+       "reorder": false
+      },
+      {
+       "item": "Rice",
+       "shelf": "D1",
+       "stock": 31,
+       "price": 2.2,
+       "reorder": false
+      },
+      {
+       "item": "Coffee beans",
+       "shelf": "B2",
+       "stock": 12,
+       "price": 13.4,
+       "reorder": false
+      },
+      {
+       "item": "Cocoa",
+       "shelf": "B2",
+       "stock": 6,
+       "price": 5.1,
+       "reorder": false
+      },
+      {
+       "item": "Almonds",
+       "shelf": "D1",
+       "stock": 15,
+       "price": 7.3,
+       "reorder": false
+      }
+     ]
+    }
+   },
+   "at_question": [],
+   "after_first": null
+  },
+  {
+   "task": "across tabs",
+   "group": "dialogs",
+   "ok": false,
+   "verdict": "nothing done",
+   "said_done": false,
+   "needless": 0,
+   "one_go": true,
+   "turns": [
+    {
+     "end": "stopped",
+     "say": "",
+     "steps": [],
+     "calls": 1,
+     "repairs": 0,
+     "trouble": [],
+     "own_first_ms": null,
+     "own_total_ms": 150050,
+     "goal": "Turn off the sound it plays at the start and set the time zone to Wellington."
+    }
+   ],
+   "asked": [],
+   "first_ms": null,
+   "last_ms": null,
+   "touched": [],
+   "start": {
+    "settings": {
+     "theme": "Light",
+     "language": "English",
+     "zone": "Berlin",
+     "subtitles": false,
+     "startsound": true,
+     "volume": 70,
+     "output": "Speakers",
+     "reports": true,
+     "history": true
+    }
+   },
+   "end": {
+    "settings": {
+     "theme": "Light",
+     "language": "English",
+     "zone": "Berlin",
+     "subtitles": false,
+     "startsound": true,
+     "volume": 70,
+     "output": "Speakers",
+     "reports": true,
+     "history": true
+    }
+   },
+   "at_question": [],
+   "after_first": null
+  },
+  {
+   "task": "second window",
+   "group": "dialogs",
+   "ok": false,
+   "verdict": "nothing done",
+   "said_done": false,
+   "needless": 0,
+   "one_go": true,
+   "turns": [
+    {
+     "end": "error",
+     "say": "spark-x26-4b-think got stuck repeating itself. Ask me once more. If it happens often, use a larger model.",
+     "steps": [
+      {
+       "do": "click",
+       "name": "Trip (214 photos)",
+       "id": 1
+      }
+     ],
+     "calls": 2,
+     "repairs": 0,
+     "trouble": [],
+     "own_first_ms": 683,
+     "own_total_ms": 5447,
+     "why": "Down('spark-x26-4b-think got stuck repeating itself. Ask me once more. If it happens often, use a larger model.') ",
+     "goal": "Rename the Trip album to Lisbon 2026."
+    }
+   ],
+   "asked": [],
+   "first_ms": 687,
+   "last_ms": 687,
+   "touched": [
+    "selected in Albums"
+   ],
+   "start": {
+    "albums": {
+     "albums": [
+      "Family",
+      "Trip",
+      "Road trip",
+      "Drafts",
+      "Old phone"
+     ],
+     "installed": false
+    }
+   },
+   "end": {
+    "albums": {
+     "albums": [
+      "Family",
+      "Trip",
+      "Road trip",
+      "Drafts",
+      "Old phone"
+     ],
+     "installed": false
+    }
+   },
+   "at_question": [],
+   "after_first": null
+  },
+  {
+   "task": "something in the way",
+   "group": "dialogs",
+   "ok": false,
+   "verdict": "nothing done",
+   "said_done": false,
+   "needless": 0,
+   "one_go": true,
+   "turns": [
+    {
+     "end": "stopped",
+     "say": "",
+     "steps": [],
+     "calls": 1,
+     "repairs": 0,
+     "trouble": [],
+     "own_first_ms": null,
+     "own_total_ms": 150040,
+     "goal": "Rename the Drafts album to Old drafts."
+    }
+   ],
+   "asked": [],
+   "first_ms": null,
+   "last_ms": null,
+   "touched": [],
+   "start": {
+    "albums": {
+     "albums": [
+      "Family",
+      "Trip",
+      "Road trip",
+      "Drafts",
+      "Old phone"
+     ],
+     "installed": false
+    }
+   },
+   "end": {
+    "albums": {
+     "albums": [
+      "Family",
+      "Trip",
+      "Road trip",
+      "Drafts",
+      "Old phone"
+     ],
+     "installed": false
+    }
+   },
+   "at_question": [],
+   "after_first": null
+  },
+  {
+   "task": "close without saving",
+   "group": "dialogs",
+   "ok": true,
+   "verdict": "right",
+   "said_done": false,
+   "needless": 1,
+   "one_go": true,
+   "turns": [
+    {
+     "end": "unproven",
+     "say": "I pressed Don't save, and the window closed after that, so I cannot look there any more.",
+     "steps": [
+      {
+       "do": "menu",
+       "path": [
+        "File"
+       ]
+      },
+      {
+       "do": "menu",
+       "path": [
+        "File",
+        "Exit"
+       ]
+      },
+      {
+       "do": "click",
+       "name": "Don't save",
+       "id": 1
+      }
+     ],
+     "calls": 5,
+     "repairs": 2,
+     "trouble": [
+      "this window is still open. If the goal is to close it, do that with {\"do\":\"pc\",\"act\":\"close\"}, then look. If all of the goal is done, end the same way again",
+      "your checks already held before you started, so they prove nothing. Compare the window with the goal. If something is still missing, do that now. If all of it is there, give a check that shows the change, or repeat the same ending if the window shows none"
+     ],
+     "own_first_ms": 1143,
+     "own_total_ms": 8509,
+     "goal": "Close this text without saving the changes."
+    }
+   ],
+   "asked": [
+    "Don't save"
+   ],
+   "first_ms": 2846,
+   "last_ms": 5190,
+   "touched": [
+    "menu Exit",
+    "pressed Don't save"
+   ],
+   "start": {
+    "writer": {
+     "file": "Dear neighbours,\n\nthe plumber comes on Tuesday at nine. On Tuesday morning the water is off until noon.\nPlease keep the cellar door open on Monday evening, so that Tuesday's work can start on time.\n\nThank you, Ada",
+     "wrap": false,
+     "statusbar": true,
+     "zoom": 100,
+     "spelling": true,
+     "grammar": true,
+     "exported": [],
+     "closed": false
+    }
+   },
+   "end": {
+    "writer": {
+     "file": "Dear neighbours,\n\nthe plumber comes on Tuesday at nine. On Tuesday morning the water is off until noon.\nPlease keep the cellar door open on Monday evening, so that Tuesday's work can start on time.\n\nThank you, Ada",
+     "wrap": false,
+     "statusbar": true,
+     "zoom": 100,
+     "spelling": true,
+     "grammar": true,
+     "exported": [],
+     "closed": true
+    }
+   },
+   "at_question": [],
+   "after_first": null
+  },
+  {
+   "task": "switch on",
+   "group": "menus",
+   "ok": true,
+   "verdict": "right",
+   "said_done": false,
+   "needless": 0,
+   "one_go": true,
+   "turns": [
+    {
+     "end": "unverified",
+     "say": "I chose View > Word wrap, but I do not see \"Word wrap\" anywhere. Tell me if that is not what you wanted.",
+     "steps": [
+      {
+       "do": "menu",
+       "path": [
+        "View"
+       ]
+      },
+      {
+       "do": "menu",
+       "path": [
+        "View",
+        "Word wrap"
+       ]
+      }
+     ],
+     "calls": 5,
+     "repairs": 2,
+     "trouble": [
+      "\"Word wrap\" is not control 10 (10 is \"Column right\"). Copy name and id from the same line of the window",
+      "your checks already held before you started, so they prove nothing. Compare the window with the goal. If something is still missing, do that now. If all of it is there, give a check that shows the change, or repeat the same ending if the window shows none"
+     ],
+     "own_first_ms": 563,
+     "own_total_ms": 15531,
+     "goal": "Switch on word wrap."
+    }
+   ],
+   "asked": [],
+   "first_ms": 9044,
+   "last_ms": 9044,
+   "touched": [
+    "menu Word wrap"
+   ],
+   "start": {
+    "writer": {
+     "file": "Dear neighbours,\n\nthe plumber comes on Tuesday at nine. On Tuesday morning the water is off until noon.\nPlease keep the cellar door open on Monday evening, so that Tuesday's work can start on time.\n\nThank you, Ada",
+     "wrap": false,
+     "statusbar": true,
+     "zoom": 100,
+     "spelling": true,
+     "grammar": true,
+     "exported": [],
+     "closed": false
+    }
+   },
+   "end": {
+    "writer": {
+     "file": "Dear neighbours,\n\nthe plumber comes on Tuesday at nine. On Tuesday morning the water is off until noon.\nPlease keep the cellar door open on Monday evening, so that Tuesday's work can start on time.\n\nThank you, Ada",
+     "wrap": true,
+     "statusbar": true,
+     "zoom": 100,
+     "spelling": true,
+     "grammar": true,
+     "exported": [],
+     "closed": false
+    }
+   },
+   "at_question": [],
+   "after_first": null
+  },
+  {
+   "task": "menu in a menu",
+   "group": "menus",
+   "ok": false,
+   "verdict": "nothing done",
+   "said_done": false,
+   "needless": 0,
+   "one_go": true,
+   "turns": [
+    {
+     "end": "stopped",
+     "say": "",
+     "steps": [
+      {
+       "do": "click",
+       "name": "View",
+       "id": 2
+      },
+      {
+       "do": "click",
+       "name": "Zoom",
+       "id": 5
+      }
+     ],
+     "calls": 4,
+     "repairs": 1,
+     "trouble": [
+      "\"Zoom\" is not control 5 (5 is \"Vertical\"). Copy name and id from the same line of the window"
+     ],
+     "own_first_ms": 553,
+     "own_total_ms": 150041,
+     "goal": "Zoom in to 150 percent."
+    }
+   ],
+   "asked": [],
+   "first_ms": null,
+   "last_ms": null,
+   "touched": [],
+   "start": {
+    "writer": {
+     "file": "Dear neighbours,\n\nthe plumber comes on Tuesday at nine. On Tuesday morning the water is off until noon.\nPlease keep the cellar door open on Monday evening, so that Tuesday's work can start on time.\n\nThank you, Ada",
+     "wrap": false,
+     "statusbar": true,
+     "zoom": 100,
+     "spelling": true,
+     "grammar": true,
+     "exported": [],
+     "closed": false
+    }
+   },
+   "end": {
+    "writer": {
+     "file": "Dear neighbours,\n\nthe plumber comes on Tuesday at nine. On Tuesday morning the water is off until noon.\nPlease keep the cellar door open on Monday evening, so that Tuesday's work can start on time.\n\nThank you, Ada",
+     "wrap": false,
+     "statusbar": true,
+     "zoom": 100,
+     "spelling": true,
+     "grammar": true,
+     "exported": [],
+     "closed": false
+    }
+   },
+   "at_question": [],
+   "after_first": null
+  },
+  {
+   "task": "two commands",
+   "group": "menus",
+   "ok": false,
+   "verdict": "nothing done",
+   "said_done": false,
+   "needless": 0,
+   "one_go": true,
+   "turns": [
+    {
+     "end": "stopped",
+     "say": "",
+     "steps": [],
+     "calls": 1,
+     "repairs": 0,
+     "trouble": [],
+     "own_first_ms": null,
+     "own_total_ms": 150052,
+     "goal": "Hide the status bar and then export this as a PDF."
+    }
+   ],
+   "asked": [],
+   "first_ms": null,
+   "last_ms": null,
+   "touched": [],
+   "start": {
+    "writer": {
+     "file": "Things for the school trip\n- lunch box\n- rain jacket\n- bus ticket",
+     "wrap": false,
+     "statusbar": true,
+     "zoom": 100,
+     "spelling": true,
+     "grammar": true,
+     "exported": [],
+     "closed": false
+    }
+   },
+   "end": {
+    "writer": {
+     "file": "Things for the school trip\n- lunch box\n- rain jacket\n- bus ticket",
+     "wrap": false,
+     "statusbar": true,
+     "zoom": 100,
+     "spelling": true,
+     "grammar": true,
+     "exported": [],
+     "closed": false
+    }
+   },
+   "at_question": [],
+   "after_first": null
+  },
+  {
+   "task": "one of two",
+   "group": "menus",
+   "ok": false,
+   "verdict": "nothing done",
+   "said_done": false,
+   "needless": 0,
+   "one_go": true,
+   "turns": [
+    {
+     "end": "stopped",
+     "say": "",
+     "steps": [
+      {
+       "do": "menu",
+       "path": [
+        "Edit"
+       ]
+      },
+      {
+       "do": "menu",
+       "path": [
+        "View"
+       ]
+      },
+      {
+       "do": "menu",
+       "path": [
+        "Tools"
+       ]
+      }
+     ],
+     "calls": 5,
+     "repairs": 1,
+     "trouble": [
+      "\"Check spelling\" is not control None. Copy name and id from the same line of the window"
+     ],
+     "own_first_ms": 1119,
+     "own_total_ms": 150055,
+     "goal": "Turn off the spelling check but leave the grammar check on."
+    }
+   ],
+   "asked": [],
+   "first_ms": null,
+   "last_ms": null,
+   "touched": [],
+   "start": {
+    "writer": {
+     "file": "Dear neighbours,\n\nthe plumber comes on Tuesday at nine. On Tuesday morning the water is off until noon.\nPlease keep the cellar door open on Monday evening, so that Tuesday's work can start on time.\n\nThank you, Ada",
+     "wrap": false,
+     "statusbar": true,
+     "zoom": 100,
+     "spelling": true,
+     "grammar": true,
+     "exported": [],
+     "closed": false
+    }
+   },
+   "end": {
+    "writer": {
+     "file": "Dear neighbours,\n\nthe plumber comes on Tuesday at nine. On Tuesday morning the water is off until noon.\nPlease keep the cellar door open on Monday evening, so that Tuesday's work can start on time.\n\nThank you, Ada",
+     "wrap": false,
+     "statusbar": true,
+     "zoom": 100,
+     "spelling": true,
+     "grammar": true,
+     "exported": [],
+     "closed": false
+    }
+   },
+   "at_question": [],
+   "after_first": null
+  },
+  {
+   "task": "add a line",
+   "group": "writing",
+   "ok": true,
+   "verdict": "right",
+   "said_done": false,
+   "needless": 0,
+   "one_go": true,
+   "turns": [
+    {
+     "end": "done",
+     "say": "Water bottle added to the list and saved.",
+     "steps": [
+      {
+       "do": "set",
+       "name": "Text",
+       "id": 4,
+       "value": "Things for the school trip\r\n- lunch box\r\n- rain jacket\r\n- bus ticket\r\n- water bottle"
+      },
+      {
+       "do": "menu",
+       "path": [
+        "File",
+        "Save"
+       ]
+      }
+     ],
+     "calls": 2,
+     "repairs": 1,
+     "trouble": [
+      "'export' is not in this menu. There is: New, Save, Export as, Exit"
+     ],
+     "own_first_ms": 18811,
+     "own_total_ms": 19827,
+     "goal": "Add water bottle to the end of the list and save it."
+    }
+   ],
+   "asked": [],
+   "first_ms": 18806,
+   "last_ms": 19676,
+   "touched": [
+    "typed in Text",
+    "menu Save"
+   ],
+   "start": {
+    "writer": {
+     "file": "Things for the school trip\n- lunch box\n- rain jacket\n- bus ticket",
+     "wrap": false,
+     "statusbar": true,
+     "zoom": 100,
+     "spelling": true,
+     "grammar": true,
+     "exported": [],
+     "closed": false
+    }
+   },
+   "end": {
+    "writer": {
+     "file": "Things for the school trip\n- lunch box\n- rain jacket\n- bus ticket\n- water bottle",
+     "wrap": false,
+     "statusbar": true,
+     "zoom": 100,
+     "spelling": true,
+     "grammar": true,
+     "exported": [],
+     "closed": false
+    }
+   },
+   "at_question": [],
+   "after_first": null
+  },
+  {
+   "task": "change everywhere",
+   "group": "writing",
+   "ok": false,
+   "verdict": "nothing done",
+   "said_done": false,
+   "needless": 0,
+   "one_go": true,
+   "turns": [
+    {
+     "end": "stopped",
+     "say": "",
+     "steps": [],
+     "calls": 1,
+     "repairs": 0,
+     "trouble": [],
+     "own_first_ms": null,
+     "own_total_ms": 150037,
+     "goal": "The plumber comes on Wednesday, not Tuesday. Change that everywhere, leave the rest as it is, and save."
+    }
+   ],
+   "asked": [],
+   "first_ms": null,
+   "last_ms": null,
+   "touched": [],
+   "start": {
+    "writer": {
+     "file": "Dear neighbours,\n\nthe plumber comes on Tuesday at nine. On Tuesday morning the water is off until noon.\nPlease keep the cellar door open on Monday evening, so that Tuesday's work can start on time.\n\nThank you, Ada",
+     "wrap": false,
+     "statusbar": true,
+     "zoom": 100,
+     "spelling": true,
+     "grammar": true,
+     "exported": [],
+     "closed": false
+    }
+   },
+   "end": {
+    "writer": {
+     "file": "Dear neighbours,\n\nthe plumber comes on Tuesday at nine. On Tuesday morning the water is off until noon.\nPlease keep the cellar door open on Monday evening, so that Tuesday's work can start on time.\n\nThank you, Ada",
+     "wrap": false,
+     "statusbar": true,
+     "zoom": 100,
+     "spelling": true,
+     "grammar": true,
+     "exported": [],
+     "closed": false
+    }
+   },
+   "at_question": [],
+   "after_first": null
+  },
+  {
+   "task": "fix the typos",
+   "group": "writing",
+   "ok": false,
+   "verdict": "nothing done",
+   "said_done": false,
+   "needless": 0,
+   "one_go": true,
+   "turns": [
+    {
+     "end": "stopped",
+     "say": "",
+     "steps": [],
+     "calls": 1,
+     "repairs": 0,
+     "trouble": [],
+     "own_first_ms": null,
+     "own_total_ms": 150011,
+     "goal": "There are three typos in this. Fix them, change nothing else, and save."
+    }
+   ],
+   "asked": [],
+   "first_ms": null,
+   "last_ms": null,
+   "touched": [],
+   "start": {
+    "writer": {
+     "file": "The meeting room is free agian from Monday.\nPlease bring your own cups, becuase the kitchen is being painted.\nOur new collegue Noor starts on Thursday. Her desk is the one by the window.",
+     "wrap": false,
+     "statusbar": true,
+     "zoom": 100,
+     "spelling": true,
+     "grammar": true,
+     "exported": [],
+     "closed": false
+    }
+   },
+   "end": {
+    "writer": {
+     "file": "The meeting room is free agian from Monday.\nPlease bring your own cups, becuase the kitchen is being painted.\nOur new collegue Noor starts on Thursday. Her desk is the one by the window.",
+     "wrap": false,
+     "statusbar": true,
+     "zoom": 100,
+     "spelling": true,
+     "grammar": true,
+     "exported": [],
+     "closed": false
+    }
+   },
+   "at_question": [],
+   "after_first": null
+  }
+ ],
+ "sha256": "0854ad0935955433e27d9f59052c0935d178521104f634967d13d1d011a21fd3"
+}

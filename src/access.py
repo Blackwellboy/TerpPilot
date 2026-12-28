@@ -1,4 +1,4 @@
-"""For people who do not see the bar, or cannot aim at it: a screen reader that runs beside TerpPilot, and a yes or no with one key or a resting mouse.
+"""For people who do not see the bar, or cannot aim at it: a screen reader that runs beside TerpPilot, and a yes or no with one key or a resting mouse. And for those who need longer to say something.
 
 Beside a screen reader only one of the two may talk. "text": TerpPilot is silent, and every finished text goes to the screen reader, once and whole.
 "voice": TerpPilot talks, and the screen reader is given nothing while a call is open. "auto" is "text" for as long as one runs.
@@ -15,10 +15,13 @@ import psutil
 
 import dictate
 import native
+import words
 
 READERS = {"nvda.exe": "NVDA", "narrator.exe": "Narrator", "jfw.exe": "JAWS"}
-CHOICES = dict(reader=("auto", "text", "voice", "off"), answer=("usual", "key", "rest"), pace=(1, 2, 3, 4, 6))       # pace: seconds an answer is lit, or the mouse has to rest on it
-wants = dict(reader="auto", answer="usual", pace=2, press="F9")
+CHOICES = dict(reader=("auto", "text", "voice", "off"), answer=("usual", "buttons", "key", "rest"), pace=(1, 2, 3, 4, 6),       # pace: seconds an answer is lit, or the mouse has to rest on it
+               size=(100, 125, 150, 200), contrast=("usual", "strong"),        # how big TerpPilot itself is, in percent, and how clearly it stands out; see barsize.py
+               patience=tuple(words.LONGER))           # how long he is waited for when he pauses, see words.extra
+wants = dict(reader="auto", answer="usual", pace=2, press="F9", size=100, contrast="usual", patience="usual")
 LAB = bool(os.environ.get("TERPPILOT_LAB") or os.environ.get("TERPPILOT_LAB"))       # a test takes no key away from whoever uses this PC
 HOTKEY, QUIET, PATIENCE = 8, .4, 600        # the number of the one key; the pauses in speech; seconds a question stays open for somebody who needs longer
 
@@ -36,7 +39,8 @@ def fits(name, value):
 
 
 def use(settings):
-    wants.update({k: settings[k] for k in wants if fits(k, settings[k])})
+    wants.update({k: settings[k] for k in wants if k in settings and fits(k, settings[k])})
+    words.unhurried(wants["patience"])
 
 
 def mode():
@@ -51,12 +55,22 @@ def reads():
 
 def slow():
     """Does he need longer for an answer than somebody who looks at the card and says yes?"""
-    return bool(mode()) or wants["answer"] != "usual"
+    return bool(mode()) or wants["answer"] in ("key", "rest") or wants["patience"] != "usual"
+
+
+def manual(card):
+    """Returning to spoken answers applies to the next card. A yes already on its way must not count."""
+    return wants["answer"] != "usual" or bool(card and card.get("manual"))
+
+
+def large():
+    """How much bigger than usual its own words are: 1 to 2."""
+    return wants["size"] / 100
 
 
 def told():
     """For the windows. shut: the microphone rests, because it would hear the reader."""
-    return dict(t="access", name=beside.name, mode=mode(), talks=beside.talks, shut=beside.talks and beside.near, **{k: wants[k] for k in ("answer", "pace", "press")})
+    return dict(t="access", name=beside.name, mode=mode(), talks=beside.talks, shut=beside.talks and beside.near, **{k: wants[k] for k in ("answer", "pace", "press", "size", "contrast")})
 
 
 def doubt(asked, began, others=False):
@@ -109,7 +123,7 @@ class Watch(threading.Thread):
     def run(self):
         import comtypes
         comtypes.CoInitialize()
-        while not self.over.wait(.05 if beside.name and self.listens() else .25):
+        while not self.over.wait(max(.25, self.next - time.monotonic()) if not beside.name else .05 if self.listens() else .25):        # with no reader there is nothing to do before the next look for one
             try:
                 self.turn(time.monotonic())
             except Exception:                   # the sound service is starting anew, or a program is just closing: the next turn asks again

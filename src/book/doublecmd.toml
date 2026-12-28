@@ -1,0 +1,66 @@
+# The same in 1.1.0 and in the version of today.
+name = "Double Commander"
+exe = ["doublecmd.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/doublecmd/doublecmd/v1.1.0/src/uglobs.pas",
+  "https://raw.githubusercontent.com/doublecmd/doublecmd/master/src/uglobs.pas",
+  "https://raw.githubusercontent.com/doublecmd/doublecmd/master/install/windows/doublecmd.iss",
+]
+note = "Two panels side by side: commands work on the active one, and F5 copies and F6 moves from there into the folder of the other. So look which panel is active and what the other one shows first. F7 makes a folder, F8 deletes. Swapping the panels turns source and target round. Flat view shows the files of all subfolders in one list, so selecting all takes them too."
+
+[[do]]
+say = ["search for files", "find files", "open the file search"]
+keys = "alt+f7"
+told = "Opened the file search"
+
+[[do]]
+say = ["open the multi rename tool", "rename many files", "rename several files"]
+keys = "ctrl+m"
+told = "Opened the multi-rename tool"
+
+[[do]]
+say = ["swap the panels", "swap the two panels", "exchange the panels"]
+keys = "ctrl+u"
+told = "Swapped the panels"
+
+[[do]]
+say = ["show the folder history", "open the folder history", "show recent folders"]
+keys = "ctrl+h"
+told = "Opened the folder history"
+
+[[do]]
+say = ["filter these files", "filter this folder", "open the quick filter"]
+keys = "ctrl+f"
+told = "Opened the quick filter"
+
+[[do]]
+say = ["toggle flat view", "switch flat view"]
+keys = "ctrl+b"
+told = "Switched flat view"
+toggle = true
+
+[[do]]
+say = ["show thumbnails", "switch to thumbnails", "show the thumbnails view"]
+keys = "ctrl+shift+f1"
+told = "Switched to thumbnails"
+
+[[do]]
+say = ["switch to the columns view", "show the columns view"]
+keys = "ctrl+f2"
+told = "Switched to columns"
+
+[[do]]
+say = ["sort by date", "sort these by date", "sort the files by date"]
+keys = "ctrl+f5"
+told = "Sorted by date"
+
+[[do]]
+say = ["sort by size", "sort these by size", "sort the files by size"]
+keys = "ctrl+f6"
+told = "Sorted by size"
+
+[[do]]
+say = ["how much space does this take", "calculate the space", "calculate the occupied space"]
+keys = "ctrl+l"
+told = "Counted the space"

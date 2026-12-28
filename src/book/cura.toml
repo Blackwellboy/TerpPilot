@@ -1,0 +1,49 @@
+name = "UltiMaker Cura"
+exe = ["ultimaker-cura.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/Ultimaker/Cura/5.10.0/resources/qml/Actions.qml",
+  "https://raw.githubusercontent.com/Ultimaker/Cura/main/resources/qml/Actions.qml",
+  "https://raw.githubusercontent.com/Ultimaker/Cura/main/packaging/NSIS/create_windows_installer.py",
+]
+note = "ctrl+d clears the whole build plate here, it does not duplicate: to copy a model use Multiply Selected. Group, ungroup and multiply need a selected model."
+
+[[do]]
+say = ["arrange all models", "arrange all the models", "arrange the build plate"]
+keys = "ctrl+r"
+told = "Arranged all models"
+
+[[do]]
+say = ["arrange all models in a grid", "arrange the models in a grid"]
+keys = "ctrl+shift+r"
+told = "Arranged all models in a grid"
+
+[[do]]
+say = ["drop all models to the build plate", "drop the models to the build plate"]
+keys = "ctrl+b"
+told = "Dropped all models to the build plate"
+
+[[do]]
+say = ["multiply selected", "multiply the selected model", "multiply this model"]
+keys = "ctrl+m"
+told = "Opened the box for more copies of the model"
+
+[[do]]
+say = ["group the selected models", "group these models"]
+keys = "ctrl+g"
+told = "Grouped the selected models"
+
+[[do]]
+say = ["ungroup the selected models", "ungroup these models"]
+keys = "ctrl+shift+g"
+told = "Ungrouped the selected models"
+
+[[do]]
+say = ["manage materials", "open the material settings", "show my materials"]
+keys = "ctrl+k"
+told = "Opened the materials"
+
+[[do]]
+say = ["manage profiles", "open the print profiles", "show my print profiles"]
+keys = "ctrl+j"
+told = "Opened the profiles"

@@ -1,0 +1,9 @@
+name = "Linear"
+site = ["linear.app"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/linear/linear/master/packages/sdk/src/_tests/LinearWebhooks.test.ts",
+  "https://raw.githubusercontent.com/linear/linear/master/packages/import/src/importIssues.ts",
+  "https://raw.githubusercontent.com/raycast/extensions/main/extensions/linear/src/notifications.tsx",
+]
+note = "linear.app/issue/KEY-123 opens an issue, linear.app/team/KEY/all all issues of a team; KEY is the letters in front of its issue numbers. linear.app/WORKSPACE/inbox is the inbox: take WORKSPACE from the address in front."

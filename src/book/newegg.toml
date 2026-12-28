@@ -1,0 +1,10 @@
+name = "Newegg"
+says = ["newegg", "new egg"]
+site = ["newegg.com"]
+tried = false
+sources = ["https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json", "https://www.newegg.com/p/pl?d=ssd"]
+
+[[find]]
+say = ["products", "items", "parts"]
+url = "https://www.newegg.com/p/pl?d={}"
+main = true

@@ -13,15 +13,18 @@ import socket
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.request
 import uuid
 import winreg
 from pathlib import Path
 
+import native
 import parts
 import pc
 import privacy
 import reflex
+import stage
 import system
 import tongue
 import undo
@@ -89,6 +92,33 @@ def knock(host, port, wait):
         return False
 
 
+class Stay(urllib.request.HTTPRedirectHandler):
+    """Being sent on is all there is to know: the sign-in page it leads to can have a certificate that nobody trusts, or not open for a program."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+CHANGED = "What I asked about changed while I waited, so I left it as it is. Ask me again to check."
+
+
+def queue_stamp(info, jobs):
+    """A printer and its complete queue. No document titles or user names."""
+    device = tuple(info.get(k) for k in ("pPrinterName", "pPortName", "pDriverName"))
+    if not all(device) or info.get("cJobs") != len(jobs):
+        return None
+    if any(not j.get("JobId") or not j.get("Submitted") for j in jobs):
+        return None
+    queue = tuple((j["JobId"], j["Submitted"], j["Status"]) for j in jobs)
+    return device, queue, info["Status"], bool(info["Attributes"] & 0x400)
+
+
+def check_printer(now, approved, do):
+    # Undo may pause a printer after the approved documents have already printed.
+    if not now or not approved or now[0] != approved[0] or (do == "resume" or do is False) and now != approved:
+        raise Trouble(CHANGED)
+
+
 class Pc:
     """The PC itself. Everything is read and changed through here, so a test puts a stand-in in its place and touches nothing."""
     halted, aside = False, ""
@@ -113,10 +143,11 @@ class Pc:
             for x in p.EnumPrinters(6, None, 2):
                 h = p.OpenPrinter(x["pPrinterName"])
                 try:
-                    jobs = [(j["Status"], (time.time() - calendar.timegm(j["Submitted"].utctimetuple())) / 60) for j in p.EnumJobs(h, 0, 50, 1)]
+                    entries = p.EnumJobs(h, 0, 50, 1)
+                    jobs = [(j["Status"], (time.time() - calendar.timegm(j["Submitted"].utctimetuple())) / 60) for j in entries]
                 finally:
                     p.ClosePrinter(h)
-                out.append(dict(name=x["pPrinterName"], paper=not FILES.search(x["pDriverName"] + " " + x["pPrinterName"]), status=x["Status"], offline=bool(x["Attributes"] & 0x400), jobs=jobs, there=self.there(x["pPortName"])))
+                out.append(dict(name=x["pPrinterName"], paper=not FILES.search(x["pDriverName"] + " " + x["pPrinterName"]), status=x["Status"], offline=bool(x["Attributes"] & 0x400), jobs=jobs, stamp=queue_stamp(x, entries), there=self.there(x["pPortName"])))
             try:
                 default = p.GetDefaultPrinter()
             except RuntimeError:                # there is none
@@ -174,8 +205,10 @@ class Pc:
         if self.stays():
             return "ok" if self.home() else "none"
         try:
-            with urllib.request.urlopen("http://www.msftconnecttest.com/connecttest.txt", timeout=4) as r:
+            with urllib.request.build_opener(Stay).open("http://www.msftconnecttest.com/connecttest.txt", timeout=4) as r:
                 return "ok" if r.read(60).startswith(b"Microsoft Connect Test") else "login"
+        except urllib.error.HTTPError as e:         # Microsoft never says no to this, so somebody on the way did. 511 even means "sign in first"; these others are a proxy that gets no further
+            return "none" if e.code in (407, 500, 502, 503, 504) else "login"
         except OSError:
             return "none"
 
@@ -326,12 +359,28 @@ class Pc:
 
     def playing(self):
         """Where the sound comes out, how loud, and how loud the program in front is."""
-        every, now, exe = self.sound.all(), self.volume(), self.front()
-        return dict(services={n: self.service(n) for n in ("AudioEndpointBuilder", "Audiosrv")}, devices=[(name, on) for _, name, on in every], volume=now, front=exe, levels=self.levels(exe), peak=self.peak() if now else 0)
+        every, exe = self.sound.all(), self.front()
+        endpoint = next((id for id, _, on in every if on), None)
+        now = self.volume(endpoint) if endpoint else None
+        _, sessions, levels = self.mixer(exe)
+        return dict(services={n: self.service(n) for n in ("AudioEndpointBuilder", "Audiosrv")}, devices=[(name, on) for _, name, on in every], endpoint=endpoint, volume=now, front=exe, sessions=sessions, levels=levels, peak=self.peak() if now else 0)
 
     @staticmethod
-    def volume():
-        return pc.volume()
+    def output(endpoint):
+        """Check and use the same endpoint. Looking up the default again can unmute another device."""
+        system.page.client()
+        from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
+        device = AudioUtilities.GetDeviceEnumerator().GetDefaultAudioEndpoint(0, 1)
+        if not endpoint or device.GetId() != endpoint:
+            raise Trouble(CHANGED)
+        return device.Activate(IAudioEndpointVolume._iid_, 23, None).QueryInterface(IAudioEndpointVolume)
+
+    @staticmethod
+    def volume(endpoint=None):
+        if endpoint is None:
+            return pc.volume()
+        v = Pc.output(endpoint)
+        return round(100 * v.GetMasterVolumeLevelScalar()), bool(v.GetMute())
 
     @staticmethod
     def peak():
@@ -350,13 +399,34 @@ class Pc:
     def voices(self, exe):
         return [v for pid, v in self.sound.apps() if exe and program(pid) == exe]
 
-    def levels(self, exe):
-        return tuple((round(v.GetMasterVolume(), 2), bool(v.GetMute())) for v in self.voices(exe))
+    def mixer(self, exe):
+        from pycaw.api.audiopolicy import IAudioSessionControl2
+        voices = self.voices(exe)
+        levels = tuple((round(v.GetMasterVolume(), 2), bool(v.GetMute())) for v in voices)
+        try:
+            ids = tuple(v.QueryInterface(IAudioSessionControl2).GetSessionInstanceIdentifier() for v in voices)
+        except Exception:
+            ids = ()
+        return voices, ids if len(set(ids)) == len(voices) and all(ids) else None, levels
+
+    def levels(self, exe, sessions):
+        _, ids, levels = self.mixer(exe)
+        if not sessions or ids != sessions:
+            raise Trouble(CHANGED)
+        return levels
 
     # ---- changing: only from Fixit.repair, after his yes, and from "undo that"
     @staticmethod
     def trusted():
         return bool(c.WinDLL("shell32").IsUserAnAdmin())
+
+    @staticmethod
+    def borrows():
+        """Is this an account without administrator rights? Then Windows wants the name and password of somebody who has them, where others only click Yes. "never": a rule has Windows say no without asking."""
+        kind = c.c_ulong()                      # 1: these are all the rights there are. An administrator has 3 here, as long as he has not said yes to anything
+        if not c.WinDLL("advapi32").GetTokenInformation(c.c_void_p(-4), 18, c.byref(kind), 4, c.byref(c.c_ulong())) or kind.value != 1 or c.WinDLL("shell32").IsUserAnAdmin():
+            return ""
+        return "never" if value(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "ConsentPromptBehaviorUser") == 0 else "asks"
 
     def admin(self, *commands):
         """Runs these as an administrator, one after the other. Windows asks him first, on a screen that no program can click on. What stands in them is a constant or a number, never a name from outside."""
@@ -381,7 +451,7 @@ class Pc:
                 raise Trouble("Windows may still be showing its own question. Say no there if you do not want this any more")
             time.sleep(.05)
         if "no" in got:
-            raise Trouble("Windows asked for your permission and got no yes, so nothing was changed" if got["no"] == 1223 else f"Windows did not let me do it, error {got['no']}")
+            raise Trouble("Windows asked for your permission and got no yes, so nothing was changed" if got["no"] == 1223 else native.RULE if got["no"] in stage.RULED else f"Windows did not let me do it, error {got['no']}")
 
     def put_service(self, name, to):
         now, (runs, start), line = self.service(name), to, []
@@ -416,18 +486,20 @@ class Pc:
         at = self.card(id)
         self.admin(f"{folder()}\\reg.exe " + (f'delete "HKLM\\{at}" /v PnPCapabilities /f' if to < 0 else f'add "HKLM\\{at}" /v PnPCapabilities /t REG_DWORD /d {int(to)} /f'), self.on_card(index, "Restart"))
 
-    @staticmethod
-    def put_printer(name, do):
+    def put_printer(self, name, do, approved):
         """do: "resume" or "pause", or whether it counts as offline."""
         import pywintypes
         import win32print as p
         try:
             h = p.OpenPrinter(name, dict(DesiredAccess=12))             # to use and to manage it
             try:
+                x = p.GetPrinter(h, 2)
+                check_printer(queue_stamp(x, p.EnumJobs(h, 0, 50, 1)), approved, do)
+                if self.halted:
+                    raise Trouble("I left it as it is")
                 if do in ("resume", "pause"):
                     p.SetPrinter(h, 0, None, 2 if do == "resume" else 1)
                 else:
-                    x = p.GetPrinter(h, 2)
                     p.SetPrinter(h, 2, dict(x, Attributes=x["Attributes"] | 0x400 if do else x["Attributes"] & ~0x400, pSecurityDescriptor=None), 0)
             finally:
                 p.ClosePrinter(h)
@@ -467,15 +539,26 @@ class Pc:
                 except psutil.NoSuchProcess:
                     pass
 
-    def put_levels(self, exe, to):
-        for v, (level, mute) in zip(self.voices(exe), to):
+    def put_levels(self, exe, to, sessions, expected):
+        voices, ids, levels = self.mixer(exe)
+        if not sessions or ids != sessions or levels != expected or len(to) != len(voices):
+            raise Trouble(CHANGED)
+        for v, (level, mute) in zip(voices, to):
+            if self.halted:
+                raise Trouble("I left it as it is")
             v.SetMasterVolume(level, None)
             v.SetMute(mute, None)
 
-    @staticmethod
-    def put_volume(to):
-        pc.sound("volume", to[0])
-        pc.sound("mute" if to[1] else "unmute")
+    def put_volume(self, to, endpoint, expected):
+        v = self.output(endpoint)
+        if (round(100 * v.GetMasterVolumeLevelScalar()), bool(v.GetMute())) != expected:
+            raise Trouble(CHANGED)
+        if self.halted:
+            raise Trouble("I left it as it is")
+        if to[0] != expected[0]:
+            v.SetMasterVolumeLevelScalar(to[0] / 100, None)
+        if to[1] != expected[1]:
+            v.SetMute(to[1], None)
 
     def fresh_downloads(self):
         """What Windows has downloaded of its updates goes to a folder next to it, and it fetches them again. Gives the name of that folder."""
@@ -495,7 +578,8 @@ class Found:
     leaves: what the next look finds instead, and he knows already.
     then: what is left to try if it did not help. more: what else he has to know before he says yes."""
 
-    def __init__(self, kind, text, do="", change=None, run=None, done="", helps=None, settle=None, leaves=(), then="", admin=False, more="", wait=12, which=""):
+    def __init__(self, kind, text, do="", change=None, run=None, done="", helps=None, settle=None, leaves=(), then="", admin=False, more="", wait=12, which="", stamp=(), before=None):
+        self.stamp, self.before = stamp, before
         self.key, self.kind, self.text, self.do, self.change, self.run, self.done, self.helps, self.settle, self.leaves, self.then, self.admin, self.more, self.wait = (kind, which), kind, text, do, change, run, done, helps, settle, leaves, then, admin, more, wait
 
 
@@ -503,7 +587,7 @@ def service(p, name, state, called, so, start="automatic", settle=None):
     """A part of Windows that has to run and does not."""
     return Found("service", f"Windows' {called} is {'switched off' if state[1] == 'disabled' else 'not running'}, so {so}.", f"Start Windows' {called}",
                  (f"Windows' {called}", lambda: p.service(name), lambda to: p.put_service(name, to), (True, start if state[1] == "disabled" else state[1])),
-                 done=f"Windows' {called} runs again.", then="Something keeps ending it. A restart of the PC is the next thing to try.", admin=True, wait=20, settle=settle, which=name)
+                 done=f"Windows' {called} runs again.", then="Something keeps ending it. A restart of the PC is the next thing to try.", admin=True, wait=20, settle=settle, which=name, before=state)
 
 
 def day(at):
@@ -535,7 +619,7 @@ def about(p, name):
     return x
 
 
-KINDS = set("new old home office work wireless wifi network usb laser inkjet color colour photo main only stupid damn bloody".split())
+KINDS = set("new old home office work wireless wifi network usb laser inkjet color colour photo main only stupid damn bloody goddamn goddamned damned darn freaking frigging fricking effing fucking shitty crappy crap silly dumb poor little wretched blasted lousy useless ancient".split())
 
 
 def printer(p, f, name=""):
@@ -552,20 +636,28 @@ def printer(p, f, name=""):
         return [Found("empty", "Windows has no real printer on this PC right now" + (", only what prints into a file" if f["printers"] else "") + ". Its print service runs. Switch the printer on and connect it, then say open printer settings to add it.")]
     x = next((x for x in real if x["name"] == f["default"]), None) or next((x for x in real if ill(x)), real[0])
     n, waits = x["name"], documents(len(x["jobs"]))
+    stamp = x.get("stamp")
+    write = lambda to: p.put_printer(n, to, stamp)
     if x["there"] is False:
         return [Found("away", f"{n} is set up in Windows but does not answer: it is off, not plugged in or on another network. Switch it on and ask me again.")]
     if x["offline"] and x["there"]:
-        return [Found("offline", f"{n} answers, but Windows treats it as offline, so it sends nothing there.", f"Set {n} back to online", (f"whether {n} counts as offline", lambda: about(p, n)["offline"], lambda to: p.put_printer(n, to), False), done=f"{n} is online again.", more=f"{waits} would then print." * bool(x["jobs"]), which=n)]
+        return [Found("offline", f"{n} answers, but Windows treats it as offline, so it sends nothing there.", f"Set {n} back to online", (f"whether {n} counts as offline", lambda: about(p, n)["offline"], write, False), done=f"{n} is online again.", more=f"{waits} would then print." * bool(x["jobs"]), which=n, stamp=stamp, before=True)]
     if x["offline"] or x["status"] & 0x80:
         return [Found("silent", f"Windows gets no answer from {n}. It is off, asleep or on another network. Switch it off and on again, then ask me again.")]
     if x["status"] & 1:
-        return [Found("paused", f"{n} is paused in Windows, so everything waits.", f"Let {n} print again", (f"the pause of {n}", lambda: "pause" if about(p, n)["status"] & 1 else "resume", lambda to: p.put_printer(n, to), "resume"), done=f"{n} is not paused any more.", more=f"{waits} would then print." * bool(x["jobs"]), which=n)]
+        return [Found("paused", f"{n} is paused in Windows, so everything waits.", f"Let {n} print again", (f"the pause of {n}", lambda: "pause" if about(p, n)["status"] & 1 else "resume", write, "resume"), done=f"{n} is not paused any more.", more=f"{waits} would then print." * bool(x["jobs"]), which=n, stamp=stamp, before="pause")]
     for a, b, says in SAYS:
         if x["status"] & a or any(s & b for s, _ in x["jobs"]):
             return [Found("itself", f"{n} {says}. That has to be done at the printer.")]
     if stuck(x):
-        return [Found("stuck", f"A document has been stuck at {n} for {ago(stuck(x))} and holds up {'the others' if len(x['jobs']) > 1 else 'the printer'}.", "Start the print service again", run=lambda: p.again("Spooler"), helps=lambda: not stuck(about(p, n)), done=f"{n} is not stuck any more.",
-                      then="Open the printer's list in Windows and cancel the first document there; I do not throw documents away.", admin=True, more="What waits stays in the list and is tried again.", wait=25, which=n)]
+        def restart():
+            if about(p, n).get("stamp") != stamp or not stamp:
+                raise Trouble(CHANGED)
+            if p.halted:
+                raise Trouble("I left it as it is")
+            return p.again("Spooler")
+        return [Found("stuck", f"A document has been stuck at {n} for {ago(stuck(x))} and holds up {'the others' if len(x['jobs']) > 1 else 'the printer'}.", "Start the print service again", run=restart, helps=lambda: not stuck(about(p, n)), done=f"{n} is not stuck any more.",
+                      then="Open the printer's list in Windows and cancel the first document there; I do not throw documents away.", admin=True, more="What waits stays in the list and is tried again.", wait=25, which=n, stamp=stamp)]
     if x["status"] & 2:
         return [Found("error", f"{n} reports an error and does not say which. Look at its display.")]
     if len(paper) == 1 and any(y["name"] == f["default"] for y in f["printers"]) and n != f["default"]:
@@ -608,7 +700,7 @@ def network(p, f, wifi):
     if f["web"] == "login":
         return [Found("login", "This network wants you to sign in first. Open any page in the browser, and its sign-in page comes up.")]
     if f["out"]:
-        return [Found("web", "The internet answers and names are found, but pages do not load. A VPN, a firewall or a virus scanner can do that; switch it off for a moment to see.") if f["names"] else
+        return [Found("web", "The internet answers and names are found, but pages do not load. A VPN, a firewall or a virus scanner can do that. Close the VPN if you use one, and look in the list of the other two for what they have stopped.") if f["names"] else
                 Found("names", "The internet itself answers, but Windows cannot look up the names of websites.", "Empty the list of names Windows keeps", run=p.flush, helps=back, done="Websites are found again.", then="Then it is the router or the provider: switch the router off for ten seconds.")]
     answers, x = (f["router"] or (None, 0))[0], way(f, on)
     if answers:
@@ -707,14 +799,19 @@ def sound(p, f):
     if not on or not f["volume"]:
         return [Found("nothing", "Windows has nothing to play sound on: no speakers or headphones are connected, or they are switched off. Say open sound settings to see.")]
     level, mute = f["volume"]
+    endpoint, before = f.get("endpoint"), f["volume"]
+    def volume(want):
+        return ("the volume", lambda: p.volume(endpoint), lambda to: p.put_volume(to, endpoint, before if to == want else want), want)
     if mute:
-        return [Found("mute", f"The sound of the PC is muted. It was at {level} percent, on {on}.", "Switch the sound on", ("the volume", p.volume, p.put_volume, (level, False)), done="The sound is on.")]
+        return [Found("mute", f"The sound of the PC is muted. It was at {level} percent, on {on}.", "Switch the sound on", volume((level, False)), done="The sound is on.", stamp=endpoint, before=before)]
     if level < 5:
-        return [Found("low", f"The volume of the PC is at {level} percent.", "Set the volume to 30 percent", ("the volume", p.volume, p.put_volume, (30, False)), done="The volume is at 30 percent.")]
+        return [Found("low", f"The volume of the PC is at {level} percent.", "Set the volume to 30 percent", volume((30, False)), done="The volume is at 30 percent.", stamp=endpoint, before=before)]
     if f["levels"] and all(m or v < .05 for v, m in f["levels"]):
-        exe = f["front"]
-        return [Found("app", f"{undo.big(nice(exe))}, the program in front, is turned off in Windows' volume mixer. The rest of the PC is not.", f"Turn {nice(exe)} up again", (f"{nice(exe)}'s sound", lambda: p.levels(exe), lambda to: p.put_levels(exe, to), tuple((v if v >= .05 else .5, False) for v, _ in f["levels"])),
-                      done=f"{undo.big(nice(exe))} is turned up again.", which=exe)]
+        exe, sessions, levels = f["front"], f.get("sessions"), f["levels"]
+        want = tuple((v if v >= .05 else .5, False) for v, _ in levels)
+        write = lambda to: p.put_levels(exe, to, sessions, levels if to == want else want)
+        return [Found("app", f"{undo.big(nice(exe))}, the program in front, is turned off in Windows' volume mixer. The rest of the PC is not.", f"Turn {nice(exe)} up again", (f"{nice(exe)}'s sound", lambda: p.levels(exe, sessions), write, want),
+                      done=f"{undo.big(nice(exe))} is turned up again.", which=exe, stamp=sessions, before=levels)]
     other = [n for n, now in f["devices"] if not now]
     return [Found("fine", (f"Windows is playing sound right now, on {on} at {level} percent." if f["peak"] > .001 else f"Windows is not muted, on {on} at {level} percent, but no program makes a sound right now. A video can be muted in its own player; say unmute for the one in front.") +
                   (f" There is also {listed(other[:3])}; to hear it there, say switch the sound to, and its name." if other else " Check that it is switched on and turned up."))]
@@ -730,7 +827,7 @@ CUT = rf"off|out|dropping(?: out| off)?|drops(?: out)?|disconnecting|disconnects
 ILL = dict(printer=rf"{GONE}|jammed|paused|{NOT} (?:print|printing|connect|connecting|found)", wifi=f"{GONE}|{CUT}", internet=f"{GONE}|{CUT}", sound=rf"{GONE}|off|out|{NOT} (?:play|playing|come out|coming out)",
            update=rf"fail|fails|failed|failing|stuck|broken|{NOT} (?:work|working|install|installing|download|downloading|finish|finishing|go through|going through)")
 IS = r"(?:(?:is|are|has|have|was|keeps?|just|still|always|suddenly|all|again|been|be|seems?|to) )*"
-STILL = r"(?: (?:any ?more|at all|again|now|right now|today|properly|right|suddenly|all of a sudden|all the time|constantly|every few minutes|with an error|for me))*"
+STILL = r"(?: (?:any ?more|at all|again|now|today|properly|right|suddenly|all of a sudden|all the time|constantly|every few minutes|with an error|for me))*"
 PLACE, SLOW = r"(?:my|the|this) (?:pc|computer|laptop|machine|windows|system)", r"(?:(?:so|very|really|super|running) )*(?:slow|slowly|sluggish|laggy|lagging|slowed down)"
 I_HAVE, CANNOT = r"(?:(?:i (?:have|get|got|hear)|there(?:'s| is)|why (?:is there|do i have)) )?", r"i (?:can't|cannot|can not|don't)"
 SAID = [(what, re.compile(rf"(?:{thing}(?:'s|'re)? {IS}(?:{ILL[what]})|why (?:(?:is|are|does|do|did|has|have|won't|can't|doesn't|don't|isn't|aren't) )?{thing.replace('<name>', '<other>')} {IS}(?:{ILL[what]}|print|work|working|connect|install|play|drop)|"
@@ -788,11 +885,18 @@ class Fixit:
         self.pc.halted, said, tried = False, [], set()
         found = self.look(what, name)
         while fix := next((x for x in found if x.do and x.key not in tried), None):
+            if self.pc.halted:
+                said.append("I left it as it is.")
+                break
             tried.add(fix.key)
-            also = "Windows then asks for your permission as well." if fix.admin and not self.pc.trusted() else ""
+            lacks = fix.admin and self.pc.borrows()
+            if lacks == "never":                # no use to ask him for a yes that cannot do anything
+                said += [fix.text, "Only an administrator can repair that, and this PC is set up so that Windows does not even ask for one here. Whoever manages it has to do it."]
+                break
+            also = "Windows then asks for the password of an administrator, because this account has no such rights." if lacks else "Windows then asks for your permission as well." if fix.admin and not self.pc.trusted() else ""
             yes = self.host.approve(fix.do, " ".join(x for x in (fix.text, fix.more, also) if x).rstrip("."))
             self.host.log("fix", what=what, found=fix.kind, yes=yes)
-            if not yes or self.pc.halted:
+            if yes is not True or self.pc.halted:
                 said += [fix.text, "I left it as it is."]
                 break
             try:
@@ -801,6 +905,10 @@ class Fixit:
                 if not same:                    # the yes was for what is not there any more
                     said.append("That went away by itself while I asked, so I changed nothing.")
                     continue
+                if (fix.stamp is None or (same.stamp, same.before) != (fix.stamp, fix.before)
+                        or fix.kind in ("paused", "offline", "mute") and (same.text, same.more) != (fix.text, fix.more)):
+                    said.append(CHANGED)
+                    break
                 fix = same
                 self.repair(fix)
             except Exception as e:              # Windows' own errors are numbers and names of its functions: those go into the log
@@ -838,9 +946,11 @@ class Fixit:
         """Once, and read back. How it was before goes on the list for "undo that"."""
         def warn():
             if fix.admin and not self.pc.trusted():
-                self.host.push(t="note", text="Windows asks for your permission now. It may wait in the taskbar.")
+                self.host.push(t="note", text=f"Windows asks for {'the password of an administrator' if self.pc.borrows() else 'your permission'} now. It may wait in the taskbar.")
         warn()
         if fix.run:
+            if self.pc.halted:
+                raise Trouble("I left it as it is")
             self.pc.aside = fix.run()
             return undo.note(self.host, "setting", "", undo.gone("That only started a part of Windows again, so there is nothing to put back."))
         said, read, write, to, *same = fix.change
@@ -861,15 +971,25 @@ class Fixit:
             write(to)
             came(to)
         was = read()
+        if self.pc.halted:                      # a second look at the printer can take seconds
+            raise Trouble("I left it as it is")
+        if fix.before is not None and not same(was, fix.before):
+            raise Trouble(CHANGED)
         try:
             write(to)
-            if not came(to):
-                raise Trouble("Windows took it, but it did not change")
+            changed = came(to)
         finally:
             left = now()
-            left = to if left is None else left             # not readable yet: "undo that" looks again before it touches anything
-            if not same(left, was):             # also when only a part of it was done
-                undo.setting(self.host, "setting", said, was, read, back, same, left)
+            last = to if left is None else left             # not readable yet: "undo that" looks again before it touches anything
+            if not same(last, was):             # also when only a part of it was done
+                undo.setting(self.host, "setting", said, was, read, back, same, last)
+        if not changed:
+            if left is None:
+                raise Trouble("I could not check whether Windows changed it")
+            if same(left, was):
+                raise Trouble("Windows took it, but it did not change")
+            if not same(left, to):
+                raise Trouble("Windows made only part of the change")
 
     def told(self, step):
         what = str(step.get("what") or "").casefold()

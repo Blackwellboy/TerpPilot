@@ -117,6 +117,33 @@ def his():
     f = OUT / "file" / "memory" / "pins.json"; f.parent.mkdir(parents=True); f.write_text("\ufeff" + json.dumps(dict(off=True, pins=[dict(kind="words", on="A b", note="one"), dict(kind="words", on=5), "x", dict(kind="error", on="Oops", note="two", at=1)])), "utf-8")
     r = Room("file"); check("one broken entry does not cost the others", [x["note"] for x in r.p.pins] == ["one", "two"] and r.p.off, r.p.pins); r.p.close()
     f.write_text("{broken", "utf-8"); r = Room("file"); check("a broken file is kept aside", not r.p.pins and (f.parent / "pins.unreadable.json").exists()); r.p.close()
+    f = OUT / "held" / "memory" / "pins.json"; f.parent.mkdir(parents=True)
+    f.write_text(json.dumps(dict(off=True, pins=[dict(kind="words", on="Ada Holt", note="pays cash")])), "utf-8"); real, tries = Path.open, []
+    def busy(self, *a, **k):                    # as while a virus scanner looks at it: twice no, and then it is free
+        if self == f and len(tries) < 2: tries.append(1); raise PermissionError(13, "in use", str(f))
+        return real(self, *a, **k)
+    whole, text = Path.read_bytes, Path.read_text; Path.read_bytes, Path.read_text = lambda self: busy(self, "rb").read(), lambda self, code=None, **k: busy(self, "r", encoding=code).read()
+    try: r = Room("held")
+    finally: Path.read_bytes, Path.read_text = whole, text
+    check("held for a moment at the start: his notes are there", tries and [x["note"] for x in r.p.pins] == ["pays cash"] and not r.p.unread, (r.p.pins, r.p.unread)); r.p.close()
+    import msvcrt
+    f.write_text(json.dumps(dict(off=True, pins=[dict(kind="words", on="test", note=n, at=t) for n, t in (("old", 1), ("new", 3))])), "utf-8")
+    with f.open("rb+") as held:
+        msvcrt.locking(held.fileno(), msvcrt.LK_NBLCK, 1)
+        r = Room("held"); check("forget while the file is still held says which one", r.p.lately(2) == ["pins.json"])
+    check("free again: forget only the new one on disk", not r.p.lately(2) and [x["note"] for x in json.loads(f.read_text("utf-8"))["pins"]] == ["old"]); r.p.close()
+    damaged = b'{"pins":[{"note":"unfinished'
+    f.write_bytes(damaged)
+    with f.open("rb+") as held:
+        msvcrt.locking(held.fileno(), msvcrt.LK_NBLCK, 1)
+        r = Room("held")
+    recovery = f.with_name("pins.unreadable.json")
+    check("held at startup and damaged: report the recovery copy, keeping it for repair", r.p.lately(time.time() - 600) == [recovery.name] and recovery.read_bytes() == damaged)
+    r.p.close()
+    f.write_bytes(b"{another")
+    r = Room("held")
+    check("a second damaged file cannot overwrite the first", r.p.lately(2) == [f.name] and f.read_bytes() == b"{another" and recovery.read_bytes() == damaged)
+    r.p.close()
 
 
 def until(test, wait=3):
@@ -274,7 +301,7 @@ def panel():
         g.goto((Path(pins.__file__).resolve().parent / "ui/panel.html").as_uri() + "#memory"); g.wait_for_timeout(300); g.evaluate("go('memory')"); say = lambda m: (g.evaluate("m=>S.onmessage({data:JSON.stringify(m)})", m), g.wait_for_timeout(400))
         check("panel: asks for the notes", dict(t="pin", do="list") in g.evaluate("OUT"), g.evaluate("OUT")); say(dict(t="memory", notes=["Maria is my sister"], meant=[], ways=[])); check("panel: nothing about them while there are none", "Sticky" not in g.inner_text("main"))
         say(dict(t="pin", do="list", off=False, pins=[dict(id=2, on="Theo", note="He is late"), dict(id=1, on="Maria Lopez", note="She pays cash")])); text = g.inner_text("main"); check("panel: shows them", all(x in text for x in ("Sticky notes", "Maria Lopez", "She pays cash", "He is late")), text)
-        g.screenshot(path=str(SHOTS / "panel.png")); g.get_by_text("Forget", exact=True).last.click(); g.get_by_text("Hide them", exact=True).click(); check("panel: Forget and Hide say which", g.evaluate("OUT.slice(-2)") == [dict(t="pin", do="forget", id=1), dict(t="pin", do="hide")] and not wrong, (g.evaluate("OUT.slice(-3)"), wrong)); b.close()
+        g.screenshot(path=str(SHOTS / "panel.png")); g.get_by_text("Forget", exact=True).last.click(); check("panel: Forget asks once more", g.evaluate("OUT.at(-1)")["do"] != "forget"); g.wait_for_timeout(600); g.get_by_text("Sure?", exact=True).click(); g.get_by_text("Hide them", exact=True).click(); check("panel: Forget and Hide say which", g.evaluate("OUT.slice(-2)") == [dict(t="pin", do="forget", id=1), dict(t="pin", do="hide")] and not wrong, (g.evaluate("OUT.slice(-3)"), wrong)); b.close()
 
 
 def look():

@@ -1,0 +1,55 @@
+# Every company has a host of its own, so the addresses are paths there, and work while that site is in front.
+name = "ServiceNow"
+# "service now" would never arrive: the "now" at the end is taken off as a filler.
+says = ["servicenow"]
+site = ["service-now.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/ServiceNow/ServiceNowDocs/brazil/markdown/platform-user-interface/r_NavigatingByURLExamples.md",
+  "https://raw.githubusercontent.com/ServiceNow/ServiceNowDocs/brazil/markdown/platform-user-interface/navigate-using-url.md",
+  "https://raw.githubusercontent.com/ServiceNow/ServiceNowDocs/brazil/markdown/platform-user-interface/c_EncodedQueryStrings.md",
+  "https://raw.githubusercontent.com/ServiceNow/ServiceNowDocs/brazil/markdown/platform-user-interface/content-management-system/t_IFrame.md",
+  "https://raw.githubusercontent.com/ServiceNow/WorkArena/main/src/browsergym/workarena/install.py",
+  "https://raw.githubusercontent.com/raycast/extensions/main/extensions/servicenow/src/utils/buildServiceNowUrl.ts",
+]
+note = "Fixed addresses on the company's own host: /TABLE_list.do is a list, such as incident, problem, change_request, sc_req_item. /incident.do?sysparm_query=number=INC0010001 opens one record by its number. /TABLE_list.do?sysparm_query=active=true^priority=1 filters a list, ^ means and. With sys_id=-1 a form is a new record, and is kept only when it is submitted."
+
+[[place]]
+say = ["incidents", "incident list"]
+here = "/nav_to.do?uri=incident_list.do"
+
+[[place]]
+say = ["problems", "problem list"]
+here = "/nav_to.do?uri=problem_list.do"
+
+[[place]]
+say = ["change requests", "changes", "change list"]
+here = "/nav_to.do?uri=change_request_list.do"
+
+[[place]]
+say = ["requested items"]
+here = "/nav_to.do?uri=sc_req_item_list.do"
+
+[[place]]
+say = ["new incident form", "new incident"]
+here = "/nav_to.do?uri=incident.do?sys_id=-1"
+
+[[find]]
+say = ["incidents", "tickets"]
+here = "/incident_list.do?sysparm_query=123TEXTQUERY321={}"
+
+[[find]]
+say = ["problems"]
+here = "/problem_list.do?sysparm_query=123TEXTQUERY321={}"
+
+[[find]]
+say = ["change requests", "changes"]
+here = "/change_request_list.do?sysparm_query=123TEXTQUERY321={}"
+
+[[find]]
+say = ["requested items"]
+here = "/sc_req_item_list.do?sysparm_query=123TEXTQUERY321={}"
+
+[[find]]
+say = ["knowledge", "knowledge articles", "knowledge base"]
+here = "/kb_knowledge_list.do?sysparm_query=123TEXTQUERY321={}"

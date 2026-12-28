@@ -1,0 +1,51 @@
+name = "Google Slides"
+site = ["docs.google.com/presentation"]
+tried = false
+sources = ["https://support.google.com/docs/answer/1696717?hl=en&co=GENIE.Platform%3DDesktop"]
+note = "In the list of slides ctrl+up and ctrl+down move the slide itself, and ctrl+d copies it. While presenting, home goes to the first slide, end to the last, escape ends it."
+
+[[do]]
+say = ["add a new slide", "insert a new slide", "make a new slide"]
+keys = "ctrl+m"
+told = "Added a new slide"
+
+[[do]]
+say = ["start the slideshow", "start presenting", "present the slides", "start the presentation"]
+keys = "ctrl+f5"
+told = "Started the slideshow"
+
+[[do]]
+say = ["open the speaker notes", "show the speaker notes", "go to the speaker notes"]
+keys = "ctrl+alt+shift+s"
+told = "Opened the speaker notes"
+
+[[do]]
+say = ["open the animations", "show the animations panel", "open the animations panel"]
+keys = "ctrl+alt+shift+b"
+told = "Opened the animations panel"
+
+[[do]]
+say = ["open find and replace", "find and replace"]
+keys = "ctrl+h"
+told = "Opened find and replace"
+
+[[do]]
+say = ["add a comment", "insert a comment", "comment on this slide"]
+keys = "ctrl+alt+m"
+told = "Opened a new comment"
+
+[[do]]
+say = ["open the comments", "open the comment history"]
+keys = "ctrl+alt+shift+a"
+told = "Opened the comments"
+
+[[do]]
+say = ["open the version history", "show the version history", "open the revision history"]
+keys = "ctrl+alt+shift+h"
+told = "Opened the version history"
+
+[[do]]
+say = ["toggle the menus", "toggle compact mode"]
+keys = "ctrl+shift+f"
+told = "Switched the menus"
+toggle = true

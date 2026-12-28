@@ -1,0 +1,41 @@
+name = "Substack"
+says = ["substack", "sub stack"]
+site = ["substack.com"]
+tried = false
+sources = [
+  "https://on.substack.com/p/notes-faq",
+  "https://raw.githubusercontent.com/vierisid/jarvis/main/webapp-templates/substack.yaml",
+  "https://raw.githubusercontent.com/AboutRSS/ALL-about-RSS/HEAD/README.md",
+  "https://raw.githubusercontent.com/shiftshapr/skills/HEAD/substack-lens-replies/SKILL.md",
+  "https://raw.githubusercontent.com/ilko-nikolov/win11-phonelink-open-in-browser/HEAD/default_mappings.json",
+  "https://raw.githubusercontent.com/alisen39/whatshot/HEAD/whats_hot_api/routes/hotlist/substack.py",
+  "https://raw.githubusercontent.com/vitorsfeijo/Substcck/HEAD/docs/SPEC.md",
+  "https://raw.githubusercontent.com/jdm-contrib/jdm/master/_data/sites.json",
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+]
+note = "Every publication has its own address, NAME.substack.com or a domain of its own: /archive lists its posts, /search/WORDS searches only there."
+
+[[place]]
+say = ["inbox", "reader"]
+url = "https://substack.com/inbox"
+
+[[place]]
+say = ["notes"]
+url = "https://substack.com/notes"
+
+[[place]]
+say = ["activity", "notifications"]
+url = "https://substack.com/activity"
+
+[[place]]
+say = ["explore page"]
+url = "https://substack.com/explore"
+
+[[place]]
+say = ["settings", "account settings"]
+url = "https://substack.com/settings"
+
+[[find]]
+say = ["posts", "publications", "newsletters"]
+url = "https://substack.com/search/{}"
+main = true

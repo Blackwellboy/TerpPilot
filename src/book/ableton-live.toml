@@ -1,0 +1,42 @@
+# Only keys that Ableton's manual for Live 12 and the list in PowerToys' Shortcut Guide both have.
+name = "Ableton Live"
+exe = ["ableton live 12 suite.exe", "ableton live 12 standard.exe", "ableton live 12 intro.exe", "ableton live 12 lite.exe", "ableton live 11 suite.exe", "ableton live 11 standard.exe", "ableton live 11 intro.exe", "ableton live 11 lite.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/microsoft/PowerToys/main/src/modules/ShortcutGuide/ShortcutGuide.Ui/Assets/ShortcutGuide/Manifests/+Ableton.Live.en-US.yml", "https://www.ableton.com/en/live-manual/12/live-keyboard-shortcuts/"]
+note = "Tab switches between Session and Arrangement: check which one is in front. The same key does other things elsewhere: ctrl+e splits a clip in the Arrangement, but switches a stop button in the Session and chops notes in the MIDI editor; ctrl+g groups tracks, devices or notes, whichever has the focus. Never press ctrl+alt+l: TerpPilot uses those keys itself. If the computer MIDI keyboard is on, letters play notes. F9 starts recording."
+
+[[do]]
+say = ["insert an audio track", "add an audio track", "add a new audio track"]
+keys = "ctrl+t"
+told = "Inserted an audio track"
+
+[[do]]
+say = ["insert a midi track", "add a midi track", "add a new midi track"]
+keys = "ctrl+shift+t"
+told = "Inserted a MIDI track"
+
+[[do]]
+say = ["insert a return track", "add a return track"]
+keys = "ctrl+alt+t"
+told = "Inserted a return track"
+
+[[do]]
+say = ["quantize these notes", "quantize this clip", "quantize the notes"]
+keys = "ctrl+u"
+told = "Quantized it"
+
+[[do]]
+say = ["open the quantize settings", "show the quantize settings"]
+keys = "ctrl+shift+u"
+told = "Opened the quantize settings"
+
+[[do]]
+say = ["rename this track", "rename this clip"]
+keys = "ctrl+r"
+told = "Opened the name for editing"
+
+[[do]]
+say = ["toggle the browser", "toggle the live browser"]
+keys = "ctrl+alt+b"
+told = "Toggled the browser"
+toggle = true

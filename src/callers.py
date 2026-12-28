@@ -50,6 +50,19 @@ class Row(c.Structure):
     _fields_ = [(n, w.DWORD) for n in ("state", "at", "port", "to", "far", "pid")]
 
 
+def holder(port):
+    """The process that listens at this port of this PC, whoever it belongs to."""
+    size = w.DWORD(0)
+    for _ in range(5):
+        raw = c.create_string_buffer(size.value + 4)
+        wrong = u.GetExtendedTcpTable(raw, c.byref(size), False, 2, 3, 0)       # IPv4, those that listen
+        if not wrong:
+            rows = (Row * w.DWORD.from_buffer(raw).value).from_buffer(raw, 4)
+            return max(((r.at, r.pid) for r in rows if r.at in (0, socket.ntohl(0x7F000001)) and socket.ntohs(r.port & 0xFFFF) == port and r.pid), default=(0, None))[1]        # one for this very address gets what comes there, not one for all (0)
+        if wrong != 122:
+            break
+
+
 def owner(port, ours):
     """The process at the other end of a connection to our port."""
     size = w.DWORD(0)

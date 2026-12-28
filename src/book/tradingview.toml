@@ -1,0 +1,38 @@
+name = "TradingView"
+says = ["tradingview", "trading view"]
+site = ["tradingview.com"]
+tried = false
+sources = ["https://www.tradingview.com/support/shortcuts/", "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json"]
+note = "www.tradingview.com/chart/?symbol=AAPL opens a chart of a ticker symbol, not of a company name."
+
+[[place]]
+say = ["stock screener"]
+url = "https://www.tradingview.com/screener/"
+
+[[place]]
+say = ["etf screener"]
+url = "https://www.tradingview.com/etf-screener/"
+
+[[place]]
+say = ["crypto screener", "crypto coins screener"]
+url = "https://www.tradingview.com/crypto-coins-screener/"
+
+[[place]]
+say = ["stock heatmap", "stock heat map"]
+url = "https://www.tradingview.com/heatmap/stock/"
+
+[[place]]
+say = ["crypto heatmap", "crypto heat map"]
+url = "https://www.tradingview.com/heatmap/crypto/"
+
+[[place]]
+say = ["economic calendar"]
+url = "https://www.tradingview.com/economic-calendar/"
+
+[[place]]
+say = ["news", "news flow"]
+url = "https://www.tradingview.com/news-flow/"
+
+[[place]]
+say = ["ideas", "trading ideas"]
+url = "https://www.tradingview.com/ideas/"

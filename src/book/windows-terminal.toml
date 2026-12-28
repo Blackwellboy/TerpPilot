@@ -1,0 +1,57 @@
+name = "Windows Terminal"
+exe = ["windowsterminal.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/microsoft/PowerToys/main/src/modules/ShortcutGuide/ShortcutGuide.Ui/Assets/ShortcutGuide/Manifests/Microsoft.WindowsTerminal.en-US.yml", "https://raw.githubusercontent.com/microsoft/terminal/main/src/cascadia/TerminalSettingsModel/defaults.json", "https://raw.githubusercontent.com/microsoft/terminal/main/src/cascadia/TerminalApp/AppActionHandlers.cpp"]
+note = "What is typed here can run at once: Enter starts the command. Several tabs and panes can be open, each with its own shell and folder: check which one has the focus. Ctrl+c stops the running program when nothing is selected; ctrl+shift+c copies. Alt+arrow moves to another pane, but with no pane there the key goes to the program in the terminal. Ctrl+shift+w shuts the pane in front and what runs in it."
+
+[[do]]
+say = ["toggle the command palette", "switch the command palette"]
+keys = "ctrl+shift+p"
+told = "Switched the command palette"
+toggle = true
+
+[[do]]
+say = ["search the terminal output", "find in the terminal", "search this terminal"]
+keys = "ctrl+shift+f"
+told = "Opened the search in this terminal"
+
+[[do]]
+say = ["open a new terminal window", "make a new terminal window"]
+keys = "ctrl+shift+n"
+told = "Opened a new terminal window"
+
+[[do]]
+say = ["show the terminal profiles", "choose a terminal profile", "open the profile list"]
+keys = "ctrl+shift+space"
+told = "Opened the list of profiles"
+
+[[do]]
+say = ["duplicate this tab", "duplicate the terminal tab"]
+keys = "ctrl+shift+d"
+told = "Duplicated the tab"
+
+[[do]]
+say = ["split the pane to the right", "split the terminal to the right"]
+keys = "alt+shift+plus"
+told = "Split the pane to the right"
+
+[[do]]
+say = ["split the pane down", "split the terminal down"]
+keys = "alt+shift+minus"
+told = "Split the pane downwards"
+
+[[do]]
+say = ["toggle mark mode", "switch mark mode"]
+keys = "ctrl+shift+m"
+told = "Toggled mark mode"
+toggle = true
+
+[[do]]
+say = ["go to the first line of output", "jump to the start of the output"]
+keys = "ctrl+shift+home"
+told = "Went to the start of the output"
+
+[[do]]
+say = ["go to the last line of output", "jump to the end of the output"]
+keys = "ctrl+shift+end"
+told = "Went to the end of the output"

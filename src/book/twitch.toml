@@ -1,0 +1,26 @@
+name = "Twitch"
+says = ["twitch"]
+site = ["www.twitch.tv"]
+tried = false
+sources = ["https://github.com/FrankerFaceZ/FrankerFaceZ/blob/master/src/sites/twitch-twilight/index.js", "https://github.com/DevilXD/TwitchDropsMiner/blob/master/README.md", "https://github.com/kagisearch/bangs/blob/main/data/bangs.json", "https://github.com/DevilXD/TwitchDropsMiner/blob/master/gui.py", "https://github.com/Panonim/dynacat/blob/main/internal/dynacat/widget-twitch-channels.go", "https://github.com/pop-os/launcher/blob/master/plugins/src/web/config.ron"]
+note = "www.twitch.tv/NAME is a channel; behind it /videos has past streams, /clips, /schedule and /about. /directory/category/GAME is a category, /search?term=WORDS a search. The drops inventory shows the user's own progress."
+
+[[place]]
+say = ["following", "following list", "followed channels"]
+url = "https://www.twitch.tv/directory/following"
+
+[[place]]
+say = ["categories", "directory", "browse page"]
+url = "https://www.twitch.tv/directory"
+
+[[place]]
+say = ["live channels", "all live channels"]
+url = "https://www.twitch.tv/directory/all"
+
+[[place]]
+say = ["drops inventory", "drops", "drop inventory"]
+url = "https://www.twitch.tv/drops/inventory"
+
+[[place]]
+say = ["drops campaigns", "drop campaigns"]
+url = "https://www.twitch.tv/drops/campaigns"

@@ -1,0 +1,79 @@
+name = "GitHub"
+says = ["github"]
+site = ["github.com"]
+tried = false
+sources = [
+  "https://docs.github.com/en/get-started/accessibility/keyboard-shortcuts",
+  "https://docs.github.com/en/search-github/searching-on-github/searching-issues-and-pull-requests",
+  "https://docs.github.com/en/search-github/searching-on-github/searching-for-repositories",
+  "https://docs.github.com/en/search-github/searching-on-github/searching-discussions",
+  "https://docs.github.com/en/search-github/searching-on-github/searching-users",
+  "https://docs.github.com/en/search-github/searching-on-github/searching-gists",
+  "https://raw.githubusercontent.com/github/docs/main/content/pull-requests/reference/pull-request-reviews.md",
+  "https://raw.githubusercontent.com/github/docs/main/content/subscriptions-and-notifications/concepts/about-notifications.md",
+  "https://raw.githubusercontent.com/github/docs/main/content/account-and-profile/concepts/personal-profile.md",
+  "https://raw.githubusercontent.com/github/docs/main/content/repositories/creating-and-managing-repositories/about-repositories.md",
+  "https://raw.githubusercontent.com/github/docs/main/data/variables/explore.yml",
+  "https://raw.githubusercontent.com/github/docs/main/data/variables/gists.yml",
+]
+note = "github.com/OWNER/REPO goes on with /issues, /pulls, /actions, /releases or /settings. /issues/new?title=...&body=... opens a filled-in issue, not submitted yet. Code search sees only the default branch. In a comment box ctrl+k makes a link."
+
+[[place]]
+say = ["pull requests", "prs", "pull request list"]
+url = "https://github.com/pulls"
+
+[[place]]
+say = ["review requests", "pull requests to review", "prs to review"]
+url = "https://github.com/pulls/review-requested"
+
+[[place]]
+say = ["issues", "issue list"]
+url = "https://github.com/issues"
+
+[[place]]
+say = ["notifications", "inbox"]
+url = "https://github.com/notifications"
+
+[[place]]
+say = ["stars", "starred repositories", "starred repos"]
+url = "https://github.com/stars"
+
+[[place]]
+say = ["starred gists"]
+url = "https://gist.github.com/starred"
+
+[[place]]
+say = ["trending", "trending repositories", "trending repos"]
+url = "https://github.com/trending"
+
+[[place]]
+say = ["new repository form", "new repo form", "new repository"]
+url = "https://github.com/new"
+
+[[find]]
+say = ["issues"]
+url = "https://github.com/search?type=issues&q={}"
+
+[[find]]
+say = ["pull requests", "prs"]
+url = "https://github.com/search?type=pullrequests&q={}"
+
+[[find]]
+say = ["code"]
+url = "https://github.com/search?type=code&q={}"
+
+[[find]]
+say = ["repositories", "repos"]
+url = "https://github.com/search?type=repositories&q={}"
+
+[[find]]
+say = ["discussions"]
+url = "https://github.com/search?type=discussions&q={}"
+
+[[find]]
+say = ["users", "people"]
+url = "https://github.com/search?type=users&q={}"
+
+[[find]]
+say = ["gists"]
+url = "https://gist.github.com/search?q={}"

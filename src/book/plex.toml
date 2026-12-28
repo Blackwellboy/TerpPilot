@@ -1,0 +1,10 @@
+name = "Plex"
+says = ["plex"]
+site = ["app.plex.tv"]
+tried = false
+sources = ["https://github.com/kagisearch/bangs/blob/main/data/bangs.json", "https://github.com/MALSync/MALSync/blob/master/src/pages-chibi/implementations/Plex/main.ts"]
+
+[[find]]
+say = ["titles", "movies", "shows", "library"]
+main = true
+url = "https://app.plex.tv/desktop/#!/search?pivot=top&query={}"

@@ -1,0 +1,13 @@
+source: wording from code.claude.com/docs and public issues of anthropics/claude-code (12875, 61048); the layout around it is guessed; the line about the limit is from the program itself
+title: ✳ Fix the login
+----
+❯ fix the login test
+
+● I'll look at the test first.
+  ⎿  You've hit your limit · resets 3pm (Europe/London)
+     /usage-credits to keep using Claude Code
+
+────────────────────────────────────────────────────────────────────────────────
+❯ ▓
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ accept edits on (shift+tab to cycle)

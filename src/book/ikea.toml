@@ -1,0 +1,31 @@
+name = "IKEA"
+says = ["ikea"]
+site = ["www.ikea.com"]
+tried = false
+sources = ["https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json", "https://www.ikea.com/us/en/customer-service/knowledge/articles/6997001a-6a6a-4ee9-9fec-0a70de0468f9.html"]
+note = "The country and language stand in the address, such as /us/en/ or /gb/en/: keep those of the page in front."
+
+[[find]]
+say = ["products", "furniture"]
+url = "https://www.ikea.com/us/en/search/?query={}"
+main = true
+
+[[place]]
+say = ["favorites", "favourites"]
+url = "https://www.ikea.com/us/en/favorites/"
+
+[[place]]
+say = ["cart", "shopping cart", "basket"]
+url = "https://www.ikea.com/us/en/shoppingcart/"
+
+[[place]]
+say = ["order tracking", "orders"]
+url = "https://www.ikea.com/us/en/customer-service/track-manage-order/"
+
+[[place]]
+say = ["offers", "deals"]
+url = "https://www.ikea.com/us/en/offers/"
+
+[[place]]
+say = ["stores", "store finder"]
+url = "https://www.ikea.com/us/en/stores/"

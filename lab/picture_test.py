@@ -55,6 +55,30 @@ bars = [(round(q["x"]), round(q["x"] + q["w"])) for q in p.parts if q["k"] == "r
 check("a loss goes the other way than a profit, as far as it is large", len(bars) == 6 and all(bars[0][1] == a for a, _ in bars[1:]) and abs((bars[0][1] - bars[0][0]) / (bars[2][1] - bars[2][0]) - 4 / 3) < .03, bars)
 check("and nothing else is run", not any(diagram.formula(v) for v in ("__import__('os').getcwd()", "x.real", "(lambda: x)()", "open('a')", "[x][0]", "x if x else 1")))
 check("huge powers cannot hang it", diagram.formula("9^9^9^9^x") is None or diagram.formula("9^9^9^9^x")(3) is None)
+rows = lambda *lines: [k.words[0] for k in script.read("chart: Money\n  " + "\n  ".join(lines))[0].kids[0].kids if k.kind == "value"]
+check("a chart: numbers as other countries write them, and a version is no number", rows("A 1.234.567", "B 1,234,567", "C 3,5 %", "D 1,234", "E 1.234,50", "F $1,234.50", "G 0.75", "H -2,5", "I 1.2.3", "J 12.", "K 1,00,000", "L 0,125") == [1234567, 1234567, 3.5, 1234, 1234.5, 1234.5, .75, -2.5, 12, 100000, .125],
+      rows("A 1.234.567", "B 1,234,567", "C 3,5 %", "D 1,234", "E 1.234,50", "F $1,234.50", "G 0.75", "H -2,5", "J 12.", "K 1,00,000"))
 check("a half written form waits", script.so_far("title T\nrow\n  card a: One\n  chart: How much\n    May 3\n") == "title T\nrow\n  card a: One" and "row" not in script.so_far("title T\nrow\n  ca"))
+import scene
+def bars_of(data, **more):
+    """A chart of scene.py as the box around it, and its words with where they stand."""
+    g = scene.Scene(dict(screen=(0, 0, 1920, 1080)), 1.0, board=True).place([dict(k="chart", type="bar", data=data, **more)])[0]
+    return g["box"], {p["v"]: scene.box_of(p) for p in g["parts"] if p["k"] == "text"}
+for data in ([["Mon", -50], ["Tue", -48]], [["Mon", -5]], [["Mon", 4], ["Tue", -3]]):
+    b, w = bars_of(data)
+    check(f"bars with losses {[v for _, v in data]} stay on the screen, no number on a name", b[1] >= 0 and b[3] <= 1080 and not any(deep(w[str(v)], w[n]) > 0 for n, v in data), (b, w))
+check("40% in a chart is 40", {"40", "60"} <= set(bars_of([["Rent", "40%"], ["Food", "60 %"]])[1]), bars_of([["Rent", "40%"], ["Food", "60 %"]])[1])
+top = script.read("chart: People\n  Berlin 3.700.000\n  Paris 2.100.000,5\n  Counted 12.5.2024\n  Rome 2,800,000\n  Oslo $1.5")[0].kids[0].kids
+check("3.700.000 is a number, a date is none, and neither stops the picture", [(k.title, k.words[0]) for k in top] == [("Berlin", 3700000), ("Paris", 2100000.5), ("Rome", 2800000), ("Oslo", 1.5)], [(k.title, k.words) for k in top])
+p = make("title Firm", "timeline", "  at 2019: Founded", "  2021: Grew", "  card end: Sold")
+check("a timeline also takes what is written without its at", {"2019", "2021", "Founded", "Grew", "Sold"} <= set(words(p)) and "end" not in words(p), words(p))
+p = make("title Pack", "steps", "  card a: Make a list", "  yes: Passport", "  no: Knife", "  item: Shoes")
+arrows = [(e["a"], e["b"]) for e in p.arrows]
+check("a yes, a no or an item can be a step, with its arrows", {"Make a list", "Passport", "Knife", "Shoes"} <= set(words(p)) and len(set(arrows)) == 3 and all(a and b and a != b for a, b in arrows), (words(p), arrows))
+def empty(form):
+    try: return len(make(form).parts)
+    except Exception as e: return repr(e)
+got = {form: empty(form) for form in ("cycle", "layers", "sequence", "versus", "row", "steps", "grid")}
+check("a form with nothing in it is an empty picture", got == dict.fromkeys(got, 0), got)
 print("all good" if not bad else f"{len(bad)} wrong: {bad}")
 sys.exit(bool(bad))

@@ -1,0 +1,70 @@
+name = "Zed"
+exe = ["zed.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/zed-industries/zed/main/assets/keymaps/default-windows.json",
+  "https://raw.githubusercontent.com/zed-industries/zed/main/docs/src/getting-started.md",
+  "https://raw.githubusercontent.com/zed-industries/zed/main/script/bundle-windows.ps1",
+]
+note = "Text typed in the editor goes straight into the file: open the right box first and look that it is there. In the terminal enter starts the command, and ctrl+r and ctrl+b go to the shell. ctrl+shift+r and alt+t run the last task again."
+
+[[do]]
+say = ["open the command palette", "show the command palette", "show all commands"]
+keys = "ctrl+shift+p"
+told = "Opened the command palette"
+
+[[do]]
+say = ["go to a file", "find a file by name"]
+keys = "ctrl+p"
+told = "Opened the box to find a file"
+
+[[do]]
+say = ["search in all files", "search the whole project", "find in files"]
+keys = "ctrl+shift+f"
+told = "Opened the search in the project"
+
+[[do]]
+say = ["go to a symbol in this file", "show the outline", "find a function in this file"]
+keys = "ctrl+shift+o"
+told = "Opened the outline of this file"
+
+[[do]]
+say = ["search the project symbols", "find a symbol in the project"]
+keys = "ctrl+t"
+told = "Opened the symbols of the project"
+
+[[do]]
+say = ["go to a line", "go to a line number", "jump to a line"]
+keys = "ctrl+g"
+told = "Opened the box for a line number"
+
+[[do]]
+say = ["go to the definition", "go to definition", "jump to the definition"]
+keys = "f12"
+told = "Went to the definition"
+
+[[do]]
+say = ["go to the next problem", "go to the next error", "jump to the next error"]
+keys = "f8"
+told = "Went to the next problem"
+
+[[do]]
+say = ["show all problems", "show the diagnostics", "show all errors"]
+keys = "ctrl+shift+m"
+told = "Opened the diagnostics"
+
+[[do]]
+say = ["open a recent project", "show recent projects", "show my recent projects"]
+keys = "ctrl+r"
+told = "Opened the recent projects"
+
+[[do]]
+say = ["show the extensions", "open the extensions", "find an extension"]
+keys = "ctrl+shift+x"
+told = "Opened the extensions"
+
+[[do]]
+say = ["toggle the left dock", "toggle the sidebar"]
+keys = "ctrl+b"
+told = "Toggled the left dock"
+toggle = true

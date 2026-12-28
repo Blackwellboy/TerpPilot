@@ -140,6 +140,12 @@ l, w, b = planner(answers); l.run("one", w, 4, desk); b.cut = 1; l.run("two", w,
 class Little(brain.OpenBrain):
     """A model at home with room for two of these windows. What it is asked goes nowhere; it is written down what it still knew by then."""
     def read(self, t): self.knew.append(([m["content"] for m in self.talk if m["role"] == "user"], self.w.describe())); t.add('{"do":"answer","say":"%s"}\n' % ("ok " * self.wordy))
+l, w, b = planner(answers, Big(50)); l.brain = b = Little("m", "r", context=2000, client=Fake()); b.knew, b.w, b.wordy = [], w, 1
+b.ask("old " * 1100); l.run("one", w, 4, desk); w.lines[8] = '[6] hyperlink "Changed"'; l.run("two", w, 4, desk)
+known = Knows(); kinds = [known.hears(x) for x in b.knew[-1][0]]
+check("forgetting only an older question leaves the window there for the changes", b.cut == 1 and kinds == ["whole", "changes"] and known.text == w.describe(), (b.cut, kinds))
+b.ask("talk " * 200); l.run("three " * 450, w, 4, desk)
+check("forgetting the window itself brings it all back", b.cut > 1 and w.describe() in b.knew[-1][0][-1], b.cut)
 def forgets(context, size=300, then=0, asks=2500, talk=0, wordy=1, times=12):
     """What it still knew at each question, put together again, is the window as it was. Gives where it was not, and how often the changes were enough."""
     l, w, b = planner(answers, Big(size)); l.brain = b = Little("m", "r", "http://127.0.0.1:9/v1", context=context, client=Fake()); b.knew, b.w, b.wordy = [], w, wordy

@@ -47,7 +47,10 @@ class Server(BaseHTTPRequestHandler):
         self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.send_header("Connection", "close"); self.end_headers(); self.close_connection = True
         put = lambda **d: self.wfile.write(b"data: " + json.dumps(dict(id="1", object="chat.completion.chunk", created=1, model="m", choices=[dict(index=0, delta=d, finish_reason=None)])).encode() + b"\n\n")
         if self.how.get("thinks") and not (form and self.how.get("robbed")):
-            put(reasoning_content="Hm. ") if self.how["thinks"] == "apart" else put(content="<think>Hm.</think>")
+            if self.how["thinks"] == "apart": put(reasoning_content="Hm. ")
+            elif self.how["thinks"] == "structured": put(reasoning=[dict(text="private")])
+            elif self.how["thinks"] == "empty": put(content="<think>\n"); put(content="</think>")
+            else: put(content="<think>Hm.</think>")
         for piece in ('[{"do":"as', 'k","say":"Hi."}', "]") if form and self.how.get("obeys") else ('{"do":"ask","say":"Hi."}',) if self.how.get("tidy") else ("Hel", "lo."):
             put(content=piece)
         self.wfile.write(b"data: [DONE]\n\n")
@@ -68,6 +71,12 @@ def servers():
         return [l.run("say hi", w, 2) for _ in range(2)]
     forms = lambda: ["response_format" in b for b in Server.got]
     b = made(effort="none", tidy=True); talks(b); check("a model that writes steps is never held to a form", forms() == [False] * 2 and b.form is None, forms())
+    for thinks, effort, want in (("apart", "none", True), ("structured", "none", True), ("inside", "none", True), ("empty", "none", False), ("inside", "low", False), (None, "none", False)):
+        b = made(system=pilot.SYSTEM + pilot.DESK, effort=effort, thinks=thinks, tidy=True, obeys=True, robbed=True, llama=12e9)
+        b.warm('Warm up. Reply with {"do":"look"} only.'); talks(b)
+        check(f"thinking at warm-up ({thinks}, effort {effort}): a form from the first request only if told not to think", forms() == [False, want, want] and (not want or Server.got[1]["response_format"]["json_schema"]["strict"]), forms())
+    b = made(system=pilot.SYSTEM + pilot.DESK, effort="none", thinks="inside", tidy=True, status=400, llama=12e9); b.warm("Warm up."); talks(b)
+    check("a server that refuses that form is not asked for it again", forms() == [False, True, False, False], forms())
     for name, want, how in [("the server can", [False, True, True], dict(effort="none", obeys=True)), ("it takes no notice of it", [False, True, False, False], dict(effort="none")),
                             ("it does not know it, and is asked again without", [False, True, False, False, False], dict(effort="none", status=400)), ("it thinks first, and still does", [False, True, True], dict(obeys=True, thinks="apart")),
                             ("the same with its thoughts in the answer", [False, True, True], dict(obeys=True, thinks="inside")), ("the form takes its thinking away", [False, True, False, False], dict(obeys=True, thinks="apart", robbed=True))]:
@@ -87,20 +96,21 @@ def servers():
 
 
 def instructions():
-    import host, importlib
+    import host, importlib, parts
     from inspect import cleandoc
     mods = {n: importlib.import_module(n) for n in host.ADDONS}
     full = pilot.SYSTEM + pilot.DESK + "".join("\n\n" + cleandoc(getattr(m, host.ADDONS[n]).PROMPT) for n, m in mods.items())
     full += "\n\nWhich step fits:\n" + "\n".join("- " + line for need, line in host.FITS if all(n in mods for n in need.split())) + "\n\nYOU ARE A GUEST. Never do more than the guest may."
-    m = dict(rules="short", address="x", model="y"); short = small.rules(full, m)
+    sent = host.instructions({n: getattr(m, host.ADDONS[n]) for n, m in mods.items()}, parts.read(said=dict(brain=dict(use="local", address="http://127.0.0.1:9/v1", model="some-8b")))) + "\n\nYOU ARE A GUEST. Never do more than the guest may."       # what the app sends; full is every ability in all its words
+    m = dict(rules="short", address="x", model="y"); short = small.rules(sent, m)
     from steps import wording
     print(f"  rules: {len(wording(full, False)):,} letters in full, {len(short):,} short")
     check("the short rules are less than half as long", len(short) < .5 * len(wording(full, False)), len(short))
     check("what is not known word for word stays", short.endswith("\n\nYOU ARE A GUEST. Never do more than the guest may."), short[-200:])
-    check("nothing is left of the long ones", not [n for n, m in mods.items() if (long := cleandoc(getattr(m, host.ADDONS[n]).PROMPT)) and long in short] and "Which step fits" not in short and "\u27e6" not in short, short[:200])
+    check("nothing is left of the long ones", not [n for n, m in mods.items() if getattr(a := getattr(m, host.ADDONS[n]), "SHORT", "") and cleandoc(a.PROMPT) in short] and "Which step fits" not in short and "\u27e6" not in short, short[:200])
     check("a password or a yes is still never passed on", "Never pass on a yes" in short)
     bad = []
-    for text in (small.RULES, small.DESK, *small.LINES.values()):
+    for text in (small.RULES, small.DESK, *small.LINES.values(), *(getattr(a := getattr(m, host.ADDONS[n]), "SHORT", "") or a.PROMPT for n, m in mods.items())):
         for line in text.splitlines():
             s = Steps()
             for step in s.add("\n".join(re.findall(r'\{"do".*?\}(?=\s|$|\.|,)', line)) + "\n") + s.end():
@@ -114,6 +124,34 @@ def instructions():
     check("only a small model has to name what it presses", (names(short), names(wording(full, False))) == (["do", "name", "id"], ["do", "id"]))
 
 
+def points():
+    """The server constrains a whole answer, before Steps sees any of it."""
+    from jsonschema import Draft202012Validator
+    from steps import wording
+    from unittest.mock import patch
+
+    point = dict(do="point", target="the red tile")
+    bare = dict(point, at=[412, 300])
+    full = wording(pilot.SYSTEM + pilot.DESK, False)
+    for name, rules in (("short", small.RULES), ("full", full)):
+        b = Fake(name="canvas", where="local", plans=True, rules=rules, sees=True)
+        with patch.dict(small.FORM, clear=True):
+            brain.OpenBrain.slipped(b)
+        payload = json.loads(json.dumps(dict(response_format=b.form)))
+        form = payload["response_format"]["json_schema"]
+        validator = Draft202012Validator(form["schema"])
+        valid = [point, dict(point, id=12), bare, dict(point, at=[0, 1399.5])]
+        invalid = [dict(point, at=a) for a in (None, "1,2", [], [1], [1, 2, 3], [True, 2], [1, "2"],
+                                                [-1, 2], [1, 1400], [1, None], [[1], 2])]
+        invalid += [dict(do="point", at=[1, 2]), dict(bare, target=""), dict(bare, target=7), dict(bare, id=12)]
+        wrong = [s for s in valid if not validator.is_valid([s])] + [s for s in invalid if validator.is_valid([s])]
+        check(f"{name} form accepts named points and exact pixel pairs only", form["strict"] and not wrong, wrong)
+    stream = Steps()
+    got = [small.tidy(step) for c in json.dumps([bare, dict(do="look")]) for step in stream.add(c)]
+    got.extend(small.tidy(step) for step in stream.end())
+    check("the point and its following look survive a streamed answer", got == [bare, dict(do="look")], got)
+
+
 # ---- steps that are almost right -------------------------------------------
 def nearly():
     for wrote, want in [
@@ -124,7 +162,7 @@ def nearly():
         ('{"do":"menu","path":"File > Export orders"}', dict(do="menu", path=["File", "Export orders"])), ('{"do":"done","expect":{"shows":"Ada"},"message":"ok"}', dict(do="done", expect=[dict(shows="Ada")], say="ok")),
         ('{"do":"done","expect":["Ada",{"id":"3","selected":true}],"say":"ok"}', dict(do="done", expect=[dict(shows="Ada"), dict(id=3, selected=True)], say="ok")), ('{"do":"finish","say":"ok"}', dict(do="done", say="ok")),
         ('{"do":"select","id":11,"value":"High"}', dict(do="set", id=11, value="High")), ('{"do":"select","id":3}', dict(do="click", id=3)), ('{"do":"set","id":8,"value":"a, id: 3 or {b}"}', dict(do="set", id=8, value="a, id: 3 or {b}")),
-        ("{'do':'set','id':8,'value':'note: true, id: 3'}", dict(do="set", id=8, value="note: true, id: 3"))]:
+        ('{"do":"scroll","to":"release-notes"}', dict(do="scroll", to="release-notes")), ('{"do":"scroll","direction":"up"}', dict(do="scroll", way="up")), ("{'do':'set','id':8,'value':'note: true, id: 3'}", dict(do="set", id=8, value="note: true, id: 3"))]:
         for size in (1, 7, 1000):
             s = Steps(); got = [small.tidy(x) for i in range(0, len(wrote), size) for x in s.add(wrote[i:i + size])] + [small.tidy(x) for x in s.end()]
             if got != [want]: break
@@ -278,9 +316,17 @@ def second():
     got = looked("Maya wants nine", click(1), put(14, "nine"), now=maya); check("and a text field the word", got[1] == put(14, "nine"), got)
     got = looked("Gift wrap it", put(13, True), put(13, "false"), now={13: dict(selected=False)}); check("a box is ticked by clicking it, and only if needed", got == [click(13), "so already"], got)
     got = looked("Save it", click(14, name="Save order")); check("the wrong number for the right name", got == [click(15, name="Save order")], got)
+    for want, has in (("Save as...", "Save"), ("Save", "Don't save"), ("Save as", "Don't save"), ("Don't save", "Save as"), ("Speichern unter", "Speichern")):
+        got = looked(want, click(0, name=want), window=SimpleWin((B, has, None)))
+        check(f"asking for {want} never presses {has} instead", str(got[0]).startswith("stop: "), got)
     got = looked("New name", put(12, "Ada", name="Customer")); check("a field, not the label beside it", got == [put(8, "Ada", name="Customer")], got)
     got = looked("Set it", click(99, name="Send invoice"), click(99, name="Delete order"), click(3, name="Priya's mat order"), click(7, name="Save contact")); check("a control that is not there is not pressed, one that is found is, and so is a name in other words",
         got[0].startswith("stop: ") and got[1] == click(7, name="Delete order") and got[2] == click(3, name="Priya's mat order") and got[3].startswith("stop: "), got)
+    for want, has in (("Invoice 42", "Invoice 142, issue 42"), ("Version 2.2", "Version 2.3"), ("Order B13", "Order B133"), ("Order B13", "Order C13"), ("Order 13B", "Order 13C")):
+        got = looked(want, click(0, name=want), window=SimpleWin((B, has, None)))
+        check(f"the number matters in {want}, even with words in common", str(got[0]).startswith("stop: "), got)
+    got = looked("Invoice 42", click(0, name="Invoice 42"), window=SimpleWin((B, "Invoice 142", None), (B, "Invoice 42", None))); check("the exact name still wins", got == [click(1, name="Invoice 42")], got)
+    got = looked("Order B13", click(0, name="Order B13"), window=SimpleWin((B, "Order B13 received", None))); check("a whole order code can still have words after it", got == [click(0, name="Order B13")], got)
     page = Win(); page.tap = None; got = looked("Change Theo's order to nine.", click(2), put(10, "nine"), window=page); check("web pages are left to the model where only a form could tell", got == [click(2), put(10, "nine")], got)
     g = small.Guard(lambda: "Export everything.", (), pilot.Stop); fail = dict(do="fail", say="There is no export option in the File menu.")
     check("a command is not missing before somebody looked", "File" in (g.ending(fail, Win(), []) or "") and g.ending(fail, Win(), []) is None and g.nudges == 1)
@@ -308,6 +354,8 @@ def whole_run():
     r = pilot.TerpPilot(h, Model('{"do":"press","name":"Delete order","id":"15"}'), lambda what, chosen: asked.append(what) or False).run("Delete the mat", W())
     check("the button that was meant is a risky one: he is asked, and a no is a no", asked == ["Delete order"] and r["status"] == "declined" and not [d for d in h.did if d[0] == "click"], (asked, r, h.did))
     m = Model("I would save it.", '{"do":"ask","say":"Which?"}'); m.careful = False; r = pilot.TerpPilot(Hands(), m, lambda *a: False).run("save", W()); check("the big models are left alone", "no step in your answer" not in m.asked[1], m.asked[1:])
+    m = Model('{"do":"key","keys":["ctrl","alt","banana"]}', '{"do":"done","expect":{"shows":"Ada"},"say":"ok"}', '{"do":"ask","say":"Which?"}'); m.careful = False; r = pilot.TerpPilot(Hands(), m, lambda *a: False).run("save", W())
+    check("but their keys in a list are keys, and one check without a list is a check", "no key 'ctrl+alt+banana'" in m.asked[1] and '[{"shows": "Ada"}]' in m.asked[2], m.asked[1:])
 
 
 # ---- the recorded mistakes, once more, in the practice program -------------
@@ -341,7 +389,70 @@ def desk():
     check("fewer wrong changes, even from a model that never listens", harm[True] < harm[False], harm)
 
 
+def planned(*lines, careful=True, controls=None, stop=False):
+    """One request to a brain that writes these lines, in a pretend window."""
+    class Script:
+        long, name, short, slow, sees = 10 ** 9, "script", False, False, False
+        def __init__(s): s.careful, s.lines = careful, list(lines)
+        def ask(s, text, on_text=None, picture=None):
+            if stop: agent.halted = True
+            on_text(s.lines.pop(0) + "\n")
+            return dict(text="", final="")
+        def drop(s): return True
+    class W(pilot.Window):
+        def __init__(s): super().__init__(None, 1, 1)
+        def read(s): s.rows, s.options, s.title, s.snapshot, s.labels, s.text = controls or {5: dict(role="Button", label="Save", value="")}, {}, "Desk", "s", [], "Save"; return s
+    agent = pilot.TerpPilot(None, Script(), lambda *a: False)
+    return agent.run("help me here", W(), desktop=Fake(describe=lambda w: "", known=lambda h: None))
+
+
+def ambiguous():
+    """An ambiguous first step should not send the planner round again or run its next step."""
+    label = "Sensitive account 83838"
+    fail = '{"do":"fail","say":"I could not find it."}'
+    for do, role in (("click", "Button"), ("set", "Edit")):
+        controls = rows((role, label, ""), (role, label, ""), ("Button", "Other", ""))
+        for careful, given in ((True, {}), (True, {"id": 2}), (False, {})):
+            action = json.dumps(dict(do=do, name=label, **given, **({"value": "private text"} if do == "set" else {})))
+            r = planned(action + '\n{"do":"click","id":2}', fail, careful=careful, controls=controls)
+            check(f"two {role}s, careful={careful}, {given}: one private clarification, no action or retry",
+                  r["status"] == "ask" and r["say"].endswith("?") and "row or section" in r["say"] and not re.search("83838|private|Sensitive", r["say"])
+                  and not r["steps"] and r["calls"] == 1 and r["repairs"] == 0, r)
+        r = planned(action, fail, controls=controls, stop=True)
+        check("Stop wins before the clarification", r["status"] == "stopped" and not r["say"] and not r["steps"], r)
+    r = planned('{"do":"fail","say":"This app cannot do that."}')
+    check("an explicit limitation stays a failure", r["status"] == "fail" and r["calls"] == 1, r)
+    r = planned('{"do":"unavailable_tool"}', fail)
+    check("an unknown tool is never run or turned into a search", r["status"] == "fail" and not r["steps"] and r["calls"] == 2, r)
+
+
+def ids():
+    """"id":[5] is the 5 that stands in the window as [5]. What is no number at all goes back to the brain; it used to end the whole request with an error."""
+    for id, want in ("[5]", 5), ('["5"]', 5), ("[4,5]", [4, 5]), ("{}", {}):
+        check(f"id {id} is read as {want}", (got := small.tidy(json.loads(f'{{"do":"click","id":{id}}}'))["id"]) == want, got)
+    for careful in (True, False):
+        for id in ("[4,5]", "{}", "[]"):
+            r = planned(f'{{"do":"click","id":{id}}}', '{"do":"fail","say":"stop"}', careful=careful)
+            check(f"id {id} is one more try, not the end (careful={careful})", r["status"] == "fail" and r["say"] == "stop" and r["repairs"] == 1, r)
+
+
+def paths():
+    """A menu step without its path, or with an empty one. A small model that was left it empty used to end the whole request with "list index out of range"."""
+    for path in ('', ',"path":[]', ',"path":""', ',"path":null', ',"path":" > "'):
+        for careful in (True, False):
+            try: r = planned('{"do":"menu","id":5%s}' % path, '{"do":"fail","say":"stop"}', careful=careful)
+            except Exception as e: r = dict(status=repr(e), say="")
+            check(f"menu with {path or 'no path'} is one more try, not the end (careful={careful})", r["status"] == "fail" and r["say"] == "stop", r)
+
+
+def answers():
+    """An answer that is a bare number or a list, as JSON allows. It used to end the whole request with an error."""
+    for line, want in (('{"do":"answer","say":4}', "4"), ('{"do":"answer","say":-1.5}', "-1.5"), ('{"do":"answer","say":true}', "true"), ('{"do":"ask","say":7}', "7"), ('{"do":"answer","say":"4"}', "4")):
+        r = planned(line)
+        check(f"a bare value is said like a text: {line}", r["say"] == want and r["status"] in ("answer", "ask"), r)
+
+
 if "desk" in sys.argv: desk()
-else: servers(); instructions(); nearly(); second(); whole_run()
+else: servers(); instructions(); points(); nearly(); second(); whole_run(); ambiguous(); ids(); paths(); answers()
 print(f"{good}/{good + bad}")
 sys.stdout.flush(); sys.exit(bad > 0)

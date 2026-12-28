@@ -1,0 +1,20 @@
+source: guessed from the description of AskUserQuestion in code.claude.com/docs
+title: ✳ Pick a database
+----
+❯ set up the database
+
+────────────────────────────────────────────────────────────────────────────────
+ ☐ Database
+
+Which database should we use?
+
+❯ 1. SQLite
+     A file, nothing to install
+  2. Postgres
+     Needs a server
+  3. Type something.
+────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel
+▓

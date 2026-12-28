@@ -1,0 +1,61 @@
+name = "Geany"
+exe = ["geany.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/geany/geany/master/src/keybindings.c",
+  "https://raw.githubusercontent.com/geany/geany/2.0.0/src/keybindings.c",
+  "https://raw.githubusercontent.com/geany/geany/master/geany.nsi.in",
+]
+note = "Some keys differ from other editors: ctrl+k deletes the whole line, ctrl+d doubles it, ctrl+r loads the file from disk again and ctrl+g finds the next hit. F8 compiles, F9 builds and F5 runs the program. Ctrl+1 to ctrl+3 send the selected text through a command of the user's own."
+
+[[do]]
+say = ["find in files", "search in all files", "search all files"]
+keys = "ctrl+shift+f"
+told = "Opened find in files"
+
+[[do]]
+say = ["go to a line", "jump to a line", "go to a line number"]
+keys = "ctrl+l"
+told = "Opened go to line"
+
+[[do]]
+say = ["go to the definition", "jump to the definition", "go to the symbol definition"]
+keys = "ctrl+t"
+told = "Went to the definition"
+
+[[do]]
+say = ["find all usages", "find the usages", "find where this is used"]
+keys = "ctrl+shift+e"
+told = "Looked for where it is used"
+
+[[do]]
+say = ["go to the matching brace", "jump to the matching brace", "go to the matching bracket"]
+keys = "ctrl+b"
+told = "Went to the matching brace"
+
+[[do]]
+say = ["toggle the comment", "toggle this comment", "comment or uncomment this line"]
+keys = "ctrl+e"
+told = "Switched the comment"
+toggle = true
+
+[[do]]
+say = ["toggle the marker", "toggle the line marker"]
+keys = "ctrl+m"
+told = "Switched the marker"
+toggle = true
+
+[[do]]
+say = ["save all files", "save all documents"]
+keys = "ctrl+shift+s"
+told = "Saved all files"
+
+[[do]]
+say = ["open find and replace", "find and replace"]
+keys = "ctrl+h"
+told = "Opened find and replace"
+
+[[do]]
+say = ["open the preferences", "show the preferences", "open geany preferences"]
+keys = "ctrl+alt+p"
+told = "Opened the preferences"

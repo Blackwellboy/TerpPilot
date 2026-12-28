@@ -1,0 +1,66 @@
+name = "AWS"
+says = ["aws", "aws console", "amazon web services"]
+site = ["console.aws.amazon.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/awsdocs/amazon-s3-userguide/main/doc_source/create-bucket-overview.md",
+  "https://raw.githubusercontent.com/awsdocs/amazon-ec2-user-guide/master/doc_source/using-regions-availability-zones.md",
+  "https://raw.githubusercontent.com/awsdocs/amazon-ec2-user-guide/master/doc_source/concepts.md",
+  "https://raw.githubusercontent.com/awsdocs/amazon-eventbridge-user-guide/main/doc_source/eb-run-lambda-schedule.md",
+  "https://raw.githubusercontent.com/awsdocs/amazon-cloudwatch-user-guide/master/doc_source/GettingStarted.md",
+  "https://raw.githubusercontent.com/awsdocs/amazon-api-gateway-developer-guide/main/doc_source/getting-started.md",
+  "https://raw.githubusercontent.com/awsdocs/amazon-rds-user-guide/main/doc_source/Welcome.md",
+  "https://raw.githubusercontent.com/awsdocs/amazon-dynamodb-developer-guide/main/doc_source/ConsoleDynamoDB.md",
+  "https://raw.githubusercontent.com/awsdocs/aws-cloudformation-user-guide/main/doc_source/cfn-console-login.md",
+  "https://raw.githubusercontent.com/awsdocs/aws-cloudtrail-user-guide/master/doc_source/view-cloudtrail-events-console.md",
+  "https://raw.githubusercontent.com/awsdocs/iam-user-guide/main/doc_source/id_users_manage.md",
+]
+note = "Most services show only the Region chosen in the bar at the top. If something seems to be missing, check the Region and say which one it is. Starting, stopping or creating a resource can cost money or break something in use."
+
+[[place]]
+say = ["s3", "s3 console"]
+url = "https://console.aws.amazon.com/s3/"
+
+[[place]]
+say = ["ec2", "ec2 console"]
+url = "https://console.aws.amazon.com/ec2/"
+
+[[place]]
+say = ["lambda functions", "lambda", "lambda console"]
+url = "https://console.aws.amazon.com/lambda/home#/functions"
+
+[[place]]
+say = ["cloudwatch", "cloudwatch console"]
+url = "https://console.aws.amazon.com/cloudwatch/"
+
+[[place]]
+say = ["log groups", "cloudwatch logs", "cloudwatch log groups"]
+url = "https://console.aws.amazon.com/cloudwatch/home#logs:"
+
+[[place]]
+say = ["billing", "bill", "billing console"]
+url = "https://console.aws.amazon.com/billing/"
+
+[[place]]
+say = ["iam", "iam console"]
+url = "https://console.aws.amazon.com/iam/"
+
+[[place]]
+say = ["iam roles", "roles"]
+url = "https://console.aws.amazon.com/iam/home?#/roles"
+
+[[place]]
+say = ["rds", "rds console"]
+url = "https://console.aws.amazon.com/rds/"
+
+[[place]]
+say = ["dynamodb", "dynamodb console"]
+url = "https://console.aws.amazon.com/dynamodb/home"
+
+[[place]]
+say = ["cloudformation", "cloudformation console"]
+url = "https://console.aws.amazon.com/cloudformation/"
+
+[[place]]
+say = ["cloudtrail", "cloudtrail console"]
+url = "https://console.aws.amazon.com/cloudtrail/home/"

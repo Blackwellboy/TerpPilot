@@ -1,0 +1,63 @@
+# The default keymap of Inkscape 1.4. Other keymaps can be chosen in its preferences.
+name = "Inkscape"
+exe = ["inkscape.exe"]
+tried = false
+sources = [
+  "https://gitlab.com/inkscape/inkscape/-/raw/INKSCAPE_1_4_2/share/keys/inkscape.xml",
+]
+note = "Save writes the svg; png or pdf come from the export panel and its own Export button. Panels open docked at the right, often as one tab among others. Letters alone switch tools while no text is being edited. ctrl+shift+c turns a text into a path, whose words can no longer be edited."
+
+[[do]]
+say = ["open fill and stroke", "show fill and stroke", "open the fill and stroke panel"]
+keys = "ctrl+shift+f"
+told = "Opened fill and stroke"
+
+[[do]]
+say = ["open align and distribute", "show align and distribute", "open the align panel"]
+keys = "ctrl+shift+a"
+told = "Opened align and distribute"
+
+[[do]]
+say = ["open the layers panel", "show the layers panel", "open layers and objects", "show layers and objects"]
+keys = "ctrl+shift+l"
+told = "Opened layers and objects"
+
+[[do]]
+say = ["open the export panel", "export this drawing", "export the drawing"]
+keys = "ctrl+shift+e"
+told = "Opened the export panel"
+
+[[do]]
+say = ["open the document properties", "show the document properties", "change the page size"]
+keys = "ctrl+shift+d"
+told = "Opened the document properties"
+
+[[do]]
+say = ["open the text panel", "open text and font", "change the font"]
+keys = "ctrl+shift+t"
+told = "Opened text and font"
+
+[[do]]
+say = ["open the transform panel", "show the transform panel"]
+keys = "ctrl+shift+m"
+told = "Opened transform"
+
+[[do]]
+say = ["open the undo history", "show the undo history"]
+keys = "ctrl+shift+h"
+told = "Opened the undo history"
+
+[[do]]
+say = ["add a new layer", "create a new layer", "make a new layer"]
+keys = "ctrl+shift+n"
+told = "Opened the new layer window"
+
+[[do]]
+say = ["group these objects", "group the objects", "group the selected objects"]
+keys = "ctrl+g"
+told = "Grouped the objects"
+
+[[do]]
+say = ["fit the page to the selection", "resize the page to the selection", "resize the page to fit the selection"]
+keys = "ctrl+shift+r"
+told = "Fitted the page to the selection"

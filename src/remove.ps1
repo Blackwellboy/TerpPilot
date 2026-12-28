@@ -5,8 +5,8 @@ Only what TerpPilot itself brought into its folder is deleted, by name. Anything
 $ErrorActionPreference = 'Continue'
 $Root = Split-Path -Parent $PSScriptRoot
 $Venv = Join-Path $Root '.venv'
-$Ours = '.venv', 'src', 'docs', 'kit', 'lab', 'licences', 'mac', 'results', 'seen', '.github', '.git', '.gitignore', '.gitattributes', 'README.md', 'CHANGELOG.md', 'VERSION', 'LICENSE', 'NOTICE', 'AGENTS.md', 'CLAUDE.md',
-    'CONTRIBUTING.md', 'SECURITY.md', 'requirements.txt', 'setup.example.toml', 'get.ps1', 'install.cmd', 'start.cmd', 'update.cmd', 'remove.cmd'         # .venv first: if something is still running, it shows there
+$Ours = '.venv', '.update', 'docs', 'kit', 'lab', 'licences', 'mac', 'results', 'seen', '.github', '.git', '.gitignore', '.gitattributes', 'README.md', 'CHANGELOG.md', 'VERSION', 'LICENSE', 'NOTICE', 'AGENTS.md', 'CLAUDE.md',
+    'CONTRIBUTING.md', 'SECURITY.md', 'requirements.txt', 'setup.example.toml', 'get.ps1', 'install.cmd', 'start.cmd', 'update.cmd', 'src', 'remove.cmd'         # .venv first: if something is still running, it shows there. The last two are what goes on if this is cut off
 $Yours = 'data', 'addons'
 
 function Say($text) { Write-Host ''; Write-Host "  $text" -ForegroundColor Green }
@@ -46,7 +46,9 @@ $mine = @($Yours | Where-Object { Test-In $_ })
 $all = $mine -and (Ask-Yes "Also delete your settings, calls and memory, and add-ons of your own ($($mine -join ', '))? They cannot be brought back")
 
 $hub = if ($env:HF_HUB_CACHE) { $env:HF_HUB_CACHE } elseif ($env:HF_HOME) { Join-Path $env:HF_HOME 'hub' } else { Join-Path $env:USERPROFILE '.cache\huggingface\hub' }
-$ears = @('faster-whisper-base.en', 'faster-whisper-small.en', 'faster-whisper-tiny.en', 'faster-distil-whisper-large-v3' | ForEach-Object { Join-Path $hub "models--Systran--$_" } | Where-Object { Test-Path -LiteralPath $_ })
+# the last three hear other languages than English
+$ears = @('Systran--faster-whisper-base.en', 'Systran--faster-whisper-small.en', 'Systran--faster-whisper-tiny.en', 'Systran--faster-distil-whisper-large-v3', 'Systran--faster-whisper-small', 'Systran--faster-whisper-tiny', 'mobiuslabsgmbh--faster-whisper-large-v3-turbo' |
+    ForEach-Object { Join-Path $hub "models--$_" } | Where-Object { Test-Path -LiteralPath $_ })
 if ($ears -and -not (Ask-Yes "Delete the $($ears.Count) speech recognition models too? Another program that uses the same ones would download them again")) { $ears = @() }
 
 $copies = @()
@@ -56,12 +58,39 @@ if ($copies -and -not (Ask-Yes "Delete the second names that TerpPilot made in O
 $driver = Join-Path $env:LOCALAPPDATA 'Programs\Cua\cua-driver'           # only a link. What it leads to is in the user folder
 $cua = (Test-Path -LiteralPath $driver) -and (Ask-Yes 'Delete Cua Driver, which did the clicking? Another program may be using it')
 
+$work = Join-Path $env:USERPROFILE 'TerpPilot'          # what background agents made is in here, and that is his. The two are copies of Python and Node, which TerpPilot makes again when it needs them
+$tools = @('.tools', '.tools-new' | ForEach-Object { Join-Path $work $_ } | Where-Object { Test-Path -LiteralPath $_ })
+if ($tools -and -not (Ask-Yes 'Delete the copies of Python and Node that background agents worked with? What the agents made for you stays')) { $tools = @() }
+
+# These source folders can also hold local builds, signing keys or unrelated work.
+# Never assume ownership from the folder name or the answer about call history.
+foreach ($platform in 'linux', 'android') {
+    if (-not (Test-In $platform)) { continue }
+    $path = Join-Path $Root $platform
+    if (([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) -or
+        -not (Ask-Yes "Also delete the whole $path folder, including any local projects and signing keys inside it?")) {
+        Note "Kept $path"
+    } else {
+        $Ours = @($platform) + $Ours
+    }
+}
+
 Say 'Removing'
+try {                           # backups and the like in Windows' scheduler: only those that start this copy
+    $clock = New-Object -ComObject Schedule.Service; $clock.Connect(); $tasks = $clock.GetFolder('\TerpPilot')
+    foreach ($t in @($tasks.GetTasks(1))) {
+        $a = $t.Definition.Actions.Item(1)
+        if ("$($a.Path) $($a.Arguments)".IndexOf("$Root\", [StringComparison]::OrdinalIgnoreCase) -ge 0) { $tasks.DeleteTask($t.Name, 0); Note "Off Windows' schedule: $($t.Name)" }
+    }
+    if (-not $tasks.GetTasks(1).Count) { $clock.GetFolder('\').DeleteFolder('TerpPilot', 0) }
+} catch {}                      # there is none
 foreach ($n in $Ours) {
     if ((Test-In $n) -and -not (Remove-All (Join-Path $Root $n))) { Stop-Here "$n could not be deleted, because something still uses it. Close other programs or restart Windows, then run this again." }
 }
 if ($all) { foreach ($n in $mine) { $null = Remove-All (Join-Path $Root $n) } }
 foreach ($p in $ears) { $null = Remove-All $p }
+$bell = 'HKCU:\Software\Classes\AppUserModelId\OnlyTerp.TerpPilot'          # its name for Windows' notifications, only if it is this copy's
+if ("$((Get-ItemProperty -LiteralPath $bell -ErrorAction SilentlyContinue).IconUri)".StartsWith("$Root\", 'OrdinalIgnoreCase')) { Remove-Item -LiteralPath $bell -Recurse -ErrorAction SilentlyContinue }
 foreach ($m in $copies) {
     try { $null = Invoke-RestMethod 'http://127.0.0.1:11434/api/delete' -Method Delete -ContentType 'application/json' -Body (@{ model = $m } | ConvertTo-Json) -TimeoutSec 20 }
     catch { Note "Ollama kept $m. This removes it: ollama rm $m" }
@@ -71,10 +100,18 @@ if ($cua) {
     if (Test-Path -LiteralPath $exe) { $null = & $exe autostart disable 2>&1; $null = & $exe stop 2>&1 }
     foreach ($p in $driver, (Join-Path $env:USERPROFILE '.cua-driver')) { if (-not (Remove-All $p)) { Note "Cua Driver is still in use. Delete $p after the next restart." } }
 }
-$icon = Join-Path ([Environment]::GetFolderPath('Desktop')) 'TerpPilot.lnk'
-if (Test-Path -LiteralPath $icon) {         # only if it starts this copy
-    if ((New-Object -ComObject WScript.Shell).CreateShortcut($icon).TargetPath -like "*$([Management.Automation.WildcardPattern]::Escape($Root))\*") { Remove-Item -LiteralPath $icon }
+$places = [Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('Desktop'), "$env:USERPROFILE\Desktop", $(if ($env:OneDrive) { "$env:OneDrive\Desktop" })          # OneDrive may have taken the desktop over, or given it back, since the icon was made
+foreach ($icon in $places | Where-Object { $_ } | Select-Object -Unique | ForEach-Object { Join-Path $_ 'TerpPilot.lnk' }) {
+    if (-not (Test-Path -LiteralPath $icon)) { continue }
+    if ("$((New-Object -ComObject WScript.Shell).CreateShortcut($icon).TargetPath)".StartsWith("$Root\", 'OrdinalIgnoreCase')) { Remove-Item -LiteralPath $icon -Force }         # only if it starts this copy
 }
+if ($tools) { $null = Remove-All (Join-Path $work '.tools\ready') }          # first: another copy of TerpPilot then knows that it has to make them anew, also if some of it is in use
+foreach ($t in $tools) { if (-not (Remove-All $t)) { Note "Still in use: $t. Delete it after the next restart." } }
+if ((Test-Path -LiteralPath $work) -and -not (Test-Path -LiteralPath (Join-Path $work 'src'))) {         # with src it is a copy of the program itself
+    if (Get-ChildItem -LiteralPath $work -Force -ErrorAction SilentlyContinue) { Note "What background agents made for you stays in $work" } else { $null = Remove-All $work }
+}
+$name = 'HKCU:\Software\Classes\AppUserModelId\OnlyTerp.TerpPilot'          # its name and picture on Windows' notifications
+if ("$((Get-ItemProperty -LiteralPath $name -ErrorAction SilentlyContinue).IconUri)".StartsWith("$Root\", 'OrdinalIgnoreCase')) { Remove-Item -LiteralPath $name -Recurse -Force -ErrorAction SilentlyContinue }      # another copy of it keeps it
 $left = @(Get-ChildItem -LiteralPath $Root -Force -ErrorAction SilentlyContinue)
 if (-not $left) { Remove-Item -LiteralPath $Root -Force -ErrorAction SilentlyContinue }
 

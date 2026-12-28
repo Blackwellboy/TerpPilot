@@ -1,0 +1,12 @@
+# No shortcuts of its own here: they switch a window both ways, and the picture gives no text to see whether it worked.
+name = "Stellarium"
+exe = ["stellarium.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/Stellarium/stellarium/v25.1/src/gui/StelGui.cpp",
+  "https://raw.githubusercontent.com/Stellarium/stellarium/master/src/gui/StelGui.cpp",
+  "https://raw.githubusercontent.com/Stellarium/stellarium/master/src/core/StelMovementMgr.cpp",
+  "https://raw.githubusercontent.com/Stellarium/stellarium/master/guide/ch_interface.tex",
+  "https://raw.githubusercontent.com/Stellarium/stellarium/master/CMakeLists.txt",
+]
+note = "All of it is one drawn picture, so buttons may be missing from the list: look at the screen. To show an object: F3 opens the search, type its name, look at the highlighted hit, Enter centres it. F6 is the location, F2 the settings, F10 the calculations, ctrl+t the whole interface. The same key opens and shuts its window: look before pressing it again. Space centres the selected object. Letters alone are commands, so type only in a field."

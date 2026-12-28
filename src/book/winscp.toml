@@ -1,0 +1,51 @@
+name = "WinSCP"
+exe = ["winscp.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/winscp/winscp/master/source/forms/NonVisual.dfm", "https://raw.githubusercontent.com/winscp/winscp/master/source/forms/NonVisual.cpp", "https://raw.githubusercontent.com/winscp/winscp/master/source/windows/WinConfiguration.cpp", "https://raw.githubusercontent.com/winscp/winscp/master/source/core/SessionData.cpp"]
+note = "Commander has two panels, usually this PC and the server: check which one has the focus. There f5 copies to the other panel, f6 moves, ctrl+r refreshes. Explorer has one panel, where f5 refreshes. ctrl+s opens Synchronize, it does not save. Files deleted on the server do not go to a recycle bin by default."
+
+[[do]]
+say = ["go to the home folder", "go to the home directory", "open the home directory"]
+keys = "ctrl+h"
+told = "Went to the home directory"
+
+[[do]]
+say = ["open a directory", "go to another directory", "change the directory"]
+keys = "ctrl+o"
+told = "Opened the box for another directory"
+
+[[do]]
+say = ["filter the files", "filter these files", "filter this folder"]
+keys = "ctrl+alt+f"
+told = "Opened the file filter"
+
+[[do]]
+say = ["toggle hidden files", "toggle the hidden files"]
+keys = "ctrl+alt+h"
+told = "Switched the hidden files"
+toggle = true
+
+[[do]]
+say = ["compare the directories", "compare the two folders", "compare directories"]
+keys = "shift+f2"
+told = "Compared the directories and marked the files that differ"
+
+[[do]]
+say = ["sort by name", "sort the files by name"]
+keys = "ctrl+f3"
+told = "Sorted by name"
+
+[[do]]
+say = ["sort by date", "sort the files by date"]
+keys = "ctrl+f5"
+told = "Sorted by date"
+
+[[do]]
+say = ["sort by size", "sort the files by size"]
+keys = "ctrl+f6"
+told = "Sorted by size"
+
+[[do]]
+say = ["open the winscp preferences", "open the preferences", "show the preferences"]
+keys = "ctrl+alt+p"
+told = "Opened the preferences"

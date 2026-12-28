@@ -1,0 +1,20 @@
+# Only Grafana Cloud, NAME.grafana.net: a server of one's own can have any address.
+name = "Grafana"
+site = ["grafana.net"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/timc1/kbar/main/src/InternalEvents.tsx",
+  "https://raw.githubusercontent.com/grafana/grafana/main/docs/sources/visualizations/dashboards/use-dashboards/index.md",
+  "https://raw.githubusercontent.com/grafana/grafana/main/docs/sources/shared/dashboards/time-range-URLs.md",
+  "https://raw.githubusercontent.com/grafana/grafana/main/docs/sources/visualizations/dashboards/build-dashboards/create-dashboard-url-variables/index.md",
+  "https://raw.githubusercontent.com/grafana/grafana/main/public/app/core/components/help/HelpModal.tsx",
+  "https://raw.githubusercontent.com/grafana/grafana/main/public/app/features/dashboard-scene/scene/keyboardShortcuts.ts",
+  "https://raw.githubusercontent.com/grafana/grafana/main/pkg/services/navtree/navtreeimpl/navtree.go",
+]
+note = "The address sets what a dashboard shows: ?from=now-6h&to=now the time, &var-NAME=VALUE a variable. Letters outside a text box are shortcuts for the panel under the mouse, and while editing p and then r removes it: click into a field before typing."
+
+[[do]]
+say = ["toggle the command palette", "switch the command palette"]
+keys = "ctrl+k"
+told = "Switched the command palette"
+toggle = true

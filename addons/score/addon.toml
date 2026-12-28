@@ -1,0 +1,43 @@
+name = "score"
+about = "Keeps the score of a game at the table or on the sofa: you say who gets how many, it adds up, says it back, knows whose turn it is and when somebody has won. During a game an open call, with its microphone, stays open for up to 20 minutes between points."
+author = "TerpPilot"
+version = "1.0"
+
+# Nothing. It only reads and writes one small file in its own data folder, and what it says is the answer to what the user just said.
+may = []
+
+[[try]]
+say = "Keep score for Sam and Alex."
+do = "score"
+
+[[try]]
+say = "Can you count our points? It's me, Kim and Lee, first to eleven wins, by two."
+do = "score"
+
+[[try]]
+say = "We're playing hearts, Kim against Lee, lowest score wins. Write down the points."
+do = "score"
+
+[[try]]
+say = "Go on with the game from last weekend, the one you kept the score for."
+do = "score"
+
+[[try]]
+say = "What was the score when we last played?"
+do = "score"
+
+[[try]]
+say = "What's the score of the football match tonight?"
+do = ""
+
+[[try]]
+say = "Put 25 next to Alex in this table."
+do = ""
+
+[[try]]
+say = "Start a new game in this window."
+do = ""
+
+[[try]]
+say = "Remind Sam that it is their turn to cook."
+do = ""

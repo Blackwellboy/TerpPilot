@@ -77,10 +77,7 @@ jobs:
         if: ${{ needs.share.outputs.newest == 'True' }}
         shell: powershell
         run: |
-          $f = "$env:RUNNER_TEMP\cua-driver.ps1"
-          Invoke-WebRequest -UseBasicParsing https://cua.ai/driver/install.ps1 -OutFile $f
-          powershell -NoProfile -ExecutionPolicy Bypass -File $f -NoAutoStart -NoConnect -NoTest
-          exit $LASTEXITCODE         # or the tests would say something about the other version
+          & .\.github\install-driver.ps1 -Newest
       - name: A screen as on a desk
         shell: powershell
         continue-on-error: true
@@ -96,3 +93,9 @@ jobs:
         env:
           TESTS: ${{ matrix.tests }}
         run: python lab\hidden.py $env:TESTS.Split(' ')
+      - uses: actions/upload-artifact@v5
+        if: ${{ always() && contains(matrix.tests, 'look') }}         # what the bar and the settings look like, for eyes
+        with:
+          name: pictures ${{ matrix.tests }}
+          path: ${{ runner.temp }}/terppilot-lab/**/*.png
+          if-no-files-found: ignore

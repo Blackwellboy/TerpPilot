@@ -1,0 +1,30 @@
+<!doctype html><meta charset="utf-8"><title>Point Room</title>
+<style>
+ body{margin:0;font:16px "Segoe UI",sans-serif;color:#222}
+ header{padding:14px 24px;background:#f2f2ee;display:flex;gap:14px;align-items:center;position:sticky;top:0;z-index:2}
+ main{padding:20px 24px;width:900px} h2{margin:0 0 10px;display:inline-block}
+ .shop{display:flex;gap:26px;align-items:flex-start} .shop img{display:block;width:230px;height:130px}
+ table{border-collapse:collapse;margin:22px 0;width:760px} td{padding:9px 12px;border-bottom:1px solid #ddd} td:last-child{text-align:right}
+ .cards{display:flex;gap:18px;flex-wrap:wrap} .card{border:1px solid #bbb;border-radius:8px;padding:12px;width:150px;cursor:pointer;background:#fff}
+ .boxes{display:flex;gap:30px;margin:24px 0} .box{border:2px dashed #999;width:210px;min-height:90px;padding:10px} .item{background:#dfe9ff;padding:8px;margin:4px 0;cursor:grab;user-select:none}
+ p{max-width:640px;line-height:1.5} .far{margin-top:30px} footer{height:1200px;padding-top:40px}
+</style>
+<header><button onclick="did('new order')">New order</button><button onclick="did('send all')">Send all</button><a href="#help" onclick="did('help')">Help pages</a></header>
+<main>
+<div class="shop"><img id="shoes" alt="Red shoes" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='230' height='130'%3E%3Crect width='230' height='130' fill='%23c33'/%3E%3C/svg%3E">
+<div><h2>Autumn sale</h2><p id="about">Everything in the shop costs less until the end of October.</p><a id="terms" href="#terms" onclick="did('terms')">Terms of the sale</a></div></div>
+<table aria-label="Invoices"></table>
+<div class="cards"></div>
+<div class="boxes"><div class="box" id="todo" role="list" aria-label="To do"></div><div class="box" id="done" role="list" aria-label="Done"></div></div>
+<p class="far" id="far">The parcel is at the post office since Monday.</p><a id="map" href="#map" onclick="did('map')">Map of the post office</a>
+<footer>Last line</footer></main>
+<script>
+ window.log=[]; function did(x){log.push(x)}
+ const people=['Ada Lovelace','Bo Diddley','Cleo Laine','Dan Brown','Edda Moser','Finn Hill'];
+ function draw(){ document.querySelector('table').innerHTML=people.map((p,i)=>`<tr role="row" aria-label="Invoice ${i+11} ${p}"><td>Invoice ${i+11}</td><td><a href="#i${i+11}" onclick="did('open ${i+11}')">${p}</a></td><td>${(i+3)*40} euro</td><td><button onclick="did('edit ${i+11}')">Edit</button> <button onclick="did('delete ${i+11}');this.closest('tr').remove()">Delete</button></td></tr>`).join('') }
+ draw(); document.querySelector('.cards').innerHTML=['Paris','Rome','Oslo'].map(c=>`<div class="card" role="button" tabindex="0" aria-label="${c}" onclick="did('card ${c}');this.style.background='#dfd'"><b>${c}</b><br>Two nights</div>`).join('');
+ function fill(){ todo.innerHTML='<b>To do</b>';done.innerHTML='<b>Done</b>';for(const n of ['Call Sam','Pay rent']){const d=document.createElement('div');d.className='item';d.draggable=true;d.role='listitem';d.ariaLabel=n;d.textContent=n;d.id=n.replace(' ','');d.ondragstart=e=>e.dataTransfer.setData('text/plain',d.id);todo.append(d)} } fill();
+ for(const b of [todo,done]){b.ondragover=e=>e.preventDefault();b.ondrop=e=>{e.preventDefault();b.append(document.getElementById(e.dataTransfer.getData('text/plain')));did('moved to '+b.id)}}
+ function again(){log.length=0;draw();fill();scrollTo(0,0);document.querySelectorAll('.card').forEach(c=>c.style.background='');location.hash='';getSelection().removeAllRanges()}
+ function where(q){const e=typeof q=='string'?document.querySelector(q):q,b=e.getBoundingClientRect(),k=devicePixelRatio;return [(screenX+(outerWidth-innerWidth)/2+b.left)*k,(screenY+outerHeight-innerHeight-(outerWidth-innerWidth)/2+b.top)*k,b.width*k,b.height*k]}
+</script>

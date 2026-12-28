@@ -1,0 +1,47 @@
+name = "worldclock"
+about = "Tells the time in about 220 cities, turns a time there into yours, says whether it is too late to call somebody, and finds hours that suit several places. People and their cities lie in a plain file on this PC. It uses no internet: the times come from a table from November 2026. Governments change their clocks, sometimes with a few weeks' notice, so a later change is not in it. A city it does not have, it says so."
+author = "TerpPilot"
+version = "1.0"
+
+# Nothing: it only calculates, and keeps one small file in its own data folder.
+may = []
+
+[[try]]
+say = "What time is it in Tokyo?"
+do = "worldclock"
+
+[[try]]
+say = "When it's 3 pm in New York, what time is it here?"
+do = "worldclock"
+
+[[try]]
+say = "Is it too late to call Sam in Sydney?"
+do = "worldclock"
+
+[[try]]
+say = "Find a time that is within 9 to 5 for me, London and Singapore."
+do = "worldclock"
+
+[[try]]
+say = "Sam lives in Sydney now, keep that for when I want to call them."
+do = "worldclock"
+
+[[try]]
+say = "I have a call at 4 pm London time tomorrow. When is that for me?"
+do = "worldclock"
+
+[[try]]
+say = "What time is it?"
+do = ""
+
+[[try]]
+say = "Set an alarm for seven in the morning."
+do = ""
+
+[[try]]
+say = "What's the weather in Tokyo?"
+do = ""
+
+[[try]]
+say = "When is my next meeting with the London office?"
+do = ""

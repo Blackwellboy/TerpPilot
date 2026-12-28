@@ -32,6 +32,16 @@ const kinds = {
   deadtick() { p.textContent = "3"; setTimeout(() => p.textContent = "Now", 500); return kinds.dead() },
   grant() { return () => { p.textContent = "Mail Helper wants to access your account"; document.title = "Sign in"; button("Next"); stamp() } },
   two() { return () => { button("Claim"); button("Claim"); stamp() } },
+  // the first one is harmless, and what comes with the second one is not
+  turns() { return () => { const b = button("OK", () => { b.remove(); setTimeout(() => { kinds.ok()(); did.push(["asked", 0, true]) }, 500) }); stamp() } },
+  sheet() { return () => { const b = button("Claim", () => { b.remove(); setTimeout(() => { button("Claim"); const d = document.createElement("div"); d.style.cssText = "position:absolute;inset:0;background:#0002"; document.querySelector("main").append(d); d.addEventListener("mousedown", () => did.push(["sheet", 0, true])) }, 500) }); stamp() } },
+  // a green logo is there all the time, then a green and a red one without names come up, twice
+  logo() { const dot = (c, x, y, name) => { const d = document.createElement("div"); d.className = "at"; d.style.cssText = `left:${x}px;top:${y}px;width:60px;height:60px;border-radius:50%;background:${c}`; d.addEventListener("mousedown", press(name)); box.append(d); return d }; dot("#2e9e44", 30, 90, "logo"); let left = 2; const next = () => { if (!left--) return; const x = 200 + 400 * left, a = dot("#2e9e44", x, 300, "green"), b = dot("#d03030", x + 90, 300, "red"); a.addEventListener("mousedown", () => { a.remove(); b.remove(); setTimeout(next, 300) }); stamp() }; return next },
+  // it stands above the part that shows, about where the tabs of the browser are
+  above() { document.querySelector("main").style.height = "3000px"; scrollTo(0, 150); return () => { const b = button("Claim"); b.className = "at"; b.style.top = "50px"; stamp() } },
+  // something round without a name comes up, and it is not what he named
+  round() { return () => { const d = document.createElement("div"); d.className = "at"; d.style.cssText = "left:300px;top:300px;width:60px;height:60px;border-radius:50%;background:#333"; d.addEventListener("mousedown", press("round")); box.append(d); stamp() } },
+  numbers() { if (how.has("bets")) p.textContent = "Place your bets"; return () => { for (const n of [3, 4, 7, 10]) button(String(n)); const s = document.createElement("span"); s.textContent = "9"; box.append(s); stamp() } },
 }
 document.querySelector("main").addEventListener("mousedown", e => e.target.tagName == "BUTTON" || n++)       // presses beside it
 if (how.has("others")) document.querySelector("#h").textContent = "4 players online"

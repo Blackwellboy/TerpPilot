@@ -1,0 +1,31 @@
+<!doctype html><meta charset=utf-8><title>Willow &amp; Peg</title>
+<!-- A shop with a scope list beside its search box, suggestions, a newsletter and a store finder. After ? in the address: pick (the first suggestion is picked already and Enter opens it),
+     button (Enter does nothing), old (old words in the box), quiet (the address never changes), stray (it goes somewhere else) -->
+<style>body{margin:0;font:16px sans-serif}header{position:sticky;top:0;background:#fff;border-bottom:1px solid #ccc;padding:12px;display:flex;gap:8px;align-items:center}.wrap{position:relative}#q{width:420px;height:34px}
+#list{position:absolute;top:40px;left:0;width:420px;background:#fff;border:1px solid #999;margin:0;padding:0;list-style:none}#list li{padding:8px}[aria-selected=true]{background:#def}.note{background:#234;color:#fff;padding:6px}main{padding:16px;min-height:480px}footer{padding:16px;background:#eee}.go{width:40px;height:38px}</style>
+<div class=note>Free delivery over $50 · <a href="/delivery">Details</a></div>
+<header><a href="/"><b>Willow &amp; Peg</b></a>
+<div><select aria-label="Select the department you want to search in" id=dept><option>All departments<option>Shoes<option>Kitchen</select></div>
+<div class=wrap><div><div><input id=q type=text role=combobox aria-expanded=false aria-controls=list aria-label="Search Willow &amp; Peg" autocomplete=off></div></div><ul id=list role=listbox hidden></ul></div>
+<button class=go id=go aria-label="Search"><svg width=16 height=16><circle cx=8 cy=8 r=6 fill=none stroke=black /></svg></button>
+<a href="/account">Hello, sign in</a> <a href="/basket" aria-label="Basket, 0 items">0</a></header>
+<main id=main><h1>Autumn at Willow &amp; Peg</h1><p>Everything for the house, and shoes.</p><div><span>Sponsored</span> <a href="/p/901">Copper kettle</a> <span>$1,299.99</span></div><div><a href="/p/12">Garden boots</a> <span>£20.50 £14.99</span></div></main>
+<footer><form onsubmit="did.push('letter');return false"><label>Join our newsletter <input id=mail type=email placeholder="Your email address"></label><button>Subscribe</button></form>
+<form onsubmit="did.push('stores');return false"><input id=near placeholder="Search by city or ZIP code"><button>Find a store</button></form></footer>
+<script>
+const did = [], how = location.search, goods = ['Red shoes', 'Red shoe laces', 'Garden boots', 'C++ mug', 'R&B poster', 'Copper kettle']
+function show(words) {
+  did.push('search ' + words + ' in ' + dept.value); list.hidden = true
+  if (/stray/.test(how)) { document.title = 'Gift cards'; history.pushState(0, '', '#gifts'); main.innerHTML = '<h1>Gift cards</h1>'; return }
+  if (!/quiet/.test(how)) history.pushState(0, '', '#/find?term=' + encodeURIComponent(words))
+  main.innerHTML = '<p>Loading...</p>'
+  setTimeout(() => { const hits = goods.filter(g => g.toLowerCase().includes(words.toLowerCase().replace(/s$/, '')))
+    main.innerHTML = '<h1></h1>' + hits.map(h => `<div><a href="/p/${goods.indexOf(h)}">${h.replace('&', '&amp;')}</a> <span>$19.00</span></div>`).join('')
+    main.firstChild.textContent = hits.length ? `${hits.length} results for "${words}"` : `Sorry, we could not find anything for "${words}". Check the spelling.` }, 250) }
+if (/old/.test(how)) q.value = 'green lamp'
+q.oninput = () => { list.innerHTML = ''; for (const g of ['Garden shed', ...goods]) if (q.value) { const li = document.createElement('li'); li.role = 'option'; li.textContent = g; li.ariaSelected = 'false'; li.onclick = () => did.push('opened ' + g); list.append(li) }
+  if (/pick/.test(how) && list.firstChild) list.firstChild.ariaSelected = 'true'; list.hidden = !q.value }
+q.onkeydown = e => { if (e.key == 'Escape') { list.hidden = true; list.innerHTML = ''; e.preventDefault() }
+  if (e.key == 'Enter') { const on = !list.hidden && list.querySelector('[aria-selected=true]'); if (on) { did.push('opened ' + on.textContent); history.pushState(0, '', '#shed') } else if (!/button/.test(how)) show(q.value) } }
+go.onclick = () => show(q.value)
+</script>

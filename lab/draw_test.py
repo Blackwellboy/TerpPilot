@@ -305,9 +305,16 @@ def touch():
     d.untouch()
     g.wait_for_timeout(2800)
     print("gone after untouch", g.evaluate("finger.childElementCount") == 0, "told empty", any(x["t"] == "draw empty" for _, x in host.logs))
+    short = 0
+    for at in ((0, 0, 20, 20), (1900, 1060, 1920, 1080), (-30, 500, 40, 530), (0, 0, 1920, 1080)):
+        d.touch(at, hold=True)
+        g.wait_for_timeout(60)
+        whole = g.evaluate("[...finger.querySelectorAll('rect')].slice(-2).every(e => { const v = k => +e.getAttribute(k), b = v('stroke-width') / 2; return v('x') >= b && v('y') >= b && v('x') + v('width') + b <= 1920 && v('y') + v('height') + b <= 1080 })"); print("four sides on the screen", at, whole); short += not whole
+    d.untouch()
     for bad in (None, (1, 2), (5, 5, 5, 5), ("a", 1, 2, 3)):
         d.touch(bad)
     host.close()
+    if short: sys.exit("FAILED: a side of the outline is off the screen")
 
 
 def room():

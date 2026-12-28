@@ -76,7 +76,7 @@ class Fixed:
 
 class Host:
     """What host.py gives, and nothing more."""
-    def __init__(s): s.data, s.said, s.told, s.cards, s.yes, s.asked, s.mind = RUN / "data", "", [], [], True, [], None; s.data.mkdir(parents=True, exist_ok=True)
+    def __init__(s): s.data, s.said, s.told, s.cards, s.yes, s.asked, s.mind, s.s = RUN / "data", "", [], [], True, [], None, types.SimpleNamespace(from_phone=lambda: False); s.data.mkdir(parents=True, exist_ok=True)
     def push(s, **m): s.cards.append(m)
     def say(s, t): s.told.append(t); print("     says:", t)
     def log(s, kind, **d): d and "stopped" not in str(d) and print("     log:", str(d)[:400])
@@ -298,7 +298,7 @@ if group("others"):
     check("ten seconds of 40 GB do not need 40 GB, nor does the sound; all of it does", lambda: "On it" in room(30e9, 40e9, file="face cam", **{"from": "-10", "as": "gif"}) and "On it" in room(30e9, 40e9, file="face cam", **{"as": "mp3"}) and "too full" in room(30e9, 40e9, file="face cam", vertical=True) and "too full" in room(1e9, 40e9, file="face cam", **{"as": "mp3"}))
     def where(**e):
         at = []
-        with mock.patch.object(media, "probe", lambda p: dict(seconds=1, sound=None)), mock.patch.object(m, "join", lambda job, infos, out, tmp: at.extend((out, tmp)) or 1 / 0):
+        with mock.patch.object(media, "probe", lambda p: dict(seconds=1, sound=None, video=True)), mock.patch.object(m, "join", lambda job, infos, out, tmp: at.extend((out, tmp)) or 1 / 0):
             try: m.edit(types.SimpleNamespace(after=None), e, [RUN / "obs/face cam.mp4", RUN / "obs/only screen.mp4"])
             except ZeroDivisionError: pass
         return at[0].parent if at[1] == at[0].parent else at[1], at[1].exists()

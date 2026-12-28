@@ -29,7 +29,17 @@ public class java_window {
         try {
             Path next = Path.of(file + ".new");
             Files.writeString(next, b.append("}").toString());
-            Files.move(next, file, StandardCopyOption.REPLACE_EXISTING);
+            // The reader can poll during the handoff. REPLACE_EXISTING
+            // alone removes the previous name before publishing the new one.
+            for (int attempt = 0; ; attempt++) {
+                try {
+                    Files.move(next, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                    break;
+                } catch (AccessDeniedException busy) {
+                    if (attempt == 4) throw busy;
+                    Thread.sleep(10);
+                }
+            }
         } catch (Exception e) { System.err.println(e); }
         show.setText(key + " " + value);
     }
@@ -64,7 +74,7 @@ public class java_window {
     }
 
     static void build(int many) {
-        top = new JFrame("Java Practice");
+        top = new JFrame(System.getProperty("practice.title", "Java Practice"));
         JMenuBar bar = new JMenuBar(); JMenu f = new JMenu("File"), out = new JMenu("Export"), edit = new JMenu("Edit");
         item(f, "New order", "ctrl N", () -> more("new")); item(f, "Save all", "ctrl S", () -> more("saves"));
         item(out, "As a table...", null, () -> put("export", "table")); item(out, "As text", null, () -> put("export", "text")); f.add(out);

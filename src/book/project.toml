@@ -1,0 +1,55 @@
+name = "Microsoft Project"
+exe = ["winproj.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/microsoft/PowerToys/main/src/modules/ShortcutGuide/ShortcutGuide.Ui/Assets/ShortcutGuide/Manifests/Microsoft.Project.en-US.yml"]
+note = "Predecessors count the row numbers of the tasks, not their names. To link tasks select them in the order they should follow. A task that is scheduled by hand does not move when the ones before it do. Ctrl+d fills down and does not duplicate."
+
+[[do]]
+say = ["show the task information", "open the task information", "show the details of this task"]
+keys = "shift+f2"
+told = "Opened the task information"
+
+[[do]]
+say = ["link these tasks", "link the selected tasks"]
+keys = "ctrl+f2"
+told = "Linked the tasks"
+
+[[do]]
+say = ["unlink these tasks", "unlink the selected tasks"]
+keys = "ctrl+shift+f2"
+told = "Unlinked the tasks"
+
+[[do]]
+say = ["indent this task", "make this a subtask"]
+keys = "alt+shift+right"
+told = "Indented the task"
+
+[[do]]
+say = ["outdent this task", "move this task up a level"]
+keys = "alt+shift+left"
+told = "Outdented the task"
+
+[[do]]
+say = ["show all tasks", "show all the tasks again"]
+keys = "f3"
+told = "Showed all tasks"
+
+[[do]]
+say = ["schedule this task automatically", "auto schedule this task"]
+keys = "ctrl+shift+a"
+told = "Set the task to automatic scheduling"
+
+[[do]]
+say = ["schedule this task manually", "manually schedule this task"]
+keys = "ctrl+shift+m"
+told = "Set the task to manual scheduling"
+
+[[do]]
+say = ["go to the beginning of the timescale", "go to the project start"]
+keys = "alt+home"
+told = "Went to the beginning of the project"
+
+[[do]]
+say = ["go to the end of the timescale", "go to the project end"]
+keys = "alt+end"
+told = "Went to the end of the project"

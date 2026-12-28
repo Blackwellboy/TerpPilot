@@ -122,7 +122,7 @@ def page():
     out = Path(tempfile.mkdtemp(dir=soak.OUT)); debug = port(); listen.Tap = base.Tap; ears.voices = lambda: None; hearsay.Hearsay.read = lambda self, x, job: ""; players = []; pc.playing = lambda: dict(playing=players[-1:] != ["pause"]); pc.media = players.append
     server = app.Server(port=port(), logs=out / "data/calls"); server.prepare = lambda: None; server.settings["listen"] = True; server.set(listen=True); server.run()
     soak.how(); parts.NOW = parts.read("none"); parts.NOW["voice"]["use"], parts.NOW["ears"]["use"], parts.NOW["addons"]["use"] = "none", "off", ["listen", "hearsay"]; server.session = s = app.Session(server.push, server.own if hasattr(server, "own") else set(), out / "data/calls")
-    s.ears = Fake(model=1, up=Fake(wait=lambda t: True), talking=False, since=0.0, close=lambda: None, failed=None); h = s.host.hearsay; app.edge(server.url, out / "profile", "--headless=new", "--mute-audio", f"--remote-debugging-port={debug}")
+    s.ears = Fake(model=1, up=Fake(wait=lambda t: True), talking=False, since=0.0, feed=lambda data: None, close=lambda: None, failed=None); h = s.host.hearsay; app.edge(server.url, out / "profile", "--headless=new", "--mute-audio", f"--remote-debugging-port={debug}")
     try:
         until(lambda: server.socket, 20); t = Tab(next(p for p in json.loads(urllib.request.urlopen(f"http://127.0.0.1:{debug}/json").read()) if p["type"] == "page")["webSocketDebuggerUrl"]); js = t.js; server.push(t="ready", learned=9); time.sleep(.5)
         sign = "(()=>{const e=document.querySelector('#ears');return e&&e.offsetWidth?e.innerText.replace(/\\s+/g,' ').trim():''})()"; check("nobody asked: no sign", js(sign) == "")

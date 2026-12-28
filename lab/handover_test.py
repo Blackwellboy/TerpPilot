@@ -74,11 +74,12 @@ def sites():
     """An address on the site he is on goes into the same tab. Every other one gets a tab of its own, or what he was writing would be gone."""
     import desktop
     class Desk(desktop.Desktop):
+        front = None
         def __init__(self): self.went = []; self.opener = self.new
         def new(self, url): self.went.append("new"); raise desktop.Stop("opened")
         def windows(self): return []
-    for was, to, want in (("www.shop.co.uk", "www.news.co.uk", "new"), ("mail.one.com.br", "two.com.br", "new"), ("one.net.au", "www.two.net.au", "new"), ("192.168.1.1", "10.0.1.1", "new"), ("shop.test", "news.test", "new"),
-                          ("www.shop.co.uk", "help.shop.co.uk", "same"), ("www.gov.uk", "gov.uk", "same"), ("mail.shop.com", "docs.shop.com", "same"), ("mobile.twitter.com", "x.com", "same"), ("192.168.1.1", "192.168.1.1", "same")):
+    for was, to, want in (("www.shop.co.uk", "www.news.co.uk", "new"), ("mail.one.com.br", "two.com.br", "new"), ("one.net.au", "www.two.net.au", "new"), ("192.0.2.1", "127.0.2.1", "new"), ("shop.test", "news.test", "new"),
+                          ("www.shop.co.uk", "help.shop.co.uk", "same"), ("www.gov.uk", "gov.uk", "same"), ("mail.shop.com", "docs.shop.com", "same"), ("mobile.twitter.com", "x.com", "same"), ("192.0.2.1", "192.0.2.1", "same")):
         d, here = Desk(), Fake(url=f"https://{was}/a", app="chrome.exe", at=dict(window_id=7)); here.read, here.visit = lambda: here, lambda _: d.went.append("same")
         try: d.go(f"https://{to}/b", False, here)
         except desktop.Stop: pass
@@ -88,8 +89,9 @@ def sites():
 def others():
     """What waits is given up or goes on once, whoever gets there first."""
     import handover as h, queue
-    pushed, went = [], []; s = Fake(active=None, epoch=0, go_on=lambda t, b: went.append(t)); host = Fake(s=s, push=lambda **m: pushed.append(m), log=lambda *a, **k: None, live=False, say=None)
+    pushed, went = [], []; s = Fake(active=None, epoch=0, go_on=lambda t, b: went.append(t), from_phone=lambda: False); host = Fake(s=s, push=lambda **m: pushed.append(m), log=lambda *a, **k: None, live=False, say=None)
     class T:
+        tab = None
         rounds, page, kind, say, steps, goal = 1, True, "password", "Your turn: type your password.", [], ""
         def __init__(self, state="there"): self.now, self.end, self.window = state, time.monotonic() + 60, Fake(at=dict(window_id=0))
         def state(self): return self.now
@@ -109,6 +111,75 @@ def others():
     check("in his video call it is written instead", len(said) == 1 and len(kept) == 1, (said, kept)); host.live, host.addons = False, {}
     many = T(); many.rounds = h.ROUNDS + 1; check("and not again and again for the same request", a.wait(many, "6", [], None, 0) is False and not a.busy())
     back = queue.Queue(); a.wait(T("clear"), "7", [], back, -1); check("a stop just before it began to wait counts", back.get(timeout=2)["status"] == "stopped" and not a.busy() and len(went) == 2)
+    sheet()
+
+
+def sheet():
+    """The user can change tabs between saying done and the request reaching the front of the line."""
+    import handover as h, queue
+    a = h.Handover(Fake(s=Fake(go_on=lambda t, b: None, from_phone=lambda: False), push=lambda **m: None))
+    a.watch = lambda turn: None
+    page = Fake(at=dict(window_id=0), tap=None, tabs=[dict(id=4, selected=True)], read=lambda: page, open_tab=lambda: tab)
+    turn = h.Turn(Fake(window=page, steps=[], filled={}, typed="", past=Fake(job=1)), "other", "", {}, "", [])
+    back = queue.Queue(); a.wait(turn, "Format this sheet", [], back, 0); a.serve(a.quick("done", None), None)
+    desk = Fake(known=lambda hwnd: page, current=lambda: page)
+    for tab in (5, None, 4):
+        ready = getattr(back.window, "ready", None)
+        try: found = ready(desk) if ready else desk.known(back.window) if back.window else desk.current()
+        except h.pc.Trouble: found = None
+        check(f"after done, only the same tab when its turn comes: {tab}", found is (page if tab == 4 else None))
+    job = Fake(window=Fake(at=dict(window_id=0)), steps=[], filled={}, typed="", past=Fake(job=2))
+    turn = h.Turn(job, "other", "Pick a row", {}, "", [])
+    check("closing the sheet is not doing his part", turn.state() == "lost")
+    back = queue.Queue(); a.wait(turn, "Format this sheet", [], back, 0); a.serve(a.quick("done", None), None)
+    check("even done before it notices the closed sheet cannot take it to the window in front", bool(back.window))
+    check("a small sign-in window can still close by itself", h.Turn(job, "signin", "", {}, "", []).state() == "clear")
+    resumed()
+
+
+def resumed():
+    """Run the queued continuations on the session's worker. The last one must still get its turn."""
+    import app, handover as h, queue
+    from unittest.mock import patch
+
+    jobs, replies, noted, ran = queue.Queue(), [], [], []
+    def noop(*a, **k): pass
+    def run(goal, page, *a, **k):
+        ran.append(goal)
+        return dict(status="done", say="Done.", steps=[dict(do="click")], calls=0)
+    def known(hwnd):
+        if hwnd == 2:
+            return None
+        if hwnd == 4:
+            raise RuntimeError("failed read")
+        page = Fake(at=dict(window_id=hwnd, pid=22 if hwnd == 3 else 11), read=lambda: page,
+                    open_tab=lambda: 7 if hwnd == 1 else 6)
+        return page
+    s = Fake(jobs=Fake(put=jobs.put, get=jobs.get_nowait), epoch=1, state="idle", dictation=Fake(on=False), going=None,
+             host=Fake(addons={}, shown=0, noted=lambda goal, answer: noted.append(answer["steps"])),
+             desktop=Fake(known=known), terppilot=Fake(run=run, halted=False), lane=threading.RLock(), goals=-100, wrote=0, only_shown=False,
+             push=noop, tell=noop, rests=noop, log=noop, done_quietly=noop, aside=lambda: False, offers=lambda *a: {})
+    s.speech_cut, s.voice_app = 0, None
+    s.chess_revision, s.chess_report = 0, ""
+    s.go_on = lambda turn, back: app.Session.go_on(s, turn, back)
+    a = h.Handover(Fake(s=s, push=noop))
+    a.watch = noop
+    for hwnd, goal in enumerate(("changed tab", "closed window", "reused handle", "unreadable", "same tab"), 1):
+        page = Fake(at=dict(window_id=hwnd, pid=11), tap=None, tabs=[dict(id=6, selected=True)])
+        job = Fake(window=page, steps=[dict(do="set")], filled={}, typed="", past=Fake(job=1))
+        back = app.Errand(); back.waits = True
+        a.wait(h.Turn(job, "other", "", {}, "", []), goal, [], back, s.epoch)
+        a.go()
+        replies.append(back)
+    with patch.object(app.sent, "BOOK", Fake(begin=noop, over=noop, here=lambda: False)):
+        try: app.Session.carry_out(s)
+        except queue.Empty: pass
+    results = [back.get_nowait() for back in replies]
+    check("a lost target reaches the waiting caller without new actions", all(
+        r["status"] == "error" and r.get("lost_target") and r["steps"] == [] for r in results[:-1]), results)
+    check("the same worker resumes only the matching tab", ran == ["same tab"] and results[-1]["status"] == "done", ran)
+    check("what happened before the wait is counted exactly once",
+          noted == [[dict(do="set")]] * 4 + [[dict(do="set"), dict(do="click")]], noted)
 
 
 def envelope():

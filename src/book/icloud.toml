@@ -1,0 +1,53 @@
+name = "iCloud"
+says = ["icloud", "i cloud"]
+site = ["www.icloud.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/afterpartyai/llms_txt_store/148b11d989a650523cf3c6bc32bf0ae902c4ca08/com/i/c/l/o/u/d/llms.txt",
+  "https://github.com/JerryZLiu/Dayflow/blob/343fe6b824b5f810d484c3c7f95c9285a1189d1b/Dayflow/Dayflow/Core/Net/FaviconService.swift",
+  "https://github.com/Fleebee/irevive-icloud-restore/blob/59f00aa137eee78c85187e7f9e14cf5ec58db7c1/src/main.js",
+  "https://github.com/Star-caorui/blog.udp0.com/blob/2af7fa54bca321ee1e9bc7226a20d2138556a67f/content/posts/find-my-device.md",
+  "https://github.com/blotcms/blot/blob/066c11cad2a051aa6e8be71602c89084b84d7c91/app/clients/icloud/getFolderUrl.js",
+  "https://github.com/massCodeIO/massCode/blob/e49b71c5b986a7278bbc651c00c1768868301a21/docs/website/compare/apple-reminders.md",
+  "https://github.com/home-assistant/home-assistant.io/blob/1b783399d67fab85610a8eff315689c3068ed0cc/source/_integrations/caldav.markdown",
+  "https://github.com/usebondery/bondery/blob/b34fac9e7310348233bff2d8624a6ddb1cd2a7e0/docs/bondery/import-icloud.mdx",
+  "https://github.com/odysseus0/icloud-restore/blob/41bfea36714cfd73dd4e76bc67029300952677ad/src/icloud_restore/browser.py",
+  "https://support.apple.com/guide/icloud/recover-files-and-information-mme6182cfc37/icloud",
+]
+note = "Every part has its address: www.icloud.com/mail, /photos, /iclouddrive, /notes, /reminders, /calendar, /contacts, /find. A change here also happens on the user's iPhone and other devices. /find can lock or erase a device, and /recovery puts old data back: only look there unless asked for exactly that."
+
+[[place]]
+say = ["mail", "email", "inbox"]
+url = "https://www.icloud.com/mail"
+
+[[place]]
+say = ["photos", "pictures"]
+url = "https://www.icloud.com/photos"
+
+[[place]]
+say = ["drive", "files"]
+url = "https://www.icloud.com/iclouddrive"
+
+[[place]]
+say = ["notes"]
+url = "https://www.icloud.com/notes"
+
+[[place]]
+say = ["reminders"]
+url = "https://www.icloud.com/reminders"
+
+[[place]]
+say = ["calendar"]
+url = "https://www.icloud.com/calendar"
+
+[[place]]
+say = ["contacts"]
+url = "https://www.icloud.com/contacts"
+
+[[place]]
+say = ["find my", "find devices", "device map"]
+url = "https://www.icloud.com/find"
+
+[[place]]
+say = ["data recovery", "recovery page"]
+url = "https://www.icloud.com/recovery"

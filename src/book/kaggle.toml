@@ -1,0 +1,36 @@
+name = "Kaggle"
+says = ["kaggle"]
+site = ["kaggle.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/Kaggle/kaggle-api/main/README.md",
+  "https://raw.githubusercontent.com/Kaggle/kaggle-api/main/docs/README.md",
+  "https://raw.githubusercontent.com/Kaggle/kaggle-api/main/docs/tutorials.md",
+  "https://raw.githubusercontent.com/Kaggle/kaggle-api/main/docs/simulation_competitions.md",
+  "https://raw.githubusercontent.com/Kaggle/kaggle-api/main/docs/models_metadata.md",
+]
+note = "www.kaggle.com/competitions/NAME is a competition, /models/OWNER/NAME a model. The user's own datasets, code and models are under Your Work, /work."
+
+[[place]]
+say = ["competitions"]
+url = "https://www.kaggle.com/competitions"
+
+[[place]]
+say = ["work", "own work"]
+url = "https://www.kaggle.com/work"
+
+[[place]]
+say = ["own datasets"]
+url = "https://www.kaggle.com/work/datasets"
+
+[[place]]
+say = ["own notebooks", "own code"]
+url = "https://www.kaggle.com/work/code"
+
+[[place]]
+say = ["own models"]
+url = "https://www.kaggle.com/work/models"
+
+[[place]]
+say = ["api settings", "api tokens"]
+url = "https://www.kaggle.com/settings/api"

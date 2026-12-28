@@ -3,6 +3,7 @@ import importlib
 import os
 import sys
 import threading
+import types
 
 LOCK = threading.Lock()         # held while torch is hidden: whoever wants the real one takes it as well
 
@@ -16,11 +17,14 @@ if his is None:
 
 
 def whisper(part=""):
-    """faster_whisper, or a part of it. It brings tools that make models for it out of others, and where torch is on the PC those load all of torch."""
+    """faster_whisper, or a part of it. It brings tools that make models for it out of others, and where torch is on the PC those load all of torch. av opens sound files, 15 MB of it, and here it only ever gets the sound itself."""
     with LOCK:
         if "faster_whisper" not in sys.modules:
             hidden = [n for n in ("torch", "transformers") if n not in sys.modules]
             sys.modules.update(dict.fromkeys(hidden))
+            if "av" not in sys.modules:
+                sys.modules["av"] = types.ModuleType("av")              # not None: it is imported without asking whether it is there
+                hidden.append("av")
             try:
                 import faster_whisper                                   # noqa: F401
             finally:

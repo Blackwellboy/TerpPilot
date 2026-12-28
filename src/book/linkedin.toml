@@ -1,0 +1,46 @@
+name = "LinkedIn"
+says = ["linkedin", "linked in"]
+site = ["www.linkedin.com"]
+tried = false
+sources = ["https://raw.githubusercontent.com/stickerdaniel/linkedin-mcp-server/HEAD/linkedin_mcp_server/linkedin/search_urls.py", "https://raw.githubusercontent.com/stickerdaniel/linkedin-mcp-server/HEAD/linkedin_mcp_server/linkedin/job_policy.py", "https://raw.githubusercontent.com/stickerdaniel/linkedin-mcp-server/HEAD/linkedin_mcp_server/linkedin/message_sender.py", "https://raw.githubusercontent.com/stickerdaniel/linkedin-mcp-server/HEAD/linkedin_mcp_server/tools/messaging.py", "https://raw.githubusercontent.com/stickerdaniel/linkedin-mcp-server/HEAD/linkedin_mcp_server/core/auth.py", "https://raw.githubusercontent.com/nexushoratio/userscripts/HEAD/linkedin-tool.user.js", "https://raw.githubusercontent.com/jackwener/OpenCLI/HEAD/clis/linkedin/sent-invitations.js", "https://raw.githubusercontent.com/abhinav082006/trackezz/HEAD/README.md", "https://raw.githubusercontent.com/hsheng0/linkedin-application-tracker/HEAD/README.md", "https://raw.githubusercontent.com/vatsaldin/linkedin_saved_posts/HEAD/background.js", "https://raw.githubusercontent.com/bsingh6636/job-hunt-extension/HEAD/README.md", "https://raw.githubusercontent.com/yushui2022/Moltskin-Browser/HEAD/moltskin/site_adapters/urls.py"]
+note = "Enter in a message box may send at once. The inbox can open a chat by itself, which may mark it as read. Job search is www.linkedin.com/jobs/search/?keywords=WORDS, with place and remote in the words; &f_TPR=r86400 for the past 24 hours."
+
+[[place]]
+say = ["notifications"]
+url = "https://www.linkedin.com/notifications/"
+
+[[place]]
+say = ["network", "network page"]
+url = "https://www.linkedin.com/mynetwork/"
+
+[[place]]
+say = ["sent invitations", "sent connection requests", "pending invitations i sent"]
+url = "https://www.linkedin.com/mynetwork/invitation-manager/sent/"
+
+[[place]]
+say = ["saved jobs", "job tracker"]
+url = "https://www.linkedin.com/jobs-tracker/?stage=saved"
+
+[[place]]
+say = ["applied jobs", "job applications", "jobs i applied for", "jobs i applied to"]
+url = "https://www.linkedin.com/jobs-tracker/?stage=applied"
+
+[[place]]
+say = ["saved posts", "saved items", "saved articles"]
+url = "https://www.linkedin.com/my-items/saved-posts/"
+
+[[find]]
+say = ["jobs", "job listings"]
+url = "https://www.linkedin.com/jobs/search/?keywords={}"
+
+[[find]]
+say = ["people", "profiles"]
+url = "https://www.linkedin.com/search/results/people/?keywords={}"
+
+[[find]]
+say = ["companies"]
+url = "https://www.linkedin.com/search/results/companies/?keywords={}"
+
+[[find]]
+say = ["posts"]
+url = "https://www.linkedin.com/search/results/content/?keywords={}"

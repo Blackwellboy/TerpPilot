@@ -1,0 +1,21 @@
+source: openai/codex, codex-rs/tui snapshots, December 2026; put together from several of them
+title: shop
+----
+• I need to run something.
+
+
+  Would you like to run the following command?
+
+  Reason: this is a test reason such as one that would be produced by the model
+
+  $ python - <<'PY'
+  print('hello')
+  PY
+
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `echo hello world` (p)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel
+▓

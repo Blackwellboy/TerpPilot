@@ -12,7 +12,7 @@ sys.path[:0] = [ROOT, LAB]
 sys.stdout.reconfigure(encoding="utf-8")
 from hands import Hands
 from desk import Desk, SCRATCH
-import parts; from brain import DEFAULT, make as brain_of
+import bench_sums as sums, parts; from brain import make as brain_of
 from pilot import TerpPilot, Window, SYSTEM
 
 def with_change(o, i, **f):
@@ -67,7 +67,7 @@ class Watch(threading.Thread):
 def main():
     if any(a.startswith("-") for a in sys.argv[1:]):
         sys.exit(__doc__)
-    kind, model = sys.argv[1:3] if len(sys.argv) > 2 else ("claude", DEFAULT); reps = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+    kind = sys.argv[1] if len(sys.argv) > 1 else "claude"; model = sys.argv[2] if len(sys.argv) > 2 else sums.first(kind); reps = int(sys.argv[3]) if len(sys.argv) > 3 else 1
     only = sys.argv[4].split(",") if len(sys.argv) > 4 and sys.argv[4] != "all" else list(BOARD) if "board" in sys.argv else list(TASKS)
     memory = SCRATCH / f"memory-{time.time_ns()}" if "memory" in sys.argv else None
     where = next((a for a in sys.argv if a.startswith("http")), None)       # a model that runs at home
@@ -109,7 +109,7 @@ def main():
                 finally: brain.close(); desk.close()
     finally:
         hands.close()
-        out = SCRATCH / f"suite-{model}-{int(time.time())}.json"; out.write_text(json.dumps(results, indent=1), "utf-8")
+        out = SCRATCH / f"suite-{sums.filed(model)}-{int(time.time())}.json"; out.write_text(json.dumps(results, indent=1), "utf-8")
     good = [r for r in results if r["ok"]]
     f = [r["first_action_ms"] for r in results if r["first_action_ms"]]
     print(f"{model}: {len(good)}/{len(results)} | median first action {st.median(f):.0f} ms | median total {st.median([r['total_ms'] for r in results]):.0f} ms | wrong outcome {sum(not r['outcome_right'] for r in results)} | runs that took focus {sum(r['focus_away_ms'] > 0 for r in results)}, active before start {sum(r['active_before_start'] for r in results)}, worst {max(r['focus_away_ms'] for r in results)} ms | {out}")

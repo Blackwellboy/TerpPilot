@@ -1,5 +1,5 @@
 name = "clips"
-about = "Finds what you copied earlier today by what it was, and keeps texts under a name for good. The history is only in memory; kept texts lie in a plain file on this PC. Passwords from a password manager are never read."
+about = "Finds what you copied earlier today by what it was, and keeps texts under a name for good. The history is only in memory; kept texts lie in a plain file on this PC. What a password manager marks as private is never read."
 author = "TerpPilot"
 version = "1.0"
 

@@ -1,0 +1,37 @@
+# Version 2.2.1.
+name = "LibreCAD"
+exe = ["librecad.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/LibreCAD/LibreCAD/2.2.1/librecad/src/ui/lc_actionfactory.cpp",
+  "https://raw.githubusercontent.com/LibreCAD/LibreCAD/2.2.1/librecad/src/cmd/rs_commands.cpp",
+  "https://raw.githubusercontent.com/LibreCAD/LibreCAD/master/scripts/postprocess-windows/nsis-5.4.nsi",
+]
+note = "Drawing goes fastest by the command line: ctrl+m puts the cursor there, then type a command such as line, press enter, and give each point the same way. Escape ends a tool. ctrl+f is auto zoom here, it does not search; ctrl+d switches the draft mode and ctrl+r turns the direction of a line round."
+
+[[do]]
+say = ["zoom to fit the drawing", "show the whole drawing", "auto zoom"]
+keys = "ctrl+f"
+told = "Zoomed to the whole drawing"
+
+[[do]]
+say = ["go to the command line", "focus on the command line", "jump to the command line"]
+keys = "ctrl+m"
+told = "Went to the command line"
+
+[[do]]
+say = ["deselect all", "deselect everything"]
+keys = "ctrl+k"
+told = "Deselected everything"
+
+[[do]]
+say = ["toggle the grid", "toggle grid"]
+keys = "ctrl+g"
+told = "Switched the grid"
+toggle = true
+
+[[do]]
+say = ["toggle the status bar", "toggle status bar"]
+keys = "ctrl+i"
+told = "Switched the status bar"
+toggle = true

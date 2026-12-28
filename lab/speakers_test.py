@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace as Fake
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src")]; sys.stdout.reconfigure(encoding="utf-8")
 import numpy as np
-import speakers, words
+import access, speakers, words
 from app import Session
 from speakers import HOP, RATE, Speakers
 
@@ -126,10 +126,25 @@ def rules():
     def put(s): s.on_voice("said", dict(text="Delete order: Standing mat. Should I?", final=True)); time.sleep(.01)
     def say(s, text):           # through this PC's ears, or as the voice service writes it down
         if s.alone: s.turn_here(text, P() - .005, P())
-        else: heard(s, text)
+        else:
+            s.captured_answer(text, P())
+            heard(s, text)
     press = lambda s: [m for m in s.pushed if m["t"] == "press"]
     for alone in (False, True):
         who = "this PC's voice" if alone else "ChatGPT's voice"
+        old = access.wants["answer"]
+        try:
+            access.wants["answer"] = "buttons"
+            s = session(alone, Speakers()); t, out = asked(s); put(s); p = s.pending
+            if not alone: s.pause("Yes.", P(), len(s.turn), s.speech_cut)
+            say(s, "Yes, do it."); say(s, "Go ahead.")
+            check(f"{who}: even in a quiet room a spoken yes cannot approve in Buttons or keys", not p["done"].is_set() and p["card"].get("manual"))
+            say(s, "No, leave it."); t.join(2); check("     a spoken no still closes the question", out == [False])
+            s = session(alone, Speakers()); t, out = asked(s); put(s); s.active = "Delete order"
+            s.stop = lambda quiet=False, everybody=False, *, revision=None: s.answer(False, "stop")
+            p = s.pending; say(s, "Stop."); t.join(2); check("     Stop reaches the stop handler", out == [False] and p["how"] == "stop")
+        finally:
+            access.wants["answer"] = old
         g = Speakers(); s = session(alone, g); t, out = asked(s); put(s); g.talking = P() - 2; [say(s, x) for x in ("Yes, do it.", "Yes.", "Go ahead.")]; t.join(.2)
         check(f"{who}: somebody talks on this PC, so a spoken yes is not taken", not out and s.pending and not s.pending["done"].is_set())
         check("     the bar says that it takes a click, the voice says so once", len(press(s)) == 3 and sum("needs a click" in x for x in s.told) == 1, s.told); s.answer(True, "click"); t.join(2); check("     and the click counts", out == [True])
@@ -138,7 +153,7 @@ def rules():
         g = Speakers(); g.theirs = lambda a, b: True; s = session(alone, g); t, out = asked(s); put(s); say(s, "Yes, do it."); t.join(.2); check("     a yes that came out of the loudspeaker, though nobody was noticed", not out); s.answer(False, "test"); t.join(2)
         g = Speakers(); g.theirs = lambda a, b: True; s = session(alone, g); t, out = asked(s); put(s); say(s, "No, leave it."); t.join(2); check("     a no is never drowned out by a loud video", out == [False])
         s = session(alone, g); t, out = asked(s); put(s); s.pending["no"] = "Keep it"; say(s, "Keep it."); t.join(2); check("     nor are the words on the other button", out == [False])
-        s = session(alone, g); s.active, s.stopped = dict(text="x"), []; s.stop = lambda quiet=False, everybody=False: s.stopped.append(1); say(s, "Stop."); check("     and neither is a stop", s.stopped)
+        s = session(alone, g); s.active, s.stopped = "x", []; s.stop = lambda quiet=False, everybody=False, *, revision=None: s.stopped.append(1); say(s, "Stop."); check("     and neither is a stop", s.stopped)
     for theirs in (True, False):
         g = Speakers(); g.theirs = lambda a, b: theirs; s = session(False, g); heard(s, "Delete the lamp"); s.on_voice("handoff", dict(id="x", text="Delete the lamp", talk=[])); jobs = [j for j in s.jobs.queue if j[3] is None]
         s2 = session(False, g); heard(s2, "Go back", False); s2.wrote -= 1; s2.ear = P() - .5; s2.early()
@@ -151,7 +166,7 @@ def rules():
             g.theirs = lambda a, b: False; s.pending, s.ear = None, P() - 30; s.wrote = s.closed = P() - 20; late = s.overdue() or any(j[3] is None for j in s.jobs.queue)
             check("a question was open " + ("when the video gave an order: it stays undone afterwards" if theirs else "when he gave one: it is not lost"), bool(late) == (not theirs), (final, late))
     for alone in (False, True):
-        g = Speakers(); g.theirs = lambda a, b: True; s = session(alone, g); s.active, s.stopped = "Open the shop", []; s.stop = lambda quiet=False, everybody=False: s.stopped.append(1); f = s.turn_here if alone else s.here; f("Cancel that and open the calculator.", P() - 1, P())
+        g = Speakers(); g.theirs = lambda a, b: True; s = session(alone, g); s.active, s.stopped = "Open the shop", []; s.stop = lambda quiet=False, everybody=False, *, revision=None: s.stopped.append(1); f = s.turn_here if alone else s.here; f("Cancel that and open the calculator.", P() - 1, P())
         check("drowned out by a video, \"cancel that and open the calculator\" stops, and opens nothing", s.stopped == [1] and s.jobs.empty() and not s.head and not s.trying, (s.stopped, s.trying))
 
 

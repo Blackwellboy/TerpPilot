@@ -74,9 +74,9 @@ fails("Tidal is not playing anything. There is Chrome, Spotify, VLC, foobar2000"
 fails("cannot delete", dict(act="delete"))
 
 assert a.quick("pause spotify", None) == dict(do="player", act="pause", app="spotify")
-assert a.quick("go back 30 seconds", None)["by"] == -30 and a.quick("skip ahead two minutes", None)["by"] == 120
+assert a.quick("go back 30 seconds in spotify", None) == dict(do="player", act="jump", by=-30, app="spotify") and a.quick("skip ahead two minutes on spotify", None)["by"] == 120
 assert a.quick("turn off shuffle in spotify", None) == dict(do="player", act="shuffle", on=False, app="spotify")
-assert not any(a.quick(x, None) for x in ("pause", "go back", "skip", "play spotify", "what is this", "skip this song"))
+assert not any(a.quick(x, None) for x in ("pause", "go back", "skip", "play spotify", "what is this", "skip this song", "go back 30 seconds", "skip ahead two minutes"))
 a.close()
 
 # what the pretend players cannot show: that Windows really has every call the helper makes

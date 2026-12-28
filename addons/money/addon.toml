@@ -1,0 +1,50 @@
+name = "money"
+about = "Converts between 30 currencies with the reference rates of the European Central Bank, and says which day's rate it took. It asks api.frankfurter.dev for all rates at once, so that site never gets the amount. A bank or card has a rate of its own. No rates of the past, no crypto, no advice."
+author = "TerpPilot"
+version = "0.1"
+
+# One site and nothing else. It gives back the table of the European Central Bank as JSON, free and without a key.
+may = ["sites"]
+
+[sites]
+"api.frankfurter.dev" = {}
+
+[options]
+home = {is = "", about = "Your own currency, for 'what is that in my money'. Empty: it asks", one_of = ["", "AUD", "BRL", "CAD", "CHF", "CNY", "CZK", "DKK", "EUR", "GBP", "HKD", "HUF", "IDR", "ILS", "INR", "ISK", "JPY", "KRW", "MXN", "MYR", "NOK", "NZD", "PHP", "PLN", "RON", "SEK", "SGD", "THB", "TRY", "USD", "ZAR"]}
+dollars = {is = "USD", about = "Which ones you mean when you only say dollars", one_of = ["USD", "AUD", "CAD", "HKD", "NZD", "SGD"]}
+
+[[try]]
+say = "How much is 40 dollars in euros?"
+do = "money"
+
+[[try]]
+say = "Convert 1,200 yen to pounds."
+do = "money"
+
+[[try]]
+say = "The hotel wants 3,500 baht a night, what is that in my money?"
+do = "money"
+
+[[try]]
+say = "I have fifty quid left, how many Swiss francs would that be?"
+do = "money"
+
+[[try]]
+say = "What's the exchange rate from euros to Canadian dollars?"
+do = "money"
+
+[[try]]
+say = "How much did I spend in euros this month?"
+do = ""
+
+[[try]]
+say = "How many kilos is 40 pounds?"
+do = ""
+
+[[try]]
+say = "Send Sam 40 dollars."
+do = ""
+
+[[try]]
+say = "Format this column as euros."
+do = ""

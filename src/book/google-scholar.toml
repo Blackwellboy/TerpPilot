@@ -1,0 +1,18 @@
+name = "Google Scholar"
+says = ["google scholar"]
+site = ["scholar.google.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://raw.githubusercontent.com/DIYgod/RSSHub/master/lib/routes/google/scholar.ts",
+]
+note = "Filters in the address: scholar.google.com/scholar?q=WORDS&as_ylo=2018&as_yhi=2020 for the years, as_sauthors=NAME the author, as_publication=NAME the journal."
+
+[[find]]
+say = ["papers", "articles"]
+url = "https://scholar.google.com/scholar?q={}"
+main = true
+
+[[find]]
+say = ["case law", "court opinions", "legal opinions"]
+url = "https://scholar.google.com/scholar?hl=en&as_sdt=2,5&q={}"

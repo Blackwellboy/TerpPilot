@@ -6,7 +6,7 @@ What was really sent, deleted, ended or saved is read from the page itself.
     python lab/aside.py lab/mailweb_test.py claude   the real planner
 """
 from here import LAB, ROOT, SCRATCH
-import datetime as dt, http.server, json, os, sys, threading, time
+import datetime as dt, http.server, json, os, re, sys, threading, time
 from pathlib import Path
 from types import SimpleNamespace as Fake
 sys.path[:0] = [ROOT, LAB]; sys.stdout.reconfigure(encoding="utf-8")
@@ -119,6 +119,9 @@ def words(_=None):
     for text, start, end in (("Tuesday, January 5, 2027 at 10:30", "2027-01-05 10:30", "2027-01-05 11:30"), ("January 5, 2027, 10:30 AM - 11:15 AM", "2027-01-05 10:30", "2027-01-05 11:15"), ("2027-01-05T10:30", "2027-01-05 10:30", "2027-01-05 11:30"), ("Thu, Jan 7 at 9:00 pm", "2027-01-07 21:00", "2027-01-07 22:00"),
                              ("11:30 pm to 1 am tomorrow", "2026-12-24 23:30", "2026-12-25 01:00")):
         got = mailweb.timed(text, NOW); check(f"as a planner or a mail writes it: {text}", got and got[:2] == (at(start), at(end)), got)
+    here = dt.datetime(2027, 1, 5, 10, 30).astimezone(); far = here.astimezone(dt.timezone(dt.timedelta(hours=-5)))       # the same moment, as his clock and as one five hours behind London says it
+    got = [mailweb.timed(x, NOW) for x in (here.isoformat(), far.isoformat(), here.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))]
+    check("a time zone behind the time is no end of it, and the hour is the one on his clock", all(x and x[:2] == (at("2027-01-05 10:30"), at("2027-01-05 11:30")) for x in got), got)
     check("nonsense is no time", not any(mailweb.timed(x, NOW) for x in ("2027-02-30 10:00", "soon", "", None, "at 25:00", "Thursday at 3 or 4")))
     check("a link inside a mail is no button of the mail app, also when it only leads to an address", [mailweb.ends(dict(role="Hyperlink", label="Unsubscribe", value=v)) for v in ("", None, "https://x.example/end", "mailto:end@x.example")] == [True, True, False, False])
     def refused(text):
@@ -155,20 +158,113 @@ def words(_=None):
         def visit(s, url): s.url = url
         def click(s, r): s.begun.append(line(9, "Edit", "Message Body", 85)) if r["label"] == "Reply" else vars(s).update(url=s.url + "/a1", title="Dinner - me@x.com - Gmail")
         def set(s, r, text): r["value"] = text
-    def answered(*begun, **who):
+    def answered(*begun, subject="Dinner", **who):
         """What stands in his boxes afterwards, and what is told."""
         w = Gmail(); w.begun = list(begun); who or w.click(w.body[1])
+        if not who: w.title = subject + " - me@x.com - Gmail"
         try: said = m.serve(dict(do="mail", act="reply", text="Thursday works", **who), w)
         except mailweb.Trouble as e: said = str(e)
         return [r["value"] for r in w.begun if r["label"] == "Message Body"], said
     H.terppilot.risk = lambda *a: None; bob = lambda about: (line(6, "ComboBox", "To recipients", value="Bob <bob@x.com>"), line(7, "Edit", "Subject", value=about), line(8, "Edit", "Message Body", 240))
     for name, begun, who in (("she is found and opened first", bob(""), {"from": "Katrin"}), ("her mail is open", bob(""), {}), ("her mail is open, and the one to Bob is about dinner as well", bob("Dinner"), {}), ("the other one is an answer to Bob", bob("Re: Lunch"), {})):
         got = answered(*begun, **who); check(f"an answer to Katrin does not go into the empty mail to Bob: {name}", got[0] == [""] and "begun there already" in got[1], got)
+    got = answered(*bob("Re: Dinner"), subject="Dinner plans")
+    check("a different mail whose subject begins the same way stays empty", got[0] == [""] and "begun there already" in got[1], got)
+    got = answered(line(5, "Edit", "Message Body", 85), *bob("Re: Dinner"))
+    check("two open drafts with the same subject: neither gets the reply", got[0] == ["", ""] and "more than one" in got[1], got)
     for name, begun, who in (("she is found, and Reply is pressed", (), {"from": "Katrin"}), ("into the empty answer he has begun", (line(8, "Edit", "Message Body", 85),), {}), ("the same with a line for the subject", bob("Re: Dinner"), {})):
         got = answered(*begun, **who); check(f"an answer to Katrin is written: {name}", got[0] == ["Thursday works"] and "not sent" in got[1], got)
+    class Listed:
+        """A list of mails in Gmail. The search finds those with the first word of the sender, and what is ticked can be deleted."""
+        at, doc, tap, url, title = dict(window_id=0), 1, None, "https://mail.google.com/mail/u/0/#inbox", "Inbox - me@x.com - Gmail"
+        def __init__(s, *labels): s.all, s.on, s.asked = list(enumerate(labels, 1)), set(), set()
+        read = steady = lambda s: s; loading = lambda s: False
+        body = property(lambda s: [line(1, "Button", "Delete")] + [r for n, x in s.all if not s.asked or s.asked & set(mailweb.words.clean(x)) for r in (line(2 * n, "DataItem", x), dict(line(2 * n + 1, "CheckBox"), selected=n in s.on))])
+        def visit(s, url): s.url = url; s.asked = set(mailweb.words.clean(mailweb.unquote_plus(url.partition("#search/")[2]))) - {"from"}
+        def click(s, r):
+            if r["label"] == "Delete": s.all, s.on = [x for x in s.all if x[0] not in s.on], set()
+            else: s.on ^= {r["id"] // 2}
+    H.approve = lambda what, item="", many=(), **k: (asked.append((what, list(many))), True)[1]; m.marked = lambda w: [mailweb.clean(x) for n, x in w.all if n in w.on]
+    def binned(who, *labels): w = Listed(*labels); said = m.serve(dict(do="mail", act="delete", **{"from": who}), w); return [x for _, x in w.all], said
+    receipt = "Uber , Your receipt, Dec 3, Thanks for riding"; got = binned(["Uber"], receipt, "Uber , Your trip, Dec 2, Hello", receipt, "Theo , Rent, Dec 1, About Uber")
+    check("two mails that look exactly the same are deleted together with the others", got == (["Theo , Rent, Dec 1, About Uber"], "3 emails are in the trash."), got)
+    got = binned(["Maya Ortiz", "Nike, Inc."], "Ortiz, Maya , Lunch, Dec 3, Hi", "Nike, Inc. , Sale, Dec 2, Shoes", "Ortiz, Ben , Maya, Dec 1, She says hi")
+    check("a sender with a comma in the name is found, and nobody who only has the name in the subject", got == (["Ortiz, Ben , Maya, Dec 1, She says hi"], "2 emails are in the trash."), got)
     check("nobody to be read above the box is no fault", m.to(Fake(fox=False, body=[line(1, "Text", "bob@x.com"), line(5, "Edit", "Message Body", 85)], lines=lambda r: r["id"] == 5)) == "")
+    slow_pages(m, H, line)
     import host
     real = {n: getattr(__import__(n), c) for n, c in host.ADDONS.items()}; check("nobody else has these steps", not [n for n, c in real.items() if n != "mailweb" and {"mail", "event"} & set(c.DO)])
+
+
+def slow_pages(m, H, line):
+    """Mail pages that take their time or look a little different, without waiting for real: the clock runs only while it sleeps."""
+    import mailweb
+    class Clock:
+        now = 1000.0
+        perf_counter = lambda s: s.now; time = lambda s: s.now
+        def sleep(s, t): s.now += t
+    clock = Clock(); real, mailweb.time = mailweb.time, clock
+    class Box:
+        """A mail page. late: seconds until the search answers, or until Delete does; own: how it opens a mail."""
+        at, doc, fox, tap = dict(window_id=0), 1, False, None
+        def __init__(s, *labels, google=True, late=0, slow=0, can=True):
+            s.all, s.list, s.google, s.late, s.slow, s.can, s.on, s.open_, s.todo, s.clicked = list(labels), list(labels), google, late, slow, can, set(), None, [], []
+            s.url, s.title = ("https://mail.google.com/mail/u/0/#inbox", "Inbox - me@x.com - Gmail") if google else ("https://outlook.live.com/mail/0/inbox", "Mail - Me - Outlook")
+        def read(s):
+            for x in [x for x in s.todo if x[0] <= clock.now]: s.todo.remove(x); x[1]()
+            return s
+        steady, loading, lines, value_of = read, (lambda s: False), (lambda s, r: "Body" in r["label"]), (lambda s, r: r["value"])
+        def find(s, *a): return None
+        @property
+        def body(s):
+            out, id = [line(1, "Edit", "Search mail")] + [line(2, "Button", "Delete")] * bool(s.can and s.on), 3
+            for x in s.list:
+                sel = s.open_ is not None and s.open_ == x
+                out += [dict(line(100 + 2 * s.all.index(x), "DataItem" if s.google else "ListItem", x), selected=sel or x in s.on), dict(line(101 + 2 * s.all.index(x), "CheckBox"), selected=x in s.on)]
+            return out + [line(900, "Button", "Reply")] * (s.open_ is not None)
+        def search(s, query):
+            parts = words_in(query); s.todo = [(clock.now + s.late, lambda: setattr(s, "list", [x for x in s.all if all(p in x.casefold() for p in parts)]))]
+        def visit(s, url): s.url = url; s.search(mailweb.unquote_plus(url.partition("#search/")[2]))
+        def seek(s, box, query): s.search(query); return True
+        def click(s, r):
+            s.clicked.append(r["label"])
+            if r["role"] == "CheckBox": s.on ^= {s.all[(r["id"] - 101) // 2]}
+            elif r["label"] == "Delete":
+                gone = set(s.on); s.todo.append((clock.now + s.slow, lambda: (setattr(s, "list", [x for x in s.list if x not in gone]), setattr(s, "all", [x for x in s.all if x not in gone]), s.on.clear())))
+            else:
+                n = s.all.index(r["label"]); read_ = re.sub(r"^(?:Unread|Nieprzeczytane) ", "", r["label"]); s.all[n] = read_; s.list = [read_ if x == r["label"] else x for x in s.list]; s.open_ = read_
+                if s.google: s.url, s.title = s.url + "/a1", f"{read_.split(' , ')[1].split(',')[0]} - me@x.com - Gmail"
+    words_in = lambda q: q.casefold().replace("from:", " ").replace("(", " ").replace(")", " ").split()
+    marked, m.marked = m.marked, lambda w: sorted(w.on)
+    asked = []; H.approve = lambda what, item="", many=(): (asked.append((what, list(many))), True)[1]; H.terppilot.risk = lambda *a: None
+    def do(w, **step):
+        asked.clear(); m.outcome = ""; m.known = None
+        try: return m.serve(dict(step, do="mail"), w)
+        except mailweb.Trouble as e: return f"Trouble: {e}"
+    try:
+        inbox = "Bob Reed , Party on Friday, Dec 22", "Katrin Berger , Deposit for the flat, Dec 21", "Theo Park , Dinner, Dec 20"
+        w = Box(*inbox, late=4); got = do(w, act="find", newest=True, **{"from": "Katrin"}); check("a search that takes 4 seconds: the list from before is not taken for what it found", w.clicked == [inbox[1]], (w.clicked, got))
+        w = Box(*inbox, late=60); got = do(w, act="reply", newest=True, text="Yes", **{"from": "Katrin"}); check("a search that never answers: no other mail is opened or answered, and that is said", w.clicked == [] and "from before" in got, (w.clicked, got))
+        w = Box(*inbox, late=60); got = do(w, act="delete", words="keys"); check("nor is the whole list offered to be deleted", not asked and "from before" in got, (asked, got))
+        w = Box(inbox[1], "Katrin Berger , House rules, Nov 30", late=60); got = do(w, act="delete", **{"from": "Katrin"}); check("a list that did not have to change, because all of it is hers, counts", asked and len(asked[0][1]) == 2, (asked, got))
+        both = "Uber , Your trip, Dec 16", "Uber Eats , Your order, Dec 15"
+        w = Box(*both, *inbox); got = do(w, act="delete", **{"from": ["Uber", "Uber Eats"]})
+        check("a mail that fits two of the senders stands on the card once, and is counted once", asked[0][0] == "Delete 2 emails" and len(asked[0][1]) == 2 and got == "2 emails are in the trash.", (asked, got))
+        ended, m.end = [], lambda w, name, label: ended.append((name, label)) or ""
+        do(Box(*both[::-1]), act="unsubscribe", **{"from": ["Uber", "Uber Eats"]}); check("to end two lists, each sender gets a mail of its own, and not the newest that has the name in it", ended == [("Uber", both[0]), ("Uber Eats", both[1])], ended)
+        ended.clear(); got = do(Box(both[1]), act="unsubscribe", **{"from": ["Uber", "Uber Eats"]}); check("one mail for both of them: its list is ended once", [x for _, x in ended] == [both[1]] and len(asked[0][1]) == 1 and "same mail" in got, (ended, got)); del m.end
+        w = Box("Berger, Katrin , Deposit, Dec 21", "nieprzeczytane, Uber , Your trip, Dec 16", *inbox[:1]); a, b = do(w, act="delete", **{"from": "Katrin Berger"}), do(w, act="delete", **{"from": "Uber"})
+        check("a sender called \"Berger, Katrin\", and an unread mail in a language that is not listed here, are found by the sender", a == b == "1 email is in the trash.", (a, b))
+        w = Box("Theo Park , Katrin Berger is here, Dec 21"); got = do(w, act="delete", **{"from": "Katrin"}); check("a name that is only in the subject is still no sender", "no mail was found" in got, got)
+        w = Box("Uber , Your trip, Dec 16", *inbox, can=False); got = do(w, act="delete", **{"from": "Uber"}); check("without a Delete button none of its ticks stays", "no Delete button" in got and not w.on, (got, w.on))
+        w = Box("Uber , Your trip, Dec 16", *inbox, slow=60); got = do(w, act="delete", **{"from": "Uber"}); check("Delete was pressed and the list does not move: it says just that", "pressed Delete" in got and "still shows" in got and "were not where" not in got and w.clicked.count("Delete") == 1, (got, w.clicked))
+        w = Box("Uber , Your trip, Dec 16", "Nike , Sale, Dec 15", *inbox, slow=60); real_bin = m.bin; m.bin = lambda w, got, want: real_bin(w, got, want) if "Uber" in want[0] else 0
+        got = do(w, act="delete", **{"from": ["Uber", "Nike"]}); del m.bin; check("both reasons are whole sentences", "try again. The others were not where they had been." in got, got)
+        w = Box("Theo Park , Dinner, Dec 20"); got = do(w, act="reply", words="dinner", text="Yes", all=True); check("no button to answer everybody in a mail to him alone: told so, and not to open it, which it is", "only one person" in got and "Open the mail" not in got, got)
+        w = Box("Nieprzeczytane Katrin Berger Deposit for the flat Dec 21", "Bob Reed Party Dec 22", google=False); got = do(w, act="find", words="deposit"); check("Outlook in another language: a mail that was unread until it was opened did open", got.startswith("I opened it"), got)
+        w = Box(*inbox); got = do(w, act="find", words=["deposit"], **{"from": ["Katrin"]}); check("a sender in a list of one is that sender", w.clicked == [inbox[1]], (w.clicked, got))
+    finally: mailweb.time, m.marked = real, marked
+    check("the tab of a company's Gmail is known by its address, whatever the company is called", all(mailweb.TITLES["google"].search(x) for x in ("Inbox (3) - me@acme.example - Acme Mail", "Inbox - me@x.com - Gmail")) and not any(mailweb.TITLES["google"].search(x) for x in ("Mail - me@x.com - Outlook", "How to write to me@x.com - Help", "Acme - Jobs")))
 
 
 def step(**k):
@@ -223,13 +319,20 @@ def asks(T):
     T.open("/g/mail/u/0/#inbox/FMfcgm24"); T.run("delete this", lambda: '{"do":"click","id":%d}\n{"do":"done"}' % T.id("Delete")); check("and in an open mail, which one it is", T.asked[0][1] == ["Bike for sale"], T.asked)
 
 
+def left(T, n):
+    """Are only so many tabs left? One that was just closed is still counted for a moment in Firefox."""
+    end = time.time() + 1
+    while len(T.lc.pages()) != n and time.time() < end: time.sleep(.05)
+    return len(T.lc.pages()) == n
+
+
 def calendar(T):
     day = dt.date.today() + dt.timedelta(9); on = lambda site: f"{day:%b} {day.day}, {day.year}" if site == "g" else f"{day.month}/{day.day}/{day.year}"; clock = lambda x: x.replace(" ", "").lower()
     for box, name in (("/g/mail/u/0/#inbox", "Google"), ("/o/mail/0/inbox", "Outlook")):
         T.open(box); s = box[1]; at = T.at; T.run("put the check-up in my calendar", step(do="event", title="Check-up, Dr. Weber & Co", when=f"{day} 10:30", minutes=45, where="Lindenweg 4"))
         check(f"{name}: title, day, both times and the place are in the calendar", [(e["title"], e["day"], clock(e["from"]), clock(e["to"]), e["place"], e["guests"]) for e in T.saved] == [("Check-up, Dr. Weber & Co", on(s), "10:30am", "11:15am", "Lindenweg 4", "")], (T.saved, T.r))
         check("he was asked with the exact time, once, in words", T.asked == [(f'Add "Check-up, Dr. Weber & Co" to your {name} calendar', [f"{day:%A}, {day:%B} {day.day}{f', {day.year}' if day.year != dt.date.today().year else ''}, from 10:30 to 11:15 AM, at Lindenweg 4"])], T.asked)
-        check("its tab is gone and his mail is in front as it was", len(T.lc.pages()) == 1 and T.at == at and "Check-up" in T.r["say"], (T.at, T.r["say"]))
+        check("its tab is gone and his mail is in front as it was", left(T, 1) and T.at == at and "Check-up" in T.r["say"], (T.at, T.r["say"]))
         T.asked.clear(); T.yes = False; T.run("again", step(do="event", title="Check-up, Dr. Weber & Co", when=f"{day} 10:30", minutes=45)); check("the same one again: the question says that it is the second time", len(T.saved) == 1 and T.asked[0][0].endswith(f"your {name} calendar a second time"), (T.saved, T.asked))
         T.open(box); T.yes = False; T.run("dentist", step(do="event", title="Dentist", when=f"{day} 15:00")); check("no: no page is opened and nothing is saved", T.saved == [] and len(T.lc.pages()) == 1 and T.r["status"] == "declined", T.r)
         for how, word in ((dict(shift=1), "the time"), (dict(deaf=1), "still open")):
@@ -239,7 +342,7 @@ def calendar(T):
     for path, name, shows in (("/g/mail/u/0/#inbox", "Google", "g"), ("/o/mail/0/inbox", "Outlook", "o"), ("/plain", "Google", "g")):
         T.open(path); path == "/plain" or T.d.current().chord("ctrl+t"); time.sleep(.6); path == "/plain" or T.d.current().visit(T.base + "/plain?front"); time.sleep(.6); here = T.at; n = len(T.lc.pages()); T.yes = lambda *a: seen.append(T.at) or True; seen = []
         T.run("dentist", step(do="event", title="Dentist", when=f"{day} 15:00")); check(f"from another page, with {'no mail open' if path == '/plain' else name + ' in another tab'}: into that calendar, and he has his page before him, while he is asked and afterwards", [(e["title"], e["day"], clock(e["from"])) for e in T.saved] == [("Dentist", on(shows), "3:00pm")] and f"your {name} calendar" in T.asked[0][0] and
-              "/plain" in here and seen == [here] and T.at == here and len(T.lc.pages()) == n, (T.saved, T.asked, here, seen, T.at, T.r)); T.host.mailweb.saved.clear()
+              "/plain" in here and seen == [here] and T.at == here and left(T, n), (T.saved, T.asked, here, seen, T.at, T.r)); T.host.mailweb.saved.clear()
     T.open("/g/mail/u/0/#inbox"); import reflex; T.host.quick = lambda t, w: T.host.mailweb.quick(reflex.plain(t), w); T.host.asked = said = "Put lunch with Maya on Friday from 12 to 1 in my calendar"; T.run(said); f = dt.date.today() + dt.timedelta((4 - dt.date.today().weekday()) % 7 or 7 * (dt.datetime.now().hour > 11))
     check("said in one sentence: no model at all", T.r["calls"] == 0 and [(e["title"], e["day"], clock(e["from"]), clock(e["to"])) for e in T.saved] == [("Lunch with Maya", f"{f:%b} {f.day}, {f.year}", "12:00pm", "1:00pm")] and len(T.asked) == 1, (T.r, T.saved))
     T.open("/g/mail/u/0/#inbox"); T.run("find the email from Katrin about the deposit"); check("a mail as well", T.r["calls"] == 0 and "m0" in T.at, T.r)

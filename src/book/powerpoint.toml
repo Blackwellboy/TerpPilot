@@ -1,0 +1,59 @@
+name = "PowerPoint"
+exe = ["powerpnt.exe"]
+tried = false
+sources = ["https://support.microsoft.com/en-us/office/use-keyboard-shortcuts-to-create-powerpoint-presentations-ebb3d20e-dcd4-444f-a38e-bb5c5ed180f4", "https://raw.githubusercontent.com/microsoft/PowerToys/main/src/modules/ShortcutGuide/ShortcutGuide.Ui/Assets/ShortcutGuide/Manifests/Microsoft.PowerPoint.en-US.yml"]
+note = "f5 starts the slide show for everyone who sees the screen; escape ends it. ctrl+q closes PowerPoint. ctrl+up and ctrl+down move the chosen slide in the list of slides, but only the cursor inside a text. In a text box escape selects the box itself, and ctrl+enter goes to the next placeholder. ctrl+d makes a second copy of the chosen object."
+
+[[do]]
+say = ["add a new slide", "insert a new slide", "make a new slide"]
+keys = "ctrl+m"
+told = "Added a new slide"
+
+[[do]]
+say = ["duplicate this slide", "make a copy of this slide"]
+keys = "ctrl+shift+d"
+told = "Duplicated the slide"
+
+[[do]]
+say = ["search this presentation", "find something in this presentation", "search these slides"]
+keys = "ctrl+f"
+told = "Opened the search"
+
+[[do]]
+say = ["find and replace", "open find and replace"]
+keys = "ctrl+h"
+told = "Opened find and replace"
+
+[[do]]
+say = ["start presenter view", "open presenter view", "present with my notes"]
+keys = "alt+f5"
+told = "Started presenter view"
+
+[[do]]
+say = ["toggle the selection pane", "switch the selection pane"]
+keys = "alt+f10"
+told = "Switched the selection pane"
+toggle = true
+
+[[do]]
+say = ["toggle the outline view", "switch between outline and thumbnails"]
+keys = "ctrl+shift+tab"
+told = "Switched between outline and thumbnails"
+toggle = true
+
+[[do]]
+say = ["toggle the guides", "toggle the drawing guides"]
+keys = "alt+f9"
+told = "Switched the guides"
+toggle = true
+
+[[do]]
+say = ["toggle the grid", "toggle the gridlines"]
+keys = "shift+f9"
+told = "Switched the grid"
+toggle = true
+
+[[do]]
+say = ["group these objects", "group these shapes", "group the selected objects"]
+keys = "ctrl+g"
+told = "Grouped the objects"

@@ -1,0 +1,53 @@
+name = "bookmark"
+about = "Reads you a long file from your folders, part by part, and keeps your place in each one, also after a restart: text, Markdown, saved web pages, Word, LibreOffice and EPUB. No PDF."
+author = "TerpPilot"
+version = "0.1"
+
+# files: it looks for the file you name in the folders below, and only reads there. What it writes is its own list of places.
+# speak: it reads out loud. What it reads goes to the voice you use, so with a voice service it leaves your PC, as everything said does.
+# private: names of your files stay out of TerpPilot's own logs.
+may = ["files", "speak", "private"]
+
+[options]
+folders = {is = ["Documents", "Downloads", "Desktop"], about = "Where it may look for files: names in your user folder, or whole paths"}
+part = {is = "medium", about = "How much it reads before it waits for \"go on\"", one_of = ["short", "medium", "long"]}
+
+[[try]]
+say = "Read me the file lighthouse.epub from my downloads."
+do = "bookmark"
+
+[[try]]
+say = "Go on with the lighthouse book where we stopped yesterday."
+do = "bookmark"
+
+[[try]]
+say = "Which of my books did I not finish, and how far was I?"
+do = "bookmark"
+
+[[try]]
+say = "Start the handbook file again from the beginning, out loud."
+do = "bookmark"
+
+[[try]]
+say = "Read me chapter three of handbook.docx."
+do = "bookmark"
+
+[[try]]
+say = "Read this page to me."
+do = ""
+
+[[try]]
+say = "Bookmark this page."
+do = ""
+
+[[try]]
+say = "What does my lease say about pets?"
+do = ""
+
+[[try]]
+say = "Read me my new mails."
+do = ""
+
+[[try]]
+say = "Go back ten seconds in the video."
+do = ""

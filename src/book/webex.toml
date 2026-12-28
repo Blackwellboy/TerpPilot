@@ -1,0 +1,42 @@
+# Only the desktop app. The help page has an older list further down with other keys; these are from its main tables.
+name = "Webex"
+exe = ["ciscocollabhost.exe"]
+tried = false
+sources = ["https://help.webex.com/en-us/article/7wr87q/Webex-App-Keyboard-navigation-and-shortcuts"]
+note = "Do not guess shortcuts here: ctrl+l ends the call, ctrl+d declines a call even from another app, ctrl+shift+e leaves the space, alt+q signs out. ctrl+f searches everything, ctrl+shift+j only the space that is open. Shortcuts can be changed under Settings, Keyboard Shortcuts."
+
+[[do]]
+say = ["search all of webex", "search everything in webex", "go to the global search"]
+keys = "ctrl+f"
+told = "Went to the search"
+
+[[do]]
+say = ["search this space", "search in this space", "search this conversation"]
+keys = "ctrl+shift+j"
+told = "Opened the search in this space"
+
+[[do]]
+say = ["go to messaging", "open the messaging tab", "show my messages"]
+keys = "ctrl+1"
+told = "Opened Messaging"
+
+[[do]]
+say = ["show my direct messages", "open my direct messages", "show only direct messages"]
+keys = "ctrl+shift+t"
+told = "Opened your direct messages"
+
+[[do]]
+say = ["show my favorites", "open my favorites", "show my favorite spaces"]
+keys = "ctrl+shift+o"
+told = "Opened your favorites"
+
+[[do]]
+say = ["create a space", "create a new space", "make a new space"]
+keys = "ctrl+shift+n"
+told = "Opened a new space to fill in"
+
+[[do]]
+say = ["toggle closed captions", "toggle the captions", "toggle captions"]
+keys = "ctrl+shift+a"
+told = "Switched the captions"
+toggle = true

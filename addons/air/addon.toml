@@ -1,0 +1,42 @@
+name = "air"
+about = "Air quality, UV index and pollen, now, today or tomorrow. A forecast by CAMS, through Open-Meteo, which gets the name of the town and roughly where it is."
+author = "TerpPilot"
+version = "1.0"
+may = ["sites"]
+
+# Free for private use, without a key. The data is CC BY 4.0: CAMS (Copernicus) and Open-Meteo.
+[sites]
+"geocoding-api.open-meteo.com" = {}
+"air-quality-api.open-meteo.com" = {}
+
+[options]
+town = {is = "", about = "Your town, for when you name none, such as Bristol or Paris, France"}
+scale = {is = "european", about = "Which air quality index it tells", one_of = ["european", "us"]}
+
+[[try]]
+say = "How is the air quality in Lisbon?"
+do = "air"
+
+[[try]]
+say = "Will I need sunscreen tomorrow?"
+do = "air"
+
+[[try]]
+say = "My nose is running, is there a lot of birch pollen around today?"
+do = "air"
+
+[[try]]
+say = "Is the smog bad enough in Milan to skip my run?"
+do = "air"
+
+[[try]]
+say = "Do I need an umbrella tomorrow?"
+do = ""
+
+[[try]]
+say = "Play Air on the G String."
+do = ""
+
+[[try]]
+say = "Turn on airplane mode."
+do = ""

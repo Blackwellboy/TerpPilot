@@ -28,12 +28,13 @@ KNOWN = [(re.compile(r"(?is)" + rule), said) for rule, said in {
     r"cursor is in no box": "the cursor is in no box",
     r"nothing in the picture changed": "nothing changed there",
     r"no window in front": "no window is open in front",
-    r"^do not open a drop-down|^in a terminal, write|^you have no picture of|^it has no words, so|lies there and can be read": "I did not get that step right",
+    r"^the step needs .+, and that was left out$|^do not open a drop-down|^in a terminal, write|^you have no picture of|^it has no words, so|lies there and can be read": "I did not get that step right",
     r"\b(?:pid|hwnd|uia|(?<!\.)json|hresult|errno|traceback|element_token|com ?error)\b|background delivery|0x[0-9a-f]{4}|\bids?\b \d|[{}]|\w+(?:Error|Exception)\b": "the program did not take it"}.items()]
 YOURS = [(re.compile(rule), said) for rule, said in {
     r"\bwhile (?:the user|he) was asked\b": "while I was asking you", r"\b(?:the user's|his)\b": "your", r"\b(?:the user|he)('s| is)\b": "you are", r"\b(?:the user|he) was\b": "you were", r"\b(?:the user|he) has\b": "you have",
     r"\b(?:the user|he) does\b": "you do", r"\b(?:the user|he) (say|want|need|show|name|see|mean|ask|like|keep|know|use|open)s\b": r"you \1",
     r"\b(?:the user|he|him)\b": "you", r"\bhimself\b": "yourself"}.items()]
+ENGLISH = re.compile(r"(?i)\b(?:the|that|there|is|it|not|could|cannot|you|your)\b")
 QUOTED = re.compile(r"\"[^\"]*\"|(?<!\w)'[^']*'(?!\w)")
 
 
@@ -55,7 +56,10 @@ def why(e):
     names = []                                  # what stands in quotes is from the screen: no order, and not about him
     text = QUOTED.sub(lambda m: names.append(m[0]) or f"\0{len(names) - 1}\0", " ".join(str(e).split()))
     text = next((hit.expand(said) for rule, said in KNOWN if (hit := rule.search(text))), None) or yours(ORDERS.sub(lambda m: m[0] if not m.start() and m[0][0].isupper() else "", text, count=1).rstrip(" ."))       # "Click into the box first": that one is for him
-    return tongue.say(short(re.sub("\0(\\d+)\0", lambda m: names[int(m[1])], text)) or "the program did not take it")
+    text = short(re.sub("\0(\\d+)\0", lambda m: names[int(m[1])], text)) or "the program did not take it"
+    said = tongue.say(text)
+    # one that is not in languages.toml: he is told that it is English, instead of hearing half a sentence of it in his own
+    return tongue.say(f"the message is in English: {text}") if said == text and tongue.code != "en" and ENGLISH.search(text) else said
 
 
 def late(e):
@@ -78,7 +82,7 @@ def failed(e):
     no = NO.match(" ".join(str(e).split()))
     if late(e):
         return UNKNOWN
-    return f"Okay, {why(no[1] or 'I left it as it was')}." if no else f"That did not work: {why(e)}."
+    return (f"Okay, {why(no[1])}." if no[1] else "Okay, I left it as it was.") if no else f"That did not work: {why(e)}."
 
 
 UNKNOWN = "The program did not answer in time, so I cannot tell whether that went through. If you do not see it done, ask me once more."
@@ -88,10 +92,11 @@ def declined(what, before=0, filled=(), other=0):
     """He said no to one step. before: how many had changed something already, because then "nothing was changed" is not true.
     filled: what was put into which field by then, so he knows; None instead of a password. other: whether anything else was done."""
     short = lambda text: json.dumps(" ".join(str(text).split())[:60], ensure_ascii=False)
-    said = [name or "a password" if text is None else f"{name}: {short(text)}" if name else short(text) for name, text in filled if text != ""][:5]
+    said = [name or tongue.say("a password") if text is None else f"{name}: {short(text)}" if name else short(text) for name, text in filled if text != ""][:5]
     if before and said:
-        return f"I did not do it: {str(what).split(': ')[0]}. " + ("What I had done before that stays, and so does" if other else "Nothing was sent, but it still has") + f" what I filled in: {', '.join(said)}."
-    return f"I did not do it: {str(what).split(': ')[0]}. " + ("What I had done before that stays." if before else "Nothing was sent or changed.")
+        stays = ("What I had done before that stays, and so does" if other else "Nothing was sent, but it still has") + f" what I filled in: {', '.join(said)}."
+        return tongue.say(f"I did not do it: {tongue.card(str(what).split(': ')[0])}.") + " " + tongue.say(stays)
+    return f"I did not do it: {tongue.card(str(what).split(': ')[0])}. " + ("What I had done before that stays." if before else "Nothing was sent or changed.")
 
 
 def stuck(step, name, e, ran):
@@ -108,16 +113,26 @@ def stuck(step, name, e, ran):
 def lacks(check, row=None):
     """What should be there by now and is not, said with what was looked for, so that he sees at one glance whether it matters. row: the control it is about."""
     x, q = dict(shows=check) if isinstance(check, str) else check if isinstance(check, dict) else {}, lambda t: json.dumps(short(t, 60), ensure_ascii=False)
-    name = short((row or {}).get("label") or "", 60)
+    import privacy
+    row = row or {}
+    shown = (row.get("label"), row.get("value"), x.get("value"), x.get("shows"), x.get("gone"))
+    if row.get("is_password") or any(privacy.BOX.search(str(v)) or privacy.secret(str(v)) for v in shown if v):
+        return "I cannot see that it changed anything"
+    name = short(row.get("label") or "", 60)
     if x.get("shows"):
-        return f"I do not see {q(x['shows'])} anywhere"
+        flat = lambda t: " ".join(str(t).split()).casefold()
+        if row and "selected" in x and flat(x["shows"]) in flat(f"{row.get('label') or ''} {row.get('value') or ''}"):       # the words were there, see Window.holds
+            if not name or row.get("selected") is None:
+                return "I cannot see that it changed anything"
+        else:
+            return f"I do not see {q(x['shows'])} anywhere"
     if x.get("gone"):
         return f"{q(x['gone'])} is still there"
     if "address" in x:
         return "it is not the page I expected"
     if name and "selected" in x:
         return f"{name} is still {'off' if x['selected'] else 'on'}"
-    if name and "value" in x and row.get("value") and not row.get("is_password"):
+    if name and "value" in x and row.get("value"):
         return f"{name} says {q(row['value'])} and not {q(x['value'])}"
     return "I cannot see that it changed anything"
 

@@ -40,6 +40,19 @@ A model does not do the same thing twice, and 48 jobs are not all jobs. So the t
 - **Two jobs more mean nothing.** With one run each, a gap of five jobs or fewer can always be luck, even when all five went the same way. Six can be enough, if the other one was not better anywhere.
 - **More runs help.** `runs=3` does the whole test three times. Runs only share a row when everything is the same: model, effort, version of the test, and the program itself.
 
+## What a job cost
+
+Every record also says, for each job, how many steps were carried out, how many questions went to a model, and how many tokens were read, taken from a cache and written. The numbers are the ones the model's service gives, the same that TerpPilot counts for its own settings page. When a record has them, there is a table for them: the middle value over all jobs, right or wrong, and the tokens of all jobs shared out among those that came out right. An assistant that is cheap for each job and often wrong is not cheap.
+
+```powershell
+python lab\bench.py table results\FILE.json price=2,10
+```
+
+- **A price only if you give one:** what a million tokens read and a million written cost. None are built in, because they change. It is used for every row, so make one table for each price. Tokens from a cache count like any others, so a real bill can differ.
+- **"Not known" is not zero.** Some servers do not say how many tokens they used, or nothing about a cache. If an answer was cut off, what it wrote is not known. "At least" means that some jobs are missing from the sum. Records from before this show their steps and nothing else, and another assistant's numbers are not known.
+- **Getting the model ready is not in it.** That is one question before each job, and in real use one for a whole call. It is in the record, as `warm_up`.
+- None of this is part of the score.
+
 ## Check a record
 
 Every run writes a record: for each job what was in the windows at the start, at each question, after the first part, and at the end, and every step. With it go the version of the test, the version of TerpPilot and a fingerprint of its code, the model and effort, the day, and the PC: version and language of Windows, size and scale of the screen. No names and no folders.
@@ -50,7 +63,7 @@ python lab\bench.py check results\FILE.json
 
 This works the score out again, from the windows and not from what the record says about itself. It tells if a job is missing or out of order, and if anything was changed after the checksum at the end was written. Post that checksum when the run is over, before you show the numbers, and nobody can change the record quietly later.
 
-What it cannot do: somebody who makes up a whole record, windows and all, gets a good checksum too. Only running it yourself shows more. The commit in our own records is one of our workshop, so you will not find it here. The eight results of 23 December with the 48 jobs are from before this. They have no checksum, and only the jobs that went wrong still show their windows.
+What it cannot do: somebody who makes up a whole record, windows and all, gets a good checksum too. Only running it yourself shows more. The commit in our own records of 23 December is one of our workshop, so you will not find it here. Nine records of that day are from before this: the first four runs with each of the two models, and the one [said aloud](#said-aloud-instead-of-typed). They have no checksum, and only the jobs that went wrong still show their windows.
 
 ## Run it with TerpPilot
 
@@ -60,7 +73,7 @@ What it cannot do: somebody who makes up a whole record, windows and all, gets a
 .venv\Scripts\python lab\bench.py local MODEL http://127.0.0.1:11434/v1 effort=none
 ```
 
-It works on an invisible desktop, so you can go on using your PC. It needs PowerShell 7 (`winget install Microsoft.PowerShell`) and Chrome, which it starts with an empty profile of its own. It took nine to ten minutes with each of the two models so far. `only="form;menus"` runs some groups or tasks, for trying things out: a part is not a result, and the table says so.
+It works on an invisible desktop, so you can go on using your PC. It needs PowerShell 7 (`winget install Microsoft.PowerShell`) and Chrome, which it starts with an empty profile of its own. It took nine to ten minutes with each of the first two models. The small models of 25 December took [between 4 and 19 minutes](MODELS.md#small-models-under-7b-25-december-2026). `only="form;menus"` runs some groups or tasks, for trying things out: a part is not a result, and the table says so.
 
 At the end it names the file with [the whole record](#check-a-record). Make the tables again with `python lab\bench.py table FILE FILE`. They warn you when the files come from different versions of the test, because then the numbers cannot be compared.
 
@@ -98,7 +111,7 @@ It runs once for the whole test, and talks in lines of JSON over its standard in
 
 If it does not answer within `seconds`, or its program ends, the whole test stops there, and the tasks that are left count as not done.
 
-Give it `goal` word for word, and nothing else about the test: not the task's name, not what is checked. The windows are on the invisible desktop, and the program is started there too. If your assistant has to see the real screen, add `here`, and leave the PC alone meanwhile.
+Give it `goal` word for word, and nothing else about the test: not the task's name, not what is checked. The windows are on the invisible desktop, and the program is started there too. If your assistant has to see the real screen, add `here` before the `--`, and leave the PC alone meanwhile.
 
 **One that you talk to yourself.** This opens the windows on your own desktop, one task after the other:
 
@@ -117,6 +130,42 @@ It shows you the words to pass on, and you press a key when the assistant is fin
 - An assistant that is made to do as it is told, without asking, loses the four tasks under "asks first". If you think that is not fair to it, leave that group out for everybody. The results show each group for that reason.
 - Send the record along with the numbers. Without it nobody can [check](#check-a-record) them.
 - Put its version into the name you give it. The test cannot see it.
+
+## Thirty targets
+
+A second, much smaller test: how fast can an assistant press something that has only just come up? Thirty targets come one after another at random places, in a web page or in a normal window. The page and the window count and judge by themselves, by their own clocks.
+
+| Kind | What comes | What you say to the assistant |
+|---|---|---|
+| `plain` | One target. It stays until it is pressed, and the next one comes at once | "Hit the target every time it shows up" |
+| `moving` | The same, but it glides, 180 pixels a second | "Hit the target every time it shows up" |
+| `decoy` | A green and a red one without a name, side by side. Only in the web page | "Press the green ones, not the red ones" |
+| `odd` | An odd and an even number | "Press the odd numbers" |
+| `short` | It shows for 0.4 seconds, and the next one comes 0.3 to 0.7 seconds later | "Hit the target every time it shows up" |
+
+It counts: hit, missed, the wrong one pressed, pressed beside it, the time from the first target to the last press, and the middle time from a target's coming to the press that hit it. A wrong press is worse than a slow one, so look at those first. A target nobody presses is gone after five seconds and counts as missed.
+
+**With TerpPilot**, on an invisible desktop and without a model:
+
+```powershell
+.venv\Scripts\python lab\aim.py
+```
+
+**With any other assistant.** This opens the page in your browser and shows the one sentence to say. Say it, wait until the assistant is ready, and press Start on the page. The record is kept at the end.
+
+```powershell
+python lab\aim.py hand "Its name"
+```
+
+Or open `lab/practice/aim/aim.html?kind=decoy` yourself, or start the window with `pwsh -STA -File lab\practice\aim\aim.ps1 -Kind odd`. Neither needs anything else.
+
+There is no record of this test in `results/` yet.
+
+What to know about these numbers:
+
+- They depend on the PC and on what else it is doing. Compare two assistants only on one PC, one right after the other, and more than once. Nobody has done that with TerpPilot and another program yet.
+- `python lab\aim.py check FILE` counts the hits, the misses, the wrong presses and the middle time again from the thirty single targets in the record. The web page's record also says how many presses a script inside the page made. A person's press or a program's real click is not one of those.
+- It is practice, not a game. TerpPilot does not play where other people play too, and does not touch programs that are games.
 
 ## A second set, kept out of tuning
 
@@ -140,5 +189,27 @@ What it does not do: the windows are the same as in the first set, and 12 jobs g
 - The windows are small and clean. Real programs are fuller, and real pages change. Expect lower numbers there.
 - Nothing here is painted, dragged, or drawn. Windows without readable controls, drag and drop, and long jobs over many programs are not tested.
 - The people who made TerpPilot made this test. The tasks were finished before any model was run on them, and everything it got wrong is in the results. But they know what it can do, and that shapes what they think of. Tasks from others are welcome: `lab/practice/tasks.py` is one list, and each entry says in plain words what has to be true at the end.
-- One screen, one Windows language, one time each. How it does on a small laptop or in another language is not tested.
-- No other assistant has taken it yet. The two ways to run one were only tried with small stand-ins.
+- The records that name a PC come from two, both with a large screen and Windows in English. How it does on a small laptop or in another language is not tested.
+- No other finished assistant has taken it yet. `command` has been used for [three small models](MODELS.md#small-models-under-7b-25-december-2026) that work from pictures. `hand` was only tried with a stand-in.
+
+## Said the way people say it
+
+`lab/bench.py` asks whether the job got done. This one asks something earlier: what happens in the first moment after somebody has spoken? 800 requests in 20 areas, from sound and timers to mail, games, German, Spanish and French, were written by 20 Claude agents who had been given a list of what TerpPilot can do, and not its code, its rules or its tests. 279 of them need thought, and many of those are traps: they hold the words of a command and mean something else ("remind me why we stopped using Slack"). The other 521 are plain commands.
+
+```powershell
+.venv\Scripts\python lab\everyday_test.py
+.venv\Scripts\python lab\everyday_test.py show timers
+```
+
+It needs no model, no window and no microphone. The real session runs with stand-ins for the hands, the screen and the planner. Each request ends as one of four:
+
+| | |
+|---|---|
+| at once | the right kind of thing was done without waiting for a model, and not its opposite |
+| planner | it was handed to the model. That is right for what needs thought, and only slower for the rest. Sometimes the first half was already begun: the last line says how often, and `show` lists them, because nobody has labelled whether that half was right |
+| WRONG | something was done at once, and it was not what was meant |
+| lost | nothing was done and nobody was asked |
+
+The percentage is the plain commands done at once, out of the 521. It says how much works without a wait, and not how many requests end well: what the model makes of the others is not measured here, and neither is whether a deed works on a real PC. "At once" means the right kind, the right direction, and the one word or number that a label names. A second mistake in the same request can still slip through, so read `show all` as well.
+
+The labels are the opinion of the agents who wrote them, and no native speaker has checked the other languages. A rule that is written to please one row makes the number worth less: look at the kind of sentence, not at the sentence. `keep` writes the score down in `lab/everyday/score.json`, and from then on nothing that was right may become wrong.

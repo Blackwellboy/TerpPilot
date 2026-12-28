@@ -1,0 +1,10 @@
+name = "Craigslist"
+says = ["craigslist", "craigs list"]
+site = ["craigslist.org"]
+tried = false
+sources = ["https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json"]
+
+[[find]]
+say = ["for sale", "listings"]
+url = "https://www.craigslist.org/search/sss?query={}"
+main = true

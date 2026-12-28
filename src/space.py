@@ -250,24 +250,39 @@ class Twins:
     def mark(self, path, whole):
         """A number that only the same content has. whole: from all of it, else from its beginning and end."""
         s = os.stat(path)
-        key = path, s.st_size, s.st_mtime_ns, whole
+        key = path, s.st_size, s.st_mtime_ns, s.st_dev, s.st_ino, whole
         if key not in self.known:
-            h = hashlib.sha256()
-            with open(path, "rb") as f:
-                if not whole:
+            if whole or s.st_size <= self.ENDS:
+                self.known[key] = undo.file_digest(path, lambda: self.halt)
+            else:
+                h = hashlib.sha256()
+                with open(path, "rb") as f:
                     h.update(f.read(1 << 16))
                     f.seek(max(0, s.st_size - (1 << 16)))
-                while piece := f.read(1 << 20):
-                    if self.halt:
-                        raise OSError("stopped")
-                    h.update(piece)
-            self.known[key] = h.digest()
+                    h.update(f.read(1 << 16))
+                self.known[key] = h.digest()
         return self.known[key]
 
+    def current(self, path):
+        """A decision to recycle needs a new read, even after a scan with a cache hit."""
+        before = tidy.file_mark(path)
+        if before and not self.halt:
+            try:
+                digest = undo.file_digest(path, lambda: self.halt)
+                if before == tidy.file_mark(path):
+                    return before, digest
+            except OSError:
+                pass
+
     def same(self, a, b):
-        """Are both still what was compared? Without reading them again."""
-        a, b = (s and self.known.get((p, *s[:2], s[0] > self.ENDS)) for p, s in ((a, stamp(a)), (b, stamp(b))))
-        return bool(a) and a == b
+        """Both still match the bytes that earned them a place on the card."""
+        left, right = tidy.file_mark(a), tidy.file_mark(b)
+        if not left or not right:
+            return False
+        expected = self.known.get((a, *left, left[0] > self.ENDS))
+        return (expected is not None and expected == self.known.get((b, *right, right[0] > self.ENDS))
+                and self.current(a) == (left, expected) and self.current(b) == (right, expected)
+                and left == tidy.file_mark(a) and not self.halt)
 
     def split(self, group, whole):
         out = collections.defaultdict(list)
@@ -592,12 +607,17 @@ class Space:
             plan.append((p, n, first))
         more = f" {some(len(out) - len(plan), 'more file')} can go after these; ask again." if len(out) > len(plan) else ""
         twice = all(first for _, _, first in plan)
-        name, total, before = f"{len(plan):,} cop{'y' if len(plan) == 1 else 'ies'}" if twice else some(len(plan)), size(sum(n for _, n, _ in plan)), {p: stamp(p) for p, _, first in plan if not first}
+        name, total = f"{len(plan):,} cop{'y' if len(plan) == 1 else 'ies'}" if twice else some(len(plan)), size(sum(n for _, n, _ in plan))
         if why := system.past_bin([p for p, _, _ in plan]):
             return f"I found {name}, {total}, but {why}, so {'it' if len(plan) == 1 else 'they'} would be gone for good. I left everything where it is.{more}{late}"
+        before = {p: self.twins.current(p) for p, _, first in plan if not first}
+        if self.halt:
+            return "Stopped. I only looked, nothing has changed."
         if not self.host.approve(f"Put {name} in the Recycle Bin, {total}" + "; one of each stays" * twice, "", many=lines):
             return f"I found {name}, {total}. I left everything where it is.{more}{late}"
-        go = [p for p, _, first in plan if (self.twins.same(p, first) if first else stamp(p) and stamp(p) == before[p])]         # the question can have waited for minutes
+        reasons, end = dict(junk), time.perf_counter() + 3
+        go = [p for p, _, first in plan if not self.halt and (self.twins.same(p, first) if first else
+              before[p] and self.twins.current(p) == before[p] and tidy.still_spare(p, reasons[p], before[p][0], end))]
         with s.noting(step, "deleted copies", plan=[["bin", p] for p in go]) as did:
             s.bin(go, did, lambda: self.halt)
         s.files.dirty |= {os.path.dirname(p) for p in go}
@@ -698,12 +718,3 @@ def plain(name):
 
 def wants_on(step):
     return str(step.get("to") or "off").casefold() in ("on", "true", "enable", "start")
-
-
-def stamp(path):
-    """What is different when a file was changed. Nothing when it is gone."""
-    try:
-        s = os.stat(path)
-        return s.st_size, s.st_mtime_ns
-    except OSError:
-        return None

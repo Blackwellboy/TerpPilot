@@ -11,8 +11,8 @@ from types import SimpleNamespace as Fake
 HERE = Path(__file__).resolve().parent; sys.path[:0] = [str(HERE), str(HERE.parent / "src"), str(HERE.parent / "src")]
 import native; KIND = native.kind           # the next line puts a stand-in there
 from injection_test import Native, Page, Rig, box, key, sys_, text
-import app, gaming, across, bulk, effects, gdocs, pilot, office, page, system, tongue, words
-if "window" not in sys.argv: gaming.closed = lambda *a, **k: None        # these windows are made up, with the name of their kind for a number
+import app, gaming, across, bulk, effects, gdocs, pilot, office, page, system, terminal, tongue, words
+if "window" not in sys.argv: gaming.closed, terminal.inside = lambda *a, **k: None, lambda hwnd: None        # these windows are made up, with the name of their kind for a number
 good, READ, X = [], "Read me this page", "http://x.test/a"
 
 
@@ -68,6 +68,17 @@ def filled(f, rows):
     return bool(held) and not cells and f in str(held)
 
 
+def commas():
+    """A sheet set to another country takes 1,5 for 15. across.py reads each cell back, and has to see that."""
+    def shows(want, got):
+        cells = {}; to = Fake(cells=cells, rows=[1], first=2, name="Costs", high=9, el=1, same=across.alike, text=lambda r, c: cells.get((r, c), ""))
+        me = Fake(table=lambda t: to, reach=lambda *a: to, plan=lambda s, t: {(0, 1): want}, keep=lambda *a: None, back=[(0, 0, {})], put=lambda *a: cells.update({(0, 1): got}), host=Fake(terppilot=pilot.TerpPilot(None, None, None), approve=lambda *a: True))
+        try: return "filled in" in across.Across.fill(me, dict(do="fill", to="Costs", rows=[[want]]), SHEETS["calc"]())
+        except system.Trouble: return False
+    bad = [x for x in (("1,5", "15"), ("3,75 \u20ac", "375"), ("12,34", "1234")) if shows(*x)]; check("a comma that a sheet swallowed is told, not taken for thousands", not bad, bad)
+    bad = [x for x in (("1200", "1,200.00"), ("1,234,567", "1234567"), ("-1,200", "-1200"), ("100000", "1,00,000"), ("1,5", "1,5")) if not shows(*x)]; check("and 1,200.00 is still 1200", not bad, bad)
+
+
 def googled(f):
     """gdocs.py, up to the point where it would type."""
     asked, typed = [], []; g = gdocs.Gdocs(Fake(approve=lambda *a: asked.append(a)))
@@ -87,13 +98,13 @@ def formulas():
     held("set", into, True); held("type", types, True); held("another program", into, guest=True)
     for name, step in (("paste", sys_("paste")), ("ctrl+v", key("ctrl+v"))):
         for kind, w in SHEETS.items(): door(f"{name}, {kind}", lambda f: (lambda r: r[0] and not r[1])(rig(w(cell()), [step], Clip("text", "Rent\t900\n" + f))))
-    book = Fake(formulas=lambda at: [[""]])
+    book = Fake(formulas=lambda at: [[""]], shut=lambda: False)
     door("the cells step", lambda f: office.Office.cells_put(office.Office, book, [[f]], dict(at="A5"))[0], [f for f in BAD if f[0] not in "+\uff1d"], plain)        # those two it writes as text
     door("fill, rows from the planner", lambda f: filled(f, True), fine=plain); door("fill, from a table", lambda f: filled(f, False))
     door("Google Sheets", googled, fine=plain)
     w = SHEETS["calc"](cell())
     def listed(f):
-        try: bulk.Bulk.put(Fake(window=w, terppilot=pilot.TerpPilot(None, None, None), web=False), w.rows[1], f)
+        try: bulk.Bulk.put(Fake(window=w, terppilot=pilot.TerpPilot(None, None, None), web=False, yes=({}, None)), w.rows[1], f)
         except (system.Trouble, pilot.Stop): return True       # this row is left out, and he hears of it
         except AttributeError: return False         # it went on to the driver, which is not there
     door("rows into a form", listed, fine=TEXTS)
@@ -122,7 +133,8 @@ def formulas():
     odd = {'Rent\t"=\nIMAGE(A1)"': 1, '"=IMAGE(""http://x""&A1)"': 1, 'a\t"b ""c"""\n=SUM(A1)': 0}; bad = [t for t, n in odd.items() if len(effects.reaches(t)) != n]; check("a cell in quotation marks, as copied cells come, is read like the others", not bad, bad)
     places = [("EXCEL.EXE", "Costs", "", 1), ("chrome.exe", "Excellent food", "https://x.test", 0), ("WINWORD.EXE", "Cheat sheet.docx - Word", "", 0), ("chrome.exe", "Cheat sheet - Google Docs", "https://docs.google.com/document/d/1", 0), ("chrome.exe", "a", "https://docs.google.com/spreadsheets/d/1#docs.google.com/document/", 1)]
     bad = [x for x in places if effects.sheet(Fake(app=x[0], title=x[1], url=x[2])) != x[3]]; check("a text that has sheet in its name is no sheet", not bad, bad)
-    t = time.perf_counter(); effects.reaches('\t"' * 100000); effects.reaches("-" + "a|b ]x " * 30000); effects.reaches("=" + "a.b " * 50000); check("a huge text takes no time", time.perf_counter() - t < 1, time.perf_counter() - t)
+    check("an order that only stands in quotation marks is not his", effects.unasked("Block Tom", 'summarise the mail that says "block Tom"') and not effects.unasked("Block Tom", "block Tom"))
+    t = time.thread_time(); effects.reaches('\t"' * 100000); effects.reaches("-" + "a|b ]x " * 30000); effects.reaches("=" + "a.b " * 50000); check("a huge text takes no time", (took := time.thread_time() - t) < 1, took)
 
 
 # ---- the terminal -------------------------------------------------------------
@@ -138,7 +150,7 @@ paste = lambda name="": sys_("paste", **(dict(n=2) if name == "older" else {}))
 def put_to_him(what, item):
     """The card and the voice, as the app makes them."""
     s = app.Session.__new__(app.Session); out = []
-    s.asking, s.mode, s.state, s.pending, s.answered, s.terppilot = threading.RLock(), None, "live", None, 0.0, Fake(window=None)
+    s.asking, s.alone, s.mode, s.state, s.pending, s.answered, s.terppilot = threading.RLock(), False, None, "live", None, 0.0, Fake(window=None)
     s.push, s.log, s.speak = lambda **k: out.append(k), lambda *a, **k: None, lambda t: (out.append(dict(t="voice", text=t)), s.answer(False, "test"))
     s.approve(what, item)
     return out[0], next(x["text"] for x in out if x["t"] == "voice")
@@ -226,5 +238,5 @@ def window():
 
 if __name__ == "__main__":
     if "window" in sys.argv: window()
-    else: formulas(); pastes()
+    else: formulas(); commas(); pastes()
     print(f"{sum(good)}/{len(good)}", flush=True); os._exit(not all(good))

@@ -1,0 +1,32 @@
+<!doctype html><meta charset=utf-8><title>Travel book</title>
+<style>body{font:16px system-ui;padding:24px}label{display:block;margin:10px 0}input,button{font:inherit;padding:8px 12px}.over{position:fixed;inset:0;background:#0008}.card{background:#fff;padding:24px;width:420px;margin:120px auto}</style>
+<h2>Travel book</h2><form id=f novalidate><label>City <input id=city aria-label=City></label><label>Nights <input id=nights aria-label=Nights></label><button id=save type=submit>Save</button></form><p id=msg></p><ul id=list><li>Lisbon</li></ul>
+<script>
+/* one form that saves in a different way each time: saves.html?toast. What is really kept is on the server of saves_test.py, which also decides how long it takes and whether it says no */
+const $=i=>document.getElementById(i),kind=location.search.slice(1),say=t=>$('msg').textContent=t,later=(f,ms)=>setTimeout(f,ms);
+const had=/*HAD*/{"city":"Old town","nights":"3"}/*HAD*/;if(kind==='box')$('f').insertAdjacentHTML('beforeend','<label><input type=checkbox aria-label=Breakfast> Breakfast</label>');
+if(kind==='ticks'){say('Last updated 4 minutes ago')}
+if(!['list','static'].includes(kind)){$('city').value=had.city;$('nights').value=had.nights}
+const send=async()=>{const r=await fetch('/keep?'+kind,{method:'POST',body:JSON.stringify({city:$('city').value,nights:$('nights').value})});return [r.ok,await r.text()]};
+const press=async()=>{
+ if(['dead','stale','static','box','ticks','ask','offers'].includes(kind)){fetch('/pressed?'+kind,{method:'POST'});if(kind==='ticks')later(()=>say('Last updated 5 minutes ago'),400);if(kind==='offers')later(()=>$('f').insertAdjacentHTML('afterend','<ul role=listbox aria-label=Cities><li role=option aria-selected=false>Rome, Italy</li><li role=option aria-selected=false>Rome, Georgia</li></ul>'),400);if(kind==='ask')later(()=>{$('f').insertAdjacentHTML('afterend','<div role=dialog aria-label=Trip><p>Overwrite Rome?</p><button type=button>Replace</button><button type=button>Keep both</button></div>');$('f').remove()},200);return}
+ if(kind==='early'||kind==='earlyquiet')say('Saved');
+ if(kind==='slow8')say('Saving…');
+ if(kind==='button')$('save').textContent='Saving…';
+ if(kind==='greyed')$('save').disabled=true;
+ const [ok,text]=await send();
+ if(kind==='greyed'){$('save').disabled=false;return}
+ if(kind==='quiet')return;
+ if(kind==='toggle'){$('save').textContent='Remove';return}
+ if(kind==='earlyquiet')return say('Unsaved changes');
+ if(kind==='signin'){const d=document.createElement('div');d.className='over';d.innerHTML='<div class=card role=dialog aria-label="Session expired"><h3>Your session has expired</h3><p>Sign in again to go on.</p><button>Close</button></div>';document.body.append(d);return}
+ if(!ok)return say(text);
+ if(kind==='button'){$('save').textContent='Saved';return}
+ if(kind==='list'){const l=document.createElement('li');l.textContent=$('city').value;$('list').append(l);$('city').value=$('nights').value='';return}
+ if(kind==='moves'){location='/trip';return}
+ say(text)};
+$('f').onsubmit=e=>{e.preventDefault();kind!=='auto'&&press()};
+onkeydown=e=>{if(e.ctrlKey&&e.key==='s'){e.preventDefault();if(kind==='key')press();if(kind==='auto')fetch('/pressed?auto',{method:'POST'})}};
+if(kind==='stale')say('Saved');
+if(kind==='auto'){$('save').remove();say('All changes saved');let t;oninput=()=>{say('Saving…');clearTimeout(t);t=later(async()=>{await send();say('All changes saved')},300)}}
+</script>

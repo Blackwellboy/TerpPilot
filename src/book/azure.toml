@@ -1,0 +1,46 @@
+name = "Azure portal"
+says = ["azure", "azure portal", "microsoft azure"]
+site = ["portal.azure.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/MicrosoftDocs/azure-docs/main/articles/cost-management-billing/understand/download-azure-invoice.md",
+  "https://raw.githubusercontent.com/MicrosoftDocs/azure-docs/main/articles/cost-management-billing/cost-management-billing-overview.md",
+  "https://raw.githubusercontent.com/MicrosoftDocs/azure-docs/main/articles/cost-management-billing/manage/cancel-azure-subscription.md",
+  "https://raw.githubusercontent.com/MicrosoftDocs/azure-docs/main/articles/storage/common/storage-account-recover.md",
+  "https://raw.githubusercontent.com/MicrosoftDocs/azure-docs/main/articles/azure-functions/migration/migrate-plan-consumption-to-flex.md",
+  "https://raw.githubusercontent.com/MicrosoftDocs/azure-docs/main/articles/azure-functions/ip-addresses.md",
+  "https://raw.githubusercontent.com/MicrosoftDocs/azure-docs/main/articles/app-service/configure-authentication-api-version.md",
+]
+note = "All resources of one type: portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/ and the type, such as Microsoft.Storage%2FStorageAccounts. Stopping a virtual machine or an app takes it away from whoever is using it."
+
+[[place]]
+say = ["subscriptions", "subscription list"]
+url = "https://portal.azure.com/#blade/Microsoft_Azure_Billing/SubscriptionsBlade"
+
+[[place]]
+say = ["cost management", "costs"]
+url = "https://portal.azure.com/#view/Microsoft_Azure_CostManagement/Menu"
+
+[[place]]
+say = ["billing", "billing accounts"]
+url = "https://portal.azure.com/#view/Microsoft_Azure_GTM/ModernBillingMenuBlade"
+
+[[place]]
+say = ["storage accounts", "storage account list"]
+url = "https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/Microsoft.Storage%2FStorageAccounts"
+
+[[place]]
+say = ["app registrations", "registered apps"]
+url = "https://portal.azure.com/#blade/Microsoft_AAD_RegisteredApps/ApplicationsListBlade"
+
+[[place]]
+say = ["resource graph explorer", "resource graph"]
+url = "https://portal.azure.com/#view/HubsExtension/ArgQueryBlade"
+
+[[place]]
+say = ["resource explorer"]
+url = "https://portal.azure.com/#view/Microsoft_Azure_Resources/ResourceExplorer.ReactView"
+
+[[place]]
+say = ["help and support", "support"]
+url = "https://portal.azure.com/#view/Microsoft_Azure_Support/HelpAndSupportBlade/~/overview"

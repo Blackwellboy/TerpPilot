@@ -1,0 +1,30 @@
+# Only what is the same in 1.2.2 and in the coming 1.3.
+name = "LMMS"
+exe = ["lmms.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/LMMS/lmms/v1.2.2/src/gui/MainWindow.cpp",
+  "https://raw.githubusercontent.com/LMMS/lmms/master/src/gui/MainWindow.cpp",
+  "https://raw.githubusercontent.com/LMMS/lmms/master/cmake/nsis/CMakeLists.txt",
+]
+note = "The keys for the inner windows differ: in 1.2 f5 to f11 are Song Editor, Beat+Bassline Editor, Piano Roll, Automation Editor, FX Mixer, Project Notes and Controller Rack; in the 1.3 test versions ctrl+1 to ctrl+7, with Controller Rack on 6 and Project Notes on 7, and f11 is full screen. Such a key hides the window when it is in front already."
+
+[[do]]
+say = ["export the song", "export this song", "export my song"]
+keys = "ctrl+e"
+told = "Opened the box for exporting the song"
+
+[[do]]
+say = ["export the tracks", "export all tracks", "export each track"]
+keys = "ctrl+shift+e"
+told = "Opened the box for exporting the tracks"
+
+[[do]]
+say = ["export midi", "export the song as midi"]
+keys = "ctrl+m"
+told = "Opened the box for exporting MIDI"
+
+[[do]]
+say = ["save as new version", "save a new version", "save this as a new version"]
+keys = "ctrl+alt+s"
+told = "Saved a new version, or asked for a name if it had none"

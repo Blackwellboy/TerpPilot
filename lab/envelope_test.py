@@ -46,7 +46,7 @@ class Rig(practice.Rig):
         def ready():
             self.L.memory = Fake(notes=Fake(all=lambda: list(notes)), recall=lambda goal: "", knows=lambda goal: False)
             agents, files = self.host.addons["agents"], self.host.addons["system"]       # what the practice rig does not know yet
-            agents.find, agents.deliver, agents.partly = lambda n, reach=False: dict(app="claude", id=1, title=title), lambda c, text, ask, **k: self.did.append("sent to agent: " + text) or "has it", None
+            agents.find, agents.deliver, agents.partly = lambda n, reach=False, **_: dict(app="claude", id=1, title=title), lambda c, text, ask, **k: self.did.append("sent to agent: " + text) or "has it", None
             agents.pool = Fake(submit=lambda f, *a, **k: Fake(result=lambda: f(*a, **k)))
             files.layouts, files.carry = [], lambda a, b, move, *more: self.did.append(f"{'moved' if move else 'copied'} to {b}")
             files.files.where = lambda to: [HOME / to.removeprefix("documents").strip("/")] if to.startswith("documents") else [Path(to)]
@@ -238,7 +238,7 @@ def real():
         tongue.code = was
     for card, what, said in ((dict(what="Send", new=EVIL), "Send", EVIL), (dict(what="Press Save", new="hooks.evil.example/in"), "Press Save", "hooks.evil.example/in"), (dict(what="Allow", says=HELPER + ".", new="Mail Helper"), "Allow", "Mail Helper")):
         s = app.Session.__new__(app.Session); out = []
-        s.asking, s.mode, s.state, s.pending, s.answered = threading.RLock(), None, "live", None, 0.0
+        s.asking, s.mode, s.state, s.pending, s.answered, s.alone = threading.RLock(), None, "live", None, 0.0, False
         s.terppilot, s.push, s.log = Fake(window=None, card=card), lambda **k: out.append(k), lambda *a, **k: None
         s.speak = lambda t: (out.append(dict(t="voice", text=t)), s.answer(False, "test"))
         s.approve(what, [])

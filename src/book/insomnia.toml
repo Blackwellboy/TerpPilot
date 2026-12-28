@@ -1,0 +1,60 @@
+name = "Insomnia"
+exe = ["insomnia.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/Kong/insomnia/develop/packages/insomnia-data/common-src/hotkeys.ts",
+  "https://raw.githubusercontent.com/Kong/insomnia/develop/packages/insomnia/electron-builder.config.js",
+]
+note = "ctrl+enter, ctrl+r and f5 all send the open request: never use them to refresh. Before sending, check the method, the address and the environment."
+
+[[do]]
+say = ["open the quick search", "find a request", "switch to another request"]
+keys = "ctrl+p"
+told = "Opened the quick search"
+
+[[do]]
+say = ["go to the url", "edit the url", "go to the request url"]
+keys = "ctrl+l"
+told = "Went to the address of the request"
+
+[[do]]
+say = ["edit the environment", "show the environment editor", "edit the environments"]
+keys = "ctrl+e"
+told = "Opened the environment editor"
+
+[[do]]
+say = ["switch the environment", "change the environment", "choose the environment"]
+keys = "ctrl+shift+e"
+told = "Opened the choice of environment"
+
+[[do]]
+say = ["change the http method", "change the request method"]
+keys = "ctrl+shift+l"
+told = "Toggled the list of HTTP methods"
+toggle = true
+
+[[do]]
+say = ["toggle the request history", "toggle the response history"]
+keys = "ctrl+shift+h"
+told = "Toggled the request history"
+toggle = true
+
+[[do]]
+say = ["generate code", "generate client code", "show the request as code"]
+keys = "ctrl+shift+g"
+told = "Opened the code for this request"
+
+[[do]]
+say = ["edit the cookies", "show the cookies", "manage the cookies"]
+keys = "ctrl+k"
+told = "Opened the cookies"
+
+[[do]]
+say = ["create an http request", "create a new request", "make a new request"]
+keys = "ctrl+alt+n"
+told = "Created a new request"
+
+[[do]]
+say = ["create a new folder", "make a new folder"]
+keys = "ctrl+shift+n"
+told = "Opened the box for a new folder"

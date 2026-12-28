@@ -1,0 +1,10 @@
+name = "AliExpress"
+says = ["aliexpress", "ali express"]
+site = ["www.aliexpress.com"]
+tried = false
+sources = ["https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json"]
+
+[[find]]
+say = ["products", "items"]
+url = "https://www.aliexpress.com/wholesale?SearchText={}"
+main = true

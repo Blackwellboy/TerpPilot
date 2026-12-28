@@ -3,6 +3,7 @@
     python lab/bin_test.py          with settings of its own beside those of Windows. Nothing goes into your Recycle Bin
 On GitHub's machines it switches the real one off and on as well, and looks where the files end up.
 """
+from here import LAB, ROOT, SCRATCH
 import os
 import shutil
 import subprocess
@@ -11,13 +12,12 @@ import time
 import winreg
 from pathlib import Path
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src"), str(Path(__file__).resolve().parent)]; sys.stdout.reconfigure(encoding="utf-8")
-import here         # noqa: E402
+sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src")]; sys.stdout.reconfigure(encoding="utf-8")
 import system       # noqa: E402
 from pc import Trouble          # noqa: E402
 
 k, REAL, TEST = system.k, system.BIN, "Software\\TerpPilotBinTest"
-AT, bad = Path(system.really_at(Path(here.SCRATCH) / "bin")), []
+AT, bad = Path(system.really_at(Path(SCRATCH + "/bin"))), []
 
 
 def check(what, good, more=""):

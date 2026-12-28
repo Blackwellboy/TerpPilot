@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8"><title>Shelf plan</title>
+<style>body{margin:0;font:16px/1.5 sans-serif;display:flex;height:100vh}nav{width:220px;overflow:auto;border-right:1px solid #999}main{flex:1;overflow:auto}table{width:4000px}li,p{margin:0;padding:8px}</style>
+<nav aria-label="Sections"><ul id="names"></ul></nav>
+<main aria-label="Plan"><table><tr id="wide"></tr></table><div id="text"></div></main>
+<script>
+document.querySelector("#names").innerHTML = Array.from({length: 120}, (_, i) => `<li>Shelf ${i + 1}</li>`).join("");
+document.querySelector("#wide").innerHTML = Array.from({length: 40}, (_, i) => `<td>Week ${i + 1}</td>`).join("");
+document.querySelector("#text").innerHTML = Array.from({length: 150}, (_, i) => i === 90 ? "<h2>Pricing</h2>" : `<p>Line ${i + 1} of the plan</p>`).join("");
+</script>

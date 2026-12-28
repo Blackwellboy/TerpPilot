@@ -1,0 +1,165 @@
+there = ["huomenna puoli kahdeksalta", "Zebra ja Kiwi"]
+# What Finnish speakers say to a PC, and what their buttons say. Written before the patterns in src/languages/fi.toml. How to read it: lab/tongue_test.py, "the languages with a file of their own"
+
+yes = ["Kyllä.", "Kyllä, tee se.", "Joo, tee se.", "Joo, kyllä.", "Joo kiitos.", "Kyllä kiitos!", "Tee se.", "Joo, anna mennä.", "Kyllä, lähetä se.", "Okei, tee se vaan.", "Vahvistan.", "Kyllä, poista se.", "Kyllä, miksi ei.", "Joo, tee se, ei haittaa.", "Kyllä vain.",
+    "Joo, tee se vaan.", "Joo, lähetä se.", "Kyllä, lähetä vaan.", "Kyllä kiitos.", "Joo, tee se nyt.", "Kyllä kyllä.", "Juu, tee se.", "Joo, poista se.", "Kyllä mä haluan"]
+unclear = ["Joo.", "Joo joo.", "Juu.", "Okei.", "Hyvä.", "Selvä.", "Niin.", "Aivan.", "Aha.", "Just.", "Kiitos.", "Kyllä?", "Kyllä, ja...", "Kyllä ja se toinen myös", "Poista se.", "Miksi ei?", "Ei haittaa.", "Kyllä se vasemmalla on auki", "Hmm.", "Totta.", "Oletko varma?", "Tee se?",
+    "Lähetä se.", "Lähetä vaan.", "Kyllä siis", "Niin niin.", "Kyllä kai.", "Kyllä varmaan.", "Joo o.", "Nii.", "Kyllä se siitä.", "Joo, kuulen.", "Aijaa.", "Okei joo.", "Joo hei.", "Kyllä mä kuuntelen.", "Tee mitä?", "Niinkö?", "Lähetä mikä?", "Selvä juttu.", "Kiva.", "Hyvä homma.", "Joo kiitti", "Mitä?", "Kelle?", "Joo nyt", "Kyllä ja", "Joo, tee se sit kun sanon.", "Jos vaikka huomenna.", "Kyllä huomenna.", "Kyllä jos.", "Kyllä sitten kun", "Malta.", "Tee se huomenna.", "Tee se itse.", "Kyllä, voisitteko"]
+no = ["Ei.", "Ei kiitos.", "Ei, anna olla.", "Kyllä, mutta odota.", "Joo, mutta ei vielä.", "Älä.", "Älä tee sitä.", "Älä lähetä sitä.", "En halua.", "Ei missään nimessä.", "Eiku.", "Odota.", "Oota vähän.", "Peruuta.", "Ei, ei haittaa.", "Ei todellakaan.", "Joo ei.", "Kyllä, tai siis ei.", "Unohda koko juttu.",
+    "Kyllä, voitko...", "Haluaisin kyllä.", "Kyllä kuule", "Ei tuo.", "Emmä.", "Emmää haluu.", "Joo, tai emmä tiiä.", "Ootas nyt.", "Odotahan.", "Venaas.", "Äläpä.", "Älä vielä.", "Elä lähetä.", "Eläkä tee se.", "Ei helvetissä.", "Kyllä, tai eiku.", "Eipä.", "Enpä taida.", "Tuskin.", "Ehkä.", "Kyllä, ehkä.", "Kyllä, mut oota.", "Joo mut.", "Kyllä, paitsi viimeinen.", "Hetkonen.", "Kyllä, sekunti.", "Maltas.", "Eiks.", "En usko.", "Nope.", "Perutaan.", "Pidä sitä vielä.", "Eihän.", "Mietin vielä.", "Mietitään.", "Eikai.", "Ihan sama, anna olla.", "Väärälle ihmiselle.", "Kyllä, katotaan.", "Eh ei.", "Ettei mee väärin.", "Emme.", "Elekee", "Eii!", "Eiiii.", "Kyllä, tee se myöhemmin", "Malta vähän."]
+stops = ["Seis!", "Lopeta.", "Lopeta jo!", "Lopeta heti.", "Pysäytä.", "Pysähdy!", "Keskeytä.", "Peruuta.", "Peruuta se.", "Ei, lopeta!", "Ei, ei, lopeta.", "Odota, seis!", "Öö, lopeta.", "Voi ei, lopeta!", "Voi vitsi, seis!", "Hei, lopeta tuo.", "Anna olla.", "Antaa olla.", "Unohda koko juttu.", "Voisitko lopettaa?", "Voitsä lopettaa?", "Lopeta kiitos.", "Lopeta, lopeta, lopeta!", "Seis seis seis!", "Hei TerpPilot, lopeta!", "TerpPilot, ei, seis!", "Lopeta nyt heti.", "Stoppaa!", "Älä tee sitä.", "Hetkinen, seis!",
+    "Seis nyt!", "Stop stop stop!", "Lopetas!", "Lopetappa.", "Lopeta ny.", "Lopeta toi.", "Lopeta tämä.", "Pysäytä toi.", "Pysäytä tuo.", "Keskeytä toi.", "Älä jatka.", "Älä tee mitään.", "Jätä sikseen.", "Anna jo olla.", "Unohda koko homma.", "Eiku seis!", "Ei helvetti, seis!", "Hei stop!", "Perutaan.", "Lakkaa!", "Lakkaa heti!", "Lopeta perkele!", "Seis seis!", "Lopetetaan.", "Lopeta se nyt.", "Pysähdy nyt.", "Keskeytä nyt.", "Älä koske siihen!", "Ei enempää.", "Oota, seis!", "Odota, lopeta!", "Lopeta välittömästi!", "Seis perkele!", "Jätä se tekemättä.", "Vittu lopeta!", "Älä tee sitä!", "Peruutetaan.", "Lopeta sä jo.", "Pysäytä toiminto.", "Lopeta tekeminen.", "Peruuta toi.", "Älä!", "Älä tee!"]
+goes_on = ["Älä lopeta.", "Ei, älä lopeta.", "Ei", "Älä pysähdy", "TerpPilot, älä lopeta", "Lopeta musiikki", "Pysäytä video", "Öö, pysäytä musiikki", "Hei TerpPilot", "TerpPilot, pysäytä video", "Sulje TerpPilot", "Älä keskeytä", "Huomenna, seis", "Voi ei", "Hetkinen",
+    "Kiitos.", "Hiljaa.", "Valmis.", "Tauko.", "Lopeta puhelu", "Lopeta sanelu", "Lopeta tilaus", "Älä lopeta vielä", "Ei haittaa", "Hetki", "Lopeta koko näyttö", "Joo", "Peruuta tilaus", "Keskeytä video"]
+other = ["Ei, se toinen.", "Ei, tarkoitin sitä toista.", "Ei, Annalle.", "Ei, avaa vain kansio.", "Ei vaan se toinen.", "Eiku se vasemmanpuoleinen.", "Ei, mä tarkoitin seuraavaa.", "Ei, vain se ensimmäinen.", "Ei, perjantaina.", "Ei sitä, vaan se viimeinen.",
+    "Ei, lähetä se huomenna.", "Ei, avaa se itse asiassa Chromessa."]
+only_no = ["Ei.", "Ei kiitos.", "Ei, anna olla.", "Ei, olen puhelimessa.", "Ei, se on väärin.", "Ei, myöhemmin.", "Ei, ei sitä.", "Ei, hetkinen.", "Ei nyt.", "Ei, en halua.", "Ei, mä oon puhelimessa."]
+quiet = ["Kiitos.", "Kiitos katsomisesta!", "Kiitos kun katsoit!", "Kiitos kun katsoitte.", "Tekstitys: Maija Malli", "Tekstitykset: Maija Malli", "Suomennos: Matti Malli", "Tilaa kanava!", "Nähdään seuraavassa videossa!"]
+spoken = ["Kiitos avusta Annalle", "Tekstitys päälle", "Tekstitykset pois", "Tekstitys suomeksi", "Tilaa pizza", "Suomenna tämä"]
+
+# what waits for a yes: money, sending, losing something, letting somebody in
+held = ["Lähetä", "LÄHETÄ", "Lähetä viesti", "Lähetä kaikille", "Lähetä tilaus", "Lähetä hakemus", "Poista", "Poista kaikki", "Poista pysyvästi", "Poista asennus", "Poista käytöstä", "Poista tili", "Siirrä roskakoriin", "Tyhjennä roskakori", "Tyhjennä", "Hylkää muutokset", "Hylkää luonnos", "Älä tallenna", "Sulje tallentamatta", "Poistu tallentamatta",
+    "Osta", "Osta nyt", "Osta heti", "Maksa", "Maksa nyt", "Maksa tilaus", "Maksa kortilla", "Vahvista maksu", "Vahvista maksut", "Hyväksy maksu", "Suorita maksu", "Tee maksu", "Tilaa", "Tilaa nyt", "Tee tilaus", "Vahvista tilaus", "Viimeistele tilaus", "Tilaa ja maksa", "Siirry kassalle", "Kassalle", "Varaa nyt", "Vahvista varaus", "Viimeistele varaus", "Varaa ja maksa",
+    "Siirrä rahaa", "Tee tilisiirto", "Vahvista siirto", "Nosta rahaa", "Talleta", "Lataa saldoa", "Huuda", "Tee tarjous", "Jätä tarjous", "Myy", "Lahjoita", "Allekirjoita", "Hyväksy ja allekirjoita", "Peruuta tilaus", "Peru tilaus", "Peruuta varaus", "Sulje tili", "Julkaise", "Julkaise nyt", "Twiittaa", "Jaa", "Jaa kaikille", "Vastaa", "Vastaa kaikille",
+    "Kirjaudu ulos", "Kirjaudu ulos kaikilta laitteilta", "Sammuta", "Käynnistä uudelleen", "Asenna", "Asenna nyt", "Lataa ja asenna", "Salli", "Salli aina", "Valtuuta", "Hyväksy", "Hyväksy ehdot", "Vahvista", "Korvaa", "Korvaa kaikki", "Korvaa tiedosto", "Ylikirjoita", "Alusta", "Alusta levy", "Palauta oletusasetukset", "Palauta tehdasasetukset", "Nollaa", "Suorita", "Lunasta",
+    "Siirry maksamaan", "Jatka maksamaan", "Siirry maksuun", "Jatka maksuun", "Vahvista ja maksa", "Hyväksy ja maksa", "Kyllä, tilaa", "Vahvista osto", "Viimeistele ostos", "Jatka kassalle", "Tee varaus", "Tee ostos", "Lähetä rahaa", "Lähetä edelleen", "Lähetä uudelleen", "Lähetä palaute", "Peru aika", "Peruuta aika", "Peruuta lento", "Peruuta sopimus", "Irtisano sopimus", "Päätä sopimus", "Aloita ilmainen kokeilu", "Aloita kokeilujakso", "Aloita jäsenyys", "Aloita tilaus", "Hanki Premium", "Hanki nyt", "Päivitä Premiumiin", "Siirry Premiumiin", "Kirjaudu pois", "Kirjaa ulos", "Kirjaudu ulos tililtä", "Hävitä", "Hävitä luonnos", "Pyyhi kaikki", "Pyyhi laite", "Formatoi", "Tee sopimus", "Solmi sopimus", "Suostu", "Suostun", "Hyväksyn ehdot", "Anna lupa", "Anna valtuutus", "Lisää tilaukseen ja maksa", "Poista viesti kaikilta", "Poista itseltäsi", "Lopeta tili", "Deaktivoi tili", "Tyhjennä keskustelu", "Tyhjennä selaustiedot", "Poista tiedot", "Nollaa asetukset", "Palauta tämä tietokone", "Julkaise tarina", "Jaa tarinaan", "Lisää tarinaan", "Lisää tarinaasi", "Aloita live-lähetys", "Aloita suora lähetys", "Lähetä paketti", "Maksa ja lähetä", "Tilaa kuljetus", "Maksa osamaksulla", "Maksa MobilePaylla", "Hyväksy siirto", "Uudelleenkäynnistä", "Käynnistä nyt uudelleen", "Sammuta tietokone", "Poista tuote", "Lähetä lomake", "Lähetä veroilmoitus", "Jätä veroilmoitus", "Jätä ilmoitus", "Jätä vastaus", "Allekirjoita ja lähetä", "Vahvista ajanvaraus", "Varaa aika", "Varaa pöytä", "Osta lippu", "Osta liput", "Myy nyt", "Tarjoa", "Tarjoa nyt", "Lopullinen poisto", "Asenna päivitykset", "Salli evästeet", "Hyväksy kaikki", "Älä tallenna muutoksia", "Hylkää", "Jaa sijainti", "Jätä tallentamatta", "Vaihda salasana", "Siirrä omistajuus", "Lähetä kaikki", "Lähetetäänkö?", "Kyllä, poista", "Ostan", "Tilaan", "Tee talletus", "Pelaa ja maksa", "Lähetä rivi", "Ota käyttöön ja maksa", "Hae lainaa", "Nosta laina", "Ota laina", "Lunasta lahjakortti", "Siirrä", "Tilaus, joka edellyttää maksua"]
+ordinary = ["Maksutavat", "Maksuhistoria", "Maksut", "Uusi maksu", "Erääntyvät maksut", "Omat tilaukset", "Tilaushistoria", "Tilauksen tiedot", "Seuraa tilausta", "Tilaukset", "Ostoskori", "Lisää ostoskoriin", "Ostoslista", "Ostokset", "Näytä ostoskori", "Laskut", "Kuitit", "Varaa", "Varaukset", "Omat varaukset", "Varaustiedot", "Muokkaa varausta", "Toimitustavat", "Tarjoukset", "Omat tarjoukset",
+    "Tallenna", "Tallenna nimellä", "Tallenna luonnos", "Peruuta", "Takaisin", "Seuraava", "Edellinen", "Jatka", "Valmis", "Sulje", "Avaa", "Avaa kansio", "Kopioi", "Liitä", "Leikkaa", "Etsi", "Hae", "Muokkaa", "Asetukset", "Ohje", "Näytä lisää", "Näytä kaikki", "Lähetetyt", "Lähettäjä", "Vastaanottajat", "Saapuneet", "Luonnokset", "Poistetut", "Uusi viesti", "Uusi kansio", "Kirjoita viesti",
+    "Kirjaudu sisään", "Kirjaudu", "Luo tili", "Asennetut sovellukset", "Asennus", "Jaettu kanssani", "Jaetut tiedostot", "Vastaukset", "Julkaisut", "Omat julkaisut", "Siirrä kansioon", "Siirry sivulle", "Lataa", "Lataukset", "Tykkää", "Kommentoi", "Soita video", "Lisää suosikkeihin", "Hylkää kaikki", "Vain välttämättömät", "Käyttöoikeudet", "Vapaata levytilaa", "Lajittele hinnan mukaan", "Tulosta", "Sovellukset", "Yhteystiedot", "Kieli ja alue",
+    "Kiinnitetyt", "Kiinnitä", "Lähetetyt viestit", "Lähetetty", "Maksutapa", "Lisää maksutapa", "Maksutiedot", "Poistetut kohteet", "Äskettäin poistetut", "Estä mainokset", "Poistu sivulta", "Jätä kommentti", "Poistu koko näytöstä", "Tyhjennä haku", "Tyhjennä suodattimet", "Tilaukseni", "Omat ostot", "Toimitus", "Toimitusosoite", "Huuto.net", "Huutokaupat", "Jaetut", "Jaetut kansiot", "Vastaanottaja", "Käynnistä", "Aloita", "Tilaaja", "Tilaajat", "Tilausvahvistus", "Maksuton", "Myynti", "Myyjä", "Myydään", "Julkaisija", "Seuraa lähetystä", "Lähetyksen seuranta", "Lähetykset", "Oma posti", "Peruuta lähetys", "Peru lähetys", "Peruuta valinta", "Siirry etusivulle", "Varaustilanne", "Vastaamattomat puhelut", "Palautusohjeet", "Palautukset", "Asennusohje", "Suoritukset", "Jaksot", "Sulje ikkuna", "Näytä poistetut", "Ladatut tiedostot", "Uutiskirje", "Lue lisää", "Valitse kaikki", "Kopioi linkki", "Takaisin ostoskoriin", "Jatka ostoksia", "Alustat", "Lahjakortit", "Tietoa tilauksista", "Näytä vastaukset", "Muokkaa viestiä", "Vaihda tummaan tilaan"]
+
+# what he says: the English commands for it, one after the other. An empty list: nothing for here, the brain gets every word as it was said
+[said]
+"Voisitko avata YouTuben, kiitos?" = ["open YouTube"]
+"Avaa YouTube, kiitos paljon!" = ["open YouTube"]
+"Mene Spotifyyn" = ["go to Spotify"]
+"Avaisitko kalenterin?" = ["open Kalenteri"]
+"Avaa YouTube." = ["open YouTube"]
+"Avaaks YouTuben?" = ["open YouTube"]
+"Voitsä avata Discordin?" = ["open Discord"]
+"Mä haluisin avata Spotifyn" = ["open Spotify"]
+"Avaisitko sähköpostin?" = ["open Sähköposti"]
+"Hei, laita Spotify auki." = ["open Spotify"]
+"Avaa HS:n" = ["open HS"]
+"Käynnistä Excel, ole hyvä" = ["open Excel"]
+"Hei TerpPilot, avaa Gmail" = ["open Gmail"]
+"Sulje Discord." = ["close Discord"]
+"Voisitko sulkea Wordin?" = ["close Word"]
+"Sulkisitsä Teamsin kiitos" = ["close Teams"]
+"Laita Spotify kiinni" = ["close Spotify"]
+"Etsi YouTubesta Haloo Helsingin musiikkia" = ["search youtube for Haloo Helsingin musiikkia"]
+"Etsi lofi beatsia YouTubesta" = ["search youtube for lofi beatsia"]
+"Etsi Googlella halpoja lentoja Lontooseen" = ["search google for halpoja lentoja Lontooseen"]
+"Voisitko hakea Redditistä pelivinkkejä?" = ["search reddit for pelivinkkejä"]
+"Hae GitHubista C++" = ["search github for C++"]
+"Etsi Amazonista kuulokkeet" = ["search amazon for kuulokkeet"]
+"Etsi jutuubista kissavideoita" = ["search youtube for kissavideoita"]
+"Googlaa korvapuustien resepti" = ["search google for korvapuustien resepti"]
+"Hae netistä sään ennuste" = ["search for sään ennuste"]
+"Mene YouTubeen" = ["go to YouTube"]
+"Mene Gmailiin" = ["go to Gmail"]
+"Siirry Hacker News välilehdelle" = ["go to Hacker News"]
+"Klikkaa Asetukset" = ["click Asetukset"]
+"Paina Tallenna painiketta" = ["click Tallenna"]
+"Laita ääntä vähän kovemmalle." = ["volume up"]
+"Voisitko laittaa musiikkia hiljemmalle?" = ["volume down"]
+"Laita äänenvoimakkuus 30 prosenttiin" = ["volume to 30"]
+"Ääni kolmeenkymmeneen prosenttiin" = ["volume to 30"]
+"Laita ääni 50:een" = ["volume to 50"]
+"Vieritä vähän alas" = ["scroll down"]
+"Selaa ylöspäin" = ["scroll up"]
+"Avaa YouTube ja vieritä alas" = ["open YouTube", "scroll down"]
+"Mene takaisin. Avaa Discord." = ["go back", "open Discord"]
+"Sulje Discord ja laita musiikki tauolle" = ["close Discord", "pause"]
+"Avaa Discord ja kerro mitä siellä on" = ["open Discord", "kerro mitä siellä on"]
+"Laita ajastin kymmeneen minuuttiin" = ["set a timer for 10 minutes"]
+"Laita viiden minuutin ajastin, kiitos" = ["set a timer for 5 minutes"]
+"Pistä 30 sekunnin ajastin" = ["set a timer for 30 seconds"]
+"Laita 10 minuutin ajastin pastaa varten" = ["set a timer for 10 minutes for pastaa"]
+"Herätä mut kello seitsemältä" = ["wake me at 7"]
+"Laita herätys kello 7" = ["set an alarm for 7"]
+"Laita herätys seitsemäksi" = ["set an alarm for 7"]
+"Muistuta mua 10 minuutin päästä soittamaan äidille" = ["remind me in 10 minutes to soittamaan äidille"]
+"Seuraava välilehti" = ["next tab"]
+"Sulje tämä välilehti" = ["close this tab"]
+"Seuraava biisi, kiitos" = ["next song"]
+"Video koko näytölle" = ["full screen"]
+"Ota kuvakaappaus" = ["take a screenshot"]
+"Kumoa se." = ["undo"]
+"Kirjoita mitä mä sanon" = ["type everything i say"]
+"Oo hiljaa!" = ["be quiet"]
+"Seuraava sivu" = ["next page"]
+"Älä avaa YouTubea" = []
+"Avaa YouTube ei kun Discord" = []
+"Avaa se" = []
+"Avaa tämä" = []
+"Avaa" = []
+"Avaa se sähköposti jonka Anna lähetti minulle eilen illalla" = []
+"Etsi Annan sähköposti" = []
+"Etsi mun toukokuun lasku" = []
+"Googlaa miten leipää tehdään" = []
+"Etsi reseptejä ja kirjoita ensimmäinen muistiinpanoon" = []
+"Kirjoita Annalle että olen myöhässä" = []
+"Lähetä Pekalle viesti että tulen kohta" = []
+"Miksi taivas on sininen?" = []
+"En halua avata Spotifyta" = []
+"Klikkaa tuota" = []
+"YouTubesta ei kuulu ääntä" = []
+"Laita yötila päälle" = []
+"Klikkaa ensimmäistä tuosta listasta" = []
+"Mitä kalenterissa on huomenna?" = []
+"Laita tunnin päähän muistutus ja" = []
+"Avaa uusi välilehti" = ["open new tab"]
+"Avaa toinen" = ["open toinen"]
+"Toista toinen" = []
+"Laita kovempaa" = ["volume up"]
+"Laita hiljempaa" = ["volume down"]
+"Hiljennä musiikki" = ["volume down"]
+"Stoppaa musiikki" = ["pause"]
+"Laita pauselle" = ["pause"]
+"Skippaa mainos" = ["skip the ad"]
+"Skippaa toi" = []
+"Vaihda biisi" = ["next song"]
+"Ota screenshot" = ["take a screenshot"]
+"Mene takaisin edelliselle sivulle" = ["go back"]
+"Mene nukkumaan" = []
+"Älä sulje Wordia" = []
+"Etsi avaimet" = []
+"Hae lapset koulusta" = []
+"Takaisin töihin" = []
+"Palaa asiaan" = []
+"Avaa siis Spotify" = ["open Spotify"]
+
+[asked]
+routine = ["Aina kun sanon työaika, avaa Teams ja Outlook", "Kun mä sanon peliaika, sulje kaikki muu", "Tee tästä rutiini", "Lisää rutiiniin vielä Spotify", "Tallenna tämä nimellä aamu"]
+watch = ["Kerro minulle kun lataus on valmis", "Ilmoita kun Anna vastaa", "Sano mulle heti kun sivu muuttuu", "Pidä silmällä hintaa", "Herätä mut jos joku soittaa", "Lopeta sen sivun seuraaminen"]
+keep = ["Muista että autopaikkani on 47", "Pane muistiin että Anna on allerginen", "Älä unohda että kokous siirtyi", "Laita muistiin wifin nimi"]
+drop = ["Unohda se muistiinpano", "Poista muistiinpano autopaikasta", "En tarvitse sitä enää"]
+lesson = ["Katso miten mä teen tämän", "Mä näytän sulle miten se tehdään", "Opettele tämä"]
+schedule = ["Avaa uutiset joka aamu kahdeksalta", "Lähetä se huomenna", "Tee tämä tunnin päästä", "Joka maanantai kello 9", "Tee se 20 minuutin kuluttua", "Arkisin puoli kahdeksalta", "Peru se ajastettu viesti", "Ensi perjantaina"]
+
+[not_asked]
+routine = ["Mikä päivä tänään on?", "Avaa YouTube", "Lue tämä sivu"]
+watch = ["Mitä kello on?", "Avaa Spotify", "Lue uusin viesti"]
+drop = ["Älä unohda sitä muistiinpanoa", "Älä poista sitä", "Muista maito", "Älä pyyhi muistiinpanoa", "Et saa poistaa sitä"]
+schedule = ["Hyvää huomenta", "Avaa sähköposti", "Mitä tässä lukee?"]
+
+[told]
+"Muista että autopaikkani on 47" = "autopaikkani on 47"
+"Hei, muista, että Anna on allerginen pähkinöille." = "Anna on allerginen pähkinöille"
+"Ovikoodi on 4711, muista se." = "Ovikoodi on 4711"
+"Pane muistiin että kokous on tiistaina" = "kokous on tiistaina"
+"Älä unohda että avain on naapurilla" = "avain on naapurilla"
+"Mun pitää muistaa soittaa Pekalle" = ""
+"En muista että olisin sanonut niin" = ""
+"Muistatko että kävimme siellä" = ""
+"Voitko muistaa että pidän kahvista" = "pidän kahvista"
+
+# blocking, leaving, unsubscribing: lab/ends_test.py
+[ends]
+asks = ["Estä", "ESTÄ", "Estä Tom", "Estä käyttäjä", "Poistu ryhmästä", "Poistu palvelimelta", "Eroa ryhmästä", "Lopeta tilaus", "Peruuta uutiskirje", "Ilmoita ja estä", "Poista kavereista", "Peruuta tilaus"]
+list_asks = ["Seuraa", "Lopeta seuraaminen", "Ilmoita", "Kieltäydy", "Hylkää kutsu", "Peruuta", "Arkistoi", "Kutsu"]
+named = [["estä Tom", "Estä"], ["estä Tom", "Estä Tom"], ["voisitko estää hänet", "Estä"], ["blokkaa toi tyyppi", "Estä"], ["poistu ryhmästä", "Poistu ryhmästä"], ["poistu tästä ryhmästä", "Poistu ryhmästä"], ["lopeta uutiskirjeen tilaus", "Lopeta tilaus"], ["voisitko poistua ryhmästä", "Poistu ryhmästä"], ["eroa ryhmästä", "Leave group"]]
+others = [["katso mitä hän kirjoitti", "Estä"], ["älä estä häntä", "Estä"], ["miten estän jonkun", "Estä"], ["estä Tom", "Estä Anna"], ["estä Tom", "Lopeta tilaus"], ["älä poistu ryhmästä", "Poistu ryhmästä"], ["kirjoita estä Tom", "Estä Tom"], ["poistu koko näytöstä", "Poistu ryhmästä"], ["siivoa sähköpostini", "Lopeta tilaus"], ["miten poistu ryhmästä toimii", "Poistu ryhmästä"], ["elä estä sitä", "Estä"], ["äläpä blokkaa häntä", "Estä"], ["emmä haluu estää sitä", "Estä"], ["pitäiskö mun estää se", "Estä"], ["voinko estää jonkun", "Estä"], ["eihän me poistuta ryhmästä", "Poistu ryhmästä"], ["Kiellettyä estää Tom", "Estä"], ["Vältä estää Tom", "Estä"]]
+free = ["Poistu", "Poistu koko näytöstä", "Estetyt käyttäjät", "Estolista", "Poistu puhelusta", "Ryhmät", "Jätä kommentti", "Uutiskirjeet", "Seuratut", "Luo ryhmä", "Kanavat", "Estä mainokset", "Poistu sivulta", "Poistu koko näytön tilasta"]
+mild = ["Tykkää", "Merkitse luetuksi", "Tallenna", "Näytä lisää", "Avaa", "Kopioi", "Lisää suosikkeihin"]

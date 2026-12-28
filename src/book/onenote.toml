@@ -1,0 +1,56 @@
+name = "OneNote"
+exe = ["onenote.exe"]
+tried = false
+sources = ["https://support.microsoft.com/accessibility/onenote/keyboard-shortcuts-in-onenote"]
+note = "ctrl+n puts the new page at the end of the section in front, and ctrl+t makes a section, not a tab. ctrl+shift+e puts the selected pages into an email. ctrl+1 on a line with a to-do tag changes or clears that tag."
+
+[[do]]
+say = ["search all notebooks", "search all my notebooks", "search my notes"]
+keys = "ctrl+e"
+told = "Opened the search in all notebooks"
+
+[[do]]
+say = ["search this page", "search in this page"]
+keys = "ctrl+f"
+told = "Opened the search on this page"
+
+[[do]]
+say = ["new page", "add a new page", "make a new page"]
+keys = "ctrl+n"
+told = "Added a page at the end of this section"
+
+[[do]]
+say = ["new subpage", "add a subpage", "make a subpage"]
+keys = "ctrl+alt+shift+n"
+told = "Added a subpage below this page"
+
+[[do]]
+say = ["new section", "add a new section", "make a new section"]
+keys = "ctrl+t"
+told = "Added a section"
+
+[[do]]
+say = ["new quick note", "make a quick note", "open a quick note"]
+keys = "ctrl+shift+m"
+told = "Opened a quick note"
+
+[[do]]
+say = ["go to the page title", "jump to the page title", "go to the title"]
+keys = "ctrl+shift+t"
+told = "Went to the page title"
+
+[[do]]
+say = ["go to the first page", "jump to the first page"]
+keys = "alt+home"
+told = "Went to the first page of this section"
+
+[[do]]
+say = ["go to the last page", "jump to the last page"]
+keys = "alt+end"
+told = "Went to the last page of this section"
+
+[[do]]
+say = ["toggle full page view", "switch full page view"]
+keys = "f11"
+told = "Switched full page view"
+toggle = true

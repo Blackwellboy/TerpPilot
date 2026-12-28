@@ -1,0 +1,41 @@
+# Only the web app: no page of the makers says how the Windows program is called.
+name = "Standard Notes"
+site = ["app.standardnotes.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/standardnotes/app/main/packages/ui-services/src/Keyboard/getKeyboardShortcuts.ts",
+  "https://raw.githubusercontent.com/standardnotes/app/main/README.md",
+]
+note = "Outside a text field ctrl+backspace moves the note to the trash. New note is alt+shift+n and the search in all notes alt+shift+f."
+
+[[do]]
+say = ["open the note history", "show the note history", "show the history of this note"]
+keys = "ctrl+shift+h"
+told = "Opened the history of this note"
+
+[[do]]
+say = ["toggle focus mode", "switch focus mode"]
+keys = "ctrl+shift+f"
+told = "Switched focus mode"
+toggle = true
+
+[[do]]
+say = ["toggle dark mode", "switch dark mode"]
+keys = "ctrl+shift+d"
+told = "Switched dark mode"
+toggle = true
+
+[[do]]
+say = ["add a tag to this note", "tag this note"]
+keys = "ctrl+alt+t"
+told = "Went to the tags of this note"
+
+[[do]]
+say = ["make a new tag", "create a new tag"]
+keys = "ctrl+alt+n"
+told = "Started a new tag"
+
+[[do]]
+say = ["change the editor width", "change the width of the editor"]
+keys = "ctrl+shift+j"
+told = "Opened the editor width"

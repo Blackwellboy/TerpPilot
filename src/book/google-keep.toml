@@ -1,0 +1,46 @@
+name = "Google Keep"
+says = ["google keep"]
+site = ["keep.google.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/jamalmazrui/AppHelpGuides/HEAD/GoogleKeep.htm",
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://raw.githubusercontent.com/trovu/trovu/8efcfde22610e934a3ac9c9c9fba5dddccad938e/data/shortcuts/o.yml",
+  "https://github.com/keekyslusus/GoogleKeepFlow/blob/f1b005dcd40b1ae3804f7c856228f2c8dcc97e8d/googlekeepflow/keep_context_menu.py",
+  "https://github.com/darthwalsh/bin/blob/6155d6184c240b30bfd37c23022a9329fee7b22c/apps/keep.md",
+  "https://github.com/davzoku/awesome-custom-search-engines/blob/2e1a67e8402498da0ee3ef8dc2d22e8ddd01d850/README.md",
+]
+note = "keep.google.com/#label/NAME is a label. In a note escape finishes, and it is saved by itself. Outside a text box letters are shortcuts: e archives the note, # puts it in the trash. Click the note's text before typing."
+
+[[place]]
+say = ["notes", "note list"]
+url = "https://keep.google.com/u/0/#home"
+
+[[place]]
+say = ["reminders"]
+url = "https://keep.google.com/u/0/#reminders"
+
+[[place]]
+say = ["archive", "archived notes"]
+url = "https://keep.google.com/u/0/#archive"
+
+[[place]]
+say = ["trash", "bin", "deleted notes"]
+url = "https://keep.google.com/u/0/#trash"
+
+[[find]]
+say = ["notes", "lists"]
+main = true
+url = "https://keep.google.com/u/0/#search/text={}"
+
+[[do]]
+say = ["toggle the grid view", "toggle the list view", "switch between list and grid"]
+keys = "ctrl+g"
+told = "Switched between list and grid"
+toggle = true
+
+[[do]]
+say = ["toggle the checkboxes", "toggle checkboxes"]
+keys = "ctrl+shift+8"
+told = "Toggled the checkboxes"
+toggle = true

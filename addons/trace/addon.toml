@@ -1,0 +1,46 @@
+name = "trace"
+about = "Says in plain words what went wrong when a program prints an error or a stack trace in your terminal or editor: what it means, in which file and line of your own code, and it takes you there in VS Code, Cursor or another editor made from VS Code. It goes by English error messages. No model and no internet. What it takes to be the cause is a likely guess, and it never runs what an error tells you to run."
+author = "TerpPilot"
+version = "0.1"
+
+# windows: it reads the text of the window in front, where the error stands, and looks at the titles of the windows whether the editor came up. It presses and types nothing.
+# files: it looks whether the file of the error is in one of your projects, and reads which folders you opened in VS Code or Cursor. It writes none.
+# programs: it starts VS Code or Cursor with that file and line, and asks Windows whether a drive is on another PC.
+# private: what your terminal shows stays out of the logs.
+may = ["windows", "files", "programs", "private"]
+
+[[try]]
+say = "Explain this stack trace."
+do = "trace"
+
+[[try]]
+say = "What went wrong when I ran that script?"
+do = "trace"
+
+[[try]]
+say = "Which line did my script crash on?"
+do = "trace"
+
+[[try]]
+say = "Read me the error in the terminal."
+do = "trace"
+
+[[try]]
+say = "Take me to the line in my code where it crashed."
+do = "trace"
+
+[[try]]
+say = "What went wrong with my order on this page?"
+do = ""
+
+[[try]]
+say = "Run the tests again."
+do = ""
+
+[[try]]
+say = "Go to line forty."
+do = ""
+
+[[try]]
+say = "Read me the last message from Sam."
+do = ""

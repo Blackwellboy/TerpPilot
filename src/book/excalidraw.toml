@@ -1,0 +1,60 @@
+name = "Excalidraw"
+site = ["excalidraw.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/excalidraw/excalidraw/master/packages/excalidraw/components/HelpDialog.tsx",
+  "https://raw.githubusercontent.com/excalidraw/excalidraw/master/packages/excalidraw/actions/shortcuts.ts",
+  "https://raw.githubusercontent.com/excalidraw/excalidraw/master/packages/excalidraw/components/App.tsx",
+]
+note = "While no text is open, single letters and digits are tools. In a text, escape finishes it. ctrl+delete asks to clear the whole canvas. Ctrl and an arrow key adds a linked shape."
+
+[[do]]
+say = ["search the canvas", "find text on the canvas", "search this drawing"]
+keys = "ctrl+f"
+told = "Opened the search on the canvas"
+
+[[do]]
+say = ["export this drawing", "export the drawing as an image", "export this as an image"]
+keys = "ctrl+shift+e"
+told = "Opened the image export"
+
+[[do]]
+say = ["group these shapes", "group the selected shapes", "group the selection"]
+keys = "ctrl+g"
+told = "Grouped the selection"
+
+[[do]]
+say = ["ungroup these shapes", "ungroup the selected shapes", "ungroup the selection"]
+keys = "ctrl+shift+g"
+told = "Ungrouped the selection"
+
+[[do]]
+say = ["align these to the left", "align the shapes to the left", "left align the shapes"]
+keys = "ctrl+shift+left"
+told = "Aligned the selection to the left"
+
+[[do]]
+say = ["align these to the right", "align the shapes to the right", "right align the shapes"]
+keys = "ctrl+shift+right"
+told = "Aligned the selection to the right"
+
+[[do]]
+say = ["align these to the top", "align the shapes to the top", "top align the shapes"]
+keys = "ctrl+shift+up"
+told = "Aligned the selection to the top"
+
+[[do]]
+say = ["align these to the bottom", "align the shapes to the bottom", "bottom align the shapes"]
+keys = "ctrl+shift+down"
+told = "Aligned the selection to the bottom"
+
+[[do]]
+say = ["add a link to this shape", "link this shape", "put a link on this shape"]
+keys = "ctrl+k"
+told = "Opened the link of the selected shape"
+
+[[do]]
+say = ["toggle the shape lock", "toggle the lock of these shapes"]
+keys = "ctrl+shift+l"
+told = "Switched the lock of the selection"
+toggle = true

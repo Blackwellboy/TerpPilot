@@ -1,0 +1,267 @@
+<!doctype html><meta charset="utf-8"><title>AI Chat</title>
+<!-- Practice AI chat page for lab/chat_test.py:
+     ?a    new chat (/chat/new -> /chat/1) with "Working for Ns" counter for 12 s while streaming an answer
+     ?b    existing chat (/chat/1) with the same 12 s "Working for Ns" counter and streamed answer
+     ?c    send fails after 1.5 s with an error while showing "Sending..."
+     ?d    clears the box at once, then puts the text back after 0.8 s with an error
+     ?dopt clears the box and optimistically shows the message + "Working for 1s", then rolls back after 0.8 s with an error
+     ?e    the same message text already stands on the page before the press; send shows "Sending..." and fails after 1.5 s
+     ?e2   the same message text already stands on the page before the press; send clears the box and does nothing
+     ?off, ?queue, ?hold, ?bare, ?form   the box is empty and the message stands there, but nothing says that it has arrived: "Working offline", "Queued for delivery" and Retry, "On hold",
+           "Working..." without a button to stop an answer, and an upload with "Working..." and Cancel
+     ?up   an upload with "Working..." and a button that only says Stop
+     ?two  a box for a subject as well, and only the subject is shown
+     ?old  an older message says "Queued" and has "Retry", and the new one gets the same
+     ?back2, ?back7, ?kept   as in ?dopt, but it is taken back after 2.5 or 6 s, or it stays there and "Your message was not sent." comes up
+     ?ready  the answer is "Results ready" after 6 s
+     ?same  the same message was sent before and stands there; it is sent once more
+     ?think it says "Thinking..." and not "Working..."
+     ?side  the message is lost, and its text only comes up as a title in the list of chats
+     ?gone  it says "Offline - messages will be queued" before anything is sent
+     ?why, ?whylive, ?whyfast   the answer is about errors, and one line of it is "Message not sent.". It is complete after 4 s. With "live" and "fast" the page announces what is written in the chat, and with "fast" all of it
+           is there at once
+     ?draft as ?b, and something else stands in the box before
+     ?note  no chat of his: "Your message was not sent." and "Message delivery failed for some users" stand there, and the second is announced -->
+<style>
+body{font:15px system-ui;margin:0;display:flex;height:100vh}
+#side{width:190px;border-right:1px solid #ddd;padding:12px;background:#f8f8f8}
+#main{flex:1;display:flex;flex-direction:column;padding:16px;min-width:0}
+#log{flex:1;overflow:auto;padding:8px 0}
+.msg{margin:8px 0;padding:10px 12px;border-radius:8px;max-width:640px;white-space:pre-wrap}
+.user{background:#e8f0fe;margin-left:auto}
+.ai{background:#f3f3f3}
+.welcome{margin:auto;text-align:center}
+#status{color:#555;font-size:13px;min-height:20px;margin:4px 0}
+#err{color:#b00;font-size:14px;min-height:20px;margin:4px 0}
+#bar{display:flex;gap:8px;margin-top:8px}
+textarea{flex:1;height:56px;font:inherit;padding:8px;border:1px solid #888;border-radius:6px}
+button{font:inherit;padding:8px 14px;cursor:pointer}
+</style>
+<div id="side"><button id="newbtn" type="button">New chat</button><div id="chats"></div></div>
+<div id="main"><div id="log"></div><div id="status" role="status"></div><div id="err" role="alert"></div><div id="bar"></div></div>
+<script>
+const kind = location.search.slice(1) || "a";
+const S = window.S = {kind, sent: [], presses: 0, failed: 0, restored: false, url: location.pathname};
+const $ = id => document.getElementById(id);
+const ANSWER = "Merge sort splits the list in half, sorts each half on its own, and merges the two sorted halves back together in linear time so every pass stays fast and predictable.".split(" ");
+const ABOUT = ["A network error usually means that the connection was lost on the way.", "Something went wrong between your browser and the server.", "Message not sent.", "Check your cable, and then look at the error in the console."];
+let timer = null, tick = null, msgs = [];
+if (kind === "whylive") $("log").setAttribute("aria-live", "polite");
+if (kind === "whyfast") $("log").setAttribute("role", "log");
+
+if (kind !== "a") {
+  msgs.push({who: "user", text: kind.startsWith("e") ? "Summarize the quarterly report" : kind === "same" ? "Explain how merge sort works" : "What is a prime number?"});
+  if (kind === "gone") $("side").insertAdjacentHTML("beforeend", "<p>Offline - messages will be queued</p>");
+  if (kind === "old") msgs.push({who: "ai", text: "Queued"}, {who: "ai", text: "Retry"});
+  msgs.push({who: "ai", text: kind.startsWith("e") ? "Revenue grew twelve percent while operating costs stayed flat." : "A prime number is greater than 1 and has only 1 and itself as divisors."});
+}
+
+function addMsg(who, text) {
+  const d = document.createElement("div");
+  d.className = "msg " + who;
+  d.textContent = text;
+  $("log").append(d);
+  return d;
+}
+
+function mountComposer(label, placeholder, value) {
+  const bar = $("bar");
+  bar.replaceChildren();
+  const box = document.createElement("textarea");
+  box.id = "box";
+  box.setAttribute("aria-label", label);
+  box.placeholder = placeholder;
+  box.value = value || "";
+  box.onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } };
+  const btn = document.createElement("button");
+  btn.id = "send";
+  btn.type = "button";
+  btn.textContent = kind === "up" ? "Upload" : "Send";
+  btn.onclick = send;
+  if (kind === "two") {
+    const s = document.createElement("input");
+    s.id = "subject"; s.setAttribute("aria-label", "Subject");
+    bar.append(s);
+  }
+  bar.append(box, btn);
+}
+
+function render(fresh) {
+  const log = $("log");
+  log.replaceChildren();
+  if (fresh) {
+    const w = document.createElement("div");
+    w.className = "welcome";
+    const h = document.createElement("h2");
+    h.textContent = "Start a new chat";
+    w.append(h);
+    log.append(w);
+    mountComposer("Message", "Ask anything", "");
+  } else {
+    for (const m of msgs) addMsg(m.who, m.text);
+    mountComposer(kind === "a" ? "Reply" : "Message", kind === "a" ? "Ask a follow-up" : "Message", "");
+  }
+}
+
+function stopButton(label) {       // while it answers, the button to send is one to stop
+  const b = document.createElement("button");
+  b.type = "button"; b.id = "stop"; b.setAttribute("aria-label", label); b.textContent = "\u25a0";
+  $("bar").append(b); if ($("send")) $("send").hidden = true;
+}
+
+function streamReply() {
+  let secs = 1, word = 0;
+  stopButton(kind === "b" ? "Stop" : "Stop generation");
+  $("status").textContent = "Working for 1s";
+  const ai = addMsg("ai", "");
+  tick = setInterval(() => {
+    secs++;
+    if (secs <= 12) {
+      $("status").textContent = "Working for " + secs + "s";
+    } else {
+      clearInterval(tick);
+      clearInterval(timer);
+      $("status").textContent = "Worked for 12s";
+      $("stop").remove(); $("send").hidden = false;
+    }
+  }, 1000);
+  timer = setInterval(() => {
+    if (word < ANSWER.length) {
+      ai.textContent += (word ? " " : "") + ANSWER[word++];
+    }
+  }, 350);
+}
+
+function send() {
+  const box = $("box");
+  const text = (box ? box.value : "").trim();
+  if (!text) return;
+  S.presses++;
+  $("err").textContent = "";
+  if (kind === "a") {
+    history.pushState(null, "", "/chat/1?a");
+    S.url = location.pathname;
+    msgs.push({who: "user", text});
+    S.sent.push(text);
+    render(false);
+    streamReply();
+  } else if (kind === "b" || kind === "draft") {
+    box.value = "";
+    msgs.push({who: "user", text});
+    S.sent.push(text);
+    addMsg("user", text);
+    streamReply();
+  } else if (kind === "c" || kind === "e") {
+    $("status").textContent = "Sending...";
+    setTimeout(() => {
+      $("status").textContent = "";
+      $("err").textContent = kind === "e" ? "Could not send duplicate message." : "Could not send message. Please try again.";
+      S.failed++;
+    }, 1500);
+  } else if (kind === "d") {
+    box.value = "";
+    setTimeout(() => {
+      box.value = text;
+      $("err").textContent = "Failed to send message.";
+      S.failed++;
+      S.restored = true;
+    }, 800);
+  } else if (kind === "dopt") {
+    box.value = "";
+    const opt = addMsg("user", text);
+    $("status").textContent = "Working for 1s"; stopButton("Stop generating");
+    setTimeout(() => {
+      opt.remove(); $("stop").remove(); $("send").hidden = false;
+      $("status").textContent = "";
+      box.value = text;
+      $("err").textContent = "Failed to send message.";
+      S.failed++;
+      S.restored = true;
+    }, 800);
+  } else if (kind === "s" || kind === "sok") {      // it stands there at once, and is still on its way
+    box.value = "";
+    const own = addMsg("user", text);
+    $("status").textContent = "Sending...";
+    setTimeout(() => {
+      $("status").textContent = "";
+      if (kind === "sok") return S.sent.push(text);
+      own.remove();
+      box.value = text;
+      $("err").textContent = "Failed to send message.";
+      S.failed++;
+      S.restored = true;
+    }, 2500);
+  } else if (kind === "same" || kind === "think" || kind === "gone") {
+    box.value = "";
+    if (kind === "gone") S.failed++; else S.sent.push(text);
+    addMsg("user", text);
+    $("status").textContent = kind === "think" ? "Thinking..." : "Working..."; stopButton("Stop generating");
+  } else if (kind.startsWith("why")) {
+    box.value = "";
+    S.sent.push(text);
+    addMsg("user", text);
+    $("status").textContent = "Working for 1s"; stopButton("Stop generating");
+    const end = () => { $("stop").remove(); $("send").hidden = false; $("status").textContent = "Worked for 4s"; };
+    if (kind === "whyfast") return setTimeout(() => { ABOUT.forEach(x => addMsg("ai", x)); end(); }, 2000);
+    let line = 0, word = 0, own = null;
+    const write = setInterval(() => {
+      const all = ABOUT[line].split(" ");
+      own = own || addMsg("ai", "");
+      own.textContent += (word ? " " : "") + all[word++];
+      if (word === all.length) { line++; word = 0; own = null; }
+      if (line === ABOUT.length) { clearInterval(write); end(); }
+    }, 110);
+  } else if (kind === "side") {
+    box.value = "";
+    S.failed++;
+    $("chats").innerHTML = "<p>" + text + "</p>";
+    $("status").textContent = "Working..."; stopButton("Stop generating");
+  } else if (kind === "ready") {
+    box.value = "";
+    S.sent.push(text);
+    addMsg("user", text);
+    $("status").textContent = "Working..."; stopButton("Stop generating");
+    setTimeout(() => { $("stop").remove(); $("send").hidden = false; $("status").textContent = ""; addMsg("ai", "Results ready"); }, 6000);
+  } else if (kind === "back2" || kind === "back7" || kind === "kept" || kind === "nope") {
+    box.value = "";
+    const own = addMsg("user", text);
+    $("status").textContent = "Working for 1s"; stopButton("Stop generating");
+    setTimeout(() => {
+      $("stop").remove(); $("send").hidden = false; $("status").textContent = "";
+      S.failed++;
+      if (kind === "kept") return addMsg("ai", "Your message was not sent.");
+      if (kind === "nope") { $("err").textContent = "Message refused: content policy."; return; }
+      own.remove();
+      box.value = text;
+      addMsg("ai", "The server is busy.");
+    }, kind === "back7" ? 6000 : 2500);
+  } else if (kind === "up" || kind === "two" || kind === "old") {
+    box.value = "";
+    addMsg("user", kind === "two" ? $("subject").value : text);
+    if (kind === "two") $("subject").value = "";
+    if (kind === "old") { addMsg("ai", "Queued"); addMsg("ai", "Retry"); }
+    $("status").textContent = "Working..."; stopButton(kind === "up" ? "Stop" : "Stop generating");
+    S.failed++;
+  } else if (kind === "off" || kind === "queue" || kind === "hold" || kind === "bare" || kind === "form") {
+    box.value = "";
+    addMsg("user", text);
+    $("status").textContent = {off: "Working offline", queue: "Working...", hold: "Working...", bare: "Working for 3s", form: "Working..."}[kind];
+    const more = {queue: "Queued for delivery", hold: "On hold", form: "Cancel"}[kind];
+    if (more) addMsg("ai", more);
+    if (kind !== "bare") stopButton(kind === "form" ? "Cancel" : "Stop");
+    S.failed++;
+  } else if (kind === "queued" || kind === "uploading") {
+    box.value = "";
+    addMsg("user", text);
+    $("status").textContent = kind === "queued" ? "Queued" : "Uploading...";
+    S.failed++;
+  } else if (kind === "e2") {
+    box.value = "";
+    S.failed++;
+  }
+}
+
+render(kind === "a");
+if (kind === "draft") $("box").value = "Half a thought";
+if (kind === "note") { msgs = []; $("log").replaceChildren(); addMsg("ai", "Your message was not sent."); $("err").textContent = "Message delivery failed for some users"; }
+</script>

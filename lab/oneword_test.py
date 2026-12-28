@@ -73,6 +73,9 @@ def pretend():
     check("a switch that is off holds when the brain asks for \"off\"", r["status"] == "done" and r["repairs"] == 0 and w.pressed == [3], r)
     r, w, b = run("Turn the newsletter off", ['click 3\ndone 3 = "off" "The newsletter is off."'])
     check("and one that stayed on does not", r["status"] != "done" and w.real[3]["selected"], r)
+    if plain:
+        check("a visible label, but the wrong selection", plain.lacks(dict(id=3, shows="NEWS", selected=False), w.rows[3]) == "Newsletter is still on")
+        check("a missing label with the right selection", plain.lacks(dict(id=3, shows="Updates", selected=True), w.rows[3]) == 'I do not see "Updates" anywhere')
     r, w, b = run("Put two lines into the notes", ['set 8 "uno\\ndos"\ndone 8 = "uno\\ndos" "Written."'], None); w.real[8]["value"] = "uno\rdos\r"; w.read()
     check("a line ends in each program's own way", w.holds(dict(id=8, value="uno\ndos")) and not w.holds(dict(id=8, value="uno tres")), w.rows[8])
 
@@ -111,6 +114,8 @@ def pretend():
         check(f"his no: {said}", r["status"] == "declined" and r["say"].endswith(said) and not w.pressed, r)
 
     if plain:
+        missing = pilot.door.Lacks("file_id")
+        check("a missing part of the step is for the brain", "file_id" in str(missing) and plain.failed(missing) == "That did not work: I did not get that step right.", plain.failed(missing))
         for e, said in {"the user said no, so nothing was deleted": "Okay, nothing was deleted.", "he said no": "Okay, I left it as it was.", "there is no control with id 5": "That did not work: it is not there any more.",
                         "5 files fit: a.txt, b.txt. Ask him which one, then use its n": "That did not work: 5 files fit: a.txt, b.txt.", "I do not know his calendar. Its private address goes in the settings": "That did not work: I do not know your calendar. Its private address goes in the settings.",
                         "'He said, use the door' is not on this page": "That did not work: 'He said, use the door' is not on this page.", "'Ask his mother' is disabled": "That did not work: 'Ask his mother' cannot be pressed right now.",
@@ -119,6 +124,13 @@ def pretend():
                         "'Timeout' is disabled": "That did not work: 'Timeout' cannot be pressed right now.", "Click into the box first": "That did not work: Click into the box first.", "that is the user's yes": "That did not work: that is your yes.",
                         "": "That did not work: the program did not take it."}.items(): check(f"for him: {e}", plain.failed(e) == said, plain.failed(e))
         check("a password is not read out", "secret" not in plain.lacks(dict(id=1, value="secret"), dict(label="Password", value="***", is_password=True)))
+        for key in ("value", "shows"):
+            lack = plain.lacks(dict(id=1, **{key: "1234"}), dict(label="Account number", value="5678"))
+            check(f"a private box gives away neither number ({key})", "1234" not in lack and "5678" not in lack, lack)
+        for key in ("shows", "gone"):
+            check(f"no private number when there is no longer a row ({key})", "1234" not in plain.lacks({key: "Account number 1234"}))
+        check("a private result is hidden before shortening it", "4111" not in plain.lacks("x " * 25 + "4111 1111 1111 1111"))
+        check("an ordinary expected result is still explained", "Saved" in plain.lacks("Saved"))
         long = plain.why("the page says " + "word " * 60); check("cut between two words", long.endswith("word ...") and len(long) < 170, long)
         for code in tongue.ALL:
             tongue.code = code; texts = [plain.failed("he said no"), plain.stuck(dict(do="click", id=1), "Save", "'Save' is disabled", 2), plain.stuck(dict(do="menu", path=["File", "Save"]), "", "UIA failed", 0), plain.stuck(dict(do="click", id=1), "Save", "UIA timeout", 1), plain.stuck(dict(do="click", id=1), "Save", "I did not get that step right", 0), plain.why("the window did not react"), "I found no way to do the rest. Say it in other words, or tell me what to press.", plain.broke(0), plain.broke(1), plain.broke(3),

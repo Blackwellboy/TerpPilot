@@ -1,0 +1,34 @@
+# Every company has a host of its own, so the addresses are paths there, and work while that site is in front.
+name = "Zendesk"
+says = ["zendesk", "zen desk"]
+site = ["zendesk.com/agent"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/raycast/extensions/main/extensions/zendesk-admin/src/utils/zendeskUrls.ts",
+  "https://raw.githubusercontent.com/DataDog/documentation/master/hugo/content/en/dashboards/guide/context-links.md",
+  "https://raw.githubusercontent.com/alphagov/govuk-developer-docs/main/source/manual/zendesk.html.md",
+  "https://raw.githubusercontent.com/grigrigri1235/knowledge_graphs/main/handbook/content/handbook/eta/css/zendesk/agent-workspace/_index.md",
+  "https://raw.githubusercontent.com/web-arena-x/webarena-infinity/HEAD/apps/user-manuals/zendesk/agent-guide/ticket-basics/using-agent-home-to-manage-your-work-efficiently.md",
+]
+note = "On the company's own host: /agent/tickets/ID, /agent/filters/ID a view, /agent/search/1?type=ticket&q=WORDS (type=user finds people). A reply is public, which the customer gets, or an internal note: look which one is chosen before you type."
+
+[[place]]
+say = ["home", "agent home"]
+here = "/agent/home/tickets"
+
+[[place]]
+say = ["views", "ticket views"]
+here = "/agent/filters"
+
+[[place]]
+say = ["organizations", "organization list"]
+here = "/agent/organizations"
+
+[[find]]
+say = ["tickets"]
+here = "/agent/search/1?type=ticket&q={}"
+main = true
+
+[[find]]
+say = ["users", "people", "customers"]
+here = "/agent/search/1?type=user&q={}"

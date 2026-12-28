@@ -1,0 +1,51 @@
+name = "care"
+about = "Knows when you last did the things that come round again at home: water the plants, change a filter, have the car serviced. It counts from the day you did it, and says what is due when you ask. It does not ring: for that there are TerpPilot's own reminders. Not for medicine. All of it lies in a plain file on this PC, data/addons-data/care/care.json."
+author = "TerpPilot"
+version = "1.0"
+
+# private: what is done in your home stays out of TerpPilot's own logs. Its file lies in the add-on's own folder, which needs no permission.
+may = ["private"]
+
+[[try]]
+say = "The furnace filter has to be changed every three months, I did it last on the first of December. Keep track of that."
+do = "care"
+
+[[try]]
+say = "Keep track of when I water the plants, it should be about every ten days."
+do = "care"
+
+[[try]]
+say = "When did I last have the car serviced? You keep track of that."
+do = "care"
+
+[[try]]
+say = "Which of the things around the house are due that you keep track of?"
+do = "care"
+
+[[try]]
+say = "Remind me to water the plants every Sunday at ten."
+do = ""
+
+[[try]]
+say = "Track running for me as a habit."
+do = ""
+
+[[try]]
+say = "What is due today in my calendar?"
+do = ""
+
+[[try]]
+say = "Remind me to take my pills at eight."
+do = ""
+
+[[try]]
+say = "Put a water filter on my shopping list."
+do = ""
+
+[[try]]
+say = "When did I last open this document?"
+do = ""
+
+[[try]]
+say = "How often should I water a cactus?"
+do = ""

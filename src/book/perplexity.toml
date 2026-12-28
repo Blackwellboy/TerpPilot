@@ -1,0 +1,12 @@
+# Only its search: Perplexity's help pages could not be read. The address is the one Firefox ships for it.
+name = "Perplexity"
+says = ["perplexity", "perplexity ai"]
+site = ["perplexity.ai"]
+tried = false
+sources = ["https://raw.githubusercontent.com/mozilla-firefox/firefox/main/services/settings/dumps/main/search-config-v2.json"]
+note = "https://www.perplexity.ai/search?q=WORDS asks a new question at once: put in only the words the user wants to ask."
+
+[[find]]
+say = ["web"]
+url = "https://www.perplexity.ai/search?q={}"
+main = true

@@ -1,0 +1,51 @@
+name = "Sublime Text"
+exe = ["sublime_text.exe"]
+tried = false
+sources = ["https://docs.sublimetext.io/reference/keyboard_shortcuts_win.html", "https://sublime-text-unofficial-documentation.readthedocs.io/en/latest/file_management/file_navigation.html", "https://github.com/chromium/chromium/blob/main/docs/sublime_ide.md"]
+note = "In the ctrl+p box @ looks for a symbol, and models:100 is line 100 of that file. ctrl+k, then ctrl+b switches the side bar. f7 and ctrl+b alone start a build. ctrl+d adds the next match to the selection, so typing then changes all of them."
+
+[[do]]
+say = ["find a file by name", "open goto anything", "go to a file"]
+keys = "ctrl+p"
+told = "Opened Goto Anything"
+
+[[do]]
+say = ["open the command palette", "show the command palette"]
+keys = "ctrl+shift+p"
+told = "Opened the command palette"
+
+[[do]]
+say = ["go to the definition", "go to definition", "jump to the definition"]
+keys = "f12"
+told = "Went to the definition"
+
+[[do]]
+say = ["go to a line", "go to line number", "open go to line"]
+keys = "ctrl+g"
+told = "Opened the box for a line number"
+
+[[do]]
+say = ["find in files", "search in files", "open find in files"]
+keys = "ctrl+shift+f"
+told = "Opened Find in Files"
+
+[[do]]
+say = ["reopen the last closed file", "reopen the last closed tab", "reopen the closed tab"]
+keys = "ctrl+shift+t"
+told = "Reopened the last closed tab"
+
+[[do]]
+say = ["toggle the bookmark", "toggle a bookmark", "toggle bookmark"]
+keys = "ctrl+f2"
+told = "Switched the bookmark of this line"
+toggle = true
+
+[[do]]
+say = ["next bookmark", "go to the next bookmark"]
+keys = "f2"
+told = "Went to the next bookmark"
+
+[[do]]
+say = ["previous bookmark", "go to the previous bookmark"]
+keys = "shift+f2"
+told = "Went to the previous bookmark"

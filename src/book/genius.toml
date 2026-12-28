@@ -1,0 +1,10 @@
+name = "Genius"
+says = ["genius lyrics"]
+site = ["genius.com"]
+tried = false
+sources = ["https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json", "https://raw.githubusercontent.com/R74nCom/R74n-Main/HEAD/sitesearch/search_engines.js"]
+
+[[find]]
+say = ["songs", "artists"]
+url = "https://genius.com/search?q={}"
+main = true

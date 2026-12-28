@@ -1,0 +1,43 @@
+name = "Indeed"
+says = ["indeed"]
+site = ["indeed.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/techantllc/job-bot/HEAD/.claude/skills/setup/SKILL.md",
+  "https://raw.githubusercontent.com/nishimweprince/jobnova/HEAD/server/src/indeed/indeed.selectors.ts",
+  "https://raw.githubusercontent.com/wolf1729/Indeed-Quicksearch/HEAD/README.md",
+  "https://raw.githubusercontent.com/hasnocool/indeed-job-scraper/HEAD/scripts/probe_tracker.py",
+  "https://raw.githubusercontent.com/FarzamHejaziK/claude-linkedin-assistant/HEAD/.claude/commands/jobs/indeed-setup.md",
+  "https://raw.githubusercontent.com/DrAugus/draugus.github.io/HEAD/life/career/cv.md",
+  "https://raw.githubusercontent.com/Phileosopher/toolbox/HEAD/jobs-4_hunt-osint.md",
+  "https://raw.githubusercontent.com/afterpartyai/llms_txt_store/HEAD/com/i/n/d/e/e/d/llms.txt",
+  "https://raw.githubusercontent.com/fusedio/fused-render/HEAD/fused_render/bots/presets/indeed/salary-range.md",
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://raw.githubusercontent.com/browser-act/skills/HEAD/solutions/lead-generation/indeed-job-search/SKILL.md",
+]
+note = "A search in one place is www.indeed.com/jobs?q=WORDS&l=CITY."
+
+[[place]]
+say = ["saved jobs"]
+url = "https://myjobs.indeed.com/saved"
+
+[[place]]
+say = ["applied jobs", "applications", "job applications"]
+url = "https://myjobs.indeed.com/applied"
+
+[[place]]
+say = ["profile"]
+url = "https://profile.indeed.com/"
+
+[[place]]
+say = ["company reviews"]
+url = "https://www.indeed.com/companies"
+
+[[place]]
+say = ["salaries", "salary search"]
+url = "https://www.indeed.com/career/salaries"
+
+[[find]]
+say = ["jobs"]
+url = "https://www.indeed.com/jobs?q={}"
+main = true

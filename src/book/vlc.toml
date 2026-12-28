@@ -1,0 +1,60 @@
+# The keys of VLC 3 on Windows. Most tool windows go away again with the same key, so those are toggles.
+name = "VLC"
+exe = ["vlc.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/videolan/vlc/3.0.x/modules/gui/qt/menus.cpp",
+  "https://raw.githubusercontent.com/videolan/vlc/3.0.x/modules/gui/qt/dialogs_provider.cpp",
+  "https://raw.githubusercontent.com/videolan/vlc/3.0.x/src/libvlc-module.c",
+]
+note = "Some keys differ here: ctrl+s opens streaming, ctrl+r is Convert / Save, ctrl+q quits. When sound or subtitles are out of step, use Tools > Track Synchronization. The equalizer is in Effects and Filters."
+
+[[do]]
+say = ["toggle the playlist", "switch between playlist and video", "toggle the playlist view"]
+keys = "ctrl+l"
+told = "Switched between the playlist and the video"
+toggle = true
+
+[[do]]
+say = ["jump to a time", "go to a specific time", "jump to a specific time"]
+keys = "ctrl+t"
+told = "Opened the box for a time"
+
+[[do]]
+say = ["open a network stream", "open a stream from a url", "play a network stream"]
+keys = "ctrl+n"
+told = "Opened the box for a network address"
+
+[[do]]
+say = ["open a folder of videos", "play a whole folder", "open a media folder"]
+keys = "ctrl+f"
+told = "Opened the choice of a folder"
+
+[[do]]
+say = ["toggle the effects and filters", "toggle the equalizer window", "toggle the effects window"]
+keys = "ctrl+e"
+told = "Toggled the effects and filters"
+toggle = true
+
+[[do]]
+say = ["toggle the media information", "toggle the media info"]
+keys = "ctrl+i"
+told = "Toggled the media information"
+toggle = true
+
+[[do]]
+say = ["toggle the codec information", "toggle the codec info", "toggle the codec details"]
+keys = "ctrl+j"
+told = "Toggled the codec information"
+toggle = true
+
+[[do]]
+say = ["toggle the minimal interface", "toggle the minimal view", "switch the minimal interface"]
+keys = "ctrl+h"
+told = "Toggled the minimal interface"
+toggle = true
+
+[[do]]
+say = ["open the vlc preferences", "open the vlc settings", "show the vlc settings"]
+keys = "ctrl+p"
+told = "Opened the preferences"

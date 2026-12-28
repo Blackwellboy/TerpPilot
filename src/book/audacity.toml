@@ -1,0 +1,57 @@
+# Version 3 runs as audacity.exe and version 4 as audacity4.exe. Only shortcuts which are the default in both are here. Not here: ctrl+d (duplicate), which the engine keeps out.
+name = "Audacity"
+exe = ["audacity.exe", "audacity4.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/audacity/audacity-manual/master/manual/man/keyboard_shortcut_reference.html",
+  "https://raw.githubusercontent.com/audacity/audacity/release-3.7.0/src/menus/ViewMenus.cpp",
+  "https://raw.githubusercontent.com/audacity/audacity/release-3.7.0/libraries/lib-menus/CommandManager.cpp",
+  "https://raw.githubusercontent.com/audacity/audacity/master/src/app/configs/data/shortcuts.json",
+  "https://raw.githubusercontent.com/audacity/audacity/master/src/app/CMakeLists.txt",
+]
+note = "Most edits and effects need selected audio, and in version 3 they are grey while it plays or is paused: stop first. Saving writes a project; for mp3 or wav use the export. ctrl+r repeats the last effect at once, ctrl+t trims away all but the selection. In version 4 ctrl+shift+x cuts audio."
+
+[[do]]
+say = ["zoom to the selection", "zoom in on the selection", "zoom to selection"]
+keys = "ctrl+e"
+told = "Zoomed to the selection"
+
+[[do]]
+say = ["fit the project in the window", "zoom to fit the project", "show the whole project"]
+keys = "ctrl+f"
+told = "Fitted the whole project in the window"
+
+[[do]]
+say = ["fit the tracks to the height", "fit all tracks to the window height", "fit tracks vertically"]
+keys = "ctrl+shift+f"
+told = "Fitted the tracks to the height of the window"
+
+[[do]]
+say = ["split the clip", "split the clip here", "split the clip at the cursor"]
+keys = "ctrl+i"
+told = "Split the clip"
+
+[[do]]
+say = ["add a label", "add a label here", "add a label at the selection"]
+keys = "ctrl+b"
+told = "Added a label"
+
+[[do]]
+say = ["mute all tracks", "mute all the tracks", "mute every track"]
+keys = "ctrl+u"
+told = "Muted all tracks"
+
+[[do]]
+say = ["unmute all tracks", "unmute all the tracks", "unmute every track"]
+keys = "ctrl+shift+u"
+told = "Unmuted all tracks"
+
+[[do]]
+say = ["export the audio", "export this as audio", "open the audio export"]
+keys = "ctrl+shift+e"
+told = "Opened the export"
+
+[[do]]
+say = ["import an audio file", "import audio", "import a sound file"]
+keys = "ctrl+shift+i"
+told = "Opened the import"

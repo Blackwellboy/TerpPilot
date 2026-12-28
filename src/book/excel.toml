@@ -1,0 +1,60 @@
+name = "Excel"
+exe = ["excel.exe"]
+tried = false
+sources = ["https://support.microsoft.com/en-us/office/keyboard-shortcuts-in-excel-1798d9d5-842a-42b8-9c99-9b7213f0040f", "https://raw.githubusercontent.com/microsoft/PowerToys/main/src/modules/ShortcutGuide/ShortcutGuide.Ui/Assets/ShortcutGuide/Manifests/Microsoft.Excel.en-US.yml"]
+note = "Some keys mean something else here: ctrl+minus takes cells out and ctrl+shift+plus puts cells in (zoom is ctrl+alt+plus and ctrl+alt+minus), ctrl+d fills down, ctrl+q opens Quick Analysis, ctrl+e is Flash Fill, f11 makes a chart on a new sheet. ctrl+enter fills all marked cells with what was typed; alt+enter makes a new line in the cell."
+
+[[do]]
+say = ["search this sheet", "find something in this sheet"]
+keys = "ctrl+f"
+told = "Opened the search"
+
+[[do]]
+say = ["find and replace", "open find and replace"]
+keys = "ctrl+h"
+told = "Opened find and replace"
+
+[[do]]
+say = ["go to a cell", "jump to a cell", "open the go to box"]
+keys = "ctrl+g"
+told = "Opened the go to box"
+
+[[do]]
+say = ["go to the last cell", "jump to the last cell", "go to the last used cell"]
+keys = "ctrl+end"
+told = "Went to the last used cell"
+
+[[do]]
+say = ["insert a function", "open the function list", "find a function"]
+keys = "shift+f3"
+told = "Opened the list of functions"
+
+[[do]]
+say = ["turn this into a table", "make this a table", "create a table from this"]
+keys = "ctrl+t"
+told = "Opened the box for a new table"
+
+[[do]]
+say = ["make a chart from this", "make a chart of this", "insert a chart from this"]
+keys = "alt+f1"
+told = "Added a chart"
+
+[[do]]
+say = ["flash fill this", "flash fill this column", "use flash fill"]
+keys = "ctrl+e"
+told = "Used Flash Fill"
+
+[[do]]
+say = ["add a note to this cell", "add a note here", "edit the note on this cell"]
+keys = "shift+f2"
+told = "Opened the note on this cell"
+
+[[do]]
+say = ["hide this row", "hide these rows", "hide the selected rows"]
+keys = "ctrl+9"
+told = "Hid the rows"
+
+[[do]]
+say = ["hide this column", "hide these columns", "hide the selected columns"]
+keys = "ctrl+0"
+told = "Hid the columns"

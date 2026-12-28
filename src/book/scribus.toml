@@ -1,0 +1,74 @@
+# Version 1.6. The next one has other keys for pasting.
+name = "Scribus"
+exe = ["scribus.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/scribusproject/scribus/Version16x/scribus/actionmanager.cpp",
+  "https://raw.githubusercontent.com/scribusproject/scribus/Version16x/win32/msvc2022/scribus-main/Scribus.vcxproj",
+]
+note = "Long text is easier in the Story Editor (ctrl+t, with the text frame selected) than on the page. ctrl+i gets a text into a text frame and a picture into an image frame, so make and select the frame first. Single letters choose tools: type only in a frame that is being edited."
+
+[[do]]
+say = ["export as pdf", "export this as a pdf", "export the pdf"]
+keys = "ctrl+shift+p"
+told = "Opened the export to PDF"
+
+[[do]]
+say = ["export as image", "export this as an image", "export the page as an image"]
+keys = "ctrl+shift+e"
+told = "Opened the export as an image"
+
+[[do]]
+say = ["open the story editor", "edit this in the story editor", "edit text with story editor"]
+keys = "ctrl+t"
+told = "Opened the story editor"
+
+[[do]]
+say = ["search and replace", "find and replace"]
+keys = "ctrl+f"
+told = "Opened search and replace"
+
+[[do]]
+say = ["new from template", "start from a template"]
+keys = "ctrl+alt+n"
+told = "Opened the templates"
+
+[[do]]
+say = ["multiple duplicate", "make several duplicates"]
+keys = "ctrl+shift+d"
+told = "Opened multiple duplicate"
+
+[[do]]
+say = ["fit the page to the height", "fit to height"]
+keys = "ctrl+0"
+told = "Fitted the page to the height"
+
+[[do]]
+say = ["toggle the preview mode", "toggle preview mode"]
+keys = "ctrl+alt+p"
+told = "Switched the preview mode"
+toggle = true
+
+[[do]]
+say = ["toggle the properties", "toggle the properties palette"]
+keys = "f2"
+told = "Switched the properties"
+toggle = true
+
+[[do]]
+say = ["toggle the content properties", "toggle the content palette"]
+keys = "f3"
+told = "Switched the content properties"
+toggle = true
+
+[[do]]
+say = ["toggle the layers", "toggle the layers palette"]
+keys = "f6"
+told = "Switched the layers"
+toggle = true
+
+[[do]]
+say = ["toggle the guides", "toggle all guides"]
+keys = "f11"
+told = "Switched the guides"
+toggle = true

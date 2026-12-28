@@ -100,6 +100,33 @@ def test_words():
     h.close()
 
 
+def test_heard():
+    """Names as the ears write them. One that only looks alike is another routine: "lights on" may never start "lights off"."""
+    h = Mine.__new__(Mine); h.host, h.timers = Host("heard"), None; h.state = dict(watchers=[], schedules=[], missed=[])
+    def has(*names): h.state["routines"] = {n: dict(steps=["open OBS"]) for n in names}; h.names = {habits.key(n): n for n in names}
+    def found(said):
+        try: return h.find(said)
+        except Trouble: return None
+    for name, said, same in [("Stream Mode", x, 1) for x in ("steam mode", "streammode", "stream modes")] + [("scene 1", "scene one", 1), ("clean up", "cleanup", 1), ("lights off", "lights on", 0), ("scene 1", "scene 2", 0), ("Monday plan", "Sunday plan", 0), ("lock doors", "unlock doors", 0), ("night mode", "light mode", 0), ("enable proxy", "disable proxy", 0),
+                             ("weekday alarm", "weekend alarm", 0), ("clean desktop", "clear desktop", 0), ("call Sam", "call Pam", 0)]:
+        has(name); got = found(said); ok(f"{said!r} is {'' if same else 'not '}{name!r}", got == (name if same else None), got)
+    for want, has_ in (("room 12", "open room 120"), ("invoice 42", "open invoice 142, issue 42"), ("version 2.2", "check version 2.3")):
+        rows = [dict(id=1, request=has_)]
+        ok(f"leave {has_!r} scheduled for {want!r}", bool(refused(lambda: h.pick(rows, "request", dict(what=want), "scheduled"))))
+    rows = [dict(id=1, request="open room 120"), dict(id=2, request="open room 12")]
+    ok("the right one of two comes off the schedule", h.pick(rows, "request", dict(what="room 12"), "scheduled") == rows[1])
+    rows = [dict(id=1, request="open invoice 142"), dict(id=2, request="open room 42")]
+    ok("neither the number nor the word alone is enough", bool(refused(lambda: h.pick(rows, "request", dict(what="invoice 42"), "scheduled"))))
+    h.state["watchers"] = [dict(id=1, what="version 2.3 is ready")]
+    ok("stop watching only that version", not h.short("stop watching version 2 2") and h.short("stop watching version 2 3")["id"] == 1)
+    has("Stream Mode", "work mode", "focus", "scene 1", "login")
+    for said, want in {"run my routine called focus": "focus", "start the routine stream mode": "Stream Mode", "kick off stream mode": "Stream Mode", "start uh stream mode": "Stream Mode", "my work mode": "work mode", "start scene one": "scene 1", "start log in": "login",
+                       "log in": None, "focus": None, "start scene two": None, "don't start work mode": None, "stop work mode": None, "start work mode tomorrow": None, "start the routine": None, "it's not work mode": None}.items():
+        got = (h.quick(said) or {}).get("name"); ok(f"{said!r} starts {want or 'nothing'}", got == want, got)
+    for said, want in {"150 thousand": 150e3, "$1.5 million": 1.5e6, "2bn": 2e9, "149,200.15": 149200.15, "20 bucks": 20, "5 minutes": 5, "90kg": 90, "\u22122.5": -2.5}.items(): ok(f"{said} is {want:g}", habits.value(said) == want, habits.value(said))
+    ok("either apostrophe, and whole words", habits.within("it's ready", "Now it\u2019s ready.") and not habits.within("done", "abandoned"))
+
+
 def test_tongues():
     """The same in five more languages: what he asks for himself is saved, and an ordinary request lets nobody else ask for it."""
     import tongue
@@ -164,7 +191,7 @@ def test_edges():
     now, was = [1000.0], habits.time; habits.time = types.SimpleNamespace(monotonic=lambda: now[0], time=lambda: 1.7e9 + now[0])
     e = types.SimpleNamespace(url="", tabs=[], tab=lambda i: None, text="building", title="", hwnd=0, lines=lambda: ["building"]); x, info = dict(id=1, kind="still", still=20.0, on=dict(url="")), dict(lines=["building"], view={"building"}, changed=1000.0)
     f = HOME / "grows.bin"; f.write_bytes(b"1"); y, more, fired = dict(id=2, kind="file", file=str(f)), {}, []
-    h = types.SimpleNamespace(returned={}, live={1: info, 2: more}, seen=1000.0, dark=(0, 0), title_in=lambda *_: "", fire=lambda x, *_: fired.append(now[0]))
+    h = types.SimpleNamespace(returned={}, live={1: info, 2: more}, seen=1.7e9 + 1000, dark=(0, 0), title_in=lambda *_: "", fire=lambda x, *_: fired.append(now[0]))
     try:
         Habits.check_file(h, y, more); now[0] += 4 * 3600; Habits.slept(h); first = Habits.holds(h, x, info, e); Habits.check_file(h, y, more); early = list(fired)
         now[0] += 21; Habits.slept(h); ok("a terminal was not quiet because the PC slept", first is not True and Habits.holds(h, x, info, e) is True, first)
@@ -207,6 +234,7 @@ def test_clocks():
 
 def test_routines():
     host = Host("routines"); h = Mine(host)
+    ask(h, "When I say stream mode, open OBS and Discord.", act="routine", name="stream mode", steps=["open OBS", "open Discord"]); ok("the sentence of the front page", h.steps("stream mode") == ["open OBS", "open Discord"]); h.clicked(dict(t="habit", do="remove", name="stream mode"))
     ask(h, "when I say stream mode, open OBS and open Twitch", act="routine", name="stream mode", steps=["open OBS", "open Twitch"])
     ask(h, "add turn the music down to stream mode", act="add", name="stream mode", steps=["turn the music down"])
     ok("add a step", h.steps("stream mode") == ["open OBS", "open Twitch", "turn the music down"])
@@ -226,6 +254,8 @@ def test_routines():
     ok("a blank is filled", host.did == ["search Google for quantum computing", "open YouTube"], (q, host.did, host.logs[-1:]))
     ok("no blank given: the brain decides", h.quick("research mode") is None and "what for" in refused(lambda: ask(h, "research mode", act="run", name="research mode")))
     ok("cannot start itself", refused(lambda: ask(h, "create a routine loop mode that does start loop mode", act="routine", name="loop mode", steps=["start loop mode"])))
+    for name in "silent mode", "quiet mode", "be silent":        # his voice switch hears these first, so the routine would never start
+        why = refused(lambda: ask(h, f"when I say {name}, open Discord and set the volume to 10", act="routine", name=name, steps=["open Discord", "volume 10"])); ok(f"{name}: that name is taken, and he is told by what", why and "switches my voice" in str(why) and name not in h.names, why)
     for t in ("open Discord", "open Discord", "volume 30"): h.noted(t, dict(status="done"))
     h.noted("what time is it", dict(status="answer"))
     said = ask(h, "remember what I just did as chill mode", act="keep", name="chill mode"); ok("remember what I just did", h.steps("chill mode") == ["open Discord", "volume 30"], said)
@@ -243,6 +273,12 @@ def test_routines():
 
 def test_schedules():
     host = Host("schedules"); h = Mine(host)
+    real = os.replace
+    def locked(*_): raise PermissionError(13, "locked")
+    try:                                        # an editor or a backup has habits.json open: what he was told did not work must not happen all the same
+        os.replace = locked; no = [refused(lambda: ask(h, "in a second lock the PC", act="schedule", request="lock the PC", **{"in": 1 / 60})), refused(lambda: ask(h, "when I say work mode open my mail", act="routine", name="work mode", steps=["open my mail"]))]
+    finally: os.replace = real
+    time.sleep(1.5); ok("the file is locked: what could not be saved is not done later either", all(no) and not host.did and not h.state["schedules"] and not h.listed()["routines"], (no, host.did, h.listed()["routines"]))
     note = ask(h, "every weekday at 9 open my calendar and read me the first thing", act="schedule", request="open my calendar and read me the first thing", at="09:00", days="weekdays"); ok("weekdays at 9", "weekdays at 9:00 AM" in note, note)
     x = h.state["schedules"][0]; at = lambda *a: time.mktime((*a, 0, 0, 0, 0, -1)[:9]); day = lambda t: time.strftime("%a %H:%M", time.localtime(t))
     fri = time.mktime(time.strptime("2026-12-25 09:00:01", "%Y-%m-%d %H:%M:%S")); ok("after Friday comes Monday", day(h.following(x, fri)) == "Mon 09:00", day(h.following(x, fri)))
@@ -376,11 +412,17 @@ def test_window():
 
 def test_files():
     host = Host("files"); h = Mine(host); d = HOME / "Downloads"; d.mkdir(); w = lambda said, **s: (setattr(host, "said", said), h.serve(dict(do="habit", act="watch", **s), None))[1]
+    real, runs = (habits.k.OpenProcess, habits.programs, habits.born), [5.0]           # the installer service belongs to Windows: it is on the list of programs, and nobody may wait for it
+    try:
+        habits.k.OpenProcess, habits.programs, habits.born = lambda *_: None, lambda: [(4321, 1, "labservice.exe")], lambda pid: runs[0]
+        w("tell me when the install is done", what="the install is done", ends="labservice"); ok("a program of Windows itself: told when it has ended, not at once", *fires(host, lambda: runs.__setitem__(0, None), "The install is done.", 1, 4))
+    finally: habits.k.OpenProcess, habits.programs, habits.born = real
     ok("nothing is downloading", "nothing is downloading" in (refused(lambda: w("tell me when the download finishes", what="x", file="downloads")) or "")); (d / "old.txt").write_text("old")
     part = d / "film.zip.crdownload"; f = open(part, "wb"); f.write(b"x" * 1000); f.flush(); w("tell me when the download finishes", what="the download is finished", file="downloads")
     def finish(): f.close(); part.rename(d / "film.zip")
     ok("download finishes", *fires(host, finish, "It is film.zip.", 3, 2))
     part.write_bytes(b"x"); w("tell me when the download finishes", what="the download is finished", file="downloads"); ok("download cancelled: not called finished", *fires(host, part.unlink, "cancelled", 1, 3))
+    part.write_bytes(b"x"); w("tell me when the download finishes", what="the download is finished", file="downloads"); ok("the downloads folder goes away, as with a drive that is unplugged: he hears it", *fires(host, lambda: d.rename(HOME / "Elsewhere"), "I stopped watching for the download is finished", 1, 7)); (HOME / "Elsewhere").rename(d); part.unlink()
     out = HOME / "out.mp4"; g = open(out, "wb"); g.write(b"1"); g.flush(); w("tell me when out.mp4 is rendered", what="the video is rendered", file=str(out)); [(time.sleep(.5), g.write(b"1" * 9999), g.flush()) for _ in range(3)]
     ok("file still open but quiet, then closed", *fires(host, g.close, "The video is rendered.", 6, 2.2))
     ok("a finished file is refused", (os.utime(out, (time.time() - 99,) * 2), refused(lambda: w("tell me when out.mp4 is rendered", what="x", file=str(out))))[1])
@@ -433,7 +475,7 @@ def test_cost():
     finally: h.close(); b.close()
 
 
-for name in "words tongues edges clocks routines schedules files idle window page chat restart cost".split():
+for name in "words heard tongues edges clocks routines schedules files idle window page chat restart cost".split():
     if not PARTS or name in PARTS:
         print(f"-- {name}")
         try: globals()["test_" + name]()

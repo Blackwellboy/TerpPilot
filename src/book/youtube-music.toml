@@ -1,0 +1,47 @@
+name = "YouTube Music"
+says = ["youtube music", "yt music"]
+site = ["music.youtube.com"]
+tried = false
+sources = ["https://raw.githubusercontent.com/LuciusChen/ytm-radio/HEAD/helper/src/ytmusic.rs", "https://raw.githubusercontent.com/ignisda/ryot/HEAD/apps/docs/src/integrations/youtube-music.md", "https://raw.githubusercontent.com/weytools/youtube-music-new-albums/HEAD/background.js", "https://raw.githubusercontent.com/yt-dlp/yt-dlp/master/yt_dlp/extractor/youtube/_search.py"]
+note = "music.youtube.com/search?q=WORDS finds songs, videos, albums, artists and playlists together: check the kind and the artist before playing one."
+
+[[place]]
+say = ["library"]
+url = "https://music.youtube.com/library"
+
+[[place]]
+say = ["playlists", "playlist list"]
+url = "https://music.youtube.com/library/playlists"
+
+[[place]]
+say = ["liked songs", "liked music", "likes"]
+url = "https://music.youtube.com/playlist?list=LM"
+
+[[place]]
+say = ["saved songs", "library songs"]
+url = "https://music.youtube.com/library/songs"
+
+[[place]]
+say = ["albums", "saved albums"]
+url = "https://music.youtube.com/library/albums"
+
+[[place]]
+say = ["artists", "library artists"]
+url = "https://music.youtube.com/library/artists"
+
+[[place]]
+say = ["history", "listening history"]
+url = "https://music.youtube.com/history"
+
+[[place]]
+say = ["explore", "explore page"]
+url = "https://music.youtube.com/explore"
+
+[[place]]
+say = ["new albums", "new album releases"]
+url = "https://music.youtube.com/new_releases/albums"
+
+[[find]]
+say = ["music", "songs", "albums", "artists", "playlists"]
+main = true
+url = "https://music.youtube.com/search?q={}"

@@ -1,0 +1,65 @@
+name = "Bambu Studio"
+exe = ["bambu-studio.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/bambulab/BambuStudio/v02.04.00.70/src/slic3r/GUI/KBShortcutsDialog.cpp",
+  "https://raw.githubusercontent.com/bambulab/BambuStudio/master/src/slic3r/GUI/KBShortcutsDialog.cpp",
+  "https://raw.githubusercontent.com/bambulab/BambuStudio/master/src/slic3r/GUI/MainFrame.cpp",
+  "https://raw.githubusercontent.com/bambulab/BambuStudio/master/src/CMakeLists.txt",
+]
+note = "ctrl+shift+g prints the plate, and ctrl+shift+d takes everything off it. Single letters are commands in the 3D view: type only in a field that has the focus."
+
+[[do]]
+say = ["slice the plate", "slice this plate", "slice it"]
+keys = "ctrl+r"
+told = "Started slicing the plate"
+
+[[do]]
+say = ["import a model", "import an stl", "add a model to the plate"]
+keys = "ctrl+i"
+told = "Opened the box for importing a model"
+
+[[do]]
+say = ["go to the default view", "show the default view", "back to the default view"]
+keys = "ctrl+0"
+told = "Went to the default view"
+
+[[do]]
+say = ["look from the top", "show the top view", "view from the top"]
+keys = "ctrl+1"
+told = "Went to the top view"
+
+[[do]]
+say = ["look from the front", "show the front view", "view from the front"]
+keys = "ctrl+3"
+told = "Went to the front view"
+
+[[do]]
+say = ["look from behind", "show the rear view", "view from behind"]
+keys = "ctrl+4"
+told = "Went to the rear view"
+
+[[do]]
+say = ["look from the left", "show the left view", "view from the left"]
+keys = "ctrl+5"
+told = "Went to the left view"
+
+[[do]]
+say = ["look from the right", "show the right view", "view from the right"]
+keys = "ctrl+6"
+told = "Went to the right view"
+
+[[do]]
+say = ["clone selected", "clone the selected object", "clone this object"]
+keys = "ctrl+k"
+told = "Opened the box for the number of copies"
+
+[[do]]
+say = ["export the sliced file", "export the sliced plate"]
+keys = "ctrl+g"
+told = "Opened the box for exporting the sliced file"
+
+[[do]]
+say = ["open the slicer preferences", "show the slicer preferences"]
+keys = "ctrl+p"
+told = "Opened the preferences"

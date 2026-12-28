@@ -53,6 +53,7 @@ def lists():
     r = go("list"); check("the list runs everywhere and touches nothing", r.returncode == 0 and all(f"\n{n}: " in "\n" + r.stdout for n in real_parts.PARTS), (r.returncode, r.stdout[-300:], r.stderr))
     r = go("jobs"); check("without a name every part has its turn", json.loads(r.stdout) == list(real_parts.PARTS), r.stdout)
     r = go("jobs", "pdf, edge pdf"); check("names with commas or spaces, each once", json.loads(r.stdout) == ["pdf", "edge"], r.stdout)
+    r = go("jobs", "browsers"); check("all browsers under one name", json.loads(r.stdout) == real_parts.BROWSERS and set(real_parts.BROWSERS) < set(real_parts.PARTS), r.stdout)
     r = go("jobs", "pdf; calc"); check("a name that is none stops it", r.returncode == 1 and not r.stdout.strip(), (r.returncode, r.stdout))
     calls = {n for n in dir(real_parts.Plan) if not n.startswith("_")} - {"add"}
     check("a run knows every call that the list knows", all(callable(getattr(real_test.Run, n, None)) for n in calls), calls)
@@ -74,6 +75,48 @@ def tables():
     with tempfile.TemporaryDirectory() as d:
         row = dict(part="install", asked="install A|B", what="A", says="<b>no</b>", ok=False, seconds=2.5); (Path(d) / "x").mkdir(); (Path(d) / "x/result.json").write_text(json.dumps([row, dict(row, ok=True), dict(row, ok=None, says="left out")]), "utf-8")
         said = real_test.table(d); check("the table: a line for each answer, and which parts gave none", "| **not so** | install | install A\\|B | A: &lt;b>no&lt;/b> | 2.5 |" in said and "| not tested | install |" in said and "1 of 2" in said and "update" in said.splitlines()[-1], said)
+        for part, commit, ok in ("install", "abc1", None), ("level", "abc1", None): (Path(d) / part).mkdir(); (Path(d) / part / "commit.txt").write_text(commit, "utf-8"); (Path(d) / part / "result.json").write_text(json.dumps([dict(row, part=part, ok=ok)]), "utf-8")
+        to = Path(d) / "record.json"; said = real_test.record(d, to, "run"); kept = json.loads(to.read_text("utf-8"))
+        check("the record: what was tested, and a part where nothing was tried is not all right", (kept["commit"], kept["parts"], kept["parts_not_tried"], kept["parts_all_right"], kept["right"], kept["of"]) == ("abc1", 1, ["level"], 0, 1, 2) and "level" in said, (said, kept))
+        (Path(d) / "level/commit.txt").write_text("abc2", "utf-8")
+        try: real_test.record(d, to, "run"); mixed = ""
+        except SystemExit as e: mixed = str(e)
+        check("results of two commits are no record", "abc1" in mixed and "abc2" in mixed, mixed)
+
+
+def rows():
+    """What did not come out as it should has to be a fault in the table, and not "not tested"."""
+    with tempfile.TemporaryDirectory() as d:
+        t = real_test.Run.__new__(real_test.Run); t.name, t.out, t.rows, t.asked, t.at, t.kept, t.picture = "printer", Path(d), [], "fix my printer", 0, {}, lambda name: None
+        t.asks = lambda command: "Stopped"; t.server = type("S", (), dict(saw=["Shop: pressed Order", "Shop: pressed Order"], word="kobu")); t.told, t.planner = "", lambda: "The word of this page is kobumail"
+        t.fact("a fact", "", "Running", 0); t.still("one that has to stay", "", "Running", 0); t.saw("a press that came twice", "Shop: pressed Order", 0); t.knew("Shop"); wrong = [r["ok"] for r in t.rows]
+        t.fact("a fact", "", "Stopped", 0); t.saw("both", "Shop: pressed Order and Shop: pressed Order", 0); t.knew("Mail"); t.untried("a group")
+        check("what is wrong is said to be wrong", wrong == [False] * 4, wrong); check("what is right is right, and what nobody tried is neither", [r["ok"] for r in t.rows[4:]] == [True] * 3 + [None], t.rows[4:])
+
+
+def rights():
+    """Started as administrator, it says nothing about the rights of a normal user."""
+    with tempfile.TemporaryDirectory() as d:
+        t = real_test.Run.__new__(real_test.Run); t.name, t.out, t.rows, t.asked, t.at = "printer", Path(d), [], "", 0
+        t.launch = lambda line, limited: (Path(d) / "door.json").write_text(json.dumps(dict(port=1, pid=1, admin=True)), "utf-8")
+        was, real_test.MARKS = real_test.MARKS, dict(PATH="none")          # it hands these on, and here they are not set. With this one everything that changes Windows still refuses
+        try: t.open()
+        finally: real_test.MARKS = was
+        check("only as administrator: not tried, and not right", [(r["what"], r["ok"]) for r in t.rows] == [("TerpPilot's own rights", None)], t.rows)
+
+
+def reported():
+    """An effect and the answer about it are independent results."""
+    with tempfile.TemporaryDirectory() as d:
+        t = real_test.Run.__new__(real_test.Run)
+        t.name, t.out, t.rows, t.server, t.picture = "terminal", Path(d), [], None, lambda name: None
+        for status, said, expected in (("fail", "The script has no more steps.", None),
+                                       ("fail", "It failed.", "done"), ("done", "Done.", "unproven"),
+                                       ("unproven", "I cannot tell.", "unproven"), ("done", "Done.", "done")):
+            t.call = lambda *a, **kw: dict(status=status, say=said, questions=[])
+            t.ask("a practice request", expect=expected)
+        check("a wrong answer or an exhausted script fails even if the effect passed",
+              [r["ok"] for r in t.rows] == [False, False, False, True, True], t.rows)
 
 
 def script():
@@ -89,7 +132,47 @@ def script():
     check("nothing is pressed without a request", s.steps("Warm up.") == [dict(do="look")])
 
 
+def firefox_form():
+    """Only the current practice page can release the first request. No program is started here."""
+    from types import SimpleNamespace as Fake
+    from unittest.mock import patch
+    import fresh, native, page
+    url = "http://127.0.0.1:12345/"
+    name, send = dict(role="Edit", label="Name", enabled=True), dict(role="Button", label="Send", enabled=True)
+    def form(*rows, address=url):
+        p = page.Page(None, 7, 11)
+        p.read, p.body, p.url = lambda: p, rows, address
+        return p
+    now, owner, front = [0], [7], [11]
+    clock = Fake(monotonic=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
+    def wait(get):
+        now[0] = 0
+        try: return real_test.firefox_ready(Fake(current=get), 11, 7, url)
+        except real_test.Left: return None
+    with patch.object(real_test, "time", clock), patch.object(native.u, "GetForegroundWindow", lambda: front[0]), patch.object(fresh, "owner", lambda _: owner[0]):
+        ready = form(name, send)
+        stages = iter([pilot.Window(None, 7, 11), form(send), form(name, send, address=url + "other"), ready])
+        check("the native reader and a half-built page give way to the right form", wait(lambda: next(stages)) is ready)
+        for wrong in (form(name, name, send), form(name, dict(send, enabled=False)), form(name, send, address=url + "other")):
+            check("an ambiguous, disabled or different form times out", wait(lambda: wrong) is None and 12 <= now[0] < 12.2)
+        check("a different window of the same process is refused", wait(lambda: pilot.Window(None, 7, 12)) is None and now[0] == 0)
+        owner[0] = 8
+        check("the same window number in another process is refused", wait(lambda: ready) is None and now[0] == 0)
+        owner[0] = 7
+        ready.read = lambda: front.__setitem__(0, 12)
+        check("another window came forward while reading", wait(lambda: ready) is None and now[0] == 0)
+        front[0] = 11
+        def refused(): raise pilot.Private("private")
+        ready.read = refused
+        try: wait(lambda: ready); stopped = False
+        except pilot.Private: stopped = True
+        check("a refusal ends the wait at once", stopped and now[0] == 0)
+    plan = real_parts.Plan()
+    real_parts.browser(plan, "Firefox", ["firefox.exe"])
+    check("one preflight and one request for each answer", sum("waited" in x for x in plan.lines) == 1 and sum("put the word into Name" in x for x in plan.lines) == 2)
+
+
 if __name__ == "__main__":
-    refuses(); lists(); tables(); script()
+    refuses(); lists(); tables(); rows(); rights(); reported(); script(); firefox_form()
     if FLOW: flow()
     print(f"{good}/{good + bad}"); sys.exit(bool(bad))

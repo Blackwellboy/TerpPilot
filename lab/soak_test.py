@@ -1,5 +1,5 @@
 """A long day in a few minutes: everything that goes wrong between morning and night, done to stand-ins. No model, no window, no sound, no internet.
-    python lab/soak_test.py [part ...]        parts: net brain limit driver disk files sleep call lock ears start over leak"""
+    python lab/soak_test.py [part ...]        parts: forgets net brain limit driver without disk files sleep call lock ears start over leak"""
 import builtins, json, os, socket, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 from types import SimpleNamespace as Fake
@@ -14,10 +14,26 @@ real = subprocess.Popen
 
 def popen(cmd, *a, **k):
     kind = {"fake-claude": "claude", "fake-codex": "codex", str(hands.DRIVER): "driver"}.get(str(cmd[0])) if isinstance(cmd, list) else None
-    return real([sys.executable, str(Path(__file__).with_name("standin.py")), kind, str(MODE)], *a, **{**k, "cwd": os.getcwd()}) if kind else real(cmd, *a, **k)
+    if not kind:
+        return real(cmd, *a, **k)
+    command = [sys.executable, str(Path(__file__).with_name("standin.py")), kind, str(MODE)]
+    k["cwd"] = os.getcwd()
+    if sys.platform != "win32":
+        return real(command, *a, **k)
+    # Give just this stand-in a wait-only handle to this test, even through a venv launcher.
+    import _winapi as win
+    me = win.GetCurrentProcess()
+    owner = win.DuplicateHandle(me, me, me, win.SYNCHRONIZE, True, 0)
+    try:
+        command.insert(2, str(owner))
+        k["startupinfo"] = subprocess.STARTUPINFO(lpAttributeList={"handle_list": [owner]})
+        return real(command, *a, **k)
+    finally:
+        win.CloseHandle(owner)
 subprocess.Popen = popen
 accounts.program = lambda who: "fake-" + dict(claude="claude", chatgpt="codex")[who]
 chatgpt.shutil = Fake(which=lambda n: "fake-codex"); chatgpt.servers = lambda: []
+chatgpt.planner_overrides = lambda *a: ([], frozenset())
 pc.playing, pc.volume = lambda: {}, lambda: None
 LOCKED = [False]; native.locked = lambda: LOCKED[0]
 
@@ -85,6 +101,7 @@ def net_():
     time.sleep(1); how(steps=TWO); net.on(); t = time.time(); r = r(20); check("it comes back: the request goes on by itself", r and r[1] == "Both are written down.", (r, f"{time.time() - t:.1f} s after"))
     check("and no step ran twice", s.notes.all() == ["one", "two"], s.notes.all()); check("he was told once", sum("cannot be reached" in x for x in texts("step")) == 1)
     seen.clear(); how(claude="offline"); net.off(); r = later(s, "wait"); until(lambda: any("cannot be reached" in x for x in texts("step")), 20); t = time.time(); s.stop(); r = r(10); check("Stop ends the waiting at once", r and r[0] == "stopped" and time.time() - t < 2, (r, round(time.time() - t, 2)))
+    n = len(got("claude")); r = ask(s, "set a timer for ten minutes for the pasta", 10); check("a short command needs no internet, as docs/OFFLINE.md says", r[0] == "done" and len(got("claude")) == n, r)
     app.LATE, was = 3, app.LATE; r = ask(s, "too long"); app.LATE = was; check("it does not wait for ever", r[0] == "error" and "Ask me again" in r[1], r); net.on(); how(); check("and the next one works", ask(s)[1] == "Fine.")
     how(claude="drops"); threading.Timer(1, how).start(); r = ask(s); check("a connection that broke for a moment costs nothing", r[1] == "Fine.", r)
     n = {m["pid"] for m in got("claude")}; seen.clear(); how(claude="drops"); app.LATE, was = 8, app.LATE; r = ask(s, "hotel"); app.LATE = was; n = len({m["pid"] for m in got("claude")} - n)
@@ -94,6 +111,9 @@ def net_():
     def busy(*a, **k): raise TimeoutError("the model has the whole PC")
     def empty(*a, **k): raise ConnectionRefusedError("nobody listens there")
     for way, host, asking in ((empty, "localhost", True), (busy, "127.0.0.1", True), (busy, "192.0.2.1", True), (busy, "127.0.0.1", False)): line.socket.create_connection = way; on.append(line.reaches(host, 443, asking=asking))
+    looked, line.socket.getaddrinfo = line.socket.getaddrinfo, lambda *a, **k: [(0, 0, 0, "", ("2001:db8::1", 443, 0, 0)), (0, 0, 0, "", ("192.0.2.1", 443))]
+    def one(at, wait): return Fake(close=lambda: None) if at[0] == "192.0.2.1" else time.sleep(wait) or busy()
+    line.socket.create_connection = one; t = time.time(); up = line.reaches("api.anthropic.com", 443, 2); line.socket.getaddrinfo = looked; check("an address of the new kind that leads nowhere does not hide the old one", up and time.time() - t < 1, (up, round(time.time() - t, 1)))
     line.socket.create_connection = real; check("an empty port on this PC is a missing model, and a PC too busy to answer is not", on == [False, True, False, False], on); return s
 
 
@@ -120,16 +140,51 @@ def driver():
     hands.STUCK, was = 1, hands.STUCK; time.sleep(1.1); how(driver="hangs"); threading.Timer(.5, how).start(); t = time.time(); r = s.hands.call("list_windows"); hands.STUCK = was; check("it hangs: a new one takes over", r["ok"] and time.time() - t < 8, f"{time.time() - t:.1f} s"); return s
 
 
+
+def without():
+    """Cua Driver is not on this PC: he said no to it, or his virus scanner took it away."""
+    import pilot
+    at, usual, listed = OUT / "gone/cua-driver.exe", hands.DRIVER, (native.titles, native.shape); app.Hands = lambda *a: hands.Ready(*a, driver=at)
+    try:
+        try: hands.Hands("strict", driver=at); check("who cannot do without it is told", False)
+        except OSError: check("who cannot do without it is told", True)
+        s = session(); r = ask(s); check("no driver: it starts, and answers", r[:2] == ("answer", "Fine."), r); check("every line fits where it is cut", max(map(len, (hands.MISSING, hands.BROKEN))) <= 200)
+        native.titles, native.shape = lambda: [(7, os.getpid(), "Order Desk"), (8, os.getpid(), "Behind")], lambda h: (10, 20, 810, 620, h == 8, 0); s.desktop.only = None; s.desktop.own = None; s.desktop.mine = lambda pid: False
+        found = [(x["window_id"], x["title"], x["minimized"], bool(x["app_name"])) for x in s.desktop.windows()]; check("Windows itself says which windows are open", found == [(7, "Order Desk", False, True), (8, "Behind", True, True)], found)
+        s.desktop.current = lambda: pilot.Window(s.hands, os.getpid(), 7)
+        asked = lambda: [m for m in got("claude") if not str(m.get("what")).startswith("Warm up")]          # the next conversation is warmed up in the background, at any moment
+        for step in dict(do="click", id=5), dict(do="set", name="City", value="Rome"), dict(do="key", keys="ctrl+s"), dict(do="open", app="Paint the town"):
+            n = len(asked()); how(steps=[step, dict(do="done", say="Done.")]); r = ask(s, "press the button"); check(f"{step['do']}: says what is missing and how to get it, at once", r[0] == "fail" and r[1].startswith(hands.MISSING) and len(asked()) == n + 1, r)
+        how(); r = ask(s); check("and the next question is answered", r[1] == "Fine.", r)
+        at.parent.mkdir(); at.write_text(""); os.chmod(at, 0o600); s.hands.started = -99; check("it is there and does not start: that is something else", s.hands.call("click", x=1, y=1)["text"] == hands.BROKEN, s.hands.lack)
+        hands.DRIVER = at; check("one that failed just now is not started over and over", not s.hands.call("click", x=1, y=1)["ok"]); s.hands.started = -99; r = s.hands.call("click", x=1, y=1); check("installed meanwhile: it works without a new start", r["ok"] and not s.hands.lack, r)
+        [p.kill() for p in kids("driver")]; hands.DRIVER = usual; at.unlink(); time.sleep(.2); r = s.hands.call("click", x=1, y=1); check("taken away while TerpPilot runs: said the same way", r["text"] == hands.MISSING, r)
+        gone = hands.Ready("gone", at); gone.close()
+        try: gone.call("click", x=1, y=1); why = None
+        except Exception as e: why = e
+        check("a step that is still under way when it closes ends as it does with a driver", type(why) is RuntimeError, repr(why)); return s
+    finally: app.Hands, hands.DRIVER, (native.titles, native.shape) = hands.Ready, usual, listed
+
+
+def handless():
+    """Setup lets him leave Cua Driver out: "TerpPilot can talk, but not press"."""
+    # Ready checks the file it was given. A real installation on this PC
+    # would make a mocked launch failure look like a broken driver.
+    was, app.Hands = app.Hands, lambda session: hands.Ready(session, driver=OUT / "no-such-driver.exe")
+    try: s = session(); r = ask(s); check("without Cua Driver it starts, and a question gets its answer", r[1] == "Fine.", r); check("he is told once what is missing", len(x := [t for t in texts("note") if hands.MISSING in t]) == 1 and x[0] in s.host.unsaid, texts("note")); return s
+    finally: app.Hands = was
+
+
 def disk():
     s = session(); no = lambda: (_ for _ in ()).throw(OSError(28, "No space left on device")); op, wt = builtins.open, Path.write_text
     builtins.open = lambda f, mode="r", *a, **k: no() if any(c in mode for c in "wa") and "data" in str(f) else op(f, mode, *a, **k); Path.write_text = lambda self, *a, **k: no() if "data" in str(self) else wt(self, *a, **k)
     try:
         r = ask(s, wait=10); check("a full disk: requests work", r[1] == "Fine.", r); how(steps=[dict(do="timer", seconds=1, **{"for": "tea"}), dict(do="answer", say="ok")]); r = ask(s, "timer", 10); check("a timer rings although it cannot be written down", until(lambda: texts("ring"), 5), (r, texts("ring")))
         how(steps=TWO[:1] + TWO[2:]); r = ask(s, "remember one", 10); check("the brain is told that a note could not be kept", "disk is full" in got("claude")[-1]["what"] and s.notes.all() == [], got("claude")[-1]["what"][:200])
-        x = dict(id=1); h = Fake(lock=threading.Lock(), state=dict(schedules=[x], routines={}), path=OUT / "data/habits.json", host=s.host); h.save = lambda: habits.Habits.save(h); h.jot = lambda: habits.Habits.jot(h)
+        x = dict(id=1); h = Fake(lock=threading.Lock(), state=dict(schedules=[x], routines={}, watchers=[], course={}), path=OUT / "data/habits.json", host=s.host, unread=False); h.save = lambda: habits.Habits.save(h); h.jot = lambda: habits.Habits.jot(h)
         try: habits.Habits.take(h, "schedules", [x], True); why = None
-        except OSError as e: why = e.errno
-        check("he takes something off the list and the file cannot follow: that is said", why == 28, why); h.state["schedules"] = [x]; check("what ends by itself ends all the same", habits.Habits.take(h, "schedules", [x]) == [x]); check("he is told once", until(lambda: texts("note"), 6) and texts("note") == ["The disk is full. I keep working, but I cannot write anything down."], texts("note"))
+        except (OSError, pc.Trouble) as e: why = str(e)
+        check("he takes something off the list and the file cannot follow: that is said", "disk is full" in str(why), why); h.state["schedules"] = [x]; check("what ends by itself ends all the same", habits.Habits.take(h, "schedules", [x]) == [x]); check("he is told once", until(lambda: texts("note"), 6) and texts("note") == ["The disk is full. I keep working, but I cannot write anything down."], texts("note"))
     finally: builtins.open, Path.write_text = op, wt
     how(); check("room again: works", ask(s)[1] == "Fine."); return s
 
@@ -138,6 +193,14 @@ def files():
     d = OUT / "data"; d.mkdir(exist_ok=True); (d / "timers.json").write_text('{"at": 3}'); (d / "memory.md").write_bytes("- likes Käse\n".encode("cp1252")); (d / "habits.json").write_text("[1]"); s = session(); r = ask(s)
     check("broken timers and habits, and notes saved the old way: works", r[1] == "Fine." and s.notes.all() == ["likes Käse"], (r, s.notes.all())); check("the broken file is kept", (d / "timers.unreadable.json").exists())
     x = OUT / "x"; x.mkdir(exist_ok=True); (x / "settings.json").write_text("{oops"); sv = app.Server(port=free(), logs=x / "calls"); check("broken settings: the first day's, and it says so", sv.settings["record"] is True and "could not be read" in sv.lost and (x / "settings.unreadable.json").exists())
+    end = time.monotonic() + min(10, 5 * SLOW)        # both still use the setup that the next test clears
+    for name in ("waking", "warming"):
+        worker = getattr(s, name, None)
+        if worker is not None:
+            worker.join(max(0, end - time.monotonic()))
+        if worker is None or worker.is_alive():
+            check("the setup is free to change", False, f"{name} did not start" if worker is None else f"{name} did not finish")
+            return s
     keep, was = parts.NOW, parts.FILE; parts.NOW, parts.FILE = None, x / "setup.toml"; parts.FILE.write_text("[brain\nuse="); told = []; sv.push = lambda **m: told.append(m); t = threading.Thread(target=lambda: sv.prepare(), daemon=True); made, app.Session = app.Session, lambda *a, **k: no_more(); t.start()
     until(lambda: any(m["t"] == "broken" for m in told)); m = [m for m in told if m["t"] == "broken"][:1]; check("a slip in the setup file: it says where", m and "line 1" in m[0]["why"] and "setup.toml" in m[0]["why"], m); began = []
     def no_more(): began.append(1); raise SystemExit
@@ -151,14 +214,26 @@ def sleep_():
 
 
 def call():
-    s = session("chatgpt"); check("a call opens", s.start("v=0", None) and s.state == "live"); s.opened -= 60; how(steps=TWO, claude="half", codex="ok"); r = later(s, "remember one and two"); until(lambda: "one" in s.notes.all())
+    s = session("chatgpt"); s.speakers.others = lambda back=8.0: False          # what is playing on this PC right now is no part of this
+    check("a call opens", s.start("v=0", None) and s.state == "live"); s.opened -= 60; how(steps=TWO, claude="half", codex="ok"); r = later(s, "remember one and two"); until(lambda: "one" in s.notes.all())
     net.off(); how(steps=TWO, claude="offline", codex="drops"); until(lambda: s.state == "idle"); check("the call drops: he is told", until(lambda: any("call back" in x for x in texts("ended"))), texts("ended")); time.sleep(2); check("it does not ring while nothing is there", not [m for m in seen if m["t"] == "again"])
     how(steps=TWO); net.on(); check("the internet is back: the call comes back by itself", until(lambda: [m for m in seen if m["t"] == "again" and m.get("back")], 8)); check("a new call opens", s.start("v=0", None) and s.state == "live"); r = r(30); check("and the request from before was finished", r and r[1] == "Both are written down.", r)
     seen.clear(); s.end("", s.call); check("he hangs up himself: it stays off", s.state == "idle" and time.sleep(1.5) is None and not [m for m in seen if m["t"] == "again"])
+    # it drops with two things under way, and the first try to call again fails: the second one is done all the same
+    s.start("v=0", None); s.opened -= 60; how(steps=TWO, claude="half"); seen.clear(); n = len(s.notes.all()); s.jobs.put((s.epoch, "remember one and two", [], None)); until(lambda: any(m["t"] == "step" for m in seen)); s.jobs.put((s.epoch, "what is new", [], None)); s.dropped("x", s.call, False); how(steps=TWO, claude="offline", codex="refuses")
+    try: s.start("v=0", None); came = True
+    except RuntimeError: came = False
+    how(steps=TWO); worked = lambda: [m["text"] for m in seen if m["t"] == "working"]; check("the first try to call again fails: what waited behind the running request is still done", not came and until(lambda: "what is new" in worked(), 8), worked()); until(lambda: not s.active and s.jobs.empty()); how(); s.start("v=0", None); s.end("", s.call)
+    s.start("v=0", None); s.on_voice("heard", dict(text="My sister is called Ada.", final=True)); s.end("", s.call); time.sleep(.05); ask(s); talk = [("user", "My sister is called Ada.")]; check("something typed after a call: the next one still knows what the last was about", s.earlier() == talk, s.earlier())
+    time.sleep(.05); (s.logs / "cut.jsonl").write_bytes(b'{"kind": "start"}\n{"kind": "heard", "text": "K\xc3'); check("  also when a call that said nothing came after it, and the PC went off in the middle of a line", s.earlier() == talk, s.earlier()); (s.logs / "cut.jsonl").unlink()
+    was, s.voice.start = s.voice.start, lambda *a: (_ for _ in ()).throw(PermissionError(5, "Access is denied"))
+    try: s.start("v=0", None)
+    except Exception: pass
+    s.voice.start = was; check("Codex cannot even be started: no log stays open, and nothing goes on as if a call were", not s.file and not s.desktop.eager and s.state == "idle", (s.file, s.desktop.eager))
     s.start("v=0", None); s.opened -= 60; s.mode = "hold"; s.dropped("x", s.call); check("on hold it does not call by itself", not [m for m in seen if m["t"] == "again"], texts("ended")); s.mode = None
     def drop(): seen.clear(); s.start("v=0", None); s.opened -= 60; threading.Thread(target=s.dropped, args=("x", s.call), daemon=True).start(); return until(lambda: s.ringing, 3)
     rang = lambda: [m for m in seen if m["t"] == "again"]
-    net.off(); check("it wants to call back", drop()); s.stop(); net.on(); time.sleep(2.5); check("Stop: it does not call back any more", not rang() and "stay off" in texts("ended")[-1], texts("ended"))
+    net.off(); check("it wants to call back", drop()); s.stop(); net.on(); time.sleep(2.5); check("Stop: it does not call back any more", not rang() and "do not call back" in texts("ended")[-1], texts("ended"))
     LOCKED[0] = True; drop(); time.sleep(2.5); check("the microphone does not open behind the lock screen", not rang()); LOCKED[0] = False; check("but once he is back", until(rang, 4))
     s.start("v=0", None); s.opened -= 60; box = []; threading.Thread(target=lambda: box.append(s.approve("Post", "Hello")), daemon=True).start(); until(lambda: s.pending); s.on_voice("said", dict(text="Post: Hello. Should I?", final=True)); check("the question was heard", s.pending["put"])
     s.dropped("x", s.call); s.start("v=0", None); s.settled("yes", time.perf_counter()); time.sleep(.3); check("a yes in the next call, before the question was asked there, is no yes", not box and s.pending, box)
@@ -250,7 +325,34 @@ def over():
     check("he takes it off the list while it still waits in line: it does not run any more", did == ["asked", "post"] and not h.going, (did, h.going)); h.close(); s.host.addons.pop("habits"); return s
 
 
-ALL = dict(net=net_, brain=brain, limit=limit, driver=driver, disk=disk, files=files, sleep=sleep_, call=call, lock=lock, ears=ears_, start=start, over=over, leak=leak)
+def forgets():
+    """What nobody needs any more goes, also in an app that nobody ever restarts."""
+    import page, workers
+    real, app.Server = app.Server, lambda **k: (_ for _ in ()).throw(RuntimeError(json.dumps(k))); argv, sys.argv = sys.argv, ["app.py"]
+    try: app.main(); made = {}
+    except RuntimeError as e: made = json.loads(str(e))
+    finally: app.Server, sys.argv = real, argv
+    a, b = app.Server(port=47814, logs=OUT / "z/calls", **made), app.Server(port=47814, logs=OUT / "z/calls"); [x.push(t="step", text="private") for x in (a, b) for _ in range(500)]
+    check("the app itself keeps no copy of what it tells its windows, only a test does", (a.seen.qsize(), b.seen.qsize()) == (0, 500), (made, a.seen.qsize(), b.seen.qsize()))
+    here, gone = native.u.GetDesktopWindow(), 0x7FFF0002; [setattr(x.of(h), "last", "his text") for x in (page.Kept, page.Known) for h in (here, gone)]; page.changes.count.update({here: 1, gone: 1, 0: 1}); page.Kept.forget()
+    check("what was read in a window that is closed is forgotten, and in an open one it stays", [sorted(x.windows) for x in (page.Kept, page.Known)] == [[here]] * 2 and sorted(page.changes.count) == [0, here], (page.Known.windows, page.changes.count)); [x.windows.clear() for x in (page.Kept, page.Known)]
+    known, got, always = page.Known(), set(), set()
+    for i in range(3 * page.MANY): got.add(known.number((1, i))); always.add(known.number("reload")) if i % 100 == 0 else None
+    check("a browser that is open for days: the numbers of its controls have an end, none is used twice, and what is always there keeps its own", len(known.ids) <= page.MANY and len(got) == 3 * page.MANY and len(always) == 1 and not always & got, (len(known.ids), len(got), always))
+    n, job, team = threading.active_count(), Fake(most=dict(minutes=60, steps=300), begun=1, state="working", clocks=[]), Fake(host=Fake(data=OUT)); team.unwatch = lambda x: workers.Workers.unwatch(team, x)
+    for _ in range(20): workers.Workers.watch(team, job)
+    m = threading.active_count(); team.unwatch(job); check("an agent that is done leaves no thread waiting for the end of its hour", m <= n + 2 and until(lambda: threading.active_count() <= n, 5), (n, m, threading.active_count()))
+
+
+def barred():
+    """It is there, but security software does not let it start. That is another error than a file that is missing."""
+    def no(*a, **k): raise OSError(22, "Operation did not complete successfully because the file contains a virus or potentially unwanted software")
+    was, hands.subprocess = hands.subprocess, Fake(PIPE=-1, DEVNULL=-3, Popen=no); s = None
+    try: s = session(); r = ask(s); check("a driver that is not allowed to start: a question gets its answer all the same", r[1] == "Fine.", r); check("and he is told why nothing can be pressed", [t for t in texts("note") if "Cua Driver" in t], texts("note")); return s
+    finally: hands.subprocess = was
+
+
+ALL = dict(forgets=forgets, net=net_, brain=brain, limit=limit, driver=driver, without=without, handless=handless, barred=barred, disk=disk, files=files, sleep=sleep_, call=call, lock=lock, ears=ears_, start=start, over=over, leak=leak)
 if __name__ == "__main__":
     for name in sys.argv[1:] or ALL:
         print("==", name, flush=True); how(); s = None

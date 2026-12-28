@@ -1,0 +1,64 @@
+name = "Hugging Face"
+says = ["hugging face", "huggingface"]
+site = ["huggingface.co"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://raw.githubusercontent.com/huggingface/hub-docs/main/docs/hub/search.md",
+  "https://raw.githubusercontent.com/huggingface/hub-docs/main/docs/hub/datasets-overview.md",
+  "https://raw.githubusercontent.com/huggingface/hub-docs/main/docs/hub/spaces-overview.md",
+  "https://raw.githubusercontent.com/huggingface/hub-docs/main/docs/hub/paper-pages.md",
+  "https://raw.githubusercontent.com/huggingface/hub-docs/main/docs/hub/notifications.md",
+  "https://raw.githubusercontent.com/huggingface/hub-docs/main/docs/hub/security-tokens.md",
+  "https://raw.githubusercontent.com/huggingface/hub-docs/main/docs/hub/billing.md",
+]
+note = "huggingface.co/OWNER/NAME is a model, /datasets/OWNER/NAME a dataset, /spaces/OWNER/NAME a Space, /papers/ARXIV-ID a paper. Full-text search also reads the model and dataset cards."
+
+[[place]]
+say = ["models", "model list"]
+url = "https://huggingface.co/models"
+
+[[place]]
+say = ["datasets"]
+url = "https://huggingface.co/datasets"
+
+[[place]]
+say = ["spaces"]
+url = "https://huggingface.co/spaces"
+
+[[place]]
+say = ["papers", "daily papers"]
+url = "https://huggingface.co/papers"
+
+[[place]]
+say = ["notifications", "inbox"]
+url = "https://huggingface.co/notifications"
+
+[[place]]
+say = ["access tokens", "tokens"]
+url = "https://huggingface.co/settings/tokens"
+
+[[place]]
+say = ["billing", "billing settings"]
+url = "https://huggingface.co/settings/billing"
+
+[[place]]
+say = ["notification settings"]
+url = "https://huggingface.co/settings/notifications"
+
+[[find]]
+main = true
+say = ["models"]
+url = "https://huggingface.co/models?search={}"
+
+[[find]]
+say = ["datasets"]
+url = "https://huggingface.co/datasets?search={}"
+
+[[find]]
+say = ["spaces"]
+url = "https://huggingface.co/search/full-text?type=space&q={}"
+
+[[find]]
+say = ["full text", "everything"]
+url = "https://huggingface.co/search/full-text?q={}"

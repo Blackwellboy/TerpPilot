@@ -1,0 +1,25 @@
+<!doctype html><meta charset="utf-8"><title>Signing in, glass over a coloured background</title>
+<style>
+:root{--a:#8ec5fc;--b:#e0c3fc;--c:#fbc2eb;--fg:#26213d;--dim:#5a5475;--glass:rgba(255,255,255,.42);--rim:rgba(255,255,255,.75);--field:rgba(255,255,255,.5)}
+.dark{--a:#0f2c4d;--b:#35205e;--c:#5b1f4c;--fg:#f4f0ff;--dim:#c1b9da;--glass:rgba(20,16,40,.42);--rim:rgba(255,255,255,.2);--field:rgba(255,255,255,.09)}
+*{box-sizing:border-box}body{margin:0;width:1000px;height:640px;overflow:hidden;position:relative;color:var(--fg);font:15px Carlito,sans-serif;background:radial-gradient(circle at 15% 85%,var(--c),transparent 45%),linear-gradient(130deg,var(--a),var(--b))}
+.blob{position:absolute;border-radius:50%;background:linear-gradient(var(--c),var(--a));opacity:.8}
+.card{position:absolute;left:300px;top:62px;width:400px;height:516px;border-radius:24px;border:1px solid var(--rim);background:var(--glass);backdrop-filter:blur(18px);box-shadow:0 20px 50px rgba(30,10,70,.25);padding:30px 36px}
+h1{font-size:28px;margin:0;font-weight:700}p{margin:4px 0 18px;color:var(--dim)}label{display:block;font-size:14px;margin:0 0 5px 2px}
+.f{position:relative;margin-bottom:14px}.f input{width:100%;height:42px;border-radius:12px;border:1px solid var(--rim);background:var(--field);color:inherit;font:inherit;padding:0 14px;outline:0}
+.eye{position:absolute;right:6px;bottom:5px;padding:7px}svg{display:block;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.line{display:flex;justify-content:space-between;align-items:center;margin:2px 0 18px}.tick{display:flex;gap:9px;align-items:center}.tick i{width:18px;height:18px;border-radius:6px;border:1px solid var(--dim);background:var(--field);display:block}
+.go{height:44px;border-radius:22px;background:linear-gradient(90deg,#6a5af9,#c04ed0);color:#fff;font-weight:700;font-size:16px;display:grid;place-items:center}
+.or{text-align:center;color:var(--dim);margin:12px 0}.two{display:flex;gap:12px}.two div{flex:1;height:40px;border-radius:12px;border:1px solid var(--rim);background:var(--field);display:flex;gap:8px;align-items:center;justify-content:center}
+.foot{text-align:center;margin-top:18px}u{text-underline-offset:3px}
+.lang{position:absolute;right:24px;top:20px;height:34px;padding:0 14px;border-radius:17px;border:1px solid var(--rim);background:var(--glass);display:flex;align-items:center;gap:8px}
+</style>
+<div class="blob" style="left:170px;top:380px;width:190px;height:190px"></div><div class="blob" style="left:640px;top:20px;width:150px;height:150px"></div>
+<div class="lang" data-is="Button">English<svg width="10" height="10"><path d="M1 3l4 4 4-4"/></svg></div>
+<div class="card"><h1>Welcome back</h1><p>Sign in to your travel diary</p>
+<div class="f"><label>Email</label><input value="mira@example.org" data-is="Edit" data-name="Email"></div>
+<div class="f"><label>Password</label><input type="password" value="invented1" data-is="Edit" data-name="Password"><div class="eye" data-is="Icon" data-name="show password"><svg width="18" height="18"><path d="M1 9c4-7 12-7 16 0-4 7-12 7-16 0z"/><circle cx="9" cy="9" r="2.5"/></svg></div></div>
+<div class="line"><div class="tick" data-is="CheckBox" data-name="Stay signed in"><i></i>Stay signed in</div><u data-is="Text">Forgot password?</u></div>
+<div class="go" data-is="Button">Sign in</div><div class="or">or continue with</div>
+<div class="two"><div data-is="Button"><svg width="16" height="16"><circle cx="5" cy="11" r="3.5"/><path d="M8 8l6-6M11 5l2 2"/></svg>Passkey</div><div data-is="Button"><svg width="16" height="16"><rect x="4" y="1" width="8" height="14" rx="2"/><path d="M7 12h2"/></svg>Phone</div></div>
+<div class="foot">New here? <u data-is="Text">Create an account</u></div></div>

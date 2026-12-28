@@ -1,0 +1,31 @@
+name = "Tripadvisor"
+says = ["tripadvisor", "trip advisor"]
+site = ["tripadvisor.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/seanwynwins/trip_map/HEAD/BOOKMARKLET_INSTRUCTIONS.md",
+  "https://raw.githubusercontent.com/Phucht59/TripMate/HEAD/report/beta2/launch/01-product.md",
+  "https://raw.githubusercontent.com/afterpartyai/llms_txt_store/HEAD/com/t/r/i/p/a/d/v/i/s/o/r/llms.txt",
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+]
+
+[[place]]
+say = ["trips", "saved trips"]
+url = "https://www.tripadvisor.com/Trips"
+
+[[place]]
+say = ["hotels"]
+url = "https://www.tripadvisor.com/Hotels"
+
+[[place]]
+say = ["restaurants"]
+url = "https://www.tripadvisor.com/Restaurants"
+
+[[place]]
+say = ["things to do", "attractions"]
+url = "https://www.tripadvisor.com/Attractions"
+
+[[find]]
+say = ["places"]
+url = "https://www.tripadvisor.com/Search?q={}"
+main = true

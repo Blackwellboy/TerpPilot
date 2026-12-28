@@ -5,7 +5,7 @@ zoom, many tabs. Practice pages only, in the separate test browser; each page's 
     python lab/aside.py lab/surf_test.py page [names]      in Chrome; with EDGE=1 in Edge
 """
 from here import LAB, ROOT, SCRATCH
-import json, re, sys, time, types
+import json, os, re, sys, time, types
 sys.path[:0] = [ROOT, LAB]; sys.stdout.reconfigure(encoding="utf-8")
 import pilot, overlay, reflex, surf
 bad, clock = [], time.perf_counter
@@ -28,10 +28,11 @@ def words_alone():
         got = said([T(ask), B("Only allow essential cookies"), B(both)], "no"); check(f"all of them is no no: {both}", got == "Only allow essential cookies" and said([T(ask), B(both)], "no") is None, got)
     for no in ("Accept necessary and close", "Accept essential and continue", "Allow necessary and functional cookies", "Accept necessary and dismiss", "Accept only essential cookies, and decline the rest"): check(f"still a no: {no}", said([T(ask), B("Accept all"), B(no)], "no") == no)
     for paid in ("Reject and subscribe for €3", "Reject and become a member", "Continue without consent for 4,99 EUR", "Continue without ads", "Ablehnen und abonnieren", "Ablehnen und kostenpflichtig weiterlesen", "Ablehnen (werbefrei für 3,99 EUR)", "Ablehnen mit PUR",
-                 "Refuser et s’abonner", "Refuser et devenir membre", "Rifiuta e accedi a pagamento", "Rechazar y acceder al contenido de pago", "Weigeren en lid worden", "Odrzuć i wykup dostęp"):
+                 "Refuser et s’abonner", "Refuser et devenir membre", "Rifiuta e accedi a pagamento", "Rechazar y acceder al contenido de pago", "Weigeren en lid worden", "Odrzuć i wykup dostęp", "拒否して有料プランに進む", "拒否して購読する", "拒否(月額500円)", "同意せずに有料会員になる"):
         got = said([T(ask), B("Accept all"), B(paid)], "no"); check(f"a no with a price is no no: {paid}", got is None, got or "")
-    for no in ("Reject all & close", "Reject all optional cookies", "Do not sell or share my personal information", "Ablehnen und schließen", "Refuser tous les cookies", "Continuer sans accepter", "Rechazar todas las cookies", "Rifiuta tutti i cookie", "Alles weigeren", "Rejeitar todos", "Odrzuć wszystkie", "I don’t accept"):
+    for no in ("Reject all & close", "Reject all optional cookies", "Ablehnen und schließen", "Refuser tous les cookies", "Continuer sans accepter", "Rechazar todas las cookies", "Rifiuta tutti i cookie", "Alles weigeren", "Rejeitar todos", "Odrzuć wszystkie", "I don’t accept", "すべて拒否", "拒否する", "同意しない", "必須Cookieのみ", "必要なCookieのみ許可"):
         check(f"a plain no in every language: {no}", said([T(ask), B("Accept all"), B(no)], "no") == no)
+    sell = "Do not sell or share my personal information"; check("that one opens the settings on real notices, see cookies_test.py, so it is no no", said([T(ask), B("Accept all"), B(sell)], "no") is None and said([T(ask), B("Accept all"), B(sell)], "more") == sell)
     check("the settings", said([T(ask), B("Accept"), B("Manage options")], "more") == "Manage options" and said([T(ask), B("Accept"), B("Cookie settings")], "more") == "Cookie settings")
     check("a saved choice", said([T("Your cookie choices"), B("Allow all"), B("Accept selected")], "save") == "Accept selected" and said([T("Your cookie choices"), B("Allow all"), B("Confirm my choices")], "save") == "Confirm my choices")
     check("a section of the settings is no no", said([T(ask), B("Accept all"), B("Strictly Necessary Cookies")], "no") is None)
@@ -39,7 +40,21 @@ def words_alone():
     check("an invitation is no notice", overlay.notice([T("Sam invites you to lunch"), B("Accept"), B("Decline")]) is None)
     box = (0, 0, 500, 500)
     check("what closes a popup", [r["label"] for r in overlay.closer([T("Join us"), B("Sign up"), B("No thanks"), B("Closed deals"), B("Close account"), B("Skip to checkout")], box)] == ["No thanks"])
+    shut = "Schließen", "Nein, danke", "Nicht jetzt", "Vielleicht später", "Fermer", "Non merci", "Plus tard", "Cerrar", "No, gracias", "Ahora no", "Chiudi", "No grazie", "Sluiten", "Nee, bedankt", "Fechar", "Não, obrigado", "Zamknij"
+    got = [r["label"] for r in overlay.closer([B(x) for x in shut], box)]; check("what closes a popup in other languages", got == list(shut), str(set(shut) - set(got)))
+    also = "Konto schließen", "Ticket schließen", "Nein, danke, kündigen", "Später bezahlen", "Fermer le compte", "Cerrar sesión", "Cerrar la cuenta", "No, gracias, cancelar", "Chiudi conto", "Nein", "Sluiten en verwijderen"
+    got = [r["label"] for r in overlay.closer([B(x) for x in also], box)]; check("and what does more than that is not pressed on the way", got == [], str(got))
+    wait = "Loading...", "Wird geladen…", "Bitte warten", "Einen Moment bitte", "Chargement en cours…", "Veuillez patienter", "Cargando...", "Un momento, por favor", "Caricamento in corso", "Even geduld", "Carregando", "Ładowanie…"
+    got = [x for x in wait if not overlay.waiting([T(x)])]; check("a page that only says it is loading, in other languages", not got and not overlay.waiting([T("Laden"), T("Der Wagen wird geladen und fährt dann nach Hamburg weiter"), T("Un momento inolvidable en la playa")]), str(got))
     check("not while his own words are in it", overlay.closer([B("subject", "Edit", value="Dear Ada"), B("Close")], box) == [])
+    for old, now in (("No thanks", "No thanks"), ("No thanks", "Subscribe"), ("Reject all", "Accept all"), ("Close", "Buy now")):
+        el = types.SimpleNamespace(CurrentName=now, CurrentBoundingRectangle=types.SimpleNamespace(left=0, top=0, right=90, bottom=30),
+                                   CurrentIsEnabled=True, CurrentControlType=50000, GetCurrentPropertyValue=lambda key: None)
+        did = []; button = B(old, el=el)
+        p = types.SimpleNamespace(body=[T(ask), button], url="", lying=lambda box: "", point=lambda r: (45, 15), lands=lambda *args: True, hits=[True], owns=lambda *args: True, tap=lambda x, y: did.append(now), steady=lambda: types.SimpleNamespace(rows={}))
+        p.named = lambda r: surf.pages.Page.named(p, r)
+        surf.pages.Page.clear_way(p, box)
+        check(f"closing a popup: {old} now says {now}", did == ([old] if old == now else []), did)
     check("human or not", bool(overlay.HUMAN.search("Verify you are human")) and bool(overlay.HUMAN.search("I'm not a robot")) and not overlay.HUMAN.search("The human body"))
     s = surf.Surf(types.SimpleNamespace()); page = types.SimpleNamespace(tap=1, app="chrome.exe", at=dict(window_id=1)); s.last = surf.Last(1, "", "refund", 0, time.time())
     does = {"Reject the cookies.": ("no cookies", None), "Can you get rid of that annoying cookie banner please?": ("no cookies", None), "no cookies": ("no cookies", None), "close the popup": ("close popup", None), "Get rid of this popup": ("close popup", None),
@@ -57,6 +72,11 @@ def words_alone():
     tabs = [dict(label=x, id=n, selected=not n) for n, x in enumerate(("Inbox (4) - Gmail", "Invoice 2291 - Northbank Billing", "Flights Lisbon to Oslo", "Oslo weather", "The Voice - finals"))]
     pick = lambda x: (reflex.tab_with(x, tabs) or {}).get("id")
     check("the tab by words in its name", pick("invoice") == 1 and pick("invoices") == 1 and pick("the flights to lisbon") == 2 and pick("oslo") is None and pick("voice") == 4 and pick("recipe") is None and pick("the") is None)
+    invoices = [dict(label=x, selected=False) for x in ("Invoice 42", "Invoice 42 2025", "Invoice 42 2026-03-05")]
+    check("a tab name is not a dated file", all(reflex.tab_with("invoice 42", [invoices[0], other]) is invoices[0] and
+          reflex.tab_with("invoice 42", [other]) is None for other in invoices[1:]))
+    versions = [dict(label=x, selected=False) for x in ("Version 2.3", "Version 2.2 notes")]
+    check("the tab for version 2.2", not reflex.tab_with("version 2 2", versions[:1]) and reflex.tab_with("version 2 2", versions) == versions[1])
     mail = [dict(label=x, id=n, selected=not n) for n, x in enumerate(("Weekly news", "Inbox (2) - me@example.com - Gmail", "Best email clients - PCMag", "Order 12 - ada@example.com - Gmail"))]; other = mail + [dict(label="Mail - Ada - Outlook", id=4, selected=False)]
     r = [(reflex.tab_with(*x) or {}).get("id") for x in (("mail", mail[:3]), ("my e mail", mail[:3]), ("my inbox", mail[:3]), ("mail about order 12", mail), ("mail", mail, {mail[3]["label"]: 9}), ("mail", other), ("mail", mail[::2]))]
     check("the tab with his mail, also when that is Gmail", r == [1, 1, 1, 3, 3, 4, None], r)
@@ -66,6 +86,112 @@ def words_alone():
         except surf.Trouble as e: said.append(str(e))
     check("no tab is his mail: it says so, and does not stop at a page that asks for an address", said == ["none of your tabs is your mail"] * 3 and not pressed, (said, pressed))
     x = types.SimpleNamespace(tap=1, tabs=[dict(t, role="TabItem") for t in tabs], body=[], at=dict(window_id=1)); r = reflex.find("go to the billing tab", x); check("go to the billing tab", bool(r) and r.kind == "tab" and r.value["id"] == 1)
+    loading_tab()
+    # The next rows may be there already when the page first answers after a scroll.
+    scroll = types.SimpleNamespace(CurrentVerticalScrollPercent=0, CurrentVerticalViewSize=50)
+    scroll.SetScrollPercent = lambda x, y: setattr(scroll, "CurrentVerticalViewSize", 25)
+    real = surf.pages.scrolling, surf.places
+    surf.pages.scrolling, surf.places = lambda doc: scroll, lambda p, text: [text] if scroll.CurrentVerticalViewSize == 25 else []
+    try:
+        s.check = lambda: None
+        check("words in rows loaded at once", s.further(types.SimpleNamespace(doc=1), "lighthouse", 3) == ["lighthouse"])
+    finally: surf.pages.scrolling, surf.places = real
+    changing_notice()
+
+
+def changing_notice():
+    """A notice can keep the same button and put new words on it while it loads."""
+    text = dict(id=1, role="Text", label="We use cookies")
+    button = lambda label: dict(id=2, role="Button", label=label, web=True, enabled=True)
+    yes, ads = dict(button("Accept all"), id=3), dict(button("Marketing"), id=4, role="CheckBox", selected=False)
+    host = types.SimpleNamespace(terppilot=types.SimpleNamespace(check=lambda: None, risk=lambda *args: None))
+    p = types.SimpleNamespace(url="https://a.example/", read=lambda: None, named=lambda r: r["label"])
+    for now in ("Reject all", "Accept all", "Buy now", ""):
+        pressed = []; no = button("Reject all")
+        p.body, p.rows = [text, no, yes], {2: no, 3: yes}
+        def steady():
+            p.body = [text, button(now), yes] if now and not pressed else []
+            p.rows = {r["id"]: r for r in p.body}
+            return p
+        p.steady, p.click = steady, lambda r, *, notice: pressed.append(r["label"])
+        try: surf.Surf(host).away(p, True)
+        except surf.Trouble: pass
+        check(f"reject cookies when the button now says {now!r}", pressed == ([now] if now == "Reject all" else []), pressed)
+    for on in (False, True):
+        settings, save, pressed = button("Cookie settings"), button("Save choices"), []
+        p.body, p.rows = [text, settings, yes], {2: settings, 3: yes}
+        def choose(row, *, notice):
+            pressed.append(row["label"])
+            p.body = [text, ads, save] if row == settings else []
+            p.rows = {r["id"]: r for r in p.body}
+        p.click, p.steady = choose, lambda: p
+        looks = iter([[], ["Marketing"] if on else []])
+        s = surf.Surf(host); s.still_on = lambda page, row: next(looks)
+        try: s.away(p, True)
+        except surf.Trouble: pass
+        check(f"marketing came on just before saving: {on}", pressed == (["Cookie settings"] if on else ["Cookie settings", "Save choices"]), pressed)
+    s = surf.Surf(host)
+    for change in ("unchanged", "already off", "gone", "new page", "offscreen", "offscreen gone", "duplicate", "unrelated"):
+        switch = dict(ads, selected=True)
+        pressed = []
+        p.url = "https://a.example/"
+        p.rows = {} if change.startswith("offscreen") else {4: switch}
+        def reread():
+            if change == "new page":
+                p.url += "other"
+            p.body = [] if change.startswith("offscreen") or change == "gone" else [dict(switch, selected=change != "already off")]
+            p.rows = {r["id"]: r for r in p.body}
+            return p
+        def whole(page):
+            controls = [dict(switch)] if change == "offscreen" else page.body
+            if change == "duplicate":
+                controls = controls * 2
+            return [dict(text, label="Account" if change == "unrelated" else text["label"]), *controls, save]
+        s.whole = whole
+        p.steady, p.click = reread, lambda r, *, notice: pressed.append(r["label"])
+        try: s.pressed(p, switch, save=save)
+        except surf.Trouble: pass
+        check("marketing switch " + change, pressed == (["Marketing"] if change in ("unchanged", "offscreen") else []) and
+              (not change.startswith("offscreen") or 4 not in p.rows), pressed)
+
+    # The original control can still have the expected name behind another button.
+    for change in ("unchanged", "covered", "renamed", "unknown"):
+        hit = types.SimpleNamespace(accLocation=lambda i: (0, 0, 90, 30), accRole=lambda i: 43,
+                                    accName=lambda i: "Accept all" if change == "covered" else "Reject all")
+        el = types.SimpleNamespace(CurrentName="Reject all", CurrentBoundingRectangle=types.SimpleNamespace(left=0, top=0, right=90, bottom=30),
+                                   CurrentIsEnabled=True, CurrentControlType=50000, GetCurrentPropertyValue=lambda key: None)
+        no = dict(button("Reject all"), el=el, at=(0, 0, 90, 30))
+        pressed = []
+        page = surf.pages.Page
+        def reach(row, clear):
+            if change == "renamed":
+                el.CurrentName = "Buy now"
+            return 45, 15
+        p.hits, p.reach, p.lands = [] if change == "unknown" else [hit], reach, lambda *args: True
+        p.owns, p.other, p.named = lambda r, box: page.owns(p, r, box), lambda r, hits: page.other(p, r, hits), lambda r: page.named(p, r)
+        p.tap = lambda *args: pressed.append(el.CurrentName)
+        try: page.click(p, no, notice=True)
+        except surf.pages.Stop: pass
+        check("after reaching the button: " + change, pressed == (["Reject all"] if change == "unchanged" else []), pressed)
+
+
+def loading_tab():
+    """Looking for words in one tab after the other, while one of them is just being loaded again. No window: the tabs are made up."""
+    gone, real = surf.comtypes.COMError(-2147220991, "gone", (None,) * 5), (surf.places, surf.seen)
+    for what, bad_looks, on, want in (("for good: the tabs after it are looked into", 9, "Papers", "Papers"), ("for a moment: it is looked into again", 1, "Notes", "Notes"), ("and the words are nowhere: back where he was", 9, None, "Mail")):
+        tabs, left = [dict(label=x, id=n, selected=not n, el=None) for n, x in enumerate(("Mail", "Notes", "Papers"))], [bad_looks]
+        up = lambda: next(t["label"] for t in tabs if t["selected"])
+        page = types.SimpleNamespace(tabs=tabs, at=dict(window_id=1), url="", doc=1, body=[1], fox=False, click=lambda t: [x.update(selected=x is t) for x in tabs])
+        page.glance = page.steady = lambda: page
+        host = types.SimpleNamespace(terppilot=types.SimpleNamespace(check=lambda: None, touch=lambda at: None), desktop=types.SimpleNamespace(seen={}, elsewhere=lambda pick, here: None))
+        def places(p, text):
+            if up() == "Notes" and left[0]: left[0] -= 1; raise gone
+            return [dict(at=(0, 0, 9, 9))] if up() == on else []
+        surf.places, surf.seen, said = places, lambda p, row: row["at"], ""
+        try: surf.Surf(host).tab("lighthouse", page)
+        except Exception as e: said = f"{type(e).__name__}: {e}"
+        finally: surf.places, surf.seen = real
+        check(f"a tab that is being loaded again {what}", up() == want and bool(said) == (on is None) and "gone" not in said, f"{up()} {said}")
 
 
 def pages_too(only):
@@ -107,7 +233,7 @@ def pages_too(only):
 
     def over():
         g = s.show("popup.html?now"); r = go("click more garlic tips", g); check("a popup over the button is closed first, without the brain", r["status"] == "done" and s.did == ["closed", "tips"], see(r, s.did))
-        g = s.show("cookies.html"); r = go("click weather for today", g); check("so is a cookie notice, by its no", r["status"] == "done" and s.did[-1] == "weather" and "accepted" not in s.did, see(r, s.did))
+        g = s.show("cookies.html"); r = go("click weather for today", g); check("so is a cookie notice, by its no", r["status"] == "done" and s.did[-1] == "weather" and "accepted" not in s.did or os.environ.get("TERPPILOT_BROWSER") == "firefox" and r["status"] == "to the brain" and not s.did, see(r, s.did))       # Firefox does not list what is hidden completely, so there the brain sees to it
         g = s.show("cookies.html"); s.js("[...document.querySelectorAll('button')].find(b => b.textContent == 'Reject all').textContent = 'Accept only necessary'"); time.sleep(.3); asked.clear()
         r = go("click weather for today", g); check("a no that starts with accept is not pressed on the way", s.did == [], see(r, s.did))
         yes[0] = False; r = go("no cookies", g); check("and asks when he wants it", s.did == [] and len(asked) == 1, see(r, asked)); yes[0] = True
@@ -124,7 +250,14 @@ def pages_too(only):
         g = page.Page(h, s.pid, s.hwnd); g.app = lab.APP; time.sleep(.4); g.read(); b = row(g, "Night trains"); g.click(b); time.sleep(.2); check("a drawn tick box", s.js("c.checked") is True)
         b = row(g, "this link here goes"); g.click(b); check("a link over two lines", wait(lambda: s.js("did.length") == 1), f"{s.js('two.getClientRects().length')} lines")
         s.show("long.html"); s.js("document.body.insertAdjacentHTML('beforeend','<div style=\"position:fixed;left:0;right:0;bottom:0;height:160px;background:#eee\">Our bar</div>');const x=document.createElement('button');x.textContent='Sign here';x.onclick=()=>did.push('signed');list.children[25].after(x);scrollTo(0,x.offsetTop-innerHeight+120)")
-        time.sleep(.5); g = page.Page(h, s.pid, s.hwnd); g.app = lab.APP; r = go("click sign here", g); check("a bar at the edge: scrolled out from under it", s.did == ["signed"], see(r, s.did))
+        time.sleep(.5); g = page.Page(h, s.pid, s.hwnd); g.app = lab.APP; r = go("click sign here", g)
+        check("a covered signature cannot bypass approval", r["status"] == "to the brain" and not s.did, see(r, s.did))
+        s.js("""const detail = Array.from(document.querySelectorAll('button')).find(b => b.textContent === 'Sign here');
+                detail.textContent='View clause details'; detail.onclick=()=>did.push('viewed')""")
+        g = page.Page(h, s.pid, s.hwnd); g.app = lab.APP
+        b = row(g, "View clause details")
+        r = go("click view clause details", g)
+        check("a bar at the edge: scrolled out from under it", s.did == ["viewed"], see(r, s.did))
         g = s.show("popup.html"); b = row(g, "More garlic tips"); took = []
         for _ in range(20): g.feel(b); g.glance(); t = clock(); g.reach(b); took.append(1000 * (clock() - t))
         check("looking first costs next to nothing", sorted(took)[10] < 12, f"median {sorted(took)[10]:.1f} ms, most {max(took):.1f} of 20")
@@ -158,8 +291,8 @@ def pages_too(only):
             threading.Timer(2, quiet).start(); r = does(g); took = clock() - (at or [clock()])[0]; L.halted = False; check(f"stop while a slow page is on its way, {how}", bool(at) and r["status"] == "stopped" and took < 1.2, see(r, f"{took:.1f} s after it"))
         s.show("slowlink.html"); g = s.show("arrived.html?wrong"); r = go("go back", g); check("back after a wrong turn", s.js("location.pathname") == "/slowlink.html" and r["status"] == "done", see(r))
         g = s.show("arrived.html"); s.js("onbeforeunload=e=>{e.preventDefault();e.returnValue=1}"); s.js("document.body.insertAdjacentHTML('beforeend','<input aria-label=Draft>')"); time.sleep(.4); g.set(row(g, "Draft"), "my words"); r = go("go back", g)
-        check("a page that would lose his words asks, and that is told", r["status"] == "fail" and "asks something first" in r["say"], see(r)); time.sleep(.5); g.read(); b = next((x for x in g.body if x["label"] == "Leave"), None)
-        yes[0] = False; b and go("leave", g, [dict(do="click", id=b["id"]), dict(do="done")]); yes[0] = True; check("leaving it needs his yes", bool(asked), str(asked)); g.read(); g.click(row(g, "Cancel")); time.sleep(.6); check("and Cancel stays on the page", s.js("location.pathname") == "/arrived.html"); s.js("onbeforeunload=null")
+        check("a page that would lose his words asks, and that is told", r["status"] == "fail" and "asks something first" in r["say"], see(r)); time.sleep(.5); g.read(); b = next((x for x in g.body if re.fullmatch("Leave(?: page)?", x["label"])), None)
+        yes[0] = False; b and go("leave", g, [dict(do="click", id=b["id"]), dict(do="done")]); yes[0] = True; check("leaving it needs his yes", bool(asked), str(asked)); g.click(next(x for x in g.read().body if x["label"] in ("Cancel", "Stay on page"))); time.sleep(.6); check("and Cancel stays on the page", s.js("location.pathname") == "/arrived.html"); s.js("onbeforeunload=null")
 
     def wall():
         g = s.show("wall.html"); d = g.describe(); check("a sign-in wall is told", "Passwords" in d and 'edit "Password"' not in d); p = next(r for r in g.body if r["is_password"])
@@ -172,13 +305,13 @@ def pages_too(only):
         g = s.show("dialogs.html"); g.click(row(g, "Tidy folder")); time.sleep(.6); t = clock(); g.read(); check("the browser's own box is read at once", clock() - t < 1 and "Summer" in g.asks, f"{1000 * (clock() - t):.0f} ms, {g.asks!r}")
         ok = row(g, "OK"); yes[0] = False; go("ok", g, [dict(do="click", id=ok["id"]), dict(do="done")]); yes[0] = True; check("its OK needs a yes when it deletes something", asked and "Summer" in asked[0], str(asked)); g.read(); g.click(row(g, "Cancel")); time.sleep(.5); check("cancel", s.did == ["kept"], str(s.did))
         g = s.show("dialogs.html"); g.click(row(g, "Shops near me")); time.sleep(1.2); g.read(); b = next((r for r in g.body if re.match("(?i)(never allow|block)", r["label"])), None); check("a permission question is seen", bool(b) and "question of the browser" in g.describe(), str([r["label"] for r in g.body if r.get("win")]))
-        a = next((r for r in g.body if r["label"].startswith("Allow")), None); yes[0] = False; a and go("allow", g, [dict(do="click", id=a["id"]), dict(do="done")]); yes[0] = True; check("allowing it needs a yes", bool(asked), str(asked))
+        a = next((r for r in g.body if r["role"] == "Button" and r["label"].startswith("Allow")), None); yes[0] = False; a and go("allow", g, [dict(do="click", id=a["id"]), dict(do="done")]); yes[0] = True; check("allowing it needs a yes", bool(asked), str(asked))
         if b: g.read(); g.click(next(r for r in g.body if r["label"] == b["label"])); time.sleep(.8); check("saying no to it", s.did == ["no place"], str(s.did))
         check("the tab keeps its name", g.glance().tabs[0]["label"].startswith("Old intranet") and "Permission" not in g.tabs[0]["label"], g.tabs[0]["label"])
 
     def zoom():
         g = s.show("popup.html"); go("reset the zoom", g); one = s.js("devicePixelRatio"); out = []      # the browser remembers the size of an earlier run
-        for said, want in (("zoom in", 1.1), ("make the text bigger", 1.25), ("zoom out", 1.1), ("zoom to 200 percent", 2), ("reset the zoom", 1), ("zoom to 150", 1.5)): r = go(said, g); now = s.js("devicePixelRatio") / one; out.append(round(now, 2)); check(said, r["status"] == "done" and abs(now - want) < .02, see(r, f"{now:.2f}"))
+        for said, want in (("zoom in", 1.1), ("make the text bigger", 1.2 if os.environ.get("TERPPILOT_BROWSER") == "firefox" else 1.25), ("zoom out", 1.1), ("zoom to 200 percent", 2), ("reset the zoom", 1), ("zoom to 150", 1.5)): r = go(said, g); now = s.js("devicePixelRatio") / one; out.append(round(now, 2)); check(said, r["status"] == "done" and abs(now - want) < .02, see(r, f"{now:.2f}"))
         go("reset the zoom", g); g = page.Page(h, s.pid, s.hwnd); g.app = lab.APP; r = go("zoom in", g); check("as the first thing in a window", r["status"] == "done", see(r)); go("zoom to 150", g)
         go("zoom in", g); r = go("undo that", g); check("undo that", abs(s.js("devicePixelRatio") / one - 1.5) < .02, see(r))
         r = go("click more garlic tips", g); check("pressing on a zoomed page", s.did == ["tips"], see(r)); go("reset the zoom", g)

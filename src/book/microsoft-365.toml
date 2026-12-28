@@ -1,0 +1,38 @@
+# For administrators only. The licences and service health pages are left out: no page we could open gives their address.
+name = "Microsoft 365 admin center"
+says = ["microsoft 365 admin center", "microsoft 365 admin", "office 365 admin center", "office 365 admin"]
+site = ["admin.microsoft.com", "admin.cloud.microsoft"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/MicrosoftDocs/entra-docs/main/docs/fundamentals/whats-new.md",
+  "https://raw.githubusercontent.com/MicrosoftDocs/entra-docs/main/docs/fundamentals/concept-learn-about-groups.md",
+  "https://raw.githubusercontent.com/MicrosoftDocs/entra-docs/main/docs/identity/authentication/tutorial-password-policy-overview-frequently-asked-questions.md",
+  "https://raw.githubusercontent.com/MicrosoftDocs/entra-docs/main/docs/identity/authentication/concept-mandatory-multifactor-authentication.md",
+  "https://raw.githubusercontent.com/MicrosoftDocs/azure-docs/main/articles/cost-management-billing/manage/manage-office-subscriptions-azure-portal.md",
+  "https://raw.githubusercontent.com/MicrosoftDocs/SupportArticles-docs/main/support/windows-365/resize-windows-365-business-cloud-pc.md",
+]
+note = "This is for administrators, and a change here applies to other people in the organization. Distribution lists and mail-enabled security groups are managed here or in the Exchange admin center, not in Entra. A multifactor sign-in is the user's to do."
+
+[[place]]
+say = ["home page", "homepage", "dashboard"]
+url = "https://admin.microsoft.com/Adminportal/Home#/homepage"
+
+[[place]]
+say = ["users", "active users", "user list"]
+url = "https://admin.microsoft.com/Adminportal/Home#/users"
+
+[[place]]
+say = ["groups", "group list"]
+url = "https://admin.microsoft.com/Adminportal/Home?#/groups"
+
+[[place]]
+say = ["exchange groups", "distribution lists"]
+url = "https://admin.cloud.microsoft/exchange#/groups"
+
+[[place]]
+say = ["password expiration policy", "password policy"]
+url = "https://admin.cloud.microsoft/?#/Settings/SecurityPrivacy/:/Settings/L1/PasswordPolicy"
+
+[[place]]
+say = ["support requests"]
+url = "https://admin.cloud.microsoft/#/support/requests"

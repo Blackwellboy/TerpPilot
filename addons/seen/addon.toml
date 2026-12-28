@@ -1,0 +1,43 @@
+name = "seen"
+about = "Finds a web page you were on before by its title and address, in the history that Chrome, Edge, Brave and Firefox keep on this PC anyway. It records nothing. The titles it finds are read by your AI model. It reads your private list, and leaves out what is on it."
+author = "TerpPilot"
+version = "1.0"
+
+# words: it looks only when you ask for a page you were on. files: the browsers' own history, and data/private.txt. private: what was found stays out of the logs.
+may = ["files", "private", "words"]
+
+[[try]]
+say = "Where did I see that article about heat pumps?"
+do = "seen"
+
+[[try]]
+say = "Which page did I read on Tuesday about sourdough?"
+do = "seen"
+
+[[try]]
+say = "Find that site I was on last week with the walnut desks."
+do = "seen"
+
+[[try]]
+say = "Open the article about heat pumps I read yesterday."
+do = "seen"
+
+[[try]]
+say = "Find the PDF I downloaded yesterday."
+do = ""
+
+[[try]]
+say = "Go to the tab with the invoice."
+do = ""
+
+[[try]]
+say = "Find refund policy on this page."
+do = ""
+
+[[try]]
+say = "What did I copy this morning?"
+do = ""
+
+[[try]]
+say = "Clear my browsing history."
+do = ""

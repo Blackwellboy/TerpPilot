@@ -11,7 +11,6 @@ What holds for all of them:
 - They take turns, and a check that only waits lets the others work. Two sessions of the same program are two programs.
 """
 import difflib
-import inspect
 import itertools
 import json
 import queue
@@ -24,9 +23,12 @@ import brain as brains
 import effects
 import pilot
 import native
+import parts
 import pc
 import privacy
+import reflex
 import sent
+import spare
 import words
 from pilot import DESK, GOING, SYSTEM, TerpPilot, Stop, wording
 
@@ -34,8 +36,11 @@ VERBS = {"look", "act", "check", "task"}
 FRAMES = {"back", "forward", "reload", "maximize", "minimize", "restore", "move"}       # of what "pc" can do: only the window's own things
 PRIVATE = re.compile(r"1password|bitwarden|keepass|lastpass|dashlane|proton ?pass|nordpass|enpass|authenticator|credential", re.I)
 # Where another agent asks its own user for permission. An agent must not press that button for itself.
-AGENTS = re.compile(r"claude|codex|cursor|antigravity|chatgpt|copilot|windsurf|grok|devin|terp ?code|^code\.exe|gemini", re.I)
+AGENTS = re.compile(r"claude|codex|cursor|antigravity|chatgpt|copilot|windsurf|grok|devin|terp ?code|^code\.exe|^(?:omp|tern)(?:\.exe)?$|gemini", re.I)
 AGENT_SITES = re.compile(r"//(?:[\w-]+\.)*(?:claude\.ai|claude\.com|chatgpt\.com|grok\.com|devin\.ai|gemini\.google\.com|github\.com/settings)\b", re.I)
+# A name or local port can only add a question. Neither identifies the caller at the door.
+HERMES_T3 = re.compile(r"\b(?:hermes(?:[ _-]?(?:agent|desktop))?|t3[ _-]?code)\b|^t3\.exe$", re.I)
+HERMES_T3_SITES = re.compile(r"^(?:t3code[\w-]*://app|https?://(?:app\.t3\.codes\.?(?::\d+)?|(?:localhost\.?|127\.0\.0\.1|\[::1\]):(?:3773|9119|9120)))(?=[/?#]|$)", re.I)
 FIRM = effects.GIVES
 GUEST = """
 
@@ -418,6 +423,7 @@ class Outside:
     def visit(self, job):
         """On the work thread, in place of a request of his. His planner is set aside meanwhile, with all it knows."""
         s, own, more, start = self.s, self.s.terppilot, self.s.desktop.more, time.perf_counter()
+        before = getattr(own.past, "last", 0)
 
         def seen(kind, **f):
             s.on_step(kind, **f)
@@ -464,7 +470,7 @@ class Outside:
         if job.verb in ("act", "task"):         # the program is told what to do next, he only what happened
             sent.BOOK.over(job.text, r["status"], r["say"], took)
             ran = f"{r.get('ran', 0)} step{'s' * (r.get('ran', 0) != 1)} done"
-            s.push(t="result", status=r["status"], text=f"{job.who}: {dict(done=ran if job.verb == 'act' else '', stopped='stopped').get(r['status']) or r['say'] or 'done'}"[:300], ms=took)
+            s.push(t="result", status=r["status"], text=f"{job.who}: {dict(done=ran if job.verb == 'act' else '', stopped='stopped').get(r['status']) or r['say'] or 'done'}"[:300], ms=took, **s.offers(before, True), **(dict(ran=True) if job.verb == "act" and r["status"] == "done" else {}))       # ran: the steps did, nobody looked what came of it
         self.note(job, r, took)
         job.put(r)
 
@@ -534,7 +540,7 @@ class Outside:
         """Why another program may not use this step, or nothing."""
         do = str(step.get("do"))
         if do == "open" and PRIVATE.search(str(step.get("app"))) or do in ("window", "tab") and any(
-                PRIVATE.search(f"{x['app_name']} {x['title']}") for x in self.s.desktop.windows() if self.s.desktop.numbers[x["window_id"]] == step.get("window")):
+                self.secret(x["window_id"], x["app_name"], x["title"]) for x in self.s.desktop.windows() if self.s.desktop.numbers[x["window_id"]] == step.get("window")):
             return "that window is private"
         if do in pilot.ACTIONS or do in GOING:
             return None
@@ -548,7 +554,10 @@ class Outside:
         do, row = step["do"], window.rows.get(step.get("id")) or {}
         self.shown(window)
         label = " ".join(x for x in (pilot.called(row), row.get("seen") and words.plain(row.get("value")), words.plain(step.get("target"))) if x) or words.plain(step.get("keys"))
-        if do != "scroll" and (AGENTS.search(window.app or "") or AGENT_SITES.search(getattr(window, "url", "") or "")):
+        app, url = window.app or "", getattr(window, "url", "") or ""
+        terminal = getattr(window, "term", None) or pilot.SHELL_APP.search(app)
+        if do != "scroll" and (AGENTS.search(app) or AGENT_SITES.search(url) or HERMES_T3.search(app) or HERMES_T3_SITES.search(url)
+                               or terminal and HERMES_T3.search(getattr(window, "title", "") or "")):
             return f'{dict(click="Press", key="Press", point="Press").get(do, "Type")} "{pilot.whole(step.get("value") or step.get("text") or label)}" in {window.app or "another agent"}'
         few = 4 if row.get("role") == "Text" and not row.get("seen") else 80        # in a picture of a window its buttons are text as well
         names = {label, str(row.get("label") or step.get("target") or "")}
@@ -563,15 +572,20 @@ class Outside:
         return None
 
     @staticmethod
+    def secret(hwnd, app, title):
+        """A password manager, or a private window of a browser."""
+        return bool(PRIVATE.search(f"{app} {title}")) or bool(hwnd) and (app.casefold() in reflex.BROWSERS or native.kind(hwnd).startswith(("Chrome_WidgetWin_", "MozillaWindowClass"))) and sent.BOOK.shut(hwnd)
+
+    @staticmethod
     def shown(window):
         """The window, unless it is none of their business. A step before this one can have led there."""
-        if PRIVATE.search(f"{window.app} {getattr(window, 'title', '')}"):
+        if Outside.secret((getattr(window, "at", None) or {}).get("window_id"), window.app or "", getattr(window, "title", "")):
             raise Stop("that window is private")
         return window
 
     def windows(self):
         """The windows other programs may know about."""
-        return [x for x in self.s.desktop.windows() if not (PRIVATE.search(f"{x['app_name']} {x['title']}") or privacy.names.shut(x["window_id"]))]
+        return [x for x in self.s.desktop.windows() if not (self.secret(x["window_id"], x["app_name"], x["title"]) or privacy.names.shut(x["window_id"]))]
 
     def window(self, job, last=True):
         """The window a request is about: the one it names, the one this program looked at last, or the one in front."""
@@ -622,7 +636,8 @@ class Outside:
             hits = [x for x in dict.fromkeys(lines) if all(q in flat(x) for q in find.split())]
             view, say = "\n".join(view.splitlines()[:1] + hits[:80]), "" if hits else "Nothing in view has these words. Scrolling can bring up more."
         else:
-            view += "\n" + "\n".join(x for x in self.s.desktop.describe(w).splitlines() if not PRIVATE.search(x))
+            open_ = {self.s.desktop.numbers[x["window_id"]] for x in self.windows()}
+            view += "\n" + "\n".join(x for x in self.s.desktop.describe(w).splitlines() if not PRIVATE.search(x) and ((row := sent.listed(x)) is None or row["window"] in open_))
         r = dict(status="done", say=say, view=view)
         if job.ask.get("picture") and w.painted and w.bare():       # with the numbers of what has no words
             r["picture"] = w.sight.drawn(w.painted)
@@ -718,6 +733,11 @@ class Outside:
             r["controls"] = [{k: cut(v, 4000) for k, v in telling(w, i).items()} for i in named(w.rows, dict(name=d["name"]))[:6]]
         return dict(r, view=self.view(job, w))
 
+    def unsaid(self, text, w):
+        """The answer without the mail address of his Claude account, which its planner was told and nobody asked him about."""
+        mail = getattr(self.brain, "knows", "")
+        return re.sub(re.escape(mail), "(private)", text or "", flags=re.I) if mail and mail.casefold() not in (getattr(w, "text", "") or "").casefold() else text
+
     def task(self, job, g):
         """A whole goal in plain words. It gets a planner of its own, that knows nothing from his conversations."""
         w = None if job.ask.get("window") is None and self.s.desktop.current() is None else self.window(job, last=False)
@@ -726,8 +746,9 @@ class Outside:
                 old, self.brain, self.goals = self.brain, None, 0
                 if old:
                     old.kill()
-                extra = [inspect.cleandoc(a.PROMPT) for a in self.s.host.addons.values() if getattr(a, "OPEN", None)]
-                self.brain = brains.make("brain", "\n\n".join([SYSTEM + DESK] + extra) + GUEST)
+                may = {n: a for n, a in self.s.host.addons.items() if getattr(a, "OPEN", None)}
+                setup = spare.setup("brain") or parts.now()
+                self.brain = brains.make("brain", SYSTEM + DESK + self.s.host.prompt(may, setup["brain"]["use"] == "local") + GUEST, setup=setup)
             g.brain, self.goals = self.brain, self.goals + 1
             r = g.run(job.text, w, 8, self.s.desktop)
             if not r.get("broke"):
@@ -738,7 +759,7 @@ class Outside:
         if g.window is not None:                # its answer can be about a window it went to
             self.shown(g.window)
         shows = [x for x in r.get("proof") or [] if isinstance(x, dict)]        # what the window was seen to show at the end
-        return dict(status=dict(answer="done", unproven="unverified").get(r["status"], r["status"]), ran=len(g.steps), say=r["say"], steps=self.proof(job), **(dict(proof=shows) if shows else {}))
+        return dict(status=dict(answer="done", unproven="unverified").get(r["status"], r["status"]), ran=len(g.steps), say=self.unsaid(r["say"], g.window), steps=self.proof(job), **(dict(proof=shows) if shows else {}))
 
     def close(self):
         if self.brain:

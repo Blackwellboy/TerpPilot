@@ -16,13 +16,36 @@ update.cmd does, it brings that copy up to date. Your settings, sign-ins and his
     function Say($text) { Write-Host ''; Write-Host "  $text" -ForegroundColor Green }
     function Stop-Here($text) { Write-Host ''; Write-Host "  $text" -ForegroundColor Yellow; Write-Host ''; $global:LASTEXITCODE = 1 }
     $offline = 'That did not get through. Check the internet connection, and that https://github.com opens in your browser: some company networks block it. Then run this again.'
-    function Get-Web($url, $to) {
-        try { Invoke-WebRequest -UseBasicParsing $url -OutFile $to -ErrorAction Stop }
-        catch {
-            if ([int]$_.Exception.Response.StatusCode -eq 404) { throw [IO.FileNotFoundException]"$url is not there." }
-            Write-Host "    $($_.Exception.Message)" -ForegroundColor DarkGray
-            throw [ApplicationException]$offline
+    function Get-Web($url, $to) {           # a line that drops, or a hiccup at GitHub, is not the end: three tries
+        $said = 0
+        foreach ($wait in 2, 4, 0) {
+            try { return Invoke-WebRequest -UseBasicParsing $url -OutFile $to -ErrorAction Stop }
+            catch {
+                $code = [int]$_.Exception.Response.StatusCode           # 0: nobody answered
+                if ($code) { $said = $code }
+                if ($code -eq 404) { throw [IO.FileNotFoundException]"$url is not there." }
+                Write-Host "    $($_.Exception.Message)" -ForegroundColor DarkGray
+                if ($code -eq 407) { throw [ApplicationException]'The proxy of your network wants a sign-in, and the one from Windows was not enough. Ask whoever manages the network, or use another one. Then run this again.' }
+                if ($code -in 403, 429) { throw [ApplicationException]"GitHub, or your network, refused the download ($code). It can be too many downloads from one network: run this again in an hour. If it stays like this, try another network." }
+                if ($wait) { Write-Host '    Trying again in a moment' -ForegroundColor DarkGray; Start-Sleep $wait }
+            }
         }
+        if ($said -ge 500) { throw [ApplicationException]"GitHub has trouble at the moment ($said). It is not your PC. Run this again in a few minutes; https://www.githubstatus.com shows how it is." }
+        throw [ApplicationException]$offline
+    }
+    function Get-Open { Get-Process python, pythonw -ErrorAction SilentlyContinue | Where-Object { "$($_.Path)".StartsWith((Join-Path $to '.venv\'), 'OrdinalIgnoreCase') } }
+    function Wait-Closed {                  # nothing is ever closed for him: it says what is open, and goes on by itself once that is gone. True: all is closed
+        $until, $told = (Get-Date).AddSeconds($(if ($alone) { 15 } else { 1800 })), ''
+        while ($open = @(Get-Open)) {
+            $does = @(Get-CimInstance Win32_Process -Filter "Name like 'python%'" -ErrorAction SilentlyContinue | Where-Object { $open.Id -contains $_.ProcessId })
+            $text = if ($does.CommandLine -match ' -m (pip|venv) |src\\(configure|doctor|accounts)\.py') { 'Setup is running in another window. Let it finish there.' }
+            elseif ($does -and -not ($does.CommandLine -notmatch 'terppilot\.py')) { 'Another app, such as Claude or Codex, is using TerpPilot. Close that app.' }
+            else { 'TerpPilot is open. Right-click its icon next to the clock and choose Quit.' }
+            if ($text -ne $told) { Write-Host ''; Write-Host "  $text" -ForegroundColor Yellow; Write-Host '    This waits, and goes on by itself after that.' -ForegroundColor DarkGray; $told = $text }
+            if ((Get-Date) -gt $until) { return $false }
+            Start-Sleep 1
+        }
+        return $true
     }
     function Get-Version($folder) {         # '' for a copy from before there were versions
         [regex]::Match("$(Get-Content -LiteralPath (Join-Path $folder 'VERSION') -ErrorAction SilentlyContinue)", '\d+(\.\d+)+').Value
@@ -47,14 +70,69 @@ update.cmd does, it brings that copy up to date. Your settings, sign-ins and his
     }
     function Get-Zip($temp, $to) {          # its files, into $to. Nothing is unpacked before the checksum is right
         $main, $zip = ($it.version -eq 'main'), (Join-Path $temp 'it.zip')
-        Get-Web $(if ($main) { "$repo/archive/refs/heads/main.zip" } else { "$repo/releases/download/v$($it.version)/TerpPilot-$($it.version).zip" }) $zip
-        if (-not $main -and (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $it.sum) {
-            throw [ApplicationException]"What arrived is not what was released: its checksum is another one. Nothing was unpacked. Run this again, and if that does not help, please tell us: $repo/issues"
+        foreach ($last in $false, $true) {
+            Get-Web $(if ($main) { "$repo/archive/refs/heads/main.zip" } else { "$repo/releases/download/v$($it.version)/TerpPilot-$($it.version).zip" }) $zip
+            if ($main -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -eq $it.sum) { break }
+            if ($last) { throw [ApplicationException]"What arrived is not what was released: its checksum is another one. Nothing was unpacked. Run this again, and if that does not help, please tell us: $repo/issues" }
+            Write-Host '    It did not arrive whole. Getting it once more' -ForegroundColor DarkGray           # Windows does not always say when a download broke off
         }
         Expand-Archive -LiteralPath $zip (Join-Path $temp 'files') -ErrorAction Stop
-        $null = New-Item -ItemType Directory -Force $to
-        Get-ChildItem -LiteralPath (Join-Path $temp $(if ($main) { 'files\TerpPilot-main' } else { 'files\TerpPilot' })) -Force -ErrorAction Stop | Sort-Object { $_.Name -eq 'VERSION' } |
-            Copy-Item -Destination $to -Recurse -Force -ErrorAction Stop            # VERSION last: a copy that was cut off does not say it is the new one
+        Copy-Over (Join-Path $temp $(if ($main) { 'files\TerpPilot-main' } else { 'files\TerpPilot' })) $to (Join-Path $temp 'old')
+    }
+    function Get-Names($folder, $before = '') {             # every file in there, by its way from there
+        foreach ($x in Get-ChildItem -LiteralPath $folder -Force -ErrorAction Stop) { if ($x.PSIsContainer) { Get-Names $x.FullName "$before$($x.Name)\" } else { "$before$($x.Name)" } }
+    }
+    function Test-Recovery($folder) {
+        # Only the installed app can decide which copy of its plan is usable and whose edits must stay.
+        try { $attributes = [IO.File]::GetAttributes($folder) }
+        catch [IO.DirectoryNotFoundException], [IO.FileNotFoundException] { return $false }
+        catch { return $true }
+        if (-not ($attributes -band [IO.FileAttributes]::Directory) -or ($attributes -band [IO.FileAttributes]::ReparsePoint)) { return $true }
+        try { return [bool](@(Get-ChildItem -LiteralPath $folder -Force -Name -ErrorAction Stop) -match '^(plan\.json|spare\.json|old)$') }
+        catch { return $true }
+    }
+    $recover = 'An earlier update may need recovery. Start the installed TerpPilot and let it finish, then quit and run this again. If it cannot recover, keep the .update folder and back up your edits before repairing the installation.'
+    function Copy-Over($from, $to, $old) {  # all files or none: half of a new version on top of half of an old one may not start. What stood there waits in $old until the last one is in
+        $done, $was, $fresh, $whole = $false, @(), @(), (-not $torn)
+        $half, $hold = (Join-Path $to '.update\half'), $null         # stays behind if the power goes: src\start.py then offers to run this again
+        if (Test-Recovery (Split-Path $half)) { throw [ApplicationException]$recover }
+        Remove-Item -LiteralPath $mark -ErrorAction SilentlyContinue
+        try {
+            $null = New-Item -ItemType Directory -Force (Split-Path $half) -ErrorAction Stop
+            Set-Content -LiteralPath $half $it.version -ErrorAction Stop
+            try { $hold = [IO.File]::Open($half, 'Open', 'Read', 'Read') } catch { }         # held as long as this runs: so start.py knows whether to wait or to offer it
+            foreach ($f in Get-Names $from | Sort-Object { $_ -eq 'VERSION' }) {            # VERSION last: a copy that was cut off does not say it is the new one
+                $at, $back = (Join-Path $to $f), (Join-Path $old $f)
+                foreach ($d in (Split-Path $at), (Split-Path $back)) { if (-not (Test-Path -LiteralPath $d)) { $null = New-Item -ItemType Directory -Force $d -ErrorAction Stop } }
+                $there, $safe = (Test-Path -LiteralPath $at), $false
+                if (-not $there) { $fresh += $f }
+                foreach ($wait in 1, 2, 0) {                # an antivirus holds a file for a moment
+                    try {
+                        if ($there -and -not $safe) { Copy-Item -LiteralPath $at -Destination $back -Force -ErrorAction Stop; $was += $f; $safe = $true }
+                        Copy-Item -LiteralPath (Join-Path $from $f) -Destination $at -Force -ErrorAction Stop
+                        break
+                    }
+                    catch { if ($wait) { Start-Sleep $wait } else { Write-Host "    $f" -ForegroundColor DarkGray; throw } }
+                }
+            }
+            $done = $true
+        }
+        finally {                           # also after Ctrl+C
+            if (-not $done) {
+                foreach ($f in $fresh) { Remove-Item -LiteralPath (Join-Path $to $f) -Force -ErrorAction SilentlyContinue }
+                foreach ($f in $was) { try { Copy-Item -LiteralPath (Join-Path $old $f) -Destination (Join-Path $to $f) -Force -ErrorAction Stop } catch { $whole = $false; Write-Host "    $f could not be put back" -ForegroundColor DarkGray } }
+            }
+            if ($hold) { $hold.Dispose() }
+            if ($done -or $whole) {
+                Remove-Item -LiteralPath $half -Force -ErrorAction SilentlyContinue
+                try { [IO.Directory]::Delete((Split-Path $half)) } catch {}    # only if empty. Never delete another update's files
+            }
+        }
+        if (Test-Recovery (Split-Path $half)) { throw [ApplicationException]$recover }
+    }
+    function Ask-Start {                    # after an update he wants it back, not a hint where to click
+        if ($alone -or (Read-Host '  Start TerpPilot now? [Y/n]') -match '^\s*n') { return }
+        Start-Process (Join-Path $to '.venv\Scripts\pythonw.exe') "-E `"$(Join-Path $to 'src\start.py')`""
     }
     function Show-News($from) {             # what there is to try since the version $from, out of CHANGELOG.md
         $take, $new = $false, @()
@@ -67,29 +145,76 @@ update.cmd does, it brings that copy up to date. Your settings, sign-ins and his
         $new | Select-Object -First 5 | ForEach-Object { Write-Host "    $_" }
         Write-Host "    All of it: $(Join-Path $to 'CHANGELOG.md')" -ForegroundColor DarkGray; Write-Host ''
     }
+    function Show-Planned {                 # back to a version from before backups and planned starts: they stay in Windows' scheduler, and that version can neither show nor end them
+        try {
+            $clock = New-Object -ComObject Schedule.Service; $clock.Connect()
+            $does = @(foreach ($t in @($clock.GetFolder('\TerpPilot').GetTasks(1))) {
+                $a = $t.Definition.Actions.Item(1)
+                if ($t.Enabled -and "$($a.Path) $($a.Arguments)".IndexOf("$to\", [StringComparison]::OrdinalIgnoreCase) -ge 0) { "$($t.Name): $($t.Definition.RegistrationInfo.Description -replace '\. To end it.*', '')" }
+            })
+        } catch { return }                  # there is none
+        if (-not $does) { return }
+        Write-Host "  Windows goes on with this, and TerpPilot $now can neither show nor end it:" -ForegroundColor Yellow
+        $does | ForEach-Object { Write-Host "    $_" }
+        Write-Host '    To end one, delete it in Windows Task Scheduler, in the folder TerpPilot.' -ForegroundColor DarkGray; Write-Host ''
+    }
     if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { return Stop-Here 'Whoever manages this PC has limited PowerShell, and this cannot work with that. Ask them to allow it, or use another PC.' }
+    if (-not $Here) {           # the pasted line runs all the same, but the installer is a script in a file. Said now, not after the download
+        foreach ($k in 'HKLM:', 'HKCU:') {
+            $rule = Get-ItemProperty "$k\SOFTWARE\Policies\Microsoft\Windows\PowerShell" -ErrorAction SilentlyContinue
+            if ($null -eq $rule.EnableScripts) { continue }
+            if ($rule.EnableScripts -eq 0 -or $rule.ExecutionPolicy -eq 'AllSigned') { return Stop-Here "Whoever manages this PC does not allow PowerShell scripts, and the installer is one. Nothing was downloaded. Ask them about it, or follow 'Setting it up by hand' in $repo/blob/main/docs/PROBLEMS.md" }
+            break
+        }
+    }
 
+    $alone = [Console]::IsInputRedirected -or $env:TERPPILOT_INSTALL            # a script or an agent runs this: nobody to wait for long, or to ask
     $want = "$env:TERPPILOT_VERSION".Trim().TrimStart('v')
     if ($want -notmatch '^(main|\d+(\.\d+)+)?$') { return Stop-Here "TERPPILOT_VERSION is '$want'. It has to be a release such as 0.2.0, or main." }
     $new = -not ($Here -and (Test-Path -LiteralPath (Join-Path $Here 'src\app.py')))
+    if ($Here -and $new -and (Test-Recovery (Join-Path $Here '.update'))) { return Stop-Here $recover }
     # not $HOME: on some company PCs that is a network drive
     $to = if (-not $new) { $Here } elseif ($env:TERPPILOT_HOME) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($env:TERPPILOT_HOME).TrimEnd('\') } else { Join-Path $env:USERPROFILE 'TerpPilot' }
     if ($new -and (Test-Path -LiteralPath (Join-Path $to 'src\app.py'))) { $new = $false }
+    $update = Join-Path $to '.update'
+    if (Test-Recovery $update) { return Stop-Here $recover }
     if ($new -and (Test-Path -LiteralPath $to) -and (Get-ChildItem -LiteralPath $to -Force | Select-Object -First 1)) {
         return Stop-Here "$to is there already and is not a whole TerpPilot. Rename or delete that folder, or choose another place, for example: `$env:TERPPILOT_HOME = '$to-2'. Then run this again."
     }
-    $running = Get-Process python, pythonw -ErrorAction SilentlyContinue | Where-Object { "$($_.Path)".StartsWith((Join-Path $to '.venv\'), 'OrdinalIgnoreCase') }
-    if ($running) { return Stop-Here 'TerpPilot is running, or another app such as Claude or Codex is using it. Right-click its icon next to the clock and choose Quit, or close that app, then run this again.' }
     try { [Net.WebRequest]::DefaultWebProxy.Credentials = [Net.CredentialCache]::DefaultNetworkCredentials } catch {}        # a company's proxy often wants the Windows sign-in
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $mark = Join-Path $to '.venv\ready'         # which version was set up here to the end. Gone while anything is being changed
+    $kept = -not $new -and (Test-Path -LiteralPath (Join-Path $to 'data\setup.toml'))
+    if ($kept -and -not $want -and -not (Test-Path -LiteralPath (Join-Path $to '.update\half')) -and "$(Get-Content -LiteralPath $mark -ErrorAction SilentlyContinue)" -eq (Get-Version $to) -and (Test-Path -LiteralPath $mark) -and
+        -not (Test-Path -LiteralPath (Join-Path $to '.venv\unfinished')) -and -not (Test-Path -LiteralPath (Join-Path $to '.git'))) {
+        $look = Join-Path ([IO.Path]::GetTempPath()) ('terppilot-' + [Guid]::NewGuid().ToString('N'))
+        try {                               # first whether there is anything to do: nobody has to close it for nothing, or sit through a setup that changes nothing
+            $null = New-Item -ItemType Directory $look
+            $it, $now = (Get-Release $look), (Get-Version $to)
+            if (Test-Recovery $update) { return Stop-Here $recover }
+            if ($it.version -ne 'main' -and [version]$now -ge [version]$it.version) {
+                Say "This is TerpPilot $now, the newest there is, and it is set up. Nothing had to be done."
+                Write-Host "    Something does not work? install.cmd -Keep in $to puts back what is missing." -ForegroundColor DarkGray; Write-Host ''
+                if (-not (Get-Open)) { Ask-Start }
+                $global:LASTEXITCODE = 0
+                return
+            }
+        }
+        catch { return Stop-Here $_.Exception.Message }
+        finally { Remove-Item -LiteralPath $look -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+    if (-not $new -and -not (Wait-Closed)) { return Stop-Here 'It is still open, so nothing was changed. Close it, then run this again.' }
+
+    if (Test-Recovery $update) { return Stop-Here $recover }         # it may have begun while we waited for the app to close
+    $torn = Test-Path -LiteralPath (Join-Path $update 'half')          # this was putting the files in place, and that was cut off: some are of one version, some of another, until all of them are here
 
     $had = if (-not $new) { Get-Version $to }
     $temp = Join-Path ([IO.Path]::GetTempPath()) ('terppilot-' + [Guid]::NewGuid().ToString('N'))
     $null = New-Item -ItemType Directory $temp
     try {
-        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         $it = Get-Release $temp
         $name = if ($it.version -eq 'main') { 'the newest state of TerpPilot, which is not a release and has no checksum' } else { "TerpPilot $($it.version)" }
-        if ($had -and -not $want -and $it.version -ne 'main' -and [version]$had -gt [version]$it.version) { Say "This copy is $had, newer than the newest release, $($it.version). It stays as it is" }
+        if ($had -and -not $want -and -not $torn -and $it.version -ne 'main' -and [version]$had -gt [version]$it.version) { Say "This copy is $had, newer than the newest release, $($it.version). It stays as it is" }
         elseif (-not $new -and (Test-Path -LiteralPath (Join-Path $to '.git'))) {
             if (-not (Get-Command git -ErrorAction SilentlyContinue)) { return Stop-Here 'This copy was made with git, and git is not on this PC any more. Get it from https://git-scm.com/download/win and run this again.' }
             Say "Bringing $to to $name"
@@ -99,6 +224,7 @@ update.cmd does, it brings that copy up to date. Your settings, sign-ins and his
             if ($LASTEXITCODE -ne 0) { return Stop-Here $offline }
             $null = git -C $to merge-base HEAD FETCH_HEAD
             if ($LASTEXITCODE -ne 0 -and (Test-Path -LiteralPath (Join-Path $to '.git\shallow'))) { git -C $to fetch --quiet --unshallow "$repo.git" $ref }         # it came without its history, so git cannot tell which of the two is newer
+            if (Test-Recovery $update) { return Stop-Here $recover }
             git -C $to merge --ff-only FETCH_HEAD
             if ($LASTEXITCODE -ne 0) {
                 if (git -C $to status --porcelain --untracked-files=no) { return Stop-Here 'You changed files that the new version changes too. Commit them, or put them aside with: git stash. Then run this again.' }
@@ -121,22 +247,32 @@ update.cmd does, it brings that copy up to date. Your settings, sign-ins and his
     catch {
         if ($_.Exception -is [ApplicationException] -or $_.Exception -is [IO.FileNotFoundException]) { return Stop-Here $_.Exception.Message }
         Write-Host "    $($_.Exception.Message)" -ForegroundColor DarkGray
-        return Stop-Here "The files could not be written into $to. Make room on the disk, close what uses that folder, and run this again."
+        return Stop-Here "The files could not be written into $to$(if ($torn) { ', so the update is still half done' } elseif (-not $new) { ', so it is still the version from before' }). Make room on the disk, close what uses that folder, and run this again."
     }
     finally { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
     $ErrorActionPreference = 'Continue'
-    $kept = -not $new -and (Test-Path -LiteralPath (Join-Path $to 'data\setup.toml'))
     $choice = @(if ($kept) { '-Keep' } elseif ($env:TERPPILOT_INSTALL) { -split $env:TERPPILOT_INSTALL } else { '-Shortcut' })          # an update asks before it installs a program that is missing
+    if ($kept) { $env:TERPPILOT_STARTS = '1' }          # the question whether to start it comes from here, after the news
     $was = $env:PSModulePath; $env:PSModulePath = $null         # PowerShell 7 would send the older one to the wrong place
+    Remove-Item -LiteralPath $mark -ErrorAction SilentlyContinue
+    if (-not (Get-Command powershell -ErrorAction SilentlyContinue)) { $env:PATH = "$env:PATH;$env:SystemRoot\System32;$env:SystemRoot\System32\WindowsPowerShell\v1.0" }          # some program's setup has damaged the PATH
     powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $to 'src\install.ps1') @choice
-    $code = $LASTEXITCODE; $env:PSModulePath = $was
+    $code = $LASTEXITCODE; $env:PSModulePath = $was; $env:TERPPILOT_STARTS = $null
     $now = Get-Version $to
+    if ($code -eq 0 -and $it.version -ne 'main' -and -not (Test-Path -LiteralPath (Join-Path $to '.venv\old window'))) { Set-Content -LiteralPath $mark $now -ErrorAction SilentlyContinue }
     if ($it.version -eq 'main') { $now = "$now and later changes".Trim() }
-    if ($new) { Write-Host "  It is TerpPilot $now, in $to. start.cmd in there starts it, install.cmd repairs or changes it, remove.cmd takes it away." -ForegroundColor Green; Write-Host '' }
+    if ($new) {             # setup has just said how it starts and what to press, and that stays the last thing he is told to do
+        if ($code -eq 0) { Write-Host "    For later: TerpPilot $now is in $to. In there, install.cmd repairs or changes it, and remove.cmd takes it away." -ForegroundColor DarkGray }
+        else { Write-Host "  TerpPilot $now is in $to, but setting it up did not finish. The lines above say why. Solve that, then run install.cmd in there: it goes on from where it was." -ForegroundColor Yellow }
+        Write-Host ''
+    }
     else {
         Write-Host "  This is TerpPilot $now$(if ($had -ne $now) { ". Before, it was $(if ($had) { $had } else { 'one without a number' })" })." -ForegroundColor Green; Write-Host ''
         if ($want -and $want -ne 'main' -and $now -ne $want) { Write-Host "  You asked for $want. This copy was made with git and is newer; go back with: git checkout FETCH_HEAD" -ForegroundColor Yellow; Write-Host '' }
         if ($had -ne $now) { Show-News $had }
+        if ($now -match '^[\d.]+$' -and [version]$now -lt [version]'0.5.0') { Show-Planned }
+        if ($code -ne 0) { Write-Host '  The new files are in, but setting them up did not finish, so it may not start yet. The lines above say why. Solve that, then run this again.' -ForegroundColor Yellow; Write-Host '' }
+        elseif ($kept) { Ask-Start }        # else setup has asked that itself
     }
     $global:LASTEXITCODE = $code
 } $PSScriptRoot

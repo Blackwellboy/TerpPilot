@@ -1,0 +1,47 @@
+TerpPilot for Linux
+Copyright 2026 OnlyTerp
+
+Licensed under the Apache License, Version 2.0 (see ../LICENSE).
+
+TerpPilot is an independent project. It is not made, endorsed or supported by OpenAI, Anthropic, Canonical, Red Hat, GNOME, KDE or anybody else named here.
+Product names are used only to say what it works with.
+
+Nothing below is included in this folder. The installer offers it, or your distribution has it, each under its own licence.
+
+  From pypi.org, see requirements.txt
+    sherpa-onnx, sherpa-onnx-core           Apache-2.0      (their wheels contain ONNX Runtime, MIT)
+
+  Speech models, downloaded from the releases of sherpa-onnx after a yes, each with its own licence or model card next to it
+    Silero VAD                              MIT
+    Parakeet TDT 0.6b v2 and v3, NVIDIA     CC-BY-4.0
+    Moonshine tiny and base, Useful Sensors MIT
+    Kokoro v0.19                            Apache-2.0
+    Piper voices: alba                      CC-BY-4.0       from recordings of the University of Edinburgh
+    Piper voices: thorsten, davefx          CC0
+    Piper voices: siwis                     CC-BY-4.0
+    Piper voices: ryan                      CC-BY-NC-SA-4.0 not for commercial use. The installer does not choose it
+    Piper voices: lessac                    the licence of the Blizzard Challenge 2013 recordings, for research. The installer does not choose it
+    Piper voices: amy                       not said clearly by its makers. The installer does not choose it
+
+  Programs that you may choose
+    Claude Code                             Anthropic's terms, not open source; run unmodified
+    Codex CLI                               Apache-2.0
+
+  From your distribution, used through their public interfaces or started as programs
+    Python                                  PSF-2.0
+    PyGObject, GTK 3, AT-SPI, GLib          LGPL-2.1-or-later
+    libei                                   MIT
+    gtk-layer-shell                         LGPL-3.0-or-later, parts MIT
+    libayatana-appindicator                 LGPL-2.1 or LGPL-3.0
+    pycairo                                 LGPL-2.1 or MPL-1.1
+    dbus-python                             MIT
+    python-xlib                             LGPL-2.1-or-later
+    NumPy                                   BSD-3-Clause
+    Pillow                                  MIT-CMU
+    PipeWire tools                          MIT
+    PulseAudio tools, playerctl, libnotify  LGPL-2.1-or-later, playerctl LGPL-3.0-or-later
+    brightnessctl, grim, wl-clipboard,
+    xclip                                   MIT, MIT, GPL-3.0-or-later, GPL-2.0-or-later
+    libsecret's secret-tool                 LGPL-2.1-or-later
+    Tesseract and its English data          Apache-2.0
+    espeak-ng                               GPL-3.0-or-later. Started as a program of its own

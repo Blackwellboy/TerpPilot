@@ -1,0 +1,35 @@
+name = "Google Tasks"
+says = ["google tasks"]
+site = ["tasks.google.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/jamalmazrui/AppHelpGuides/HEAD/GoogleTasks.htm",
+  "https://github.com/brahmdev/extension-examples/blob/465f782596e0f633fc1562a074b755cfa832ecfe/newTab/js/google-apps.js",
+  "https://github.com/daredumidu/ds_cheat_sheets/blob/15f6351e3c8a50002994ed07d39549912b30211f/bm/bookmarks_edge.html",
+  "https://github.com/0xHouss/dotfiles/blob/2c0558ce6a219848596977275d1b0e0281634fac/applications/.local/share/applications/Google%20Tasks%20%28Personal%29.desktop",
+]
+note = "Outside a text box space marks the selected task as complete and letters are shortcuts: click the field before typing. Moving works on the selected task."
+
+[[place]]
+say = ["tasks", "task list", "lists"]
+url = "https://tasks.google.com/u/0/tasks/"
+
+[[do]]
+say = ["move this task to the top", "move the task to the top"]
+keys = "ctrl+shift+up"
+told = "Moved the task to the top"
+
+[[do]]
+say = ["move this task to the bottom", "move the task to the bottom"]
+keys = "ctrl+shift+down"
+told = "Moved the task to the bottom"
+
+[[do]]
+say = ["move this task up", "move the task up"]
+keys = "ctrl+up"
+told = "Moved the task up"
+
+[[do]]
+say = ["move this task down", "move the task down"]
+keys = "ctrl+down"
+told = "Moved the task down"

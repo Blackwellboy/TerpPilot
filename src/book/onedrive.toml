@@ -1,0 +1,21 @@
+name = "OneDrive"
+says = ["onedrive", "one drive"]
+site = ["onedrive.live.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/jamalmazrui/AppHelpGuides/HEAD/OneDrive.htm",
+  "https://support.microsoft.com/en-US/accessibility/onedrive/keyboard-shortcuts-for-onedrive-for-work-or-school",
+  "https://github.com/adsamcik/Space-Maid/blob/c755a762ba7bd6d71ef58b33650ce8da02fa09b1/src/SpaceMaid.Extensions.Cloud/CloudDiscovery.cs",
+  "https://github.com/chocoford/ExcalidrawZ/blob/6323a8a3bf2069ca5d158f8ad5e5c5c257991423/ExcalidrawZTests/CloudStorageTrashWebDestinationTests.swift",
+  "https://github.com/les-enovateurs/unlock-my-data/blob/766965a0172c7d9ad6d63c52e9f4d9a36920e903/public/data/cleanup/microsoft/volume.en.md",
+  "https://github.com/qonto/qonto-faq-benchmark/blob/f856cdc1d77a2cfa53cc4838bcbf25b36b913c69/dataset/documents/markdown/1320.md",
+]
+note = "A work or school OneDrive is on the company's own sharepoint.com address, not here. In the file list delete deletes the selected files and a bare s opens sharing: click a text box before typing. The recycle bin counts towards the storage."
+
+[[place]]
+say = ["recycle bin", "trash", "deleted files"]
+url = "https://onedrive.live.com/?id=root&qt=recyclebin"
+
+[[place]]
+say = ["storage", "storage settings", "storage page"]
+url = "https://onedrive.live.com/?v=managestorage"

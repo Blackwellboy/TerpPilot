@@ -3,6 +3,7 @@
     python lab/real_test.py list [part ...]       what each part would do. Changes nothing, runs everywhere. --whole: every command in full
     python lab/real_test.py jobs [part ...]       the names of the parts, for .github/workflows/real.yml
     python lab/real_test.py table FOLDER          one table from the results that lie there
+    python lab/real_test.py record FOLDER FILE RUN     the same as a file for results/, with the address of the run it came from
     python lab/real_test.py PART ...              does it. Refuses everywhere but on a machine of GitHub's own
 
 It installs and removes programs, stops services and fills a drive, so it may never run on somebody's PC. TerpPilot is the real program with its real windows. Only the
@@ -54,7 +55,7 @@ def picture(at):
 
 # ---- one part on the real Windows --------------------------------------------------------------------
 TRY = """<!doctype html><meta charset=utf-8><title>Practice NAME</title><style>body{font:18px sans-serif;margin:20px} p{margin:14px 0}</style><h1>Practice NAME</h1><p>The word of this page is WORD
-<p><button onclick="saw('pressed Order')">Order</button> <button onclick="file.click()">Choose a file</button> <a href="/Next">Next page</a>
+<p><button onclick="saw('pressed Order').then(r=>{if(r.ok) document.querySelector('#receipt').textContent='Order received'})">Order</button> <button onclick="file.click()">Choose a file</button> <a href="/Next">Next page</a> <span id=receipt role=status></span>
 <p><label>Your name <input id=who autocomplete=off></label> <label>Colour <select id=colour><option>red<option>green<option>blue</select></label>
 <div id=letter contenteditable role=textbox aria-multiline=true aria-label=Letter style="border:1px solid;min-height:80px"></div><input type=file id=file hidden><div id=long></div>
 <script>const saw=x=>fetch('/saw',{method:'POST',keepalive:true,body:'NAME: '+x}), late=(f,t)=>()=>{clearTimeout(f.t);f.t=setTimeout(f,t||500)}, shown=()=>document.visibilityState=='visible'&&saw('shown')
@@ -88,6 +89,7 @@ class Run:
         self.name, self.out, self.rows, self.kept = name, SEEN / name, [], {}
         self.asked, self.at, self.said, self.app, self.server = "", time.time(), "", None, None
         shutil.rmtree(self.out, ignore_errors=True); self.out.mkdir(parents=True)
+        (self.out / "commit.txt").write_text(os.environ.get("GITHUB_SHA") or "", "utf-8")          # what was tested here, for the record
 
     def go(self):
         try:
@@ -124,7 +126,7 @@ class Run:
                     self.app = dict(json.loads((self.out / "door.json").read_text("utf-8")), key=key)
                     self.log("TerpPilot is open", self.app["pid"], "as administrator" * self.app["admin"])
                     if self.app["admin"] and self.name in ("question", "level"): raise Unable("TerpPilot can only be started as administrator on this machine, and then Windows has nothing to ask")
-                    if self.app["admin"]: self.row("TerpPilot's own rights", "it could only be started as administrator here", True)
+                    if self.app["admin"]: self.row("TerpPilot's own rights", "it could only be started as administrator here", None)          # a normal user's rights were not tried then
                     return
                 time.sleep(.3)
             self.log("it did not open.", (self.out / "app.txt").read_text("utf-8", "replace")[-3000:] if (self.out / "app.txt").exists() else "")
@@ -148,12 +150,16 @@ $null = Register-ScheduledTask -Force -TaskName 'real test' -Action $a -Principa
         if got.get("wrong"): raise RuntimeError(got["wrong"])
         return got
 
-    def ask(self, text, no=False, leave=False, steps=None):
+    def ask(self, text, no=False, leave=False, steps=None, expect=None):
         self.asked, self.at = text + ", No" * no, time.time()
         self.told = self.planner()
         if self.server: self.server.saw.clear()
         got = self.call(300, do="ask", text=text, yes=not no, leave=leave, steps=steps or [])
         self.said = str(got["say"] or "")
+        if expect or self.said == "The script has no more steps.":
+            status = got.get("status")
+            self.row("what TerpPilot reported", f"{status} (expected {expect or 'a complete script'}): {self.said}",
+                     bool(expect and status == expect and self.said != "The script has no more steps."))
         self.log("asked:", json.dumps(got, ensure_ascii=False))
         if no and not got["questions"]: self.row("before that", "TerpPilot asked nothing, so nobody could say No", False)
 
@@ -227,11 +233,12 @@ $null = Register-ScheduledTask -Force -TaskName 'real test' -Action $a -Principa
         self.asked, self.at = f"({name})", time.time(); self.row("version", powershell(f"(Get-Item '{there()}').VersionInfo.ProductVersion"), True)
         return there()
 
-    def start(self, what, line, title, high=False):
+    def start(self, what, line, title, high=False, firefox_form=""):
         line = [os.path.expandvars(x) for x in line]
         if high: run(line)
-        self.log("started:", what, got := self.call(do="start", line=[] if high else line, title=title))
+        self.log("started:", what, got := self.call(do="start", line=[] if high else line, title=title, firefox_form=firefox_form))
         self.picture(f"{len(self.rows):02}-{re.sub(r'[^A-Za-z]+', '-', title)}")
+        if firefox_form and not got["window"]: raise Left("Firefox did not open the practice form")
         if not got["window"]: self.row(what, "no window came up", False)
 
     def end(self, title): self.log("closed:", title, powershell(f"Get-Process | Where-Object MainWindowTitle -like '{title}*' | Stop-Process -Force; Start-Sleep 1"))
@@ -289,6 +296,8 @@ class Script(http.server.BaseHTTPRequestHandler):
         return out
 
     def do_POST(self):
+        if self.path != "/v1/chat/completions":
+            return self.send_error(404)  # metadata probes such as /api/show have no messages
         asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["messages"][-1]["content"]
         asked = asked if isinstance(asked, str) else asked[-1]["text"]
         said = "\n".join(map(json.dumps, self.steps(asked))) + "\n"
@@ -297,6 +306,32 @@ class Script(http.server.BaseHTTPRequestHandler):
         for d in (dict(delta=dict(content=said), finish_reason=None), dict(delta={}, finish_reason="stop")):
             self.wfile.write(b"data: " + json.dumps(dict(id="1", object="chat.completion.chunk", created=1, model="script", choices=[dict(index=0, **d)])).encode() + b"\n\n")
         self.wfile.write(b"data: [DONE]\n\n")
+
+
+def firefox_ready(desktop, hwnd, pid, url):
+    """Firefox can show the title before it describes the page. Wait only before the first request, never repeat it."""
+    import native, page
+    from fresh import owner
+    def same():
+        if native.u.GetForegroundWindow() != hwnd or owner(hwnd) != pid:
+            raise Left("Firefox's practice window changed before the form was ready")
+    end, last = time.monotonic() + 12, "no page"
+    while time.monotonic() < end:
+        same()
+        current = desktop.current()        # a native Window from a cold provider never becomes a Page in place
+        if current and (current.at["window_id"], current.at["pid"]) != (hwnd, pid):
+            raise Left("TerpPilot selected a different window before the Firefox form was ready")
+        last = type(current).__name__
+        if isinstance(current, page.Page):
+            same()
+            current.read()
+            same()
+            controls = [(r["role"], r["label"].strip()) for r in current.body if r["enabled"]]
+            if current.url == url and controls.count(("Edit", "Name")) == controls.count(("Button", "Send")) == 1 and time.monotonic() < end:
+                return current
+            last = "page without the expected address or controls"
+        time.sleep(.15)
+    raise Left(f"Firefox never described the practice form ({last})")
 
 
 class Hands:
@@ -314,7 +349,8 @@ class Hands:
                 if m["leave"]: over.set()
 
     def ask(self, m):
-        Script.left, got, questions, over = m["steps"], {}, [], threading.Event()
+        # The in-process tour reuses its page-reading script. Pop only from this request's copy.
+        Script.left, got, questions, over = list(m["steps"]), {}, [], threading.Event()
         threading.Thread(target=self.cards, args=(m, over, questions), daemon=True).start()
         def errand():
             try: got.update(self.s.errand(m["text"], 240))
@@ -333,9 +369,11 @@ class Hands:
         if m["line"]: run(m["line"])
         end, u = time.time() + 60, native.u
         while time.time() < end:
-            if hwnd := next((h for h, _, title in native.titles() if m["title"].casefold() in title.casefold()), None):
+            if target := next(((h, pid) for h, pid, title in native.titles() if m["title"].casefold() in title.casefold()), None):
+                hwnd, pid = target
                 time.sleep(4); self.front(hwnd); time.sleep(1)
-                return dict(window=hwnd, front=u.GetForegroundWindow() == hwnd, worked=type(self.s.desktop.current()).__name__)
+                current = firefox_ready(self.s.desktop, hwnd, pid, m["firefox_form"]) if m.get("firefox_form") else self.s.desktop.current()
+                return dict(window=hwnd, front=u.GetForegroundWindow() == hwnd, worked=type(current).__name__)
             time.sleep(.3)
         return dict(window=None)
 
@@ -354,8 +392,14 @@ class Hands:
         if m.get("loud"):
             import gaming
             fixit.com()
-            quiet = gaming.Quiet()
-            quiet.put(quiet.OFF)
+            from comtypes import COMError
+            try:
+                gaming.Quiet().put(gaming.Quiet.OFF)
+            except COMError as e:
+                if e.hresult != -2147023170: raise  # RPC_S_CALL_FAILED during fixture setup
+                # The old server may have applied it. Read a fresh instance before writing.
+                quiet = gaming.Quiet()
+                if quiet.get() != quiet.OFF: quiet.put(quiet.OFF)
             return {}
 
         class Pc(fixit.Pc):
@@ -405,9 +449,23 @@ def inside(out):
 
 
 # ---- the table ------------------------------------------------------------------------------------------
+def rows_in(folder):
+    return [r for f in sorted(Path(folder).rglob("result.json")) for r in json.loads(f.read_text("utf-8"))]
+
+
+def record(folder, to, run):
+    rows = rows_in(folder); right, tried = [r for r in rows if r["ok"] is True], [r for r in rows if r["ok"] is not None]
+    parts = {p: [r for r in tried if r["part"] == p] for p in dict.fromkeys(r["part"] for r in rows)}; untried = [p for p, x in parts.items() if not x]; parts = {p: x for p, x in parts.items() if x}          # where nothing was tried, nothing was right either
+    commits = sorted({x for f in Path(folder).rglob("commit.txt") if (x := f.read_text("utf-8").strip())})
+    if len(commits) > 1: sys.exit(f"These results are from different commits, so they are no single record: {', '.join(commits)}")
+    whole = dict(version=(ROOT / "VERSION").read_text("utf-8").strip(), commit="".join(commits) or "not known", day=time.strftime("%Y-%m-%d"), run=run, how="lab/real_test.py on machines of GitHub that are thrown away. The model is a script; every line is what Windows or the program answered afterwards.",
+                 parts=len(parts), parts_not_tried=untried, parts_all_right=sum(all(r["ok"] for r in x) for x in parts.values()), right=len(right), of=len(tried), not_tested=[f"{r['part']}: {r['what']}" for r in rows if r["ok"] is None],
+                 programs={r["asked"].strip("()"): r["says"] for r in rows if r["what"] == "version"}, results=[{"took" if k == "seconds" else k: v for k, v in r.items()} for r in tried])         # so that lab/docs_test.py can count it again; "seconds" there is how long a setup took
+    Path(to).write_text(json.dumps(whole, indent=1, ensure_ascii=False) + "\n", "utf-8"); return f"{len(right)} of {len(tried)}, {whole['parts_all_right']} of {len(parts)} parts, in {to}" + f". Nothing was tried in: {', '.join(untried)}" * bool(untried)
+
+
 def table(folder):
-    rows, cell = [], lambda x: str(x).replace("|", "\\|").replace("<", "&lt;").replace("\n", " ")
-    for f in sorted(Path(folder).rglob("result.json")): rows += json.loads(f.read_text("utf-8"))
+    rows, cell = rows_in(folder), lambda x: str(x).replace("|", "\\|").replace("<", "&lt;").replace("\n", " ")
     out = ["| | part | what was asked | what Windows says afterwards | seconds |", "|---|---|---|---|---|"]
     out += [f"| {'ok' if r['ok'] else 'not tested' if r['ok'] is None else '**not so**'} | {r['part']} | {cell(r['asked'])} | {cell(r['what'])}: {cell(r['says'])} | {r['seconds']} |" for r in rows]
     gone = [p for p in PARTS if p not in {r["part"] for r in rows}]
@@ -429,6 +487,7 @@ def main():
             t = Plan(a.whole); PARTS[n](t); print(f"{n}: {PARTS[n].__doc__}", *t.lines, "", sep="\n")
     elif first == "jobs": print(json.dumps(chosen(rest)))
     elif first == "table" and rest: print(table(rest[0]))
+    elif first == "record" and len(rest) == 3: print(record(*rest))
     elif first == "app" and rest: inside(Path(rest[0]))
     else:
         allowed()

@@ -1,0 +1,11 @@
+{
+  "uuid": "terppilot@onlyterp.github.io",
+  "name": "TerpPilot",
+  "description": "Lets TerpPilot, a voice assistant that runs on this PC, see which windows are open, switch and arrange them, take pictures for it, press keys and move the mouse, and use a global shortcut. GNOME gives programs no other way to do that. It answers only programs that can read a private file of yours, and does nothing while the screen is locked. It needs the TerpPilot program to be of any use.",
+  "url": "https://github.com/OnlyTerp/TerpPilot",
+  "shell-version": [
+    "42",
+    "43",
+    "44"
+  ]
+}

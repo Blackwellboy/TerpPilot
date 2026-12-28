@@ -145,6 +145,58 @@ check("a second time there is nothing to do, and nothing to undo", lambda: (lamb
 check("undo: every file back, the bin too, the new folders gone", lambda: "Put back" in back(step) and tree(D / "Downloads") == before, 1500); check("and only once", lambda: refuses(lambda: back(step)))
 S.close(); S = make(); do("tidy", **{"in": "downloads", "bin": False}); check("without the bin", lambda: "Recycle" not in H.asked[-1][0] and "Zoom Setup.exe" in {p.name for p in (D / "Downloads/Programs").iterdir()})
 S.close(); S = make(); check("put back after a restart, in his words", lambda: quick("put the old names back") is quick("undo the renaming") is None and quick("put my downloads back how they were") == quick("undo the cleanup") == quick("put everything back") == dict(do="sys", act="put back") and do("put back") and tree(D / "Downloads") == before)
+def edited_during_approval():
+    step = dict(do="sys", act="tidy", **{"in": "downloads"})
+    def edit(*args):
+        put("Downloads/pack/a.txt", "new")
+        put("Downloads/holiday.jpg", "changed")
+        return True
+    S.host.approve = edit
+    try: answer = S.serve(step, None)
+    finally: del S.host.approve
+    kept = all((D / "Downloads" / name).exists() for name in ("pack.zip", "holiday (1).jpg"))
+    original = D / "Downloads/holiday.jpg"
+    kept = kept and original.is_file() and original.read_text() == "changed" and not (D / "Downloads/images/holiday.jpg").exists()
+    back(step)
+    mess()
+    return kept and "3 files stayed" in answer
+check("an edit during approval keeps the original photo, its duplicate and the changed extraction's zip", edited_during_approval)
+def swapped_during_tidy():
+    folder = D / "batch"
+    first, directory, taken, last = [aged(put("batch/" + n + ".txt", "old"), OLD) for n in "abcd"]
+    target = folder / "Documents"
+    step = dict(do="sys", act="tidy", bin=False, **{"in": str(folder)})
+    def edit(*args):
+        directory.unlink()
+        put("batch/b.txt/keep.txt", "mine")
+        put("batch/Documents/c.txt", "taken")
+        return True
+    real = os.rename
+    def rename(a, b):
+        real(a, b)
+        if Path(a) == first:                    # after approval and the recovery plan, before d's turn
+            replacement = put("batch/new.txt", "new")
+            os.utime(replacement, ns=(last.stat().st_mtime_ns,) * 2)
+            os.replace(replacement, last)       # same size and timestamp, different file
+    S.host.approve, os.rename = edit, rename
+    try: answer = S.serve(step, None)
+    finally:
+        os.rename = real
+        del S.host.approve
+    def stayed():
+        return ((directory / "keep.txt").read_text() == "mine" and last.read_text() == "new" and taken.read_text() == "old"
+                and (target / taken.name).read_text() == "taken" and not (target / directory.name).exists() and not (target / last.name).exists())
+    good = "1 file sorted" in answer and "3 files stayed" in answer and not first.exists() and (target / first.name).read_text() == "old" and stayed()
+    return "Put back 1" in back(step) and good and first.read_text() == "old" and stayed()
+check("only the unchanged file moves and undoes, leaving a directory, a taken name and a mid-sort replacement alone", swapped_during_tidy)
+def only_move_changed():
+    source = aged(put("single/a.txt", "old"), OLD)
+    step = dict(do="sys", act="tidy", bin=False, **{"in": str(source.parent)})
+    S.host.approve = lambda *args: bool(put("single/a.txt", "edited"))
+    try: stopped = refuses(lambda: S.serve(step, None), "changed")
+    finally: del S.host.approve
+    return stopped and "book" not in step and source.read_text() == "edited" and not (source.parent / "Documents").exists()
+check("when the only move is stale, no new folder or undo is left behind", only_move_changed)
 f = open(D / "Downloads/report.pdf", "rb"); step = dict(do="sys", act="tidy", **{"in": "downloads"}); check("a file that is open elsewhere stays, and is told", lambda: "1 file stayed" in S.serve(step, None) and (D / "Downloads/report.pdf").exists()); f.close()
 put("Downloads/beach.jpg", "a new one"); check("undo never writes over a new file", lambda: "but not beach.jpg" in back(step) and (D / "Downloads/beach.jpg").read_text() == "a new one" and (D / "Downloads/images/beach.jpg").exists())
 mess(); real, S.host.approve = os.rename, lambda *a: True; n = []; os.rename = lambda a, b: (n.append(a), len(n) == 4 and S.stop(), real(a, b))[2]; step = dict(do="sys", act="tidy", **{"in": "downloads"})
@@ -184,10 +236,12 @@ def zipped(name, files):
     time.sleep(.15); do("find", words=Path(name).stem, kind="zip")
 zipped("trip.zip", [("a.txt", "a"), ("sub/b.txt", "b")]); check("unpack beside it", lambda: do("file", how="unzip") == "Unpacked 2 files into trip." and (D / "Documents/trip/sub/b.txt").read_text() == "b" and S.found == [str(D / "Documents/trip")], 300)
 zipped("net.zip", [("tool.exe", "x"), ("sub/read me.txt", "y")]); (D / "Documents/net.zip:Zone.Identifier").write_text("[ZoneTransfer]\nZoneId=3\n"); check("one from the internet: all that comes out of it has Windows' mark for that, too", lambda: do("file", how="unzip") and [(D / f"Documents/net/{n}:Zone.Identifier").read_text() for n in ("tool.exe", "sub/read me.txt")] == ["[ZoneTransfer]\nZoneId=3\n"] * 2 and not os.path.exists(D / "Documents/trip/a.txt:Zone.Identifier"))
+name = "n" * (252 - len(str(D / "Documents/far")) - 1); zipped("far.zip", [(name, "x")]); (D / "Documents/far.zip:Zone.Identifier").write_text("[ZoneTransfer]\nZoneId=3\n"); check("one whose file only just fits: it is unpacked, and has the mark", lambda: do("file", how="unzip") and open("\\\\?\\" + str(D / "Documents/far" / name) + ":Zone.Identifier").read() == "[ZoneTransfer]\nZoneId=3\n")
 zipped("trip.zip", [("a.txt", "new")]); check("a folder that is there is not touched", lambda: "trip (2)" in do("file", how="unzip") and (D / "Documents/trip/a.txt").read_text() == "a")
 zipped("own.zip", [("own/x.txt", "x")]); check("one that brings its own folder", lambda: do("file", how="unzip") and (D / "Documents/own/x.txt").exists() and not (D / "Documents/own/own").exists())
 zipped("evil.zip", [("ok.txt", "x"), ("../../out.txt", "x")]); check("one that wants out of its folder is left packed", lambda: refuses(lambda: do("file", how="unzip"), "somewhere else") and not (D / "Documents/evil").exists() and not (D / "out.txt").exists())
 put("Documents/bad.zip", b"PK\3\4" + b"x" * 90); time.sleep(.15); do("find", words="bad", kind="zip"); check("a damaged one", lambda: refuses(lambda: do("file", how="unzip")) and not (D / "Documents/bad").exists())
+zipped("list.zip", [("a.txt", "a"), ("b.txt", "b")]); whole = (D / "Documents/list.zip").read_bytes(); at = whole.index(b"PK\1\2"); put("Documents/list.zip", whole[:at] + b"XX" + whole[at + 2:]); check("one whose list of what is in it is damaged, while its end is whole", lambda: refuses(lambda: do("file", how="unzip"), "damaged") and not (D / "Documents/list").exists())
 
 # ---- open with ------------------------------------------------------------------
 offered = tidy.openers(str(D / "Documents/todo.txt")); print("     Windows offers", len(offered), "apps for a text file")

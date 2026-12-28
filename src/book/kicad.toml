@@ -1,0 +1,52 @@
+# The same in 8, 9 and 10, and only keys that mean nothing else in another KiCad window: ctrl+f, ctrl+e, ctrl+g and ctrl+l do.
+name = "KiCad"
+exe = ["kicad.exe", "eeschema.exe", "pcbnew.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/KiCad/kicad-source-mirror/9.0/common/tool/actions.cpp", "https://raw.githubusercontent.com/KiCad/kicad-source-mirror/10.0/common/tool/actions.cpp", "https://raw.githubusercontent.com/KiCad/kicad-source-mirror/8.0/common/tool/actions.cpp", "https://raw.githubusercontent.com/KiCad/kicad-source-mirror/9.0/kicad/tools/kicad_manager_actions.cpp", "https://raw.githubusercontent.com/KiCad/kicad-source-mirror/9.0/eeschema/tools/sch_actions.cpp", "https://raw.githubusercontent.com/KiCad/kicad-source-mirror/9.0/kicad/tools/kicad_manager_control.cpp"]
+note = "The project window and its editors are all kicad.exe, with different keys: see from the title which one is in front. In the project window ctrl+e opens the schematic, ctrl+p the PCB, ctrl+l the symbol and ctrl+f the footprint editor. Bare letters act at the mouse pointer: type only into an open field. The board follows the schematic only after Update PCB."
+
+[[do]]
+say = ["zoom to fit", "zoom to fit the page", "fit the whole sheet"]
+keys = "home"
+told = "Zoomed to fit"
+
+[[do]]
+say = ["zoom to all objects", "fit all objects"]
+keys = "ctrl+home"
+told = "Zoomed to all objects"
+
+[[do]]
+say = ["zoom to an area", "zoom to a selected area"]
+keys = "ctrl+f5"
+told = "Started the zoom to an area"
+
+[[do]]
+say = ["switch the units", "toggle the units", "change the units"]
+keys = "ctrl+u"
+told = "Switched the units"
+toggle = true
+
+[[do]]
+say = ["use the measure tool", "start the measure tool", "measure a distance"]
+keys = "ctrl+shift+m"
+told = "Started the measure tool"
+
+[[do]]
+say = ["find the next match", "go to the next match"]
+keys = "f3"
+told = "Went to the next match"
+
+[[do]]
+say = ["find the previous match", "go to the previous match"]
+keys = "shift+f3"
+told = "Went to the previous match"
+
+[[do]]
+say = ["update the pcb from the schematic", "update the board from the schematic"]
+keys = "f8"
+told = "Opened Update PCB from Schematic"
+
+[[do]]
+say = ["list all hotkeys", "show the hotkey list", "show all hotkeys"]
+keys = "ctrl+f1"
+told = "Opened the list of hotkeys"

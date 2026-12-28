@@ -1,0 +1,62 @@
+name = "Cloudflare"
+says = ["cloudflare"]
+site = ["dash.cloudflare.com", "developers.cloudflare.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://raw.githubusercontent.com/cloudflare/cloudflare-docs/production/src/components/ui/search/Search.astro",
+  "https://raw.githubusercontent.com/cloudflare/cloudflare-docs/production/src/content/docs/fundamentals/account/find-account-and-zone-ids.mdx",
+  "https://raw.githubusercontent.com/cloudflare/cloudflare-docs/production/src/content/docs/workers/configuration/routing/custom-domains.mdx",
+  "https://raw.githubusercontent.com/cloudflare/cloudflare-docs/production/src/content/docs/r2/platform/metrics-analytics.mdx",
+  "https://raw.githubusercontent.com/cloudflare/cloudflare-docs/production/src/content/docs/registrar/account-options/renew-domains.mdx",
+  "https://raw.githubusercontent.com/cloudflare/cloudflare-docs/production/src/content/docs/fundamentals/api/get-started/create-token.mdx",
+  "https://raw.githubusercontent.com/cloudflare/cloudflare-docs/production/src/content/partials/fundamentals/view-audit-log.mdx",
+  "https://raw.githubusercontent.com/cloudflare/cloudflare-docs/production/src/content/partials/fundamentals/edit-member-permissions.mdx",
+  "https://raw.githubusercontent.com/cloudflare/cloudflare-docs/production/src/content/partials/fundamentals/ubb-recommendation.mdx",
+]
+note = "In addresses /?to=/:account/... stands for the account and :zone for a domain, as in dash.cloudflare.com/?to=/:account/:zone/dns/records. ctrl+k opens the dashboard's search."
+
+[[place]]
+say = ["dashboard", "account home"]
+url = "https://dash.cloudflare.com/?to=/:account/home"
+
+[[place]]
+say = ["domains"]
+url = "https://dash.cloudflare.com/?to=/:account/domains/overview"
+
+[[place]]
+say = ["dns records", "dns"]
+url = "https://dash.cloudflare.com/?to=/:account/:zone/dns/records"
+
+[[place]]
+say = ["workers", "workers and pages"]
+url = "https://dash.cloudflare.com/?to=/:account/workers-and-pages"
+
+[[place]]
+say = ["r2", "r2 buckets", "buckets"]
+url = "https://dash.cloudflare.com/?to=/:account/r2/overview"
+
+[[place]]
+say = ["registered domains", "domain registrations"]
+url = "https://dash.cloudflare.com/?to=/:account/registrar/domains"
+
+[[place]]
+say = ["members", "account members"]
+url = "https://dash.cloudflare.com/?to=/:account/members"
+
+[[place]]
+say = ["audit log", "audit logs"]
+url = "https://dash.cloudflare.com/?to=/:account/audit-log"
+
+[[place]]
+say = ["notifications"]
+url = "https://dash.cloudflare.com/?to=/:account/notifications"
+
+[[place]]
+say = ["api tokens"]
+url = "https://dash.cloudflare.com/?to=/:account/settings/profile/api-tokens"
+
+[[find]]
+main = true
+say = ["docs", "documentation"]
+url = "https://developers.cloudflare.com/?q={}"

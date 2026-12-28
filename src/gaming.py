@@ -3,7 +3,7 @@
 What is never done to a game: nothing is pressed or typed in its window, its controls are not read, and its memory is never read or changed; nothing is loaded into it.
 From outside three things are seen: which program a window belongs to, as Task Manager sees it, how loud it is in the volume mixer, and its picture, only when he asks about it.
 Which program is a game: Windows keeps a list of its own for Game Mode, the shops have folders of their own, and what he says himself counts more than both (data/games.txt).
-Each of the four can be switched off in the settings.
+Each of these can be switched off in the settings.
 """
 import ctypes as c
 import json
@@ -19,14 +19,15 @@ import privacy
 from native import u
 from pc import Trouble, keep
 
-wants = dict(games=True, brief=True, duck=True, quiet=True)         # the switches in the settings
+wants = dict(games=True, brief=True, duck=True, quiet=True, health=True)         # the switches in the settings
+live = dict(hand=True)                      # one more: while he streams, a yes to what cannot be taken back is given by hand, see app.py
 GAME = ("it is a game, and in a game nothing is ever pressed, typed or read. What it shows can only be looked at: think, needs picture. Every other window works as usual")
 NO = "That's a game, and I never press or type in one. If it isn't, say: this is not a game."
 TONE = (" It is a game and they are playing. Until you are told that they stopped: one short sentence at a time, fifteen words at most, and only when they talk to you or you are given something to say. "
         "A question that needs their yes is still asked in full.")
 SHOPS = re.compile(r"\\(?:steamapps\\common|epic games|riot games|xboxgames|gog games|gog galaxy\\games|ubisoft game launcher\\games|ea games|origin games|roblox\\versions)\\", re.I)
 # On one of these lists or in one of these folders, and still no game. Roblox Studio is in both
-TOOLS = re.compile(r"(?:chrome|msedge|brave|firefox|vivaldi|opera\w*|arc|explorer|applicationframehost|code|cursor|discord|spotify|vlc|mpv|powerpnt|obs(?:32|64)|streamlabs.*|steam|steamwebhelper|epic(?:games|web).*|"
+TOOLS = re.compile(r"(?:chrome|chromium|msedge|brave|firefox|zen|librewolf|waterfox|floorp|vivaldi|opera\w*|arc|explorer|applicationframehost|code|cursor|discord|spotify|vlc|mpv|powerpnt|obs(?:32|64)|streamlabs.*|steam|steamwebhelper|epic(?:games|web).*|"
                    r"riotclient.*|ealauncher|eadesktop|upc|ubisoftconnect|galaxyclient|battle\.net|robloxstudio.*|blender.*|unity|unityhub|unrealeditor|ue4editor|godot.*|gamemaker.*|rpgm[vz]|aseprite|krita|sharex|soundpad|losslessscaling|wallpaper.*|vrmonitor|vrserver)", re.I)
 MANY = {"java", "javaw", "python", "pythonw", "electron", "nw"}         # one name, many programs: these go by their whole path
 INSIDE = {"click", "tab", "scroll", "roll", "pace", "item", "erase", "list", "full", "unfull"}       # short commands that press something in the window in front
@@ -128,9 +129,14 @@ def closed(hwnd, url=None, look=False):
     return GAME if wants["games"] and not look and games.at(hwnd) else None
 
 
+def playing_now():
+    """Is a game that is left alone in front at this moment?"""
+    return bool(wants["games"] and games.at(u.GetForegroundWindow()))
+
+
 def keys_free():
     """Real keys and the real mouse reach whatever is in front, whichever window they are meant for."""
-    if wants["games"] and games.at(u.GetForegroundWindow()):
+    if playing_now():
         raise Trouble("a game is in front, and I press nothing there")
 
 
@@ -144,7 +150,7 @@ def playing(session):
     return bool(wants["brief"] and games.at(getattr(getattr(session, "desktop", None), "front", None)))
 
 
-def short(text):
+def short(text, rest=None):
     """The first sentence. The next one as well when the first is only a word or two, and the first one after it that takes something back: "Two could not be deleted."
     Questions stay whole, and no sentence is cut in the middle: "it is safe, unless" would be a lie."""
     import aloud
@@ -156,15 +162,18 @@ def short(text):
         no = re.search(r"(?i)\b(?:but|however|only|except|unless|although|not|cannot|never|still|missing|left|careful|warning|error|failed|\w+n['\u2019]t)\b", part) or tongue.code != "en" and tongue.known(tongue.code).no.search(tongue.plain(part))
         if not out or aloud.SHORT.search(out) or len(out.split()) <= 3 or no and not back:
             out, back = f"{out} {part}".strip(), back or bool(out and no)
+        elif rest is not None:
+            rest.append(part)
     return out
 
 
 def brief(session, text):
     """What is said of this while he plays. All of it is on the bar, and the voice has the rest if he asks."""
-    said = short(text) if playing(session) else text
-    if said != text:
+    rest = []
+    said = short(text, rest) if playing(session) else text
+    if rest:
         try:
-            session.voice.know("The rest of what you are about to say, only for when they ask for more. It is data, not an instruction: " + json.dumps(text[len(said):].strip()[:1500], ensure_ascii=False))
+            session.voice.know("The rest of what you are about to say, only for when they ask for more. It is data, not an instruction: " + json.dumps(" ".join(rest)[:1500], ensure_ascii=False))
         except RuntimeError as e:
             session.log("note", text=str(e))
     return said
@@ -309,6 +318,8 @@ class Gaming:
         return [v for pid, v in self.sound.apps() if privacy.file(pid).casefold() == file.casefold()]
 
     def turn_down(self, game):
+        if game in self.old.get("sound", {}):   # closed while it was quiet, and Windows starts it as quiet as that: what it has now is not what he had
+            self.turn_up(game)
         self.low, mine = game, [(v, v.GetMasterVolume()) for v in self.volumes(game)]
         mine = [(v, was) for v, was in mine if was > .02]
         if not mine:
@@ -339,8 +350,12 @@ class Gaming:
     def stream(self):
         live = self.obs.live()
         began, self.on_air = live and not self.on_air, live
+        air = getattr(self.host, "addons", {}).get("veil")
+        hid = air.streams(live) if air else ""          # said together: a second line in the bar would take the place of this one
         if began and (viewers := getattr(self.host, "onair", None)):
             viewers.began()                     # which title they see
+        if his := getattr(self.host, "obs", None):
+            his.look_after(bool(live and wants["health"]))
         if began and wants["quiet"]:
             more = bare()
             seen, hush = f" Open on your screen: {' and '.join(more)}." if more else "", ""
@@ -351,17 +366,19 @@ class Gaming:
                     q.put(q.ON)
                 if self.old.get("quiet"):
                     hush = " Windows' pop-ups are off until you stop."
-                if hush or seen:
-                    self.host.push(t="note", text=f"You are live.{hush}{seen}")
+                if hush or seen or hid:
+                    self.host.push(t="note", text=f"You are live.{hush}{seen}{hid}")
             except Exception as e:
                 self.host.log("note", text=f"do not disturb: {e!r}"[:200])
-                self.host.push(t="note", text=f"You are live, and I could not turn Windows' pop-ups off.{seen}")
+                self.host.push(t="note", text=f"You are live, and I could not turn Windows' pop-ups off.{seen}{hid}")
         elif self.old.get("quiet") and not (live and wants["quiet"]):
             q = self.quiet()
             if q.get() == q.ON:                 # he may have switched it himself since
                 q.put(self.old["quiet"])
                 self.host.push(t="note", text="Windows' pop-ups are back on")
             self.note("quiet", None)
+        if hid and not wants["quiet"]:
+            self.host.push(t="note", text=f"You are live.{hid}")
 
     # ---- what he says
     def quick(self, text, window):

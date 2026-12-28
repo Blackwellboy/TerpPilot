@@ -1,0 +1,63 @@
+# Every company has a host of its own, so the addresses are paths there, and work while that site is in front.
+name = "Salesforce"
+says = ["salesforce", "sales force"]
+site = ["lightning.force.com", "my.salesforce.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/salesforce/sf-pi/main/extensions/sf-browser/lib/salesforce-path-resolver.ts",
+  "https://raw.githubusercontent.com/salesforce/sf-pi/main/extensions/sf-browser/lib/setup-destinations.ts",
+  "https://raw.githubusercontent.com/salesforce/salesforce-skills/main/salesforce/skills/event-invite-list/SKILL.md",
+  "https://raw.githubusercontent.com/selegic/switch-to-classic/main/README.md",
+  "https://raw.githubusercontent.com/forcedotcom/sf-skills/main/skills/dx-org-manage/references/opening-org.md",
+  "https://raw.githubusercontent.com/las-team/lastest/HEAD/src/lib/demo/salesforce-quickstart-seed.ts",
+  "https://raw.githubusercontent.com/getcord/cord/HEAD/database/migrations/20240115163841-cord-schema.cjs",
+]
+note = "On the company's own host: /lightning/o/OBJECT/list, /lightning/o/OBJECT/new, /lightning/r/OBJECT/ID/view, with OBJECT such as Account, Contact or Opportunity. A list with filterName=__Recent holds only what the user looked at lately: choose another list view before you count or search."
+
+[[place]]
+say = ["home", "home page"]
+here = "/lightning/page/home"
+
+[[place]]
+say = ["accounts", "account list"]
+here = "/lightning/o/Account/list"
+
+[[place]]
+say = ["contacts", "contact list"]
+here = "/lightning/o/Contact/list"
+
+[[place]]
+say = ["leads", "lead list"]
+here = "/lightning/o/Lead/list"
+
+[[place]]
+say = ["opportunities", "opportunity list"]
+here = "/lightning/o/Opportunity/list"
+
+[[place]]
+say = ["cases", "case list"]
+here = "/lightning/o/Case/list"
+
+[[place]]
+say = ["reports"]
+here = "/lightning/o/Report/home"
+
+[[place]]
+say = ["dashboards"]
+here = "/lightning/o/Dashboard/home"
+
+[[place]]
+say = ["tasks", "task list"]
+here = "/lightning/o/Task/home"
+
+[[place]]
+say = ["calendar"]
+here = "/lightning/o/Event/home"
+
+[[place]]
+say = ["setup", "setup home"]
+here = "/lightning/setup/SetupOneHome/home"
+
+[[place]]
+say = ["object manager"]
+here = "/lightning/setup/ObjectManager/home"

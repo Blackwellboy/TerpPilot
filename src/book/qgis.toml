@@ -1,0 +1,74 @@
+# The same in 3.40 and in the version of today. The installers call the program qgis-bin.exe and qgis-ltr-bin.exe.
+name = "QGIS"
+exe = ["qgis-bin.exe", "qgis-ltr-bin.exe", "qgis.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/qgis/QGIS/release-3_40/src/ui/qgisapp.ui",
+  "https://raw.githubusercontent.com/qgis/QGIS/release-3_40/src/app/qgisapp.cpp",
+  "https://raw.githubusercontent.com/qgis/QGIS/master/src/ui/qgisapp.ui",
+  "https://raw.githubusercontent.com/jef-n/OSGeo4W/master/src/qgis/osgeo4w/package.sh",
+  "https://raw.githubusercontent.com/jef-n/OSGeo4W/master/src/qgis-ltr/osgeo4w/package.sh",
+  "https://raw.githubusercontent.com/qgis/QGIS/master/CMakeLists.txt",
+]
+note = "Most commands work on the layer selected in the Layers panel: select it first. To reach any tool, layer or setting: ctrl+k, type a part of its name, look, choose. Ctrl+f filters the layer and is no text search; ctrl+d takes the layer out of the project. A filter hides features from every later step, so say so when one is set. A new print layout asks for a title first. Map tools stay active until another one is chosen."
+
+[[do]]
+say = ["open the locator", "search all tools", "find a tool"]
+keys = "ctrl+k"
+told = "Went to the locator"
+
+[[do]]
+say = ["open the data source manager", "show the data source manager", "add a layer"]
+keys = "ctrl+l"
+told = "Opened the data source manager"
+
+[[do]]
+say = ["zoom to the full extent", "zoom to the whole map", "show the whole map"]
+keys = "ctrl+shift+f"
+told = "Zoomed to the full extent"
+
+[[do]]
+say = ["zoom to the selection", "zoom to the selected features"]
+keys = "ctrl+j"
+told = "Zoomed to the selection"
+
+[[do]]
+say = ["open the attribute table", "show the attribute table"]
+keys = "f6"
+told = "Opened the attribute table"
+
+[[do]]
+say = ["use the identify tool", "identify features"]
+keys = "ctrl+shift+i"
+told = "Took the identify tool"
+
+[[do]]
+say = ["measure a distance", "measure a line", "use the measure tool"]
+keys = "ctrl+shift+m"
+told = "Took the tool for lines"
+
+[[do]]
+say = ["measure an area", "measure the area"]
+keys = "ctrl+shift+j"
+told = "Took the tool for areas"
+
+[[do]]
+say = ["select by expression", "select features by expression"]
+keys = "ctrl+f3"
+told = "Opened select by expression"
+
+[[do]]
+say = ["make a new print layout", "create a print layout", "create a new print layout"]
+keys = "ctrl+p"
+told = "Started a new print layout"
+
+[[do]]
+say = ["open the project properties", "show the project properties"]
+keys = "ctrl+shift+p"
+told = "Opened the project properties"
+
+[[do]]
+say = ["toggle the layers panel", "switch the layers panel"]
+keys = "ctrl+1"
+told = "Switched the layers panel"
+toggle = true

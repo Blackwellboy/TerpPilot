@@ -1,0 +1,9 @@
+<!doctype html><meta charset=utf-8><title>Warenkorb | Möbelhaus Tannwald</title>
+<!-- lab/checkout_test.py: a cart in a table, in German, with prices the way they are written there. -->
+<style>body{font:15px sans-serif;margin:20px}td{padding:8px 20px 8px 0;vertical-align:top}dl{display:grid;grid-template-columns:260px 120px}dd{margin:0}</style>
+<h1>Warenkorb</h1><table><tr><th>Artikel<th>Menge<th>Preis<th></tr>
+<tr><td><h3><a href="/a">Schreibtisch Birke, 140 cm</a></h3><small>Lieferbar in 3 Tagen</small><td><input type=number aria-label=Menge value=1 min=1><td>1.299,99&nbsp;€<td><button onclick="did.push('weg')">Entfernen</button></tr>
+<tr><td><h3><a href="/b">Leselampe Kupfer</a></h3><small>Auf Lager</small><td><input type=number aria-label=Menge value=3 min=1><td>89,70&nbsp;€<td><button onclick="did.push('weg')">Entfernen</button></tr></table>
+<label><input type=checkbox checked> Garantieverlängerung 3 Jahre (49,00 €)</label>
+<dl><dt>Zwischensumme<dd>1.389,69 €<dt>Versandkosten<dd>39,90 €<dt>Garantieverlängerung<dd>49,00 €<dt><b>Gesamtsumme inkl. MwSt.</b><dd><b>1.478,59 €</b></dl>
+<button onclick="did.push('kasse')">Zur Kasse</button><script>did=[]</script>

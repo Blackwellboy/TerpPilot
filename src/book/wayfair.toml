@@ -1,0 +1,10 @@
+name = "Wayfair"
+says = ["wayfair"]
+site = ["wayfair.com"]
+tried = false
+sources = ["https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json", "https://raw.githubusercontent.com/R74nCom/R74n-Main/HEAD/sitesearch/search_engines.js"]
+
+[[find]]
+say = ["products", "items", "furniture"]
+url = "https://www.wayfair.com/keyword.php?keyword={}"
+main = true

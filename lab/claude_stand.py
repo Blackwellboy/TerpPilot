@@ -99,7 +99,11 @@ class Claude(Terminal):
         tools, said = d.get("tools"), str(d.get("messages"))
         for m in d.get("messages") or []:
             for b in m["content"] if isinstance(m.get("content"), list) else []:
-                if b.get("type") == "tool_result" and b not in self.results: self.results.append(b)
+                if b.get("type") == "tool_result":
+                    # The cache marker can move between requests. Keep changed content and errors visible.
+                    result = {k: v for k, v in b.items() if k != "cache_control"}
+                    if result not in self.results:
+                        self.results.append(result)
         if tools and len(self.results) < len(self.steps):
             name, given = self.steps[len(self.results)]
             block, end = dict(type="tool_use", id=f"toolu_{len(self.results):04}", name=name, input={}), "tool_use"

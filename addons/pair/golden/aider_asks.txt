@@ -1,0 +1,9 @@
+source: Aider-AI/aider, aider/io.py and base_coder.py; the layout is guessed from it
+title: cmd
+----
+Aider v0.87.0
+Main model: gpt-5 with diff edit format
+> look at app.py
+
+pip install pillow
+Run shell command? (Y)es/(N)o/(D)on't ask again [Yes]: ▓

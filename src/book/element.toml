@@ -1,0 +1,48 @@
+# "Element" alone is an everyday word, so it is no name for the site here.
+name = "Element"
+says = ["element web", "element web app"]
+exe = ["element.exe"]
+site = ["app.element.io"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/element-hq/element-web/develop/apps/web/src/accessibility/KeyboardShortcuts.ts",
+  "https://raw.githubusercontent.com/element-hq/element-web/develop/apps/web/src/components/structures/LoggedInView.tsx",
+  "https://raw.githubusercontent.com/element-hq/element-web/develop/apps/web/src/components/structures/MatrixChat.tsx",
+  "https://raw.githubusercontent.com/element-hq/element-web/develop/apps/web/src/components/structures/RoomView.tsx",
+  "https://raw.githubusercontent.com/element-hq/element-web/develop/apps/desktop/element.io/release/build.json",
+  "https://raw.githubusercontent.com/element-hq/element-web/develop/README.md",
+]
+note = "ctrl+k finds rooms, people and spaces, not messages. Up in an empty message box edits the last message sent. Escape in a room marks it as read and jumps to the newest message: do not press it just to tidy up."
+
+[[place]]
+say = ["home", "home screen"]
+url = "https://app.element.io/#/home"
+
+[[place]]
+say = ["settings", "user settings"]
+url = "https://app.element.io/#/settings"
+
+[[place]]
+say = ["room directory", "public rooms"]
+url = "https://app.element.io/#/directory"
+
+[[do]]
+say = ["jump to a room", "search for a room", "find a room", "search my rooms"]
+keys = "ctrl+k"
+told = "Opened the room search"
+
+[[do]]
+say = ["jump to the oldest unread message", "go to the oldest unread message", "jump to the first unread message"]
+keys = "shift+pageup"
+told = "Jumped to the oldest unread message"
+
+[[do]]
+say = ["go to element home", "show the home view", "go to the home view"]
+keys = "ctrl+alt+h"
+told = "Went to the home view"
+
+[[do]]
+say = ["toggle the space panel", "toggle the spaces panel", "toggle the spaces"]
+keys = "ctrl+shift+d"
+told = "Toggled the space panel"
+toggle = true

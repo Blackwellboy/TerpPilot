@@ -1,0 +1,58 @@
+# Default Windows shortcuts, from the list that Microsoft's PowerToys ships for its Shortcut Guide. Adobe's own page could not be read when this was written.
+name = "Photoshop"
+exe = ["photoshop.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/microsoft/PowerToys/main/src/modules/ShortcutGuide/ShortcutGuide.Ui/Assets/ShortcutGuide/Manifests/Adobe.Photoshop.en-US.yml"]
+note = "Letters alone switch tools (v move, b brush, t type) or swap colors, so click into a field before typing. Traps: f12 reverts the file, f2 cuts, f4 pastes, ctrl+shift+e merges the visible layers. Ctrl+h hides only the outline of a selection, which still limits every edit: ctrl+d deselects."
+
+[[do]]
+say = ["add a new layer", "create a new layer", "make a new layer"]
+keys = "ctrl+shift+n"
+told = "Opened the new layer window"
+
+[[do]]
+say = ["duplicate the layer", "duplicate this layer", "copy this to a new layer"]
+keys = "ctrl+j"
+told = "Copied it to a new layer"
+
+[[do]]
+say = ["group the layers", "group these layers", "group the selected layers"]
+keys = "ctrl+g"
+told = "Grouped the layers"
+
+[[do]]
+say = ["ungroup the layers", "ungroup these layers"]
+keys = "ctrl+shift+g"
+told = "Ungrouped the layers"
+
+[[do]]
+say = ["toggle the clipping mask", "switch the clipping mask"]
+keys = "ctrl+alt+g"
+told = "Switched the clipping mask"
+toggle = true
+
+[[do]]
+say = ["invert the selection", "invert my selection", "select the inverse"]
+keys = "shift+f7"
+told = "Inverted the selection"
+
+[[do]]
+say = ["feather the selection", "feather my selection"]
+keys = "shift+f6"
+told = "Opened the feather window"
+
+[[do]]
+say = ["open the curves", "open curves", "adjust the curves"]
+keys = "ctrl+m"
+told = "Opened curves"
+
+[[do]]
+say = ["apply the last filter again", "repeat the last filter", "reapply the last filter"]
+keys = "ctrl+alt+f"
+told = "Applied the last filter again"
+
+[[do]]
+say = ["toggle the layers panel", "switch the layers panel"]
+keys = "f7"
+told = "Switched the layers panel"
+toggle = true

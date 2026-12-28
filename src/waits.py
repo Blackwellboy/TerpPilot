@@ -79,15 +79,16 @@ def line(due, name, minutes):
 
 
 # ---- what Claude Code asks ----------------------------------------------------
-def place(d):
-    """Which session: by its folder, as he knows it. The name comes from another program, so it can hold only letters, digits and the like."""
+def place(d, name="Claude Code"):
+    """Which session: by its folder, as he knows it. The folder comes from another program, so it can hold only letters, digits and the like. name: of the program, by Windows."""
     folder = re.sub(r"[^\w .+-]", " ", words.plain(re.split(r"[\\/]", str(d.get("cwd") or "").rstrip("\\/"))[-1]))
-    return "Claude Code" + (f" in {' '.join(folder.split())[:40]}" if folder.strip() else "")
+    return name + (f" in {' '.join(folder.split())[:40]}" if folder.strip() else "")
 
 
-def question(d):
-    """dict(who, what, item, ask) for his card and for the voice, or nothing when it cannot be asked here as it is."""
-    tool, given, who = str(d.get("tool_name") or ""), d.get("tool_input"), place(d)
+def question(d, caller=None):
+    """dict(who, what, item, ask, by) for his card and for the voice, or nothing when it cannot be asked here as it is."""
+    import outside                              # here, because it is much larger than this file
+    tool, given, who = str(d.get("tool_name") or ""), d.get("tool_input"), place(d, outside.name(caller.name)) if caller else place(d)
     if d.get("hook_event_name") != "PermissionRequest" or not tool or tool in HIS or not isinstance(given, dict):
         return None
     given, more = dict(given), ""
@@ -114,7 +115,8 @@ def question(d):
     item = "\n".join(x for x in (says, json.dumps(given, ensure_ascii=False, indent=1) if given else "", more) if x)       # whatever else it asks for is there as well
     if not item or len(item) > ROOM or HOLE.search(item) or words.BLANK.search(item) or any(unicodedata.category(x) in ("Cf", "Cc", "Co", "Cs", "Zl", "Zp") and x not in "\n\t" for x in item.replace("\r\n", "\n")):
         return None                             # too long to judge, or with something in it that the eye does not see
-    return dict(who=who, what=what, item=item, ask=f"{who} {ask} Should I let it do that?")      # not "go ahead": that would be a yes when it comes back through the microphone, and his own "go ahead" would pass for it
+    by = caller.where.split("\n")[0 if caller.signed else -1] if caller else ""
+    return dict(who=who, what=what, item=item, by=by, ask=f"{who} {ask} Should I let it do that?")      # not "go ahead": that would be a yes when it comes back through the microphone, and his own "go ahead" would pass for it
 
 
 # ---- Claude Code's settings file ------------------------------------------------
@@ -214,7 +216,7 @@ def save(path, data):
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         temp.write_bytes(data)
-        temp.replace(path)
+        pc.patient(lambda: temp.replace(path))
     except OSError:
         temp.unlink(missing_ok=True)
         raise pc.Trouble("I could not write Claude Code's settings file")

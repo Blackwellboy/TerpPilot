@@ -187,6 +187,12 @@ try:
         ok = go("what did you change in Windows")["status"] == "done" and "File endings such as .pdf: shown" in S.said[-1]; S.asked.clear()
         return ok and go("Put my Windows settings back")["status"] == "done" and len(S.asked) == 1 and "The right-click menu: old now, then new" in S.asked[0][1] and tree() == was and not S.sys.kept and "not changed anything" in go("put my windows settings back")["say"]
     check("after a restart: what was changed, and all of it back, key for key", later)
+    def unknown_back():
+        start(); go("show file endings"); S.asked.clear()
+        try: S.sys.serve(dict(do="tweak", what="wallpaper", to="back"), None)
+        except tweaks.Trouble: return not S.asked and now("endings") == 1
+        return False
+    check("an unknown setting to put back never means all of them", unknown_back)
     def broken():
         for text in ("", "[]", '{"menu": 3}', '{"menu": [[null, 3]], "gone": []}', '{"menu": [3, 4]}', "\0\0"):
             S.sys.file.write_text(text, "utf-8")
@@ -211,6 +217,16 @@ try:
     check("a name that is not there: it gets the list, then does it", lambda: (start(), go("get windows out of my face", [step(what="pop-ups", to="off")], [step(what="notifications with suggestions from Windows", to="off"), end]))[1]["status"] == "done" and "Sticky Keys" in S.terppilot.brain.seen and now("toasts") == 0)
     check("two steps at once: he hears both, and how to undo it once", lambda: (start(), go("both", [step(what="file endings", to="on"), step(what="old right-click menu", to="on"), end]))[1]["status"] == "done" and "shown now" in S.said[-1] and "signed out" in S.said[-1] and S.said[-1].count("undo that") == 1 and go("undo that") and now("endings") == now("menu") == 0)
     check("two in one name: both on one card", lambda: (start(), S.asked.clear(), go("both", [step(what="file endings and hidden files", to="on"), end]))[2]["status"] == "done" and now("endings") == now("hidden") == 1 and len(S.asked) == 1)
+    check("capital And still joins two settings", lambda: Tweaks.find("File Extensions And Task View") == (["endings", "views"], False))
+    check("an and inside a setting's name stays with it", lambda: Tweaks.find("file endings and fun facts and tips on the lock screen") == (["endings", "lock"], False))
+    def long_name():
+        start("off"); S.asked.clear()
+        r = go("both", [step(what="file endings and fun facts and tips and tricks on the lock screen", to="on"), end])
+        return (r["status"] == "done" and len(S.asked) == 1 and [line.split(":")[0] for line in S.asked[0][1].splitlines()] == [undo.big(SET[i]["title"]) for i in ("endings", "lock")]
+                and now("endings") == now("lock") == 1 and now("tips") == 0 and set(S.sys.kept) == {"endings", "lock"})
+    check("the whole lock screen name and file endings, only those two on the card and changed", long_name)
+    check("a long name can come first and leave the next names intact", lambda: Tweaks.find("Fun Facts And Tips And Tricks on the lock screen And Hidden Files And Folders, Task View") == (["lock", "hidden", "views"], False))
+    check("a title containing and still means exactly that setting in a list", lambda: Tweaks.find("file endings and Windows tips and suggestions") == (["endings", "tips"], False))
     check("one of two is not possible: he hears that, not only 'done'", lambda: (start(), go("both", [step(what="file endings", to="on"), step(what="widgets", to="off"), end], [dict(end, say="Not the widgets")]))[1]["say"] == "Not the widgets")
     check("the new menu, 'to new' as well: the new one", lambda: (start("on"), go("x", [step(what="new right-click menu", to="new"), end]))[1]["status"] == "done" and now("menu") == 0)
     check("every name on that list means just that one", lambda: all(Tweaks.find(s["title"]) == ([i], False) for i, s in SET.items()) and all(Tweaks.find(x) == (ids.split(), False) for x, ids in tweaks.SHORT.items()))

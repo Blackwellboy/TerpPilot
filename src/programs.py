@@ -77,7 +77,7 @@ def winget():
     for place in [os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WindowsApps"), *os.environ.get("PATH", "").split(os.pathsep)]:
         if os.path.isabs(place) and os.path.exists(path := os.path.join(place, "winget.exe")):
             return [path]
-    raise Trouble("Windows' package manager, winget, is not on this PC. It comes with App Installer from the Microsoft Store")
+    raise Trouble("Windows' package manager, winget, is not on this PC. It comes with App Installer from the Microsoft Store. A Windows without the Store, such as LTSC or Server, gets it from github.com/microsoft/winget-cli/releases")
 
 
 def ask(*args, wait=60):
@@ -227,7 +227,16 @@ def exact(name, rows):
 
 def same(row, rows):
     """This program among what is installed. Chrome from winget is Google.Chrome and is listed as Google.Chrome.EXE once it is there, Discord as ARP\\User\\X64\\Discord."""
-    return [r for r in rows if r["id"] == row["id"]] or [r for r in rows if key(row["name"]) in names(r)]
+    a = row["id"]
+    alias = lambda b: a.startswith("ARP\\") != b.startswith("ARP\\") or a.startswith(b + ".") or b.startswith(a + ".")
+    return [r for r in rows if r["id"] == a] or [r for r in rows if alias(r["id"]) and key(row["name"]) in names(r)]
+
+
+def choice(name, rows):
+    """Repeating a name shared by two programs does not pick the first one."""
+    want = key(name)
+    hits = [r for r in rows if want in (key(r["id"]), key(called(r)))]
+    return hits[0] if len(hits) == 1 else None
 
 
 def close(name, rows):
@@ -261,6 +270,7 @@ class Job:
         self.home, self.verb, self.rows, self.id = home, verb, rows, uuid.uuid4().hex[:8]
         self.name = f"{verb.capitalize()} {called(rows[0]) if len(rows) == 1 else f'{len(rows)} programs'}"
         self.state, self.step, self.result, self.begun, self.ended, self.halted, self.loading = "queued", "Waiting", "", time.time(), None, False, False
+        self.at = 0                             # how many of them it has begun with
 
     def fields(self):
         return dict(id=self.id, app="Programs", name=self.name, state=self.state, step=self.step, seconds=round((self.ended or time.time()) - self.begun), result=self.result, files=[], at=round(1000 * (self.ended or self.begun)))
@@ -275,6 +285,7 @@ class Job:
         for n, row in enumerate(self.rows, 1):
             if self.halted or self.home.closed:
                 break
+            self.at = n
             try:
                 code = self.go(row, f"{n} of {len(self.rows)}: {called(row)}, " if len(self.rows) > 1 else "")
                 if code is None:                # he stopped it while it was only being downloaded
@@ -290,16 +301,33 @@ class Job:
             (bad if why else good).append((called(row), why))
         self.told(good, bad, again)
 
+    def verify(self, row):
+        """A queued job can start long after its card. Resolve the exact target again before giving winget a command."""
+        if not re.fullmatch(r"v?\d[\w.+-]*", row["version"]):
+            raise Trouble("winget cannot identify the installed version, so I left it alone")
+        current = here(row["id"], row.get("source", ""))
+        if self.verb == "remove":               # --version selects the installed version only for an uninstall
+            current = [r for r in current if r["version"] == row["version"]]
+        fields = ("id", "name", "version", "source") + (("available",) if self.verb == "update" else ())
+        if len(current) != 1 or any(current[0].get(k) != row.get(k) for k in fields):
+            raise Trouble("the program or version changed since I asked, so I left it alone")
+        if row.get("maker") and signed(current)[0]["maker"] != row["maker"]:
+            raise Trouble("the publisher changed since I asked, so I left it alone")
+
     def go(self, row, lead):
         """Runs winget for one program and waits for it. Its words go into a file, so that it can finish even if TerpPilot is closed."""
-        verb, version = dict(install=("install", row["version"]), update=("upgrade", row.get("available")), remove=("uninstall", row["version"] if row.get("twin") else ""))[self.verb]
+        verb, version = dict(install=("install", row["version"]), update=("upgrade", row.get("available")), remove=("uninstall", row["version"]))[self.verb]
         line = [verb, "--id", row["id"], "--exact", *(["--source", row["source"]] if row.get("source") else []), *(["--version", version] if version else []), "--silent", "--disable-interactivity",
                 *(["--accept-package-agreements"] if self.verb != "remove" else [])]
-        self.home.host.log("program", line=" ".join(line))
         path, since, told, doing = self.home.home / "winget.txt", time.monotonic(), False, lead + dict(install="installing", update="updating", remove="removing")[self.verb]
         path.parent.mkdir(parents=True, exist_ok=True)
         self.loading = False
         self.card(doing)
+        if self.verb in ("remove", "update"):
+            self.verify(row)
+        if self.halted or self.home.closed:
+            return None
+        self.home.host.log("program", line=" ".join(line))
         with open(path, "wb") as f:
             p = subprocess.Popen([*winget(), *line], stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, creationflags=0x08000000)
         while p.poll() is None:
@@ -359,7 +387,9 @@ def phase(text):
 IT = r"(?:it|this|that|(?:this|that) (?:one|app|program))"
 PC = r"(?: (?:from|on|off|to) (?:my|the|this) (?:pc|computer|laptop|machine|system))"
 # "Install the update", "install this extension", "install it from their site": somebody who sees the screen has to say what that is
-OTHER = re.compile(r"\b(?:extensions?|add ?ons?|plug ?ins?|mods?|drivers?|packages?|themes?|updates?|an?|some|something|fonts?|skills?|everything|all|button|page|version|pip|npm|it|this|that|these|those|them|one|first|second|last|from|with|using|in|on|for|by|if|when|then|windows)\b")
+OTHER = re.compile(r"\b(?:extensions?|add ?ons?|plug ?ins?|mods?|drivers?|packages?|themes?|updates?|an?|some|something|fonts?|skills?|everything|all|button|page|version|pip|npm|it|this|that|these|those|them|one|first|second|last|from|with|using|in|on|for|by|if|when|then|windows|"
+                   # "Uninstall Steam later", "... but keep my games", "... no wait, Teams", "install the dependencies", "... and install Teams": no name ends like that. After Effects and No Man's Sky are some
+                   r"later|tomorrow|tonight|today|(?<!^)(?:after(?! effects)|before|until|unless|once)|never ?mind|actually|wait|instead|but|(?<!^)(?:no|never)|not|nothing|and (?:then |also )?(?:(?:un)?install|open|launch|start|run|close|delete|remove|update|restart|reboot)|completely|dependenc(?:y|ies)|requirements|modules?|certificates?|dotfiles)\b|^(?:apps?|programs?|software)$")
 INSTALL = re.compile(rf"(?:download and |go )?install (?:me )?(?:the )?(?:program |app )?(.+?)(?: (?:program|app))?{PC}?(?: again)?")
 REMOVE = re.compile(rf"(?:uninstall|un install|deinstall) (?:the )?(?:program |app )?(.+?)(?: (?:program|app))?{PC}?|(?:remove|delete|get rid of) (?:the )?(?:(?:program|app) (.+?){PC}?|(.+?) (?:program|app){PC}?|(.+?){PC})")
 UPDATE = re.compile(rf"(?:update|upgrade) (?:the )?(?:program |app )?(.+?)(?: (?:program|app))?{PC}?(?: to the (?:latest|newest)(?: version)?)?")
@@ -375,7 +405,7 @@ PICK = re.compile(rf"(?:(?:install|update|uninstall|remove|take|i (?:mean|want))
 
 class Programs:
     DO, PAGE, WHOLE = {"program"}, ("work",), True          # WHOLE: his words as he wrote them, because "Notepad++" is not Notepad
-    PROMPT = '''{"do":"program","act":"install","name":"VLC"}  or remove, update (name "all"), updates (lists them). It asks itself'''
+    PROMPT = '''{"do":"program","act":"install","name":"VLC"}  or act remove, update (name "all"), updates (lists them). It asks itself'''
 
     def __init__(self, host):
         self.host, self.home, self.jobs, self.lock, self.busy_, self.closed = host, Path(host.data), [], threading.Lock(), False, False
@@ -400,9 +430,13 @@ class Programs:
             return None
         if rows := self.asked():
             m = PICK.fullmatch(t)
-            n = reflex.FIRSTS[m[1]] if m and m[1] else int(words.DIGITS[m[2]]) - 1 if m else next((n for n, r in enumerate(rows) if key(re.sub(r"^(?:install|update|uninstall|remove) ", "", t)) in (key(r["id"]), key(called(r)))), len(rows))
-            if n < len(rows):               # "remove the second one" is not a yes to installing it
-                return Sure(do="program", act=dict(uninstall="remove").get(w := t.split()[0], w if w in ("install", "update", "remove") else self.open["act"]), row=rows[n])
+            if m:
+                n = reflex.FIRSTS[m[1]] if m[1] else int(words.DIGITS[m[2]]) - 1
+                row = rows[n] if n < len(rows) else None
+            else:
+                row = choice(re.sub(r"^(?:install|update|uninstall|remove) ", "", t), rows)
+            if row:               # "remove the second one" is not a yes to installing it
+                return Sure(do="program", act=dict(uninstall="remove").get(w := t.split()[0], w if w in ("install", "update", "remove") else self.open["act"]), row=row)
         if LATER.search(text):                  # "install Spotify tomorrow" is for the schedule, and no program is called that
             return None
         if ELSEWHERE.search(text) and not re.search(rf"(?i){PC}\W*$", text):
@@ -464,7 +498,7 @@ class Programs:
         """Several fit, or none has just that name: he says which."""
         rows = rows[:4]
         self.open = dict(at=time.monotonic(), act=act, rows=rows, said=self.host.said)
-        return text + "; ".join(f"{n}. {called(r)}, {r['id']}" for n, r in enumerate(rows, 1)) + (". Which one?" if len(rows) > 1 else ". Say its name if you want that one.")
+        return text + "; ".join(f"{n}. {called(r)}, {r['id']}, version {r['version']}" for n, r in enumerate(rows, 1)) + (". Which one?" if len(rows) > 1 else ". Say its name if you want that one.")
 
     def named(self, step, window):
         """The name in this step, as long as he said it himself. A page or a message can name a program as well, and then nothing is even looked up."""
@@ -484,7 +518,7 @@ class Programs:
             return step.get("row")
         if not self.asked() or self.open["said"] == self.host.said:         # he has not answered yet, and the brain does not answer for him
             return None
-        return next((r for r in self.asked() if key(step.get("name") or "") in (key(r["id"]), key(called(r)))), None)
+        return choice(step.get("name") or "", self.asked())
 
     def find(self, name, sure):
         """The one program in winget's list with this name, or a question."""
@@ -508,7 +542,9 @@ class Programs:
     def installed(self, act, step, window, rows):
         """Those of these installed programs he means, or a question. None if there is none."""
         if row := self.picked(step):
-            hits = [r for r in rows if r["id"] == row["id"] and r["version"] == row["version"]] or same(row, rows)       # Windows may write the version of what was just installed differently
+            hits = [r for r in rows if all(r.get(k) == row.get(k) for k in ("id", "version", "name", "source"))]
+            if not hits and not (self.open and self.open["act"] in ("remove", "update")):       # Windows may write a new install differently, but a choice among installed versions must still be there
+                hits = same(row, rows)
             return self.question(act, hits, "There are several of that: ") if len(hits) > 1 else hits or None
         name, out = self.named(step, window), []
         for x in [name] if exact(name, rows) else split(name):
@@ -573,7 +609,9 @@ class Programs:
             return found or "I see no such program on this PC."
         if text := self.hands_off(found):
             return text
-        new = [(r, same(r, rows + alone)) for r in found]           # the list of updates can have it under another id
+        new = [(r, [u for u in same(r, rows + alone) if u["version"] == r["version"]]) for r in found]           # the list of updates can have it under another id
+        if any(len(x) > 1 for _, x in new):
+            raise Trouble("more than one update fits that program")
         late, fine = [dict(x[0], source="winget") for _, x in new if x], [called(r) for r, x in new if not x]
         return " ".join(([f"winget has no update for {listed(fine)}."] if fine else []) + ([self.agree("update", signed(late), step)] if late else []))
 

@@ -1,0 +1,45 @@
+name = "arXiv"
+says = ["arxiv"]
+site = ["arxiv.org"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://raw.githubusercontent.com/arXiv/arxiv-browse/develop/browse/routes/ui.py",
+  "https://raw.githubusercontent.com/arXiv/arxiv-browse/develop/browse/controllers/list_page/__init__.py",
+  "https://raw.githubusercontent.com/arXiv/arxiv-base/develop/arxiv/taxonomy/definitions.py",
+  "https://raw.githubusercontent.com/arXiv/arxiv-docs/develop/source/help/find/index.md",
+]
+note = "arxiv.org/abs/ID is a paper, arxiv.org/list/CATEGORY/recent the latest of a category such as cs.LG, /list/cs.HC/2019-01 one month."
+
+[[place]]
+say = ["advanced search"]
+url = "https://arxiv.org/search/advanced"
+
+[[place]]
+say = ["categories", "category list"]
+url = "https://arxiv.org/category_taxonomy"
+
+[[place]]
+say = ["computer science papers", "recent computer science papers"]
+url = "https://arxiv.org/list/cs/recent"
+
+[[place]]
+say = ["ai papers", "artificial intelligence papers", "recent ai papers"]
+url = "https://arxiv.org/list/cs.AI/recent"
+
+[[place]]
+say = ["machine learning papers", "recent machine learning papers"]
+url = "https://arxiv.org/list/cs.LG/recent"
+
+[[place]]
+say = ["computer vision papers"]
+url = "https://arxiv.org/list/cs.CV/recent"
+
+[[place]]
+say = ["math papers", "recent math papers"]
+url = "https://arxiv.org/list/math/recent"
+
+[[find]]
+say = ["papers", "articles"]
+url = "https://arxiv.org/search?query={}&searchtype=all"
+main = true

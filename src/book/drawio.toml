@@ -1,0 +1,66 @@
+name = "draw.io"
+exe = ["draw.io.exe"]
+site = ["app.diagrams.net"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/jgraph/drawio/dev/src/main/webapp/js/grapheditor/EditorUi.js",
+  "https://raw.githubusercontent.com/jgraph/drawio/dev/src/main/webapp/js/grapheditor/Actions.js",
+  "https://raw.githubusercontent.com/jgraph/drawio/dev/src/main/webapp/js/diagramly/EditorUi.js",
+  "https://raw.githubusercontent.com/jgraph/drawio/dev/src/main/webapp/js/diagramly/Menus.js",
+  "https://raw.githubusercontent.com/jgraph/drawio-desktop/dev/README.md",
+]
+note = "While no text is open, single letters put in shapes: a text, d rectangle, f ellipse, r rhombus, c connector. f2 opens the text of the selected shape. ctrl+shift+f is bring to front, not search."
+
+[[do]]
+say = ["toggle the find window", "toggle find and replace"]
+keys = "ctrl+f"
+told = "Switched the find window"
+toggle = true
+
+[[do]]
+say = ["bring this to the front", "bring this shape to the front", "bring these to the front"]
+keys = "ctrl+shift+f"
+told = "Brought the selection to the front"
+
+[[do]]
+say = ["put this at the back", "move this shape to the back", "move this to the back"]
+keys = "ctrl+shift+b"
+told = "Moved the selection to the back"
+
+[[do]]
+say = ["group these shapes", "group the selected shapes", "group the selection"]
+keys = "ctrl+g"
+told = "Grouped the selection"
+
+[[do]]
+say = ["ungroup these shapes", "ungroup the selected shapes", "ungroup the selection"]
+keys = "ctrl+shift+u"
+told = "Ungrouped the selection"
+
+[[do]]
+say = ["edit the data of this shape", "edit the shape data"]
+keys = "ctrl+m"
+told = "Opened the data of the shape"
+
+[[do]]
+say = ["edit the style of this shape", "edit the shape style"]
+keys = "ctrl+e"
+told = "Opened the style of the shape"
+
+[[do]]
+say = ["select all connectors", "select all the arrows"]
+keys = "ctrl+shift+e"
+told = "Selected all connectors"
+
+[[do]]
+say = ["toggle the layers", "toggle the layers window"]
+keys = "ctrl+shift+l"
+told = "Switched the layers window"
+toggle = true
+
+[[do]]
+say = ["toggle the shapes panel", "toggle the shapes sidebar"]
+keys = "ctrl+shift+k"
+told = "Switched the shapes panel"
+toggle = true
+only = "app"

@@ -1,0 +1,7 @@
+<!doctype html><html lang=en><meta charset=utf-8><title>Oslo to Lisbon - Farewind</title>
+<style>body{margin:0;font:15px sans-serif;width:1000px}.f{display:flex;gap:30px;padding:16px;border:1px solid #ccc;margin:8px}.f div{flex:1}</style>
+<h1>Departing flights</h1><p>Prices include required taxes + fees for 1 adult.</p><div id=l></div>
+<script>
+const did=[],T=[['Nordvik Air','6:15 AM – 10:20 AM','5 hr 5 min','Nonstop',231],['Lusair','7:40 AM – 3:10 PM','8 hr 30 min','1 stop',164],['Nordvik Air','11:05 AM – 3:05 PM','5 hr','Nonstop',198],['Pelican','1:30 PM – 11:55 PM','11 hr 25 min','2 stops',121],['Lusair','4:00 PM – 10:45 PM','7 hr 45 min','1 stop',176]];
+l.innerHTML=T.map(([a,t,d,s,p],i)=>`<div class=f><div>${t}<br><span>${a}</span></div><div>${d}<br><small>OSL–LIS</small></div><div>${s}</div><div><b>$${p}</b><br><small>round trip</small></div><a href="/book/fl-${900+i}">Select flight</a></div>`).join('');
+</script>

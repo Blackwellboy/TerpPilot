@@ -1,0 +1,55 @@
+# The default shortcuts, the same in Krita 5.2 and 6.0. Left out, because they mean something else while a text is being written on the canvas in 6.0: ctrl+l, ctrl+u, ctrl+alt+c. Another scheme can be chosen in its settings.
+name = "Krita"
+exe = ["krita.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/KDE/krita/v5.2.14/krita/data/shortcuts/krita_default.shortcuts",
+  "https://raw.githubusercontent.com/KDE/krita/v5.2.14/krita/krita.action",
+  "https://raw.githubusercontent.com/KDE/krita/v5.2.14/krita/kritamenu.action",
+  "https://raw.githubusercontent.com/KDE/krita/v5.2.14/libs/widgetutils/KisPopupButton.cpp",
+  "https://raw.githubusercontent.com/KDE/krita/v6.0.5.1/krita/data/shortcuts/krita_default.shortcuts",
+  "https://raw.githubusercontent.com/KDE/krita/v6.0.5.1/plugins/tools/svgtexttool/SvgTextTool.action",
+]
+note = "Unlike other paint programs, ctrl+shift+n pastes into a new image. ctrl+e merges the layer with the one below, ctrl+shift+e flattens the whole image. Scaling stretches the picture; resizing the canvas only changes the room around it. Letters alone switch tools or views."
+
+[[do]]
+say = ["toggle the brush presets", "switch the brush presets"]
+keys = "f6"
+told = "Toggled the brush presets"
+toggle = true
+
+[[do]]
+say = ["duplicate the layer", "duplicate this layer", "copy this layer"]
+keys = "ctrl+j"
+told = "Duplicated the layer"
+
+[[do]]
+say = ["rename the layer", "rename this layer"]
+keys = "f2"
+told = "Opened the name of the layer"
+
+[[do]]
+say = ["group the layers", "group these layers", "group the selected layers"]
+keys = "ctrl+g"
+told = "Grouped the layers"
+
+[[do]]
+say = ["scale the image", "resize the image", "change the image size"]
+keys = "ctrl+alt+i"
+told = "Opened the image size"
+
+[[do]]
+say = ["select nothing", "deselect everything", "drop the selection"]
+keys = "ctrl+shift+a"
+told = "Selected nothing"
+
+[[do]]
+say = ["invert the selection", "invert my selection"]
+keys = "ctrl+shift+i"
+told = "Inverted the selection"
+
+[[do]]
+say = ["toggle the selection outline", "switch the selection outline"]
+keys = "ctrl+h"
+told = "Toggled the display of the selection"
+toggle = true

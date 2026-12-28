@@ -1,0 +1,31 @@
+name = "Glassdoor"
+says = ["glassdoor", "glass door"]
+site = ["glassdoor.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/seleniumbase/SeleniumBase/HEAD/examples/cdp_mode/raw_glassdoor.py",
+  "https://raw.githubusercontent.com/bornstarsoft/jobplorer-blog/HEAD/content/job-sites/_index.md",
+  "https://raw.githubusercontent.com/TheOdinProject/curriculum/HEAD/getting_hired/applying_and_interviewing/preparing_to_interview_and_interviewing.md",
+  "https://raw.githubusercontent.com/dguo/dannyguo.com/HEAD/src/pages/blog/my-salary-history.md",
+  "https://raw.githubusercontent.com/Phileosopher/toolbox/HEAD/jobs-4_hunt-osint.md",
+  "https://raw.githubusercontent.com/College-of-Wooster-CS/College-of-Wooster-CS.github.io/HEAD/research-%26-internships.html",
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://raw.githubusercontent.com/keon/browser-control/HEAD/skills/domain-skills/glassdoor/scraping.md",
+]
+
+[[place]]
+say = ["company reviews"]
+url = "https://www.glassdoor.com/Reviews/index.htm"
+
+[[place]]
+say = ["salaries", "salary search"]
+url = "https://www.glassdoor.com/Salaries/index.htm"
+
+[[place]]
+say = ["community", "communities"]
+url = "https://www.glassdoor.com/Community/index.htm"
+
+[[find]]
+say = ["companies", "employers"]
+url = "https://www.glassdoor.com/Search/results.htm?keyword={}"
+main = true

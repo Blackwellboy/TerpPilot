@@ -1,0 +1,70 @@
+name = "RStudio"
+exe = ["rstudio.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/rstudio/rstudio/main/src/gwt/src/org/rstudio/studio/client/workbench/commands/Commands.cmd.xml",
+  "https://raw.githubusercontent.com/rstudio/rstudio/main/package/win32/cmake/modules/NSIS.template.in",
+]
+note = "In the console Enter runs what stands there, in a script it is only a new line, so click into the right pane before typing. Ctrl+enter runs the line or the selection of a script. A command without a key: open the command palette, type a part of its name, look, choose."
+
+[[do]]
+say = ["open the command palette", "show the command palette"]
+keys = "ctrl+shift+p"
+told = "Opened the command palette"
+
+[[do]]
+say = ["make a new r script", "create a new script", "start a new r script"]
+keys = "ctrl+shift+n"
+told = "Started a new script"
+
+[[do]]
+say = ["go to the source editor", "go to the script", "switch to the script"]
+keys = "ctrl+1"
+told = "Went to the script"
+
+[[do]]
+say = ["go to the r console", "switch to the r console", "focus the r console"]
+keys = "ctrl+2"
+told = "Went to the console"
+
+[[do]]
+say = ["show my plots", "show the plots pane", "go to the plots"]
+keys = "ctrl+6"
+told = "Went to the plots"
+
+[[do]]
+say = ["show the packages pane", "go to the packages"]
+keys = "ctrl+7"
+told = "Went to the packages"
+
+[[do]]
+say = ["show the environment pane", "go to the environment"]
+keys = "ctrl+8"
+told = "Went to the environment"
+
+[[do]]
+say = ["find in files", "search in all files", "search all files"]
+keys = "ctrl+shift+f"
+told = "Opened find in files"
+
+[[do]]
+say = ["toggle the document outline", "switch the document outline"]
+keys = "ctrl+shift+o"
+told = "Switched the outline"
+toggle = true
+
+[[do]]
+say = ["toggle the comment", "comment or uncomment these lines"]
+keys = "ctrl+shift+c"
+told = "Switched the comment"
+toggle = true
+
+[[do]]
+say = ["insert a code chunk", "insert a chunk", "add a code chunk"]
+keys = "ctrl+alt+i"
+told = "Inserted a chunk"
+
+[[do]]
+say = ["save all files", "save all scripts"]
+keys = "ctrl+alt+s"
+told = "Saved all files"

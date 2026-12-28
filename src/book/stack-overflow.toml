@@ -1,0 +1,43 @@
+name = "Stack Overflow"
+says = ["stack overflow", "stackoverflow"]
+site = ["stackoverflow.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://raw.githubusercontent.com/soscripted/sox/master/sox.features.info.json",
+  "https://raw.githubusercontent.com/soscripted/sox/master/sox.features.js",
+]
+note = "stackoverflow.com/search?q=[python]+WORDS keeps a search to a tag; /questions/tagged/TAG has all its questions."
+
+[[place]]
+say = ["questions", "question list"]
+url = "https://stackoverflow.com/questions"
+
+[[place]]
+say = ["new question form", "question form"]
+url = "https://stackoverflow.com/questions/ask"
+
+[[find]]
+say = ["questions", "posts"]
+url = "https://stackoverflow.com/search?q={}"
+main = true
+
+[[find]]
+say = ["python questions"]
+url = "https://stackoverflow.com/search?q=%5Bpython%5D+{}"
+
+[[find]]
+say = ["javascript questions"]
+url = "https://stackoverflow.com/search?q=%5Bjavascript%5D+{}"
+
+[[find]]
+say = ["java questions"]
+url = "https://stackoverflow.com/search?q=%5Bjava%5D+{}"
+
+[[find]]
+say = ["bash questions"]
+url = "https://stackoverflow.com/search?q=%5Bbash%5D+{}"
+
+[[find]]
+say = ["excel questions"]
+url = "https://stackoverflow.com/search?q=%5Bexcel%5D+{}"

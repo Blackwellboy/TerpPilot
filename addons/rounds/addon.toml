@@ -1,0 +1,43 @@
+name = "rounds"
+about = "An interval timer that talks: rounds of work and rest, or paced breathing. It says each start, in longer parts also halfway and a short countdown, and ends when you say stop. An open call, with its microphone, stays open while it runs."
+author = "TerpPilot"
+version = "1.0"
+
+# speak: it says when to start, rest and stop. Nothing is kept, and nothing leaves the PC because of it but the words that the voice says.
+may = ["speak"]
+
+[[try]]
+say = "Eight rounds of forty seconds work and twenty rest."
+do = "rounds"
+
+[[try]]
+say = "Start a tabata."
+do = "rounds"
+
+[[try]]
+say = "Do box breathing with me for three minutes."
+do = "rounds"
+
+[[try]]
+say = "I want to spar, give me three minute rounds with a minute between them, six of them, and call them out."
+do = "rounds"
+
+[[try]]
+say = "Set a timer for ten minutes."
+do = ""
+
+[[try]]
+say = "Remind me every thirty minutes to stand up."
+do = ""
+
+[[try]]
+say = "What is a tabata workout?"
+do = ""
+
+[[try]]
+say = "Find a video with box breathing for beginners."
+do = ""
+
+[[try]]
+say = "Pause the music."
+do = ""

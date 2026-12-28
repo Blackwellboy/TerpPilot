@@ -4,15 +4,18 @@ An original is never written to. Everything asked for in one breath is one run o
 Long work runs in processes of its own below normal priority. Those that look for his face or write down his words are this same file, started
 as `python media.py look|hear`, so the live part of the program never waits for them.
 """
+import contextlib
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -29,17 +32,19 @@ GIF = 60                                # seconds; a longer one is hundreds of m
 
 # ---- small things ---------------------------------------------------------------------------------
 def clock(x, whole=0):
-    """Seconds from 80, "80", "1:20", "1m20s", "2 minutes". Below zero counts from the end."""
+    """Seconds from 80, "80", "1:20", "1m20s", "1 minute 20", "2 minutes". Below zero counts from the end."""
     s = str(x).casefold().strip()
     back, s = s.startswith("-"), s.lstrip("-+ ")
     if s in ("end", "the end"):
         return whole
-    if re.fullmatch(r"\d+(?::\d+){1,2}(?:\.\d+)?", s):
-        n = sum(float(p) * 60 ** i for i, p in enumerate(reversed(s.split(":"))))
+    if m := re.fullmatch(r"(\d+(?::\d+){1,2}(?:\.\d+)?)(?:\s*([hms])[a-z]*)?", s):     # "1:20 min" is no twenty minutes
+        n = sum(float(p) * 60 ** i for i, p in enumerate(reversed(m[1].split(":")))) * (60 if m[2] == "h" and m[1].count(":") == 1 else 1)         # and "1:20 h" is an hour and twenty, not eighty seconds
     elif re.fullmatch(r"\d*\.?\d+", s):
         n = float(s)
     else:
         parts = re.findall(r"(\d*\.?\d+)\s*(h|m|s)[a-z]*", s)
+        if m := re.search(r"\d\s*([hm])[a-z]*\s*(?:and\s+)?(\d*\.?\d+)$", s):         # "1 minute 20", the way it is said: the last number has no unit, and it is the next smaller one
+            parts.append((m[2], "m" if m[1] == "h" else "s"))
         if not parts:
             raise trouble(f"I do not know which moment {x!r} is")
         n = sum(float(v) * dict(h=3600, m=60, s=1)[u] for v, u in parts)
@@ -79,14 +84,58 @@ def free(path):
     return path
 
 
+WORKED = ("joined.mp4", "joined.mp3", "graph.txt", "s.ass", "list.txt")     # all that a job ever writes into its working folder, the big one first
+RUNNING = set()                         # names of the working folders in use now
+
+
+def workroom(prefix, near, inside=False):
+    """A working folder for one job: in the temp folder, or inside `near`, the folder with his recordings. What a power cut left in both goes meanwhile."""
+    tmp = Path(tempfile.mkdtemp(prefix=prefix, dir=near if inside else None))
+    RUNNING.add(tmp.name)
+    threading.Thread(target=leftovers, args=(near,), daemon=True).start()       # nobody waits for it
+    return tmp
+
+
+def vacate(tmp):
+    shutil.rmtree(tmp, ignore_errors=True)
+    RUNNING.discard(tmp.name)
+
+
+def leftovers(near, old=86400):
+    """Removes working folders that a job of ours could not remove itself. It works beside his recordings, so whatever is not surely ours stays:
+    a name mkdtemp did not make, a link or junction, anything in it that WORKED does not name, an empty one, a file younger than a day."""
+    real = lambda s, kind: kind(s.st_mode) and not s.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    for place, name in ((tempfile.gettempdir(), r"\.?terp-media-[a-z0-9_]{8}"), (near, r"\.terp-media-[a-z0-9_]{8}")):
+        try:
+            rooms = [Path(place, n) for n in os.listdir(place) if re.fullmatch(name, n)]
+        except OSError:
+            continue
+        for room in rooms:
+            try:
+                if room.name in RUNNING or not real(os.lstat(room), stat.S_ISDIR):
+                    continue
+                files = os.listdir(room)
+                seen = [os.lstat(room / f) for f in files if f in WORKED]       # not from the listing: for a file that is being written, that time is an old one
+                if not files or len(seen) < len(files) or not all(real(s, stat.S_ISREG) for s in seen) or time.time() - max(s.st_mtime for s in seen) <= old:
+                    continue
+                for f in sorted(files, key=WORKED.index):       # one by one and never a whole tree: what came in meanwhile stays, and so does all of it when the big one is in use
+                    os.unlink(room / f)
+                os.rmdir(room)
+            except OSError:
+                pass
+
+
 def add(terms):
     """a+b+c as a tree, because ffmpeg gives up on sums nested deeper than a hundred."""
     return terms[0] if len(terms) == 1 else f"({add(terms[:len(terms) // 2])}+{add(terms[len(terms) // 2:])})"
 
 
 def probe(path):
-    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration,size:stream=codec_type,codec_name,profile,width,height,pix_fmt,r_frame_rate,avg_frame_rate,sample_rate,channels,extradata_hash,duration,disposition:stream_side_data=rotation",
-                        "-show_data_hash", "crc32", "-of", "json", str(path)], capture_output=True, creationflags=NOWINDOW, timeout=30)
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration,size:stream=codec_type,codec_name,profile,width,height,pix_fmt,r_frame_rate,avg_frame_rate,sample_rate,channels,extradata_hash,duration,disposition:stream_side_data=rotation",
+                            "-show_data_hash", "crc32", "-of", "json", str(path)], capture_output=True, creationflags=NOWINDOW, timeout=30)
+    except FileNotFoundError:               # every edit comes through here first
+        raise trouble("that needs ffmpeg, which is not on this PC. Say \"install ffmpeg\", and then start me again")
     try:
         d = json.loads(r.stdout or b"{}")
         v = next((s for s in d["streams"] if s["codec_type"] == "video" and not (s.get("disposition") or {}).get("attached_pic")), None)
@@ -363,10 +412,17 @@ def hear(o):
         BatchedInferencePipeline = light.whisper().BatchedInferencePipeline
         cut = sound if o.get("words") else np.concatenate([piece(k) for k in keep])
         said, total, other = [], len(cut) / rate, o.get("tongue", "en") != "en" and bool(ears.many())
-        for s in BatchedInferencePipeline(ears.load(other=other)).transcribe(cut, language=None if other else "en", beam_size=2, batch_size=4, word_timestamps=True)[0]:
-            if s.no_speech_prob < .7 and not ears.NOTHING.fullmatch(s.text.strip()):
-                said += [(w.start, w.end, w.word.strip()) for w in s.words if w.word.strip()]
-            tell(.2 + .8 * s.end / total)
+        for device in dict.fromkeys(("cpu" if o.get("device") == "cpu" else "auto", "cpu")):
+            try:
+                said = []
+                for s in BatchedInferencePipeline(ears.load(device=device, other=other)).transcribe(cut, language=None if other else "en", beam_size=2, batch_size=4, word_timestamps=True)[0]:
+                    if s.no_speech_prob < .7 and not ears.unsaid(s.text, s.no_speech_prob):
+                        said += [(w.start, w.end, w.word.strip()) for w in s.words if w.word.strip()]
+                    tell(.2 + .8 * s.end / total)
+                break
+            except RuntimeError:            # a small card, or one that a model at home or a game fills: four pieces at once need more room than the short test when it was loaded
+                if device == "cpu":
+                    raise
         if o.get("words"):                  # for clips: every word and when it is said, in the time of the recording
             out["words"] = [(round(x + a, 2), round(y + a, 2), t) for x, y, t in said]
         else:
@@ -450,13 +506,16 @@ class Job:
         self.check()
         p = subprocess.Popen(line, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, creationflags=NOWINDOW | LOW, **more)
         win32job.AssignProcessToJobObject(self.box, int(p._handle))
+        if self.halted:                         # he said stop while Windows was starting it. The box was still empty then, and it would run to its end
+            self.kill(self.box)
         return p
 
     def helper(self, what, o, step):
         """look or hear, and what came of it."""
-        import tongue                           # that process does not know which language he has chosen
+        import parts                            # that process does not know what he has chosen
+        import tongue
         with tempfile.TemporaryFile() as err:
-            p, out = self.start([sys.executable.replace("pythonw.exe", "python.exe"), str(Path(__file__).resolve()), what, json.dumps(dict(o, tongue=tongue.pick))], stderr=err), None
+            p, out = self.start([sys.executable.replace("pythonw.exe", "python.exe"), str(Path(__file__).resolve()), what, json.dumps(dict(o, tongue=tongue.pick, device=parts.now()["ears"]["device"]))], stderr=err), None
             for line in p.stdout:
                 if line.startswith(b"{"):
                     m = json.loads(line)
@@ -478,7 +537,13 @@ class Job:
             if p.wait():
                 self.check()
                 err.seek(0)
-                raise RuntimeError("ffmpeg: " + err.read().decode(errors="replace")[-400:])
+                said = err.read().decode(errors="replace")
+                import pc
+                if re.search(r"No such file or directory|Permission denied", said) and (why := pc.barred(PermissionError(13, ""), args[-1])):      # args[-1]: what it was to write
+                    raise trouble(why)
+                bad = RuntimeError("ffmpeg: " + said[-400:])
+                bad.said = said                 # all of it: what went wrong first stands at the top, and what fell over because of it below
+                raise bad
 
 
 def obs():
@@ -519,9 +584,12 @@ LONG = re.compile(r"how long is (?:that|the|my)(?: (?:last|latest|new|newest))? 
 
 class Media:
     DO, PAGE = {"media"}, ("work",)
+    SHORT = '''media: {"do":"media","act":"edit","first":10} off the start of his newest recording; "last":5 off the end, "vertical":true, "subtitles":true, "silence":true (taken out), "as":"gif" or "mp3". All he asks for in ONE step, no find before it. Say only that you are on it.
+More: keep or cut a part, join, make smaller, best clips, thumbnail, length, zip, rename many, copy, stop.'''
+    WHEN = re.compile(r"(?i)\b(?:clips?|for (?:shorts|tiktok|reels)|highlights|best (?:parts?|moments?|bits?)|thumbnail|zip|megabytes?|\d+ ?mb|subtitles?|gif|(?:stop|cancel)\b.*\b(?:video|clip|gif)|the first and (?:the )?\w+ one|(?:cut|chop|take|trim|keep|turn|remove)\b.*\b(?:part|bit|between|last|original|\d+:\d\d)|(?:recording|video)\b.*\b(?:smaller|together|joined)|put\b.*\btogether|join|so i can post|how long is (?:it|that|the (?:video|recording|clip))|rename (?:all|these|them|every\w*)|copy it)\b")          # his words that need all of PROMPT at once
     PROMPT = '''
     {"do":"media","act":"edit",...}  makes a new video or sound file beside the old one. ALL he asks for in one sentence goes into ONE step, and only that:
-       "first":10, "last":5  cut that many seconds off the start or end.  "from":"1:20","to":"2:05"  keep only this ("from":"-30": the last 30 seconds).  "cut":["0:30-0:45"]  take parts out
+       "first":10, "last":5  cut that many seconds off the start or end.  "from":"1:20","to":"2:05"  keep only this ("from":"-30": the last 30 seconds).  "cut":["0:30-0:45"]  takes parts out ("chop out the bit between ...") and keeps the rest
        "silence":true  silent parts out.  "vertical":true  for shorts, with his face ("whole":true: the whole screen).  "subtitles":true
        "speed":1.5.  "small":true  to post it, or "mb":10.  "as":"gif", "mp3" or "wav" (just the sound).  "file":["a","b"]  joins them, in the order they play
     {"do":"media","act":"clips","count":3,"vertical":true,"subtitles":true}  the best parts of a recording as clips. It finds them and asks him itself. "go":true makes a plan that is there, "only":[1,3] some of it
@@ -550,7 +618,8 @@ class Media:
 
     def keep(self):
         self.kept = dict(made=self.kept["made"][-300:], renames=self.kept["renames"][-10:])
-        self.book.write_text(json.dumps(self.kept), "utf-8")
+        import pc
+        pc.keep(self.book, json.dumps(self.kept))       # whole or not at all: from half a list no name could be put back, and every video made here would count as a recording
 
     # ---- which file ---------------------------------------------------------------
     @property
@@ -593,14 +662,36 @@ class Media:
             if Path(text).exists():
                 return Path(text)
             raise trouble(f"{Path(text).name} is not there")
-        want = [w for w in re.findall(r"[a-z0-9]+", re.sub(r"\.[a-z0-9]{2,4}$", "", text.casefold())) if w not in ("the", "my", "that", "a", "last", "latest", "newest", "new", "original", "video", "clip", "file")]
+        bare = lambda x: unicodedata.normalize("NFC", x.casefold())         # a file from a Mac has é as two signs, an e and its accent
+        want = [w for w in re.findall(r"[^\W_]+", re.sub(r"\.[a-z0-9]{2,4}$", "", bare(text))) if w not in ("the", "my", "that", "a", "last", "latest", "newest", "new", "original", "video", "clip", "file")]
         mine = self.recordings()
+        candidates = [*self.found, *reversed(self.kept["made"]), *mine]
+        if suffix := Path(text).suffix:
+            # A supplied ending makes this a filename, even when every
+            # word in its stem ("clip", "my video") would usually be ignored.
+            def exact(paths):
+                matches = {}
+                for p in paths:
+                    if bare(os.path.basename(p)) == bare(text) and Path(p).is_file():
+                        matches.setdefault(os.path.normcase(os.path.abspath(p)), Path(p))
+                if len(matches) > 1:
+                    raise trouble(f"I found several files called {text}. Give me the full path")
+                return next(iter(matches.values()), None)
+            if path := exact(candidates):
+                return path
+            if self.system:
+                hits, count, pending = self.system.files.find(text, suffix[1:], names_only=True)
+                if pending or count > len(hits):
+                    raise trouble(f"I could not check every match for {text}. Give me the full path")
+                if path := exact(p for p, *_ in hits):
+                    return path
+            raise trouble(f"I found no file called {text}")
         if want in ([], ["recording"]) and mine:
             return mine[0]
-        flat = lambda p: re.sub(r"[^a-z0-9]+", "", Path(p).name.casefold())
-        here = [Path(p) for p in [*self.found, *reversed(self.kept["made"]), *mine] if all(w in flat(p) for w in want) and Path(p).exists()]
+        flat = lambda p: re.sub(r"[\W_]+", "", bare(Path(p).name))             # letters of every alphabet: else a Russian name is no name at all, and he gets the newest recording
+        here = [Path(p) for p in candidates if all(w in flat(p) for w in want) and Path(p).exists()]
         if here:                            # "demo" is demo.mp4 before it is demo - vertical.mp4
-            return min(here, key=lambda p: re.sub(r"[^a-z0-9]+", "", p.stem.casefold()) != "".join(want))
+            return min(here, key=lambda p: re.sub(r"[\W_]+", "", bare(p.stem)) != "".join(want))
         for kind in ("video", "audio", "") if self.system else ():
             if (hits := self.system.files.find(" ".join(want), kind)[0]) and not self.system.files.how:          # by its name; a guess is not cut
                 return Path(hits[0][0])
@@ -626,7 +717,25 @@ class Media:
             return busy[-1:] or [self.it()]
         if not out:
             raise trouble("I have no list of files to do that with; find them first")
+        if two:
+            self.distinct(out)
         return out
+
+    @staticmethod
+    def distinct(files):
+        """A number, two names or two hard links may point to the same recording."""
+        seen = set()
+        for path in files:
+            try:
+                info = path.stat()
+            except OSError:
+                raise trouble(f"I could not check {path.name} before joining")
+            if not stat.S_ISREG(info.st_mode) or not info.st_ino:
+                raise trouble(f"I could not identify {path.name} before joining")
+            key = info.st_dev, info.st_ino
+            if key in seen:
+                raise trouble(f"{path.name} would put the same file in twice. Which files should I join?")
+            seen.add(key)
 
     def marked(self, window):
         """The files marked in the File Explorer window in front, and its folder. With another app in front: only the folder of the one such window there is, because what is marked back there is not what he points at."""
@@ -771,6 +880,8 @@ class Media:
         if not after:
             self.closed(files)
             infos = [probe(f) for f in files]
+            if len(files) > 1 and len({i["video"] for i in infos}) > 1:
+                raise trouble(f"{next(f.name for f, i in zip(files, infos) if not i['video'])} is only sound, and I join videos to videos and sound to sound")
             much, room = sum(i["seconds"] for i in infos), sum(i["size"] for i in infos)
             if len(files) < 2:
                 keep, kind, speed = self.plan(e, infos[0])
@@ -792,21 +903,24 @@ class Media:
             if job.after.state != "done" or not job.after.files:
                 raise trouble("the one before it did not work out")
             files = [Path(job.after.files[0])]
+        if len(files) > 1:
+            self.distinct(files)             # the job may have waited in the queue
         only = not any(e.get(x) for x in MORE)
-        source, tmp, infos = files[0], Path(tempfile.mkdtemp(prefix=".terp-media-", dir=files[0].parent if len(files) > 1 and not only else None)), [probe(f) for f in files]         # what is joined first is as big as all of them: it goes where the room was looked at, into a folder that the search for files leaves out
+        source, infos, tmp = files[0], [probe(f) for f in files], workroom(".terp-media-", files[0].parent, len(files) > 1 and not only)         # what is joined first is as big as all of them: it goes where the room was looked at, into a folder that the search for files leaves out
         try:
             if len(files) > 1:
-                path = self.path(source, e, "joined", ".mp4") if only else (tmp / "joined.mp4", None)
+                end = ".mp4" if infos[0]["video"] else ".mp3"
+                path = self.path(source, e, "joined", end) if only else (tmp / f"joined{end}", None)
                 try:
                     self.join(job, infos, path[0], tmp)
                     infos = [self.right(path[0], sum(x["seconds"] for x in infos), .05 * len(infos), any(x["sound"] for x in infos))]
                     if only:
-                        return self.done(path, f"Your video is ready: {spoken(infos[0]['seconds'])}, {len(files)} joined into one.")
+                        return self.done(path, f"{'Your video' if infos[0]['video'] else 'The sound'} is ready: {spoken(infos[0]['seconds'])}, {len(files)} joined into one.")
                 finally:
                     only and path[0].unlink(missing_ok=True)
             return self.make(job, e, infos[0], *self.plan(e, infos[0]), source, tmp)
         finally:
-            shutil.rmtree(tmp, ignore_errors=True)
+            vacate(tmp)
 
     @staticmethod
     def path(source, e, tag, end):
@@ -826,15 +940,25 @@ class Media:
         return i
 
     def done(self, path, say):
+        import pc
+
+        def named():
+            with self.lock:                     # not for the whole wait: another video could not even be asked for meanwhile
+                to = free(path[1])              # somebody may have taken the name meanwhile
+                os.rename(path[0], to)
+                return to
+        path = path[0], pc.patient(named, 20)   # minutes of work, and a virus scanner reads such a file once it is written
         with self.lock:
-            path = path[0], free(path[1])       # somebody may have taken the name meanwhile
-            os.rename(*path)
             self.kept["made"].append(str(path[1]))
-            self.keep()
+            with contextlib.suppress(pc.Trouble):           # the video is there, also when the list of them cannot be written
+                self.keep()
         return say, [path[1]]
 
     def join(self, job, infos, out, tmp):
         length = sum(i["seconds"] for i in infos)
+        if not infos[0]["video"]:           # songs, or notes he has spoken: there is no picture to put one after the other
+            g = "".join(f"[{n}:a:0]aresample=48000,aformat=channel_layouts=stereo[a{n}];" for n in range(len(infos))) + "".join(f"[a{n}]" for n in range(len(infos))) + f"concat=n={len(infos)}:v=0:a=1[a]"
+            return job.ffmpeg([*(x for i in infos for x in ("-i", i["path"])), "-filter_complex", g, "-map", "[a]", "-c:a", "libmp3lame", "-q:a", "2", str(out)], length, "Joining", tmp)
         if all(i["same"] == infos[0]["same"] and i["sound"] in ("aac", None) for i in infos):       # recorded alike: one after the other, untouched
             (tmp / "list.txt").write_text("".join("file '{}'\n".format(i["path"].replace("\\", "/").replace("'", "'\\''")) for i in infos), "utf-8")
             return job.ffmpeg(["-f", "concat", "-safe", "0", "-i", "list.txt", "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-movflags", "+faststart", str(out)], length, "Joining", tmp)
@@ -851,7 +975,8 @@ class Media:
         try:
             job.ffmpeg(line("-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-spatial-aq", "1", "-temporal-aq", "1", *rate), seconds, step, tmp)
         except RuntimeError as err:             # no such graphics card, or it has too many videos to make already
-            if not re.search(r"nvenc|nvcuda|encode session|no capable devices", str(err), re.I):
+            said = getattr(err, "said", str(err))
+            if "No space left" in said or not re.search(r"nvenc|nvcuda|encode session|no capable devices", said, re.I):         # a full disk is told in the name of h264_nvenc too, and the processor would only fill it again
                 raise
             job.ffmpeg(line("-c:v", "libx264", "-preset", "veryfast", *(rate if rate[0] == "-b:v" else ["-crf", rate[1]])), seconds, step, tmp)
 
@@ -1124,13 +1249,16 @@ class Media:
                 return "I am on it already" if plan["busy"] else "They are all made already"
             plan["busy"] |= set(want)
             plan["how"].update({k: e[k] for k in HOW if k in e and k != "silence"})      # the pauses were looked for with the words, or not at all
-        his = bool(self.host.said) and self.host.said != plan["said"]
+        his = bool(self.host.said) and self.host.said != plan["said"] and not self.host.s.from_phone()          # a phone never says yes, see phonedesk.py
 
         def work(job):
-            if his or self.shown(job, plan, want):
-                return self.cut(job, plan, want)
-            plan["busy"] -= set(want)
-            return "I made no clips.", []
+            yes = his
+            try:
+                yes = yes or self.shown(job, plan, want)
+            finally:                            # also when he stops it while it asks: else they count as being made for good
+                if not yes:
+                    plan["busy"] -= set(want)
+            return self.cut(job, plan, want) if yes else ("I made no clips.", [])
         self.job("Clips", work)
         return "On it"
 
@@ -1161,11 +1289,11 @@ class Media:
                 when = lambda t: sum(min(t, y) - x for x, y in keep if x < t)       # a moment of the recording, in the clip
                 said = [(when(x), max(when(y), when(x) + .05), t) for x, y, t in plan["words"] if a - .05 <= x < b]
                 known["hear"] = dict(keep=keep, lines=[(x, y, words.names(t)) for x, y, t in lines(said, self.letters(how.get("vertical"), i))] if how.get("subtitles") else [])
-                tmp = Path(tempfile.mkdtemp(prefix="terp-media-"))
+                tmp = workroom("terp-media-", src.parent)
                 try:
                     say, made = self.make(job, dict(how, name=f"{src.stem} - {title}"), i, keep, "", 1, src, tmp, known)
                 finally:
-                    shutil.rmtree(tmp, ignore_errors=True)
+                    vacate(tmp)
                 files += made
                 self.clipped.update({f: src for f in made})
                 long.append(spoken(when(b)))
@@ -1223,7 +1351,13 @@ class Media:
         files = files or ([folder] if folder else [])
         if not files or files[0].parent == files[0]:
             raise trouble("which folder or files?")
-        todo = [(f, f.name) for f in files if f.is_file()] + [(Path(d, n), str(Path(d, n).relative_to(top.parent))) for top in files if top.is_dir() for d, _, names in os.walk(top) for n in names]
+        todo, taken = [], set()
+        for top in dict.fromkeys(files):        # two of the same name from different folders: in the zip the second gets a number, or unpacking leaves only one of them
+            as_, n = top.name, 2
+            while as_.casefold() in taken:
+                as_, n = f"{top.stem} {n}{top.suffix}", n + 1
+            taken.add(as_.casefold())
+            todo += [(top, as_)] if top.is_file() else [(Path(d, x), str(Path(as_, Path(d, x).relative_to(top)))) for d, _, names in os.walk(top) for x in names]
         if not todo:
             raise trouble("there is nothing in it")
         size, path = sum(p.stat().st_size for p, _ in todo), self.path(files[0], dict(name=e.get("name") or (files[0].name if files[0].is_dir() else files[0].stem)), "", ".zip")
@@ -1269,6 +1403,7 @@ class Media:
             to.mkdir()
 
         def work(job):
+            import pc
             mine, made, since, gone = [Path(after.files[0])] if after else files, [], time.time(), 0
             size = sum(f.stat().st_size for f in mine)
             if shutil.disk_usage(to or mine[0].parent).free < size + 1e9:
@@ -1283,7 +1418,7 @@ class Media:
                     if path[0].stat().st_size != f.stat().st_size:
                         raise RuntimeError("the copy is not complete")
                     path = path[0], free(path[1])
-                    os.rename(*path)
+                    pc.patient(lambda: os.rename(*path), 20)
                     made.append(path[1])
                 finally:
                     path[0].unlink(missing_ok=True)
@@ -1332,6 +1467,7 @@ class Media:
 
     def swap(self, pairs, back=False):
         """Rename all or none. Through names nobody has, because clip 2 may have to become clip 1."""
+        import pc
         pairs = [(Path(a), Path(b)) for a, b in pairs if str(a) != str(b)]
         if not back:                        # written down first, so it can be put back whatever happens
             self.kept["renames"].append([[str(a), str(b)] for a, b in pairs])
@@ -1340,11 +1476,11 @@ class Media:
         try:
             for step in (0, 1):
                 for row in between:
-                    os.rename(row[step], row[step + 1])         # raises when the name is taken, on Windows
+                    pc.patient(lambda: os.rename(row[step], row[step + 1]))         # raises when the name is taken, on Windows
                     done.append((row[step], row[step + 1]))
         except OSError as e:
             for a, b in reversed(done):
-                os.rename(b, a)
+                pc.patient(lambda: os.rename(b, a))
             if not back:
                 self.kept["renames"].pop()
                 self.keep()
@@ -1371,7 +1507,7 @@ class Media:
         self.swap(there, True)
         self.kept["renames"].pop()
         self.keep()
-        return f"{len(there)} files have their old names back" + (f"; {len(pairs) - len(there)} are gone" if len(there) < len(pairs) else "")
+        return f"{f'{len(there)} files have their old names' if len(there) != 1 else 'One file has its old name'} back" + (f"; {len(pairs) - len(there)} {'is' if len(pairs) - len(there) == 1 else 'are'} gone" if len(there) < len(pairs) else "")
 
     # ---- the rest of what the host asks -------------------------------------------
     def quick(self, text, window):

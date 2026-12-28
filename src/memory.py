@@ -8,28 +8,41 @@ Only his own words become a note or a correction. What a page, a window or anoth
 A way holds the names of the controls it used. They are compared with what is on the screen; a model only reads them, as data, when a way stopped halfway and it has to go on from there.
 What he said and it typed is a blank: "add an order for Ada, two lamps" is also the way for Theo and three mats, once it went the same with other words in it. Text he did not say is never kept.
 """
+import datetime as dt
 import json
 import re
 import threading
 import time
 
 import effects
+import privacy
+import recalls
 import reflex
+import sent
 import tongue
 import undo
+import when
 import words
-from pilot import place, risky, wording
+from pilot import place, renumbered, risky, wording
 from pc import Notes, Trouble, bytes_of, keep
+import tastes
 
 WAYS, MEANT = 300, 100          # how many are kept; the ones not used for longest go first
-KEEP = re.compile(r"\b(?:remember|keep in mind|don't forget|(?:make a )?note(?: down)?)(?: (?:for (?:me|later|next time|the future)))?(?:,? that\b|:|(?= (?:my|our|i|i'm|i've|we)\b))[\s,:]*(.+?)[\s.!]*$", re.I | re.S)
+KEEP = re.compile(r"\b(?:remember|keep in mind|don't forget|(?:make a )?note(?: down)?)(?: (?:for (?:me|later|next time|the future)))?(?:,? that\b|:|(?= (?:my|our|i|i'm|i've|we)\b))[\s,:]*(.+?)[\s.!]*+$", re.I | re.S)
 ASKS = re.compile(r"(?i)\b(?:can|could|will|would) you\b")
 ASKING = re.compile(r"(?i)[\s¿¡]*(?:wer|wen|wem|was|wie|wo|wann|warum|wieso|welche\w*|quién|qué|cómo|dónde|cuándo|cuál\w*|cuánt\w*|qui|quoi|où|quand|comment|pourquoi|combien|quel\w*|chi|cosa|come|dove|quando|perché|qual\w*|quant\w*|quem|onde|por que|o que)\b")
 FACT = re.compile(r"\b(?:is|are|am|was|were|has|have|had|can|can't|don't|doesn't|never|always|like|likes|love|loves|hate|hates|prefer|prefers|want|wants|need|needs|live|lives|work|works|use|uses|go|goes|play|plays|mean|means|call|speak|drive|own|\w+'(?:s|m|re|ve))\b", re.I)
 # Words that point at something else, a change of mind, or a time that a timer may be meant for: the brain sorts those out.
-LOOSE = re.compile(r"\?|\b(?:this|these|those|here|it|he|she|they|him|her|his|them|their|no|wait|actually|i mean|today|tonight|tomorrow|in (?:\w+ ){1,2}(?:minutes?|hours?|seconds?)|at (?:\d|noon|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve))\b|^(?:time|day|night|one|guy|video|song|movie|when)\b", re.I)
-DROP = re.compile(r"(?:forget|(?:delete|remove|erase|drop) (?=.*\b(?:note|memory)\b))(?: about)? ?(?:(?:what )?(?:you know|you remember|i said|i told you) (?:about )?|the (?:note|fact|memory) (?:about |that |of )?|that )?(.+?)(?: from (?:your |the )?memory)?")
+LOOSE = re.compile(r"\?|\b(?:this|these|those|here|it|he|she|they|him|her|his|them|their|no|wait|actually|i mean|sorry|(?:scratch|strike|cancel) that|never ?mind|forget that|today|tonight|tomorrow|in (?:\w+ ){1,2}(?:minutes?|hours?|seconds?)|at (?:\d|noon|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve))\b|^(?:time|day|night|one|guy|video|song|movie|when)\b", re.I)
+DROP = re.compile(r"(?:forget|(?:delete|remove|erase|drop) (?=.*\b(?:note|memory)\b))(?: about)? ?(?:(?:what |(?:everything|all|anything|the (?:thing|stuff)) (?:that )?)?(?:you know|you remember|i said|i(?:'ve)? told you) (?:about )?|(?:everything|all) about |(?:the|that) (?:note|fact|memory) (?:about |that |of )?|that )?(.+?)(?: from (?:your |the )?memory)?")
 KNOWN = re.compile(r"\b(?:my|our|i|i'm|i've|we|note|fact|memory|know|remember|told)\b")       # "forget about Spotify" can also just mean: never mind
+# Says itself that a note is meant, so that one goes at once. "Forget my wife" and "delete the note to Priya" do not.
+CLEAR = re.compile(r"\w+ (?:about )?(?:(?:what )?(?:you know|you remember) about |what i told you about |what i said about (?:my|our) |(?:the|that) (?:(?:note|memory) (?:about|that)|fact about) ).+|.+ from (?:your |the )?memory")
+# What stands around the fact and is no part of it: "..., please", "..., okay?", and an "um" where he only looked for the word. "Rex, uh, Max" is another matter: he took it back.
+THANKED = re.compile(r"(?i)(?<=[,.!?;])(?:\s*\b(?:please|thanks|thank you(?: (?:so|very) much)?|cheers|okay|ok|terp ?pilot|terp|bro|man|mate|dude|buddy)\b[\s,.!?]*)+$")
+HUMS = r"(?-i:[Uu]+h*m+|[Uu]+h+|[Ee]rm|[Ee]r(?=,)|[Hh]mm+)"         # "I work in the ER" stays
+HUMMED = re.compile(rf"(?i)(^|\b(?:my|our|is|are|am|called|named|the|a|an|to|in|at|on|of|and|i|i'm))[\s,]+{HUMS}\b[\s,]*|^{HUMS}\b[\s,]*")
+OWNS = re.compile(r"(?i)\b\w+'s(?= (?!(?:an?|the|not|called|named|from|in|on|at|always|never|got|been|\d+)\b))")        # "don't forget my wife's birthday" does not say when it is
 ALL = re.compile(r"forget everything(?: (?:that )?(?:you (?:know|remember)|i(?:'ve)? (?:ever )?(?:told you|said)))?(?: about me)?|(?:forget|delete|erase|clear|wipe) (?:everything|all|what) (?:(?:that )?you (?:know|remember|have) )?(?:about|on) me|"
                  r"(?:clear|wipe|erase|delete|empty) (?:all (?:of )?)?your (?:whole |entire )?(?:memory|notes)")
 TELL = re.compile(r"(?:so )?(?:what (?:all )?(?:do|did|else do|have) you (?:know|remember|learned|learn|noted|remembered|saved|stored)(?: so far)?(?: about me| on me)(?: so far)?|what do you remember|(?:what's|what is) in your (?:memory|notes)|(?:show|tell|read) me (?:what|everything|all) (?:that )?you (?:know|remember|have)(?: saved)? (?:about|on) me|"
@@ -40,9 +53,10 @@ RULE = re.compile(r"(?i)^(?:so|and|also|ok|okay|hey|please)?,? ?(?:when(?:ever)?
 AGAINST = re.compile(r"(?i)\b(?:not|never|no|hates?|\w+n't)\b")            # "I like it" may not turn into "he never likes it"
 ONE = r"(?:name|birthday|address|number|email|city|time ?zone|handle|username)"
 # How something is just now, and not which one it is: "my favourite restaurant is closed on Mondays", "my email is down".
-STATE = r"(?!(?:not|no|never|closed|open|down|broken|full|empty|gone|on|off|out|late|back|busy|free|away|too|very|so|only|also|always|usually|already|really|quite|getting|under|near|next to|expensive|cheap|cheaper)\b)"
+STATE = r"(?!(?:not|no|never|closed|open|down|broken|full|empty|gone|on|off(?! white)|out|late|back|busy|free|away|too|very|so|only|also|always|usually|already|really|quite|getting|under|near|next to|expensive|cheap|cheaper|wrong|different|(?:mis)?(?:spelled|spelt)|pronounced|written|listed|(?:short|hard|easy|difficult) (?:for|to))\b)"
 # Things there can only be one of: a new fact about them takes the place of the old one. Not "my wife is" or "my car is": "Ana" and "allergic to nuts" are two facts.
-TOPICS = [re.compile(x) for x in (r"my (.+?)(?:'s name is|'s called| is called| is named|'s named) ", r"(call me|my name is|i'm called|i am called) ", r"(i live) (?:in|at) (?!home\b|an? )", r"(i work) (?:at|for) (?!home\b|nights?\b|least\b|an? |\d|\w+ (?:hours|days)\b)", rf"my ((?:[\w']+ )*{ONE}) is {STATE}", rf"my ((?:favou?rite|default|usual|main) .+?) (?:is|are) {STATE}")]
+TOPICS = [re.compile(x) for x in (rf"my (.+?)(?:'s name is {STATE}|'s called | is called | is named |'s named )", rf"(call me(?! (?:when\w*|if|unless|once|as|before|after|at|on|in|by|from|back|for|about|later|only|every|an?)\b)|my name(?: is|'s) {STATE}|i'm called|i am called) ?", r"(i live) (?:in|at) (?!home\b|an? )", r"(i work) (?:at|for) (?!home\b|nights?\b|least\b|an? |\d|\w+ (?:hours|days)\b)", rf"my ((?:[\w']+ )*{ONE}) is {STATE}", rf"my ((?:favou?rite|default|usual|main) .+?) (?:is|are) {STATE}")]
+PARTLY = re.compile(r"\b(?:on (?:mon|tues|wednes|thurs|fri|satur|sun)days?|(?:on|at) (?:the )?(?:week(?:days|ends?)|holidays?)|(?:in|during|over) (?:the )?(?:summers?|winters?|spring|autumn|fall)|sometimes|half (?:of )?the|part time)\b")     # "I work at Beta on Fridays" leaves the other job where it is
 # Ways that do something to what is in front, a person or a thing, and do not only lead somewhere: "call Priya" pressed "Call", and the next time somebody else may be showing.
 DOES = re.compile(r"\b(?:click|press|hit|tap|call|ring|dial|follow|unfollow|add|join|leave|invite|like|block|mute|connect|subscribe|start|stop|record|save|apply|accept|pin|vote|book|order)\b")
 PLACES = set("page tab folder menu screen section view window panel list item setting preference option".split())      # "the billing page" is the button "Billing"
@@ -139,18 +153,57 @@ def key(goal):
     return " ".join(x for x in said.split() if x not in ("the", "my", "a", "an", "your"))
 
 
+def american(text):
+    """His ears write "favourite colour" one day and "favorite color" the next, and "e-mail" as two words."""
+    return re.sub(r"\be mail", "email", re.sub(r"\b(fav|col|neighb|flav|harb)our", r"\1or", " ".join(words.clean(text))))
+
+
+SHORT_MONTHS = {name[:3]: name for name in when.MONTHS} | {"sept": "september"}
+
+
+def birthday(text):
+    """Use the ordinary date words, but check the year he gave, even before 2000."""
+    date, _, last = text.rpartition(" ")
+    dated = len(last) == 4 and last.isdecimal()
+    year = int(last) if dated else 2000         # without a year February 29 is possible
+    day = when.DAY.fullmatch(" ".join(SHORT_MONTHS.get(w, w) for w in (date if dated else text).split()))
+    if not year or not day or day["year"] or not (day["mon"] or day["mon2"]):
+        return False
+    found = when.on_day(day, dt.datetime(year, 1, 1))
+    return found is not None and found.year == year      # the next leap year cannot stand in for this one
+
+
+def replaces(note):
+    """For birthdays the owner and a real calendar date both matter. Other facts use their usual topic."""
+    if "birthday" in note.casefold() and (m := re.fullmatch(r"((?:(?:the )?user's|my|our|his|their) (?:[\w']+ )*birthday) is (.+)", american(note))):
+        if birthday(m[2]):
+            return "birthday", m[1]
+        return None                             # "a holiday" and "February 31" replace nothing
+    return topic(note)
+
+
 def topic(note):
-    said = re.sub(r"^(?:(?:the )?user's|our|his|their) ", "my ", " ".join(words.clean(note)))
+    if own := tastes.topic(note):
+        return own
+    named = re.sub(r"\b(is|are) (?=[\"“'‘]?[A-Z][a-z])", r"\1 the ", note)       # with a capital it is a name and not how something is just now: "Gone with the Wind"
+    said = re.sub(r"^(?:(?:the )?user's|our|his|their) ", "my ", american(named))
     said = re.sub(r"^(?:the )?(?:user|he|she) (live|work)s ", r"i \1 ", said) + " "
     n, m = next(((n, m) for n, m in ((n, x.match(said)) for n, x in enumerate(TOPICS)) if m), (None, None))
+    if n in (2, 3) and PARTLY.search(said):
+        return None
     return m and (n, m[1] == "call me" if n == 1 else m[1].removesuffix("'s name"))
+
+
+def half(note):
+    """"My sister's name" is no fact yet. "My dog's afraid of thunder" may be one, and the brain sees that."""
+    return not FACT.search(re.sub(r"(?i)\b(?!(?:it|that|there|he|she|who|what)')\w+'s\b(?! (?:called|named)\b)", "", note.replace("’", "'")))
 
 
 def turned(note):
     """A note the way it is said back to him: "My dog" is his dog."""
-    swap = {"my": "your", "mine": "yours", "me": "you", "i": "you", "i'm": "you're", "i've": "you've", "i'll": "you'll", "i'd": "you'd", "myself": "yourself", "am": "are"}
-    said = re.sub(r"(?i)\bthe user's\b", "your", re.sub(r"(?i)\bi was\b", "you were", note))
-    said = re.sub(r"(?i)\b(?:my|mine|me|i(?:'(?:m|ve|ll|d))?|myself|am)\b", lambda m: swap.get(m[0].casefold(), m[0]), said)        # as in when.yours: the İ of a name is none of these
+    swap = {"our": "your", "ours": "yours", "we": "you", "we're": "you're", "we've": "you've", "we'll": "you'll", "we'd": "you'd", "us": "you", "my": "your", "mine": "yours", "me": "you", "i": "you", "i'm": "you're", "i've": "you've", "i'll": "you'll", "i'd": "you'd", "myself": "yourself"}
+    said = re.sub(r"(?i)\bthe user's\b", "your", re.sub(r"(?i)\bi was(n['’]t)?\b", r"you were\1", re.sub(r"(?i)\b(i(?: (?:\w+ly|also|still|always|never|often))?) am\b", r"\1 are", re.sub(r"(?i)\bam i\b", "are you", note))))         # and not the "am" of "7 am"
+    said = re.sub(r"(?i)\b(?:my|mine|me|i(?:['’](?:m|ve|ll|d))?|myself|ours?|we(?:['’](?:re|ve|ll|d))?|us)\b", lambda m: m[0] if m[0] == "US" else swap.get(m[0].casefold().replace("’", "'"), m[0]), said)        # as in when.yours: the İ of a name is none of these
     return said[:1].upper() + said[1:].rstrip(".") + "."
 
 
@@ -189,6 +242,8 @@ class Memory:
     # ---- what he told it ---------------------------------------------------
     def quick(self, text, window=None):
         """What needs no model: "remember that ...", "forget ...", "what do you know about me"."""
+        if step := recalls.quick(self, text):   # about one thing, or what it learned from him
+            return step
         if TELL.fullmatch(text):
             return dict(do="recall")
         if ALL.fullmatch(text):
@@ -196,26 +251,51 @@ class Memory:
         raw = getattr(self.host, "asked", "").replace("’", "'")        # with his capitals: "Rex", not "rex"
         if reflex.plain(raw) != text:           # the listening side asked about something else in between
             raw = text
-        m = KEEP.search(raw.rstrip("? ") if ASKS.search(raw) else raw)
-        if m and not reflex.plain(raw[:m.start()]):
-            note = one(m[1])
-            fine = 3 <= len(note.split()) <= 40 and FACT.search(note) and not LOOSE.search(note) and not words.trails(note)
-            goal = reflex.parts(reflex.gist(getattr(self.host.terppilot, "goal", "") or ""))
+        full = getattr(self.host, "hummed", "").replace("’", "'")      # with the "uh" that shows he took it back: "Rex, uh, Max" is not "Rex Max"
+        told = THANKED.sub("", full if reflex.smooth(full) == raw else raw).rstrip(" ,;")
+        m = KEEP.search(told.rstrip("? ") if ASKS.search(raw) else told)
+        if m and not reflex.plain(told[:m.start()]):
+            whole, note = one(reflex.thanked(m[1])), one(HUMMED.sub(lambda m: (m[1] or "") + " ", reflex.thanked(m[1])))
+            fine = 3 <= len(note.split()) <= 40 and FACT.search(OWNS.sub("", note)) and not half(note) and not re.search(rf"(?i)\b{HUMS}\b", note) and not words.trails(whole) and not LOOSE.search(note) and not words.trails(note)
+            goal = reflex.parts(reflex.gist(reflex.smooth(getattr(self.host.terppilot, "goal", "") or "")))
             cut = len(goal) > 1 and raw in [p.replace("’", "'") for p in goal]           # "remember that I like to read and write" is one fact, not two requests
-            return dict(do="remember", note=note[:1].upper() + note[1:]) if fine and not cut else None
+            return dict(do="remember", note=note[:1].upper() + note[1:]) if (fine or tastes.clear(note)) and not cut else None
         m = DROP.fullmatch(text)
-        want = m and KNOWN.search(text) and not words.has_order(m[1]) and words.about(m[1])
-        hits = [n for n in self.notes.all() if want <= words.about(n)] if want else []
-        return dict(do="forget", note=hits[0]) if len(hits) == 1 else None      # with several, the brain asks which
+        want = m and KNOWN.search(text) and not words.has_order(m[1]) and words.about(american(m[1]))
+        hits = [n for n in self.notes.all() if want <= words.about(american(n))] if want else []
+        if hits and (re.match(r"(?:i|we) ", m[1]) or FACT.search(OWNS.sub("", m[1]))) and bool(AGAINST.search(m[1])) != bool(AGAINST.search(hits[0])):
+            return None                         # "forget that I eat pork" is not the note that he does not
+        return self.rid(text, m[1], want, hits[0]) if len(hits) == 1 else None      # with several, the brain asks which
+
+    @staticmethod
+    def rid(text, about, want, note):
+        """One note has all his words. It goes at once if he clearly means it, and after a yes if he may. "Forget my wife" is mostly a way to say never mind: the brain has that."""
+        if CLEAR.fullmatch(text):
+            return dict(do="forget", note=note)
+        if not text.startswith("forget "):
+            return None
+        whole = 2 * len(want) > len(words.about(american(note))) and bool(AGAINST.search(about)) == bool(AGAINST.search(note.replace("’", "'")))
+        if whole and FACT.search(about) and not half(about):            # "forget that my dog is called Rex"
+            return dict(do="forget", note=note)
+        told, thing = re.match(r"forget (?:about )?(?:what )?i (?:said|told you) about ", text), re.fullmatch(r"(?:my|our) (.+)", about)
+        named = topic(note) if thing and re.match(r"(?i)(?:my|our) ", note) else None      # "forget my last name", with a note that says which it is
+        if told or named and isinstance(named[1], str) and words.about(american(named[1])) == want:
+            return dict(do="forget", look="topic", note=about, notes=[note], more=True)       # recalls.py asks, with the note on the card
+        return None
 
     def serve(self, step, window=None):
+        step.pop("shown", None)                 # what stands on the bar is said here, not by whoever wrote the step
+        if step.get("look") in ("topic", "learned") and step["do"] != "remember":
+            return recalls.serve(self, step)
         return dict(remember=self.keep, forget=self.drop, recall=self.tell)[step["do"]](step)
 
-    def change(self, step, add, drop, since=None, bare=False, whole=None):
+    def change(self, step, add, drop, since=None, bare=False, whole=None, expected=None):
         """One change of the notes, kept so that "undo" can put it back. since: how old those are that come back.
         bare: all of it goes, his headings and what I learned as well. whole: what such a one took, to bring it back as it was."""
         with self.lock:
             had = self.notes.all(True)
+            if expected is not None and had != expected:
+                raise Trouble("the notes changed in the meantime, so I left them alone")
             took = (bytes_of(self.notes.path) or b"", self.ways, self.meant) if bare else bool(whole)
             add = [n for n in add if n.casefold() not in [x.casefold() for x in had if x not in drop]]
             old = {n: self.notes.new.get(n) for n in drop}
@@ -227,7 +307,8 @@ class Memory:
                 self.ways, self.meant = ({**whole[1], **self.ways}, whole[2] + self.meant) if whole else ({}, [])
                 self.save()
             self.notes.new = {n: at for n, at in {**self.notes.new, **{n: since[n] for n in add if n in (since or ())}}.items() if at}
-            self.changed.append((add, drop, time.time(), old, took))
+            added = {n: self.notes.new.get(n) for n in add}
+            self.changed.append((add, drop, time.time(), old, took, added))
             mark = step["mark"] = len(self.changed) - 1
         said = "Everything I knew about you is back." if bare else "Forgot all of it again." if whole else f"Forgot that again: {'; '.join(add)}." if add else f"Remembered that again: {'; '.join(drop)}."
         undo.note(self.host, "note", said[:200], (lambda: self.back(dict(mark=mark)) and None) if add or drop or bare or whole else undo.gone("I knew that before you said it, so there is nothing to forget."))
@@ -235,10 +316,16 @@ class Memory:
 
     def back(self, step):
         mark = step.get("mark")
-        if not isinstance(mark, int) or not 0 <= mark < len(self.changed) or not self.changed[mark]:
+        if not isinstance(mark, int) or not 0 <= mark < len(self.changed):
             return False
-        came, went, _, old, took = self.changed[mark]
-        self.change(step, went, came, old, took is True, took or None if took is not True else None)
+        with self.lock:
+            if not self.changed[mark]:
+                raise undo.Gone("Those notes have changed since, so I left them alone.")
+            came, went, _, old, took, added = self.changed[mark]
+            here = self.notes.all(True)
+            if any(here.count(n) != 1 or self.notes.new.get(n) != at for n, at in added.items()):
+                raise undo.Gone("Those notes have changed since, so I left them alone.")
+            self.change(step, went, came, old, took is True, took or None if took is not True else None, expected=here)
         return True
 
     def keep(self, step):
@@ -247,8 +334,12 @@ class Memory:
         if not one(step.get("note")):
             raise Trouble("there was nothing to remember")
         note = self.his(one(step["note"]))
-        old = [n for n in self.notes.all(True) if topic(note) and topic(n) == topic(note) and n.casefold() != note.casefold()]
-        self.change(step, [note], old)
+        kind, had = replaces(note), self.notes.all(True)
+        matches = [n for n in had if replaces(n) == kind] if kind else []
+        if len(matches) > 1:
+            raise Trouble("more than one note could change, so I left them alone")
+        old = [n for n in matches if n.casefold() != note.casefold()]
+        self.change(step, [note], old, expected=had)
         step.update(note=note, **(dict(instead=old[0]) if old else {}))
 
     def his(self, note):
@@ -270,14 +361,14 @@ class Memory:
             end = next((i for i, x in enumerate(parts) if i and (ASKED.search(x) or words.has_order(x) and i > 1)), len(parts))
             return " ".join(parts[:end]).rstrip(" .!")
         if tongue.code != "en":                 # there the planner's words are never quite his, "er ist" for "ich bin", so it is his own sentence that is kept
-            facts = {x: (len(words.about(x) & words.about(note)), bool(tongue.THAT.search(y))) for y in own if (x := tongue.told(y)) and not ASKING.match(x)}
+            facts = {x: (len(words.about(x) & words.about(note)), tongue.that(y)) for y in own if (x := tongue.told(y)) and not ASKING.match(x)}
             first, *rest = sorted(facts, key=facts.get, reverse=True) or [""]
             if first and (facts[first][0] > max((facts[x][0] for x in rest), default=0) or not rest and facts[first][1]):         # of two things he wants kept, the one this note is about. Else he sees it first
                 return first[:1].upper() + first[1:]
             if not first and not tongue.wants("keep", best) and shared and "?" not in best and not ASKING.match(best) and not words.has_order(best):
                 return best.rstrip(" .!")
         whole = m or ASKED.search(best) or FACT.search(best) and "?" not in best and not words.has_order(best) and not words.QUESTION.match(" ".join(words.clean(best)))
-        if shared and whole and not re.search(r"(?i)\b(?:this|these|those|here)\b", best):
+        if shared and whole and not (m and re.search(r"(?i)\w['’]s\b", m[1]) and half(one(m[1]))) and not re.search(r"(?i)\b(?:this|these|those|here)\b", best):
             best = one(m[1]) if m else best.rstrip(" .!")
             return best[:1].upper() + best[1:]
         if (ASKED.search(said) or tongue.wants("keep", said)) and self.host.approve("Remember this", note.rstrip(" .")):
@@ -289,19 +380,41 @@ class Memory:
             return
         had, said = self.notes.all(True), self.host.said or ""
         if step.get("all"):
-            if not self.ways and not self.meant and not "".join(self.notes.lines(True)).strip():
+            counted = self.counted()
+            if not counted and not self.ways and not self.meant and not "".join(self.notes.lines(True)).strip():
                 return "There was nothing in my memory about you."
-            if not self.host.approve("Forget everything I know about you", "; ".join(had) or "the ways and corrections I learned, and what else is in memory.md"):
+            if not self.host.approve("Forget everything I know about you", ("; ".join(had) or "the ways and corrections I learned, and what else is in memory.md") + ". What I noticed you ask for often goes too, and that part cannot come back" * counted):
                 return "Okay, I kept all of it."
+            held = counted and not self.uncount()
             gone = had
         else:
-            gone = [n for n in had if one(n).casefold() == one(step.get("note")).casefold()]
+            note = str(step.get("note") or "").strip().casefold()
+            gone = [n for n in had if n.casefold() == note]         # lines he wrote himself may differ only after 400 letters
             if not gone:
                 raise Trouble(f"there is no note {str(step.get('note'))[:80]!r}")
+            if len(gone) > 1:
+                raise Trouble("more than one note matches, so I left them alone")
             if not (words.about(gone[0]) & words.about(said) or re.search(r"(?i)\b(?:forget|memory|remember|notes?)\b", said) or tongue.rid(said)):
                 raise Trouble("he did not ask for that, so it stays")
-        self.change(step, [], gone, bare=bool(step.get("all")))
+        self.change(step, [], gone, bare=bool(step.get("all")), expected=had)
         self.host.know("They want this forgotten, so do not use it any more: " + "; ".join(gone)[:1500])
+        if step.get("all") and held:
+            return "Forgot everything you told me and what I learned. But noticed.json is held by another program, so what I noticed still stands in there. Say it again in a moment."
+
+    def counted(self):
+        """Is there anything of what he asks for again and again? With that part switched off its file can still be there."""
+        n = getattr(self.host, "addons", {}).get("notices")
+        return bool(n and (n.rows or n.no)) or (self.path.parent / "noticed.json").exists()
+
+    def uncount(self):
+        """That goes as well. False if another program holds the file."""
+        if n := getattr(self.host, "addons", {}).get("notices"):
+            return not n.lately(0)
+        try:
+            (self.path.parent / "noticed.json").unlink(missing_ok=True)
+            return True
+        except OSError:
+            return False
 
     def tell(self, step=None):
         notes = self.notes.all()
@@ -311,8 +424,10 @@ class Memory:
         return " ".join(turned(n) for n in notes[-6:]) + (f" And {more} more thing{'s' * (more > 1)}. All of it is in the panel, under Memory." if more > 0 else "")
 
     def told(self, step):
+        if step.get("look") in ("topic", "learned") and step["do"] != "remember":
+            return recalls.told(step)
         if step["do"] == "remember":
-            return f"Noted: {step.get('note')}" + (f" (it was: {step['instead']})" if step.get("instead") else "")
+            return f"Noted: {str(step.get('note')).rstrip('.')}" + (f" (it was: {step['instead']})" if step.get("instead") else "")
         return f"Forgot: {step.get('note')}" if step["do"] == "forget" else "What I know about you"
 
     def recall(self, goal):
@@ -321,13 +436,22 @@ class Memory:
         found = [n for n in self.notes.fit(700, goal) if n not in listed and words.about(n) & about]
         fixes = [m for m in self.meant if key(m["said"]) == key(goal) or words.about(m["said"]) and words.about(m["said"]) <= about][-3:]
         quote = lambda x: json.dumps(x[:200], ensure_ascii=False)
-        return (("\nHe also told you: " + "; ".join(found)) if found else "") + "".join(f"\nHe said {quote(m['said'])} before and then corrected you: {quote(m['then'])}" for m in fixes)
+        return (("\nHe also told you: " + "; ".join(found)) if found else "") + "".join(f"\nHe said {quote(m['said'])} before and then corrected you: {quote(m['then'])}" for m in fixes) + tastes.line(goal, self)
+
+    def names(self):
+        """What he calls things, and the apps he prefers, see tastes.py."""
+        return tastes.of(self)
 
     # ---- the way that worked last time -------------------------------------
     def knows(self, goal):
         """Is there a way for these words in any app? Costs nothing, so it is asked before the window is read."""
         k = key(goal)
         return any(x.endswith("\t" + k) or way.get("blanks") and fits(x.partition("\t")[2], goal, way["blanks"], k.split()) is not None for x, way in list(self.ways.items()))
+
+    def starts(self, goal):
+        """Is there a way for a request that begins with these words? It starts from where he is now, so nothing of it may be done before. The last word may only be half there."""
+        k = key(goal)
+        return any(x.partition("\t")[2].startswith(k) for x in list(self.ways))
 
     def way(self, goal, window):
         """The way to try in this window, or nothing."""
@@ -357,7 +481,7 @@ class Memory:
         """That control as it is now, as (id, row): the only one of its name, and switched the way it was then. Otherwise nothing."""
         name = wording(dict(role=known["role"], label=known["name"]))
         exact = lambda r: (r["role"], one(r.get("label")).casefold()) == (known["role"], one(known["name"]).casefold())        # his own words stand on it or go into it, so its numbers count
-        hits = [(i, r) for i, r in window.rows.items() if (exact(r) if "blank" in known or known.get("do") == "set" else wording(r) == name)]
+        hits = [(i, r) for i, r in window.rows.items() if (exact(r) if "blank" in known or known.get("do") == "set" else wording(r) == name and not renumbered(known["name"], r.get("label")))]
         return hits[0] if len(hits) == 1 and hits[0][1].get("enabled") is not False and (known.get("do") == "set" or bool(hits[0][1].get("selected")) == known["on"]) else None
 
     @staticmethod
@@ -382,7 +506,7 @@ class Memory:
         l = self.host.terppilot
         goal, trail, r = getattr(l, "goal", goal), list(getattr(l, "trail", [])), r or {}
         last, self.last, now = self.last, None, time.time()
-        if getattr(getattr(self.host, "s", None), "hush", False) or not goal:
+        if getattr(getattr(self.host, "s", None), "hush", False) or not goal or sent.BOOK.here():
             return
         if undo.SAID.match(reflex.plain(goal)):
             if last and last["way"]:
@@ -562,7 +686,7 @@ class Memory:
             return                              # he got what he asked for and changed his mind
         if path and at == last["place"] and named and not exact and self.lasts(last["goal"], path) and (self.leads(last["goal"], path) or self.covers(last["goal"], path)):
             self.learn(last["goal"], at, path, fixed=True)
-        if words.about(goal) - words.about("the other one meant mean wrong not that instead"):
+        if not privacy.secret(last["goal"] + "\n" + goal) and words.about(goal) - words.about("the other one meant mean wrong not that instead"):
             with self.lock:
                 self.meant = [m for m in self.meant if key(m["said"]) != key(last["goal"])][1 - MEANT:] + [dict(said=one(last["goal"], 200), then=one(goal, 200), at=round(time.time()))]
                 self.save()
@@ -602,11 +726,24 @@ class Memory:
 
     def clicked(self, d):
         """His own click in the panel, so nothing is asked."""
-        do, note, to = d.get("do"), one(d.get("note")), one(d.get("to"))
+        do, note, to = d.get("do"), d.get("note"), one(d.get("to"))
         with self.lock:
-            if do == "change" and note:         # an empty line is a note he deleted
-                self.notes.save([x for x in (to if one(n) == note else n for n in self.notes.all(True)) if x])
-                self.host.know("They changed what you know about them. " + (f"It is now: {to}" if to else f"Forget this: {note}"))
+            removed = set()
+            if do == "forget all":
+                recalls.clicked(self, d)
+                if d.get("what") == "notes":
+                    removed = {x for x in d.get("ids") or () if isinstance(x, str)}
+            elif do == "change" and note:         # an empty line is a note he deleted
+                had = self.notes.all(True)
+                if had.count(note) == 1:         # exactly one line as shown, all the way to the end
+                    left = [n for n in had if n != note]
+                    full = one(d.get("to"), None)
+                    if full and not any(n.casefold() == full.casefold() for n in left):
+                        left.insert(had.index(note), full)
+                    self.notes.save(left)
+                    if note not in left:
+                        removed.add(note)
+                    self.host.know("They changed what you know about them. " + (f"It is now: {to}" if to else f"Forget this: {one(note)}"))
             elif do == "add" and to:
                 self.notes.add(to)
                 self.host.know(f"They told you this about themselves: {to}")
@@ -616,6 +753,8 @@ class Memory:
             elif do == "forget meant":
                 self.meant = [m for m in self.meant if m["said"] != d.get("said")]
                 self.save()
+            if removed:                         # even if he puts the same words back in the same clock tick
+                self.changed = [None if c and removed.intersection(c[0]) else c for c in self.changed]
         self.show()
 
     def around(self):

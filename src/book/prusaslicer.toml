@@ -1,0 +1,60 @@
+# The same in 2.7, 2.8 and 2.9.
+name = "PrusaSlicer"
+exe = ["prusa-slicer.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/prusa3d/PrusaSlicer/version_2.9.2/src/slic3r/GUI/KBShortcutsDialog.cpp",
+  "https://raw.githubusercontent.com/prusa3d/PrusaSlicer/version_2.9.2/src/slic3r/GUI/MainFrame.cpp",
+  "https://raw.githubusercontent.com/prusa3d/PrusaSlicer/version_2.9.2/src/CMakeLists.txt",
+]
+note = "Single letters are commands in the 3D view: type only in a field that has the focus. ctrl+6, the preview, starts slicing by itself. ctrl+shift+g sends the G-code to the printer, and ctrl+delete takes everything off the plater. Import adds a model to the plater; Open Project replaces what is there. A setting that is hard to find: ctrl+f, then part of its name."
+
+[[do]]
+say = ["slice it", "slice the model", "slice this model"]
+keys = "ctrl+r"
+told = "Started slicing"
+
+[[do]]
+say = ["search the settings", "find a setting", "search for a setting"]
+keys = "ctrl+f"
+told = "Opened the search in the settings"
+
+[[do]]
+say = ["import a model", "import an stl", "add a model to the plater"]
+keys = "ctrl+i"
+told = "Opened the box for importing a model"
+
+[[do]]
+say = ["open the plater", "go to the plater", "show the plater"]
+keys = "ctrl+1"
+told = "Opened the plater"
+
+[[do]]
+say = ["open the print settings", "go to print settings", "show the print settings"]
+keys = "ctrl+2"
+told = "Opened the print settings"
+
+[[do]]
+say = ["open the filament settings", "go to filament settings", "show the filament settings"]
+keys = "ctrl+3"
+told = "Opened the filament settings"
+
+[[do]]
+say = ["open the printer settings", "go to printer settings", "show the printer settings"]
+keys = "ctrl+4"
+told = "Opened the printer settings"
+
+[[do]]
+say = ["go to the 3d view", "show the 3d view", "back to the 3d view"]
+keys = "ctrl+5"
+told = "Went to the 3D view"
+
+[[do]]
+say = ["export the g code", "export g code"]
+keys = "ctrl+g"
+told = "Opened the box for exporting the G-code"
+
+[[do]]
+say = ["open the upload queue", "show the upload queue"]
+keys = "ctrl+j"
+told = "Opened the upload queue"

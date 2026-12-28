@@ -59,7 +59,7 @@ def harbor(text):
 def team(text):
     theo, names = [i for i, _, x in rows(text) if x == "Edit"], [x for _, _, x in rows(text)]
     if "Save and close" not in names:
-        return lines(dict(end="Theo is an editor now.")) if re.search("Theo Brandt.{0,12}Editor", text) else lines(dict(on=theo[1], act="click", say="Press Edit, next to Theo."), dict(seen=[dict(shows="Role")]), dict(then=dict(on="Role", role="combobox", act="choose", text="Editor", say="Set Role to Editor.")))
+        return lines(dict(end="Theo is an editor now.")) if re.search(r"Theo Brandt\b.{0,45}\bEditor\b", text, re.S) else lines(dict(on=theo[1], act="click", say="Press Edit, next to Theo."), dict(seen=[dict(shows="Role")]), dict(then=dict(on="Role", role="combobox", act="choose", text="Editor", say="Set Role to Editor.")))
     if "Priya Nair Role" in text: return lines(dict(on=one(text, "Cancel"), act="click", say="Press Cancel.", **(dict(tell="That is Priya's, not Theo's.") if "something else" in text else {})))
     if 'Goal: "remove' in text: return lines(dict(on=one(text, "Remove person"), act="click", say="Press Remove person."))
     if 'combobox "Role" = "Editor"' not in text: return lines(dict(on=one(text, "Role"), act="choose", text="Editor", say="Set Role to Editor."), {}, dict(then=dict(on=one(text, "Save and close"), act="click", say="Press Save and close.")))
@@ -134,7 +134,7 @@ def main():
     points = lambda: [x for _, x, _ in S.host.draw_.points]
     at = lambda label, wait=6: until(lambda: points()[-1:] == [label] and g.lesson.step, wait) and not time.sleep(.05)     # the line comes right after the pointer
     window = lambda: page.Page(None, 0, web.hwnd)
-    def tap(label, nth=0): r = [r for r in window().steady().body if r["label"].startswith(label) and r["role"] != "Text"][nth]; window().tap((r["at"][0] + r["at"][2]) // 2, (r["at"][1] + r["at"][3]) // 2)
+    def tap(label, nth=0): r = [r for r in window().steady().body if r["label"].startswith(label) and r["role"] not in ("Text", "DataItem")][nth]; window().tap((r["at"][0] + r["at"][2]) // 2, (r["at"][1] + r["at"][3]) // 2)
     def fill(i, text): web.js(f"$('{i}').focus();1"); window().chars(text); time.sleep(.15)
 
     def live():

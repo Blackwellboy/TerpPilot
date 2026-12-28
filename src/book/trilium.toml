@@ -1,0 +1,51 @@
+# The same in 0.95 and in the version of today.
+name = "Trilium Notes"
+exe = ["trilium.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/TriliumNext/Trilium/main/packages/trilium-core/src/services/keyboard_actions.ts",
+  "https://raw.githubusercontent.com/TriliumNext/Trilium/v0.95.0/apps/server/src/services/keyboard_actions.ts",
+  "https://raw.githubusercontent.com/TriliumNext/Trilium/main/apps/desktop/electron-forge/forge.config.ts",
+]
+note = "Ctrl+s is the quick search here, not save. With the tree on the left in focus, keys work on the whole note: Delete deletes it, ctrl+x cuts it, ctrl+up and ctrl+down move it, Enter goes to its title. Click into the text before typing. Ctrl+enter runs a code note. A new note comes either next to the current one or inside it: these are two different commands."
+
+[[do]]
+say = ["jump to a note", "go to a note", "find a note"]
+keys = "ctrl+j"
+told = "Opened jump to note"
+
+[[do]]
+say = ["open the quick search", "search my notes", "search all notes"]
+keys = "ctrl+s"
+told = "Went to the quick search"
+
+[[do]]
+say = ["make a new note", "create a new note", "add a new note"]
+keys = "ctrl+o"
+told = "Made a new note after this one"
+
+[[do]]
+say = ["make a child note", "create a child note", "add a note inside this one"]
+keys = "ctrl+p"
+told = "Made a new note inside this one"
+
+[[do]]
+say = ["find in this note", "search in this note", "search this note"]
+keys = "ctrl+f"
+told = "Opened the search in this note"
+
+[[do]]
+say = ["reopen the last tab", "reopen the tab i had"]
+keys = "ctrl+shift+t"
+told = "Opened the last tab again"
+
+[[do]]
+say = ["toggle zen mode", "switch zen mode"]
+keys = "f9"
+told = "Switched zen mode"
+toggle = true
+
+[[do]]
+say = ["show the cheat sheet", "show the keyboard shortcuts"]
+keys = "shift+f1"
+told = "Opened the list of shortcuts"

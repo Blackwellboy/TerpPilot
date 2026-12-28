@@ -1,0 +1,36 @@
+# Only the desktop app: the list these keys come from is about figma.exe, and some of them belong to the browser on the web.
+name = "Figma"
+exe = ["figma.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/microsoft/PowerToys/main/src/modules/ShortcutGuide/ShortcutGuide.Ui/Assets/ShortcutGuide/Manifests/Figma.Figma.en-US.yml"]
+note = "While no text is open, single letters are tools (v move, f frame, t text, r rectangle, o ellipse, p pen, c comment) and digits change the opacity of the selection. Open a text first and look before you type."
+
+[[do]]
+say = ["group these layers", "group the selected layers", "group these objects"]
+keys = "ctrl+g"
+told = "Grouped the selection"
+
+[[do]]
+say = ["ungroup these layers", "ungroup the selection", "ungroup this group"]
+keys = "ctrl+shift+g"
+told = "Ungrouped the selection"
+
+[[do]]
+say = ["frame the selection", "put a frame around this", "wrap this in a frame"]
+keys = "ctrl+alt+g"
+told = "Put a frame around the selection"
+
+[[do]]
+say = ["create a component", "make this a component", "turn this into a component"]
+keys = "ctrl+alt+k"
+told = "Made a component of the selection"
+
+[[do]]
+say = ["rename this layer", "rename the selected layer", "rename these layers"]
+keys = "ctrl+r"
+told = "Opened the name of the selection"
+
+[[do]]
+say = ["place an image", "insert an image"]
+keys = "ctrl+shift+k"
+told = "Opened the choice of an image"

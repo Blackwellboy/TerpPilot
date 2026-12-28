@@ -1,13 +1,20 @@
 """Stand-ins for the programs TerpPilot talks to, each a real process that can be made to fail: the driver, Claude Code and Codex. Used by soak_test.py.
 
-    python lab/standin.py driver|claude|codex FILE      FILE says how it behaves right now: {"claude": "ok", "steps": [...], ...}
+    python lab/standin.py driver|claude|codex FILE      FILE says how it behaves right now: {"claude": "ok", "steps": [...], "write": {"words in the question": "what it answers to that"}, ...}
 
     claude   ok | offline (keeps trying, as the real one does) | drops (answers with a connection error) | limit | out (signed out) | dies | dies once | half (writes one step, then goes offline)
     driver   ok | dies | hangs | click (dies of that one)     codex   ok | drops (the open call ends) | dies
 """
-import json, msvcrt, os, sys, time
-KIND, FILE = sys.argv[1], sys.argv[2]
+import json, msvcrt, os, sys, threading, time
+KIND, FILE = sys.argv[-2:]
 FAILS = dict(drops="API Error: Unable to connect to API (ConnectionRefused)", limit="You've hit your limit · resets 3pm (Europe/Berlin)", out="Not logged in · Please run /login")
+
+
+def follow(owner):
+    # Even a hung driver or a reader whose mode file was removed must leave with its test.
+    import _winapi as win
+    win.WaitForSingleObject(owner, win.INFINITE)
+    os._exit(0)
 
 
 def now():
@@ -38,7 +45,7 @@ def claude():
         if how.startswith("dies"): os._exit(3)
         if how in FAILS: out(type="result", is_error=True, result=FAILS[how]); continue
         rest = say.get("steps", [])[1:] if "already ran" in text else say.get("steps", [])
-        said = "ok" if "Warm up" in text else "\n".join(json.dumps(s) for s in rest or [dict(do="answer", say="Fine.")]); write(said); out(type="result", is_error=False, result=said)
+        said = "ok" if "Warm up" in text else next((x for k, x in say.get("write", {}).items() if k in text), None) or "\n".join(json.dumps(s) for s in rest or [dict(do="answer", say="Fine.")]); write(said); out(type="stream_event", event=dict(type="message_stop")); out(type="result", is_error=False, result=said)
 
 
 def driver():
@@ -55,7 +62,6 @@ def driver():
 
 
 def codex():
-    import threading
     calls = set()
     def watch():
         while True:
@@ -75,4 +81,6 @@ def codex():
 
 
 sys.stdout.reconfigure(encoding="utf-8"); sys.stdin.reconfigure(encoding="utf-8")
+if len(sys.argv) == 4:
+    threading.Thread(target=follow, args=(int(sys.argv[1]),), daemon=True).start()
 dict(claude=claude, driver=driver, codex=codex)[KIND]()

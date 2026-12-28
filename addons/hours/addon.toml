@@ -1,0 +1,44 @@
+name = "hours"
+about = "Counts how long each program was in front, so that you can ask where your time went. It begins only after you say \"count my hours\" and then yes. It keeps the program's name and the time per day, for 30 days at most, and no titles, addresses or pictures. It counts nothing while you are away or the PC is locked, and nothing in private windows or programs you told TerpPilot never to look at."
+author = "TerpPilot"
+version = "1.0"
+
+# windows: only to ask TerpPilot whether the window in front is one it leaves alone. programs: Windows itself says which program that is (front.py).
+# private: how long you were where stays out of the logs. The model still reads it when it plans the answer.
+may = ["windows", "programs", "private"]
+
+[[try]]
+say = "How long was I in Excel today?"
+do = "hours"
+
+[[try]]
+say = "Where did my time go today?"
+do = "hours"
+
+[[try]]
+say = "Which program did I use the most this week?"
+do = "hours"
+
+[[try]]
+say = "Start counting my hours."
+do = "hours"
+
+[[try]]
+say = "Forget the hours you counted in Discord."
+do = "hours"
+
+[[try]]
+say = "How long is left on the timer?"
+do = ""
+
+[[try]]
+say = "How long is this video?"
+do = ""
+
+[[try]]
+say = "Open Excel."
+do = ""
+
+[[try]]
+say = "Forget the last hour."
+do = ""

@@ -50,10 +50,10 @@ def number(window, label, role="Button", last=False):
 
 D = None
 try:
-    threading.Thread(target=http.server.ThreadingHTTPServer(("127.0.0.1", 47748), Serve).serve_forever, daemon=True).start()
-    p, hwnd = lc.start(hands, "http://127.0.0.1:47748/"); time.sleep(2)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Serve); threading.Thread(target=server.serve_forever, daemon=True).start(); at = f"127.0.0.1:{server.server_port}/"      # any free port: another lane may run this at the same moment
+    p, hwnd = lc.start(hands, "http://" + at); time.sleep(2)
     P = page.Page(hands, p.pid, hwnd); P.app = "chrome.exe"; time.sleep(1); P.read()
-    tab = lc.Tab(next(x for x in lc.pages() if "47748" in x["url"])["webSocketDebuggerUrl"]); did = lambda: tab.js("did.splice(0).join()") or ""
+    tab = lc.Tab(next(x for x in lc.pages() if at in x["url"])["webSocketDebuggerUrl"]); did = lambda: tab.js("did.splice(0).join()") or ""
     press = lambda label, role="Button", last=False: dict(do="click", id=number(P.read(), label, role, last))
     for name, step, want, does, extra in [
             ("OK in a dialog", lambda: press("OK"), "Press OK: Delete the album Summer?", "deleted", {}), ("an icon without a name, under a message", lambda: press(""), 'Press a button without a name: "On my way"', "sent", dict(typed=("Message Priya", "On my way"))),

@@ -1,0 +1,45 @@
+name = "define"
+about = "Says what a word means, gives words that mean the same, and spells it, from Wiktionary (en.wiktionary.org). That site gets only the word itself, four words at most: never a sentence. It says up to three of the meanings that Wiktionary lists, shortened, and they are not always the commonest. The texts are by Wiktionary's authors, under CC BY-SA 4.0 (creativecommons.org/licenses/by-sa/4.0)."
+author = "TerpPilot"
+version = "0.1"
+
+may = ["sites"]
+
+# Two addresses there, both only read: /api/rest_v1/page/definition/WORD for meanings, and /w/rest.php/v1/page/WORD for the synonyms.
+[sites]
+"en.wiktionary.org" = {}
+
+[options]
+language = {is = "English", about = "Which language the words you ask about are in. They are always explained in English", one_of = ["English", "German", "French", "Spanish", "Italian", "Portuguese", "Dutch", "Swedish", "Polish", "Latin"]}
+
+[[try]]
+say = "What does ephemeral mean?"
+do = "define"
+
+[[try]]
+say = "I need a better word than happy, what else could I say?"
+do = "define"
+
+[[try]]
+say = "Is necessary written with one c or two?"
+do = "define"
+
+[[try]]
+say = "My teacher called me gregarious. Is that an insult? Look the word up."
+do = "define"
+
+[[try]]
+say = "What does this mean?"
+do = ""
+
+[[try]]
+say = "What does the error on my screen mean?"
+do = ""
+
+[[try]]
+say = "Turn on spell check in this document."
+do = ""
+
+[[try]]
+say = "What does Robin mean by that last message?"
+do = ""

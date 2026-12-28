@@ -1,0 +1,12 @@
+source: google-gemini/gemini-cli, packages/cli/src/ui snapshots, December 2026; put together from several of them
+title: ✦  Working… (shop)
+----
+ > what is in here
+
+ ⠏ Thinking about the files (esc to cancel, 5s)
+                                                                                    ? for shortcuts
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ > ▓  Type your message or @path/to/file
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ workspace (/directory)                                               sandbox              /model
+ ~/project/foo/bar                                                    no sandbox           gemini-pro

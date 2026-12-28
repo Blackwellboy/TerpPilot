@@ -1,0 +1,66 @@
+name = "GitHub Desktop"
+exe = ["githubdesktop.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/github/docs/main/content/desktop/overview/github-desktop-keyboard-shortcuts.md",
+  "https://raw.githubusercontent.com/desktop/desktop/development/app/src/main-process/menu/build-default-menu.ts",
+]
+note = "Every button works on the current repository and branch, shown at the top: check them first. In the summary or description field ctrl+enter commits. ctrl+p pushes and ctrl+shift+p pulls."
+
+[[do]]
+say = ["toggle the repository list", "switch to another repository"]
+keys = "ctrl+t"
+told = "Toggled the list of repositories"
+toggle = true
+
+[[do]]
+say = ["toggle the branch list", "switch to another branch"]
+keys = "ctrl+b"
+told = "Toggled the list of branches"
+toggle = true
+
+[[do]]
+say = ["show my changes", "show the changes", "go to the changes"]
+keys = "ctrl+1"
+told = "Showed the changes"
+
+[[do]]
+say = ["show the history", "show the commit history", "go to the history"]
+keys = "ctrl+2"
+told = "Showed the history"
+
+[[do]]
+say = ["go to the commit message", "go to the commit summary"]
+keys = "ctrl+g"
+told = "Went to the commit summary"
+
+[[do]]
+say = ["create a new branch", "make a new branch"]
+keys = "ctrl+shift+n"
+told = "Opened the box for a new branch"
+
+[[do]]
+say = ["compare to a branch", "compare to another branch", "compare branches"]
+keys = "ctrl+shift+b"
+told = "Opened the list to compare with a branch"
+
+[[do]]
+say = ["clone a repository", "clone a repo"]
+keys = "ctrl+shift+o"
+told = "Opened the box to clone a repository"
+
+[[do]]
+say = ["add a local repository", "add a local repo"]
+keys = "ctrl+o"
+told = "Opened the box to add a local repository"
+
+[[do]]
+say = ["create a new repository", "make a new repository"]
+keys = "ctrl+n"
+told = "Opened the box for a new repository"
+
+[[do]]
+say = ["toggle the stashed changes"]
+keys = "ctrl+h"
+told = "Toggled the stashed changes"
+toggle = true

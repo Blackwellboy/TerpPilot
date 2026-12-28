@@ -52,7 +52,8 @@ REF = re.compile(r"(?:('[^']+'|\w+)!)?\$?([A-Z]{1,3})\$?(\d+)(?::\$?([A-Z]{1,3})
 
 
 class Sheet(Thing):
-    ProtectContents = False
+    ProtectContents, FilterMode, Visible = False, False, -1
+    ThemeError = None                         # in-memory controls for Excel's non-theme colour errors
     def __init__(self, book, name): self.book, self.Name, self.raw, self.looks, self.Sort = book, name, {}, {}, Sort(self)
     def Range(self, at):
         a = re.fullmatch(r"([A-Z]*)(\d*)(?::([A-Z]*)(\d*))?", at); x, y, x2, y2 = a.groups()
@@ -71,7 +72,10 @@ class Sheet(Thing):
             return repr(vs) if m[4] else repr(vs[0] if vs[0] is not None else 0)
         text = re.sub(r'"[^"]*"|' + REF.pattern, lambda m: m[0] if m[0][0] == '"' else one(m), v[1:])
         nums = lambda *a: [x for y in a for x in (y if isinstance(y, list) else [y]) if isinstance(x, (int, float))]
-        try: return eval(text, {"__builtins__": {}}, dict(SUM=lambda *a: float(sum(nums(*a))), IF=lambda q, a, b: a if q else b))
+        def subtotal(kind, values):
+            if kind != 9: raise ValueError(kind)
+            return float(sum(nums(values)))
+        try: return eval(text, {"__builtins__": {}}, dict(SUM=lambda *a: float(sum(nums(*a))), SUBTOTAL=subtotal, COUNT=lambda *a: float(len(nums(*a))), IF=lambda q, a, b: a if q else b))
         except ZeroDivisionError: return -2146826281
         except Exception: return -2146826259
     def shift(self, first, n, rows):
@@ -90,12 +94,26 @@ class Look(Thing):
     """Font and Interior: one value for all cells, or nothing where they differ."""
     def __init__(self, cells, part): self.__dict__.update(cells=cells, part=part)
     def __getattr__(self, k):
-        if k.startswith("_") or k not in ("Bold", "Italic", "Underline", "Color", "Size", "ColorIndex"): raise AttributeError(k)
-        return self.cells.one(self.part + k, dict(Bold=False, Italic=False, Underline=-4142, Color=0, Size=11.0, ColorIndex=-4142).get(k))
+        defaults = dict(Bold=False, Italic=False, Underline=-4142, Color=0, Size=11.0, ColorIndex=-4105 if self.part == "Font" else -4142, ThemeColor=0, TintAndShade=0.)
+        if self.part == "Fill":
+            defaults.update(Pattern=-4142, PatternColor=0, PatternColorIndex=-4105, PatternThemeColor=0, PatternTintAndShade=0.)
+        if k not in defaults: raise AttributeError(k)
+        value = self.cells.one(self.part + k, defaults[k])
+        if k in ("ThemeColor", "PatternThemeColor") and not value and self.cells.s.ThemeError:
+            raise pythoncom.com_error(*self.cells.s.ThemeError)
+        return value
     def __setattr__(self, k, v):
         if k == "_com_": self.__dict__[k] = v; return
         self.cells.all(self.part + k, v)
-        if self.part == "Fill" and k == "Color": self.cells.all("FillColorIndex", 3)
+        if self.part == "Fill":
+            if k in ("Color", "ThemeColor") and self.Pattern == -4142: self.cells.all("FillPattern", 1)
+            if k == "ColorIndex" and v == -4142: self.cells.all("FillPattern", -4142)
+        part = self.part
+        if k.startswith("Pattern"): part, k = part + "Pattern", k[7:]
+        if k in ("Color", "ThemeColor"): self.cells.all(part + "ColorIndex", 3)
+        if k in ("Color", "ColorIndex"): self.cells.all(part + "ThemeColor", 0)
+        if k in ("Color", "ColorIndex", "ThemeColor"): self.cells.all(part + "TintAndShade", 0.)
+        if k == "ThemeColor": self.cells.all(part + "Color", self.cells.s.book.Theme.ThemeColorScheme.Colors(v).RGB)
 
 
 class Cells(Thing):
@@ -139,14 +157,31 @@ class Cells(Thing):
             r, x, r2, x2 = new
     @property
     def EntireColumn(self): return self
+    @property
+    def EntireRow(self): return bag(Hidden=False)
     def AutoFit(self): return True
     def Select(self): self.s.book.RangeSelection = self; return True
     def Insert(self): r, x, r2, x2 = self.box; rows = x2 == 16384; self.s.shift(r if rows else x, (r2 - r if rows else x2 - x) + 1, rows)
     def Delete(self): r, x, r2, x2 = self.box; rows = x2 == 16384; self.s.shift(r if rows else x, -((r2 - r if rows else x2 - x) + 1), rows)
 
 
+def moved_formula(formula, delta):
+    """Translate relative rows of A1 references, keeping $-fixed rows and quoted text."""
+    def change(m):
+        ref = m[0]
+        for group in (5, 3):       # the end of a range first, so offsets stay valid
+            if m[group] and m.string[m.start(group) - 1] != "$":
+                row = int(m[group]) + delta
+                if not 1 <= row <= 1048576:
+                    return "#REF!"
+                ref = ref[:m.start(group) - m.start()] + str(row) + ref[m.end(group) - m.start():]
+        return ref
+    return re.sub(r'"(?:[^"]|"")*"|' + REF.pattern, change, formula)
+
+
 class Sort(Thing):
     Header = 0
+    Translate = True
     def __init__(self, s): self.__dict__.update(s=s, by=[], where=None); self.SortFields = bag(Clear=lambda: self.by.clear(), Add=lambda key, on, order: self.by.append((key, order)) or True)
     def SetRange(self, r): self.where = r
     def Apply(self):
@@ -156,6 +191,9 @@ class Sort(Thing):
         for new, a in enumerate(rows, r):
             for b in range(x, x2 + 1):
                 for store, was in ((self.s.raw, old), (self.s.looks, look)): store.pop((new, b), None); (a, b) in was and store.__setitem__((new, b), was[a, b])
+                v = old.get((a, b))
+                if self.Translate and new != a and isinstance(v, str) and v.startswith("="):
+                    self.s.raw[new, b] = moved_formula(v, new - a)
 
 
 class Sheets(Thing):
@@ -167,7 +205,10 @@ class Sheets(Thing):
 
 class Book(Thing):
     """The workbook, and also its window."""
-    def __init__(self): self.Worksheets = Sheets(self); self.Parent = self; self.ActiveSheet = Sheet(self, "Data"); self.Worksheets.all.append(self.ActiveSheet); self.RangeSelection = Cells(self.ActiveSheet, 1, 1, 1, 1); self.Application = App()
+    def __init__(self):
+        palette = {i: bag(RGB=0x224400 + i) for i in range(1, 13)}
+        self.Theme = bag(ThemeColorScheme=bag(Colors=palette.__getitem__))
+        self.Worksheets = Sheets(self); self.Parent = self; self.ActiveSheet = Sheet(self, "Data"); self.Worksheets.all.append(self.ActiveSheet); self.RangeSelection = Cells(self.ActiveSheet, 1, 1, 1, 1); self.Application = App()
     def sheet(self, name): return next(s for s in self.Worksheets.all if s.Name.casefold() == name.casefold())
 class App(Thing):
     WorksheetFunction = bag(CountA=lambda r: sum(k in r.s.raw for k in r.keys()))

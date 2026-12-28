@@ -133,7 +133,10 @@ def addons():
     check("one letter changed: it stays off, and he is told which file", "addon.py changed since you switched it on" in h.failed.get("notes", "") and any("addon.py changed" in str(c.get("text")) for c in s.cards), (h.failed, s.cards))
     (f / "addon.py").write_text(text, "utf-8"); (f / "helper.ps1").write_text("echo two", "utf-8"); h = start(s, "notes"); check("so does a script beside it, that no check reads", "helper.ps1 changed" in h.failed.get("notes", ""), h.failed)
     (f / "helper.ps1").write_text("echo one", "utf-8"); (f / "new.exe").write_bytes(b"MZ"); h = start(s, "notes"); check("and a file that came to it", "new.exe changed" in h.failed.get("notes", ""), h.failed)
-    (f / "new.exe").unlink(); (f / "__pycache__").mkdir(); (f / "__pycache__" / "x.txt").write_text("x"); h = start(s, "notes"); check("as it was: it starts again", on(h, "notes"), h.failed)
+    (f / "new.exe").unlink(); (f / "__pycache__").mkdir(); (f / "__pycache__" / "addon.cpython-311.pyc").write_text("x"); h = start(s, "notes"); check("as it was: it starts again, and Python's own copy of a file is no change", on(h, "notes"), h.failed)
+    for x in ("x.js", "gone.cpython-311.pyc", "addon.txt"):
+        (f / "__pycache__" / x).write_text("x"); h = start(s, "notes"); check(f"anything else among Python's own copies counts: {x}", f"{x} changed" in h.failed.get("notes", ""), h.failed); (f / "__pycache__" / x).unlink()
+    start(s, "notes")
     kept = s.data / "addons-read.json"; was = kept.read_text("utf-8"); kept.write_text(was[:40], "utf-8"); h = start(s, "notes"); check("the list is damaged: off, and not taken as it is", "nobody knows" in h.failed.get("notes", ""), h.failed)
     put("other"); extras.switch(s.data, "other", extras.prints(ADD / "other")); h = start(s, "notes", "other"); check("another one switched on after that does not wave it through", on(h, "other") and "nobody knows" in h.failed.get("notes", ""), h.failed); kept.write_text(was, "utf-8")
     # a compiled copy with the right date is what Python would run in place of the file that was read
@@ -145,7 +148,7 @@ def addons():
     f = put("goes", "from .part import x; return x()"); (f / "part.py").write_text("def x(): return 'one'\n", "utf-8"); got = {}; s.host.fill(got, (), setup("goes")); x = got["goes"]
     (f / "part.py").write_text("def x(): return 'two'\n", "utf-8"); w = said(lambda: x.serve(dict(do="goes"), None)); check("changed while it is on: it does nothing any more, and says why", "changed while it was on" in w and "Switch it on again" in w, w)
     w = said(lambda: x.real.serve({}, None)); check("nor does a thread of its own get the new file", "changed after it was read" in w, w)
-    (f / "part.py").write_text("def x(): return 'one'\n", "utf-8"); check("and with the old file it goes on", said(lambda: x.serve(dict(do="goes"), None)) == "one")
+    (f / "part.py").write_text("def x(): return 'one'\n", "utf-8"); check("with the old file back it stays off as well, until he switches it on again", "Switch it on again" in said(lambda: x.serve(dict(do="goes"), None)) and x.ended)
     n = 40; t = time.perf_counter(); [extras.prints(f) for _ in range(n)]; print(f"     reading its files again takes {1000 * (time.perf_counter() - t) / n:.1f} ms for {len(extras.prints(f))} files")
 
 
@@ -205,6 +208,11 @@ def programs():
     card = answers(s, False); r = curl(fake); c = card()
     check("a program that calls itself Claude Code: the card has its file's name and place, and it is not let in", c and c["who"] == "Claude Code.exe" and str(fake) in c["by"] and "no maker's signature" in c["by"] and r["status"] == "declined", (c, r))
     check("what it calls itself stands there as what it says", "It calls itself \u201cClaude Code\u201d" in c["by"], c["by"])
+    for exe, claim in (("Hermes.exe", "T3 Code"), ("T3 Code.exe", "Hermes Agent")):
+        guest = program(exe)
+        card = answers(s, False); r = curl(guest, who=claim); c = card()
+        check(f"{exe}: the program on the card comes from Windows, not its claim", c and c["who"] == exe and str(guest) in c["by"]
+              and f"It calls itself \u201c{claim}\u201d" in c["by"] and r["status"] == "declined" and not s.outside.book(), (c, r))
     s.cards.clear(); r = curl(fake); check("after a no it does not get to ask again at once", r["status"] == "declined" and not s.cards, (r, s.cards))
     server.set(agents=False); server.set(agents=True); key = outside.key(s.data)
     card = answers(s, True, fake.name); r = curl(fake); c = card(); check("switched off and on he is asked anew, and a yes lets it in", c and r == dict(r, status="done", say="seen"), (c, r))
@@ -229,7 +237,7 @@ def programs():
     check("through terppilot.py: the script behind it", c and c["who"] == "nightly.py" and str(py) in c["by"] and "It calls itself \u201cCodex\u201d" in c["by"] and r.startswith("done. seen"), (c, r))
     s.cards.clear(); r = run(py, APP / "terppilot.py", "look"); check("and the same script comes in without a question", "done. seen" in r and not s.cards, r)
     py.write_text(py.read_text("utf-8") + "# changed\n", "utf-8"); card = answers(s, False); r = run(py, APP / "terppilot.py", "look"); check("not when it has changed", card() and "declined" in r, r)
-    cmd = HOME / "shell.cmd"; cmd.write_text(f'@"{sys.executable}" "{APP / "terppilot.py"}" look --as "TerpPilot"\n', "utf-8"); s.outside.nos.clear(); py2 = HOME / "maker.py"; py2.write_text(f"import subprocess; print(subprocess.run(['cmd', '/c', r'{cmd}'], capture_output=True, text=True).stdout)", "utf-8")
+    cmd = HOME / "shell.cmd"; cmd.write_text(f'@chcp 65001 >nul\n@"{sys.executable}" "{APP / "terppilot.py"}" look --as "TerpPilot"\n', "utf-8"); s.outside.nos.clear(); py2 = HOME / "maker.py"; py2.write_text(f"import subprocess; print(subprocess.run(['cmd', '/c', r'{cmd}'], capture_output=True, text=True).stdout)", "utf-8")
     card = answers(s, False); run(py2); c = card(); check("past a command window in between", c and c["who"] == "maker.py", c)
     far = HOME / "elsewhere"; far.mkdir(); shutil.copy(APP / "terppilot.py", far); shutil.copy(py2, HOME / "maker2.py"); (HOME / "maker2.py").write_text(f"import subprocess; print(subprocess.run([r'{sys.executable}', r'{far / 'terppilot.py'}', 'look'], capture_output=True, text=True).stdout)", "utf-8")
     card = answers(s, False); run(HOME / "maker2.py"); c = card(); check("a copy of terppilot.py only passes on as well", c and c["who"] == "maker2.py", c)
@@ -260,16 +268,42 @@ def callers_key(exe):
 
 
 def asyncio_mcp(s, answers):
-    """As MCP: this test starts the server, so it is this test that is asked about, although it says claude-code."""
+    """This test starts the MCP server, so it is this test that is asked about, whatever name the client supplies."""
     import asyncio
     from mcp import ClientSession, StdioServerParameters, types
     from mcp.client.stdio import stdio_client
-    async def go():
-        how = StdioServerParameters(command=sys.executable, args=[str(APP / "terppilot.py"), "mcp"], env=dict(os.environ))
-        async with stdio_client(how) as (r, w), ClientSession(r, w, client_info=types.Implementation(name="claude-code", version="1")) as c:
-            await c.initialize(); return (await c.call_tool("look", {})).content[0].text
-    card = answers(s, True, "callers test.py"); r = asyncio.run(go()); c = card()
+    import terppilot
+    from unittest.mock import patch
+
+    async def go(claim, *, verify=False):
+        command, args = sys.executable, [str(APP / "terppilot.py"), "mcp"]
+        env = dict(os.environ)
+        if claim in ("hermes-agent", "t3-code"):
+            # The host inherited the wrong installation. The approved link
+            # must still reach this session and use its own instance's key.
+            command, args = terppilot.bridge(s.data)
+            env.update(TERPPILOT_DATA=str(HOME / "other"), TERPPILOT_PORT=str(port()))
+        how = StdioServerParameters(command=command, args=args, env=env)
+        async with stdio_client(how) as (r, w), ClientSession(r, w, client_info=types.Implementation(name=claim, version="1")) as c:
+            await c.initialize()
+            if verify:
+                return [(await c.call_tool("check", dict(name="Build", shows=state))).content[0].text
+                        for state in ("Ready", "Running")]
+            return (await c.call_tool("look", {})).content[0].text
+    for claim in ("hermes-agent", "t3-code"):
+        card = answers(s, False, "callers test.py"); r = asyncio.run(go(claim)); c = card()
+        check(f"MCP clientInfo {claim} grants no access", c and c["who"] == "callers test.py" and f"It calls itself \u201c{claim}\u201d" in c["by"] and "declined" in r, (c, r))
+        s.outside.nos.clear()      # same test process, fresh decision
+    card = answers(s, True, "callers test.py"); r = asyncio.run(go("claude-code")); c = card()
     check("an MCP client that says claude-code is shown as what it is", c and c["who"] == "callers test.py" and "It calls itself \u201cClaude Code\u201d" in c["by"] and "done. seen" in r, request_status(s, c, r.partition(".")[0]))
+    # Same approved process, now with a different self-reported name. Only
+    # the window is synthetic. Windows still identifies the caller over HTTP.
+    window = Fake(app="practice.exe", text="Build", rows={1: dict(role="Edit", label="Build", value="Ready")},
+                  look=lambda: None, describe=lambda: "Build status")
+    with patch.object(s.outside, "window", return_value=window):
+        yes, no = asyncio.run(go("hermes-agent", verify=True))
+    check("the linked instance checks the practice window in spite of the inherited profile",
+          yes.startswith("done. Yes.") and no.startswith("done. No.") and '"value": "Ready"' in yes, (yes, no))
 
 
 def windows():

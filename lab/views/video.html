@@ -1,0 +1,52 @@
+<!doctype html><meta charset="utf-8"><title>A video editor</title>
+<style>
+:root{--bg:#cfcfd2;--fg:#3a3a40;--line:#b0b0b6;--deep:#bfbfc4;--box:#dadade;--on:#a9b4c6;--dim:#74747c;--blue:#7f9cc4;--green:#85b093;--rose:#b58fae}
+.dark{--bg:#232327;--fg:#b4b4bc;--line:#111114;--deep:#1b1b1e;--box:#1a1a1d;--on:#3a4658;--dim:#77777f;--blue:#38527a;--green:#2f5c42;--rose:#6a4466}
+body{margin:0;background:var(--line);color:var(--fg);font:10px "DejaVu Sans",sans-serif;width:1000px;height:640px;overflow:hidden;position:relative;white-space:nowrap}
+body>div{position:absolute;box-sizing:border-box;background:var(--bg)}svg{display:block;flex:none}
+.row{display:flex;align-items:center;gap:4px}
+.top{left:0;top:0;width:1000px;height:24px;padding:0 6px}.top .menu{padding:5px 6px}.pages{margin:0 auto;display:flex;gap:16px}.pages span{padding:5px 4px;color:var(--dim)}.pages .now{color:var(--fg);box-shadow:inset 0 -2px var(--blue)}
+.go{background:var(--blue);padding:3px 11px;border-radius:9px;color:var(--fg);font-size:9px}
+.bin{left:0;top:25px;width:268px;height:301px}.see{left:269px;top:25px;width:458px;height:301px}.look{left:728px;top:25px;width:272px;height:301px}.time{left:0;top:327px;width:1000px;height:313px;overflow:hidden}
+.head{display:flex;align-items:center;height:22px;border-bottom:1px solid var(--line);padding:0 6px;gap:12px;font-size:9px}.head>span:not(.tool){padding:5px 2px;color:var(--dim)}.head .now{color:var(--fg)!important;box-shadow:inset 0 -2px var(--dim)}.head .tool{margin-left:auto}
+.tool{display:flex;align-items:center;justify-content:center;width:20px;height:18px;border-radius:2px;flex:none}.on{background:var(--on)}
+.field,.list{box-sizing:border-box;height:16px;line-height:14px;border:1px solid transparent;background:var(--box);border-radius:2px;padding:0 4px;display:inline-flex;justify-content:space-between;align-items:center;flex:none;font-size:9px}
+.label{color:var(--dim);font-size:9px}
+.tick{display:inline-flex;align-items:center;gap:4px;font-size:9px}.tick i{width:9px;height:9px;border:1px solid var(--dim);border-radius:2px}
+.slider{position:relative;height:12px;display:inline-block;flex:none}.slider i{position:absolute;left:0;right:0;top:5px;height:2px;background:var(--dim)}.slider b{position:absolute;top:2px;width:7px;height:7px;border-radius:4px;background:var(--fg)}
+.clips{display:grid;grid-template-columns:repeat(3,78px);gap:7px 6px;padding:7px 9px}.clips>span{font-size:8px;text-align:center}.clips i{display:block;height:44px;margin-bottom:3px;border:1px solid var(--line)}
+.show{margin:7px auto 0;width:396px;height:223px;background:linear-gradient(#54718c,#c8a37c 62%,#3d4538 63%,#59634a)}
+.prop{display:flex;align-items:center;gap:5px;height:20px;padding:0 6px}.prop .label{width:54px}.prop .label.s{width:auto}
+.sect{display:flex;align-items:center;gap:5px;height:20px;padding:0 4px;background:var(--deep);border-top:1px solid var(--line)}.sect .fill{flex:1}
+.ruler{position:absolute;left:136px;top:26px;width:864px;height:18px;background:var(--deep);font-size:8px;color:var(--dim)}.ruler span{position:absolute;top:2px;padding-left:3px;border-left:1px solid var(--dim);height:16px}
+.track{position:absolute;left:0;width:1000px;border-bottom:1px solid var(--line);display:flex}.track .hd{width:135px;border-right:1px solid var(--line);display:flex;align-items:center;gap:1px;background:var(--bg)}.track .hd>.id{width:20px;height:16px;line-height:16px;text-align:center;font-size:9px;border:1px solid var(--line);margin:0 3px;background:var(--on)}
+.track .hd .tool{width:18px}.lane{position:relative;flex:1;background:var(--deep)}
+.clip{position:absolute;top:1px;bottom:1px;border:1px solid var(--line);box-sizing:border-box;font-size:8px;overflow:hidden;border-radius:2px}.clip span{position:absolute;left:4px;top:2px}.clip svg{position:absolute;left:0;bottom:0}
+.playhead{position:absolute;left:430px;top:26px;width:1px;height:287px;background:#d0563f}.playhead i{position:absolute;left:-5px;top:0;border:5px solid transparent;border-top:8px solid #d0563f}
+</style>
+<div class="row top"></div><div class="bin"></div><div class="see"></div><div class="look"></div><div class="time"></div>
+<script src="painted.js"></script><script>
+put(".top", ["File", "Edit", "Trim", "Clip", "Mark", "View"].map(t => text(t, "menu")).join("") + `<span class="pages">${text("Media")}${text("Cut")}${text("Edit", "now")}${text("Color")}${text("Audio")}</span>` + tool("undo", "undo") + tool("redo", "redo") + `<span class="go" data-is="Button">Export</span>`)
+const shot = (name, a, b, on = "") => `<span class="${on}" data-is="Button" data-name="${name}"><i style="background:linear-gradient(${a},${b})"></i>${name}</span>`
+put(".bin", `<div class="head">${text("Project", "now")}${text("Effects")}${text("Titles")}${tool("more", "bin menu", "", 12)}</div><div class="row" style="padding:5px 9px 0">${tool("folder", "new bin", "", 12)}${tool("plus", "import media", "", 12)}<span class="field" style="width:118px;color:var(--dim)" data-is="Edit" data-name="Search clips">Search clips</span>${tool("more", "list view", "", 12)}${tool("array", "thumbnail view", "on", 12)}</div>
+<div class="clips">${shot("A001_harbor", "#7795ab", "#4f5b57", "on")}${shot("A002_boats", "#8fa3a8", "#5b6b78")}${shot("A003_market", "#b28e68", "#5f4a3c")}${shot("B001_talk", "#6d6157", "#3d3733")}${shot("B002_talk", "#75685c", "#403a35")}${shot("drone_pier", "#9fb4bf", "#6d7c60")}${shot("title_card", "#3b3f52", "#2b2e3c")}${shot("grain_16mm", "#6f6f6f", "#5c5c5c")}${shot("logo_end", "#4a5f6d", "#364650")}</div>`)
+put(".see", `<div class="head">${text("Program: harbor_cut_04", "now")}${text("Source: A002_boats")}${tool("gear", "monitor settings", "", 12)}</div><div class="show"></div>
+<div class="row" style="padding:6px 10px 0"><span class="field" style="width:66px" data-is="Edit" data-name="">00:01:12:08</span>${list("Fit", 48)}<span style="flex:1"></span>${tool("markin", "mark in", "", 12)}${tool("markout", "mark out", "", 12)}${tool("first", "go to start", "", 12)}${tool("back", "step back", "", 12)}${tool("play", "play", "", 13)}${tool("forward", "step forward", "", 12)}${tool("last", "go to end", "", 12)}${tool("loop", "loop", "", 12)}${tool("camera", "export frame", "", 12)}<span style="flex:1"></span>${list("1/2", 42)}<span class="label">00:04:37:21</span></div>`)
+const sect = (name, on) => `<div class="sect">${tool("down", "fold " + name, "", 10)}${tick(name, on)}<span class="fill"></span>${tool("undo", "reset " + name, "", 11)}</div>`
+const prop = (name, ...v) => `<div class="prop"><span class="label">${name}</span>${v.join("")}<span style="flex:1"></span>${tool("key", "keyframe " + name, "", 9)}</div>`
+const pair = (name, a, b) => prop(name, `<span class="label s">X</span>${field(name + " X", a, 58)}<span class="label s">Y</span>${field(name + " Y", b, 58)}`)
+put(".look", `<div class="head">${text("Video", "now")}${text("Audio")}${text("Speed")}${text("Info")}${tool("more", "inspector menu", "", 12)}</div>` + sect("Transform", 1) + pair("Position", "960.0", "540.0") + pair("Zoom", "1.120", "1.120") + prop("Rotation", slider("Rotation", .5, 96), field("Rotation", "0.0°", 46)) + pair("Anchor", "0.0", "0.0") + sect("Cropping", 0) + prop("Left", slider("Left", 0, 96), field("Left", "0 px", 46)) + prop("Softness", slider("Softness", .3, 96), field("Softness", "12 px", 46)) + sect("Composite", 1) + `<div class="prop"><span class="label">Mode</span>${list("Normal", 146)}</div>` + prop("Opacity", slider("Opacity", .9, 96), field("Opacity", "91.0%", 46)))
+put(".time", `<div class="row" style="height:26px;padding:0 6px">${tool("path", "select tool", "on")}${tool("razor", "blade tool")}${tool("slip", "slip tool")}${tool("hand", "hand tool")}${tool("type", "text tool")}<span style="width:14px"></span>${tool("magnet", "snapping", "on")}${tool("link", "linked selection")}${tool("pin", "add marker")}<span style="width:14px"></span>${tick("Ripple", 1)}${tick("Follow playhead", 0)}<span style="flex:1"></span>${tool("sound", "mute output")}${slider("volume", .7, 70)}<span style="width:20px"></span>${slider("timeline zoom", .35, 90)}</div>
+<div class="ruler">${[0, 1, 2, 3, 4, 5, 6, 7].map(i => `<span style="left:${i * 110}px">00:0${Math.floor(i / 2)}:${i % 2 ? "30" : "00"}:00</span>`).join("")}</div>`)
+const wave = (wide, high) => { let d = ""; for (let x = 0; x < wide; x += 2) { const v = 1 + Math.abs(Math.sin(x * .37) * Math.sin(x * .051 + 1)) * high / 2; d += `M${x} ${high / 2 - v}V${high / 2 + v}` } return `<svg width="${wide}" height="${high}" stroke="currentColor" opacity=".45"><path d="${d}"/></svg>` }
+let y = 45
+const track = (id, high, color, clips) => { const v = id[0] == "V"
+  put(".time", `<div class="track" style="top:${y}px;height:${high}px"><div class="hd"><span class="id" data-is="Button">${id}</span>${tool("lock", "lock " + id, "", 10)}${v ? tool("eye", "show " + id, "", 11) + tool("link", "sync " + id, "", 11) : `<span class="tool" style="font-size:9px" data-is="Button">M</span><span class="tool" style="font-size:9px" data-is="Button">S</span>${tool("mic", "record " + id, "", 10)}`}</div><div class="lane">${clips.map(([n, l, w]) => `<span class="clip" style="left:${l}px;width:${w}px;background:var(--${color})" data-is="Button" data-name="${n}"><span>${n}</span>${v ? "" : wave(w - 2, high - 16)}</span>`).join("")}</div></div>`); y += high + 1 }
+track("V3", 28, "rose", [["title_card", 40, 120], ["Lower third", 380, 96], ["logo_end", 700, 88]])
+track("V2", 34, "blue", [["drone_pier", 170, 140], ["A003_market", 480, 130]])
+track("V1", 44, "blue", [["A001_harbor", 0, 168], ["B001_talk", 170, 206], ["A002_boats", 378, 122], ["B002_talk", 502, 196], ["A001_harbor_2", 700, 120]])
+track("A1", 44, "green", [["B001_talk.wav", 170, 206], ["B002_talk.wav", 502, 196]])
+track("A2", 40, "green", [["gulls_ambience", 0, 376], ["market_noise", 480, 150]])
+track("A3", 44, "green", [["score_theme_v2", 0, 820]])
+put(".time", `<div class="playhead"><i data-is="Icon" data-name="playhead"></i></div>`)
+</script>

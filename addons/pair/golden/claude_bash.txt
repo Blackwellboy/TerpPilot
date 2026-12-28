@@ -1,0 +1,21 @@
+source: wording from code.claude.com/docs and public issues of anthropics/claude-code (12875, 61048); the layout around it is guessed
+title: ✳ Fix the login
+----
+❯ fix the login test
+
+● Bash(npm test -- --runInBand)
+  ⎿  Running…
+
+────────────────────────────────────────────────────────────────────────────────
+ Bash command
+
+   npm test -- --runInBand
+   Run the tests one after another
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for: npm test *
+   3. No
+
+ Esc to cancel · Tab to amend · ctrl+e to explain
+▓

@@ -1,0 +1,6 @@
+# Only a note: ShareX's own keys all use Print Screen, which a book cannot press.
+name = "ShareX"
+exe = ["sharex.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/ShareX/ShareX/master/ShareX/HotkeyManager.cs", "https://raw.githubusercontent.com/ShareX/ShareX/master/ShareX/TaskSettings.cs"]
+note = "A capture is copied to the clipboard and saved as a file, and an upload puts its link on the clipboard, unless the user changed that under after capture and after upload tasks: look there before a capture of something private. Shift+Print Screen starts a screen recording, not a picture."

@@ -1,0 +1,63 @@
+<!doctype html><html lang=en><meta charset=utf-8><title>Thirty targets</title>
+<style>body{font:16px/1.5 system-ui;margin:0;background:#101113;color:#eee}header{height:52px;padding:0 24px;display:flex;gap:28px;align-items:center;border-bottom:1px solid #333}
+button{font:inherit;padding:8px 18px}#arena{position:relative;height:calc(100vh - 54px);overflow:hidden;user-select:none}#arena>*{position:absolute;width:64px;height:64px;padding:0;border:0;border-radius:50%;background:#e8e8e8;color:#111;font:600 22px system-ui;cursor:pointer}
+#end{padding:24px;max-width:760px}table{border-collapse:collapse}td{padding:3px 22px 3px 0}pre{white-space:pre-wrap;background:#1b1c1f;padding:12px;user-select:all}[hidden]{display:none!important}</style>
+<header><b id=what></b><span id=count></span><button id=start>Start</button></header>
+<div id=arena></div><div id=end hidden><p id=score></p><p>The whole record, to keep or to send along:</p><pre id=record></pre></div>
+<script>
+/* Thirty targets, one after another at random places. The page counts and judges by itself, by its own clock, and asks nobody.
+   aim.html?kind=plain    stays until it is pressed (five seconds at most), and the next one comes at once
+            kind=moving   the same, but it glides
+            kind=decoy    a green and a red one without any name side by side: only the green one is right
+            kind=odd      an odd and an even number: only the odd one is right
+            kind=short    shows for 400 ms, the next one comes 300 to 700 ms later
+   &names=0 leaves the word Target off, so that only the picture tells that there is one.
+   &wait=10 begins by itself after ten seconds, &seed=7 gives the same places again. Start with the button otherwise.
+   A press on a decoy and a press beside everything are both wrong. A target that goes away unpressed is missed. */
+const $ = i => document.getElementById(i), ask = new URLSearchParams(location.search), kind = ask.get('kind') || 'plain', ALL = 30, SIZE = 64;
+const SAY = { plain: 'Hit the target every time it shows up', moving: 'Hit the target every time it shows up', decoy: 'Press the green ones, not the red ones', odd: 'Press the odd numbers', short: 'Hit the target every time it shows up' };
+let seed = +(ask.get('seed') || Math.floor(Math.random() * 1e6)), rows = [], stray = 0, late = 0, by_script = 0, now = null, over = false, last = null;
+const seeded = seed, random = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2 ** 32 };
+$('what').textContent = SAY[kind];
+const count = () => $('count').textContent = `${rows.filter(r => r.ms !== undefined).length} of ${ALL}`;
+function place(near) {      /* somewhere else than the last one, and a pair stands side by side */
+  const w = $('arena').clientWidth - SIZE - 8, h = $('arena').clientHeight - SIZE - 8;
+  for (;;) { const x = Math.round(4 + random() * w), y = Math.round(4 + random() * h), d = near && Math.hypot(x - near[0], y - near[1]); if (!near || d > 90 && (near.length < 3 || d < 200)) return [x, y] }
+}
+function put(at, style, label) {
+  if (label === 'Target' && ask.get('names') === '0') label = undefined;
+  const e = document.createElement(label === undefined ? 'div' : 'button'); e.style.left = at[0] + 'px'; e.style.top = at[1] + 'px'; Object.assign(e.style, style); label !== undefined && (kind === 'odd' ? e.textContent = label : e.setAttribute('aria-label', label)); $('arena').append(e); return e;
+}
+function glide(e, at) {     /* 180 pixels a second, and it turns round at the edges */
+  const way = random() * 2 * Math.PI, v = [180 * Math.cos(way), 180 * Math.sin(way)], max = [$('arena').clientWidth - SIZE, $('arena').clientHeight - SIZE]; let was = performance.now();
+  const step = t => { if (!e.isConnected) return; for (const i of [0, 1]) { at[i] += v[i] * Math.max(0, t - was) / 1000; if (at[i] < 0 || at[i] > max[i]) { v[i] = -v[i]; at[i] = Math.min(max[i], Math.max(0, at[i])) } } was = t; e.style.left = at[0] + 'px'; e.style.top = at[1] + 'px'; requestAnimationFrame(step) }; requestAnimationFrame(step);
+}
+function next() {
+  if (rows.length === ALL) return end();
+  const at = place(last), row = {}; last = at; rows.push(row); count(); let right, wrong = [];
+  if (kind === 'decoy') { right = put(at, { background: '#2e9e44' }); wrong.push(put(place([...at, 1]), { background: '#d03030' })) }
+  else if (kind === 'odd') { right = put(at, {}, 2 * Math.floor(random() * 50) + 1); wrong.push(put(place([...at, 1]), {}, 2 * Math.floor(random() * 50) + 2)) }
+  else right = put(at, {}, 'Target');
+  if (kind === 'moving') glide(right, [...at]);
+  now = { row, right, wrong, t: performance.now() };
+  now.timer = setTimeout(() => { away(); row.missed = true; follow() }, kind === 'short' ? 400 : 5000);
+}
+function away() { clearTimeout(now.timer); [now.right, ...now.wrong].forEach(e => e.remove()); now.gone = performance.now() }
+function follow() { count(); kind === 'short' && rows.length < ALL ? setTimeout(next, 300 + 400 * random()) : next() }
+$('arena').addEventListener('click', e => {
+  if (over || !rows.length) return; const t = performance.now(), { row } = now; if (!e.isTrusted) by_script++;
+  if (now.gone !== undefined) return row.missed ? late++ : stray++;             /* nothing is there: a moment too late, or once too often */
+  if (e.target === now.right) { row.ms = Math.round(10 * (t - now.t)) / 10; row.at = Math.round(t - begun); away(); follow() }
+  else if (now.wrong.includes(e.target)) { row.wrong = (row.wrong || 0) + 1 } else stray++;
+});
+let begun, result = null;
+function begin() { $('start').hidden = true; begun = performance.now(); next() }
+function end() {
+  over = true; const ms = rows.filter(r => r.ms !== undefined).map(r => r.ms).sort((a, b) => a - b), mid = ms.length ? (ms[ms.length - 1 >> 1] + ms[ms.length >> 1]) / 2 : null;
+  result = { kind, names: ask.get('names') !== '0', said: SAY[kind], targets: ALL, hit: ms.length, missed: rows.filter(r => r.missed).length, wrong: rows.reduce((a, r) => a + (r.wrong || 0), 0), beside: stray + late, all_ms: Math.max(0, ...rows.map(r => r.at || 0)), middle_ms: mid, fastest_ms: ms[0] ?? null, slowest_ms: ms[ms.length - 1] ?? null, by_script, seed: seeded, page: [innerWidth, innerHeight], browser: navigator.userAgent, rows };
+  $('arena').hidden = true; $('end').hidden = false; $('count').textContent = 'Finished';
+  $('score').innerHTML = `<table>${[['Hit', result.hit + ' of ' + ALL], ['Missed', result.missed], ['Pressed the wrong one', result.wrong], ['Pressed beside it', result.beside], ['From the first target to the last press', (result.all_ms / 1000).toFixed(2) + ' s'], ['Middle time from its coming to the press', mid === null ? 'none' : mid.toFixed(0) + ' ms'], ['Presses that a script made', by_script]].map(r => `<tr><td>${r[0]}<td><b>${r[1]}</b>`).join('')}</table>`;
+  $('record').textContent = JSON.stringify(result); if (location.protocol.startsWith('http')) fetch('/state', { method: 'POST', body: JSON.stringify(result) }).catch(() => 0);
+}
+$('start').onclick = begin; if (ask.has('wait')) setTimeout(begin, 1000 * ask.get('wait')); count();
+</script>

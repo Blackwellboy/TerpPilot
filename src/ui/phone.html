@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>TerpPilot</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content"><meta name="theme-color" content="#0c0e0a"><link rel="icon" href="data:,"><meta name="format-detection" content="telephone=no">
+<!-- What this page is for: his phone as a microphone and a small window for the PC. He holds it in one hand, so what he presses is at the bottom and big.
+     It can ask, stop and say no. It can never say yes: that is only on the PC. Lime = on or working, amber = needs him, grey = stopped, as on the bar.
+     One script, one style, no style or handler attributes, so that a strict policy with their two hashes is enough. What comes from the PC is only ever put in as text. -->
+<style>
+:root{--lime:#b6ff3b;--amber:#ffb545;--red:#ff7a6b;--ink:#f4f6f0;--dim:#a6ac9f;--low:#878d80;--bg:#0c0e0a;--up:#13160f;--hair:rgba(255,255,255,.08);--soft:rgba(255,255,255,.085);--ease:cubic-bezier(.22,1,.36,1);color-scheme:dark;
+ --l:env(safe-area-inset-left,0px);--r:env(safe-area-inset-right,0px);--t:env(safe-area-inset-top,0px);--b:env(safe-area-inset-bottom,0px)}
+/* on an iPhone the size of the letters he chose for the whole phone counts here too */
+@supports (font:-apple-system-body){@media (pointer:coarse){html{font:-apple-system-body}}}
+*{box-sizing:border-box;margin:0}[hidden]{display:none!important}
+html,body{height:100%;background:var(--bg);overflow:hidden;overscroll-behavior:none}
+body{color:var(--ink);font-family:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;font-weight:400;line-height:1.45;-webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%;text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
+button,input,textarea{font:inherit;color:inherit;border:0;background:none;padding:0;border-radius:0}button{touch-action:manipulation;-webkit-user-select:none;user-select:none}
+:focus-visible{outline:2px solid var(--lime);outline-offset:2px}input:focus-visible,textarea:focus-visible{outline:2px solid var(--lime);outline-offset:-2px}
+#app{position:fixed;left:0;right:0;top:0;height:100%;max-width:35rem;margin:0 auto;display:flex;flex-direction:column;padding:var(--t) var(--r) 0 var(--l)}
+#top{flex:none;display:flex;align-items:center;gap:.7rem;padding:.35rem .4rem .35rem 1rem;min-height:52px}
+#mark{flex:none;display:flex;align-items:center;gap:2.5px;height:18px}#mark i{width:3px;height:calc(var(--k)*1px);border-radius:2px;background:var(--lime);transition:background .16s}
+#mark i:nth-child(1),#mark i:nth-child(5){--k:6}#mark i:nth-child(2){--k:12}#mark i:nth-child(3){--k:18}#mark i:nth-child(4){--k:10}
+.ask #mark i{background:var(--amber)}.away #mark i,.shut #mark i{background:#565c50}
+#who{flex:1;min-width:0}h1{font-size:1rem;font-weight:650;line-height:1.25}#pc{color:var(--dim);font-size:.82rem;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#pc:empty{display:none}
+.icon{flex:none;width:44px;height:44px;border-radius:22px;display:grid;place-items:center;color:var(--dim)}.icon:active{background:var(--soft)}
+svg{display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.b{min-height:48px;padding:.6rem 1.1rem;border-radius:14px;background:var(--soft);font-weight:550;text-align:center;transition:background .12s,transform .12s}.b:active{transform:scale(.98);background:rgba(255,255,255,.17)}
+.b.go{background:var(--lime);color:#11160a;font-weight:650}.b.go:active{background:#c8ff6e}.b.bad{background:var(--red);color:#1c0704;font-weight:650}.b.wide{width:100%}.b[aria-disabled=true]{opacity:.45}
+.note{color:var(--dim)}.small{font-size:.88rem}
+.card{border-radius:18px;background:var(--up);box-shadow:inset 0 0 0 1px var(--hair);padding:1rem;margin-bottom:.9rem}.card b{display:block;font-weight:600;margin-bottom:.15rem}.card p{color:var(--dim);overflow-wrap:anywhere}.card p+.b,.card p+.two{margin-top:.8rem}
+.view{flex:1;min-height:0;display:flex;flex-direction:column}
+.scroll{flex:1;min-height:0;overflow:auto;padding:.4rem 1rem 1rem;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+#away{flex:none;margin:.3rem 1rem .6rem}#away .b{min-height:44px;width:100%}
+/* pairing */
+#pair .scroll,#number .scroll,#load{padding:1.2rem 1.25rem calc(1.25rem + var(--b))}h2{font-size:1.5rem;font-weight:600;letter-spacing:-.015em;line-height:1.2;margin-bottom:.5rem;overflow-wrap:anywhere}
+#pair label{display:block;margin:1.15rem 0 .35rem;font-weight:550}#pair input{display:block;width:100%;min-height:52px;padding:.5rem .95rem;border-radius:14px;background:var(--soft);font-size:max(1rem,16px)}
+#code{font-family:ui-monospace,Menlo,"Cascadia Mono",Consolas,monospace;letter-spacing:.12em;text-transform:uppercase}#code::placeholder{color:var(--low);letter-spacing:0;text-transform:none;font-family:"Segoe UI",system-ui,sans-serif}
+#pair .b{margin-top:1.3rem}.no{color:var(--red);margin-top:.9rem;overflow-wrap:anywhere}.no:empty{display:none}
+#number .scroll{display:flex;flex-direction:column}#three{font-size:min(6.2rem,31vw);line-height:1.1;font-weight:650;letter-spacing:.06em;text-indent:.06em;text-align:center;color:var(--lime);font-variant-numeric:tabular-nums;margin:auto 0 .5rem}
+#number .say{margin:0 0 auto;text-align:center}#number .say p{font-size:1.1rem}#number .say .note{font-size:1rem;margin-top:.7rem}#number .b{margin-top:1.4rem;flex:none}
+/* what he asked, what it does, what came of it */
+#asked{font-size:1.2rem;line-height:1.35;font-weight:600;overflow-wrap:anywhere;white-space:pre-wrap}#how{display:flex;align-items:center;gap:.55rem;margin:.45rem 0 .2rem;color:var(--dim)}
+.dot{flex:none;width:10px;height:10px;border-radius:50%;background:#7b8174}.dot.working{background:none;box-shadow:inset 0 0 0 2.5px var(--lime)}.dot.asking{background:var(--amber)}.dot.good{background:var(--lime)}.dot.bad{background:var(--red)}
+#steps{list-style:none;padding:0;margin:.5rem 0}#steps li{position:relative;padding:.22rem 0 .22rem 1.15rem;color:var(--dim);overflow-wrap:anywhere}#steps li:before{content:"";position:absolute;left:2px;top:.78em;width:6px;height:6px;border-radius:50%;background:var(--low)}#steps li.bad:before{background:var(--red)}#steps li:empty{display:none}
+#say{white-space:pre-wrap;overflow-wrap:anywhere;font-size:1.06rem;margin-top:.7rem;padding-top:.8rem;border-top:1px solid var(--hair);-webkit-user-select:text;user-select:text}#say.bad{color:var(--red)}
+#asked,#what,#item,#say,#steps li,#text{unicode-bidi:plaintext}
+#hush{margin-top:.8rem}
+#question{background:var(--amber);color:#1c1200;box-shadow:none;margin-top:.9rem}#question h2{letter-spacing:0;margin:0;font-size:1.12rem;font-weight:650;line-height:1.3;overflow-wrap:anywhere}#item{color:#1c1200;background:rgba(28,18,0,.1);border-radius:12px;padding:.65rem .8rem;margin-top:.6rem;white-space:pre-wrap;max-height:11rem;overflow:auto}#item:empty{display:none}
+#question .on{color:#1c1200;font-weight:650;margin:.8rem 0;display:flex;gap:.55rem;align-items:center}#question .on svg{flex:none}#question .b{background:#1c1200;color:#ffe2b3}#question :focus-visible{outline-color:#1c1200}
+#try{display:flex;flex-direction:column;align-items:flex-start;gap:.5rem;margin-top:.9rem}#try .b{min-height:44px;font-weight:450;text-align:left;padding:.5rem .95rem}
+/* the lower edge: everything he presses */
+#dock{flex:none;padding:.5rem 1rem calc(.7rem + var(--b));background:var(--bg);border-top:1px solid var(--hair)}
+#tell{display:flex;gap:.5rem;align-items:center;margin:0 0 .5rem;color:var(--ink);overflow-wrap:anywhere;max-height:7.5rem;overflow:auto}#tell:before{content:"";flex:none;align-self:flex-start;margin-top:.5em;width:8px;height:8px;border-radius:50%;background:var(--amber)}#tell.fine:before{background:var(--lime)}
+#write{display:flex;align-items:flex-end;gap:.4rem;padding:4px;border-radius:26px;background:var(--soft)}#write:focus-within{box-shadow:inset 0 0 0 2px var(--lime)}
+#text{flex:1;min-width:0;display:block;resize:none;min-height:44px;max-height:8.5rem;padding:.6rem 0 .6rem .95rem;line-height:1.4;font-size:max(1rem,16px);outline:0}#text::placeholder{white-space:nowrap;font-size:min(1em,7vw);color:var(--dim)}
+#send{flex:none;width:44px;height:44px;border-radius:22px;display:grid;place-items:center;background:var(--lime);color:#11160a}#send[aria-disabled=true]{background:none;color:var(--low)}#send svg{stroke-width:2.2}
+#keys{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:.4rem;align-items:start;padding-top:.8rem}
+.side{justify-self:center;width:100%;max-width:7.5rem;display:flex;flex-direction:column;align-items:center;gap:.35rem;margin-top:22px;min-height:44px;min-width:44px;font-size:min(.82rem,4.2vw);line-height:1.2;color:var(--dim);overflow-wrap:break-word}.side i{font-style:normal}.side span{width:52px;height:52px;border-radius:26px;display:grid;place-items:center;background:var(--soft);color:var(--ink);transition:background .12s}.side:active span{background:rgba(255,255,255,.2)}.side[aria-disabled=true]{opacity:.4}
+#stop span{background:var(--ink);color:#11160a}
+#mid{display:flex;flex-direction:column;align-items:center;width:8.2rem;max-width:44vw}
+#talk{--level:0;position:relative;width:96px;height:96px;border-radius:50%;display:grid;place-items:center;background:var(--lime);color:#11160a;touch-action:none;-webkit-touch-callout:none;transition:background .14s,color .14s,transform .14s var(--ease)}
+#talk[aria-disabled=true]{background:var(--soft);color:var(--low)}#talk svg{width:38px;height:38px;pointer-events:none}
+#talk.on{background:#11160a;color:var(--lime);box-shadow:inset 0 0 0 4px var(--lime),0 0 0 calc(var(--level)*14px) rgba(182,255,59,.22);transform:scale(1.06)}#talk.wait{background:var(--soft);color:var(--ink);box-shadow:inset 0 0 0 3px rgba(182,255,59,.5)}#talk.out{background:var(--soft);color:var(--dim);box-shadow:inset 0 0 0 4px var(--low);transform:none}
+#hint{margin-top:.5rem;text-align:center;font-size:.88rem;line-height:1.25;color:var(--dim);min-height:2.5em;font-variant-numeric:tabular-nums}
+#keys.deaf{grid-template-columns:auto minmax(0,1fr) auto}.deaf .side{width:min(6rem,30vw)}.deaf #mid{width:auto;max-width:none;min-width:0}#deaf{min-width:0;overflow-wrap:anywhere;font-size:.95rem;line-height:1.35;color:var(--dim);padding:1rem 0 0 .3rem}
+/* the keyboard is out: only the field stays. Letters so big that the lower edge takes most of the screen: all of it scrolls */
+.typing #keys{display:none}.typing #dock{padding-bottom:.5rem}
+.flow{overflow:auto}.flow .view,.flow .scroll{flex:none;overflow:visible}
+@media (min-width:560px) and (max-height:480px){#app{max-width:none}#main{flex-direction:row}#main .scroll{flex:1}#dock{width:min(50%,24rem);border-top:0;border-left:1px solid var(--hair);display:flex;flex-direction:column;justify-content:safe center;overflow:auto}#dock>*{flex-shrink:0}#mid{max-width:22vw}#three{font-size:5rem}}
+/* the menu, from below */
+dialog{color:inherit;border:0;padding:0;max-width:none;max-height:none}dialog::backdrop{background:rgba(0,0,0,.6)}
+#menu{position:fixed;inset:auto 0 0 0;width:100%;max-width:35rem;margin:0 auto;max-height:88%;overflow:auto;border-radius:22px 22px 0 0;background:#171a13;padding:1rem 1rem calc(1rem + var(--b))}#menu[open]{animation:up .22s var(--ease)}@keyframes up{from{transform:translateY(24px);opacity:0}}
+#menu h2{font-size:1.15rem;margin:.1rem 0 .4rem}.line{display:flex;width:100%;align-items:center;justify-content:space-between;gap:1rem;min-height:56px;padding:.5rem 0;text-align:left;border-top:1px solid var(--hair)}.line small{display:block;font-size:.88rem;color:var(--dim)}
+.sw{flex:none;width:50px;height:30px;border-radius:15px;background:rgba(255,255,255,.18);position:relative;transition:background .16s}.sw:after{content:"";position:absolute;left:3px;top:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:transform .16s var(--ease)}[aria-checked=true] .sw{background:var(--lime)}[aria-checked=true] .sw:after{transform:translateX(20px);background:#11160a}
+#sure{border-top:1px solid var(--hair);padding:.8rem 0}.two{display:flex;flex-wrap:wrap;gap:.6rem;margin-top:.8rem}.two .b{flex:1 1 8rem}#shut{margin-top:.6rem}
+/* one picture of the window in front */
+#look{position:fixed;inset:0;width:100%;height:100%;background:#000}#look[open]{display:flex;flex-direction:column}#look header{flex:none;display:flex;align-items:center;gap:.3rem;padding:calc(var(--t) + .3rem) calc(var(--r) + .4rem) .3rem calc(var(--l) + 1rem);background:var(--bg)}
+#look header div{flex:1;min-width:0}#title{font-size:1rem;font-weight:600;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:0}#look header p{font-size:.82rem;color:var(--dim);line-height:1.25}
+#pane{flex:1;min-height:0;position:relative;overflow:hidden;touch-action:none}#pane img{position:absolute;left:0;top:0;transform-origin:0 0;max-width:none;-webkit-user-select:none;user-select:none;-webkit-user-drag:none;-webkit-touch-callout:none;pointer-events:none}
+#move{display:flex;justify-content:center;gap:1rem;margin-bottom:.4rem}
+#look footer{flex:none;padding:.5rem 1rem calc(.7rem + var(--b));background:var(--bg)}
+.unseen{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media (forced-colors:active){button,.card{border:1px solid ButtonText}.dot,#mark i,#steps li:before,#tell:before{forced-color-adjust:none;background:Highlight}.sw{border:1px solid ButtonText}.sw:after{forced-color-adjust:none;background:ButtonText}}
+@media (prefers-reduced-motion:reduce){*,*:before,*:after{transition:none!important;animation:none!important}#talk.on{transform:none;box-shadow:inset 0 0 0 4px var(--lime)}}
+</style></head>
+<body>
+<div id="app">
+ <header id="top"><div id="mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div><div id="who"><h1>TerpPilot</h1><div id="pc"></div></div>
+  <button id="more" class="icon" type="button" aria-label="Menu" aria-haspopup="dialog" hidden><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></svg></button></header>
+ <section id="away" class="card" aria-label="Connection" hidden><b>Your PC does not answer</b><p id="away-why"></p><button id="again" class="b" type="button">Try now</button></section>
+
+ <main id="load" class="view"><p class="note">Looking for your PC</p></main>
+
+ <main id="pair" class="view" hidden><form class="scroll" autocomplete="off">
+  <h2 id="pair-title" tabindex="-1" aria-describedby="pair-say">Pair this phone</h2><p id="pair-say" class="note"></p>
+  <div id="code-part"><label for="code">Code from your PC</label><input id="code" maxlength="24" autocapitalize="characters" autocorrect="off" autocomplete="off" spellcheck="false" placeholder="10 letters and digits" enterkeyhint="next"></div>
+  <label for="name">A name for this phone</label><input id="name" maxlength="40" autocomplete="off" enterkeyhint="done">
+  <p id="pair-no" class="no" role="alert"></p><button id="pair-go" class="b go wide">Pair</button></form></main>
+
+ <main id="number" class="view" hidden><div class="scroll"><div id="three" role="img"></div>
+  <div class="say"><p id="check" tabindex="-1">Check that your PC shows the same number, then press Allow there.</p><p class="note">If it shows another number, press Don't allow there.</p><p id="slow" class="note" role="status"></p></div><button id="pair-stop" class="b wide" type="button">Cancel</button></div></main>
+
+ <main id="main" class="view" hidden><div id="see" class="scroll">
+   <section id="locked" class="card" hidden><b>Your PC is locked</b><p>Unlock it there. Until then it takes no new request from this phone.</p></section>
+   <section id="mic" class="card" hidden><b id="mic-title"></b><p id="mic-say"></p></section>
+   <section id="none" hidden><h2>What should your PC do?</h2><p id="none-say" class="note"></p><div id="try"></div></section>
+   <section id="job" aria-label="Your request" hidden><p id="asked"></p><div id="how"><i id="dot" class="dot" aria-hidden="true"></i><span id="state"></span></div>
+    <ol id="steps" aria-label="Steps"></ol>
+    <div id="question" class="card" hidden><h2 id="what"></h2><p id="item"></p><p class="on"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H4zM9 20h6M12 16v4"/></svg>Answer yes on your PC</p><button id="leave-it" class="b wide" type="button">No, leave it</button></div>
+    <p id="say"></p><button id="hush" class="b" type="button" hidden>Stop reading</button></section></div>
+  <div id="dock"><p id="tell" hidden></p>
+   <form id="write"><textarea id="text" rows="1" maxlength="2000" placeholder="Type a request" aria-label="Type a request" enterkeyhint="send"></textarea><button id="send" aria-label="Send" aria-disabled="true"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button></form>
+   <div id="keys"><button id="show" class="side" type="button"><span><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 5h17v14h-17zM3.5 9.5h17"/></svg></span><i id="show-say">Show the window</i></button>
+    <div id="mid"><button id="talk" type="button" aria-label="Talk" aria-describedby="hint"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button><p id="hint"></p><p id="deaf" hidden>Your PC cannot hear speech yet. To talk, tap the field and use the microphone key on your keyboard.</p></div>
+    <button id="stop" class="side" type="button" hidden><span><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v10H7z" fill="currentColor"/></svg></span><i id="stop-say">Stop</i></button>
+    <button id="cancel" class="side" type="button" hidden><span><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></span><i>Cancel</i></button></div></div></main>
+</div>
+<dialog id="menu" aria-labelledby="menu-title"><h2 id="menu-title">This phone</h2><p id="me" class="note small"></p>
+ <button id="aloud" class="line" type="button" role="switch" aria-checked="false"><span>Read results aloud<small>With the voice of this phone's browser</small></span><i class="sw" aria-hidden="true"></i></button>
+ <button id="unpair" class="line" type="button"><span>Unpair this phone</span></button>
+ <div id="sure" hidden><p id="sure-say">Unpair this phone? To pair it again you need a new code from your PC.</p><div class="two"><button id="sure-yes" class="b bad" type="button">Unpair</button><button id="sure-no" aria-describedby="sure-say" class="b" type="button">Keep it</button></div><p id="sure-why" class="no" role="alert"></p></div>
+ <button id="shut" class="b wide" type="button">Close</button></dialog>
+<dialog id="look" aria-labelledby="title"><header><div><h2 id="title"></h2><p id="taken"></p></div><button id="zoom" class="icon" type="button" aria-label="Zoom in"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l4.5 4.5M8 11h6"/><path id="plus" d="M11 8v6"/></svg></button></header>
+ <div id="pane"></div><footer><div id="move" hidden><button class="icon" type="button" aria-label="Move left"></button><button class="icon" type="button" aria-label="Move up"></button><button class="icon" type="button" aria-label="Move down"></button><button class="icon" type="button" aria-label="Move right"></button></div><button id="look-shut" class="b wide" type="button">Close</button></footer></dialog>
+<div id="told" class="unseen" role="status"></div>
+<script>
+'use strict';
+const $=i=>document.getElementById(i),later=(f,ms)=>setTimeout(f,ms),sleep=ms=>new Promise(r=>later(r,ms));
+const put=(id,text)=>{const e=$(id);if(e.textContent!==text)e.textContent=text},show=(id,on)=>{$(id).hidden=!on},off=(id,no)=>$(id).setAttribute('aria-disabled',!!no);
+/* A private window can refuse to keep anything. Then the page works without. */
+const keep=(k,v)=>{try{if(v===undefined)return localStorage.getItem('terp-'+k);v===null?localStorage.removeItem('terp-'+k):localStorage.setItem('terp-'+k,v)}catch{return null}};
+const tell=text=>{const at=document.querySelector('dialog[open]')||document.body;if($('told').parentNode!==at)at.append($('told'));$('told').textContent='';later(()=>{$('told').textContent=text},60)};      // read out by a screen reader
+
+let view='load',S=null,n=-1,down='',wait=0,round=0,line=null,busy='',busyStop=null,rec=null,stopping=false,noing='',fresh=['',0],note=null,shooting=false,spoke='';
+const mine=new Set(),told=new Set();       // requests that were seen while they ran: only their results are read out
+
+/* ---- talking to the PC --------------------------------------------------------------------------------------------------- */
+class Away extends Error{}
+/* Every request goes through here, so the header that other web pages cannot send is on all of them. Away = no answer at all. */
+async function call(method,path,body,{ms=20000,signal}={}){
+ const c=new AbortController(),raw=body instanceof ArrayBuffer,t=later(()=>c.abort(),ms),off=()=>c.abort();if(signal){if(signal.aborted)c.abort();signal.addEventListener('abort',off)}
+ try{const head={'X-TerpPilot':'1'};if(body)head['Content-Type']=raw?'application/octet-stream':'application/json';
+  const r=await fetch(path,{method,headers:head,body:body?raw?body:JSON.stringify(body):undefined,credentials:'same-origin',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:c.signal});
+  const image=r.ok&&(r.headers.get('Content-Type')||'').startsWith('image/'),data=image?await r.blob():await r.json().catch(()=>({}));
+  return{ok:r.ok,code:r.status,data:data||{},title:r.headers.get('X-Title')||''}}
+ catch{throw new Away()}finally{clearTimeout(t);if(signal)signal.removeEventListener('abort',off)}}
+const why=(r,other)=>typeof r.data.why==='string'&&r.data.why||other;
+
+/* One question at a time waits at the PC for news. No answer: again after a pause that grows. Nothing runs while nobody sees the page. */
+function listenToPc(fresh){round++;if(line)line.abort();if(fresh)n=-1;if(!document.hidden&&['load','main'].includes(view))news(round)}
+async function news(my){let pause=1000;
+ while(my===round){line=new AbortController();const began=Date.now(),since=n;let r;
+  try{r=await call('GET','/state?since='+since,null,{ms:since<0?6000:30000,signal:line.signal})}catch{r=null}
+  if(my!==round)return;
+  if(r&&r.code===401)return lost();
+  if(r&&r.ok&&typeof r.data.n==='number'){pause=1000;if(down)tell('Your PC answers again');down='';wait=0;tried=0;n=r.data.n;take(r.data);if(n===since&&Date.now()-began<900)await sleep(1000);continue}
+  if(!down)tell('Your PC does not answer');
+  down=r?why(r,'It answered, but not in a way this page understands. Is TerpPilot up to date?'):'Check that the PC is awake, TerpPilot is running, and this phone is on the same Wi-Fi. Still nothing? Press Try now twice. If your browser then shows a warning, it is about your PC\u2019s certificate. Go on only if the fingerprint is the one in TerpPilot\u2019s settings, under More.';n=-1;
+  for(let left=Math.round(pause/1000);left>0;left--){wait=left;draw();await sleep(1000);if(my!==round)return}
+  wait=0;draw();pause=Math.min(pause*2,30000)}}
+function take(s){const old=S;S=s;if(view!=='main'){keep('paired','1');go('main');if(code){code='';say('This phone is paired already.',true)}}
+ const j=s.job,o=old&&old.job,fresh=!!j&&j.state==='asking'&&(!o||o.state!=='asking'||(o.question||{}).of!==(j.question||{}).of);
+ if(j&&j.state!=='over'){mine.add(j.id);if(j.state!=='waiting'&&(!o||o.id!==j.id||o.state!==j.state||fresh))tell(j.state==='asking'&&j.question?(j.question.what||'It needs you')+'. '+(j.question.item||'')+'. Answer yes on your PC.':'Working');
+  if(fresh&&navigator.vibrate)navigator.vibrate([40,70,40])}
+ if(!j||j.state!=='asking'||!j.question||j.question.of!==noing)noing='';
+ if(!j||j.state==='over')stopping=false;
+ if(j&&j.state==='over'&&mine.has(j.id)&&!told.has(j.id)){told.add(j.id);const w=ends(j)[1]+'.';tell(j.say&&j.say!==w?w+' '+j.say:w);read(j.say||ends(j)[1])}
+ if(unsure&&j&&j.id!==unsure.was){if(flat(j.text)===flat(unsure.text)){if(flat($('text').value)===flat(j.text)){$('text').value='';grow()}note=null}unsure=null}
+ if(note&&note.still&&!note.still()||old&&old.locked&&!s.locked)note=null;
+ if(fresh)closeLook();
+ draw()}
+/* The PC does not know this phone. */
+function lost(said){const was=keep('paired');forget();$('pair-title').textContent=was&&!said?'This phone is not paired any more':'Pair this phone';put('pair-no','');fill(said);go('pair');if(was||said)$('pair-title').focus()}
+function forget(){keep('paired',null);S=null;n=-1;down='';round++;if(line)line.abort();hush();drop();if(busyStop)busyStop.abort();busy='';note=null;shooting=false;closeLook();if($('menu').open)$('menu').close();$('text').value='';grow()}
+
+/* ---- pairing ------------------------------------------------------------------------------------------------------------- */
+let code='';
+/* The code comes after the #, which no browser sends out. It is taken out of the address at once, so it is not in the history either. */
+function fromAddress(){let c='';try{c=decodeURIComponent(location.hash.slice(1))}catch{}if(location.hash)history.replaceState(null,'',location.pathname);return tidy(c)}
+const tidy=c=>c.replace(/[^0-9a-z]/gi,'').toUpperCase().slice(0,24);
+function fill(said){show('code-part',!code);put('pair-say',said||(code?'Your PC gave this phone a code. Give the phone a name, then press Pair.':'On your PC, open TerpPilot\'s settings and press "Pair a phone". Scan the picture it shows with your camera, or type the code here.'));if(!$('name').value)$('name').value=keep('name')||model}
+let model=/iPad/.test(navigator.userAgent)||/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1?'My iPad':/iPhone/.test(navigator.userAgent)?'My iPhone':/Android/.test(navigator.userAgent)?'My Android phone':'My phone';
+if(navigator.userAgentData&&navigator.userAgentData.getHighEntropyValues)navigator.userAgentData.getHighEntropyValues(['model']).then(x=>{if(x.model&&x.model!=='K'){if($('name').value===model)$('name').value=x.model;model=x.model}},()=>{});
+$('pair').onsubmit=async e=>{e.preventDefault();if($('pair-go').getAttribute('aria-disabled')==='true')return;const c=code||tidy($('code').value),name=$('name').value.trim()||model,bad=t=>{put('pair-no',t)};
+ if(!c){bad('Type the code that your PC shows.');$('code').focus();return}
+ bad('');off('pair-go',true);put('pair-go','Asking your PC');let r;try{r=await call('POST','/pair',{code:c,name})}catch{}
+ off('pair-go',false);put('pair-go','Pair');if(!r)return bad('Your PC does not answer. Is this phone on the same Wi-Fi?');
+ if(!r.ok||!r.data.ticket){if(r.code===403||r.code===429){code='';$('code').value='';fill()}return bad(why(r,'That did not work. Get a new code on your PC.'))}
+ code='';$('code').value='';keep('name',name);waitForYes({ticket:String(r.data.ticket),number:String(r.data.number),until:Date.now()+330000})};
+let asking=null;
+/* He walks to the PC, and the phone may go dark on the way: the ticket stays with this tab until there is an answer. The yes is given out once, so if that answer got lost, the cookie says it. */
+async function waitForYes(t){asking=t;try{sessionStorage.terp=JSON.stringify(t)}catch{}put('three',t.number);$('three').setAttribute('aria-label','The number is '+[...t.number].join(' '));put('slow','');go('number');$('check').focus();
+ const over=text=>{asking=null;try{delete sessionStorage.terp}catch{}if(text){$('pair-title').textContent='Pair this phone';fill();go('pair');$('pair-title').focus();put('pair-no',text)}};
+ for(let pause=1000;asking===t;){const began=Date.now();let r=null;try{r=await call('POST','/paired',{ticket:t.ticket},{ms:30000})}catch{}
+  if(asking!==t)return;const s=r&&r.ok?r.data.state:'';
+  if(s==='no')return over(why(r,'Your PC said no.'));
+  if(s!=='waiting'){let in_=null;try{in_=await call('GET','/state?since=-1')}catch{}if(asking!==t)return;if(in_&&in_.ok&&typeof in_.data.n==='number'){over();n=in_.data.n;take(in_.data);say(S.hears===false?'Paired. Type what your PC should do.':'Paired. Hold the button and talk.',true);return listenToPc()}
+   if(r&&!r.ok&&r.code!==429&&r.code<500&&in_&&in_.code===401)return over(why(r,'That took too long. Get a new code on your PC.'))}
+  put('slow',r?'':'Your PC does not answer. Trying again.');
+  if(Date.now()>t.until)return over('Nobody said yes on your PC. Get a new code there.');
+  if(!r){await sleep(pause);pause=Math.min(pause*2,15000)}else{pause=1000;if(Date.now()-began<900)await sleep(1000)}}}
+$('pair-stop').onclick=()=>{asking=null;try{delete sessionStorage.terp}catch{}fill('Stopped. If your PC still asks, press Don\u2019t allow there. For another try you need a new code.');go('pair');$('pair-title').focus()};
+
+/* ---- asking -------------------------------------------------------------------------------------------------------------- */
+const runs=()=>S&&S.job&&S.job.state!=='over',free=()=>S&&!down&&!S.locked&&!busy&&!runs();
+const flat=t=>t.replace(/[\s\p{C}]+/gu,'');let fade=0,unsure=null;      // unsure: sent, and no answer came. If it turns up as the request that runs, it did arrive
+function say(text,fine,still){clearTimeout(fade);note=text?{text,fine,still}:null;if(text&&fine)fade=later(()=>{note=null;draw()},20000);if(text)tell(text);draw()}
+async function ask(text){const was=S&&S.job&&S.job.id;heard=text;busy='sending';say('');tell('Sending: '+text);hush();let r=null;
+ try{r=await call('POST','/ask',{text})}catch{}
+ if(view!=='main')return;busy='';if(r&&r.code===401)return lost();
+ if(r&&r.ok){mine.add(r.data.id);if($('text').value.trim()===text)$('text').value='';if(S&&(!S.job||S.job.id!==r.data.id))S.job={id:r.data.id,text,state:'waiting',steps:[],question:null};$('see').scrollTop=0}
+ else if(!r&&S&&S.job&&S.job.id!==was&&flat(S.job.text)===flat(text)){if($('text').value.trim()===text)$('text').value=''}
+ else{const t=$('text').value.trim();if(t!==text)$('text').value=(t?t+'\n':'')+text;if(!r)unsure={text,was};say(r?why(r,'Your PC did not take that.'):'No answer from your PC, so it may or may not have arrived. Look before you send it again.')}
+ grow();draw()}
+$('write').onsubmit=e=>{e.preventDefault();const t=$('text').value.trim();if(!t||!free()||rec)return;$('text').blur();ask(t)};
+$('text').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('write').requestSubmit()}};
+$('text').oninput=()=>{grow();draw()};$('send').onmousedown=e=>e.preventDefault();       // the keyboard stays until the press has counted, else the button moves away under his thumb
+function grow(){const t=$('text');t.style.height='auto';t.style.height=t.scrollHeight+'px'}
+for(const t of['What is on my screen?','Turn it down a bit','Set a timer for ten minutes']){const b=document.createElement('button');b.className='b';b.type='button';b.textContent=t;b.onclick=()=>{$('text').value=t;grow();draw();$('send').focus({preventScroll:true})};$('try').append(b)}
+/* A press that only tells the PC something: what it said is shown if it was not a yes. */
+async function press(path,body,bad,still){let r=null;try{r=await call('POST',path,body)}catch{}if(view!=='main')return null;if(r&&r.code===401){lost();return null}if(!r||!r.ok){say(r?why(r,bad):'Your PC does not answer. '+bad,false,still);return null}say('');return r.data}
+$('stop').onclick=async()=>{if(stopping||down||!runs())return;hush();stopping=true;draw();if(!await press('/stop',{of:S.job.id},'It was not stopped. "Stop" works on the PC too.',runs)){stopping=false;draw()}};
+$('leave-it').onclick=async()=>{const q=S&&S.job&&S.job.question;if(!q||down||noing===q.of||Date.now()-fresh[1]<600)return;noing=q.of;draw();const r=await press('/no',{of:q.of},'It is still waiting for an answer.',()=>((S.job||{}).question||{}).of===q.of);if(!r||!r.ok){noing='';if(r)say('That question was already answered.');draw()}};
+
+/* ---- the microphone ------------------------------------------------------------------------------------------------------ */
+const RATE=16000,MOST=30,LEAST=.3,TAIL=180;
+/* Copies the sound out of the audio thread, in pieces of about ten milliseconds. */
+const TAP="registerProcessor('tap',class extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(512);this.i=0}process(x){const c=x[0]&&x[0][0];if(c)for(let k=0;k<c.length;k++){this.b[this.i++]=c[k];if(this.i===512){this.port.postMessage(this.b,[this.b.buffer]);this.b=new Float32Array(512);this.i=0}}return true}})";
+/* To 16000 a second. What is too high for that has to go first, or it comes back as a wrong, lower tone: a windowed sinc that ends at 7.2 kHz, worked out once for each place between two samples. */
+function to16k(x,rate){rate=Math.round(rate);const gcd=(a,b)=>b?gcd(b,a%b):a,g=gcd(rate,RATE),L=RATE/g,M=rate/g,low=Math.min(1,RATE/rate)*.9,half=Math.ceil(24/low),size=2*half,out=new Int16Array(Math.min(Math.floor(x.length*L/M),RATE*MOST)),f=new Float32Array(L*size);
+ for(let p=0;p<L;p++){let sum=0;for(let k=0;k<size;k++){const t=k-half+1-p/L,a=Math.PI*t*low,w=Math.abs(t)>=half?0:.42+.5*Math.cos(Math.PI*t/half)+.08*Math.cos(2*Math.PI*t/half);sum+=f[p*size+k]=(a?Math.sin(a)/a:1)*w}for(let k=0;k<size;k++)f[p*size+k]/=sum}
+ for(let i=0;i<out.length;i++){const at=i*M,p=at%L,from=(at-p)/L-half+1;let v=0;for(let k=Math.max(0,-from),e=Math.min(size,x.length-from);k<e;k++)v+=x[from+k]*f[p*size+k];out[i]=Math.max(-32768,Math.min(32767,Math.round(v*32767)))}
+ return out}
+const context=()=>new(window.AudioContext||window.webkitAudioContext)();
+/* Made at the press itself, and woken once more when the microphone is open: a finger that goes down does not count as a press for sound, an open microphone does. New each time, because its rate can change with the headset. */
+async function start(hold){if(rec||!free()||S.hears===false)return;hush();say('');show('mic',false);
+ const r=rec={hold,out:false,live:false,dead:false,ending:false,parts:[],count:0,pressed:Date.now(),level:0};
+ try{r.ctx=context();r.ctx.resume().catch(()=>{})}catch{return noMic({name:'none'})}
+ draw();
+ try{if(!navigator.mediaDevices)throw{name:'none'};r.stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}})}catch(e){if(!r.dead)noMic(e);return}
+ if(r.dead)return quiet(r);
+ if(r.late){drop();return say('The microphone is ready. Hold the button and talk.',true)}
+ let from;try{from=r.ctx.createMediaStreamSource(r.stream)}catch{try{r.ctx.close();r.ctx=context();r.ctx.resume().catch(()=>{});from=r.ctx.createMediaStreamSource(r.stream)}catch(e){return noMic(e)}}
+ const got=b=>{if(r.dead||r.done)return;if(!r.live){r.live=true;if(navigator.vibrate)navigator.vibrate(12);if(!r.hold)tell('Listening');r.clock=setInterval(draw,250);draw()}
+  r.parts.push(b);r.count+=b.length;let top=0;for(const v of b)if(v>top)top=v;r.level=Math.max(top,r.level*.9);$('talk').style.setProperty('--level',Math.min(1,r.level*1.6).toFixed(2));if(r.count>=MOST*r.ctx.sampleRate)finish()};
+ let node=null;
+ if(r.ctx.audioWorklet&&window.AudioWorkletNode){const url=URL.createObjectURL(new Blob([TAP],{type:'text/javascript'}));
+  try{await Promise.race([r.ctx.audioWorklet.addModule(url),sleep(1500).then(()=>{throw 0})]);if(!r.dead){node=new AudioWorkletNode(r.ctx,'tap',{numberOfInputs:1,numberOfOutputs:1,channelCount:1,channelCountMode:'explicit'});node.port.onmessage=e=>got(e.data)}}catch{node=null}URL.revokeObjectURL(url)}
+ if(r.dead)return quiet(r);
+ if(!node){node=r.ctx.createScriptProcessor(1024,1,1);node.onaudioprocess=e=>got(new Float32Array(e.inputBuffer.getChannelData(0)))}
+ r.node=node;const mute=r.ctx.createGain();mute.gain.value=0;from.connect(node);node.connect(mute);mute.connect(r.ctx.destination);r.ctx.resume().catch(()=>{});       // without a way out some browsers never ask the node for sound
+ r.stream.getAudioTracks()[0].onended=()=>{if(rec===r&&!r.done){drop();say('Something else took the microphone. Nothing was sent.')}};
+ later(()=>{if(rec===r&&!r.live&&!r.hold){drop();say('No sound comes from the microphone. Try again.')}},5000)}
+function quiet(r){clearInterval(r.clock);if(r.stream)for(const t of r.stream.getTracks()){t.onended=null;t.stop()}if(r.node){r.node.disconnect();if(r.node.port)r.node.port.onmessage=null;r.node.onaudioprocess=null}if(r.ctx&&r.ctx.state!=='closed')r.ctx.close().catch(()=>{});$('talk').style.setProperty('--level',0)}
+function drop(){const r=rec;if(!r)return;r.dead=true;rec=null;quiet(r)}
+function noMic(e){drop();const no=e&&(e.name==='NotAllowedError'||e.name==='SecurityError'),i=/iPhone|iPad|Macintosh/.test(navigator.userAgent);
+ put('mic-title',no?'This page may not use the microphone':e&&e.name==='NotReadableError'?'Another app is using the microphone':'No microphone here');
+ put('mic-say',(no?i?'Press the button to the left of the address, then the three dots or Website Settings, and set Microphone to Allow. ':'Press the icon to the left of the address, then Permissions, and allow the microphone. ':e&&e.name==='NotReadableError'?'Close the call or the other app, then try again. ':'')+'Typing works too, and so does the microphone key on your keyboard.');
+ show('mic',true);$('see').scrollTop=0;tell($('mic-title').textContent);draw()}
+/* He let go. The last sound is still on its way, and people let go a little early. */
+function finish(){const r=rec;if(!r||r.ending)return;r.ending=true;draw();later(()=>{if(r.dead)return;r.done=true;rec=null;quiet(r);const rate=r.ctx.sampleRate;if(r.count/rate<LEAST)return say('That was too short. Hold the button while you talk, or tap it to begin and tap again to send.');hear(r,rate)},r.count>=MOST*r.ctx.sampleRate?0:TAIL)}
+async function hear(r,rate){busy='hearing';tell('Writing down what you said');busyStop=new AbortController();const mineStop=busyStop;draw();await sleep(30);
+ const all=new Float32Array(r.count);let at=0;for(const p of r.parts){all.set(p,at);at+=p.length}r.parts=[];
+ let a=null;if(!mineStop.signal.aborted)try{a=await call('POST','/hear',to16k(all,rate).buffer,{ms:90000,signal:mineStop.signal})}catch{}
+ if(mineStop.signal.aborted||view!=='main')return;busy='';busyStop=null;
+ if(!a)return say('Your PC does not answer, so what you said is lost. Try again.');if(a.code===401)return lost();if(!a.ok)return say(why(a,'Your PC could not make out what you said.'));
+ const text=String(a.data.text||'').trim().slice(0,2000);if(!text)return say('I heard nothing.');heard=text;ask(text)}
+let heard='';
+$('cancel').onclick=()=>{if(rec)drop();if(busyStop){busyStop.abort();busyStop=null;busy=''}say('Nothing was sent.',true)};
+{/* Hold and let go, or tap to begin and tap to send. Pulled away: let go there and nothing is sent. A press without a finger (keyboard, screen reader) is a tap. */
+ const b=$('talk');let id=null,up=0;
+ b.oncontextmenu=e=>e.preventDefault();
+ b.onpointerdown=e=>{if(id!==null&&rec&&rec.hold||e.button>0||!rec&&!free())return;up=Infinity;id=e.pointerId;try{b.setPointerCapture(id)}catch{}if(rec){if(!rec.hold){if(rec.live)finish();else{drop();draw()}}}else start(true)};
+ b.onpointermove=e=>{if(e.pointerId!==id||!rec||!rec.hold||rec.ending)return;const q=b.getBoundingClientRect(),far=Math.max(q.left-e.clientX,e.clientX-q.right,q.top-e.clientY,e.clientY-q.bottom)>36;if(far!==rec.out){rec.out=far;if(navigator.vibrate)navigator.vibrate(8);draw()}};
+ const end=lost=>e=>{if(e.pointerId!==id)return;id=null;up=Date.now();const r=rec;if(!r||!r.hold||r.ending)return;const held=Date.now()-r.pressed;
+  if(r.out||lost&&r.stream){drop();return say('Nothing was sent.',true)}
+  if(!r.stream&&(lost||held>450)){r.late=true;r.hold=false;return draw()}         // the phone's own question about the microphone came between
+  if(!r.live&&r.ctx)r.ctx.resume().catch(()=>{});
+  if(held<=450||!r.live){r.hold=false;if(r.live)tell('Listening');return draw()}finish()};
+ b.onpointerup=end(false);b.onpointercancel=b.onlostpointercapture=end(true);
+ b.onclick=()=>{if(up===Infinity||Date.now()-up<400)return;if(rec){if(rec.live)finish();else{drop();draw()}}else start(false)}}
+
+/* ---- reading aloud ------------------------------------------------------------------------------------------------------- */
+const voice=window.speechSynthesis;let reading=null,opened=false;
+/* A phone speaks only after a tap allowed it. The first tap on the page says nothing, silently, and that is enough. */
+document.addEventListener('click',()=>{if(opened||!voice||keep('aloud')!=='1')return;opened=true;const u=new SpeechSynthesisUtterance(' ');u.volume=0;voice.speak(u)},true);
+function read(text){if(!voice||keep('aloud')!=='1'||document.hidden||!text)return;hush();const mineNow=reading={},parts=text.match(/[^.!?\n]{1,180}(?:[.!?\n]+|\s|$)|\S{1,180}/g)||[];mineNow.all=parts.map(p=>{const u=new SpeechSynthesisUtterance(p.trim());u.lang=navigator.language;return u});      // in pieces: some voices stop in the middle of a long one
+ const last=mineNow.all[mineNow.all.length-1],over=()=>{if(reading===mineNow){reading=null;draw()}};if(!last)return over();last.onend=over;for(const u of mineNow.all){u.onerror=over;voice.speak(u)}draw()}
+function hush(){if(reading){reading=null;voice.cancel();draw()}}
+$('hush').onclick=hush;
+
+/* ---- one picture --------------------------------------------------------------------------------------------------------- */
+let pic=null;
+$('show').onclick=async()=>{if(shooting||down||S.locked||rec)return;shooting=true;const at=S.job&&S.job.state==='asking'?S.job.id+S.job.question.of:'';say('');let r=null;try{r=await call('POST','/picture',{},{ms:30000})}catch{}shooting=false;if(view!=='main')return;draw();if(r&&r.code===401)return lost();
+ if(!r||!r.ok||!(r.data instanceof Blob))return say(r?why(r,'There is no picture of that window.'):'Your PC does not answer.');if(document.hidden||S.job&&S.job.state==='asking'&&S.job.id+S.job.question.of!==at)return;
+ let title=r.title;try{title=decodeURIComponent(title)}catch{}const img=new Image(),url=URL.createObjectURL(r.data);img.alt='Picture of the window '+title;img.draggable=false;
+ try{img.src=url;await img.decode()}catch{URL.revokeObjectURL(url);return say('The picture did not load. Try again.')}
+ if(rec||view!=='main'||document.hidden){URL.revokeObjectURL(url);if(rec)say('The picture came while you talked. Press "Show the window" again.');return}
+ put('title',title||'The window in front');put('taken','Taken at '+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+'. It does not move.');$('pane').replaceChildren(img);pic={img,url,z:1,x:0,y:0};$('look').showModal();$('look-shut').focus({preventScroll:true});place()};
+function closeLook(){if($('look').open)$('look').close();if(!pic)return;URL.revokeObjectURL(pic.url);pic.img.removeAttribute('src');$('pane').replaceChildren();put('title','');pic=null}
+$('look').onclose=closeLook;$('look-shut').onclick=closeLook;
+/* z 1 = all of it is seen. x and y = its upper left corner on the glass. */
+function place(){if(!pic)return;const W=$('pane').clientWidth,H=$('pane').clientHeight,w=pic.img.naturalWidth,h=pic.img.naturalHeight,fit=Math.min(W/w,H/h);pic.fit=fit;pic.z=Math.max(1,Math.min(pic.z,Math.max(6,3/fit)));const s=fit*pic.z,edge=(at,size,room)=>size<=room?(room-size)/2:Math.min(0,Math.max(room-size,at));
+ pic.x=edge(pic.x,w*s,W);pic.y=edge(pic.y,h*s,H);pic.img.style.transform=`translate(${pic.x}px,${pic.y}px) scale(${s})`;const on=pic.z>1.05;show('move',on);$('zoom').setAttribute('aria-label',on?'Zoom out':'Zoom in');$('plus').style.display=on?'none':''}
+function zoom(to,cx,cy){const f=Math.max(1,to)/pic.z;pic.x=cx-(cx-pic.x)*f;pic.y=cy-(cy-pic.y)*f;pic.z*=f;place()}
+[[1,0,'\u2190'],[0,1,'\u2191'],[0,-1,'\u2193'],[-1,0,'\u2192']].forEach(([x,y,t],i)=>{const m=$('move').children[i];m.textContent=t;m.onclick=()=>{if(!pic)return;pic.x+=x*$('pane').clientWidth/2;pic.y+=y*$('pane').clientHeight/2;place()}});
+const tapZoom=(x,y)=>pic&&zoom(pic.z>1.05?1:Math.max(2.5,$('pane').clientHeight/(pic.img.naturalHeight*pic.fit)),x,y);
+$('zoom').onclick=()=>tapZoom($('pane').clientWidth/2,$('pane').clientHeight/2);
+{const p=$('pane'),on=new Map();let tap=null,at=e=>{const q=p.getBoundingClientRect();return{x:e.clientX-q.left,y:e.clientY-q.top}};
+ p.onpointerdown=e=>{try{p.setPointerCapture(e.pointerId)}catch{}on.set(e.pointerId,at(e));tap=on.size===1?{...at(e),t:Date.now()}:null};
+ p.onpointermove=e=>{if(!on.has(e.pointerId)||!pic)return;const a=[...on.values()],old=on.get(e.pointerId),now=at(e);if(tap&&Math.hypot(now.x-tap.x,now.y-tap.y)>10)tap=null;
+  if(on.size===1){if(!tap){pic.x+=now.x-old.x;pic.y+=now.y-old.y;place()}else return}
+  else if(on.size===2){const o=a.find(v=>v!==old),d0=Math.hypot(old.x-o.x,old.y-o.y)||1,d1=Math.hypot(now.x-o.x,now.y-o.y);pic.x+=(now.x-old.x)/2;pic.y+=(now.y-old.y)/2;zoom(pic.z*d1/d0,(now.x+o.x)/2,(now.y+o.y)/2)}
+  on.set(e.pointerId,now)};
+ p.onpointerup=e=>{on.delete(e.pointerId);if(tap&&Date.now()-tap.t<350)tapZoom(tap.x,tap.y);tap=null};p.onpointercancel=e=>{on.delete(e.pointerId);tap=null}}
+
+/* ---- the menu ------------------------------------------------------------------------------------------------------------ */
+$('more').onclick=()=>{put('me',(keep('name')||S&&S.name||'This phone')+(S&&S.pc?', paired with '+S.pc:''));show('sure',false);show('unpair',true);put('sure-why','');show('aloud',!!voice);$('aloud').setAttribute('aria-checked',keep('aloud')==='1');$('menu').showModal()};
+$('shut').onclick=()=>$('menu').close();$('menu').onclick=e=>{if(e.target===$('menu')&&e.clientY<$('menu').getBoundingClientRect().top)$('menu').close()};
+$('aloud').onclick=()=>{const on=keep('aloud')!=='1';keep('aloud',on?'1':null);$('aloud').setAttribute('aria-checked',on);if(on){opened=true;read('I will read results aloud.')}else hush()};
+$('unpair').onclick=()=>{show('unpair',false);show('sure',true);$('sure-no').focus()};$('sure-no').onclick=()=>{show('sure',false);show('unpair',true);$('unpair').focus()};
+$('sure-yes').onclick=async()=>{let r=null;try{r=await call('POST','/leave',{})}catch{}if(!r||!r.ok&&r.code!==401)return put('sure-why',r?why(r,'That did not work.'):'Your PC does not answer. You can also remove this phone in TerpPilot\'s settings on the PC.');lost('This phone is not paired any more. To pair it again, get a new code on your PC.')};
+
+/* ---- what is on the glass ------------------------------------------------------------------------------------------------ */
+const ends=j=>({done:['good','Done'],answer:['good','Done'],unproven:['','Done, but I could not check it'],unverified:['','I could not check whether that worked'],ask:['asking','It asks you something. Answer below'],declined:['','Left alone'],stopped:['','Stopped']})[j.status]||['bad','That did not work'];
+function go(v){view=v;for(const x of['load','pair','number','main'])show(x,x===v);show('more',v==='main');draw()}
+function draw(){const had=document.activeElement;paint();if(view==='main'&&had&&had!==document.body&&!had.closest('dialog')&&!had.getClientRects().length)$(['stop','talk'].find(i=>$(i).getClientRects().length)||'more').focus({preventScroll:true})}
+function paint(){const app=$('app'),j=S&&S.job,on=view==='main',c=app.classList;
+ c.toggle('away',!!down);c.toggle('shut',!!(on&&S&&S.locked));c.toggle('ask',!!(on&&j&&j.state==='asking'&&!down));
+ show('away',!!down&&(on||view==='load'));if(down){put('away-why',down+(wait?' Trying again in '+wait+' s.':' Trying again.'))}show('load',view==='load'&&!down);
+ put('pc',on&&S&&S.pc?'on '+S.pc:'');document.title=on&&j&&j.state==='asking'?'Needs you: TerpPilot':'TerpPilot';
+ if(!on||!S)return fit();
+ show('locked',S.locked&&!down);show('none',!j&&!S.locked&&!down&&$('mic').hidden&&busy!=='sending');show('job',!!j||busy==='sending');
+ if(j||busy==='sending')work(busy==='sending'?{id:'new',text:heard||$('text').value.trim(),state:'waiting',steps:[]}:j);if(busy!=='sending')heard='';
+ show('tell',!!note);if(note){put('tell',note.text);$('tell').className=note.fine?'fine':''}
+ const ok=free(),r=rec,b=$('talk');off('send',!ok||r||!$('text').value.trim());
+ show('deaf',S.hears===false);put('none-say',S.hears===false?'Type it below. For example:':'Hold the button and say it, or type it. For example:');$('keys').classList.toggle('deaf',S.hears===false);show('talk',S.hears!==false);show('hint',S.hears!==false);off('talk',!r&&!ok);b.className=!r?busy==='hearing'?'wait':'':r.out?'out':r.live&&!r.ending?'on':'wait';
+ const left=r&&r.live?Math.ceil(MOST-r.count/r.ctx.sampleRate):MOST;b.setAttribute('aria-label',r&&!r.hold?'Send what I said':'Talk');
+ put('hint',r?r.ending?'One moment':r.out?'Let go to cancel':!r.live?r.late?'Allow the microphone':'Starting the microphone':(r.hold?'Let go to send':'Tap to send')+(left<=10?'. '+left+' s left':''):busy==='hearing'?'Writing down what you said':busy==='sending'?'Sending':runs()?S.job.state==='asking'?'It waits for you':'It is still at work':S.locked?'Locked':down?'Not connected':'Hold to talk, or tap');
+ show('cancel',!!(r&&!r.hold&&!r.ending)||busy==='hearing');show('stop',$('cancel').hidden&&runs());off('stop',stopping||down);put('stop-say',stopping?'Stopping':'Stop');
+ off('show',shooting||down||S.locked||r);put('show-say',shooting?'Getting it':'Show the window');
+ show('hush',!!reading&&!!reading.all&&j&&j.state==='over');fit()}
+function work(j){const see=$('see'),low=see.scrollHeight-see.scrollTop-see.clientHeight<60,over=j.state==='over',[kind,word]=over?ends(j):[j.state==='asking'?'asking':'working',{waiting:'Sent to your PC',working:'Working',asking:'Waiting for you'}[j.state]||'Working'],q=j.state==='asking'&&j.question,list=$('steps');
+ put('asked',j.text||'');$('dot').className='dot '+kind;put('state',word);
+ if(list.dataset.of!==String(j.id)){list.dataset.of=j.id;list.replaceChildren()}
+ const steps=j.steps||[];while(list.children.length>steps.length)list.lastChild.remove();
+ steps.forEach((s,i)=>{let li=list.children[i],t=(s.text||'')+(s.ok===false?' (did not work)':'');if(!li){li=document.createElement('li');list.append(li)}if(li.textContent!==t)li.textContent=t;li.className=s.ok===false?'bad':''});show('steps',steps.length>0);
+ show('question',!!q);if(q){if(fresh[0]!==q.of)fresh=[q.of,Date.now()];         // a tap that was meant for the question before does not answer this one
+  put('what',q.what||'It needs your yes');put('item',q.item||'');off('leave-it',noing===q.of||down);put('leave-it',noing===q.of?'Telling your PC':'No, leave it')}
+ show('say',over&&!!j.say&&j.say!==word+'.');put('say',over?j.say||'':'');$('say').className=kind==='bad'?'bad':'';
+ const key=[j.id,j.state,q?q.of:'',steps.length,steps.length?steps[steps.length-1].text:''].join();if(key!==spoke){spoke=key;const to=q?$('question'):over?$('say'):null,box=$('app').classList.contains('flow')?$('app'):see;if(to)box.scrollTop+=to.getBoundingClientRect().top-see.getBoundingClientRect().top-(over?48:12);else if(low)see.scrollTop=see.scrollHeight}}
+/* The glass that is left beside the keyboard. An iPhone lays the keyboard over the page and tells only this. */
+const tall={};
+function fit(){const v=window.visualViewport,app=$('app');if(v&&v.scale>1.02)return;const h=v?v.height:innerHeight,w=innerWidth;tall[w]=Math.max(tall[w]||0,h);app.style.height=h+'px';app.style.top=(v?v.offsetTop:0)+'px';
+ app.classList.toggle('typing',document.activeElement===$('text')&&tall[w]-h>120);app.classList.toggle('flow',view==='main'&&$('dock').offsetHeight>h*.5&&!(w>=560&&h<=480)&&!app.classList.contains('typing'))}
+if(window.visualViewport){visualViewport.addEventListener('resize',fit);visualViewport.addEventListener('scroll',fit)}addEventListener('resize',()=>{fit();place()});$('text').onfocus=$('text').onblur=()=>later(fit,60);
+
+/* ---- begin --------------------------------------------------------------------------------------------------------------- */
+/* Right after it wakes, an iPhone lets a request hang for half a minute; a moment later it does not */
+const awake=()=>setTimeout(()=>{if(!document.hidden)listenToPc(true)},400);
+document.addEventListener('visibilitychange',()=>{if(document.hidden){if(rec){drop();note={text:'The page was left, so nothing was sent.'}}hush();if(['load','main'].includes(view)){round++;if(line)line.abort()}draw()}else awake()});
+addEventListener('pageshow',e=>{if(e.persisted)awake()});addEventListener('pagehide',()=>{drop();closeLook()});addEventListener('online',()=>listenToPc(true));let tried=0;$('again').onclick=()=>{if(tried++)return location.reload();wait=0;draw();listenToPc(true)};
+addEventListener('hashchange',()=>{const c=fromAddress();if(!c||view==='number')return;code=c;if(view==='pair'){fill();put('pair-no','')}else if(view==='main'){code='';say('This phone is paired already.',true)}});
+code=fromAddress();let Q=null;try{Q=JSON.parse(sessionStorage.terp||'null')}catch{}
+if(Q&&Q.ticket&&Q.until>Date.now()&&!code)waitForYes(Q);else{draw();listenToPc()}
+</script>
+</body></html>

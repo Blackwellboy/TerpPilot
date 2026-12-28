@@ -1,0 +1,29 @@
+name = "Spotify"
+says = ["spotify"]
+exe = ["spotify.exe"]
+site = ["open.spotify.com"]
+tried = false
+sources = ["https://support.spotify.com/uk/article/keyboard-shortcuts/", "https://support.spotify.com/us/article/search", "https://raw.githubusercontent.com/syntaxfm/website/HEAD/src/server/seo_tracker/fixtures/spotify_search.txt", "https://raw.githubusercontent.com/raycast/extensions/HEAD/extensions/spotify-player/src/components/PlaylistLikedTracksItem.tsx", "https://raw.githubusercontent.com/mehdibha/dotUI/HEAD/packages/capture/refs/spotify/targets.json"]
+note = "To start music by name use the play step. In the web player open.spotify.com/search/WORDS/tracks (artists, albums, playlists, podcastAndEpisodes, audiobooks) shows one kind. Search understands artist:, album:, year:1982 and genre:, and a few words of the lyrics."
+
+[[place]]
+say = ["liked songs", "liked songs list", "saved songs"]
+url = "https://open.spotify.com/collection/tracks"
+
+[[place]]
+say = ["queue", "play queue"]
+url = "https://open.spotify.com/queue"
+
+[[place]]
+say = ["recents", "recently played", "listening history"]
+url = "https://open.spotify.com/recents"
+
+[[do]]
+say = ["open spotify search", "open the spotify search", "open quick search"]
+keys = "ctrl+k"
+told = "Opened the search"
+
+[[do]]
+say = ["filter this playlist", "filter the playlist", "filter this list", "filter these songs"]
+keys = "ctrl+f"
+told = "Opened the filter"

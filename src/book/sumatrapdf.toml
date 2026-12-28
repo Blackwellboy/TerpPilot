@@ -1,0 +1,57 @@
+name = "SumatraPDF"
+exe = ["sumatrapdf.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/sumatrapdfreader/sumatrapdf/rel3.6working/docs/md/Keyboard-shortcuts.md", "https://raw.githubusercontent.com/sumatrapdfreader/sumatrapdf/rel3.6working/docs/md/Command-Palette.md", "https://raw.githubusercontent.com/sumatrapdfreader/sumatrapdf/rel3.6working/src/Accelerators.cpp", "https://raw.githubusercontent.com/sumatrapdfreader/sumatrapdf/rel3.6working/src/SumatraPDF.cpp"]
+note = "Single letters act at once while no text box is open: q closes the document, a highlights the chosen text, r reloads. Open a box and look before typing. ctrl+shift+right or left opens the next file in the same tab and does not ask about unsaved annotations. In the ctrl+k box # lists files opened before and @ the open tabs."
+
+[[do]]
+say = ["go to a page", "jump to a page", "go to a page number"]
+keys = "ctrl+g"
+told = "Opened the box for the page number"
+
+[[do]]
+say = ["open the command palette", "show the command palette"]
+keys = "ctrl+k"
+told = "Opened the command palette"
+
+[[do]]
+say = ["toggle the bookmarks", "toggle the table of contents"]
+keys = "f12"
+told = "Switched the bookmarks"
+toggle = true
+
+[[do]]
+say = ["toggle presentation mode", "switch presentation mode"]
+keys = "ctrl+l"
+told = "Switched presentation mode"
+toggle = true
+
+[[do]]
+say = ["fit the page", "fit the whole page", "zoom to the whole page"]
+keys = "ctrl+0"
+told = "Fitted the whole page"
+
+[[do]]
+say = ["fit the width", "fit the page width", "zoom to the page width"]
+keys = "ctrl+2"
+told = "Fitted the page to the width"
+
+[[do]]
+say = ["show two pages", "show two pages side by side", "show facing pages"]
+keys = "ctrl+7"
+told = "Showed two pages side by side"
+
+[[do]]
+say = ["show one page", "show a single page", "show one page at a time"]
+keys = "ctrl+6"
+told = "Showed a single page"
+
+[[do]]
+say = ["reopen the last file", "reopen the last document", "bring back the last document"]
+keys = "ctrl+shift+t"
+told = "Reopened the last document"
+
+[[do]]
+say = ["add this page to my favorites", "add this page to the favorites"]
+keys = "ctrl+b"
+told = "Opened the box to add a favorite"

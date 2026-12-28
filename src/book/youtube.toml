@@ -1,0 +1,56 @@
+name = "YouTube"
+says = ["youtube", "you tube"]
+site = ["www.youtube.com"]
+tried = false
+sources = ["https://support.google.com/youtube/answer/7631406?hl=en", "https://github.com/yt-dlp/yt-dlp/blob/master/yt_dlp/extractor/youtube/_redirect.py", "https://github.com/yt-dlp/yt-dlp/blob/master/yt_dlp/extractor/youtube/_search.py", "https://github.com/FreeTubeApp/FreeTube/blob/development/src/renderer/App.vue", "https://github.com/code-charity/youtube/blob/master/js%26css/extension/www.youtube.com/general/general.js", "https://github.com/kagisearch/bangs/blob/main/data/bangs.json"]
+note = "Player keys work only after a click on the player. The user's own uploads, comments and numbers are in YouTube Studio, studio.youtube.com."
+
+[[place]]
+say = ["history", "watch history"]
+url = "https://www.youtube.com/feed/history"
+
+[[place]]
+say = ["watch later", "watch later list", "watch later playlist"]
+url = "https://www.youtube.com/playlist?list=WL"
+
+[[place]]
+say = ["liked videos", "likes", "videos i liked"]
+url = "https://www.youtube.com/playlist?list=LL"
+
+[[place]]
+say = ["subscriptions", "subscription feed", "subs"]
+url = "https://www.youtube.com/feed/subscriptions"
+
+[[place]]
+say = ["playlists", "playlist list"]
+url = "https://www.youtube.com/feed/playlists"
+
+[[place]]
+say = ["subscribed channels", "channels i follow", "list of subscriptions"]
+url = "https://www.youtube.com/feed/channels"
+
+[[find]]
+say = ["videos"]
+url = "https://www.youtube.com/results?search_query={}"
+
+[[find]]
+say = ["history", "watch history"]
+url = "https://www.youtube.com/feed/history?query={}"
+
+[[find]]
+say = ["channels"]
+url = "https://www.youtube.com/results?search_query={}&sp=EgIQAg%253D%253D"
+
+[[find]]
+say = ["playlists"]
+url = "https://www.youtube.com/results?search_query={}&sp=EgIQAw=="
+
+[[do]]
+say = ["next chapter", "skip to the next chapter", "go to the next chapter"]
+keys = "ctrl+right"
+told = "Went to the next chapter"
+
+[[do]]
+say = ["previous chapter", "go to the previous chapter"]
+keys = "ctrl+left"
+told = "Went to the chapter before"

@@ -1,0 +1,46 @@
+<!doctype html><meta charset="utf-8"><title>A spreadsheet</title>
+<!-- A toolbar of pictures only, dropdowns, a formula line, and a grid. Of the grid, what has something in it is marked, the letters and numbers at its edge, and the cell he is in.
+     The empty cells are data-may: whoever finds one is right, but nobody can ask for one by what is seen in it. -->
+<style>
+:root{--bg:#fff;--fg:#202020;--dim:#5a5a5a;--line:#d4d4d4;--soft:#f3f3f3;--on:#1a7340;--on-fg:#fff;--pick:#d5e8dc}
+.dark{--bg:#1e1e1e;--fg:#ececec;--dim:#b0b0b0;--line:#444;--soft:#2a2a2a;--on:#3fa46a;--on-fg:#000;--pick:#274635}
+*{box-sizing:border-box}
+body{margin:0;background:var(--soft);color:var(--fg);font:14px Carlito,Calibri,sans-serif;width:1000px;height:640px;overflow:hidden}
+svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.3;flex:none}
+.menu{height:26px;display:flex;align-items:center;padding:0 6px}.menu span{padding:3px 9px}
+.tools{height:32px;display:flex;align-items:center;gap:1px;padding:0 6px;border-bottom:1px solid var(--line)}
+.tools button{border:0;background:none;color:inherit;width:25px;height:25px;padding:0;display:grid;place-items:center;border-radius:2px}.tools button.on{background:var(--pick);outline:1px solid var(--on)}
+.tools i{width:1px;height:20px;background:var(--line);margin:0 5px}
+.pick{height:23px;border:1px solid var(--line);background:var(--bg);display:flex;align-items:center;padding:0 0 0 6px;margin:0 2px}.pick svg{width:9px;margin:0 5px 0 auto}
+.line{height:28px;display:flex;align-items:center;padding:0 6px;gap:4px;border-bottom:1px solid var(--line)}.line button{border:0;background:none;color:inherit;width:24px;height:22px;padding:0;display:grid;place-items:center}
+.line input{flex:1;height:22px;border:1px solid var(--line);background:var(--bg);color:inherit;font:inherit;padding:0 6px}
+table{border-collapse:collapse;table-layout:fixed;width:1000px;background:var(--bg)}td,th{height:21px;padding:0 4px;border:1px solid var(--line);white-space:nowrap;font-weight:400;overflow:hidden;line-height:17px}
+th{background:var(--soft);color:var(--dim);text-align:center}th.on{background:var(--pick);color:var(--on);font-weight:700}
+.n{text-align:right}.b{font-weight:700}.head td{background:var(--on);color:var(--on-fg);font-weight:700}td.cur{outline:2px solid var(--on);outline-offset:-2px}
+.low{position:absolute;left:0;right:0;bottom:22px;height:27px;background:var(--soft);border-top:1px solid var(--line);display:flex;align-items:center;gap:2px;padding:0 8px}.low button{border:0;background:none;color:inherit;width:22px;height:22px;padding:0;display:grid;place-items:center}
+.low span{padding:4px 14px;height:26px;border-right:1px solid var(--line)}.low .on{background:var(--bg);color:var(--on);font-weight:700;border-bottom:2px solid var(--on)}
+.state{position:absolute;left:0;right:0;bottom:0;height:22px;background:var(--soft);border-top:1px solid var(--line);font-size:12px;display:flex;align-items:center;gap:22px;padding:0 10px;color:var(--dim)}
+</style>
+<svg style="display:none"><symbol id="d" viewBox="0 0 10 16"><path d="M1 6l4 4 4-4"/></symbol></svg>
+<div class="menu"><span data-is="Text">File</span><span data-is="Text">Edit</span><span data-is="Text">View</span><span data-is="Text">Insert</span><span data-is="Text">Format</span><span data-is="Text">Data</span><span data-is="Text">Tools</span><span data-is="Text">Window</span><span data-is="Text">Help</span></div>
+<div class="tools">
+<button data-is="Icon" data-name="new"><svg><path d="M3 1.5h7l3 3v10H3zM10 1.5v3h3"/></svg></button><button data-is="Icon" data-name="open"><svg><path d="M1.5 13V3h5l1.5 2h5v2M1.5 13l2.5-6h11l-2.5 6z"/></svg></button><button data-is="Icon" data-name="save"><svg><path d="M2 2h10l2 2v10H2zM5 2v4h5V2M4.5 14V9h7v5"/></svg></button><button data-is="Icon" data-name="print"><svg><path d="M4 6V2h8v4M4 11H1.5V6h13v5H12M4 9h8v5H4z"/></svg></button><i></i>
+<button data-is="Icon" data-name="undo"><svg><path d="M5 3L2 6l3 3M2 6h7a4 4 0 010 8H6"/></svg></button><button data-is="Icon" data-name="redo"><svg><path d="M11 3l3 3-3 3M14 6H7a4 4 0 000 8h3"/></svg></button><i></i>
+<div class="pick" style="width:128px" data-is="Edit" data-name="">Carlito<svg><use href="#d"/></svg></div><div class="pick" style="width:50px" data-is="Edit" data-name="">11<svg><use href="#d"/></svg></div>
+<button class="on" data-is="Icon" data-name="bold"><svg stroke-width="2"><path d="M4.5 2.5h4a2.7 2.7 0 010 5.5h-4zM4.5 8h5a2.7 2.7 0 010 5.5h-5z"/></svg></button><button data-is="Icon" data-name="italic"><svg><path d="M7 2.5h5M4 13.5h5M9.5 2.5l-3 11"/></svg></button><button data-is="Icon" data-name="underline"><svg><path d="M4 2v6a4 4 0 008 0V2M3 14.5h10"/></svg></button><i></i>
+<button data-is="Icon" data-name="align left"><svg><path d="M2 3h12M2 6.5h7M2 10h12M2 13.5h7"/></svg></button><button data-is="Icon" data-name="center"><svg><path d="M2 3h12M4.5 6.5h7M2 10h12M4.5 13.5h7"/></svg></button><button data-is="Icon" data-name="align right"><svg><path d="M2 3h12M7 6.5h7M2 10h12M7 13.5h7"/></svg></button><i></i>
+<div class="pick" style="width:104px" data-is="Edit" data-name="">Currency<svg><use href="#d"/></svg></div><button data-is="Icon" data-name="borders"><svg><path d="M2 2h12v12H2zM8 2v12M2 8h12"/></svg></button><button data-is="Icon" data-name="fill color"><svg><path d="M7 2l6 6-5 5-6-5zM14 10v3"/></svg></button><i></i>
+<button data-is="Icon" data-name="sum"><svg><path d="M12 4V2H4l5 6-5 6h8v-2"/></svg></button><button data-is="Icon" data-name="sort"><svg><path d="M4 2v12M1.5 11.5L4 14l2.5-2.5M9 3h6M9 7h4.5M9 11h3"/></svg></button><button data-is="Icon" data-name="filter"><svg><path d="M2 2.5h12L9.5 8v5.5l-3-1.5V8z"/></svg></button><button data-is="Icon" data-name="chart"><svg><path d="M2 14h12M4 14V8M8 14V3M12 14V6" stroke-width="2"/></svg></button></div>
+<div class="line"><div class="pick" style="width:92px;margin:0" data-is="Edit" data-name="">D6<svg><use href="#d"/></svg></div><button data-is="Icon" data-name="cancel"><svg><path d="M4 4l8 8M12 4l-8 8"/></svg></button><button data-is="Icon" data-name="enter"><svg><path d="M3 8l4 4 6-8"/></svg></button><input value="=B6*C6" data-is="Edit" data-name=""></div>
+<table id="grid"></table>
+<div class="low"><button data-is="Icon" data-name="sheets to the left"><svg><path d="M10 4L6 8l4 4"/></svg></button><button data-is="Icon" data-name="sheets to the right"><svg><path d="M6 4l4 4-4 4"/></svg></button><span class="on" data-is="Text Button">Budget</span><span data-is="Text Button">Guests</span><span data-is="Text Button">Helpers</span><button data-is="Icon" data-name="new sheet"><svg><path d="M8 3v10M3 8h10"/></svg></button></div>
+<div class="state"><span>Ready</span><span style="margin-left:auto">Average: 96.40</span><span>Sum: 482.00</span><span data-is="Text">100 %</span></div>
+<script>
+const rows = [["Item", "Price", "Pieces", "Total", "Paid by", "Date"], ["Tables", "12.50", "8", "100.00", "Lena", "06/02/2026"], ["Chairs", "2.40", "60", "144.00", "Lena", "06/02/2026"], ["Drinks", "1.10", "120", "132.00", "Tomas", "06/05/2026"],
+  ["Lights", "18.00", "3", "54.00", "Priya", "06/08/2026"], ["Tickets", "0.26", "200", "52.00"], [], ["Sum", , , "482.00"]], wide = [130, 90, 80, 100, 110, 110, 86, 86, 86, 86]
+let html = "<colgroup><col style='width:36px'>" + wide.map(w => `<col style="width:${w}px">`).join("") + "</colgroup><tr><th>" + wide.map((_, i) => `<th data-is="Text Button" class="${i == 3 ? "on" : ""}">${"ABCDEFGHIJ"[i]}`).join("")
+for (let y = 0; y < 22; y++) html += `<tr class="${y ? "" : "head"}"><th data-is="Text Button" class="${y == 5 ? "on" : ""}">${y + 1}` + wide.map((_, x) => {
+  const v = rows[y]?.[x], here = y == 5 && x == 3
+  return `<td class="${x && x < 4 ? "n" : ""} ${y == 7 ? "b" : ""} ${here ? "cur" : ""}" ${here ? 'data-is="Edit" data-name=""' : v ? 'data-is="Text"' : 'data-may="Edit"'}>${v ?? ""}` }).join("")
+grid.innerHTML = html
+</script>

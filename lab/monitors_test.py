@@ -1,9 +1,9 @@
 """Several screens: which one he means, where a window lands, and drawings that follow when a screen comes or goes. No model.
 
-    python lab/monitors_test.py                                                  fifteen layouts of two and three screens, made up; no window
+    python lab/monitors_test.py                                                  over twenty layouts of two to five screens, made up, and hundreds by chance; no window
     TERPPILOT_LAB=monitors python lab/aside.py lab/monitors_test.py windows         real windows on this PC's own screens, on the hidden desktop, through the real session
 """
-import base64, copy, itertools, json, sys, time, types
+import base64, copy, itertools, json, random, sys, time, types
 from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src"), str(Path(__file__).resolve().parent)]; sys.stdout.reconfigure(encoding="utf-8")
 import draw, monitors, pc, reflex, scene, system
@@ -13,7 +13,7 @@ Fake = types.SimpleNamespace; bad = []
 def check(name, ok, more=""): print(("ok    " if ok else "FAIL  ") + name + (f"   {more}" if not ok else ""), flush=True); ok or bad.append(name)
 def says(f, *a):
     try: return f(*a)
-    except (ValueError, pc.Trouble) as e: return str(e)
+    except (ValueError, IndexError, pc.Trouble) as e: return str(e)
 
 
 # ---- screens nobody here has: x, y, wide, high, scale. The first one is the main one --------------------------------------
@@ -34,6 +34,13 @@ LAYOUTS = {                     # name: (screens, {(on, word): the right one, or
     "one above the other, and a wide one beside": ([(0, 0, *WIDE), (-1920, -540, *FHD), (-1920, 540, *FHD)], {(0, "right"): 0, (1, "right"): 0, (1, "left"): 1, (2, "left"): 2, (1, "bottom"): 2, (2, "top"): 1}),
     "three above each other": ([(0, 0, *QHD), (0, -1440, *QHD), (0, 1440, *QHD)], {(0, "top"): 1, (0, "bottom"): 2, (1, "bottom"): 2, (0, "left"): "left of"}),
     "a high-resolution one far left, counted another way round by Electron": ([(0, 0, 3840, 2160, 2.0), (-1920, 200, *FHD), (-2000, -1800, *LAPTOP)], {(0, "left"): 1, (1, "top"): 2, (2, "right"): 0}),
+    "four in a square": ([(0, 0, *FHD), (1920, 0, *FHD), (0, 1080, *FHD), (1920, 1080, *FHD)], {**{(i, w): j for i in range(4) for j, w in enumerate(("top left", "the top right screen", "lower left", "bottom right"))}, (3, "left"): 2, (0, "right"): 1, (0, "bottom"): 2, (0, "fourth"): 3, (0, "screen 5"): "only 4", (0, "vertical"): "none of your screens is vertical"}),
+    "four, their edges a little off": ([(0, 0, *QHD), (2560, 7, *QHD), (-9, -1440, *QHD), (2560, -1433, *QHD)], {(0, "top"): 2, (1, "top"): 3, (0, "top right"): 3, (3, "bottom left"): 0, (0, "right"): 1}),
+    "an L": ([(0, 0, *QHD), (2560, 0, *FHD), (0, -1440, *QHD)], {(0, "top"): 2, (0, "right"): 1, (2, "bottom"): 0, (0, "top left"): 2, (0, "top right"): "at the top right"}),
+    "a laptop below two: its corner is nobody's": ([(0, 0, *FHD), (1920, 0, *FHD), (900, 1080, *LAPTOP)], {(2, "top left"): 0, (2, "top right"): 1, (0, "bottom left"): "at the bottom left"}),
+    "five in a row, a tall one at the end": ([(0, 0, *FHD), (-1920, 0, *FHD), (-3840, 0, *FHD), (1920, 0, *FHD), (3840, -400, *TALL)], {(0, "middle"): 0, (0, "left"): 2, (0, "right"): 4, (0, "vertical"): 4, (0, "my portrait monitor"): 4, (0, "horizontal"): "4 of your screens are", (0, "fifth"): 4, (0, "sixth"): "only 5"}),
+    "an ultrawide, a tall one, a laptop": ([(0, 0, *WIDE), (3440, -240, *TALL), (300, 1440, *LAPTOP)], {(1, "my ultrawide"): 0, (0, "the vertical one"): 1, (0, "bottom"): 2, (0, "right"): 1}),
+    "three above each other, the middle one": ([(0, 0, *QHD), (100, -1440, *QHD), (-100, 1440, *QHD)], {(1, "middle"): 0, (0, "the middle screen"): 0}),
 }
 
 
@@ -64,15 +71,22 @@ for name, (layout, wanted) in LAYOUTS.items():
     check(f"{name}: a window fits where it lands, from every screen to every other", not wrong, wrong[:3])
 
 print("--- words")
-for text, want in {"left": "left", "the right hand screen": "right", "my second monitor": "second", "monitor two": "second", "screen 1": "first", "display 3": "third", "monitor one": "first", "the one above": "top", "the next one": "next", "over to the left": "left", None: "over", "this": "here", "primary": "main", "the laptop": None, "screen 7": None}.items():
+for text, want in {"left": "left", "the right hand screen": "right", "my second monitor": "second", "monitor two": "second", "screen 1": "first", "display 3": "third", "monitor one": "first", "the one above": "top", "the next one": "next", "over to the left": "left", None: "over", "this": "here", "primary": "main", "the laptop": None, "screen 7": None,
+                   "screen 5": "fifth", "my 2nd monitor": "second", "DISPLAY2": "second", 2: "second", "the right one of the two": "right", "the one right above": "top", "all the way to the right": "right", "the other screen on the left": "left", "the top left one": "top left", "the portrait monitor": "vertical",
+                   # these once came out as the main one, the second, the fourth: a window went where nobody sent it
+                   "the big one": None, "the laptop one": None, "the one with chrome on it": None, "the last one": None, "not the main one": None, "my 4k screen": None, "the 2k monitor": None, "the two screens": None, "all three monitors": None, "both screens": None, "screens 1 and 2": None,
+                   "the second one from the left": None, "the next one to the left": None, "to the left of the main one": None}.items():
     check(f"{text!r} is {want}", monitors.word(text) == want, monitors.word(text))
 for text, want in {"show me on the left one": "left", "explain how a rocket works on my other screen": "other", "draw a cat on monitor two": "second", "draw a chart of the second one": None, "make a diagram on the second one": None, "draw a big arrow on the left": None, "show me how it works on the screen": None,
-                   "put this on the left screen and draw a cat on the right screen": None, "draw it on the screen above": "top", "draw it on the top right": None}.items():
+                   "put this on the left screen and draw a cat on the right screen": None, "draw it on the screen above": "top", "draw it on the top right": None, "draw it on the top left screen": "top left", "draw a cat on the second monitor from the left": None, "draw a dot on the screen on the top right corner": None, "draw a dot on the screen on the left": "left", "draw it on monitor 12": None, "draw it on monitor five": "fifth"}.items():
     check(f"a drawing, {text!r}: {want}", monitors.said(text) == want, monitors.said(text))
 desk = Fake(has=lambda n: n == "discord", running=lambda n: n == "discord"); page = Fake(tabs=[], url="", app="x", body=[])
-for text, want in {"put this on the other screen": (None, "other"), "move Discord to the screen on the left": ("discord", "left"), "move it to monitor two": (None, "second"), "put this on the top screen": (None, "top"), "put this on my bottom monitor": (None, "bottom"), "move Discord to the screen above": ("discord", "top"), "drag this to the middle screen": (None, "middle")}.items():
+for text, want in {"put this on the other screen": (None, "other"), "move Discord to the screen on the left": ("discord", "left"), "move it to monitor two": (None, "second"), "put this on the top screen": (None, "top"), "put this on my bottom monitor": (None, "bottom"), "move Discord to the screen above": ("discord", "top"), "drag this to the middle screen": (None, "middle"), "put this on the vertical monitor": (None, "vertical"), "move this to the bottom left screen": (None, "bottom left"), "move it to screen five": (None, "fifth")}.items():
     r = reflex.find(text, page, lambda: [], desk); check(f"{text!r}", r and (r.kind, r.value) == ("move", want), r)
-for text in ("drag this to the top one", "put it in the middle one", "move Discord to the third one", "send this to the previous one"): check(f"{text!r} can be about a row or a column: not for the windows", (r := reflex.find(text, page, lambda: [], desk)) is None, r)
+for text in ("drag this to the top one", "put it in the middle one", "move Discord to the third one", "send this to the previous one", "move this to the vertical one", "drag this to the bottom left one"): check(f"{text!r} can be about a row or a column: not for the windows", (r := reflex.find(text, page, lambda: [], desk)) is None, r)
+for text in ("move this to my big monitor", "put it on the laptop screen", "put this on both screens", "move this to the second screen from the left"): check(f"{text!r}: not by a reflex", (r := reflex.find(text, page, lambda: [], desk)) is None, r)
+named = [f"{a}{w} {b}" for a in ("", "the ", "my ") for w in monitors.WHICH.split("|") for b in ("screen", "monitor", "one")] + [f"the {v} {h} screen" for v in ("top", "upper", "bottom", "lower") for h in ("left", "right")] + [f"{b} {c}" for b in ("screen", "monitor", "display") for c in (*monitors.COUNT, *"123456", "number two", "on the left", "to my right", "on the top left", "above", "below", "in the middle")]
+check("every way of naming one that the short commands know has a meaning", not (lost := [n for n in named if not monitors.re.fullmatch(monitors.NAME, n) or monitors.word(n) is None]), lost)
 one = [(1, None, None, True)]; check("one screen: that is the main one, and there is no other", pc.pick_screen(one, 1, "main") is one[0] and "only one" in str(says(pc.pick_screen, one, 1, "other")))
 check("a screen nobody knows is said, not guessed", "do not know which screen" in str(says(monitors.which, [(0, 0, 9, 9), (9, 0, 18, 9)], 0, 0, "laptop")))
 S = system.System.__new__(system.System); S.kept, S.host, S.found, S.fresh = dict(done=[], layouts={}), Fake(), [], 0; S.match = lambda n, but=(): n in ("discord", "chrome")
@@ -81,13 +95,81 @@ for text, want in {"put discord on the left half of my right monitor": dict(act=
     r = S.quick(text, page); check(f"{text!r}", r == dict(do="sys", **want), r)
 
 print("--- saved layouts and undo")
+THREE = [(-1920, 0, 0, 1080), (0, 0, 1920, 1080), (1920, 0, 3840, 1080)]; now_ = [THREE[0], (0, 0, 2560, 1440), (2560, 0, 4480, 1080)]
+check("a layout: the main one has another size, so its right neighbour moved: two alike do not both go to the left one", (g := [monitors.again(dict(screen=list(b), n=i, main=i == 1), now_, 1) for i, b in enumerate(THREE)]) == [0, 1, 2], g)
 L = [box(s) for s in made_up(LAYOUTS["three in a row, main in the middle"][0])]; row = lambda b, n, main=False: dict(screen=list(b), n=n, main=main)
 check("a layout: the same screen", monitors.again(row(L[1], 0), L, 0) == 1); check("its screen stands on the other side now", monitors.again(row((-1920, 0, 0, 1080), 0), [(0, 0, 2560, 1440), (2560, 0, 4480, 1080)], 0) == 1)
 check("its screen is gone: the main one", monitors.again(row((1920, 0, 3840, 1080), 2), L[:2], 0) == 0); check("main stays main", monitors.again(row((0, 0, 1280, 720), 1, True), L, 0) == 0)
+check("two screens became one: what stood on the left one, the second in the list, comes to the only one there is", monitors.again(row((-1920, 0, 0, 1080), 0), [(0, 0, 1920, 1080)], 0) == 0)
+check("a layout from the laptop beside the main screen, and only the laptop is left", says(monitors.again, row((-1920, 0, 0, 1080), 0), [(0, 0, 1920, 1080)], 0) == 0)
 there = []; was = system.put, system.lift, system.until, system.undo.look, pc.screens, system.u.IsWindow; RECT = lambda b: Fake(left=b[0], top=b[1], right=b[2], bottom=b[3])
 system.put, system.lift, system.until, system.undo.look, pc.screens, system.u.IsWindow = lambda h, b, s=None: there.append(tuple(b)), lambda h: None, lambda *a: True, lambda h: (h, "normal", (0, 0, 1, 1), None), lambda: [(1, RECT((0, 0, 1920, 1080)), RECT((0, 0, 1920, 1032)), True)], lambda h: True
 system.restore([(1, "normal", (2000, 100, 2900, 700), None), (2, "normal", (-300, 50, 600, 650), None)]); system.put, system.lift, system.until, system.undo.look, pc.screens, system.u.IsWindow = was
 check("undo, and the screen is gone: the window comes where he can reach it; one half outside goes back exactly", there == [(-300, 50, 600, 650), (1020, 100, 1920, 700)], there)
+
+
+# ---- any screens at all: pushed together by chance, as Windows allows it: they touch and never overlap ------------------
+def by_chance(r):
+    out, many = [(0, 0, *r.choice(KINDS))], r.randint(2, 5)
+    for _ in range(100):
+        if len(out) == many: break
+        (x, y, wide, high, _), (w, h, k) = r.choice(out), r.choice(KINDS); off = r.choice((0, 0, r.randint(-11, 11), r.randint(-900, 900)))
+        one = r.choice([(x + wide, y + off), (x - w, y + off), (x + off, y + high), (x + off, y - h)])
+        if not any(monitors.shared((*one, one[0] + w, one[1] + h), (a, b, a + c, b + d)) for a, b, c, d, _ in out): out.append((*one, w, h, k))
+    return out
+
+
+print("--- by chance")
+KINDS = [FHD, (1920, 1080, 1.25), (1920, 1080, 1.5), QHD, UHD, (3840, 2160, 2.0), WIDE, (5120, 1440, 1.0), TALL, (1440, 2560, 1.5), LAPTOP, (1280, 720, 1.0)]; r = random.Random(7); wrong = {n: [] for n in ("which", "side", "round", "land", "edge", "plug")}; sizes = set()
+SAID = [None, "", "left", "right", "top", "bottom", "top left", "top right", "bottom left", "bottom right", "middle", "main", "other", "next", "previous", "over", "this", *monitors.ORDER, "vertical", "landscape", "ultrawide", "my big monitor", "laptop screen", "both screens", 3, "the one"]
+for _ in range(600):
+    all_ = made_up(by_chance(r)); boxes = [box(s) for s in all_]; every = range(len(all_)); sizes.add(len(all_)); order = r.sample(every, len(all_)); mixed = [boxes[i] for i in order]
+    for now, name in itertools.product(every, SAID):
+        got = says(monitors.which, boxes, 0, now, name)
+        if not (type(got) is int and got in every or type(got) is str and got.startswith(("I do not know which screen", "there ", "none of", *"123456"))): wrong["which"].append((boxes, now, name, got))
+        elif type(got) is int:
+            b, k, last = boxes[got], name in ("top", "bottom"), name in ("right", "bottom")
+            if name in ("left", "right", "top", "bottom") and not any((boxes[o][k + 2] <= b[k] + 12 if last else b[k + 2] <= boxes[o][k] + 12) for o in every if o != got): wrong["side"].append((boxes, now, name, got))
+            again_ = says(monitors.which, mixed, order.index(0), order.index(now), name)               # Windows may list them in any order
+            if type(again_) is not int or order[again_] != got: wrong["side"].append((boxes, now, name, got, again_, order))
+    if any(monitors.which(boxes, 0, monitors.which(boxes, 0, i, "next"), "previous") != i for i in every): wrong["round"].append(boxes)
+    a, b = r.sample(every, 2); A, B, k = work(all_[a]), work(all_[b]), all_[b]["scale"] / all_[a]["scale"]; W, H = A[2] - A[0], A[3] - A[1]
+    for _ in range(20):
+        wide, high = r.randint(120, W), r.randint(80, H); x, y = r.randint(A[0] - wide // 2, A[2] - wide // 2), r.randint(A[1], A[3] - high // 2); w_ = [x, y, x + wide, y + high]
+        for i, j in ((0, 2), (1, 3)):
+            if (e := r.choice(("low", "high", "both", "", "", ""))): size = w_[j] - w_[i]; w_[i], w_[j] = (A[i], A[i] + size) if e == "low" else (A[j] - size, A[j]) if e == "high" else (A[i], A[j])
+        got = monitors.land(w_, A, B, k); fixed = monitors.land(w_, A, B, k, True)
+        if not (B[0] <= got[0] < got[2] <= B[2] and B[1] <= got[1] < got[3] <= B[3] and monitors.on(boxes, got) == b and monitors.on(boxes, (*fixed[:2], fixed[0] + 1, fixed[1] + 1)) == b): wrong["land"].append((w_, A, B, k, got, fixed))
+        if any(w_[i] == A[i] and got[i] != B[i] or w_[i + 2] == A[i + 2] and got[i + 2] != B[i + 2] for i in (0, 1)): wrong["edge"].append((w_, A, B, k, got))
+    named_ = [dict(s, name=f"D{i}") for i, s in enumerate(all_)]; out = r.choice(every); left = [s for s in named_ if s is not named_[out]]; r.shuffle(left); moved_ = [dict(s, x=s["x"] + 50) for s in left]
+    gone, back = monitors.same(named_, moved_), monitors.same(moved_, named_)
+    if out in gone or any(named_[i]["name"] != moved_[j]["name"] or back[j] != i for i, j in gone.items()) or len(gone) != len(left): wrong["plug"].append(("same", boxes, out))
+    rows = [dict(screen=list(v), n=i, main=i == 0) for i, v in enumerate(boxes)]; less = [v for i, v in enumerate(boxes) if i != out or i == 0]
+    if [monitors.again(x, boxes, 0) for x in rows] != list(every) or any(not 0 <= (g := monitors.again(x, less, 0)) < len(less) or tuple(x["screen"]) in less and less[g] != tuple(x["screen"]) for x in rows): wrong["plug"].append(("again", boxes, out))
+for what, name in dict(which="every word gives a screen or a sentence", side="a side is a side, whatever the order Windows lists them in", round="next and previous undo each other", land="a window lands wholly on its screen", edge="and what was at an edge is at that edge", plug="a plug pulled and put back: every screen is itself again").items(): check(f"600 desks of {min(sizes)} to {max(sizes)} screens: {name}", not wrong[what], wrong[what][:1])
+
+
+class Desk:
+    """One window, the way pc.shift() sees Windows."""
+    def __init__(self, all_, at): self.all, self.at, self.full = [(i + 1, RECT(box(s)), RECT(work(s)), i == 0) for i, s in enumerate(all_)], tuple(at), False; self.scales = {i + 1: s["scale"] for i, s in enumerate(all_)}
+    def IsZoomed(self, h): return self.full
+    def IsIconic(self, h): return False
+    def GetWindowLongW(self, h, i): return 0x40000
+    def ShowWindowAsync(self, h, how): self.full = how == 3
+    def put(self, h, b, s=None): self.at = tuple(b); return 0, 0
+    def go(self, where):
+        was = pc.u, pc.screens, pc.screen_of, pc.scale_of, pc.covers, system.rect, system.put
+        pc.u, pc.screens, pc.scale_of, pc.covers, system.rect, system.put = self, lambda: self.all, lambda s: self.scales[s[0]], lambda h: False, lambda h, *_: self.at, self.put; pc.screen_of = lambda h: self.all[monitors.on([pc.edges(s[1]) for s in self.all], self.at)][0]
+        try: pc.shift(1, where)
+        finally: pc.u, pc.screens, pc.screen_of, pc.scale_of, pc.covers, system.rect, system.put = was
+
+
+off = []
+for _ in range(400):
+    all_ = made_up(by_chance(r)[:2]); A = work(all_[0]); wide, high = r.randint(200, A[2]), r.randint(150, A[3]); x, y = r.choice((0, A[2] - wide, r.randint(0, A[2] - wide))), r.choice((0, A[3] - high, r.randint(0, A[3] - high))); d = Desk(all_, (x, y, x + wide, y + high)); d.full = full = r.random() < .2; start = d.at
+    d.go("other"); there = d.at; d.go("other"); off += [] if there != start and d.at == start and d.full == full else [(all_, start, there, d.at)]
+check("to the other screen and back: exactly where it was, also what is narrow at an edge or did not fit over there", not off, (len(off), off[:1]))
+d = Desk(made_up([(0, 0, *WIDE), (3440, 0, *FHD)]), (0, 0, 700, 1392)); d.go("right"); d.at = (d.at[0] + 300, 100, d.at[0] + 1000, 700); d.go("left"); check("moved by hand over there: it comes back as it is now, not as it was", d.at[2] - d.at[0] == 700 and d.at[0] > 100, d.at)
 
 
 # ---- drawings, with pages that behave like the ones of the shell ---------------------------------------------------------
@@ -101,7 +183,7 @@ class Pages:
         if name is None: return
         if m["op"] == "add":
             for g in m["groups"]: self.on[name][g["id"]] = copy.deepcopy(g)
-            m["seq"] and self.d.clicked(dict(t="draw done", seq=m["seq"], n=len(m["groups"])))
+            m["seq"] and self.d.clicked(dict(t="draw done", screen=m["screen"], seq=m["seq"], n=sum(len(g["parts"]) for g in m["groups"])))
         elif m["op"] == "gone": [self.on[name].pop(i, None) for i in (list(self.on[name]) if m["ids"] == "*" else m["ids"])]
         elif m["op"] == "move": [self.on[name][i].update(dx=dx, dy=dy, show=show) for i, dx, dy, show in m["moves"] if i in self.on[name]]
     def change(self, screens):
@@ -151,6 +233,57 @@ for name, (layout, _) in LAYOUTS.items():
     check(f"{name}: unplugged in the middle of a drawing, it goes on where he can see it", not wrong, wrong[:2])
 
 three = LAYOUTS["three in a row, main in the middle"][0]
+
+
+def pointed_moves():
+    """A single piece moves by pointing. A later request can still move the drawing as a whole."""
+    import pointat
+
+    def split(layout, start, end):
+        h, d = pen(layout)
+        backs = []
+        h.addons, h.terppilot = dict(draw=d), Fake(past=Fake(add=lambda kind, name, back: backs.append(back)))
+        d.batch = 1
+        a, b = d.map[start], d.map[end]
+        d.put([dict(id=str(x), k="box", parts=[dict(k="pane", x=x, y=100, w=100, h=80)]) for x in (100, 400)], a)
+        one = Fake(ours=d.made[1], point=(a["x"] + 440, a["y"] + 120))
+        to = Fake(point=(b["x"] + 640, b["y"] + 220))
+        pointat.Pointat(h).redraw(Fake(act="put", what=[one], to=to), one)
+        return h, d, backs.pop()
+
+    for target, screen in (("right", "D2"), ("main", "D0"), ("left", "D1")):
+        h, d, undo_point = split(three, 0, 1)
+        before = sorted(h.boxes())
+        d.serve(dict(do="draw", to=target), None)
+        check(f"a split drawing goes to {target} without leaving a copy", len(h.boxes()) == 2 and {n for n, _ in h.boxes()} == {screen} and inside(h), h.boxes())
+        d.serve(dict(do="draw", undo=True), None)
+        check(f"undo the move to {target}: each piece back on its own screen", sorted(h.boxes()) == before, h.boxes())
+        undo_point()
+        check("undo the pointing too", sorted(h.boxes()) == [("D0", (100, 100, 200, 180)), ("D0", (400, 100, 500, 180))], h.boxes())
+
+    h, d, _ = split([(0, 0, *FHD), (-2560, 0, *QHD), (1920, 0, *TALL)], 0, 1)
+    before = sorted(h.boxes())
+    d.serve(dict(do="draw", to="right"), None)
+    check("both pieces fit on the portrait monitor", len(h.boxes()) == 2 and {n for n, _ in h.boxes()} == {"D2"} and inside(h), h.boxes())
+    d.serve(dict(do="draw", undo=True), None)
+    check("each fit is reversed on its own monitor", sorted(h.boxes()) == before, h.boxes())
+
+    h, d, undo_point = split(three, 2, 0)
+    h.change([s for s in h.all if s["name"] != "D1"])     # D2 now has number 1
+    undo_point()
+    check("undo after renumbering finds the original monitor", sorted(h.boxes()) == [("D2", (2020, 100, 2120, 180)), ("D2", (2320, 100, 2420, 180))], h.boxes())
+    h, d, undo_point = split([(0, 0, *FHD), (-2560, 0, *QHD), (1920, 0, *FHD)], 1, 2)
+    h.change([s for s in h.all if s["name"] != "D1"])     # D2 takes the old number of the unplugged screen
+    undo_point()
+    check("undo after unplugging fits both pieces to the main screen", sorted(h.boxes()) == [("D0", (75, 75, 150, 135)), ("D0", (300, 75, 375, 135))], h.boxes())
+    h, d, _ = split(three, 0, 2)
+    d.serve(dict(do="draw", to="left"), None)
+    h.change([s for s in h.all if s["name"] != "D1"])
+    d.serve(dict(do="draw", undo=True), None)
+    check("the batch still comes apart after its destination goes away", sorted(h.boxes()) == [("D0", (100, 100, 200, 180)), ("D2", (2520, 200, 2620, 280))], h.boxes())
+
+
+pointed_moves()
 h, d = pen(three, (-1900, 0, -900, 900)); d.serve(dict(do="draw", shapes=[dict(k="ring", on=1)]), win(row_(1, -1500, 300))); d.serve(dict(do="draw", shapes=[dict(k="box", text="hi", x=800, y=500)]), None)
 h.change([dict(s) for s in made_up(three) if s["name"] != "D2"]); check("another screen goes: a ring stays on its button, a box where it was", (g := h.boxes())[0][0] in "D0D1" and any(n == "D1" and ring(b, -1500, 300) for n, b in g) and len(g) == 2, g)
 h, d = pen(three); w = win(row_(1, 300, 300)); d.serve(dict(do="draw", shapes=[dict(k="ring", on=1), dict(k="arrow", **{"from": [100, 100], "to": [600, 500], "in": "window"})]), w); old = dict(ring=h.boxes()[0][1], arrow=h.boxes()[1][1])
@@ -200,7 +333,8 @@ $a, $b, $c | ForEach-Object { $_.Show() }; [Windows.Forms.Application]::Run()"""
             soak.how(); parts.NOW = parts.read("none"); parts.NOW["voice"]["use"], parts.NOW["ears"]["use"], parts.NOW["addons"]["use"] = "none", "off", ["draw"]
             def push(**m):
                 soak.seen.append(m)
-                if m["t"] == "draw" and m.get("seq"): s.host.draw.clicked(dict(t="draw done", seq=m["seq"], n=1))         # as the drawing window does
+                if m["t"] == "draw" and m.get("op") == "add" and m.get("seq"):
+                    s.host.draw.clicked(dict(t="draw done", screen=m["screen"], seq=m["seq"], n=sum(len(g["parts"]) for g in m["groups"])))
             s = app.Session(push, set(), soak.OUT / "data/calls"); sheet = right.Sheet(); sheet.at = dict(pid=p.pid, window_id=A); right.desk(s, sheet); ask = lambda t: soak.ask(s, t)
             start = see(A); r = ask("put this on the other screen"); check("the real session: \"put this on the other screen\"", r[0] == "done" and pc.screen_of(A) == far[0] and within(A, far), (r, see(A)))
             r = ask("undo that"); check("undo that: exactly where it was", r[0] == "done" and near(A, start), (r, see(A), start))
@@ -209,6 +343,10 @@ $a, $b, $c | ForEach-Object { $_.Show() }; [Windows.Forms.Application]::Run()"""
             side = "left" if pc.edges(far[1])[0] < 0 else "right" if pc.edges(far[1])[0] > 0 else "top" if pc.edges(far[1])[1] < 0 else "bottom"
             soak.how(steps=[dict(do="draw", shapes=BOARD), dict(do="done")]); soak.seen.clear(); r = ask(f"put two boxes with an arrow on my {side} monitor"); check("the real planner, a scripted brain: drawn on the monitor he names, not on the one with the window", r[0] == "done" and set(added()) == {number(far)}, (r, added(), number(far)))
             soak.how(); soak.seen.clear(); r = ask("move the drawing to my main screen"); check("\"move the drawing to my main screen\"", r[0] == "done" and set(added()) == {number(main)}, (r, added())); soak.seen.clear(); r = ask("undo that"); check("undo that: back over there", set(added()) == {number(far)} and near(A, start), (r, added(), see(A)))
+            system.put(A, half(main, True), main); spoke = []; was, s.state, s.tell, s.done_quietly = s.state, "live", spoke.append, lambda goal, said: spoke.append(None)
+            r = ask("put this on my main screen"); check("it is there already: he hears that, for there is nothing to see", r[:2] == ("done", "This window is on that monitor already.") and soak.until(lambda: spoke == ["This window is on that monitor already."], 3), (r, spoke))
+            pc.frame("maximize", A); spoke.clear(); r = ask("maximize this window"); check("the same with full size", soak.until(lambda: spoke == ["It is full size already."], 3), (r, spoke)); pc.frame("restore", A); spoke.clear()
+            r = ask("maximize this window"); check("  and when it does change, he sees it", soak.until(lambda: spoke == [None], 3) and system.u.IsZoomed(A), (r, spoke)); pc.frame("restore", A); del s.tell, s.done_quietly; s.state = was
             system.put(A, half(main, True), main); pc.shift(A, "other"); check("the right half is the right half over there", near(A, half(far, True))); pc.shift(A, "main"); check("and back", near(A, half(main, True)))
             pc.frame("maximize", A); pc.shift(A, "other"); check("full size stays full size", system.u.IsZoomed(A) and pc.screen_of(A) == far[0]); pc.shift(A, "main"); check("and back", system.u.IsZoomed(A) and pc.screen_of(A) == main[0]); pc.frame("restore", A)
             m, f = pc.edges(main[1]), pc.edges(far[1]); edge = f[2] if f[2] <= m[0] else m[2]; system.put(A, (edge - 700, 300, edge + 300, 800)); a = pc.screen_of(A); pc.shift(A, "other"); check("half on each: it goes wholly to the other one", pc.screen_of(A) != a and within(A, next(x for x in at if x[0] != a)))

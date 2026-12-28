@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace as Fake
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+ROOT = Path(__file__).resolve().parents[1]; sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 import native
 import strokes
 import system

@@ -1,16 +1,17 @@
 """I do the first one, you do the rest: a hand puts one order into a form, and the other 39 have to go in the same way. What the form took is read from the form itself. No model.
 
     python lab/rest_test.py words                        how values and rows are matched, without a window
+    python lab/aside.py lab/rest_test.py sheet          the list is a Google sheet: in another window, or in a tab that is not showing. A practice page, no sign-in
     python lab/aside.py lab/rest_test.py [page] [desk] [app]   40 orders in one window, the form in another; a form in a desktop program; the whole session, with its queue, its card and its stop
 """
 from here import LAB, ROOT, SCRATCH
-import functools, http.server, json, os, shutil, subprocess, sys, threading, time, types
+import functools, http.server, json, os, shutil, sys, tempfile, threading, time, types
 sys.path[:0] = [ROOT, LAB]; sys.stdout.reconfigure(encoding="utf-8")
 import pilot, reflex, rest, teach
 from pc import Trouble
 from guide import Sight
 
-PARTS, count = set(sys.argv[1:]) or {"page", "desk", "app"}, [0, 0]
+PARTS, count = set(sys.argv[1:]) or {"page", "sheet", "desk", "app"}, [0, 0]
 
 
 def ok(name, good, note=""):
@@ -93,15 +94,77 @@ def says(do):
     except (Trouble, rest.Ask) as e: return e
 
 
+class Form:
+    """An order form in memory. keeps: a choice stays after a save. opens: a button opens it, and a save closes it. refuses: a choice it does not take."""
+    refuses = None; HEADS = ["Order", "City", "Priority"]
+    def __init__(self, begins, keeps, opens=False): self.begins, self.keeps, self.opens, self.now, self.up, self.saved, self.at, self.snapshot, self.url = begins, keeps, opens, dict(Order="", City="", Priority=begins), not opens, [], dict(window_id=1), 1, ""
+    def read(self):
+        some = [("Button", "New", None)] * self.opens + [("Edit", "Order", self.now["Order"]), ("Edit", "City", self.now["City"]), ("ComboBox", "Priority", self.now["Priority"]), ("Button", "Save", None)] * self.up
+        self.rows = {i: dict(role=role, label=k, value=v, automation_id="", hint="", frame=dict(x=0, y=30 * i, w=100, h=20), enabled=True, selected=None) for i, (role, k, v) in enumerate(some)}; self.labels = [x for r in self.saved for x in r if x]; return self
+    def call(self, do, element_token, value=None, **more):
+        name = self.read().rows[int(element_token.split(":")[1])]["label"]
+        if do == "set_value": self.now[name] = value if value != self.refuses else self.now[name]
+        elif name == "New": self.up = True
+        else: self.saved.append(list(self.now.values())); self.now.update(Order="", City="", **{} if self.keeps else dict(Priority=self.begins)); self.up = not self.opens
+        return dict(ok=True, text="")
+
+
+def others(form, rows, chose="", had=(), data=None):
+    """He does the first row by hand, and the others follow. had: what the list beside the form shows already. Gives what was saved for them, what was on the card, and what he hears."""
+    import page; was, cards, at = (page.modern, rest.gaming.closed), [], dict(hwnd=1, tab=None, url=""); page.modern = rest.gaming.closed = lambda h: False
+    try:
+        host = Plain(); host.data = data; host.addons, host.hands, host.push = {}, form, lambda **k: None; host.terppilot.__dict__.update(risk=lambda *a: None, waited=0, first=1, began=0); host.approve = lambda what, item="", many=(): cards.append(list(many)) or True
+        host.desktop = types.SimpleNamespace(windows=lambda: [dict(window_id=1, minimized=False, app_name="x")], at=lambda x: form); form.up = True; form.now.update(Order=rows[0][0], City=rows[0][1])
+        steps = [press("New", **at)] * form.opens + [step("Order", rows[0][0], **at), step("City", rows[0][1], **at)] + [step("Priority", chose, "ComboBox", **at)] * bool(chose) + [press("Save", **at)]
+        watch = types.SimpleNamespace(books={}, outset={((1, None), "", "Priority", "", 0): form.begins}, forms={(1, None): [dict(r, id=i, at=(0, 30 * i, 100, 30 * i + 20)) for i, r in form.read().rows.items()]})
+        if chose: form.now["Priority"] = chose
+        form.saved = [list(x) for x in had]; form.call("click", f"1:{len(form.read().rows) - 1}"); own = rest.Book(Table(Form.HEADS, *form.saved), "form", seen=set()); r = rest.Rest(host)
+        r.shelf = lambda *a: ([types.SimpleNamespace(spot=spot, been=True, at=1, book=b) for spot, b in (((2, None), book(Form.HEADS, *rows)), ((1, None), own))], {})
+        n = len(form.saved); said = says(lambda: r.run(r.learn(steps, watch))); return form.saved[n:], str(cards), str(said)
+    finally: page.modern, rest.gaming.closed = was
+
+
+def test_choices():
+    """A row that says nothing for a choice, or that the form has already: it is never sent with the choice of another row, nor a second time."""
+    rows = lambda *some: [[f"A{i}", city, how] for i, (city, how) in enumerate(zip(("Oslo", "Rome", "Lyon", "Bonn"), some), 1)]; both = [["A2", "Rome", "Low"], ["A4", "Bonn", "High"]]
+    got = others(Form("", True), rows("", "Low", "", "High")); ok("the choice begins empty and then stays: a row without one is left out and named", got[0] == both and "Skipped A3: it has nothing for Priority" in got[2], got)
+    got = others(Form("Normal", True, True), rows("High", "Low", "", "High"), "High"); ok("the same where a button opens the form", got[0] == both and "Skipped A3: it has nothing for Priority" in got[2], got)
+    form = Form("", True); form.refuses = "Low"; got = others(form, rows("", "High", "Low", "")); ok("the row before was not taken: what still stands there is from the one before that", got[0] == [["A2", "Rome", "High"]] and "Skipped A4: it has nothing for Priority" in got[2], got)
+    got = others(Form("Normal", False), rows("High", "Low", "", "High"), "High"); ok("a form that goes back to its own choice takes that row", got[0] == [both[0], ["A3", "Lyon", "Normal"], both[1]], got)
+    got = others(Form("Normal", False), rows("High", "Normal", "", ""), "High"); ok("also behind a row that said that very choice", got[0] == [["A2", "Rome", "Normal"], ["A3", "Lyon", "Normal"], ["A4", "Bonn", "Normal"]], got)
+    got = others(Form("Normal", False), rows("High", "Low", "", "High"), "High", [["A3", "Lyon", "Normal"]]); ok("it is in the form's list with the form's own choice: not a second time", got[0] == both and "Left out: A3 is in the form's own list already" in got[1], got)
+    gap = rows("High", "Low", "Low", "High"); gap[2][1] = ""; got = others(Form("Normal", False), gap, "High", [["A3", "", "Low"]]); ok("nor one with any other empty cell", got[0] == both and "Left out: A3 is in the form's own list already" in got[1], got)
+    gap[2][0], gap[2][1] = "", "Rome"; got = others(Form("Normal", False), gap, "High", [["", "Rome", "Low"]]); ok("two rows can be that one: the one with the empty cell is not sent on a guess", got[0] == both and "Left out: Rome may be in the form's own list already" in got[1], got)
+    got = others(Form("Normal", False), gap, "High", [["A2", "Rome", "Low"]]); ok("and what is another row's entry holds nobody up", got[0] == [["", "Rome", "Low"], both[1]] and "Left out: A2 is in" in got[1], got)
+    import across; watch = object.__new__(rest.Look); watch.outset, watch.books, watch.forms, watch.sheets, watch.steps, watch.snap = {}, {}, {}, {}, [], {}; was, across.tables = (across.tables, rest.gaming.closed), lambda *a: []; rest.gaming.closed = lambda h: False
+    try:
+        row = lambda i, name, value: dict(id=i, role="ComboBox", label=name, value=value, hint="", at=(0, 30 * i, 100, 30 * i + 20)); boxes = [row(0, "Size 1", "M"), row(1, "Colour", "Red"), row(2, "Size 2", "L")]
+        sight = watch.snap[1] = types.SimpleNamespace(body=boxes, extra=[], url="", title="Form", tabs=[]); watch.app = lambda h: "x"; watch.keep(1, sight); said = [teach.Watch.about(watch, r, 1) for r in boxes]
+        got = [watch.outset.get(((1, None), "", d["name"], d["auto"], d["nth"])) for d in said]; ok("lists with a number in their name are known again by what they began with", got == ["M", "Red", "L"], (got, watch.outset))
+    finally: across.tables, rest.gaming.closed = was
+
+
+def test_again():
+    """The same table once more, after a restart: the card says what went in earlier, and it goes in all the same."""
+    with tempfile.TemporaryDirectory() as data:
+        rows = [["A1", "Graz", ""], ["A2", "Linz", ""], ["A3", "Wels", ""]]; first = others(Form("Normal", False), rows, data=data); again = others(Form("Normal", False), rows, data=data)
+        ok("rows after his own: a second time the card says that they went in earlier", "earlier" not in first[1] and "2 of these went in earlier." in again[1] and len(first[0]) == len(again[0]) == 2, (first, again))
+
+
 def test_words():
+    for said, want in (("do this for everybody in that sheet", 1), ("do the same for everyone else in the sheet", 1), ("okay now do it for all of them", 1), ("do that for every row in this google sheet please", 1), ("you do the rest", 1), ("do the same for me", 0), ("do this for everybody who asked", 0), ("do it", 0), ("read this for everybody in that sheet", 0)):
+        ok(f"{said!r} {'goes on with the others' if want else 'is something else'}", bool(rest.GO.fullmatch(said)) == bool(want))
+    import bulk; ok("which rows are a Google sheet, and which a file", [bool(bulk.SHEET.fullmatch(x)) for x in ("sheet", "Sheet Team 2.0", "google sheet: Team", "sheet Budget.xlsx", "sheet music.csv", "sheets.csv")] == [True, True, True, True, False, False])
     ok("the same words, and other capitals", went("Berlin", ["Berlin", "Lyon"]) == [["Lyon"]] and went("BERLIN", ["Berlin", "Lyon"]) == [["LYON"]] and went("berlin", ["Berlin", "Le Mans"]) == [["le mans"]])
     ok("a number written his way", went("1240.10", ["$1,240.10", "$980.55", "$12,000.00"]) == [["980.55", "12000.00"]] and went("1.240,10", ["$1,240.10", "$980.50"]) == [["980,50"]] and went("12", ["12.00", "9.00"]) == [["9"]], (went("1240.10", ["$1,240.10", "$980.55"]), went("1.240,10", ["$1,240.10", "$980.50"])))
     ok("cents are never cut off", went("12", ["12.00", "9.75"]) == [["9.75"]] and went("12.0", ["12.00", "9.75"]) == [[None]], (went("12", ["12.00", "9.75"]), went("12.0", ["12.00", "9.75"])))
+    ok("a price without a 0 in front stays below one", went("5", ["$5.00", ".75", "$.50", "-$.25"]) == [["0.75", "0.50", "-0.25"]] and went("5,0", ["5,00", ",70"]) == [["0,7"]] and went("0.75", [".75", "12"]) == [["12.00"]], (went("5", ["$5.00", ".75", "$.50", "-$.25"]), went("5,0", ["5,00", ",70"]), went("0.75", [".75", "12"])))
     ok("below zero stays below zero, 0042 stays 0042", went("5", ["5.00", "(7.00)", "-3.00"]) == [["-7", "-3"]] and went("0042", ["#0042", "#0007"]) == [["0007"]], (went("5", ["5.00", "(7.00)", "-3.00"]), went("0042", ["#0042", "#0007"])))
     ok("grams are not kilos", went("5", ["5 kg", "300 g", "7 kg"]) == [[None, "7"]], went("5", ["5 kg", "300 g", "7 kg"]))
     ok("he writes the $ himself", went("$19.50", ["19.50", "7.00"]) == [["$7.00"]], went("$19.50", ["19.50", "7.00"]))
     ok("1.234 can be two things, and the column says which", went("1234", ["1.234", "5.500"]) == [["5500"]] and went("5", ["$5", "$1.200"]) == [["1.200"], ["1200"]] and went("5", ["$5", "$1.200", "$7.55"]) == [["1.200", "7.55"]] and went("1200", ["1.200", "7.55"]) == [], (went("1234", ["1.234", "5.500"]), went("5", ["$5", "$1.200"]), went("5", ["$5", "$1.200", "$7.55"])))
     ok("a date written his way", went("04.03.2026", ["2026-03-04", "2026-12-25"]) == [["25.12.2026"]] and went("3/4/2026", ["2026-03-04", "2026-12-25"]) == [["12/25/2026"]] and went("Mar 4, 2026", ["2026-03-04", "2026-12-25"]) == [["Dec 25, 2026"]], went("04.03.2026", ["2026-03-04", "2026-12-25"]))
+    ok("a birthday of 85 is in 1985", went("25.12.1985", ["12/25/85", "1/30/03", "2/28/1999"]) == [["30.01.2003", "28.02.1999"]] and ["2.5.1985"] in went("25.12.2003", ["25.12.03", "2.5.85"]) + went("5.12.2003", ["5.12.03", "2.5.85"]) and ["2035-03-31"] in went("2034-12-25", ["12/25/34", "3/31/35"]), (went("25.12.1985", ["12/25/85", "1/30/03", "2/28/1999"]), went("5.12.2003", ["5.12.03", "2.5.85"]), went("2034-12-25", ["12/25/34", "3/31/35"])))
     ok("a day that can be read two ways stays two ways", went("2026-04-04", ["4/4/2026", "5/6/2026"]) == [["2026-06-05"], ["2026-05-06"]] and went("5 May 2026", ["2026-05-05", "2026-06-07"]) == [["7 Jun 2026"], ["7 June 2026"]], (went("2026-04-04", ["4/4/2026", "5/6/2026"]), went("5 May 2026", ["2026-05-05", "2026-06-07"])))
     names = ["Maya Ortiz", "Mary Ann Smith", "Ludwig van Beek", "Lee, Sam", "Cher"]
     ok("first and last names", went("Maya", names) == [["Mary Ann", "Ludwig", "Sam", None]] and went("Ortiz", names) == [["Smith", "van Beek", "Lee", None]] and went("Ortiz, Maya", names) == [["Smith, Mary Ann", "van Beek, Ludwig", "Lee, Sam", None]], [went("Maya", names), went("Ortiz", names)])
@@ -119,6 +182,8 @@ def test_words():
     e = says(lambda: r.which(one(Name="Nobody", City="Oslo"), shelf(b))); ok("a row that is nowhere is said by name", isinstance(e, Trouble) and '"Nobody"' in str(e) and '"Oslo"' in str(e), e)
     ok("the same list in two windows is one list", r.which(one(Name="Beck", City="Lyon"), shelf(b, book(*b.table.all_)))[1] == [1])
     other = book(["Who", "Place"], ["Theo Beck", "Lyon"], ["Ada", "Rome"]); ok("two lists that both have it: he is asked", isinstance(says(lambda: r.which(one(Name="Beck", City="Lyon"), shelf(b, other))), rest.Ask))
+    looked = []; r.sheets = lambda spots, been: looked.append(spots) or shelf(other); more = {(3, 1): "People"}; r.which(one(Name="Beck", City="Lyon"), shelf(b), more); ok("a Google sheet he was not in is left alone when the row was found", not looked, looked)
+    ok("and looked into, once, when it was not", r.which(one(Name="Ada", City="Rome"), shelf(b), more)[1] == [1] and looked == [more], looked); ok("nowhere there either", isinstance(says(lambda: r.which(one(Name="Nobody", City="Oslo"), shelf(b), more)), Trouble) and len(looked) == 2, looked)
     late = book(["Order", "Name", "City"], ["2", "Theo Beck", "Lyon"]); late.seen = set(); ok("the form's own list is not where he copied from", late.fits([("Beck", "Edit")]) == (0, []))
 
     cities = book(["Order", "Billing city", "Shipping city", "Qty", "Items"], ["1", "Lyon", "Lyon", "2", "2"], ["2", "Rome", "Oslo", "3", "3"])
@@ -127,6 +192,10 @@ def test_words():
     ok("two columns that say the same all the way down need none", r.column(step("Pieces", "2"), ["2"], cities, [0], cities.rows[1:]).cols == (3,))
     e = says(lambda: r.column(step("City", "Lyno"), ["Lyno"], cities, [0], cities.rows[1:])); ok("a slip of the finger is asked about, not repeated", isinstance(e, rest.Ask) and '"Lyno"' in str(e) and "always" in str(e), e)
     ok("what stands in no column is always the same", r.column(step("Notes", "fragile"), ["fragile"], cities, [0], cities.rows[1:]) is None)
+    two, asked = [step("City", "Lyon", nth=n, of=2) for n in (0, 1)], []
+    for n in (0, 1):
+        e = says(lambda: [r.column(d, ["Lyon"], cities, [0], cities.rows[1:]) for d in two]); asked.append(str(e)); r.fixed.update({e.what: e.options[n]} if isinstance(e, rest.Ask) else {})
+    got = says(lambda: [r.column(d, ["Lyon"], cities, [0], cities.rows[1:]).cols for d in two]); ok("two boxes called City: he is asked about each, and each keeps its own answer", got == [(1,), (2,)] and "number 1" in asked[0] and "number 2" in asked[1], (got, asked)); r.fixed.clear()
     ok("a second example settles it", r.column(step("City", "Lyon"), ["Lyon", "Oslo"], cities, [0, 1], []).cols == (2,))
     e = says(lambda: r.column(step("Notes", "a"), ["fragile", "urgent"], cities, [0, 1], [])); ok("two examples that nothing explains are not guessed", isinstance(e, Trouble) and "urgent" in str(e), e)
 
@@ -144,10 +213,14 @@ def test_words():
     r.other = time.time(); ok("after something the brain did, that is the brain's", line("you do the rest") is None); r.other = 0
     r.teach.watch = types.SimpleNamespace(rows=True); ok("while he shows it", [line(x) for x in ("done", "now you do the rest", "do the others like that", "your turn", "take it from here", "stop", "stop watching", "scroll down")] == ["go"] * 5 + [None] * 3); r.teach.watch = None
     r.open = types.SimpleNamespace(options=["Billing city", "Shipping city"], at=time.time(), what="City", text="?")
-    ok("the answer to a question", [(r.quick(x) or {}).get("n") for x in ("shipping city", "the first one", "from shipping", "the second", "city", "what time is it", "the")] == [1, 0, 1, 1, None, None, None]); r.open = None
+    ok("the answer to a question", [(r.quick(x) or {}).get("n") for x in ("shipping city", "the first one", "from shipping", "the second", "city", "what time is it", "the")] == [1, 0, 1, 1, None, None, None])
+    ok("by its number as well", [(r.quick(x) or {}).get("n") for x in ("number two", "the 2nd one", "option 1", "number three")] == [1, 1, 0, None])
+    r.open.options = ["Last name", "First name"]; ok("'the last one' where one is called Last name and another is the last: that is for the brain", [(r.quick(x) or {}).get("n") for x in ("the last one", "the first one", "last name", "the second one")] == [None, None, 0, 1]); r.open = None
     t0 = time.perf_counter(); [r.quick("play the next song on spotify") for _ in range(1000)]; ok("quick is quick", time.perf_counter() - t0 < .2, time.perf_counter() - t0)
     ok("a page cannot start it", "himself" in str(says(lambda: r.show({"act": "show"}))) and "not shown" in str(says(lambda: r.ready())) and not r.teach.watch)
-    r.plan = types.SimpleNamespace(items=[], above=[], at=time.time()); ok("said again when all are done: nobody is watched again", line("you do the rest") == "go" and "All rows" in r.ready(himself=True)[1]); r.plan = None
+    r.plan = types.SimpleNamespace(items=[], above=[], at=time.time()); ok("said again when all are done: nobody is watched again", line("you do the rest") == "go" and "All rows" in r.ready(himself=True)[1])
+    import gdocs; s = object.__new__(gdocs.Sheet); lines = [["Name", "City"], ["Ada", "Graz"], ["", ""], ["", ""], ["Cy", "Rome"]]; s.cells, s.wide, s.high, s.part = {(n, c): dict(text=x) for n, row in enumerate(lines, 1) for c, x in enumerate(row) if x}, 2, 6, False
+    r.plan.beyond = rest.Book(s, "People").beyond; ok("rows of the sheet that are not in the list are told", "1 more row, from row 5 on" in r.ready(himself=True)[1], r.ready(himself=True)); r.plan = None
     big = book(["Order", "Name", "Day", "Sum"], *[[str(1000 + i), f"Maya {i}", f"2026-01-{1 + i % 28:02}", f"${i}.50"] for i in range(1500)]); t0 = time.perf_counter()
     n = big.fits([("1700", "Edit"), ("Maya 700", "Edit"), ("29.01.2026", "Edit"), ("700.50", "Edit")]); ok("1,500 rows in less than a second", n[1] == [700] and time.perf_counter() - t0 < 1, (n, time.perf_counter() - t0))
     class Long(Table):                          # as across.py reads a long one: the first 40 rows, and the others when they are asked for
@@ -182,7 +255,7 @@ class Host:
         try: r = self.terppilot.run(text, self.desktop.current(), 1, self.desktop) or dict(status="none", say="nobody knew what to do")
         except Exception as e: r = dict(status="error", say=repr(e))
         self.s.active = None; r["took"] = time.perf_counter() - t
-        for a in self.addons.values(): a.noted(text, r)
+        for a in self.addons.values(): hasattr(a, "noted") and a.noted(text, r)
         print(f"     {text!r}: {r['took']:.1f} s, {r['status']}: {r['say'][:260]}", flush=True); return r
 
 
@@ -199,7 +272,7 @@ class Room:
         self.at, self.n = f"http://127.0.0.1:{site.server_port}/rest.html", 0
         self.h = Hands("restlab"); self.h.call("set_agent_cursor_enabled", enabled=False)
         self.pid, self.list = lc.reuse(self.h, self.at + "#list"); self.d = d = Desktop(self.h, only={self.pid}); d.watching = False
-        subprocess.Popen([lc.CH, "--user-data-dir=" + lc.PROFILE, "--new-window", self.at + "#form"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); end = time.time() + 15
+        lc.window(self.at + "#form"); end = time.time() + 15
         while not (new := [x["window_id"] for x in d.windows() if x["window_id"] != self.list]) and time.time() < end: time.sleep(.1)
         self.form = new[0]; time.sleep(1); d.front = self.form; d.front_of = lambda x: (setattr(d, "front", x["window_id"]), d.at(x))[1]
         self.host = Host(self.h, d); self.him = Person(self.h, d, self.form); self.clerk = Person(self.h, d, self.list)
@@ -256,7 +329,7 @@ def test_page():
         ok("a form that a button opens", same(R.saved(), want, FEW) and "New shipment" in host.asked[0][0], (R.saved(), r, host.asked[:1]))
         import knobs; look = knobs.elements; knobs.elements = lambda el, kind, *a: [] if kind == 50007 else look(el, kind, *a)      # on a busy PC the list of a drop-down is late to say what is in it
         want = R.case("new"); host.do("I'll do the first one, you do the rest"); R.clerk.look(); him.press("New shipment"); few(want); him.press("Save shipment"); time.sleep(.5); r = host.do("you do the rest"); knobs.elements = look
-        ok("a choice is never pressed through the open list, on the Save below it", same(R.saved(), want, FEW), (R.saved(), r))
+        ok("a choice is never pressed through the open list, on the Save below it", same(R.saved(), want, FEW) or __import__("gecko").ours(R.form) and "did not open" in r["say"] and all(x in [{k: w[k] for k in FEW} for w in want] for x in [{k: g[k] for k in FEW} for g in R.saved()]), (R.saved(), r))        # in Firefox the list is nowhere else, so then it says that it did not open
         want = R.case("twin"); host.do("I'll do the first one, you do the rest"); R.clerk.look(); him.press("New shipment"); few(want); him.press("New shipment", nth=1); time.sleep(.5); r = host.do("you do the rest")
         ok("the button that opens it and the one that saves it are called the same", same(R.saved(), want, FEW), (R.saved(), r, host.asked[:1]))
         want = R.case(rows=70); host.do("I'll do the first one, you do the rest"); R.clerk.look(); few(want); him.press("Save shipment"); time.sleep(.5); n = []; host.yes = lambda: n.append(1) or len(n) == 1; r = host.do("you do the rest")
@@ -293,6 +366,40 @@ def test_page():
         r = host.do("the one above too"); ok("and done when he says so", len(R.saved()) == 6 and {x["Order"] for x in R.saved()} == {x["Order"] for x in want}, (R.saved(), r))
         want = R.case(); host.do("I'll do the first one, you do the rest"); him.fill(Order="nowhere", City="Atlantis"); him.press("Save shipment"); time.sleep(.5); r = host.do("you do the rest"); ok("a row that is in no table: it says what it did not find", '"nowhere"' in r["say"] and not host.asked and len(R.saved()) == 1, r)
     finally: R.close()
+
+
+def test_sheet():
+    import across, bulk, gdocs, gdocs_test as G, page
+    R = Room(); host, him = R.host, R.him; FEW = ["Order", "Last name", "City"]; site = type("Site", (http.server.ThreadingHTTPServer,), dict(daemon_threads=True))(("127.0.0.1", 0), G.Pages); threading.Thread(target=site.serve_forever, daemon=True).start(); gdocs.HOST = base = f"http://127.0.0.1:{site.server_port}"
+    R.d.front_of = lambda x: type(R.d).front_of(R.d, x)            # here a window has to come up in truth
+    host.addons.update(gdocs=gdocs.Gdocs(host), across=across.Across(host)); host.gdocs, host.across = host.addons["gdocs"], host.addons["across"]
+    def sheet(id, rows): G.SHEETS[id] = {4: dict(title=f"Shop {id}", tab="Orders", raw=G.cells(rows), high=60, wide=9, at=[1, 0], delay=300)}; return f"{base}/spreadsheets/d/{id}/edit?gid=4#gid=4"
+    def small(want, i=0): him.fill(Order=want[i]["Order"], Last_name=want[i]["Last name"], City=want[i]["City"]); him.press("Save shipment"); time.sleep(.6)
+    def beside(url): t = R.lc.Tab(next(p for p in R.lc.pages() if p["url"].endswith("#form"))["webSocketDebuggerUrl"]); t.call("Runtime.evaluate", expression=f"window.open({url!r}); 1", userGesture=True); t.close(); time.sleep(2.5)
+    tabs = lambda: [(t["label"].split(" - ")[0], bool(t["selected"])) for t in page.tabs(R.form)]
+    try:
+        # in a window of its own. Its list begins under a title, and a second one stands below it
+        want = R.case(rows=6); cells = R.js("list", "rows"); heads = ["Order", "Customer", "Billing city", "Shipping city", "Date", "Quantity", "Total", "Priority"]; whole = [["Orders of this week"], [], heads, *cells, [], [], ["Order", "Reason"], ["TP-1", "sent back"]]
+        R.js("list", f"location.href={sheet('week', whole)!r}"); time.sleep(2.5); host.do("I'll do the first one, you do the rest"); R.clerk.look(); small(want); was = dict(G.SHEETS["week"][4]["raw"])
+        r = host.do("do this for everybody in that sheet"); ok("a Google sheet in another window is the list", same(R.saved(), want, FEW) and len(host.asked) == 1 and "each of these 5 rows" in host.asked[0][0], (len(R.saved()), r, host.asked[:1])); ok("the sheet is as it was", G.SHEETS["week"][4]["raw"] == was)
+        t = R.lc.Tab(next(p for p in R.lc.pages() if "/d/week/" in p["url"])["webSocketDebuggerUrl"]); t.js(f"location.href='{R.at}#list'; 1"); t.close(); time.sleep(1.5)
+
+        # in a tab beside the form, that he looked at before
+        want = R.case(rows=5); cells = [[w["Order"], f"{w['First name']} {w['Last name']}", w["Bill"], w["City"], "", "", "", w["Priority"]] for w in want]; url = sheet("tab", [heads, *cells]); beside(url)
+        back = lambda name: (R.d.windows(), R.d.at(next(x for x in R.d.windows() if x["window_id"] == R.form)).click(next(t for t in page.tabs(R.form) if t["label"].startswith(name))), time.sleep(1))
+        ok("the sheet has a tab beside the form", len(tabs()) == 2, tabs()); back("New shipment"); host.do("I'll do the first one, you do the rest"); back("Shop tab"); him.look(); back("New shipment"); small(want); host.yes = False; had = tabs(); r = host.do("do the same for everyone else in the sheet")
+        ok("read from a tab that is not showing, and a no is a no", len(host.asked) == 1 and "each of these 4 rows" in host.asked[0][0] and len(R.saved()) == 1, (r, host.asked[:1])); ok("the form is the tab he has again", tabs() == had, tabs()); host.yes = True; r = host.do("go on"); ok("and a yes later does them", same(R.saved(), want, FEW), (R.saved(), r))
+
+        # without an example, as the model asks for it
+        beside(f"{base}/spreadsheets/d/week/edit?gid=4#gid=4"); back("New shipment"); had = tabs()
+        want = R.case(rows=1); G.SHEETS["tab"][4]["raw"] = G.cells([["People"], ["Order", "Last name", "City"], ["TP-1", "Ort, Ada", "Graz"], ["TP-2", "Nair", ""], ["TP-3", "3", "Lyon"]]); back("Shop tab"); R.lc.Tab(next(p for p in R.lc.pages() if "/d/tab/" in p["url"])["webSocketDebuggerUrl"]).js("location.reload(); 1"); time.sleep(2); back("New shipment"); host.addons["gdocs"].kept.clear()
+        b = bulk.Bulk(host); host.addons["bulk"] = b; host.asked.clear(); host.terppilot.halted = False; host.terppilot.spoken = "fill this in for everybody in that sheet"; told = b.around(); ok("the model is told which sheets are open", "Shop tab" in told and "Shop week" in told, told); host.terppilot.spoken = "what time is it"; ok("and only when he speaks of a list", b.around() == "", b.around())
+        w = lambda: next(R.d.at(x) for x in R.d.windows() if x["window_id"] == R.form).read(); save = lambda w: next(i for i, e in w.rows.items() if e.get("label") == "Save shipment"); at = w()
+        try: b.serve(dict(do="each", rows="sheet", then=[save(at)]), at); why = "nothing"
+        except Exception as e: why = str(e)
+        ok("two sheets are open: it asks which", "Shop week" in why and "Shop tab" in why and not host.asked and not R.saved(), why)
+        at = w(); got = b.serve(dict(do="each", rows="sheet Shop tab", then=[save(at)]), at); ok("every row of the sheet that he named, one card, his tab is back", [(x["Order"], x["Last name"], x["City"]) for x in R.saved()] == [("TP-1", "Ort, Ada", "Graz"), ("TP-2", "Nair", ""), ("TP-3", "3", "Lyon")] and len(host.asked) == 1 and tabs() == had, (R.saved(), host.asked, tabs(), got)); ok("the card says where the rows are from", "From Shop tab (Google):" in host.asked[0][1], host.asked)
+    finally: site.shutdown(); R.close()
 
 
 def test_desk():
@@ -345,7 +452,7 @@ def test_app():
 
 if __name__ == "__main__":
     import faulthandler; faulthandler.dump_traceback_later(int(os.environ.get("HANG", 580)), exit=True)
-    for name, part in (("words", test_words), ("page", test_page), ("desk", test_desk), ("app", test_app)):
+    for name, part in (("words", test_words), ("words", test_choices), ("words", test_again), ("page", test_page), ("sheet", test_sheet), ("desk", test_desk), ("app", test_app)):
         if name in PARTS:
             try: part()
             except Exception: import traceback; traceback.print_exc(); ok(name + " ran to its end", False)

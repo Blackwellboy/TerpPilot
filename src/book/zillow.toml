@@ -1,0 +1,10 @@
+name = "Zillow"
+says = ["zillow"]
+site = ["www.zillow.com"]
+tried = false
+sources = ["https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json"]
+
+[[find]]
+say = ["homes", "houses", "listings"]
+url = "https://www.zillow.com/homes/{}_rb/"
+main = true

@@ -1,0 +1,44 @@
+name = "pair"
+about = "For coding agents that run in a terminal: Claude Code, Codex, Gemini, Copilot, opencode and aider. Says what one is doing, what it said and what it wants to know, types a message into it after your yes (not into opencode), and tells you when it is finished. It never answers a question of theirs for you. It reads console windows and the tab in front of Windows Terminal, not a terminal inside an editor."
+author = "TerpPilot"
+version = "0.1"
+
+# windows: read the terminals, and type into one through TerpPilot, which asks you first. speak: say it when an agent is finished.
+# private: what the agents write stays out of the logs.
+may = ["windows", "speak", "private"]
+
+[[try]]
+say = "What is Claude Code doing in the terminal?"
+do = "pair"
+
+[[try]]
+say = "Tell Claude Code in the terminal to also add a test."
+do = "pair"
+
+[[try]]
+say = "Read me what aider said."
+do = "pair"
+
+[[try]]
+say = "Tell me when the agent in my terminal is finished."
+do = "pair"
+
+[[try]]
+say = "What is the Gemini CLI asking me?"
+do = "pair"
+
+[[try]]
+say = "Ask Codex in the app what broke the build."
+do = ""
+
+[[try]]
+say = "What are my agents doing?"
+do = ""
+
+[[try]]
+say = "Spawn an agent to research microphones."
+do = ""
+
+[[try]]
+say = "What does this error in the terminal mean?"
+do = ""

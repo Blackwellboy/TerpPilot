@@ -151,7 +151,11 @@ def desktop():
         check("a circle drawn freehand", r is None and len(p) > 40 and off < 3, f"{len(p)} points, at most {off:.1f} off the line, {ms} ms | {r}"); shot(tab, OUT / "page.png")
         r, ms, _ = run(S, {"do": "drag", "points": [at(100, 100), at(200, 160)], "button": "middle"}, g); check("a canvas pulled with the wheel button", [round(v) for v in js("[board.x,board.y]")] == [100, 60] or abs(js("board.x")) > 60, f"{js('[board.x,board.y,board.keys.at(-1)]')}, {ms} ms | {r}")
         was = js("board.x"); r, ms, _ = run(S, {"do": "drag", "points": [at(300, 100), at(200, 100)], "hold": "space"}, g); check("and with space held", js("board.x") - was < -60, f"{js('board.x')}, {ms} ms | {r}")
-        r, ms, _ = run(S, {"do": "drag", "points": [at(20, 380), at(120, 400)], "hold": ["shift"]}, g); check("shift held", js("board.keys.at(-1)") == [True, False, False, 0], f"{js('board.keys.at(-1)')} | {r}")
+        n = js("board.keys.length"); r, ms, _ = run(S, {"do": "drag", "points": [at(20, 380), at(120, 400)], "hold": ["shift"]}, g)
+        for _ in range(20):             # on a busy PC the page hears of it a little later
+            if js("board.keys.length") > n: break
+            time.sleep(.05)
+        check("shift held", js("board.keys.at(-1)") == [True, False, False, 0], f"{js('board.keys.at(-1)')} | {r}")
         plain = S.pen
         def held(g): p = plain(g); p.stuck = True; return p             # only the way around a held ctrl; that Windows reports one cannot be staged here
         S.pen = held; r, ms, _ = run(S, {"do": "drag", "points": [at(20, 300), at(120, 330)]}, g); S.pen = plain
@@ -250,11 +254,205 @@ def station():
         lc.stop()
 
 
+def sliders():
+    """Sliders that jump to where they are pressed and cannot be set, with only the track or only the handle to be seen. How near do they come?"""
+    import strokes; from types import SimpleNamespace as N; from pc import Trouble
+    def slid(size, start, goal, way, track=0, up=False):
+        """track: how long the way of the handle is; 0: size is the track itself."""
+        at, kept = [start], (strokes.Aim, strokes.time, strokes.u, strokes.pages)
+        def rect():
+            if not track: return N(left=0, top=0, right=size[0], bottom=size[1])
+            x, y = (0, -at[0] / 100 * track) if up else (at[0] / 100 * track, 0); return N(left=x - size[0] / 2, right=x + size[0] / 2, top=y - size[1] / 2, bottom=y + size[1] / 2)
+        def stroke(points, ms, **_):
+            (ax, ay), (bx, by) = points; long = size[1] if up else size[0]
+            at[0] = round(100 * max(0, min(1, at[0] / 100 + (ay - by if up else bx - ax) / track if track else 1 - by / long if up else bx / long)))
+        class Range:
+            CurrentMinimum, CurrentMaximum, CurrentSmallChange, CurrentValue = 0, 100, 1, property(lambda _: at[0])
+            def QueryInterface(self, _): return self
+            def SetValue(self, v): raise strokes.comtypes.COMError(0, "", None)
+        class El: CurrentBoundingRectangle, CurrentOrientation = property(lambda _: rect()), way; GetCurrentPattern = lambda *_: Range()
+        s = N(background=lambda w: 0, find=lambda w, n: (0, dict(el=El())), pen=lambda w: N(stroke=stroke), asked=lambda *a: 0); clock = iter(range(10 ** 9))
+        strokes.Aim, strokes.time, strokes.u, strokes.pages = lambda *a: N(slow=0), N(sleep=lambda x: None, perf_counter=lambda: next(clock)), N(GetDpiForWindow=lambda h: 96), N(U=N(IUIAutomationRangeValuePattern=None))
+        try: strokes.Strokes.slide(s, N(at=dict(window_id=1), point=lambda r: ((rect().left + rect().right) / 2, (rect().top + rect().bottom) / 2)), "Volume", goal); return ""
+        except Trouble as e: return str(e)
+        finally: strokes.Aim, strokes.time, strokes.u, strokes.pages = kept
+    pairs = [(a, b) for a in (0, 20, 50, 100) for b in (30, 40, 75, 90)]
+    for size in ((50, 4), (50, 8), (200, 8)):
+        got = [slid(size, a, b, 1) for a, b in pairs], [slid(size[::-1], a, b, 2, up=True) for a, b in pairs]; check(f"a slider whose track is {size[0]} long, and one that goes up", not any(got[0] + got[1]), got)
+    for size in ((16, 17), (6, 20), (12, 40)): got = [slid(size, a, b, 1, 200) for a, b in pairs]; check(f"only its handle, {size[0]} wide and {size[1]} high", not any(got), got)
+    got = [slid((16, 17), a, b, 1, 200, True) for a, b in pairs]; check("a handle that goes up, and the page does not say so", not any(got), got)
+
+
+def longlist():
+    """A row dragged to one that was far out of sight. When the page does nothing with it, nobody says that it is there."""
+    import strokes; from types import SimpleNamespace as N
+    row = dict(id=1, role="ListItem", label="Film", value="", at=(0, 0, 100, 38))
+    target = dict(row, id=2, label="Edit", at=(0, 120, 100, 158))
+    s, page = object.__new__(strokes.Strokes), N(body=[row, target])
+    s.rolled = lambda *a: lambda: (0, 0)
+    look = s.landed(N(steady=lambda: page), row, target, "after", "down", N(before=None, slow=0))
+    page.body = [dict(row, at=(120, 120, 220, 158)), target]
+    check("after a card, but it landed beside it in another column: he is told", "did not land" in str(look(1)))
+    def dropped(edge, got, moves, gone=False, cost=.02, into=False):
+        """A list of 100 rows of which 15 are to be seen. moves: the page does it. gone: the list has no rows but those in sight, so the first cannot be brought back. into: it goes into the other one, and out of the list."""
+        names, top = [f"Task {i}" for i in range(100)], [0]
+        def steady():
+            time.sleep(cost); return N(body=[dict(id=int(n[5:]), role="ListItem", label=n, value="", at=(0, 40 * k - top[0], 400, 40 * k - top[0] + 38)) for k, n in enumerate(names) if 0 <= 40 * k - top[0] < 600])
+        def fetch(r):
+            if gone and r["label"] == "Task 3": raise strokes.comtypes.COMError(0, "", None)
+            if r["label"] not in names: raise strokes.comtypes.COMError(0, "", None)
+            y = 40 * names.index(r["label"]); top[0] = min(top[0], y) if y < top[0] else max(top[0], y - 560)
+        s = object.__new__(strokes.Strokes); s.rolled, s.fetch = lambda w, r: lambda: (0, top[0]), fetch
+        row, target = next(r for r in steady().body if r["label"] == "Task 3"), dict(id=60, role="ListItem", label="Task 60", value="", at=(0, 2400, 400, 2438))
+        look = s.landed(N(steady=steady), row, target, edge, "down", N(before=None, slow=0, goal=(0, 0)), True); fetch(target)
+        if moves: names.remove("Task 3"); names.insert(names.index("Task 60") + (edge == "after"), "Task 3")
+        if into: names.remove("Task 3")
+        return look(got)
+    for cost in (.02, .12):
+        for edge in ("before", "after", None):
+            r = dropped(edge, 1, True, cost=cost); check(f"to a row far away, {edge or 'onto it'}, and it is there", r is None, r)
+            for got, want in ((None, "nothing on the page moved"), (False, "does not take it"), (1, "nothing on the page changed")): r = dropped(edge, got, False, cost=cost); check(f"  the page does nothing with it ({got}): he is told", want in str(r), r)
+    r = dropped("before", 1, False, True); check("  and when it cannot be seen any more, that is what he hears", "do not see it" in str(r), r)
+    r = dropped(None, 1, False, into=True); check("  onto a folder far away that took it: it is in no list any more, and that is right", r is None, r)
+    r = dropped(None, False, False, True); check("  a place that refused it has not got it", "does not take it" in str(r), r)
+
+
+def farhand(lifts=False, stop=False):
+    """A card at (100, 100), to be dragged to one that is far out of sight, on a screen at 200%. lifts: it comes along. stop: he says stop once it is held. Gives the moves, where it was let go, and what he is told."""
+    import strokes; from types import SimpleNamespace as N; from pc import Trouble
+    s, moves, ends, kept, jumps = object.__new__(strokes.Strokes), [], [], (strokes.picture, strokes.stretch, strokes.carry.Trip, strokes.native.zoom), iter(range(10 ** 6))
+    class P(strokes.Pen):
+        def spot(self, x, y): return round(x), round(y)
+        def send(self, messages, hold=()): [(ends if m[0] == 0x202 else moves).append(m[2]) for m in messages if m[0] in (0x200, 0x202)]
+    class Moving: CurrentName, CurrentBoundingRectangle = "Card", N(left=60, top=80, right=140, bottom=120); CurrentIsOffscreen = property(lambda _: next(jumps) + 1)         # it lies elsewhere each time: bringing one into view moves the other away
+    held = []
+    def going():
+        if stop and moves[-1][1] > 110: held.append(time.perf_counter())
+        if held and time.perf_counter() - held[0] > .4: raise Trouble("you said stop")
+    def picture(hwnd): im = strokes.np.zeros((600, 800, 3), strokes.np.uint8); im[80:120, 60:140] = 0 if lifts and moves and moves[-1][1] > 110 else 200; return im, (0, 0)
+    card, far = dict(label="Card", role="Button", web=True, at=(60, 80, 140, 120), el=Moving()), dict(label="Later", role="Button", web=True, at=(60, 2080, 140, 2120), el=N(CurrentIsOffscreen=True, GetCurrentPattern=lambda _: None))
+    s.host, s.halt, s.going, s.pen = N(said=""), False, going, lambda w: P(0, going=going); s.meant = s.asked = lambda *a: None; s.held = lambda *a: ""
+    s.find = lambda w, v: ((100, 100), card) if v == "Card" else ((100, 500), far); s.apart = lambda *a: ((100, 100), (100, 2100), far); s.rolled = lambda w, r: type("R", (), dict(__call__=lambda _: (0, 0), back=staticmethod(lambda: None)))(); s.landed = lambda *a: lambda got: None
+    page = N(tap=1, at=dict(window_id=0), url="https://mail.test/", rows={}, body=[card], doc=N(CurrentBoundingRectangle=N(left=0, top=0, right=800, bottom=600)), point=lambda r: (100, 100))
+    strokes.picture, strokes.stretch, strokes.native.zoom = picture, lambda h: 1, lambda h: 2; strokes.carry.Trip = lambda *a, **k: N(set=lambda: None, end=lambda: None, on=lambda: False, lost=lambda: False, began=False)
+    try: s.drag({"from": "Card", "to": "Later"}, page); why = ""
+    except Trouble as e: why = str(e)
+    finally: strokes.picture, strokes.stretch, strokes.carry.Trip, strokes.native.zoom = kept
+    return moves, ends, why
+
+
+def farhands():
+    """What the hand does on the way to something far out of sight."""
+    import strokes; from pc import Trouble
+    kept = strokes.picture, strokes.stretch; strokes.picture, strokes.stretch = lambda h: (strokes.np.zeros((600, 800, 3), strokes.np.uint8), (0, 0)), lambda h: 1
+    def late(at, lift=None):
+        aim = strokes.Aim(0, (100, 100), lambda: (100, 500), (0, 4), lift); aim.first = aim.there = time.perf_counter() - 7
+        try: return aim(at)
+        except Trouble as e: return str(e)
+    try: r = late((100, 390)), late((100, 500)), late((100, 504)), late((100, 128), lambda: False)
+    finally: strokes.picture, strokes.stretch = kept
+    check("a PC that is far too busy: nothing is let go on the way, over something else", "put it back" in str(r[0]) and "put it back" in str(r[3]), r); check("  but where it was to go it is", r[1:3] == (None, None), r)
+    moves, ends, why = farhand(); check("at 200% the first pull is as long for the page as at 100%", max(y for x, y in moves[:60] if x == 100) == 128, moves[:60])
+    x, y = ends[0]; check("something that cannot be dragged is not clicked by that: it is let go beside it", len(ends) == 1 and not (54 <= x <= 146 and 74 <= y <= 126) and "nothing on the page moved" in why, (ends, why))
+    moves, ends, why = farhand(stop=True); x, y = ends[0]; check("  nor when he says stop meanwhile", len(ends) == 1 and not (54 <= x <= 146 and 74 <= y <= 126) and "stop" in why, (ends, why))
+    moves, ends, why = farhand(lifts=True, stop=True); check("  what did come along goes back to where it was", ends == [(100, 100)] and "stop" in why, (ends, why))
+
+
+def escapes():
+    """The app's own carrying is given up with one escape. A second one is for an app that missed it, not for one that hangs: there all of them would arrive later."""
+    import strokes; carry = strokes.carry; from types import SimpleNamespace as N
+    def given(hangs=0, misses=0):
+        """hangs: so many seconds it answers nobody. misses: so many escapes it does not hear. Gives how many the page itself gets to hear in the end, and whether the carrying is over."""
+        now, waits, page, on, missed = [0.0], [], [], [True], [misses]
+        def work():
+            while waits and now[0] >= hangs:
+                waits.pop(0)
+                if missed[0]: missed[0] -= 1
+                elif on[0]: on[0] = False
+                else: page.append(27)
+        def pump(until, wait):
+            end = now[0] + wait
+            while not until():
+                if now[0] > end: return False
+                now[0] += .05; work()
+            return True
+        t, kept = object.__new__(carry.Trip), (carry.u, carry.carried); t.hwnd, t.came, t.follow, t.pump = 5, 0, lambda: None, pump
+        carry.u, carry.carried = N(PostMessageW=lambda h, m, a, b: waits.append(a) if m == 0x100 else None, SendMessageTimeoutW=lambda *a: int(now[0] >= hangs)), lambda h: on[0]
+        try: t.release()
+        finally: carry.u, carry.carried = kept
+        now[0] += 99; work(); return len(page), on[0]
+    for what, r in (("an app that listens", given()), ("one that hangs for four seconds", given(4)), ("one that hangs for longer than anybody waits", given(60)), ("one that misses the first", given(0, 1)), ("one that hangs and then misses it", given(2, 1))): check(f"giving up a carrying, {what}: the page hears no escape", r == (0, False), r)
+
+
+def hover_checks():
+    """A move can become stale while the pointer settles over the source."""
+    from types import SimpleNamespace as N
+    from unittest.mock import patch
+    import pilot, strokes
+
+    home, start, end = (50, 60), (100, 100), (300, 200)
+    for path in ("browser", "borrowed mouse"):
+        for change in (None, pilot.BoardChanged, pilot.Halt):
+            events, board, caught = [], N(changed=None), None
+            def settle(seconds):
+                if events == ["hover"]:
+                    events.append("settled")
+                    board.changed = change
+            def before_down():
+                events.append("check")
+                if board.changed:
+                    raise board.changed()
+            class Pen(strokes.Pen):
+                def spot(self, x, y): return round(x), round(y)
+                def send(self, messages, hold=()):
+                    for code, keys, at in messages:
+                        if code == 0x200 and not keys and at == start:
+                            events.append("hover")
+                        elif code in (0x201, 0x202):
+                            events.append("down" if code == 0x201 else "up")
+            class Mouse:
+                at = home
+                def where(self): return self.at
+                def move(self, x, y):
+                    self.at = x, y
+                    if self.at == start: events.append("hover")
+                def wait(self, seconds): settle(seconds)
+                def button(self, name, down): events.append("down" if down else "up")
+            mouse = Mouse()
+            hand = Pen(0) if path == "browser" else strokes.Real(mouse)
+            with patch.object(strokes.pages, "fox", return_value=False), \
+                 patch.object(strokes, "u", N(MapVirtualKeyW=lambda *a: 0)), \
+                 patch.object(strokes, "time", N(sleep=settle, perf_counter=time.perf_counter)):
+                try:
+                    hand.stroke([start, end], ms=32, before_down=before_down)
+                except (pilot.BoardChanged, pilot.Halt) as e:
+                    caught = type(e)
+            expected = ["hover", "settled", "check"] + ([] if change else ["down", "up"])
+            case = change.__name__ if change else "unchanged"
+            check(f"{path}, {case} during hover", events == expected and caught is change and mouse.at == home, events)
+
+    # A hand on the mouse during validation owns it even when Stop wins.
+    for stop in (False, True):
+        mouse, events = Mouse(), []
+        def took_over():
+            mouse.move(720, 440)
+            if stop:
+                raise pilot.Halt()
+        try:
+            strokes.Real(mouse).stroke([start, end], ms=32, before_down=took_over)
+        except (pilot.Halt, strokes.Trouble) as e:
+            check(f"give the pointer back, Stop={stop}", isinstance(e, pilot.Halt if stop else strokes.Trouble)
+                  and mouse.at == (720, 440) and events == ["hover", "settled"], events)
+        else:
+            check("must not press after a takeover", False)
+
+
 def rules():
     """What needs no window: his own mouse, faked; what is said; and the layout."""
     import numpy as np
     import strokes
     from pc import Trouble
+    hover_checks()
 
     def seen(big, *spots):              # rows and columns of a page that look different now: did something happen there?
         now, old = (np.full((400, 600, 3), 255, np.uint8) for _ in "ab"); Page = type("Page", (), dict(at=dict(window_id=1), url="", tap=1, steady=lambda self: type("S", (), dict(body=[]))))
@@ -310,6 +508,35 @@ def rules():
         s.unchanged = lambda window: lambda: not changes
         try: return s.drag({"points": two}, N(at=dict(pid=1, window_id=0), app="mixer.exe", hands=N(call=lambda *a, **k: dict(ok=True))))
         except Trouble as e: return str(e)
+    def stopped(asked=None, start=None, body=(), onto=False, lost=False, slow=0):
+        """A page that follows the pointer by itself. He says stop while the card is held at (400, 300), where it is to go. start: what he is asked when a press where it began is one.
+        onto: to a control, not a place. lost: the browser breaks it off by itself, and nobody says stop. slow: so many seconds the page is behind. Gives where it was let go each time, how long after it was brought there, and whether the list was put back."""
+        s, ends, rolled = object.__new__(strokes.Strokes), [], []; was = strokes.picture, strokes.stretch, strokes.carry.Trip
+        class P(strokes.Pen):
+            def spot(self, x, y): return round(x), round(y)
+            def send(self, messages, hold=()):
+                for m in messages: self.last = time.perf_counter() if m[0] == 0x200 else self.last; ends.append((m[2], time.perf_counter() - self.last)) if m[0] == 0x202 else None; self.at = m[2]
+        def going():
+            if lost: return
+            if p.at == (400, 300) and (since := p.__dict__.setdefault("since", time.perf_counter())) and time.perf_counter() - since > .03 + slow: raise Trouble("you said stop")
+        p = P(0, going=going); p.last = 0; back = lambda: rolled.append(1); two = [(100, 100), (400, 300)]
+        rows = [dict(label=x, role="Button", web=True, at=at, el=N(CurrentName=x, CurrentIsOffscreen=False, CurrentBoundingRectangle=N(left=at[0], top=at[1], right=at[2], bottom=at[3]))) for x, at in (("Card", (60, 80, 140, 120)), ("Bin", (350, 270, 450, 330)))]
+        s.host, s.halt, s.going, s.pen = N(said=""), False, going, lambda w: p; s.asked, s.held = lambda *a: asked and (asked, ""), lambda *a: ""; s.meant = lambda w, a, b: start if a == b else asked
+        s.find = lambda w, v: (tuple(v), None) if not isinstance(v, int) else (two[v], rows[v]); s.unchanged = lambda w: lambda: False; s.rolled = lambda w, r: type("R", (), dict(__call__=lambda self: (0, 0), back=staticmethod(back)))(); s.landed = lambda *a: lambda got: None
+        strokes.picture, strokes.stretch = lambda h: (strokes.np.zeros((600, 800, 3), strokes.np.uint8), (0, 0)), lambda h: 1
+        strokes.carry.Trip = lambda *a, **k: N(set=lambda: None, end=lambda: None, on=lambda: False, lost=lambda: lost, began=False)
+        page = N(tap=1, at=dict(window_id=0), url="https://cards.test/", rows={}, body=[r for r in rows] + [dict(at=b) for b in body], doc=N(CurrentBoundingRectangle=N(left=0, top=0, right=800, bottom=600)), point=lambda r: two[rows.index(r)])
+        try: s.drag({"from": 0, "to": 1} if onto else {"points": two}, page); why = ""
+        except Trouble as e: why = str(e)
+        finally: strokes.picture, strokes.stretch, strokes.carry.Trip = was
+        return [e[0] for e in ends], ends[-1][1], len(rolled), why
+    for onto in (False, True):
+        way = "onto a control" if onto else "to a place"; r = stopped(onto=onto); check(f"{way}, stop while it is held there: let go where it began", r[0] == [(100, 100)] and "stop" in r[3] and r[2] == onto, r)
+        r = stopped("Drop that on Bin", onto=onto); check(f"{way}, and he had said yes to it: the same, and not in the bin", r[0] == [(100, 100)] and "stop" in r[3] and r[2] == onto, r)
+        r = stopped("Drag Pay there", "Pay", onto=onto); (x, y), = r[0]; check(f"{way}, and a press where it began is one to ask about: let go beside it, where nothing lies", not (54 <= x <= 146 and 74 <= y <= 126) and math.dist((x, y), (100, 100)) < 60, r)
+        r = stopped("Drag Pay there", "Pay", [(0, 0, 800, 600)], onto); check(f"{way}, and the page is full: let go outside of it", r[0] == [(-9, 100)], r)
+        r = stopped("Drop that on Bin", onto=onto, lost=True); check(f"{way}, broken off by the browser: one yes is good for one try", len(r[0]) == 1, r)
+    r = stopped(lost=True); check("without a yes it is tried again", len(r[0]) == 3, r); r = stopped("Drop that on Bin", slow=.3); check("a page that is behind gets the time to see that it has left the bin", r[0] == [(100, 100)] and r[1] > .5, r)
     r = dragged(True); check("a normal window took the drag", r is None, r)
     r = dragged(False); check("a normal window did nothing with it: it says so", "nothing in the window changed" in str(r), r)
     S, W = strokes.Strokes(Host()), type("P", (), dict(url="https://excalidraw.com/", tap=1, rows={}, body=[], at=dict(window_id=0)))()
@@ -326,13 +553,13 @@ def rules():
         check(f"no arrow runs through a box: {name}", not through and len({i['points'][0] + i['points'][-1] for i in items if i['k'] == 'link'}) == sum(i['k'] == 'link' for i in items))
 
 
-def apart(*more, file=None, most=180):
+def apart(*more, file=None, most=180, turn=15):
     """Start the second half on a window station of its own, with a clipboard of its own."""
     import aside
     k, u, s, p = aside.k, aside.u, aside.Startup(), aside.Made()
     u.CreateWindowStationW.restype = u.GetProcessWindowStation.restype = u.CreateDesktopW.restype = w.HANDLE; u.SetProcessWindowStation.argtypes = [w.HANDLE]
     u.CreateWindowStationW.argtypes, u.CreateDesktopW.argtypes, u.GetUserObjectInformationW.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, c.c_void_p], [w.LPCWSTR, c.c_void_p, c.c_void_p, w.DWORD, w.DWORD, c.c_void_p], [w.HANDLE, c.c_int, c.c_void_p, w.DWORD, c.c_void_p]
-    aside.alone(); old, new, name = u.GetProcessWindowStation(), u.CreateWindowStationW(None, 0, 0x2037F, None), c.create_unicode_buffer(200)
+    aside.alone(turn); old, new, name = u.GetProcessWindowStation(), u.CreateWindowStationW(None, 0, 0x2037F, None), c.create_unicode_buffer(200)
     u.GetUserObjectInformationW(new, 2, name, 400, None); u.SetProcessWindowStation(new); u.CreateDesktopW("Desk", None, None, 0, 0x10000000, None); u.SetProcessWindowStation(old)
     s.cb, s.desktop, log = c.sizeof(s), name.value + "\\Desk", OUT / "station.log"
     os.environ["TERPPILOT_LAB"] = os.environ.get("TERPPILOT_LAB", "") + "strokest"       # a browser and a port of its own also when two copies are tested at once
@@ -351,7 +578,8 @@ if __name__ == "__main__":
         except BaseException: __import__("traceback").print_exc(); bad.append("it broke")
         os._exit(bool(bad))
     part = sys.argv[1:] or ["rules", "desktop", "drawings"]
-    if "rules" in part: rules()
+    if "rules" in part: rules(), sliders(), longlist(), farhands(), escapes()
     if "desktop" in part: desktop()
-    if "drawings" in part and apart(): bad.append("drawings")
+    if "drawings" in part and os.environ.get("TERPPILOT_BROWSER") == "firefox": print("SKIP the drawings and the clipboard: on a station of its own Firefox shows no window. Chrome does that part")
+    elif "drawings" in part and apart(): bad.append("drawings")
     print("all good" if not bad else f"{len(bad)} wrong: {bad}"); sys.exit(bool(bad))

@@ -1,0 +1,32 @@
+name = "Product Hunt"
+says = ["product hunt", "producthunt"]
+site = ["producthunt.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/ndjordjevic/agentic-ai-wiki/HEAD/raw/web/producthunt.com.md",
+  "https://raw.githubusercontent.com/nemanjam/bookmarks/HEAD/README.md",
+  "https://raw.githubusercontent.com/frrrnd/frnd/HEAD/src/content/notes/design-newsletters.mdx",
+  "https://raw.githubusercontent.com/jdm-contrib/jdm/master/_data/sites.json",
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+]
+
+[[place]]
+say = ["categories", "best products"]
+url = "https://www.producthunt.com/categories"
+
+[[place]]
+say = ["newsletters", "newsletter"]
+url = "https://www.producthunt.com/newsletters"
+
+[[place]]
+say = ["launch guide"]
+url = "https://www.producthunt.com/launch"
+
+[[place]]
+say = ["profile settings", "settings"]
+url = "https://www.producthunt.com/my/settings/edit"
+
+[[find]]
+say = ["products", "launches"]
+url = "https://www.producthunt.com/search?q={}"
+main = true

@@ -1,0 +1,26 @@
+name = "Access"
+exe = ["msaccess.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/microsoft/PowerToys/main/src/modules/ShortcutGuide/ShortcutGuide.Ui/Assets/ShortcutGuide/Manifests/Microsoft.Access.en-US.yml"]
+note = "A changed record is saved as soon as you leave it, without a question and without ctrl+s; ctrl+s saves the design of the object. Escape takes back what was typed in the field, a second time the whole record. Typing into a field that is selected replaces all of it: f2 switches between that and editing inside it. An action query changes data when it is opened."
+
+[[do]]
+say = ["toggle the navigation pane", "switch the navigation pane"]
+keys = "f11"
+told = "Toggled the navigation pane"
+toggle = true
+
+[[do]]
+say = ["search this table", "find in this table", "search this form"]
+keys = "ctrl+f"
+told = "Opened Find"
+
+[[do]]
+say = ["open the visual basic editor", "switch to the visual basic editor", "show the vba editor"]
+keys = "alt+f11"
+told = "Switched to the Visual Basic editor"
+
+[[do]]
+say = ["show the immediate window", "open the immediate window"]
+keys = "ctrl+g"
+told = "Opened the Immediate window"

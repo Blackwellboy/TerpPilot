@@ -10,6 +10,8 @@ from . import quiet
 NUMBERS = dict(five=5, ten=10, fifteen=15, twenty=20, thirty=30, forty=40, fifty=50, sixty=60, **{"twenty five": 25, "forty five": 45, "an hour": 60, "one hour": 60, "half an hour": 30, "two hours": 120, "ninety": 90})
 LONG = rf"(\d+|{'|'.join(sorted(NUMBERS, key=len, reverse=True))})(?: ?minutes?)?"
 
+LOOK = 20                                       # seconds: Windows' timers stand still while the PC sleeps, so the clock is looked at now and then
+
 
 def many(minutes):
     n = max(1, round(minutes))
@@ -51,7 +53,11 @@ class Addon:
             return False
         ours = quiet.setting() == 0
         if ours:
-            quiet.put(json.loads(self.was.read_text("utf-8")))
+            try:
+                was = json.loads(self.was.read_text("utf-8"))
+            except ValueError:                  # the power went while it was written. It is only there when notifications were on
+                was = 1
+            quiet.put(was)
         self.was.unlink()
         return ours
 
@@ -59,8 +65,11 @@ class Addon:
     def ring(self, minutes):
         """The end is this far from now."""
         self.end = time.time() + 60 * minutes
+        self.wait()
+
+    def wait(self):
         self.bell and self.bell.cancel()
-        self.bell = threading.Timer(60 * minutes, self.up, [self.end])
+        self.bell = threading.Timer(max(0, min(self.end - time.time(), LOOK)), self.up, [self.end])
         self.bell.daemon = True
         self.bell.start()
 
@@ -68,6 +77,8 @@ class Addon:
         with self.lock:
             if end != self.end:
                 return                          # it was made longer or ended just now
+            if time.time() < end:
+                return self.wait()
             said = f"Focus time is over: {many(self.long)}{self.on()}."
             try:
                 said += " Notifications are back on." * self.finish()
@@ -98,7 +109,7 @@ class Addon:
                 return told + (" Notifications are off." if self.hush() else " Windows did not switch notifications off, so they still come.")
             if not self.end:
                 raise RuntimeError("no focus time is running")
-            left = (self.end - time.time()) / 60
+            left = max(0, self.end - time.time()) / 60
             if act == "more":
                 more = float(step.get("minutes") or 10)
                 if not 1 <= more <= 480:
@@ -123,6 +134,9 @@ class Addon:
         if re.fullmatch(r"how (?:much focus time|long) (?:is|do i have) left (?:to focus|of (?:my )?focus)|how much focus time (?:is|do i have|have i got) left", text):
             return dict(do="focus", act="left")
         return None
+
+    def way_back(self, step):
+        return {} if step.get("act") == "left" else None        # what only looks leaves "undo that" to what was done before it
 
     def told(self, step):
         return dict(more="Focus made longer", left="Looked at the focus time", end="Focus ended").get(step.get("act"), f"Focus for {many(float(step.get('minutes') or 25))}")

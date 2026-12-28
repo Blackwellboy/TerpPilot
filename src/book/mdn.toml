@@ -1,0 +1,56 @@
+name = "MDN"
+says = ["mdn", "mdn web docs"]
+site = ["developer.mozilla.org"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://raw.githubusercontent.com/mdn/fred/main/components/menu/tabs.json",
+  "https://raw.githubusercontent.com/mdn/fred/main/components/menu/server.js",
+  "https://raw.githubusercontent.com/mdn/fred/main/components/site-search/element.js",
+]
+note = "Under developer.mozilla.org/en-US/docs/ there are Web/CSS/Reference/Properties, Web/HTML/Reference/Elements, Web/JavaScript/Reference/Global_Objects and Web/API."
+
+[[place]]
+say = ["html elements", "html tags"]
+url = "https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements"
+
+[[place]]
+say = ["html reference"]
+url = "https://developer.mozilla.org/en-US/docs/Web/HTML/Reference"
+
+[[place]]
+say = ["css properties"]
+url = "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Properties"
+
+[[place]]
+say = ["css selectors"]
+url = "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference/Selectors"
+
+[[place]]
+say = ["css reference"]
+url = "https://developer.mozilla.org/en-US/docs/Web/CSS/Reference"
+
+[[place]]
+say = ["javascript reference"]
+url = "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference"
+
+[[place]]
+say = ["javascript guide"]
+url = "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide"
+
+[[place]]
+say = ["web apis", "web api list"]
+url = "https://developer.mozilla.org/en-US/docs/Web/API"
+
+[[place]]
+say = ["http docs", "http reference"]
+url = "https://developer.mozilla.org/en-US/docs/Web/HTTP"
+
+[[place]]
+say = ["accessibility docs"]
+url = "https://developer.mozilla.org/en-US/docs/Web/Accessibility"
+
+[[find]]
+main = true
+say = ["docs", "documentation", "pages"]
+url = "https://developer.mozilla.org/en-US/search?q={}"

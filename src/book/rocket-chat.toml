@@ -1,0 +1,32 @@
+# Only the desktop app: a Rocket.Chat server has its own address, so there is no site to name.
+name = "Rocket.Chat"
+exe = ["rocket.chat.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/RocketChat/Rocket.Chat.Electron/master/src/ui/main/menuBar.ts",
+  "https://raw.githubusercontent.com/RocketChat/Rocket.Chat.Electron/master/src/i18n/en.i18n.json",
+  "https://raw.githubusercontent.com/RocketChat/Rocket.Chat.Electron/master/package.json",
+  "https://raw.githubusercontent.com/RocketChat/Rocket.Chat/develop/apps/meteor/client/navbar/NavBarSearch/NavBarSearch.tsx",
+  "https://raw.githubusercontent.com/RocketChat/Rocket.Chat/develop/packages/i18n/src/locales/en.i18n.json",
+]
+note = "ctrl+k finds channels and people by name, not messages. Every workspace is a server of its own with its own channels: check which one is in front."
+
+[[do]]
+say = ["jump to a channel", "find a channel", "search for a channel", "find a person"]
+keys = "ctrl+k"
+told = "Went to the channel and people search"
+
+[[do]]
+say = ["go to the first workspace", "switch to the first workspace"]
+keys = "ctrl+1"
+told = "Went to the first workspace"
+
+[[do]]
+say = ["go to the second workspace", "switch to the second workspace"]
+keys = "ctrl+2"
+told = "Went to the second workspace"
+
+[[do]]
+say = ["go to the third workspace", "switch to the third workspace"]
+keys = "ctrl+3"
+told = "Went to the third workspace"

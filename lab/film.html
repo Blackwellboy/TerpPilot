@@ -1,0 +1,60 @@
+<!doctype html><html lang=en><meta charset=utf-8><title></title>
+<!-- Practice pages for lab/film.py. Every shop, person and number here is invented. film.html?what=orders, parcel, claim, photo, letter, stock or team.
+     What a page has really taken is in took(), which is how the film's own check reads it. -->
+<style>
+*{box-sizing:border-box}body{font:21px/1.45 "Segoe UI",sans-serif;margin:0;color:#1d211c;background:#f6f7f3}
+header{display:flex;align-items:center;gap:12px;padding:16px 28px;background:#fff;border-bottom:1px solid #dfe3da}header b{font-size:23px}header span{color:#68705f}
+main{padding:24px 28px}h1{font-size:29px;margin:0 0 12px}
+table{border-collapse:collapse;width:100%;background:#fff;border:1px solid #dfe3da}td,th{font-size:20px;padding:5px 13px;text-align:left;border-bottom:1px solid #eaede6}th{font-weight:600;color:#586052;background:#fafbf8}tr:last-child td{border-bottom:0}
+button,input,textarea,select{font:inherit;color:inherit}button{padding:9px 20px;border:1px solid #2c5a3c;background:#2f6b45;color:#fff;border-radius:7px}
+input,textarea,select{padding:8px 11px;border:1px solid #c3cabb;border-radius:6px;background:#fff;width:100%}input:focus,textarea:focus{outline:2px solid #2f6b45;outline-offset:-1px}
+form{display:grid;grid-template-columns:1fr 1fr;gap:12px 18px;margin-bottom:20px}form label{font-size:18px;color:#586052}form label input{display:block;margin-top:2px;font-size:21px;color:#1d211c}form p{margin:0;align-self:end}form.row{grid-template-columns:repeat(4,1fr)}form.row p{grid-column:1/-1;display:flex;gap:20px;align-items:center}
+</style><body><script>
+const what = new URLSearchParams(location.search).get("what"), put = h => document.body.insertAdjacentHTML("beforeend", h), $ = q => document.querySelector(q)
+const top_ = (name, more, title) => { document.title = title + " - " + name; put(`<header><b>${name}</b><span>${more}</span></header>`) }
+const table = (heads, rows) => `<table><tr>${heads.map(h => `<th>${h}`).join("")}</tr>${rows.map(r => `<tr>${r.map(x => `<td>${x}`).join("")}`).join("")}</table>`
+let had = [], took = () => had
+const orders = [["FO-2041", "Maya Ortiz", "Lyon", "3", "$84.00"], ["FO-2042", "Theo Lindqvist", "Porto", "1", "$26.50"], ["FO-2043", "Priya Nair", "Leeds", "4", "$112.00"], ["FO-2044", "Sam Oduya", "Graz", "2", "$53.00"],
+                ["FO-2045", "Lena Fischer", "Ghent", "6", "$161.40"], ["FO-2046", "Kofi Mensah", "Turin", "1", "$19.90"], ["FO-2047", "Ines Duarte", "Bergen", "2", "$47.00"], ["FO-2048", "Yuki Tanaka", "Malmo", "5", "$138.25"]]
+const pages = {
+  orders() { top_("Fern & Oak", "Orders", "Orders"); put(`<main><h1>Orders to ship</h1>${table(["Order", "Customer", "City", "Items", "Total"], orders)}</main>`) },
+  // the form of another company: it wants first and last name apart
+  parcel() {
+    top_("Parcel Desk", "Shipments", "Shipments")
+    put(`<main><h1>New shipment</h1><form autocomplete=off>${["Order", "City", "First name", "Last name", "Items"].map(n => `<label>${n}<input name="${n}"></label>`).join("")}<p><button>Save shipment</button></p></form><div id=list></div></main>`)
+    const show = () => $("#list").innerHTML = table(["Order", "Name", "City", "Items"], had.map(r => [r.Order, r["First name"] + " " + r["Last name"], r.City, r.Items]))
+    $("form").onsubmit = e => { e.preventDefault(); had.push(Object.fromEntries(new FormData(e.target))); e.target.reset(); show() }; show()
+  },
+  // the button comes when the page wants, and the page says by its own clock how long nobody pressed it
+  claim() {
+    document.body.style.fontSize = "30px"
+    top_("Fern & Oak", "Members", "Free seeds"); put(`<main><h1>Free spring seeds</h1><p id=say>Forty packets a day. The button comes up at some time in the next minute.</p><div id=box style="height:70px"></div>${table(["Today", "Packets left"], [["Basil", 11], ["Marigold", 7], ["Sweet pea", 0]])}</main>`)
+    setTimeout(() => { $("#box").innerHTML = "<button>Claim</button>"; const at = performance.now()
+      $("#box button").onmousedown = e => { had.push([Math.round(performance.now() - at), e.isTrusted]); e.target.textContent = "Claimed"; e.target.disabled = true; e.target.style.background = "#8fa596"; $("#say").innerHTML = `<b>One packet is yours.</b> The button was there for ${had[0][0]} milliseconds.` } }, 5000 + 3000 * Math.random())
+  },
+  // buttons that show a picture only: what they are called is there for a screen reader, and not to be seen
+  photo() {
+    top_("Darkroom", "coast.jpg", "coast.jpg")
+    const names = { turn: "Rotate", flip: "Mirror", light: "Brighter", grey: "Black and white", warm: "Warmer", crop: "Crop", frame: "Frame", undo: "Undo all" }
+    const art = { turn: "M5 12a7 7 0 1 1 2 5M5 18v-5h5", flip: "M12 4v16M9 7 4 17h5zM15 7l5 10h-5z", light: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M12 3v2M12 19v2M3 12h2M19 12h2", grey: "M12 4a8 8 0 1 0 0 16zM12 4a8 8 0 0 1 0 16", warm: "M12 3v10M9 15a3 3 0 1 0 6 0c0-1-1-2-1-2V5a2 2 0 1 0-4 0v8s-1 1-1 2", crop: "M7 3v14h14M3 7h14v14", frame: "M4 4h16v16H4zM8 8h8v8H8z", undo: "M8 6 4 10l4 4M4 10h10a5 5 0 0 1 0 10h-3" }
+    put(`<main style="display:flex;gap:20px"><nav style="display:grid;gap:9px;align-content:start">${Object.entries(art).map(([k, d]) => `<button data-k=${k} aria-label="${names[k]}" style="padding:11px;background:#fff;border-color:#c3cabb;color:#333"><svg width=34 height=34 viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.7 style="display:block"><path d="${d}"/></svg></button>`).join("")}</nav>
+      <div style="flex:1"><div style="overflow:hidden;background:#e4e8df;padding:26px"><svg id=pic viewBox="0 0 800 450" preserveAspectRatio="xMidYMid slice" style="display:block;width:100%;height:calc(100vh - 262px);transition:transform .25s"><rect width=800 height=450 fill="#8ec5de"/><circle cx=590 cy=110 r=46 fill="#ffe08a"/><path d="M0 260 150 150 290 240 420 130 640 270 800 200V450H0z" fill="#5d7f6b"/><path d="M0 300Q200 270 400 300T800 300V450H0z" fill="#2f7fa3"/><path d="M0 385Q220 330 450 395T800 380V450H0z" fill="#e6cf9c"/></svg></div>
+      <div style="display:flex;gap:12px;margin-top:16px;align-items:center"><input aria-label=Name placeholder=Name style="width:420px"><button aria-label="Save copy" style="padding:9px 16px" id=keep><svg width=22 height=22 viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2.4 style="display:block"><path d="m5 13 4 4L19 7"/></svg></button><span id=said></span></div></div></main>`)
+    const now = { turn: 0, flip: 1, light: 1, grey: 0, warm: 0, crop: 1, frame: 0 }
+    const paint = () => { const p = $("#pic"); p.style.transform = `rotate(${now.turn}deg) scale(${now.flip * now.crop},${now.crop})`; p.style.filter = `grayscale(${now.grey}) sepia(${now.warm}) brightness(${now.light})`; p.style.border = now.frame ? "14px solid #fff" : "" }
+    document.querySelectorAll("nav button").forEach(b => b.onclick = () => { const k = b.dataset.k; had.push(k); if (k == "undo") Object.assign(now, { turn: 0, flip: 1, light: 1, grey: 0, warm: 0, crop: 1, frame: 0 }); else if (k == "turn") now.turn += 180; else if (k == "flip") now.flip *= -1; else if (k == "light") now.light = 1.25; else if (k == "crop") now.crop = 1.3; else now[k] = +!now[k]; paint() })
+    $("#keep").onclick = () => { had.push("saved " + $("input").value); $("#said").textContent = `Saved as "${$("input").value}"` }
+  },
+  letter() { top_("Letters", "to Nora", "Letter to Nora"); put(`<main><h1>Letter to Nora</h1><textarea aria-label=Letter rows=12 style="font:23px/1.5 Georgia,serif;resize:none"></textarea></main>`); took = () => $("textarea").value },
+  stock() {
+    top_("Fern & Oak", "Stock", "Stock"); put(`<main><form class=row autocomplete=off>${["Basil", "Marigold", "Sweet pea", "Thyme"].map((n, i) => `<label>${n}<input name="${n}" value="${[11, 7, 0, 23][i]}"></label>`).join("")}<p><button>Save stock</button><span id=said></span></p></form></main>`)
+    $("form").onsubmit = e => { e.preventDefault(); had.push(Object.fromEntries(new FormData(e.target))); $("#said").textContent = "Stock saved" }
+  },
+  team() {
+    top_("Fern & Oak", "Shifts", "Shifts"); put(`<main><form class=row autocomplete=off>${["Name", "Day", "From", "To"].map(n => `<label>${n}<input name="${n}"></label>`).join("")}<p><button>Add shift</button></p></form><div id=list></div></main>`)
+    const show = () => $("#list").innerHTML = table(["Name", "Day", "From", "To"], [["Omar", "Monday", "9:00", "13:00"], ...had.map(r => Object.values(r))]); show()
+    $("form").onsubmit = e => { e.preventDefault(); had.push(Object.fromEntries(new FormData(e.target))); e.target.reset(); show() }
+  },
+}
+pages[what]()
+</script>

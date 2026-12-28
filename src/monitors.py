@@ -6,31 +6,50 @@ the pixels of all screens together: the main screen begins at 0, 0, and what lie
 import re
 
 SIDE = dict(left="left", right="right", top="top", upper="top", above="top", bottom="bottom", lower="bottom", below="bottom", underneath="bottom")
-NUMBER = dict(first=1, one=1, main=1, primary=1, second=2, secondary=2, two=2, third=3, three=3, fourth=4, four=4)
-WHICH = "|".join([*SIDE, "middle", "center", "centre", "left hand", "right hand", "other", "next", "previous", *(n for n in NUMBER if n not in ("one", "two", "three", "four"))])
-COUNTED = r"(?:number )?(?:one|two|three|four|[1-4])"
+ORDER = "first", "second", "third", "fourth", "fifth", "sixth"
+COUNT = "one", "two", "three", "four", "five", "six"
+SHAPE = dict(vertical="vertical", portrait="vertical", horizontal="horizontal", landscape="horizontal", ultrawide="ultrawide")
+CORNER = "(?:top|upper|bottom|lower) (?:left|right)"
+WHICH = "|".join([*SIDE, "middle", "center", "centre", "left hand", "right hand", "other", "next", "previous", "main", "primary", "secondary", *ORDER, *SHAPE])
+COUNTED = rf"(?:number )?(?:{'|'.join(COUNT)}|[1-6])"
 # "the left screen", "my second monitor", "the one above" and "monitor two"; "one" alone only where a screen can be meant
-NAME = rf"(?:(?:the |my |your )?(?:{WHICH})(?: (?:screen|monitor|display)| one)|(?:the |my |your )?(?:screen|monitor|display) (?:{COUNTED}|(?:on|to) (?:the |my )?(?:left|right|top|bottom)|above|below|underneath|in the middle))"
-ON = re.compile(rf"\bon(?:to)? ({NAME})")
+NAME = rf"(?:(?:the |my |your )?(?:{WHICH})(?: (?:screen|monitor|display)| one)|(?:the |my |your )?{CORNER} (?:screen|monitor|display)|(?:the |my |your )?(?:screen|monitor|display) (?:{COUNTED}|(?:on|to) (?:the |my )?(?:{CORNER}|left|right|top|bottom)|above|below|underneath|in the middle))"
+# "The second screen from the left" is not the second one, and "on the screen on the top right corner" is a place on it.
+ON = re.compile(rf"\bon(?:to)? ({NAME})\b(?! from the (?:left|right|top|bottom)\b|(?: left| right)? (?:corner|edge)\b)")
 NEAR = 12           # pixels: this close to an edge, a window is on it
 
 
 def word(name):
-    """One word for the screen he means: left, right, top, bottom, middle, other, next, previous, over, here, or its number. Nothing when these words mean none."""
-    for x in sorted(re.findall(r"[a-z]+|\d+", str(name or "over").casefold()), key="over".__eq__):        # "over to the left" is the left one
-        if x in SIDE:
-            return SIDE[x]
-        if x in ("middle", "center", "centre"):
-            return "middle"
-        if x in ("main", "primary"):
-            return "main"
-        if x in ("other", "next", "previous", "over"):
-            return x
-        if x in ("this", "same", "current", "here"):
-            return "here"
-        if x in NUMBER and x != "one" or x.isdecimal():
-            return ("first", "second", "third", "fourth")[n - 1] if 0 < (n := NUMBER.get(x) or int(x)) < 5 else None
-    return "first" if re.search(r"\bone\b", str(name)) else None
+    """One word for the screen he means: left, right, top, bottom, two of them for a corner, middle, vertical, other, next, previous, over, here, or its number.
+    Nothing when these words mean none, or could mean two: "the second one from the left"."""
+    text = re.sub(r"\ball the way\b|\bright (?=above|below|underneath|over|here)", "", str(name or "over").casefold())
+    all_, sure, weak = re.findall(r"\d+[a-z]*|[a-z]+", text), [], []
+    if {"both", "all", "every", "each", "not", "or", "and"} & set(all_):
+        return None
+    for i, x in enumerate(all_):
+        n = ORDER.index(x) + 1 if x in ORDER else 2 if x == "secondary" else int(m[1]) if (m := re.fullmatch(r"(\d+)(?:st|nd|rd|th)", x)) else 0
+        if not n and (x in COUNT or x.isdecimal()) and (len(all_) == 1 or all_[i - 1] in ("screen", "monitor", "display", "number") and i):      # not in "the vertical one", "the two screens", "my 4k monitor"
+            n = COUNT.index(x) + 1 if x in COUNT else int(x)
+            if not 0 < n <= len(ORDER):
+                return None
+        if n:
+            sure.append(ORDER[n - 1] if 0 < n <= len(ORDER) else None)
+        elif x in SIDE or x in SHAPE:
+            sure.append(SIDE.get(x) or SHAPE[x])
+        elif x in ("middle", "center", "centre", "next", "previous"):
+            sure.append(x if x in ("next", "previous") else "middle")
+        elif x in ("main", "primary"):
+            sure.append("main")
+        elif x in ("other", "over"):
+            weak.append(x)
+        elif x in ("this", "same", "current", "here"):
+            weak.append("here")
+    sure = set(sure)
+    if len(sure) == 2 and (high := sure & {"top", "bottom"}) and (side := sure & {"left", "right"}):
+        return f"{high.pop()} {side.pop()}"
+    if sure:                                                # "over to the left" is the left one
+        return sure.pop() if len(sure) == 1 else None
+    return next((x for x in ("other", "here", "over") if x in weak), None)
 
 
 def said(text):
@@ -51,11 +70,20 @@ def on(boxes, box):
     return min(range(len(boxes)), key=lambda i: (off(boxes[i]) > 0, -shared(boxes[i], box), off(boxes[i])))
 
 
+def outer(boxes, those, side):
+    """Of those screens, the ones on that side, as far out as each other. Only what lies wholly beside another one is on a side: of two screens one above the other, neither is the left one."""
+    k, last = side in ("top", "bottom"), side in ("right", "bottom")
+    middle = lambda i: (boxes[i][k] + boxes[i][k + 2]) / 2 * (-1 if last else 1)
+    out = [i for i in those if any(boxes[b][k + 2] <= boxes[i][k] + NEAR if last else boxes[i][k + 2] <= boxes[b][k] + NEAR for b in those if b != i)]
+    most = min(map(middle, out), default=0)
+    return sorted((i for i in out if middle(i) - most < .25 * (boxes[i][k + 2] - boxes[i][k])), key=middle)
+
+
 def which(boxes, main, now, name):
     """The screen he means, as its place in the list. now: the one it is on. Raises ValueError, with words for him, when none fits."""
     want, all_ = word(name), range(len(boxes))
     if want is None:
-        raise ValueError(f"I do not know which screen {name!r} is; say left, right, main, second or other")
+        raise ValueError(f"I do not know which screen {str(name)!r} is; say left, right, main, second or other")
     if want in ("main", "first") or want == "over" and now != main:
         return main
     if want == "here":
@@ -63,25 +91,42 @@ def which(boxes, main, now, name):
     row = sorted(all_, key=lambda i: ((boxes[i][0] + boxes[i][2]) / 2, boxes[i][1]))             # from left to right
     if want in ("other", "next", "over", "previous"):       # said again and again it comes to every screen
         return row[(row.index(now) + (-1 if want == "previous" else 1)) % len(row)]
-    if want in ("second", "third", "fourth"):               # the main one is the first, the others follow from left to right
+    if want in ORDER:                                       # the main one is the first, the others follow from left to right
         order = [main] + [i for i in row if i != main]
-        if NUMBER[want] > len(order):
+        if ORDER.index(want) >= len(order):
             raise ValueError(f"there are only {len(order)} screens")
-        return order[NUMBER[want] - 1]
+        return order[ORDER.index(want)]
+    if want in SHAPE.values():
+        wide = lambda b: (b[2] - b[0]) / (b[3] - b[1])
+        fit = [i for i in all_ if (wide(boxes[i]) < 1 if want == "vertical" else wide(boxes[i]) > 1 if want == "horizontal" else wide(boxes[i]) > 2)]
+        if len(fit) == 1:
+            return fit[0]
+        raise ValueError(f"{len(fit) or 'none'} of your screens {'are' if fit else 'is'} {want}; say left, right, main or second")
     if want == "middle":
-        if len(row) % 2 and all(boxes[a][2] <= boxes[b][0] + NEAR for a, b in zip(row, row[1:])):
-            return row[len(row) // 2]
+        for k in (0, 1):                                    # side by side, or one above the other
+            line = sorted(all_, key=lambda i: boxes[i][k])
+            if len(line) % 2 and all(boxes[a][k + 2] <= boxes[b][k] + NEAR for a, b in zip(line, line[1:])):
+                return line[len(line) // 2]
         raise ValueError("there is no screen in the middle; say left, right, top or bottom")
-    k, last = want in ("top", "bottom"), want in ("right", "bottom")
-    middle = lambda i: (boxes[i][k] + boxes[i][k + 2]) / 2 * (-1 if last else 1)
-    # On that side is only what lies wholly beside another one: of two screens one above the other, neither is the left one.
-    side = [i for i in all_ if any(boxes[b][k + 2] <= boxes[i][k] + NEAR if last else boxes[i][k + 2] <= boxes[b][k] + NEAR for b in all_ if b != i)]
+    if " " in want:                                         # a corner: the left one of those at the top. One alone up there has to be at the left of all
+        high, side = want.split()
+        level = outer(boxes, all_, high)
+        fit = outer(boxes, level if len(level) > 1 else all_, side)
+        fit = [i for i in fit if i in level]
+        if len(fit) == 1:
+            return fit[0]
+        raise ValueError(f"I do not know which screen is at the {want}; say left, right, main or second")
+    side = outer(boxes, all_, want)
     if not side:
         raise ValueError(f"none of your screens is {dict(top='above', bottom='below').get(want, want + ' of')} another one")
-    most = min(map(middle, side))
-    side = [i for i in side if middle(i) - most < .25 * (boxes[i][k + 2] - boxes[i][k])]          # as far out as each other: the one it is on, else the one straight across
-    across = lambda i: min(boxes[i][3 - k], boxes[now][3 - k]) - max(boxes[i][1 - k], boxes[now][1 - k])
-    return now if now in side else max(side, key=lambda i: (across(i), -middle(i)))
+    k = want in ("top", "bottom")                           # several as far out: the one it is on, else the one straight across
+    if now in side:
+        return now
+    across = lambda i: (min(boxes[i][3 - k], boxes[now][3 - k]) - max(boxes[i][1 - k], boxes[now][1 - k]), -abs(boxes[i][k] + boxes[i][k + 2] - boxes[side[0]][k] - boxes[side[0]][k + 2]))
+    best = [i for i in side if across(i) == max(map(across, side))]
+    if len(best) > 1:
+        raise ValueError(f"there are {len(best)} screens as far to the {want}; say main, second or third")
+    return best[0]
 
 
 def land(box, old, new, k=1.0, fixed=False):
@@ -113,14 +158,14 @@ def seen(box, boxes):
 
 
 def again(row, boxes, main):
-    """The screen a window of a saved layout belongs on now: the one it was on, else one of that size that is not the main one, else the one with its number. The main one when its screen is not there."""
+    """The screen a window of a saved layout belongs on now: the one it was on, else one of that size that is not the main one, rather the one with its number, else the one with its number. The main one when its screen is not there."""
     size = lambda b: (b[2] - b[0], b[3] - b[1])
     if tuple(row["screen"]) in boxes:
         return boxes.index(tuple(row["screen"]))
-    if row["main"] or row["n"] >= len(boxes):
+    if row["main"] or row["n"] >= len(boxes) or len(boxes) < 2:        # with one screen left there is no other: a laptop that stood to the left of the main screen was number 0
         return main
-    others = [i for i in range(len(boxes)) if i != main]
-    return next((i for i in others if size(boxes[i]) == size(row["screen"])), row["n"] if row["n"] != main else others[0])
+    others = sorted((i for i in range(len(boxes)) if i != main), key=lambda i: i != row["n"])
+    return next((i for i in others if size(boxes[i]) == size(row["screen"])), row["n"] if row["n"] != main else (others or [main])[0])          # the other one had the number that the only one left has now
 
 
 def same(old, new):

@@ -1,0 +1,18 @@
+<!doctype html><title>Schuhe | Laden Nord</title><meta charset=utf-8><style>body{font:14px system-ui;margin:0}nav,.bar{display:flex;gap:10px;padding:10px}.bar{position:sticky;top:0;background:#fff;border-bottom:1px solid #ccc}.p{position:absolute;background:#fff;border:1px solid #888;padding:10px;z-index:4;min-width:180px}.p label,.p [role=option]{display:block;padding:4px}#grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;padding:12px}</style>
+<!-- German: a button whose menu is made only when it is pressed, filters as buttons over the list, each with a panel and its own "Übernehmen", chips for what is on. -->
+<nav><a href="#d">Damen</a><a href="#h">Herren</a><a href="#n">Neuheiten</a><a href="#s">Sale</a><button aria-label="Warenkorb, 2 Artikel"></button></nav><h1>Schuhe</h1>
+<div class=bar><button data-k=size>Größe</button><button data-k=colour>Farbe</button><button data-k=price>Preis</button><button data-k=brand>Marke</button><button id=sort aria-haspopup=listbox>Sortieren nach: Beliebtheit</button></div><div id=chips class=bar></div><p id=many></p><div id=grid></div>
+<script src=sift-shop.js></script><script>
+const DE = {Blue: 'Blau', 'Navy blue': 'Marineblau', Red: 'Rot', Green: 'Grün'}, NAMES = {'': 'Beliebtheit', low: 'Niedrigster Preis', high: 'Höchster Preis', new: 'Neueste zuerst', stars: 'Beste Bewertung'}, euro = x => x.toLocaleString('de-DE', {minimumFractionDigits: 2}) + ' €'
+let open = null; const shut = () => { open && open.remove(); open = null }
+const panel = (b, html) => { const same = open && open.of == b; shut(); if (same) return; open = el(`<div class=p>${html}</div>`); open.of = b; const r = b.getBoundingClientRect(); open.style.left = r.left + 'px'; open.style.top = r.bottom + scrollY + 'px'; document.body.append(open) }
+sort.onclick = () => { panel(sort, `<div role=listbox>${Object.entries(NAMES).map(([k, n]) => `<div role=option tabindex=0 data-s="${k}" aria-selected=${st.sort == k}>${n}</div>`).join('')}</div>`); open && open.querySelectorAll('[data-s]').forEach(o => o.onclick = () => { say('sort ' + o.dataset.s); st.sort = o.dataset.s; sort.textContent = 'Sortieren nach: ' + NAMES[st.sort]; shut(); draw() }) }
+document.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { const k = b.dataset.k
+  if (k == 'price') { panel(b, `<label>von <input id=lo inputmode=numeric></label><label>bis <input id=hi inputmode=numeric></label><button id=go>Übernehmen</button>`); open && (go.onclick = () => { st.low = lo.value ? +lo.value : null; st.high = hi.value ? +hi.value : null; say(`price ${st.low} ${st.high}`); shut(); draw() }); return }
+  const all = {size: SIZES, colour: COLOURS, brand: BRANDS}[k], want = new Set(st.on[k] || []); panel(b, all.map(v => `<label><input type=checkbox value="${v}" ${want.has(v) ? 'checked' : ''}> ${DE[v] || v.replace('.', ',')} <small>(${many(k, v)})</small></label>`).join('') + '<button id=go>Übernehmen</button>')
+  open && (go.onclick = () => { st.on[k] = [...open.querySelectorAll(':checked')].map(x => x.value); say(k + ' ' + st.on[k]); shut(); draw() }) })
+const draw = () => { const l = shown(); document.getElementById('many').textContent = l.length ? l.length + ' Artikel' : 'Keine Ergebnisse'
+  chips.innerHTML = Object.entries(st.on).flatMap(([k, a]) => a.map(v => `<button onclick="flip('${k}','${v}');say('off ${v}');draw()">${DE[v] || v} ×</button>`)).join('') + (Object.values(st.on).some(a => a.length) ? `<button onclick="st.on={};say('clear');draw()">Alle Filter zurücksetzen</button>` : '')
+  grid.innerHTML = l.slice(0, 16).map(g => `<div><a href="#p${g.n}">${g.name}</a><div>${g.brand}</div><div>${euro(g.price)}</div></div>`).join('') }
+draw()
+</script>

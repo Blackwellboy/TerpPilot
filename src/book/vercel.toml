@@ -1,0 +1,33 @@
+name = "Vercel"
+says = ["vercel"]
+site = ["vercel.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/vercel/vercel/main/README.md",
+  "https://raw.githubusercontent.com/vercel/ai/main/content/docs/02-getting-started/02-nextjs-app-router.mdx",
+]
+note = "Addresses in the dashboard hold the team and the project. When there are several teams, check which one is chosen before you read or change something."
+
+[[place]]
+say = ["new project page", "project import"]
+url = "https://vercel.com/new"
+
+[[place]]
+say = ["templates"]
+url = "https://vercel.com/templates"
+
+[[place]]
+say = ["changelog"]
+url = "https://vercel.com/changelog"
+
+[[place]]
+say = ["docs", "documentation"]
+url = "https://vercel.com/docs"
+
+[[place]]
+say = ["cli docs"]
+url = "https://vercel.com/docs/cli"
+
+[[place]]
+say = ["ai gateway"]
+url = "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai&title=Go+to+AI+Gateway"

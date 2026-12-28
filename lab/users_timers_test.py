@@ -26,6 +26,10 @@ class Clock:
 
 # It is Friday, December 25, 2026, two in the afternoon
 AT = {
+    "remind me to sign in every weekday at nine": ("12-28 09:00", "to sign in", [0, 1, 2, 3, 4]),
+    "remind me to sign in every day at nine": ("12-26 09:00", "to sign in", list(range(7))),
+    "remind me to call Sam in two days at nine": ("12-27 09:00", "to call Sam"),
+    "remind me every half hour to stretch": ("12-25 14:30", "to stretch"),
     "Remind me to call the dentist on Tuesday the 29th at 3.": ("12-29 15:00", "to call the dentist"), "Remind me about the dentist on Friday the 8th at 3.": ("01-08 15:00", "the dentist"),
     "Remind me to call the dentist Tuesday the 29th at 3 pm.": ("12-29 15:00", "to call the dentist"), "Set an alarm for Tuesday the 29th at 7.": ("12-29 07:00", "Alarm"), "Set an alarm for the 29th at 7.": ("12-29 07:00", "Alarm"),
     "Remind me to call the dentist on Tuesday, January 5th at 3.": ("01-05 15:00", "to call the dentist"), "Remind me about the dentist on Tuesday at 3.": ("12-29 15:00", "the dentist"), "Remind me about the dentist on the 29th at 3.": ("12-29 15:00", "the dentist"),
@@ -73,6 +77,10 @@ he said timer 12 minutes | my mom said timer for ten minutes | cancel the timer 
 remind me to tell Sam the meeting is at five | remind me that my flight is at 6 p.m. | remind me that the deadline is on January 15th | remind me to tell Priya the call starts at ten | remind me to email Karen that I'm out on Friday | remind me to ask Ken if he can work on Saturday
 remind me that my flight leaves on Friday at 5 am | remind me to check if the shop is open on Sunday | remind me to return the book that is due on Friday | remind me to ask Ken if he is home in an hour | remind me to ask Lena what she is doing on Saturday
 set a check timer for ten minutes | show my timer for ten minutes | turn on timer for ten minutes | set a timer for a half hour thirty minutes | set a timer for two half hours | set a timer for 1, 5 minutes | remind me in 10 minutes to call mom, cancel it | set a timer for ten minutes for actually twelve
+remind me to pay rent on the last Friday of January at 9 | remind me to phone home on the first Monday of March at 8 | remind me at 9 to pay rent on the 2nd Friday of January
+remind me to chase the figures in two business days at nine | remind me to review the minutes in three working days at noon | remind me to call Sam in a month at 10 | remind me to call Sam in two weekdays at 9
+remind me at nine to call Sam in two business days | remind me at ten to call Sam in a month | remind me at nine to call Sam in 30 minutes | remind me to call Sam in two business days at nine on Friday
+remind me to check in half a day at nine | remind me to call in half day at nine | remind me to take my pills every half minute
 remind me about Black Friday at 9 | remind me about Easter Sunday at 10 | set an alarm for 5:45 for the 7 am train | remind me to walk on Monday mornings at 5 | remind me about my 6 o'clock | remind me every 5 minutes for an hour to go | remind me to read in the evenings at 8 | remind me to read on weeknights at 8 | remind me every hour for the rest of the day to stand | remind me every hour to check the baby for the night | remind me every day at 7 to call mom from tomorrow
 """.replace("\n", " | ").strip(" |").split(" | ")
 ANSWERS = {**dict.fromkeys(["okay I'm up", "ok ok i'm up", "I'm up", "i'm getting up", "switch off the alarm", "switch it off", "turn off the alarm", "alarm off", "I've taken my pill, thank you", "I took them", "I already took it", "already taken", "I've done it", "I'll do it now", "okay okay", "done"], 0),
@@ -107,7 +115,7 @@ for text, want in ANSWERS.items(): ok(f"{text!r} means {want}", when.answer(text
 
 # "Cancel the timer", and only the alarm is set: that one stays
 def quick(text, *rows):
-    timers = Fake(list=list(rows), name=lambda t: t["what"] + str(t["at"])); h = habits.Habits.__new__(habits.Habits); h.timers, h.state, h.names = timers, dict(watchers=[], routines={}, schedules=[]), []
+    timers = Fake(list=list(rows), all=list(rows), name=lambda t: t["what"] + str(t["at"])); h = habits.Habits.__new__(habits.Habits); h.timers, h.state, h.names = timers, dict(watchers=[], routines={}, schedules=[]), []
     return h.quick(text)
 
 

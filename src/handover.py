@@ -182,12 +182,21 @@ class Turn:
         say = YOURS.sub("", say).strip()
         return f"{tongue.say('Your turn')}: {say}" if say else tongue.say(WORDS[self.kind])
 
+    def ready(self, desktop):
+        """He may have changed tabs while the request waited in line after his part."""
+        page = self.window and desktop.known(self.window.at["window_id"])
+        if not page or page.at.get("pid") != self.window.at.get("pid"):  # Windows can reuse a closed window's handle
+            return None
+        if self.tab and (not hasattr(page, "open_tab") or page.read().open_tab() != self.tab):
+            raise pc.Trouble("The tab I waited for is no longer showing, so I stopped")
+        return page
+
     def state(self):
         """clear: his part is done. there: it is not. away: he is somewhere else, so nobody knows. lost: what it waited in is gone."""
         if self.kind == "windows":
             return "there" if asks_windows() or native.locked() else "clear"      # behind the lock screen nobody can tell
         if not u.IsWindow(self.window.at["window_id"]):
-            return "lost" if self.tab else "clear"          # a small window for signing in closes by itself
+            return "lost" if self.tab or self.kind == "other" else "clear"          # a small window for signing in closes by itself
         if self.kind == "admin":
             return "there"
         if self.kind == "java":
@@ -212,7 +221,7 @@ class Turn:
 
 
 class Handover:
-    DO, PROMPT = {"his turn"}, ""
+    DO, PROMPT, PAGE = {"his turn"}, "", ("draw bar",)       # the bar's page has just begun, or found its way back after the PC slept
 
     def __init__(self, host):
         self.host, self.turn, self.back, self.lock = host, None, None, threading.Lock()
@@ -248,7 +257,8 @@ class Handover:
                     self.host.log("note", text=f"his turn: {odd.__name__}")
                 state = "there"
             if state == "lost":
-                return self.end("The page I waited for is closed, so I let it go.", turn)
+                what = "page" if turn.page else "window"
+                return self.end(f"The {what} I waited for is closed, so I let it go.", turn)
             clear = clear + 1 if state == "clear" else 0
             if clear > 1:                       # twice, because a page shows next to nothing on its way to the next one
                 return self.go(turn)
@@ -270,8 +280,8 @@ class Handover:
     def go(self, turn=None):
         turn, back = self.take(turn)
         if turn:
-            there = u.IsWindow(turn.window.at["window_id"]) if turn.window else False
-            back.window, back.turn = turn.window.at["window_id"] if there else None, turn
+            hwnd = turn.window.at["window_id"] if turn.window else None
+            back.window, back.turn = turn if turn.tab or turn.kind == "other" else hwnd if hwnd and u.IsWindow(hwnd) else None, turn
             self.host.s.go_on(turn, back)
         return turn
 
@@ -287,9 +297,11 @@ class Handover:
 
     # ---- what the host asks for ------------------------------------------------
     def quick(self, text, window):
-        return dict(do="his turn") if self.turn and DONE.fullmatch(text) else None
+        return dict(do="his turn") if self.turn and (DONE.fullmatch(text) or tongue.through(self.host.said and self.host.goal)) else None          # goal: this one sentence. said has the talk before it as well, and is empty for another program
 
     def serve(self, step, window):
+        if self.host.s.from_phone():
+            raise RuntimeError("only somebody at the PC can say that his part is done")
         if not self.go():
             raise RuntimeError("nothing waits for him")
 
@@ -302,6 +314,11 @@ class Handover:
 
     def busy(self):
         return self.turn is not None
+
+    def clicked(self, d):
+        """What the bar was told last may have got lost on the way, and it would ask for his part for ever."""
+        with self.lock:
+            self.host.push(t="turn", text=self.turn.say if self.turn else "")
 
     def stop(self):
         self.end(STOPPED)

@@ -1,0 +1,71 @@
+name = "Firebase"
+says = ["firebase", "firebase console"]
+site = ["console.firebase.google.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/firebase/flutterfire/main/docs/auth/federated-auth.md",
+  "https://raw.githubusercontent.com/firebase/flutterfire/main/docs/database/start.md",
+  "https://raw.githubusercontent.com/firebase/flutterfire/main/docs/storage/start.md",
+  "https://raw.githubusercontent.com/firebase/flutterfire/main/docs/cloud-messaging/client.md",
+  "https://raw.githubusercontent.com/firebase/flutterfire/main/docs/perf-mon/get-started.md",
+  "https://raw.githubusercontent.com/firebase/flutterfire/main/docs/app-check/default-providers.md",
+  "https://raw.githubusercontent.com/firebase/flutterfire/main/docs/analytics/_get-started.md",
+  "https://raw.githubusercontent.com/firebase/flutterfire/main/docs/crashlytics/_get-started.md",
+  "https://raw.githubusercontent.com/firebase/firebase-tools/master/src/commands/open.ts",
+  "https://raw.githubusercontent.com/firebase/firebase-tools/master/src/utils.ts",
+  "https://raw.githubusercontent.com/firebase/quickstart-flutter/main/firestore/README.md",
+  "https://raw.githubusercontent.com/GoogleCloudPlatform/firebase-extensions/main/firestore-genai-chatbot/POSTINSTALL.md",
+]
+note = "console.firebase.google.com/project/ID/ goes on with overview, firestore/data, firestore/rules, authentication/users, functions/list or hosting/sites; _ in place of ID asks for the project. Database pages show live data, and published rules apply to the app's users."
+
+[[place]]
+say = ["projects", "project list"]
+url = "https://console.firebase.google.com/"
+
+[[place]]
+say = ["project settings", "settings"]
+url = "https://console.firebase.google.com/project/_/settings/general/"
+
+[[place]]
+say = ["sign in providers", "authentication providers"]
+url = "https://console.firebase.google.com/project/_/authentication/providers"
+
+[[place]]
+say = ["users", "authentication", "authentication users"]
+url = "https://console.firebase.google.com/project/_/authentication/users"
+
+[[place]]
+say = ["firestore", "firestore database"]
+url = "https://console.firebase.google.com/project/_/firestore"
+
+[[place]]
+say = ["realtime database"]
+url = "https://console.firebase.google.com/project/_/database"
+
+[[place]]
+say = ["storage", "storage files"]
+url = "https://console.firebase.google.com/project/_/storage/"
+
+[[place]]
+say = ["usage", "usage and billing"]
+url = "https://console.firebase.google.com/project/_/usage"
+
+[[place]]
+say = ["cloud messaging settings"]
+url = "https://console.firebase.google.com/project/_/settings/cloudmessaging/"
+
+[[place]]
+say = ["crashlytics", "crash reports"]
+url = "https://console.firebase.google.com/project/_/crashlytics"
+
+[[place]]
+say = ["analytics"]
+url = "https://console.firebase.google.com/project/_/analytics/"
+
+[[place]]
+say = ["performance", "performance dashboard"]
+url = "https://console.firebase.google.com/project/_/performance"
+
+[[place]]
+say = ["app check"]
+url = "https://console.firebase.google.com/project/_/appcheck"

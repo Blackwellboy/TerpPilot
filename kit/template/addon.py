@@ -27,11 +27,15 @@ class Addon:
         return " and ".join(map(str, came)) + (f", {sum(came)} together." if n > 1 else ".")
 
     def quick(self, text, window):
-        """The user's words, in small letters without punctuation. A step when it is certain, so no model is needed. Under 2 ms."""
+        """The user's words, in small letters without punctuation. A step when it is certain, so no model is needed. Under 2 ms.
+        Numbers have lost their point and sign here. WHOLE = True beside DO gives the words as they were said."""
         if re.fullmatch(r"(?:flip|toss) a coin", text):
             return dict(do="dice", sides=2)
         m = re.fullmatch(r"roll (a|one|two|three|four|five|six) (?:die|dice)", text)
         return dict(do="dice", sides=6, n=NUMBERS[m[1]]) if m else None
+
+    def way_back(self, step):           # for "undo that": {} because a roll changes nothing, so it goes to what was done before
+        return {}
 
     def told(self, step):               # what the bar shows for this step
         return "Flipped a coin" if step.get("sides") == 2 else "Rolled the dice"

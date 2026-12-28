@@ -3,10 +3,17 @@
     python lab/bench_sums.py open FILE              what is in the second set, or in a record of it. Whoever has read it must not improve TerpPilot with it
     python lab/bench_sums.py pack JOBS.json FILE    makes such a set out of a list of jobs
 """
-import base64, ctypes, hashlib, json, locale, platform, subprocess, sys, textwrap, zlib
+import base64, ctypes, hashlib, json, locale, math, platform, re, statistics as st, subprocess, sys, textwrap, zlib
 from pathlib import Path
 TOP = Path(__file__).resolve().parents[1]; SRC = TOP / "src" if (TOP / "src").is_dir() else TOP
 plain = lambda x: json.dumps(json.loads(json.dumps(x)), sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")       # the same for the same content, however a file is laid out
+
+
+def filed(model): return re.sub(r"[^a-z0-9.-]+", "-", model.lower())         # in the name of a record: no Windows file name takes the ":" of qwen3.8:27b or the "/" of maker/model
+def first(kind):
+    """The model when none was named: the one that plans on that plan."""
+    import parts
+    return parts.MODELS.get(dict(codex="chatgpt").get(kind, kind), parts.MODELS["claude"])[0]
 
 
 # ---- how much a number says -----------------------------------------------
@@ -36,6 +43,85 @@ def fair(chances):
     out, most = [0] * len(chances), 0
     for place, i in enumerate(sorted(range(len(chances)), key=chances.__getitem__)): most = out[i] = max(most, min(1, (len(chances) - place) * chances[i]))
     return out
+
+
+# ---- what a job cost ------------------------------------------------------
+COUNTS = ("steps", "calls", "input", "output", "cached")          # cached is a part of input. None: not known, and that is never written as 0
+counted = lambda n: type(n) is int and n >= 0
+
+
+def tokens(asked):
+    """What these questions to a model took, as the service itself said. asked: from meter.py, see Listener. One question that nobody knows about, and the whole is not known."""
+    out = dict(calls=len(asked), input=0, output=0, cached=0)
+    for e in asked:
+        read, cached, wrote = (sum(x) for x in zip(*e["tokens"])) if e["tokens"] else (0, 0, 0)
+        for k, n in (("input", read), ("output", 0 if e.get("begun") else wrote), ("cached", cached if read else None)):       # begun: Claude says at the start what it read, and what it wrote only at the end
+            out[k] = None if out[k] is None or n is None or k != "cached" and n <= 0 else out[k] + n         # nothing read, or nothing written: that is a service that does not say
+    if not out["cached"] and any(e["by"] not in ("Claude", "ChatGPT") for e in asked): out["cached"] = None          # from other services it is 0 as well when they do not say
+    return out
+
+
+class Listener:
+    """Hears of every question to a model, from the book in meter.py that counts them all."""
+    def __init__(self, book):
+        self.asked, self.warm, self.heard, self.vain = [], None, False, 0; turn, spent = book.turn, book.spent
+        def turns(by): e = turn(by); self.asked.append(e); return e
+        def spends(e, *n, more=True):
+            if e is not None and e["by"] == "Claude": e["begun"] = more
+            return spent(e, *n, more=more)
+        book.turn, book.spent = turns, spends
+    def begin(self): self.asked, self.warm = [], None
+    def ready(self): self.warm, self.asked = self.asked, []           # what came until now only got the model ready
+    def wait(self, clock, sleep, longest=2):
+        """ChatGPT tells the number a moment after its answer. A service that never tells it is waited for twice, and then no more."""
+        end = clock() + (longest if self.heard or self.vain < 2 else 0)
+        while (missing := not all(e["tokens"] for e in self.asked)) and clock() < end: sleep(.05)
+        self.heard, self.vain = self.heard or any(e["tokens"] for e in self.asked), self.vain + missing
+    def cost(self, steps=None):
+        """steps, model calls and tokens of this job, and beside them what getting the model ready took. Told once, so that a job that never began does not get the numbers of the one before."""
+        if self.warm is None: return None
+        warm, asked = self.warm, list(self.asked); self.begin(); none = dict.fromkeys(COUNTS[1:])
+        return dict(steps=steps, **(tokens(asked) if warm else none), **(dict(warm_up=tokens(warm)) if warm else {}))        # no question to get it ready: this is no model that is counted
+
+
+def steps_of(turns):
+    """How many steps were carried out. None where the assistant does not tell its steps."""
+    return sum(len(t["steps"]) for t in turns) if turns and all(isinstance(t, dict) and isinstance(t.get("steps"), list) for t in turns) else None
+
+
+def cost_of(x):
+    """What a record says that this job cost. In one from before this was written down, the steps are there and the rest is not known. Nonsense counts as not known too."""
+    c = x.get("cost"); return {k: c[k] if counted(c.get(k)) else None for k in COUNTS} if isinstance(c, dict) else dict(dict.fromkeys(COUNTS), steps=steps_of(x.get("turns") or []))
+
+
+def cost_wrong(x):
+    """What cannot be true about it."""
+    if (c := x.get("cost")) is None: return ""
+    if not isinstance(c, dict) or any(c.get(k) is not None and not counted(c[k]) for k in COUNTS): return "what it cost is not in numbers"
+    if c.get("steps") not in (None, n := steps_of(x.get("turns") or [])): return f"says {c['steps']} steps, and {n} are written down"
+    return "more tokens from the cache than were read" if None not in (c.get("cached"), c.get("input")) and c["cached"] > c["input"] else ""
+
+
+def price_of(text):
+    """price=IN,OUT: what a million tokens read and a million written cost."""
+    try: got = tuple(float(x) for x in text.split(","))
+    except ValueError: got = ()
+    if len(got) != 2 or not all(math.isfinite(x) and x >= 0 for x in got): sys.exit("price= needs two numbers, for a million tokens read and a million written: price=2,10 or price=0.5,1.5")
+    return got
+
+
+def cost_table(rows, price=None):
+    """rows: (letter, name, jobs) for each assistant. The lines of the table, or none when nobody asked for a price and no record says what a job cost."""
+    if price is None and not any("cost" in x for _, _, jobs in rows for x in jobs): return []
+    out = ["| | Assistant | Steps | Model calls | Tokens read | Of those from a cache | Tokens written | Tokens for each job that came out right |" + " Price for each job that came out right |" * bool(price), "|---|---|---|---|---|---|---|---|" + "---|" * bool(price)]
+    for letter, name, jobs in rows:
+        cost, right = [cost_of(x) for x in jobs], sum(x["ok"] for x in jobs)
+        def mid(k): got = [c[k] for c in cost if c[k] is not None]; return "not known" if not got else f"{st.median(got):,.1f}".removesuffix(".0") + f" (known for {len(got)} of {len(cost)} jobs)" * (len(got) < len(cost))
+        def each(of, show):          # everything that was spent, also on the jobs that went wrong, shared out among those that went right
+            got = [of(c["input"], c["output"]) for c in cost if None not in (c["input"], c["output"])]
+            return "not known" if not got else "none was right" if not right else "at least " * (len(got) < len(cost)) + show(sum(got) / right)
+        out.append(f"| {letter} | {name} | " + " | ".join([*(mid(k) for k in ("steps", "calls", "input", "cached", "output")), each(lambda i, o: i + o, lambda n: f"{n:,.0f}"), *([each(lambda i, o: (i * price[0] + o * price[1]) / 1e6, lambda n: f"{n:.4g}" if n < 1 else f"{n:,.2f}")] if price else [])]) + " |")
+    return out + ([f"\nThe price is worked out with {price[0]:g} for a million tokens read and {price[1]:g} for a million written, as given" + ", the same for every row" * (len(rows) > 1) + ". Tokens from a cache count as any others, so a real bill can differ."] if price else [])
 
 
 # ---- what a record says about itself --------------------------------------

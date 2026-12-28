@@ -2,16 +2,19 @@
 
     python lab/ends_test.py
 
-A new language in languages.toml is checked by itself: what it still needs in effects.py is printed.
+    python lab/ends_test.py nl         only this language beside those of effects.py
+
+A new language in src/languages/ is checked by itself, with [ends] in the file of the same name in lab/languages/. What it still needs in [xx.presses] is printed.
 """
-import sys
+import sys, tomllib
 from pathlib import Path
 from types import SimpleNamespace as Fake
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src")]; sys.stdout.reconfigure(encoding="utf-8")
-import app, bulk, effects, guide, native, outside, pickers, strokes, teach, tongue, words
+import app, bulk, effects, guide, native, outside, pickers, sent, strokes, teach, tongue, words
 from pilot import TerpPilot
 good, bad = 0, []
 native.kind = lambda hwnd: "Practice"
+sent.veiled = lambda hwnd: False                # a window that is not there would count as a private one
 native.options = lambda hwnd, rows: {}
 
 
@@ -65,7 +68,9 @@ WAYS = {"one press on a page": lambda x: risk(Page(x)), "one press in a program"
         "something dropped on it": drop, "what he taught": lambda x: teach.Watch.risky(dict(do="click", role="Button", name=x, path=[])), "another program": lambda x: risk(Page(x), guest=guest), "a menu command by its number": file_menu}
 
 # ---- 1. every language he can speak has its words -----------------------------------------------------------------------------------
-for c in ["en", *tongue.ALL]:
+ONLY = sys.argv[1:]
+MORE = {f.stem: tomllib.loads(f.read_text("utf-8")).get("ends", {}) for f in sorted((Path(__file__).parent / "languages").glob("*.toml")) if not ONLY or f.stem in ONLY}
+for c in ["en", *(c for c in tongue.ALL if not ONLY or c in ONLY)]:
     for name, table in [*effects.ENDS.items(), ("NOUNS", effects.NOUNS), ("LETS", effects.LETS), ("MILD", effects.MILD)]: check(f"effects.py has no words of {c} for {name}", c in table)
 
 # ---- 2. the four kinds, on every way to press something ------------------------------------------------------------------------------
@@ -77,6 +82,34 @@ for c, labels in ENDS.items():
         for way, ask in WAYS.items():
             if way == "a menu made of a list" and len(x.split()) > 4: continue
             check(f"{way}: {x} ({c}) does not ask", ask(x))
+# asks: one press ends something. list_asks: only a long list of them. named, others: [what he said, the button]. free: must not ask
+for c, its in MORE.items():
+    tongue.use(c)
+    check(f"lab/languages/{c}.toml needs [ends] with asks (4), list_asks (5), named (4), others (4), free (5) and mild (4)", all(len(its.get(k, ())) >= n for k, n in dict(asks=4, list_asks=5, named=4, others=4, free=5, mild=4).items()))
+    for x in its.get("asks", ()):
+        for way, ask in WAYS.items():
+            if way != "a menu made of a list" or len(x.split()) < 5: check(f"{way}: {x} ({c}) does not ask", ask(x))
+    for x in its.get("list_asks", ()): check(f"{c}: a list of {x} does not ask", listed(x)); check(f"{c}: a single {x} asks", not (what := risk(Page(x))), what)
+    for said, x in its.get("named", ()): check(f"{c}: {said!r}: asked again for {x}", not (what := risk(Page(x), said)), what)
+    for said, x in its.get("others", ()): check(f"{c}: {said!r}: {x} does not ask", risk(Page(x), said))
+    for x in its.get("free", ()): check(f"{c}: one press on {x} asks", not (what := risk(Page(x))), what)
+    for x in its.get("mild", ()): check(f"{c}: a long list of {x} asks", not effects.unknown(x) and not listed(x))
+tongue.use("en")
+
+# A plain yes under a question about something that is held. The question comes from the labels each language gives as held, the yes from its own words
+for c, d in ((c, d) for c, d in tongue.ALL.items() if c in (sys.argv[1:] or tongue.ALL)):
+    held = [x for x in tomllib.loads((Path(__file__).parent / "languages" / f"{c}.toml").read_text("utf-8")).get("held", ()) if len(x) < 60] if c in tongue.FILES else [x for x in d["risky"] if len(x) > 3][:12]
+    yes = dict.fromkeys([d["yes"][0], *(tongue.spread(x)[0] for x in d.get("presses", {}).get("on", ())[:2]), "OK"])
+    for x in held[:40]:
+        for y in yes: check(f"{c}: {y} under {x}? does not ask", risk(Page(y, says=x.rstrip("?") + "?")))
+    for y in yes: check(f"{c}: {y} alone asks", not (what := risk(Page(y))), what)
+for c, button, question in (("he", "המשך", "למחוק את הקובץ?"), ("ro", "Mai departe", "Șterge fișierul?"), ("uk", "Далі", "Видалити файл?")):
+    if ONLY and c not in ONLY: continue
+    what = risk(Page(button, says=question))
+    check(f"{c}: {button} must show the deletion question", question in (what or ""), what)
+    check(f"{c}: {button} alone asks", not (what := risk(Page(button))), what)
+check("OK under Alles löschen? and under Eliminare tutto?", risk(Page("OK", says="Alles löschen?")) and risk(Page("Sì", says="Eliminare tutto?")) and risk(Page("OK", says="Vuoi eliminare tutto?")))
+check("find and replace only opens a window, find and replace all does it", not risk(Page("Найти и заменить")) and risk(Page("Найти и заменить все")))
 
 # ---- 3. what always asked asks on the ways that knew fewer languages ---------------------------------------------------------------------
 for x in ("Usuń", "Wyślij", "Verwijderen", "Betalen", "Gönder", "Satın al", "削除", "送信", "Удалить", "삭제", "发送", "Löschen", "Enviar", "Delete", "Send"):
@@ -91,7 +124,7 @@ for x in ("Report", "Unfollow", "Decline", "Cancel", "Archive", "Follow", "Leave
 NAMED = [("block Tom", "Block"), ("block Tom", "Block Tom"), ("can you block him please?", "Block @tom_92"), ("Block this guy.", "Report and block"), ("don't reply, just block him", "Block"), ("unsubscribe from the shop mails", "Unsubscribe"), ("open the mail and unsubscribe", "Unsubscribe"), ("leave the book club", "Leave group"), ("leave the book club", "Leave Book Club"),
          ("leave this call", "Leave meeting"), ("leave the call", "Leave"), ("go to Tom's page and block him", "Block Tom"), ("find Tom and block", "Block Tom"), ("click block", "Block"), ("blockier Tom", "Tom blockieren"), ("blockier Tom", "Block"), ("verlass die Gruppe", "Gruppe verlassen"), ("bestell den Newsletter ab", "Abbestellen"), ("bloquea a Tom", "Bloquear"), ("sal del grupo", "Salir del grupo"), ("dame de baja de este boletín", "Darse de baja"),
          ("bloque Tom", "Bloquer"), ("quitte le groupe", "Quitter le groupe"), ("désabonne-moi", "Se désabonner"), ("blocca Tom", "Blocca"), ("esci dal gruppo", "Leave group"), ("bloqueia o Tom", "Bloquear"), ("sai do grupo", "Leave group"), ("トムをブロックする", "ブロックする"), ("block Tom on Instagram", "Block Tom"), ("block Tom Jones", "Block Tom")]
-OTHERS = [("see what he wrote", "Block"), ("block Tom", "Block Ana"), ("block Tom", "Unsubscribe"), ("don't block him", "Block"), ("read it but don't unsubscribe", "Unsubscribe"), ("how do I block somebody", "Block"), ("show me my blocked users", "Block"), ("search for unsubscribe", "Unsubscribe"), ('write "I will leave the group" to Ada', "Leave group"), ("leave it open", "Leave group"),
+OTHERS = [("see what he wrote", "Block"), ("block Tom", "Block Ana"), ("block Tom", "Unsubscribe"), ("don't block him", "Block"), ("avoid blocking Tom", "Block"), ("read it but don't unsubscribe", "Unsubscribe"), ("how do I block somebody", "Block"), ("show me my blocked users", "Block"), ("search for unsubscribe", "Unsubscribe"), ('write "I will leave the group" to Ada', "Leave group"), ("leave it open", "Leave group"),
           ("leave a comment", "Leave group"), ("exit full screen", "Leave group"), ("leave the call", "Leave server"), ("open this and block Tom", "Block Ana"), ("open Ana's page and block Tom", "Block Ana"), ("block Tom on this page", "Block Ana"), ("block Tom Jones", "Block Tom Smith"), ("leave Gamers and join Chess", "Leave Chess"), ("did Tom leave the group?", "Leave group"), ("see if I can leave the group", "Leave group"),
           ("blockier ihn nicht", "Blockieren"), ("wie blockiere ich jemanden", "Blockieren"), ("no bloquees a Tom", "Bloquear"), ("ne le bloque pas", "Bloquer"), ("non bloccare Tom", "Blocca"), ("não bloqueia o Tom", "Bloquear"), ("clean up my inbox", "Unsubscribe"), ("yes", "Leave group"), ("", "Block")]
 for said, x in NAMED: check(f"{said!r}: asked again for {x}", not (what := risk(Page(x), said)), what)
@@ -114,7 +147,7 @@ for x in ("Like", "Gefällt mir", "J'aime", "Me gusta", "Mi piace", "Curtir", "�
 
 # ---- 7. the card and the question ------------------------------------------------------------------------------------------------------------------
 for x, does in (("Block Tom", "cannot reach"), ("Gruppe verlassen", "You leave"), ("Sair do grupo", "You leave"), ("Press OK: Block Tom?", "cannot reach"), ("Darse de baja", "stop getting"), ("Delete", "deleted"), ("Block and delete", "deleted")): check(f"the card for {x}", does in effects.card(x, {}, [])["does"], effects.card(x, {}, []))
-for c in ("en", *tongue.ALL):
+for c in ("en", *(ONLY or tongue.ALL)):
     tongue.use(c)
     for what in ("Block Tom", "Press OK: Block Tom?", 'Press "Blockieren" on each of these 12', 'Press "Ja" for each of these 12'):
         q = tongue.say(app.Session.question(Fake(terppilot=None), what, "", {}))

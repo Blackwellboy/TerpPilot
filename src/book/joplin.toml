@@ -1,0 +1,63 @@
+name = "Joplin"
+exe = ["joplin.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/laurent22/joplin/release-3.5/packages/lib/services/KeymapService.ts", "https://raw.githubusercontent.com/laurent22/joplin/dev/readme/apps/search.md", "https://raw.githubusercontent.com/laurent22/joplin/dev/packages/lib/commands/synchronize.ts"]
+note = 'In the box on ctrl+p # finds tags and @ notebooks. A search takes "exact words", tag:, notebook:, title:, type:todo, iscompleted:0, updated:day-7. In the reading layout no text can be typed. ctrl+d removes a line in the editor. ctrl+s starts a sync, or cancels the one going on.'
+
+[[do]]
+say = ["jump to a note", "go to a note", "open goto anything", "find a note"]
+keys = "ctrl+p"
+told = "Opened Goto Anything"
+
+[[do]]
+say = ["search all notes", "search all my notes"]
+keys = "f6"
+told = "Went to the search box"
+
+[[do]]
+say = ["search in this note", "find in this note", "search this note"]
+keys = "ctrl+f"
+told = "Opened the search in this note"
+
+[[do]]
+say = ["make a new note", "create a new note", "start a new note"]
+keys = "ctrl+n"
+told = "Made a new note"
+
+[[do]]
+say = ["make a new to do", "create a new to do", "add a new to do"]
+keys = "ctrl+t"
+told = "Made a new to-do"
+
+[[do]]
+say = ["edit the tags", "change the tags", "tag this note"]
+keys = "ctrl+alt+t"
+told = "Opened the tags of this note"
+
+[[do]]
+say = ["open the command palette", "show the command palette"]
+keys = "ctrl+shift+p"
+told = "Opened the command palette"
+
+[[do]]
+say = ["toggle the sidebar", "toggle the notebook list"]
+keys = "f10"
+told = "Switched the sidebar"
+toggle = true
+
+[[do]]
+say = ["toggle the note list"]
+keys = "f11"
+told = "Switched the note list"
+toggle = true
+
+[[do]]
+say = ["toggle the editor layout", "toggle the preview", "toggle the markdown preview"]
+keys = "ctrl+l"
+told = "Switched the editor layout"
+toggle = true
+
+[[do]]
+say = ["insert the date and time", "insert the current date and time"]
+keys = "ctrl+shift+t"
+told = "Inserted the date and time"

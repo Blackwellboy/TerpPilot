@@ -1,0 +1,41 @@
+name = "Postman"
+exe = ["postman.exe"]
+tried = false
+sources = ["https://learning.postman.com/docs/getting-started/basics/navigating-postman/", "https://raw.githubusercontent.com/microsoft/PowerToys/main/src/modules/ShortcutGuide/ShortcutGuide.Ui/Assets/ShortcutGuide/Manifests/Postman.Postman.en-US.yml"]
+note = "Ctrl+enter sends the request for real, to the server in the address, so look at the method and the environment first. Ctrl+f searches the sidebar, ctrl+shift+f is find and replace. Ctrl+n opens a choice of what to create. A change to a request is kept only after saving; an unsaved tab has a dot."
+
+[[do]]
+say = ["search all of postman", "open the postman search", "search in postman"]
+keys = "ctrl+k"
+told = "Opened the search"
+
+[[do]]
+say = ["go to the request url", "edit the request url", "go to the url field"]
+keys = "ctrl+l"
+told = "Went to the request URL"
+
+[[do]]
+say = ["search the sidebar", "filter the sidebar"]
+keys = "ctrl+f"
+told = "Went to the search of the sidebar"
+
+[[do]]
+say = ["search my open tabs", "search the open tabs", "find an open tab"]
+keys = "ctrl+shift+a"
+told = "Opened the search in the open tabs"
+
+[[do]]
+say = ["import a collection", "open the import window"]
+keys = "ctrl+o"
+told = "Opened the import"
+
+[[do]]
+say = ["open the postman console", "show the postman console"]
+keys = "ctrl+alt+c"
+told = "Opened the console in its own window"
+
+[[do]]
+say = ["toggle the two pane view", "switch the two pane view"]
+keys = "ctrl+alt+v"
+told = "Toggled the two-pane view"
+toggle = true

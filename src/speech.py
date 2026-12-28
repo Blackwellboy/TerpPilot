@@ -13,6 +13,7 @@ import queue
 import re
 import struct
 import threading
+import time
 
 import numpy as np
 
@@ -23,6 +24,7 @@ import tongue
 
 ONECORE = r"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Speech_OneCore"
 BEST = ("natural", "eva", "mark")               # the ones that sound least like a machine, best first
+ONLINE = re.compile(r"(?i)\bonline\b")          # "Microsoft Aria Online (Natural)": some programs put Microsoft's web voices among Windows' own. Those send every sentence out, and are silent without internet
 VOICES = parts.HERE.parent / "data" / "voices"
 ASKS = re.compile(r"(?s)\bShould I\b.*\?$")       # a question that waits for his yes, see question() in app.py: read out in full
 heard = lambda text, share: share >= .85 and (1 - share) * len(text) < 15       # whoever cuts in on the last word has heard the sentence. Of a very long one the last seventh is many words
@@ -52,7 +54,10 @@ class Silent:
 
 class LocalVoice(Silent):
     """Talks sentence by sentence, so it starts at once however long the answer is."""
-    kind, want, engine = "local", None, None
+    kind, want, engine, halt = "local", None, None, None
+    pace = 0.0                                  # the seconds this voice needs to make a letter, as last measured. 0: not known yet
+    quick = 0.0                                 # and how many of them it says in a second
+    english = True                              # was that a voice that is given everything in English words? See Reader.wav
 
     def __init__(self, on_event, push, want=None):
         """want: another [voice] table than the one in force."""
@@ -97,7 +102,10 @@ class LocalVoice(Silent):
         if not self.live:
             return
         with self.lock:                         # all of it or nothing: a hush in between would leave its end
-            for line in aloud.pieces(text, least=self.least, whole=whole):
+            lines = aloud.pieces(text, least=self.least, whole=whole)
+            if lines and not whole and not self.saying:         # he waits for the first of them
+                lines[:1] = aloud.opening(lines[0], self.pace, self.least, self.quick, aloud.spoken if self.english else aloud.tidy)
+            for line in lines:
                 if aloud.tidy(line):
                     self.n += 1
                     self.saying.append([self.n, line, False, 0])
@@ -113,27 +121,42 @@ class LocalVoice(Silent):
             pass
         while True:
             n, line, whole = self.lines.get()
+            if n is None:                       # close(): a voice like Kokoro holds hundreds of megabytes, and he may choose another one many times
+                if isinstance(engine, Server):  # it may have come up only after that
+                    engine.close()
+                self.engine = None
+                return
             with self.lock:
                 before = next((self.saying[i - 1][1] if i else "" for i, s in enumerate(self.saying) if s[0] == n), None)
+                halt = self.halt = threading.Event() if before is not None and isinstance(engine, Server) else None
             if before is None:                  # hushed meanwhile
                 continue
             try:
+                begun, was = time.perf_counter(), engine
                 engine = engine or Engine((self.want or parts.now()["voice"]).get("name", ""))
                 mine = engine
                 if not mine.speaks(tongue.code) and isinstance(mine, (Kokoro, Piper)):         # it has one language. Windows may have a voice for his
                     mine = spare = spare or Engine()
+                if isinstance(mine, Reader):    # "speak slower" holds from the next sentence on
+                    mine.fit(self.want or parts.now()["voice"])
                 if not mine.speaks(tongue.code):                # and an English one cannot be understood: he reads it
                     self.push(t="saying", text=" ".join(s[1] for s in list(self.saying)))
                     self.spoke(n, True)
                     continue
                 try:
-                    wav = mine.wav(line, whole)
+                    wav = mine.wav(line, whole, halt=halt) if isinstance(mine, Server) else mine.wav(line, whole)
                 except Exception as e:
+                    if halt and halt.is_set():
+                        continue
                     if mine is not engine or isinstance(engine, Engine):
                         raise
                     self.on_event("note", f"{engine.title} failed, so Windows' own voice talks now: {e!r}"[:300])
                     engine, self.least = Engine(), 0
                     wav = engine.wav(line, whole)
+                took, many = time.perf_counter() - begun, len(aloud.spoken(line, whole) if mine.english else aloud.tidy(line))
+                if many >= 25 and engine is was:                # a new voice, or one that has just failed, says nothing about how fast it is
+                    self.english, self.pace = mine.english, took / many
+                    self.quick = many * struct.unpack("<I", wav[28:32])[0] / max(1, len(wav) - 44)         # wav[28:32]: its bytes a second
                 gap = 0 if not before else .3 if before[-1] in ".!?\"'”" else .12        # for a breath, and the rest was cut off the sound
                 with self.lock:                 # nothing of it may arrive after the word to stop
                     if any(s[0] == n for s in self.saying):
@@ -169,6 +192,8 @@ class LocalVoice(Silent):
         with self.lock:
             was, self.saying, self.ahead["cut"] = self.saying, [], True
             if was:
+                if self.halt:
+                    self.halt.set()             # just this sentence, never the health check or the next one
                 self.push(t="speak", stop=True)
         if was:                                 # what it had begun to say counts as said
             text, at = " ".join(s[1] for s in was if s[2]), next((i for i, s in enumerate(was) if not heard(s[1], s[3])), len(was))
@@ -192,25 +217,60 @@ class LocalVoice(Silent):
 
     def close(self):
         self.hang_up()
-        if isinstance(self.engine, Server):
-            self.engine.close()
+        if isinstance(engine := self.engine, Server):
+            engine.close()
+        self.lines.put((None, "", False))
+
+
+# ---- how fast and how loud ----------------------------------------------------
+def louder(sound, percent):
+    """The same samples at this loudness. What would be too loud for 16 bits is bent instead of cut off, so that it does not crackle."""
+    if percent == 100:
+        return sound
+    x, knee = sound.astype(np.float32) / 32768 * percent / 100, .7
+    over = np.abs(x) > knee
+    x[over] = np.sign(x[over]) * (knee + (1 - knee) * np.tanh((np.abs(x[over]) - knee) / (1 - knee)))
+    return np.clip(np.round(x * 32768), -32768, 32767).astype(np.int16)
+
+
+def manner(voice):
+    """How this voice talks now, in percent: dict(speed, usual, loud)."""
+    usual, v = getattr(getattr(voice, "engine", None), "usual", 100), getattr(voice, "want", None) or parts.now()["voice"]
+    return dict(speed=v.get("speed", usual), usual=usual, loud=v.get("loud", 100))
+
+
+def wish(v):
+    """The same in words, for the live voice, which has no such setting. Nothing, if he wants it as it is."""
+    speed, loud = v.get("speed", 100), v.get("loud", 100)
+    how = [x for x in (speed != 100 and f"{'more slowly' if speed < 100 else 'faster'} than you usually would, at about {speed} percent of your normal pace",
+                       loud != 100 and ("louder and more clearly" if loud > 100 else "more quietly and softly") + " than you usually would") if x]
+    return f"They asked you to talk {', and '.join(how)}. Keep to that all the time, also when you read something out." if how else ""
 
 
 # ---- the voices -----------------------------------------------------------
 class Reader:
     """What every voice has: sound(text) gives (16 bit samples, how many a second). least: the fewest letters that sound right by themselves."""
     title, english, language, least = "", True, "en", 0
+    usual, loud = 100, 100                      # percent: how fast it talks while nobody chose anything, and how loud it is now
+
+    def fit(self, want):
+        """As fast and as loud as the setup says now. Only ever called on the thread the voice belongs to."""
+        self.loud = want.get("loud", 100)
+        self.pace(want.get("speed", self.usual))
+
+    def pace(self, speed):
+        """From now on this fast, in percent."""
 
     def speaks(self, code):
         return self.language == code
 
-    def wav(self, line, whole=False):
+    def wav(self, line, whole=False, **how):
         """One piece, ready to play, without the silence round it: Windows' voices add a tenth of a second in front and .7 behind."""
-        sound, rate = self.sound(aloud.spoken(line, whole) if self.english else aloud.tidy(line))
+        sound, rate = self.sound(aloud.spoken(line, whole) if self.english else aloud.tidy(line), **how)
         loud = np.flatnonzero(np.abs(sound.astype(np.int32)) > 150)
         if len(loud):
             sound = sound[max(0, loud[0] - rate // 80):loud[-1] + rate // 16]
-        data = sound.astype("<i2").tobytes()
+        data = louder(sound, self.loud).astype("<i2").tobytes()
         return b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, rate, 2 * rate, 2, 16) + b"data" + struct.pack("<I", len(data)) + data
 
 
@@ -250,8 +310,9 @@ def names():
 
 class Engine(Reader):
     """Windows' speech. It belongs to the thread that made it."""
+    usual = 112
 
-    def __init__(self, name="", speed=112):
+    def __init__(self, name="", speed=usual):
         have = installed()
         import comtypes.client
         self.new = comtypes.client.CreateObject
@@ -259,7 +320,12 @@ class Engine(Reader):
         self.found, self.names = [v for v, _ in have], [name for _, name in have]
         self.name, self.code = name, None
         self.speaks("en")
-        self.voice.Rate = max(-10, min(10, round(10 * np.log(speed / 100) / np.log(3))))       # ten steps are three times as fast
+        self.rate = None
+        self.pace(speed)
+
+    def pace(self, speed):
+        if speed != self.rate:
+            self.voice.Rate, self.rate = max(-10, min(10, round(10 * np.log(speed / 100) / np.log(3)))), speed       # ten steps are three times as fast
 
     def speaks(self, code):
         """Takes the best voice for that language, or the one he named. False if this PC has none."""
@@ -268,8 +334,15 @@ class Engine(Reader):
             return self.able
         rank = lambda v: next((i for i, b in enumerate(BEST) if re.search(rf"\b{b}\b", v[1].lower())), len(BEST))
         every = list(zip(self.found, self.names))
-        fits = sorted((v for v in every if ("english" in v[1].lower() if code == "en" else tongue.ALL[code]["windows"] in tongue.spoken(v[0].GetAttribute("Language")))), key=rank)
-        named = [v for v in (every if code == "en" else fits) if self.name and self.name.lower() in v[1].lower()]
+
+        def talks(v):
+            try:
+                return "english" in v[1].lower() and code == "en" or (9 if code == "en" else tongue.ALL[code]["windows"]) in tongue.spoken(v[0].GetAttribute("Language"))       # a German Windows calls it "Zira - Englisch"
+            except comtypes.COMError:           # one that does not say what it speaks
+                return False
+        known = sorted(filter(talks, every), key=rank)
+        fits = [v for v in known if not ONLINE.search(v[1])]
+        named = [v for v in (every if code == "en" else known) if self.name and self.name.lower() in v[1].lower()]
         self.code, self.able = code, code == "en"
         for v, title in named + fits:
             try:
@@ -279,7 +352,7 @@ class Engine(Reader):
                 break
             except comtypes.COMError:           # listed, but its files are gone
                 pass
-        self.english = "english" in self.title.lower()
+        self.english = code == "en" and any(title == self.title for _, title in fits) or "english" in self.title.lower()
         return self.able
 
     def sound(self, text):
@@ -306,7 +379,10 @@ class Kokoro(Reader):
             raise LookupError(f"Kokoro has no voice called {name}")
         self.name = name or ("af_heart" if "af_heart" in have else have[0])
         self.title, self.english = f"Kokoro, {self.name}", self.name[0] in "ab"
-        self.language = self.TONGUES.get(self.name[0], "en")[:2]
+        self.language = self.TONGUES.get(self.name[0], "en")[:2].replace("cm", "zh")         # "cmn" is what the voice is told, "zh" what the rest of the program calls Chinese
+
+    def pace(self, speed):
+        self.speed = max(50, min(200, speed)) / 100         # it refuses anything else
 
     def sound(self, text):
         sound, rate = self.made.create(text, voice=self.name, speed=self.speed, lang=self.TONGUES.get(self.name[0], "en-us"))
@@ -326,9 +402,13 @@ class Piper(Reader):
             from piper_tts import PiperVoice, SynthesisConfig
         except ImportError:                     # it was called that before 1.9
             from piper import PiperVoice, SynthesisConfig
-        self.made, self.how = PiperVoice.load(str(at)), SynthesisConfig(length_scale=100 / speed) if speed != 100 else None
+        self.made, self.config = PiperVoice.load(str(at)), SynthesisConfig
+        self.pace(speed)
         self.title, self.english = f"Piper, {at.stem}", at.stem.startswith("en")
         self.language = at.stem[:2]
+
+    def pace(self, speed):
+        self.how = self.config(length_scale=100 / speed) if speed != 100 else None
 
     def sound(self, text):
         got = list(self.made.synthesize(text, syn_config=self.how))
@@ -339,27 +419,34 @@ class Server(Reader):
     """A voice that a speech server has, see nearby.py. While the server fails, Windows' own voice talks. It belongs to the thread that made it, as that one does."""
     least = 12
 
-    def __init__(self, want, tell=None):
-        self.says, self.name = nearby.Says(want), want.get("name", "")
+    def __init__(self, want, tell=None, *, halt=None):
+        self.says, self.name = nearby.Says(want, halt=halt), want.get("name", "")
         self.title, self.spare = f"{want.get('speaker') or want.get('model') or 'a voice'} on the speech server {self.says.host}", None
         self.watch = nearby.Watch(self.says.host, lambda: self.says.ask("Ready.", nearby.FIRST), tell)
     english = property(lambda self: tongue.code == "en")       # which languages it has nobody knows. He chose it, so it has his
 
     def windows(self):
         self.spare = self.spare or Engine(self.name, **({"speed": self.says.want["speed"]} if "speed" in self.says.want else {}))
+        if isinstance(self.spare, Reader):
+            self.spare.fit(self.says.want)
         return self.spare
+
+    def fit(self, want):
+        self.loud, self.says.want = want.get("loud", 100), want
 
     def speaks(self, code):
         return not self.watch.why or self.windows().speaks(code)
 
-    def sound(self, text):
-        return self.says.ask(text)
+    def sound(self, text, *, halt=None):
+        return self.says.ask(text, halt=halt)
 
-    def wav(self, line, whole=False):
+    def wav(self, line, whole=False, *, halt=None):
         if not self.watch.why:
             try:
-                return super().wav(line, whole)
+                return super().wav(line, whole, halt=halt)
             except Exception as e:
+                if halt and halt.is_set():      # the line is still good. Do not say the cancelled sentence with Windows either
+                    raise
                 self.watch.fell(e)
         self.windows().speaks(tongue.code)
         return self.windows().wav(line, whole)

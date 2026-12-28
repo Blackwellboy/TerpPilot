@@ -1,0 +1,10 @@
+name = "CoinGecko"
+says = ["coingecko", "coin gecko"]
+site = ["coingecko.com"]
+tried = false
+sources = ["https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json"]
+
+[[find]]
+say = ["coins", "tokens", "cryptocurrencies"]
+url = "https://www.coingecko.com/en/search/bang?query={}"
+main = true

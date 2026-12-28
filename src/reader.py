@@ -5,7 +5,7 @@ for a page or a log, and 3 to 6 s for a PDF that has just been opened. The answe
 What could not be read is known to this program, not left to the model: it says so by itself.
 
 "What changed since I last looked" needs an earlier look. While a call is open, the text of the page, app or terminal in front is kept, in memory only,
-for the last places he was. It never goes into a file, and to a model only when he asks. Private windows and password managers are left out, as far as their titles tell.
+for the last places he was. It never goes into a file, and to a model only when he asks. Private windows (sent.py knows them) and password managers are left out.
 """
 import collections
 import ctypes as c
@@ -18,7 +18,14 @@ import time
 
 import page                                 # first: it decides how COM runs in this program
 import comtypes
+import brain as brains
+import helper
+import gaming
 import native
+import sent
+import spare
+import words
+import parts
 from pilot import SHELL_WINDOW, Stop
 from listen import sentences, whole
 from outside import PRIVATE as SAFES          # password managers
@@ -32,7 +39,7 @@ LOADS = 6                                   # seconds to wait for a PDF. A brows
 PLACES, KEEP, HOLD = 40, 8 * 3600, 500_000  # how many places are remembered, for how long, and how much of each
 AGAIN = 20                                  # seconds between two looks at the place he stays at
 VIEWER = "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai"       # Chrome's and Edge's own PDF window
-PRIVATE = re.compile(r"(?i)\bin[ck][oó]gnito\b|inprivate|\bprivate browsing\b|navigation privée|navegación privada|navigazione anonima|privater? (?:modus|tab|fenster)|" + SAFES.pattern)
+PRIVATE = re.compile(sent.WORDS.pattern + "|" + SAFES.pattern)          # for a title alone. What a window is, sent.BOOK.shut() knows
 LOOKS = re.compile(r"(?i)\b(?:picture|photo|image|chart|graph|screenshot|diagram|map|drawing|looks?|colou?rs?|meme|logo|icon|wearing)\b")
 AGO = re.compile(r"(?i)\b(?:\d+|an?|a few) ?(?:s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?|w|weeks?|mo|months?|y|years?) ago\b|\bjust now\b")
 FIX = re.compile(r"(?:and |so |okay )*(?:how (?:do|can|would|should|could) (?:i|we) (?:fix|solve) (?:it|this|that|them)|what (?:do|can|should) i do(?: about it| now)?)")
@@ -75,6 +82,9 @@ def tidy(text):
 def viewer(hwnd):
     """The document inside a browser's PDF window: (element, how many pages it has), or nothing when this is no PDF."""
     a = page.client()
+    if page.fox(hwnd):
+        doc = page.showing(a.ElementFromHandle(hwnd), hwnd)
+        return (doc, len(sheets(doc))) if doc and page.part(doc, "viewerContainer") else None
     docs = a.ElementFromHandle(hwnd).FindAll(4, a.document)
     docs = [docs.GetElement(i) for i in range(docs.Length)]
     if not any(str(d.GetCurrentPropertyValue(page.VALUE) or "").startswith(VIEWER) for d in docs):
@@ -85,8 +95,21 @@ def viewer(hwnd):
 def sheets(doc):
     """The pages of a PDF that the browser has handed over so far, as (name, element)."""
     a = page.client()
-    kids = doc.FindAll(2, a.CreatePropertyCondition(page.KIND, 50026))
+    box = page.part(doc, "viewerContainer") if doc.CurrentFrameworkId == "Gecko" else doc
+    kids = box.FindAll(2, a.CreatePropertyCondition(page.KIND, 50026))
     return [(e.CurrentName, e) for e in (kids.GetElement(i) for i in range(kids.Length)) if re.search(r"\d", e.CurrentName or "")]
+
+
+def printed(sheet):
+    """The words on one page of a PDF in Firefox. Each run of them is a part of its own, and only where they stand says which ones make a line."""
+    a, out, last = page.client(), "", None
+    found = sheet.FindAllBuildCache(4, a.CreatePropertyCondition(page.KIND, 50020), a.raw)
+    for e in (found.GetElement(i) for i in range(found.Length)):
+        at = e.CachedBoundingRectangle
+        if out:
+            out += " " if last.top < (at.top + at.bottom) / 2 < last.bottom else "\n"
+        out, last = out + (e.CachedName or ""), at
+    return out
 
 
 def pieces(text):
@@ -170,7 +193,10 @@ def ago(seconds):
 
 class Reader:
     DO = {"page"}
-    PROMPT = '''{"do":"page","ask":"how big is the deposit"}    answers from ALL of the page, PDF, document, log or error in this window, and says it itself. "about":"error" for an error and its fix, "sum" to sum it up, "marked" for the marked text, "change" for what is new since he last looked. Never scroll or search for an answer. Then done, no "say" and no expect.'''
+    SHORT = '''page: {"do":"page","ask":"how big is the deposit"} answers from ALL of the page, PDF, document or log. {"do":"page","about":"error"} "what is this error", also "sum", "marked", "change" (what is new). Never scroll for an answer. No say.'''
+    WHEN = re.compile(r"(?i)\b(?:(?:this|that|the) error|sum\b.*\bup|summar\w+|chang\w+ since|explain\b.*\b(?:marked|selected))\b")          # his words that need all of PROMPT at once
+    PROMPT = '''{"do":"page","ask":"how big is the deposit"}    answers from ALL of the page, PDF, document, log or error in this window, and says it itself. "about":"error" for an error and its fix, "sum" to sum it up, "marked" for the marked text, "change" for what is new since he last looked. To work with it, "find":"deposit, rent" instead of ask: you get what stands there, then look. Never scroll or search for an answer. Then done, no "say" and no expect.'''
+    UNSEEN = False                              # is the answer to the last step for the planner alone
 
     def __init__(self, host):
         self.host, self.outcome, self.turn, self.asking = host, "", 0, False         # outcome: what it said by itself, for whoever asked in writing
@@ -189,11 +215,11 @@ class Reader:
                 window.read()
         except Stop as e:
             raise Trouble(str(e) if native.u.IsWindow(native.w.HWND(window.at["window_id"])) else "that window is closed")
-        got = Read(re.sub(r" - (?:Google Chrome|(?:\w+ - )?Microsoft\W+Edge|Brave)$", "", window.title), key=self.key(window))
+        got = Read(words.site(window.title), key=self.key(window))
         rows = [r for r in (window.body if web else window.rows.values()) if not r.get("is_password")]
         if web and window.doc:
             got.near = tidy("\n".join(r["label"] for r in window.body if r["role"] in ("Text", "Edit")))
-            held = viewer(window.at["window_id"]) if "pdf" in window.url.casefold() or any(r["hint"] == "RootWebArea" for r in window.body) else None
+            held = viewer(window.at["window_id"]) if "pdf" in window.url.casefold() or any(r["hint"] in ("RootWebArea", "pageNumber") for r in window.body) else None
             google = getattr(self.host, "gdocs", None)
             if held:
                 self.paper(window, got, *held, wait)
@@ -225,6 +251,8 @@ class Reader:
             for e in (found.GetElement(i) for i in range(min(found.Length, 60))):
                 if e.CurrentIsPassword or e.CurrentControlType == 50020 and "Term" not in (e.CurrentClassName or ""):       # a label. Windows Terminal calls all of its text one
                     continue
+                if page.fox(hwnd) and page.behind(e):       # that keeps the pages of all its tabs in the window
+                    continue
                 near = ""
                 try:
                     shows = e.GetCurrentPattern(10014).QueryInterface(U.IUIAutomationTextPattern).GetVisibleRanges()
@@ -239,22 +267,36 @@ class Reader:
     def paper(self, window, got, doc, count, wait):
         """A PDF, page by page. The browser hands its pages over one after the other, from the moment somebody asks for them."""
         end, last, since, turn = time.perf_counter() + wait, -1, time.perf_counter(), self.turn
-        while time.perf_counter() < end:
+        while time.perf_counter() < end and not window.fox:
             n = len(sheets(doc))
             if n != last:
                 last, since = n, time.perf_counter()
             if count and n >= count or n and time.perf_counter() - since > 1.5 or self.shut.is_set() or self.turn != turn:
                 break
             time.sleep(.08)
-        parts = [(name, tidy(whole(e, doc))) for name, e in sheets(doc)]
-        got.pages, at = len(parts), next((str(r["value"]) for r in window.body if r["role"] == "Edit" and re.fullmatch(r"\d{1,5}", str(r["value"]))), "")
+        parts = self.drawn(window, doc, end) if window.fox else [(name, tidy(whole(e, doc))) for name, e in sheets(doc)]
+        got.pages, at = len(parts), next((str(r["value"]) for r in window.body if (r["role"] == "Edit" or r["hint"] == "pageNumber") and re.fullmatch(r"\d{1,5}", str(r["value"]))), "")
         got.text = "\n".join(f"[{name}]\n{text}" for name, text in parts)
         got.near = f"Page {at} is showing." + "".join("\n" + t[:2000] for n, t in parts if re.search(rf"\b{at}\b", n))[:2500] if at else ""
         if sum(len(t) for _, t in parts) < 25 * max(1, len(parts)):         # a scan: pictures of pages
             got.gaps.append("only the page that is showing, because this PDF is made of pictures")
             got.text = ""
         elif count > len(parts):
-            got.gaps.append(f"only the first {len(parts)} of {count} pages, because the rest is still loading")
+            got.gaps.append(f"only {len(parts)} of {count} pages, because Firefox has only those around the one that shows" if window.fox else f"only the first {len(parts)} of {count} pages, because the rest is still loading")
+
+    def drawn(self, window, doc, end):
+        """The pages of a PDF in Firefox. That has the words of a page only while it shows or is close to that, so a file on this PC is read from the disk."""
+        import papers, pdfform
+        if file := pdfform.Pdfform.shows(window):
+            try:
+                return [(place.capitalize(), tidy(text)) for place, text, _ in papers.read(file)]
+            except (papers.Unread, OSError):
+                pass                            # a scan, or one with a password. Then what shows has to do
+        was, parts, turn = None, [], self.turn
+        while time.perf_counter() < end and not (parts and parts == was) and not self.shut.is_set() and self.turn == turn:
+            was, parts = parts, [x for x in ((name, tidy(printed(e))) for name, e in sheets(doc)) if x[1]]
+            time.sleep(.15)
+        return parts
 
     def picture(self, window):
         if not (picture := native.photo(self.host.hands, window.at)):
@@ -278,7 +320,7 @@ class Reader:
             try:
                 held = viewer(window.at["window_id"])
                 picked = held and held[0].GetCurrentPattern(10014).QueryInterface(U.IUIAutomationTextPattern).GetSelection()
-                text = "\n".join(picked.GetElement(i).GetText(-1) for i in range(picked.Length)) if picked else ""
+                text = "\n".join(page.paragraphs(picked.GetElement(i)) for i in range(picked.Length)) if picked else ""
             except (comtypes.COMError, ValueError, AttributeError):
                 pass
         return tidy(text)
@@ -288,7 +330,7 @@ class Reader:
     def key(window):
         """What counts as the same place: the address in a browser, else the window, with the channel or file its title names."""
         url = getattr(window, "url", "").split("#")[0]
-        return url if url.startswith(("http", "file")) else (window.at["window_id"], AGO.sub("", re.sub(r"^\W*\(?\d*\)?\W*", "", window.title)))
+        return url if url.startswith(("http", "file")) else (window.at["window_id"], AGO.sub("", re.sub(r"^\W*\(?\d*\)?\W*", "", window.title)).strip())
 
     def watch(self):
         """Keeps the text of the place in front while a call is open. Reading takes 10 to 60 ms, every 20 seconds at most, and never while something is being done."""
@@ -315,20 +357,22 @@ class Reader:
                 self.peek(hwnd)
 
     def peek(self, hwnd):
+        if sent.BOOK.shut(hwnd):                # first of all: its text is not even read
+            return
         a = page.client()
         root = a.ElementFromHandle(hwnd)
         doc = (page.Page(None, 0, hwnd).steady().doc if page.Known.of(hwnd).layers else page.showing(root, hwnd)) if page.modern(hwnd) else None
-        name = root.CurrentName or ""
-        if PRIVATE.search(name):
-            return
+        name, url = root.CurrentName or "", doc and doc.GetCurrentPropertyValue(page.VALUE) or ""
+        if PRIVATE.search(name) or gaming.closed(hwnd, url) or page.fox(hwnd) and not url:         # a site that he wants left alone, or the page with his passwords. Without an address nobody
+            return                                              # knows, and in Firefox the pages of the tabs behind are in the window as well
         at = page.Page(None, 0, hwnd) if doc else type("Shell", (), {})()
-        at.at, at.title, at.url = dict(window_id=hwnd), page.tab_name(name), doc and doc.GetCurrentPropertyValue(page.VALUE) or ""
+        at.at, at.title, at.url = dict(window_id=hwnd), page.tab_name(name), url
         if (google := getattr(self.host, "gdocs", None)) and google.fits(at):
             return                          # its text is not in the page, and to get it a tab has to be opened
         text = tidy(whole(doc) if doc else "\n".join(b[0] for b in self.boxes(hwnd)))
         if text:
             self.keep(self.key(at), text)
-        if len(text) > 1500 and self.host.brain("read").real is None and not self.warm:     # something to read. It needs 3 to 5 seconds to start, so that happens before he asks
+        if len(text) > 200 and self.host.brain("read").real is None and not self.warm:     # something to read. It needs 3 to 5 seconds to start, so that happens before he asks
             self.warm = threading.Thread(target=self.host.brain("read").warm, daemon=True)
             self.warm.start()
 
@@ -366,6 +410,14 @@ class Reader:
         self.job = self.host.s.active
         turn = self.turn
         self.host.private()                     # the page may be a letter to him
+        self.UNSEEN = bool(step.get("find"))    # then the planner goes on with what it is given, and nothing is said
+        if self.UNSEEN:
+            try:
+                got = self.read(window)
+            except comtypes.COMError:
+                raise Trouble("the window closed, or does not answer")
+            self.still(turn)
+            return self.passages(got, step["find"])
         self.fixing = turn if about == "error" else 0
         try:
             self.look(ask, about, window, turn)
@@ -375,6 +427,35 @@ class Reader:
         except Exception:
             self.fixing = 0
             raise
+
+    @staticmethod
+    def passages(got, find, most=5500):
+        """The lines of the whole page with these words in them, in the order of the page, or all of a short one. What has no room is not left out in silence."""
+        want = [w for w in re.split(r"\s*[,;\n]\s*", (", ".join(map(str, find)) if isinstance(find, list) else str(find)).casefold().strip()) if w][:12]
+        text = got.text
+        gaps = "".join(f"\n(I read {g}.)" for g in got.gaps)
+        if not text:
+            raise Trouble("I can read no text in this window")
+        if len(text) <= most or not want:
+            return text[:most] + ("\n(The rest is not listed.)" if len(text) > most else "") + gaps
+        lines = [p for x in text.splitlines() for p in ([x] if len(x) <= 700 else re.findall(r"\S.{0,600}(?!\S)|\S{1,600}", x))]        # a log or a file can be one line from end to end
+        hits = {w: [n for n, x in enumerate(lines) if w in x.casefold()] for w in want}
+        out, room, left = {}, most, 0
+        for n in dict.fromkeys(ns[i] for i in range(len(lines)) for ns in hits.values() if i < len(ns)):          # each word in turn, so that a frequent one does not take all the room
+            if room < 40:
+                left += 1
+                continue
+            piece = x = lines[n]
+            if n and len(lines[n - 1]) < 80:            # its headline, or the name in front of a value
+                piece = lines[n - 1] + "\n" + piece
+            if n + 1 < len(lines) and len(x) - max(x.casefold().rfind(w) for w in want) < 80:        # the value may stand behind it
+                piece += "\n" + lines[n + 1][:300]
+            if len(piece) > room:
+                left += 1
+                continue
+            out[n], room = piece, room - len(piece) - 4
+        none = [w for w, ns in hits.items() if not ns]
+        return "\n--\n".join(out[n] for n in sorted(out)) + (f"\n({left} more places are not listed)" if left else "") + (f"\nNowhere on it: {', '.join(none)}. Try the word the page would use." if none else "") + gaps
 
     def still(self, turn):
         """Reading takes seconds sometimes. Nothing is asked or said any more for what he stopped meanwhile."""
@@ -391,7 +472,7 @@ class Reader:
         if about == "change":
             if not got.text or window.blind or got.pages:
                 return self.tell("I can only compare pages and windows with text in them, not a PDF or a picture.")
-            if PRIVATE.search(got.title):
+            if PRIVATE.search(got.title) or (hwnd := (getattr(window, "at", None) or {}).get("window_id")) and sent.BOOK.shut(hwnd):
                 return self.tell("I keep nothing from private windows and password managers, so I can't tell what changed here.")
             news = self.change(got)
             if not news:
@@ -409,8 +490,12 @@ class Reader:
             text = f"He marked this:\n{marked[:20_000]}\n\nWhat stands around it:\n{got.text[max(0, at - 1200):at + len(marked[:20_000]) + 1200] if at >= 0 else got.near[:2000]}"
         self.respond(got, ask, about, text, window, turn)
 
-    def room(self):
+    def room(self, start=True):
+        """start: False when another model answers. Then this one is not started, which takes seconds and a question to it, only to hear how much it takes."""
         mind = self.host.brain("read")
+        if mind.real is None and not start:
+            long, slow = brains.holds((spare.setup("brain") or parts.now())["brain"])
+            return SMALL if slow else min(MOST, int(.8 * long))
         if mind.real is None:                   # only a model that is there can tell how much it takes
             mind.warm()
         real = mind.real
@@ -421,7 +506,7 @@ class Reader:
         rows = window.describe()
         try:
             got = self.read(window, 2)
-            text, part = pick(got.text, ask, got.near, self.room())
+            text, part = pick(got.text, ask, got.near, self.room(False))
         except Exception:                       # only ever a help: what shows is there already
             return rows[:20_000]
         if len(text) < 1.2 * len(rows):
@@ -444,8 +529,10 @@ class Reader:
         mind = self.host.brain("read")
         again = lambda: mind.real is not None and not mind.lock.locked() and not mind.real.gone() and self.known == (mind.real, text)      # else it may get a new conversation, which has read nothing
         ask_with = lambda look: self.question(got, ask, about, text, look, gaps, long, again())
-        out, none, spoken = self.write(ask_with(look), turn, self.picture(window) if look else None, more)
-        self.known = mind.real, text
+        out, none, spoken = about == "sum" and not look and self.lent(self.question(got, ask, about, text, look, gaps, long, False), turn) or (None, None, None)
+        if out is None:
+            out, none, spoken = self.write(ask_with(look), turn, self.picture(window) if look else None, more)
+            self.known = mind.real, text
         if none and more:          # the text does not have it, but a picture on the page might
             gaps.append("the pictures on it only as far as they show")
             out, none, spoken = self.write(ask_with(True), turn, self.picture(window), False)
@@ -469,7 +556,25 @@ class Reader:
                 ("" if about == "error" else "Use only what stands above and guess nothing. ") +
                 f"If the answer is not in it, begin with {NOTHING} and say in one sentence what " + ("you did not find in the parts you read" if long else "it does not say") + (" or what you cannot make out." if look else "."))
 
-    def write(self, text, turn, picture, hold):
+    lender = "read"             # whose conversation the open question is in
+
+    def lent(self, text, turn):
+        """The helper sums it up, if there is one, see helper.py. Nothing when the usual model has to: it did not answer, or found nothing in it."""
+        x = helper.mind(self.host, len(text))
+        if not x:
+            return None
+        try:
+            done = self.write(text, turn, None, True, "help")
+        except (Trouble, helper.Halt, brains.Refused):
+            raise
+        except Exception as e:
+            if getattr(e, "said", ""):          # half of it is said already, and another model would begin anew
+                raise
+            helper.failed(self.host, x, e)
+            return None
+        return done if done[0] and not done[1] else None
+
+    def write(self, text, turn, picture, hold, kind="read"):
         """Asks the model, and says the first sentence as soon as it stands. Gives (the answer, was it not there, how much of it is said already).
         With hold, "it is not there" is not said yet."""
         self.still(turn)
@@ -486,15 +591,16 @@ class Reader:
                 if len(parts) > 1:
                     first = parts[0]
                     self.say(first)
-        self.asking = True
+        self.asking, self.lender = True, kind
         try:
-            out = self.host.brain("read").ask(text, feed, picture)["final"].strip()
-        except Exception:
+            out = self.host.brain(kind).ask(text, feed, picture)["final"].strip()
+        except Exception as e:
             if self.turn != turn:
                 raise Trouble("stopped")
+            e.said = first
             raise
         finally:
-            self.asking = False
+            self.asking, self.lender = False, "read"
         return " ".join(clean(out).split()), out.startswith(NOTHING), first
 
     # ---- saying it ------------------------------------------------------------------
@@ -555,7 +661,7 @@ class Reader:
         self.turn += 1
         self.fixing = 0
         if self.asking:
-            self.host.brain("read").drop()
+            self.host.brain(self.lender).drop()
             self.warm = None                    # the next one is started while nobody waits for it
 
     def close(self):

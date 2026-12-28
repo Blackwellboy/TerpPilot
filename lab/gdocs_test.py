@@ -6,9 +6,11 @@
 """
 from here import LAB, ROOT, SCRATCH
 import http.server, json, os, sys, threading, time, urllib.request
+from contextlib import contextmanager, nullcontext
 from html import escape
 from pathlib import Path
 from types import SimpleNamespace as Fake
+from unittest.mock import patch
 sys.path[:0] = [ROOT, LAB]; sys.stdout.reconfigure(encoding="utf-8")
 import across, gdocs, page, pc, reader, undo
 from pilot import Halt
@@ -78,17 +80,198 @@ class Pages(http.server.BaseHTTPRequestHandler):
 ORDERS = [(f"TP-{40817 + i * 37}", f"${19.5 + i * 7.35:.2f}") for i in range(24)]
 
 
+def document_copies():
+    """The URL of the plain copy, and where the browser came back to, without opening a window."""
+    base = gdocs.HOST + "/document/d/test"
+    edit, copy = base + "/edit?tab=t.1", base + "/mobilebasic"
+    w = Fake(url=edit, tap=True, at=dict(window_id=1), glimpse=lambda: 1)
+    w.read = w.steady = lambda: w
+    g = gdocs.Gdocs(Fake(private=lambda: None))
+    seen = []
+
+    def aside(window, url, got, wait):
+        check("asked for the selected tab", url == copy + "?tab=t.1", url)
+        side = Fake(url=copy + "?tab=t.0", loading=lambda: True, doc="Title\nOther tab")
+        check("the previous address while loading is not read", got(side) is None)
+        side.url, side.loading, side.doc = returned, lambda: False, "Title\nSaved text"
+        first = got(side)
+        return first or got(side)
+
+    g.aside = aside
+    find = lambda: g.serve(dict(do="gdoc", find="Saved"), w)
+    with patch.object(gdocs.gecko, "raised", lambda *_: nullcontext()), patch.object(gdocs, "whole", lambda doc: seen.append(doc) or doc):
+        returned = copy + "?usp=sharing&tab=t.1#heading=abc"
+        check("the requested tab loads and can be reused", "1 match" in find() and g.whole(w, still=True).text == "Saved text")
+        for returned in (copy + "?tab=t.0", copy, copy + "?tab=t.1&tab=t.0", copy.replace("/test/", "/other/") + "?tab=t.1"):
+            seen.clear()
+            check(f"a different or uncertain copy is never read or kept: {returned}", refuses("document tab", find) and not seen and g.whole(w, still=True) is None, seen)
+        returned = copy + "?tab=t.1"
+        w.steady = lambda: setattr(w, "url", base + "/edit?tab=t.0")
+        check("a change in the original tab during the read invalidates the result", refuses("tab changed", find) and not g.kept)
+
+
+def interrupted():
+    """A key can wait twice for a modifier. Only completed sends belong to the interrupted cell."""
+    cell = (2, 0)
+    for value, prefix in (("First line", "Fi"), ("First line\nSecond line", "First"), ("First line\nSecond line", "First line"),
+                          ("First line\nSecond line", "First line\n"), ("First line\n\nSecond line", "First line\n\nSec"),
+                          ('=IF(A1,\n"Monday", "Friday")', '=IF(A1,\n"Mon')):
+        g = gdocs.Gdocs(Fake(terppilot=Fake(halted=False)))
+        w = Fake(at={"window_id": 1}, body=[], text="", away=False, keys=[], quit=lambda: False)
+        w.url = gdocs.HOST + "/spreadsheets/d/book/edit#gid=1"
+        w.read = lambda: Fake(url="about:blank") if w.away else w
+        at = Fake(GetCurrentPropertyValue=lambda _: w.text, CurrentHasKeyboardFocus=True)
+        on = dict(cells=at, bar=dict(el=Fake(CurrentClassName="")))
+
+        def stay(*_):
+            if w.away:
+                raise pc.Trouble("another tab")
+
+        def send(text, sure, ready, *, delivered):
+            for char in text:
+                ready()
+                ready()
+                w.keys.append(char)
+                w.text += char
+                w.away = w.text == prefix
+                delivered()
+
+        def chord(keys, stay=None):
+            if stay: stay()
+            assert keys == "alt+enter"
+            w.keys.append(keys)
+            w.text += "\n"
+            w.away = w.text == prefix
+
+        w.chars, w.chord, g.stay = send, chord, stay
+        g.tour = lambda window, cells, do, *args, **kw: {c: do(on, c) for c in cells}
+        key, was, kept = g.fits(w), {cell: "=A1+1" if value.startswith("=") else "Original"}, {}
+        g.shows = lambda *_: was[cell]
+        ok = refuses("another tab", lambda: g.write(w, {cell: value}, was, kept))
+        check(f"the last completed letter or line break: {prefix!r}", ok and w.text == prefix and isinstance(kept.get(cell), undo.Begun) and kept[cell] == prefix, kept)
+        count = len(w.keys)
+        back = lambda: g.unput(w, key, was, kept, {})
+        check("not on the other tab", refuses("not showing", back) and len(w.keys) == count)
+        w.away = False
+        on.update(before=was[cell], same=0, least=.01, calm=True)
+        on["bar"]["el"].GetCurrentPropertyValue = lambda _: prefix.replace("\n", "\r\n") + "\r\n"
+        check("remove only the formula bar's own line break", gdocs.Gdocs.shows(g, on, undo.Begun(prefix)) == prefix)
+        for changed in (prefix[:-1], prefix + "!", prefix.swapcase(), prefix.replace("\n", " "), "'" + prefix):
+            if changed == prefix: continue
+            g.shows = lambda *_: changed
+            check(f"leave his later edit {changed!r}", refuses("changed", back) and len(w.keys) == count)
+        with patch.object(g, "shows", side_effect=[prefix, prefix.swapcase()]):
+            check("an edit between the two reads also stays", refuses("in it now", back) and len(w.keys) == count)
+        g.shows = lambda *_: prefix
+        with patch.object(g, "write", return_value=was) as restore:
+            check("put back the old cell", back() == [] and restore.call_args.args[1] == was)
+
+
+def stopped_in_cell():
+    """Use Page.chars with a fake message queue. A stop at a piece boundary is not an old stop."""
+    cell = (1, 0)
+    for cut, signal in (("Fi", page.Stop), ("First", page.Stop), ("First\n", page.Stop), ("Fi", Halt)):
+        g = gdocs.Gdocs(Fake(terppilot=Fake(halted=False)))
+        w = Fake(at={"window_id": 1}, body=[], fox=False, stir=lambda: None, hears=lambda: True, was_stop=None, text="", stopped=False)
+        w.quit = lambda: w.stopped
+        w.had_stop = lambda: page.Page.had_stop(w)
+        w.chars = lambda *args, **kw: page.Page.chars(w, *args, **kw)
+        at = Fake(GetCurrentPropertyValue=lambda _: w.text, CurrentHasKeyboardFocus=True)
+        on = dict(cells=at, bar=dict(el=Fake(CurrentClassName="")))
+        g.tour = lambda window, cells, do, *_: do(on, cell)
+        g.stay = lambda *_: None
+        g.shows = lambda *_: "Original"
+        sent, kept = [], {}
+
+        @contextmanager
+        def held(minds, stay):
+            stay(); stay()       # a modifier went down during the first check
+            yield
+
+        def push(key):
+            sent.append(key)
+            w.text += key
+            if w.text == cut:
+                if signal is Halt: g.host.terppilot.halted = True
+                else: w.stopped = True
+            return 1
+
+        def chord(key, stay):
+            stay()
+            push("\n" if key == "alt+enter" else key)
+
+        w.held, w.chord = held, chord
+        messages = Fake(SendMessageTimeoutW=lambda hwnd, msg, unit, *_: push(chr(unit)))
+        stopped = False
+        with patch.object(page, "u", messages), patch.object(page, "native", Fake(HANDS=range(5), FED={})):
+            try: g.write(w, {cell: "First\nSecond"}, {cell: "Original"}, kept)
+            except signal: stopped = True
+        check(f"{signal.__name__} after {cut!r}: only escape follows", stopped and sent == [*cut, "escape"] and not kept, (sent, kept))
+
+
 def plain_words():
+    interrupted()
+    stopped_in_cell()
+    document_copies()
     at = "https://docs.google.com/"
     for url, want in ((at + "spreadsheets/d/AB-c_1/edit?gid=12#gid=34", ("spreadsheets", "34")), (at + "spreadsheets/u/1/d/AB/edit", ("spreadsheets", "")), (at + "document/d/AB/edit?tab=t.0", ("document", "t.0")), (at + "document/u/0/d/AB/view", ("document", "")),
                       (at + "a/firm.example/spreadsheets/d/AB/edit#gid=0", ("spreadsheets", "0")), (at + "spreadsheets/d/e/2PACX/pubhtml", None), (at + "document/u/0/", None), (at + "presentation/d/AB/edit", None), ("https://docs.google.com.evil.example/document/d/AB/edit", None), ("", None)):
         key = gdocs.Gdocs.key(url); check(f"address {url[8:60]}", (key and key[1:]) == want, key)
-    for want, got, ok in (("1200", "1,200.00", 1), ("0012", "'0012", 1), ("0012", "12", 0), ("=sum(A1:A3)", "=SUM(A1:A3)", 1), ("=A1+1", "=A1+2", 0), ("2026-03-01", "3/1/2026", 1), ("2026-03-01", "3/2/2026", 0), ("Dec 24", "12/24/2026", 1), ("9:30", "9:30:00 AM", 1), ("3-4", "3/4/2026", 0),
+    for want, got, ok in (('=COUNTIF(A2:A9,"A B")', '=COUNTIF(A2:A9,"AB")', 0), ('="A  B"', '="A B"', 0), ('="A"', '="a"', 0), ('=if(A1, "a""b", "")', '=IF(A1,"a""b","")', 1),
+                          ("1200", "1,200.00", 1), ("0012", "'0012", 1), ("0012", "12", 0), ("=sum(A1:A3)", "=SUM(A1:A3)", 1), ("=A1+1", "=A1+2", 0), ("2026-03-01", "3/1/2026", 1), ("2026-03-01", "3/2/2026", 0), ("Dec 24", "12/24/2026", 1), ("5/6/85", "5/6/1985", 1), ("5/6/26", "5/6/2026", 1), ("5/6/85", "5/6/1986", 0), ("9:30", "9:30:00 AM", 1), ("3-4", "3/4/2026", 0),
                           ("45%", "45.00%", 1), ("0.45", "45%", 0), ("", "", 1), ("", "x", 0), ("x", "", 0), ("two\nlines", "two\nlines", 1), ("true", "TRUE", 1), ("8,5", "85", 0), ("8,5", "8,50", 1), ("1.200,50", "1200,5", 1), ("1,200", "1200", 1), ("€5", "$5.00", 0), ("5", "$5.00", 1), ("1,2,3", "123", 0), ("Rent", "Rent for the studio", 0)):
         check(f"{want!r} put in, {got!r} in the bar: {'the same' if ok else 'not the same'}", gdocs.held(want, got) == bool(ok))
     check("numbers that a sheet would change get the mark in front", [gdocs.raw(x) for x in ("0012", "+1 555 0100", "12345678901234567", "@ada", "0.5", "0", "12", "+50")] == ["'0012", "'+1 555 0100", "'12345678901234567", "'@ada", "0.5", "0", "12", "+50"])
     for said, want in (("Put 45 in C7", ("45", "C7")), ("Please enter $1,200.50 into cell AB12, please.", ("$1,200.50", "AB12")), ("Can you put -5.5% in b 3?", ("-5.5%", "b 3")), ("put rent in C7", None), ("put 45 in the box", None), ("type 5 in A1 and send it", None)):
         m = gdocs.PUT.fullmatch(said); check(f"{said} -> {want}", (m and (m["v"], m["at"])) == want, m)
+    g = gdocs.Gdocs(Fake()); wrote = {}
+    g.fits, g.walk, g.write = lambda w: True, lambda w, at: dict.fromkeys(at, "kept"), lambda w, want, *a: wrote.update(want) or want
+    check("two values down instead of across stay out of the next row", refuses("A2:B2", lambda: g.gsheet_put(Fake(at=dict(window_id=1)), dict(put=[[5], [9]], at="A2:B2"))) and not wrote, wrote)
+    calls = []
+    g = gdocs.Gdocs(Fake(private=lambda: calls.append("private"))); w = Fake(url=gdocs.HOST + "/document/d/test/edit", tap=True); w.read = lambda: w
+    g.whole = lambda *a: calls.append("fetch") or gdocs.Paper("Title\nOne two three.")
+    for action, value, part in (("read", 1, "One two"), ("count", "words", "3 words"), ("find", "two", "1 match")):
+        calls.clear()
+        step = dict(do="gdoc", **{action: value})
+        got = g.serve(step, w)
+        check(f"{action} marks private before reading and keeps the result out of the step log", calls == ["private", "fetch"] and part in got and g.told(step) == "Read it", (calls, got, g.told(step)))
+    g.whole = lambda *a: gdocs.Paper("Fee\nFees went up. Fee, fee!\n" + "More. " * 1000 + "Ada’s fee: $3.50.")
+    find = lambda s: g.serve(dict(do="gdoc", find=s), w)
+    got = find("fee"); check("only whole words, also twice on one line, without the title", "3 matches" in got and "Fee, fee!" in got and "$3.50" in got, got[:200])
+    got = find("Ada's fee: $3.50"); check("the very words, even past the first part of one paragraph", "1 match" in got and "$3.50" in got and len(got) < 500, got[:200])
+    check("not a pattern, not a blank and not an edit", "0 matches" in find("F.e") and refuses("words", lambda: find(" ")) and refuses("", lambda: g.serve(dict(do="gdoc", find="fee", add="rent"), w)))
+    got = find("More"); check("all the matches counted, only the first few shown", "1000 matches" in got and "first" in got and len(got) <= gdocs.PIECE)
+    g.whole = lambda *a: gdocs.Paper("Title\nFee: 1,200.50. Other fee: 1.200,50.")
+    check("neither end of a number is a whole match", all("0 matches" in find(x) for x in ("1,200", "1.200", "200.50", "50", "Fee: 1,200")))
+    check("punctuation around words and complete amounts still matches", "2 matches" in find("fee") and all("1 match" in find(x) for x in ("1,200.50", "1.200,50")))
+    g.whole = lambda *a: gdocs.Paper("Title\n明日は東京に行きます。料金Feeは1,200.50円。Fees")
+    check("Tokyo and a Latin word beside Japanese need no spaces", "1 match" in find("東京") and "1 match" in find("fee") and "0 matches" in find("ee"))
+    check("the complete price beside Japanese, not part of it", "1 match" in find("1,200.50") and "0 matches" in find("1,200"))
+    g.whole = lambda *a: gdocs.Paper("Title\n私は学生です。明日学校に行きます。")
+    count = lambda: g.serve(dict(do="gdoc", count="words"), w)
+    if sys.platform == "win32":
+        got = count()
+        check("Japanese words, not spaces or individual characters", "counted 9 words" in got, got)
+        check("mixed writing keeps hyphens, quotes and prices together", gdocs.word_count("One-word Ada’s 1,200.50円。東京") == 5)
+    with patch.object(gdocs.c, "CDLL", side_effect=OSError):
+        check("without the word dictionaries no count is guessed", refuses("word count", count))
+        check("counting spaced words still works", gdocs.word_count("One-word Ada’s 1,200.50 —") == 3)
+    g.whole = lambda *a: gdocs.Paper("Title\n" + "a" * gdocs.PIECE + "last word\nNext paragraph.")
+    read = lambda n: g.serve(dict(do="gdoc", read=n), w)
+    check("a long paragraph goes on in the next part", read(1) == "a" * gdocs.PIECE + "\n(part 1 of 2)" and read(2) == "last word\nNext paragraph.\n(part 2 of 2)")
+    # the list in a sheet, and which open sheet he means
+    def sheet(rows): s = object.__new__(gdocs.Sheet); s.cells = {(r, c): dict(text=x) for r, row in enumerate(rows, 1) for c, x in enumerate(row) if x}; s.wide, s.high = max(map(len, rows), default=0), len(rows) + 1; return s
+    two = [["Stock"], [], ["Item", "Count"], ["Mugs", "4"], [], ["Jugs", ""], [], [], ["Name", "Phone"], ["Ada", "12"]]
+    check("a title is not the heading, one empty row does not end a list, two do", [r for r, _ in sheet(two).block()] == [3, 4, 6] and sheet(two).block()[0][1] == ["Item", "Count"], sheet(two).block()); check("his cell says which of two lists", [r for r, _ in sheet(two).block(10)] == [9, 10], sheet(two).block(10))
+    split = [["Name", "Mail"], ["Ada", "a@x"], [], ["Bo", "b@x"], [], [], ["Cy", "c@x"], ["Di", "d@x"]]; s = sheet(split); got = [r for r, _ in s.block()], s.beyond; check("rows below two empty ones are not dropped without a word", got[0] == [1, 2, 4] and "2 more rows, from row 7 on" in got[1], got)
+    s = sheet(two); s.block(10); far = s.beyond; s.block(); check("a list above counts as well, a title does not", "3 more rows, from row 3 on" in far and "2 more rows, from row 9 on" in s.beyond, (far, s.beyond)); s = sheet(split[:4]); s.block(); check("and nothing is said where nothing is left", s.beyond == "", s.beyond)
+    check("no list at all, and only a heading", sheet([]).block() == [] == sheet([["Item", "Count"]]).block() == sheet([["1", "2"], ["3", "4"]]).block())
+    label = lambda x: gdocs.TITLE.sub("", x); check("what the tab of a sheet is called in six languages", [label(x) for x in ("Team - Google Sheets", "Team - Google Tabellen", "Team - Hojas de cálculo de Google", "Team - Google Sheets - Google Sheets", "Team - Planilhas Google", "Team - Fogli Google")] == ["Team", "Team", "Team", "Team - Google Sheets", "Team", "Team"] and not gdocs.TITLE.search("How to use Google Sheets well"))
+    was = page.tabs, gdocs.gaming.closed; page.tabs = lambda h: {1: [dict(id=1, label="Team - Google Sheets"), dict(id=2, label="News")], 2: [dict(id=3, label="Team rota - Google Sheets")], 3: [dict(id=4, label="Salaries - Google Sheets")]}[h]; gdocs.gaming.closed = lambda h: h == 3 and "private"
+    try:
+        g = gdocs.Gdocs(Fake(desktop=Fake(windows=lambda: [dict(window_id=i, app_name="chrome.exe") for i in (1, 2, 3)]), terppilot=None)); read = []; g.read_tab = lambda x, id: read.append(id) or Fake(all=lambda: sheet(two))
+        check("a private window is not named", [t for *_, t in g.opened()] == ["Team", "Team rota"], g.opened()); g.rows("Team"); g.rows("rota"); check("the whole name before a part of it", read == [1, 3], read); check("which one is asked, not guessed", refuses("Ask him which one", lambda: g.rows("")) and refuses("no Google sheet of that name", lambda: g.rows("Salaries")) and read == [1, 3])
+    finally: page.tabs, gdocs.gaming.closed = was
 
 
 class Script:
@@ -109,7 +292,7 @@ class Room:
         self.brain, self.asked, self.yes = Script(), [], False
         self.L = L = TerpPilot(self.h, self.brain, lambda what, chosen="": (self.asked.append((what, chosen)), self.yes() if callable(self.yes) else self.yes)[1], lambda k, **f: k in ("repair", "note") and print("      ", k, str(f)[:300]))
         L.services = dict(pc=lambda s, w: None); self.host = H = Fake(terppilot=L, desktop=self.d, hands=self.h, approve=lambda what, chosen="": L.approve(what, chosen), system=Fake(selected=lambda w: ""), brain=lambda kind: Fake(real=None, warm=lambda: None), addons={})
-        H.gdocs, H.across = self.g, _ = gdocs.Gdocs(H), across.Across(H); H.reader = reader.Reader(H); H.reader.shut.set(); H.addons.update(gdocs=H.gdocs, across=H.across, reader=H.reader)
+        H.private = lambda: None; H.gdocs, H.across = self.g, _ = gdocs.Gdocs(H), across.Across(H); H.reader = reader.Reader(H); H.reader.shut.set(); H.addons.update(gdocs=H.gdocs, across=H.across, reader=H.reader)
         H.owner = lambda do: next((a for a in H.addons.values() if do in a.DO), None); H.quick = lambda t, w: H.gdocs.quick(t, w); L.host = H
     def tab(self, url): urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{self.lc.PORT}/json/new?{url}", method="PUT"), timeout=5).read(); time.sleep(.8)
     def go(self, path):
@@ -155,6 +338,13 @@ def reading(R):
 
 
 def writing(R):
+    cell, writes = (1, 1), []
+    fake = Fake(here=lambda *_: None, walk=lambda *_: {cell: "abc"}, write=lambda *args: writes.append(args), kept={})
+    try:
+        gdocs.Gdocs.unput(fake, Fake(at={"window_id": 1}), "book", {cell:"before"}, {cell:undo.Begun("abcdef")}, {})
+    except undo.Left:
+        pass
+    check("a shorter prefix in the cell now can be his own edit", not writes)
     g = R.g; new = [[f"Item {i}", i * 11 + .5] for i in range(24)]; R.go("/spreadsheets/d/budget/edit?gid=1#gid=1"); was = R.raw()
     said, ms = timed(lambda: R.step(do="gsheet", put=new, at="A6")); now = R.raw()
     check(f"24 rows of two cells: 48 of 48 are in, his cell is back ({ms} ms)", now == {**was, **cells(new, 6)} and said == "Filled in A6:B29." and not R.asked and R.js("S.cell()") == "B4", (said, now))
@@ -199,22 +389,77 @@ def writing(R):
     except Halt: halted = True
     part = len(R.raw()) - len(was); time.sleep(.5); check(f"stop in the middle: {part} of 48 cells are in and no more follow", halted and 3 < part < 48 and len(R.raw()) - len(was) == part and R.js("S.cell()") == "B4", (part, R.js("S.cell()")))
     out = R.undo(); check("and undo takes out those", R.raw() == was, (out, R.raw()))
+    # and in the middle of a word, in a cell that has something in it
+    R.L.halted = False; send, said = page.Page.chars, ""
+    def cut_off(h, text, sure=False, stay=None, **kw):
+        n = [0]; h.__dict__.update({"quit": lambda: n.__setitem__(0, n[0] + 1) or n[0] > 10} if "much longer" in text else {})
+        try: send(h, text, sure, stay, **kw)
+        finally: h.__dict__.pop("quit", None)
+    page.Page.chars = cut_off
+    try: R.step(do="gsheet", put="A much longer text than before", at="A2")
+    except page.Stop as e: said = str(e)
+    finally: page.Page.chars = send
+    time.sleep(.5); check("stop in the middle of a word: the cell has in it what it had before, and he is back in his own", "said stop" in said and R.raw() == was and R.js("S.cell()") == "B4", (said, R.raw().get("A2"), R.js("S.cell()")))
+    out = R.undo(); check("and there is nothing to take back", R.raw() == was, (out, R.raw()))
     # what cannot be
     check("a cell that is not in the sheet: nothing typed, no question left open", refuses("no cell A99", lambda: R.step(do="gsheet", put=5, at="A99")) and R.raw() == was and not R.js("!!document.querySelector('#ask')") and R.js("S.cell()") == "B4", R.js("S.cell()"))
     typed = R.js("S.keys"); R.tab(BASE + "/chat"); title = R.tabs(); mine = next(t for t in page.tabs(R.hwnd) if "Budget" in t["label"]); R.at().click(mine); time.sleep(.5); w = R.at()
-    chat = next(t for t in page.tabs(R.hwnd) if t["label"].startswith("Chat")); send, count = across.Across.letters, [0]
-    def slowly(h, text, stay=lambda: None):         # he goes to the chat while the fifth cell is being typed
-        count[0] += len(text) > 3 and text.startswith("word")
-        if count[0] == 5 and len(text) > 3: count[0] += 1; send(h, text[:2], stay); w.click(chat); undo.until(lambda: any(t["selected"] and t["label"].startswith("Chat") for t in page.tabs(R.hwnd)), 2); return send(h, text[2:], stay)
-        send(h, text, stay)
-    across.Across.letters = staticmethod(slowly)
-    try: check("he goes to another tab in the middle: it ends there, and not one key goes to that page", refuses("another tab", lambda: R.step(do="gsheet", put=[[f"word{i}"] for i in range(9)], at="G2")) and R.js("S.keys", "Chat") == 0, R.js("S.keys", "Chat"))
-    finally: across.Across.letters = staticmethod(send)
+    chat = next(t for t in page.tabs(R.hwnd) if t["label"].startswith("Chat")); send, count = page.Page.chars, [0]
+    def home(): R.at().click(next(t for t in page.tabs(R.hwnd) if t["label"].startswith("Budget"))); time.sleep(.4)
+    def slowly(h, text, sure=False, stay=lambda: None, **kw):         # he goes to the chat while the fifth cell is being typed
+        count[0] += len(text) > 3 and text.endswith("word")
+        if count[0] == 5 and len(text) > 3: count[0] += 1; send(h, text[:2], sure, stay, **kw); w.click(chat); undo.until(lambda: any(t["selected"] and t["label"].startswith("Chat") for t in page.tabs(R.hwnd)), 2); return send(h, text[2:], sure, stay, **kw)
+        send(h, text, sure, stay, **kw)
+    def off_he_goes(at):
+        count[0], page.Page.chars = 0, slowly
+        try: return refuses("another tab", lambda: R.step(do="gsheet", put=[[f"{i}word"] for i in range(9)], at=at))
+        finally: page.Page.chars = send
+    ok = off_he_goes("G2"); home(); R.js("document.getElementById('t-name-box').focus(); 1"); half = R.raw().get("G6"); R.js("document.getElementById('keys').focus(); 1"); out = R.undo()
+    check("he goes to another tab in the middle of a word, and half of it stays in the cell: undo knows that as its own", ok and half and "4word".startswith(half) and R.raw() == was, (half, out, R.raw()))
+    def first(h, text, sure=False, stay=None, **kw):
+        if text == "irst line":
+            send(h, text[:4], sure, stay, **kw)
+            w.click(chat)
+            undo.until(lambda: any(t["selected"] and t["label"].startswith("Chat") for t in page.tabs(R.hwnd)), 2)
+            text = text[4:]
+        send(h, text, sure, stay, **kw)
+    with patch.object(page.Page, "chars", first):
+        ok = refuses("another tab", lambda: R.step(do="gsheet", put="First line\nSecond line", at="A2"))
+    home(); R.js("document.getElementById('t-name-box').focus(); 1"); half = R.raw().get("A2"); R.js("document.getElementById('keys').focus(); 1"); out = R.undo()
+    check("he leaves before the first line break: undo restores the original cell", ok and half == "First" and out[0] and R.raw() == was and R.js("S.keys", "Chat") == 0, (half, out, R.raw()))
+    try: check("he goes to another tab in the middle: it ends there, and not one key goes to that page", off_he_goes("G2") and R.js("S.keys", "Chat") == 0, R.js("S.keys", "Chat"))
+    finally: page.Page.chars = send
     check("undo from there does nothing to that page either", "not showing" in R.undo()[1] and R.js("S.keys", "Chat") == 0)
-    page.Page(R.h, R.p.pid, R.hwnd).close_tab(); time.sleep(.4); R.at().click(next(t for t in page.tabs(R.hwnd) if t["label"].startswith("Budget"))); time.sleep(.4)
+    page.Page(R.h, R.p.pid, R.hwnd).close_tab(); time.sleep(.4); home()
     for file, says in (("view", "only there to be read"), ("locked", ""), ("deaf", "do not show what was put in")):
         R.go(f"/spreadsheets/d/{file}/edit?gid=1#gid=1"); was = R.raw(); check(f"{file}: it is not called done", refuses(says, lambda: R.step(do="gsheet", put=[["a word", 5]], at="A7")) and "a word" not in str({k: v for k, v in R.raw().items() if k != "A7"}) and "5" not in R.raw().values(), R.raw())
+    jumps(R)
     R.go("/spreadsheets/d/odd/edit?gid=5#gid=5"); check("a place inside a merged cell is no cell", refuses("no cell B1", lambda: R.step(do="gsheet", put=5, at="B1")))
+
+
+# At the first letter for one box, the cursor goes to another one, as when he clicks there. That one counts every key it gets
+JUMP = """(from, to) => { const other = document.querySelector(`[aria-label=${to}]`); window.other = other; window.got = [];
+  for (const kind of ['keydown', 'input']) other.addEventListener(kind, e => got.push(e.key || e.data || kind), true);
+  document.getElementById(from).addEventListener('input', () => { other.focus(); other.select() }, {once: true}); return 1 }"""
+
+
+def jumps(R):
+    """The cursor goes to another box of the same page while a cell, or its name, is typed. Not one letter goes there."""
+    for what, at in (("a cell", "keys"), ("the name of a cell", "t-name-box")):
+        R.go("/spreadsheets/d/locked/edit?gid=1#gid=1"); R.go("/spreadsheets/d/budget/edit?gid=1#gid=1"); was = R.raw(); R.js(f"({JUMP})('{at}', 'Zoom')")
+        no = refuses("went somewhere else meanwhile, so it ends there" + ". A part of it can be in B7 now" * (at == "keys"), lambda: R.step(do="gsheet", put="ABCDEF", at="B7")); time.sleep(.3)
+        check(f"he clicks into another box while {what} is typed: nothing is typed there, and he is told what can be left behind", no and R.js("other.value") == "100%" and R.js("got.length") == 0 and R.raw() == was, (R.js("JSON.stringify([other.value, got])"), R.raw()))
+    R.go("/spreadsheets/d/budget/edit?gid=1#gid=1"); was = R.raw()
+    for text, n in (("ABCDEFGH", 2), ("ABCDEFGH", 7), ("ABCDEFGH", 8)):             # he clicks on another cell after so many letters: that one has something in it, and all cells share one box
+        R.js(f"window.n=0;window.off?.();{{const k=document.querySelector('#keys'),f=()=>++n==={n}&&document.querySelector('canvas').onmousedown({{preventDefault(){{}},offsetX:40,offsetY:30}});k.addEventListener('input',f);window.off=()=>k.removeEventListener('input',f)}}1")
+        no = refuses("went somewhere else meanwhile, so it ends there. A part of it can be in B7 now", lambda: R.step(do="gsheet", put=text, at="B7")); time.sleep(.3); at = R.js("S.cell()"); left = R.js("document.querySelector('#keys').value"); R.js("window.off();1"); now = R.raw(); had = now.pop("B7", None)
+        check(f"he clicks on another cell after {n} letters: that one keeps what it has, he stays there, and he is told", no and now == {k: v for k, v in was.items() if k != "B7"} and at == "A2" and not left and text.startswith(had or ""), (no, at, left, had, now.get("A2"))); R.go("/spreadsheets/d/locked/edit?gid=1#gid=1"); R.go("/spreadsheets/d/budget/edit?gid=1#gid=1"); R.js("S.raw['B7']='';1")
+    for his in ("2", "BC", "x"):                 # all of it had arrived, and then he began to write in that other cell: that is his, also when the same letters are in the text
+        R.js(f"window.n=0;window.off?.();{{const k=document.querySelector('#keys'),f=()=>++n===8&&(document.querySelector('canvas').onmousedown({{preventDefault(){{}},offsetX:40,offsetY:30}}),setTimeout(()=>{{k.value='{his}';k.dispatchEvent(new Event('input'))}},250));k.addEventListener('input',f);window.off=()=>k.removeEventListener('input',f)}}1")
+        no = refuses("", lambda: R.step(do="gsheet", put="1BCDEF12", at="B7")); time.sleep(.4); at, left = R.js("S.cell()"), R.js("document.querySelector('#keys').value"); R.js("window.off();1")
+        check(f"he clicks on another cell and writes {his!r} there: that stays", no and at == "A2" and left == his, (no, at, left)); R.go("/spreadsheets/d/locked/edit?gid=1#gid=1"); R.go("/spreadsheets/d/budget/edit?gid=1#gid=1"); R.js("S.raw['B7']='';1")
+    R.go("/spreadsheets/d/locked/edit?gid=1#gid=1"); was = R.raw(); at = R.js("S.locked"); no = refuses("", lambda: R.step(do="gsheet", put="ABCDEF", at=at)); time.sleep(.3)
+    check("a protected cell opens a box of its own: nothing is typed into that one", no and not R.js("document.querySelector('#ask input')?.value || ''") and R.raw() == was, (at, R.js("document.querySelector('#ask input')?.value"), R.raw()))
 
 
 def documents(R):
@@ -225,9 +470,19 @@ def documents(R):
     R.js("S.lines.push('his own line'); S.at = [0, 0]; 1"); R.js("document.querySelector('#keys').dispatchEvent(new Event('input')); 1"); time.sleep(1.6); out = R.undo(); check("he wrote something since: undo leaves the document alone", "changed since" in out[1] and lines() == ["Draft of today"] + LINES + ["his own line"], (out, lines()[-2:]))
     first = R.step(do="gdoc", read=1); check("read in parts", first.startswith("Draft of today\nMeeting notes") and "(part 1 of 2)" in first and "Zanzibar" in R.step(do="gdoc", read=2), first[-200:])
     R.go("/document/d/read/edit"); check("one that is only there to be read", refuses("only there to be read", lambda: R.step(do="gdoc", add="x y")) and not R.js("S.keys"))
+    r = R.say("How many words are in this document?"); check("the saved words, without the title, and no model", r["status"] == "done" and f"{len(' '.join(LINES).split())} words" in r["say"] and not R.brain.asked and not R.js("S.keys"), r)
+    check("not just some of the words", not R.g.quick("Count the words in this document except the first page", R.at()))
+    DOCS["example"] = dict(title="One", lines=["One-word title", "Ada’s fee is 1,200.50 — due Monday."])
+    R.go("/document/d/example/edit"); check("a hyphen, an apostrophe and a number, but no word for the dash", "8 words" in R.step(do="gdoc", count="words"))
+    r = R.say("Where does it mention the fee?", '{"do":"gdoc","find":"fee"}\n{"do":"look"}', '{"do":"done","say":"In the second line."}')
+    check("a search gives the planner the line with the fee, without typing", len(R.brain.asked) == 2 and '"do":"gdoc","find"' in R.brain.asked[0] and "1,200.50" in R.brain.asked[1] and not R.js("S.keys"), r)
+    DOCS["example"]["lines"] = [""]
+    check("count from a fresh copy, also when it is empty", "0 words" in R.step(do="gdoc", count="words"))
     R.go("/document/d/mute/edit"); (ok, ms) = timed(lambda: refuses("does not have it yet", lambda: R.step(do="gdoc", add="Nobody took this"))); check(f"typing that does not arrive is not called done ({ms} ms)", ok and lines() == LINES)
     R.go("/document/d/away/edit"); R.step(do="gdoc", add="Second line."); check("the cursor was nowhere: it is put into the text first", lines() == ["One line.", "Second line."], lines())
     R.go("/document/d/blank/edit"); R.step(do="gdoc", add="Hello there."); check("an empty document gets no empty line first", lines() == ["Hello there."], lines()); R.undo(); check("and is empty again after undo", lines() == [""], lines())
+    R.go("/document/d/away/edit"); was = lines(); R.js(f"({JUMP})('keys', 'Rename')"); no = refuses("", lambda: R.step(do="gdoc", add="Zebra crossing", at="end")); time.sleep(.3); now = lines()
+    check("he clicks into the title while a document is written: nothing is typed there", no and R.js("other.value") == "Away" and R.js("got.length") == 0 and now[:len(was)] == was and len("".join(now)) <= len("".join(was)) + 1, (R.js("JSON.stringify([other.value, got])"), now))
 
 
 def planner(R):
@@ -268,18 +523,23 @@ def live(R):
     check("writing into it is refused before a key is pressed", refuses("only there to be read", lambda: g.gdoc_add(R.at(), dict(do="gdoc", add="never typed"))))
 
 
-if WHAT in ("", "words"): plain_words()
-if WHAT != "words":
-    if WHAT == "live": R = Room("https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit?gid=0#gid=0"); time.sleep(7)
-    else:
-        class Server(http.server.ThreadingHTTPServer): daemon_threads = True
-        S = Server(("127.0.0.1", 0), Pages); threading.Thread(target=S.serve_forever, daemon=True).start(); BASE = gdocs.HOST = f"http://127.0.0.1:{S.server_port}"
-        R = Room(BASE + "/spreadsheets/d/budget/edit?gid=1#gid=1"); R.tab(BASE + "/orders"); R.at().click(page.tabs(R.hwnd)[0]); time.sleep(.6)
-    try:
-        if WHAT == "live": live(R)
+def main():
+    global BASE
+    if WHAT in ("", "words"): plain_words()
+    if WHAT != "words":
+        if WHAT == "live": R = Room("https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/edit?gid=0#gid=0"); time.sleep(7)
         else:
-            for part in (reading, writing, documents, planner, gone):
-                if WHAT in ("", part.__name__): print(f"--- {part.__name__}"); R.L.halted = False; part(R)
-    except Exception: import traceback; traceback.print_exc(); good.append(False); print('    the page:', R.lc.pages()[0]['url'], R.js("JSON.stringify([S.keys, S.at, (S.lines || []).slice(-3), document.activeElement.id])"))
-    finally: R.close()
-print(f"{sum(good)} of {len(good)}"); sys.stdout.flush(); os._exit(sum(good) < len(good))
+            class Server(http.server.ThreadingHTTPServer): daemon_threads = True
+            S = Server(("127.0.0.1", 0), Pages); threading.Thread(target=S.serve_forever, daemon=True).start(); BASE = gdocs.HOST = f"http://127.0.0.1:{S.server_port}"
+            R = Room(BASE + "/spreadsheets/d/budget/edit?gid=1#gid=1"); R.tab(BASE + "/orders"); R.at().click(page.tabs(R.hwnd)[0]); time.sleep(.6)
+        try:
+            if WHAT == "live": live(R)
+            else:
+                for part in (reading, writing, documents, planner, gone):
+                    if WHAT in ("", part.__name__): print(f"--- {part.__name__}"); R.L.halted = False; part(R)
+        except Exception: import traceback; traceback.print_exc(); good.append(False); print('    the page:', R.lc.pages()[0]['url'], R.js("JSON.stringify([S.keys, S.at, (S.lines || []).slice(-3), document.activeElement.id])"))
+        finally: R.close()
+    print(f"{sum(good)} of {len(good)}"); sys.stdout.flush(); os._exit(sum(good) < len(good))
+
+
+if __name__ == "__main__": main()          # count_test.py and rest_test.py use the pages

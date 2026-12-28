@@ -20,7 +20,7 @@ import slips
 import tidy
 import undo
 from pilot import No
-from pc import Trouble
+from pc import Trouble, barred, patient
 from pdfink import Tight
 from pdfpage import SIGN, Closed, Form, flat
 from system import listed
@@ -34,9 +34,11 @@ TODAY = re.compile(r"(?i)\b(?:today|current date|heute|hoy|aujourd|oggi|dzisiaj|
 HERE = re.compile(r"(?i)\b(?:this|here|screen|window|page|tab|from|e-?mail|mail|message|chat|document|table|sheet|diese[rmsn]?|hier|aus|von)\b")
 WORDY = re.compile(r"[^\W\d_]{5}|[^\W\d_]{2}[\s\-/.()]+[^\W\d_]|^\D*[^\W\d_][\s\-/.()]+[^\W\d_]{2}\D*$")          # a name or a street. Without its spaces it would be one word, while a date or a number can do without its marks
 COPY = re.compile(r" \(filled\)(?: \(\d+\))?$")
+FIGURE = re.compile(r"(?<![\w.,/\-])(?:\( ?)?[-−]? ?[$€£]? ?[-−]? ?"
+                    r"(?:\d{1,3}(?:[ '’.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,/]\d+)?|[.,]\d+) ?%?[-−)]?(?!\w|[.,/\-]\d)")
 ASK = '''Fill in a form for the user. First the form as it is printed, each blank as its number in brackets, then what each blank is, then WHAT IS KNOWN.
 Answer with one JSON list and nothing else, with one entry for every blank that WHAT IS KNOWN has something for: [{"n":4,"value":"Lisbon","from":"I live in Lisbon"}]
-"value": what goes there, in the form it asks for (a date in its pattern, a name with capitals). For a tick: true. For one of several: one of the given values, exactly. No longer than it allows. "" empties a blank he wants empty.
+"value": what goes there, in the form it asks for (a date in its pattern, a name with capitals, ALL CAPITALS where the form asks for block letters). For a tick: true. For one of several: one of the given values, exactly. No longer than it allows. "" empties a blank he wants empty.
 "from": the few words it comes from, copied letter for letter out of WHAT IS KNOWN.
 What is not known stays out of the list: never guess, never complete, never write that something is unknown. What the user says now counts more than what was said or noted before. A blank that has something in it already stays as it is, unless he says otherwise now.
 Mind whose blank it is: his own details never go where somebody else's belong (landlord, employer, doctor, spouse, office use).
@@ -61,8 +63,27 @@ def has(text, words_):
     return bool(bare(words_).strip()) and bare(words_) in bare(text)
 
 
+def amount(text):
+    """The marks in a price, a negative number or a fraction are part of its value."""
+    if not FIGURE.fullmatch(text):
+        return None
+    negative = "-" in text or "−" in text or "(" in text and ")" in text
+    return negative, re.sub(r"[^\d.,/%]", "", text).replace(",", ".")
+
+
 def proved(value, source, known):
     """Was that said or read, and not made up? Word for word, or written another way: "March 4th, 1990" as 03/04/1990, California as CA."""
+    # A model may have squeezed the number into the box already. Below, joining the
+    # digits is right for a phone number, but would also prove 1250 from 12.50.
+    if given := amount(value):
+        # When it gives only bare digits as its evidence, check the original
+        # too: the same minus can have disappeared from both.
+        evidence = known if value.isdigit() and flat(source) in ("", value) else source
+        figures = [amount(m[0].strip()) for m in FIGURE.finditer(flat(evidence))]
+        # "(415) 555-0199" has an area code, not a negative amount.
+        digits = re.sub(r"\D", "", given[1])
+        if given not in figures and any((neg or not n.isdigit()) and digits in re.sub(r"\D", "", n) for neg, n in figures):
+            return False
     if len(re.sub(r"\W", "", value)) > 3 and has(known, value):
         return True
     if not has(known, source):
@@ -88,7 +109,7 @@ def ink(path):
     """The picture of his signature without the paper it is on."""
     from PIL import Image, ImageOps
     try:
-        im = Image.open(path)
+        im = Image.open(path, formats=tidy.OPENS)
         if im.width * im.height > 60_000_000:
             raise Trouble("that picture is too large")
         im = ImageOps.exif_transpose(im)
@@ -364,7 +385,9 @@ class Pdfform:
                 no.append(f"{b.label!r} is for you to tick, or tell me to.")
                 continue
             if b.most and isinstance(value, str) and len(value) > b.most:
-                value = value if WORDY.search(value) else re.sub(r"[\s\-/.()]", "", value)
+                marked = amount(value) or re.match(r"\W*[-−]|\(.*\)$", value) or value.count(".") == 1 and re.search(r"\.\d", value)
+                if not marked and not WORDY.search(value):        # 12.50 and -1250 must not become 1250 to fit
+                    value = re.sub(r"[\s\-/.()]", "", value)
                 if len(value) > b.most:
                     no.append(f"{b.label} has room for {b.most} letters only, so I left it empty.")
                     continue
@@ -397,15 +420,15 @@ class Pdfform:
                     f.write(raw)
                 try:
                     if ours:
-                        os.replace(temp, path)
+                        patient(lambda: os.replace(temp, path), .5)
                 except PermissionError:         # the program that shows it holds it open
                     ours = False
                 if not ours:
                     dest = tidy.free(os.path.join(folder, f"{copy.stem} (filled).pdf"))
-                    os.rename(temp, dest)       # it fails when somebody took the name in between, and never replaces anything
+                    patient(lambda: os.rename(temp, dest))       # it fails when somebody took the name in between, and never replaces anything
                 break
             except OSError as e:
-                why = e.strerror
+                why = barred(e, temp) or e.strerror
             finally:
                 if os.path.exists(temp):
                     os.remove(temp)

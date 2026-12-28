@@ -42,9 +42,9 @@ OWN = {"installing Windows updates", "scanning for viruses", "installing somethi
 VIDEO, COPY = ("rendering", "converting video"), ("copying files", "working on files")
 MEANT = dict(render=VIDEO, export=VIDEO, encode=VIDEO, encoding=VIDEO, conversion=VIDEO, build=("building a program",), compile=("building a program",), copy=COPY, copying=COPY, move=COPY, transfer=COPY, backup=COPY, unzip=("packing or unpacking files",),
              extraction=("packing or unpacking files",), install=("installing something",), installation=("installing something",), update=("installing Windows updates",), scan=("scanning for viruses",))
-BROWSERS = {"chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "chromium"}         # "50% off" in a tab is no progress
-SHARE = re.compile(r"(?<![\d.,-])(\d{1,3})(?:[.,]\d+)? ?%")
-ZOOM = re.compile(r"(?i)(?:@ ?|zoom\W{0,3}|\S.*[(\[])[\d.,]+ ?%|%\W*zoom")       # "plum.psd @ 66.7%", "plum (75%)": how big a picture is shown, not how far anything is
+BROWSERS = {"chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc", "chromium", "zen", "librewolf", "waterfox", "floorp"}         # "50% off" in a tab is no progress
+SHARE = re.compile(r"(?<![\d.,-])(\d{1,3})(?:[.,]\d+)?[ \u00a0\u202f]?%|(?<![\w.,%-])%[ \u00a0]?(\d{1,3})(?:[.,]\d+)?(?![\w%])")         # French "50 %" has a space of its own kind, and Turkish writes "%50"
+ZOOM = re.compile(r"(?i)(?:@ ?|zoom\W{0,3}|\S.*[(\[])(?:[\d.,]+[ \u00a0\u202f]?%|%[ \u00a0]?\d)|%\W*zoom")       # "plum.psd @ 66.7%", "plum (75%)": how big a picture is shown, not how far anything is
 LEFT = "an app you want left alone"
 WRONG = re.compile(r"(?i)error|fail|can(?:no|')t\b|could ?n[o']t|unable|denied|problem|crash|invalid|missing|exception|warning|not found|not respond|stopped working|corrupt|fehler|konnte nicht|kann nicht|erreur|impossible|"
                    r"\bno se p|fallo|impossibile|falha|n\u00e3o foi poss|b\u0142\u0105d|\u043e\u0448\u0438\u0431\u043a|\u30a8\u30e9\u30fc|\u9519\u8bef|\u932f\u8aa4")
@@ -180,15 +180,20 @@ def crash(body):
 
 def listening(what):
     """The programs that Windows says have the microphone or the camera ("webcam") open now, as paths or names of packages."""
-    out, top = [], rf"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\{what}"
+    return list(using(what))
+
+
+def using(what):
+    """The same, and since when: {program: seconds since 1970}. veil.py asks who takes a picture of the screen."""
+    out, top = {}, rf"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\{what}"
     for part in (top, top + r"\NonPackaged"):
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, part) as key:
                 for name in [winreg.EnumKey(key, i) for i in range(winreg.QueryInfoKey(key)[0])]:
                     with winreg.OpenKey(key, name) as x:
                         try:
-                            if winreg.QueryValueEx(x, "LastUsedTimeStart")[0] and not winreg.QueryValueEx(x, "LastUsedTimeStop")[0]:
-                                out.append(name.replace("#", "\\"))
+                            if (since := winreg.QueryValueEx(x, "LastUsedTimeStart")[0]) and not winreg.QueryValueEx(x, "LastUsedTimeStop")[0]:
+                                out[name.replace("#", "\\")] = since / 1e7 - 11644473600
                         except OSError:         # never used it
                             pass
         except OSError:
@@ -205,6 +210,13 @@ def loud():
         out |= {pid for pid, m in meters if m.GetPeakValue() > .001}
         time.sleep(.03)
     return out
+
+
+class Download(list):
+    """A one-file search result. A new search or 'forget' drops its download check too."""
+    def __init__(self, path, size, at):
+        super().__init__([path])
+        self.size, self.at = size, at
 
 
 # ---- the picture ------------------------------------------------------------------
@@ -265,11 +277,11 @@ class Pulse:
             kind, m = native.kind(h), SHARE.search(title)
             if kind != "ConsoleWindowClass":
                 stays.add(pid)
-            if m and int(m[1]) <= 100 and system.simple(exe) not in BROWSERS and not ZOOM.search(title):
+            if m and (done := int(m[1] or m[2])) <= 100 and system.simple(exe) not in BROWSERS and not ZOOM.search(title):
                 if kind == "OperationStatusWindow":             # Explorer copies, moves or deletes
-                    out.append(("working on files", exe, int(m[1]), None, 100))
+                    out.append(("working on files", exe, done, None, 100))
                 else:
-                    share[exe] = int(m[1])
+                    share.setdefault(exe, done)           # the window in front comes first
         for exe, x in load["who"].items():
             what, opened = JOBS.get(system.simple(exe)), bool(x["pids"] & stays)
             if exe not in share and (opened or what in OWN):    # these are there all day, so only real work counts, and what sort of work it is nobody can say
@@ -314,8 +326,8 @@ class Pulse:
             time.sleep(wait)
         for path, new in (looks[1].items() if half else ()):
             rate, still = (new.st_size - looks[0][path].st_size) / span if path in looks[0] else 0, max(0, time.time() - new.st_mtime)
-            if (rate > 0 or still < 60 or written_to(path)) and not self.hides("", self.called(path, PARTIAL)):       # else he gave it up last week
-                run.append((self.called(path, PARTIAL), new.st_size, rate, 0 if rate > 0 else still))
+            if (rate > 0 or still < 60 or written_to(path)) and not self.hides("", name := self.called(path, PARTIAL)):       # else he gave it up last week
+                run.append((name[:60], new.st_size, rate, 0 if rate > 0 else still))
         return run, sorted((x for x in done if not self.hides("", os.path.splitext(os.path.basename(x[0]))[0])), key=lambda x: -x[2])
 
     @staticmethod
@@ -323,7 +335,7 @@ class Pulse:
         name = os.path.basename(path)
         name = name[:-len(next(e for e in ends if name.casefold().endswith(e)))]
         name = re.sub(r"\.[\w-]{8}(\.\w{1,5})$", r"\1", name) if path.casefold().endswith(".part") else name         # Firefox puts eight letters in the middle
-        return "a file" if re.fullmatch(r"(?i)unconfirmed \d+", name) or not name else name[:60]
+        return "a file" if re.fullmatch(r"(?i)unconfirmed \d+", name) or not name else name
 
     def users(self, what):
         """Who has the microphone or the camera open: (names, is a private one among them). A program that crashed with it open stays in Windows' list, so it has to run."""
@@ -419,11 +431,17 @@ class Pulse:
         return self.tight(load) or "No drive has much to do right now" + (": " + system.listed(f"{d} is busy {busy:.0f} percent of the time" for d, busy in load["disk"].items()) if load["disk"] else "") + "."
 
     def download(self):
+        from habits import written_to
+        self.s.found, self.s.every, self.s.fresh = [], [], 0     # "open it" can no longer mean an earlier answer
         run, done = self.downloads()
-        new = f"{os.path.basename(done[0][0])[:60]} is done, {system.size(done[0][1])}, {spell(time.time() - done[0][2])} ago" if done else ""
+        new = ""
+        if done:
+            path, size, at = done[0]
+            writing = written_to(path)
+            new = os.path.basename(path)[:60] + (" is still being written" if writing else f" is done, {system.size(size)}, {spell(time.time() - at)} ago")
         if not run:
-            if done:                            # "open it"
-                self.s.found, self.s.fresh = [done[0][0]], time.time()
+            if done and not writing:            # "open it"
+                self.s.found, self.s.every, self.s.fresh = Download(path, size, at), [path], time.time()
             return new + "." if new else "Nothing is downloading into your folders, and nothing new came into your downloads in the last hour."
         return ("It stands still: " if all(x[3] >= 20 for x in run) else "Still downloading: ") + "; ".join(self.amount(x) for x in run[:3]) + (f"; and {len(run) - 3} more" if len(run) > 3 else "") + \
                (f". {new}." if new and time.time() - done[0][2] < 600 else ".")
@@ -490,7 +508,7 @@ ASKED = [(re.compile(rf"(?:{p}){NOW}"), about) for p, about in (
     (r"what (?:was|were) (?:that|the|those) (?:last )?(?:errors?|warnings?|crash|pop ?up)(?: (?:message|window|box|pop ?up))?(?: about)?|what did (?:that|the) (?:last )?(?:error|warning|pop ?up)(?: (?:message|window|box))? say|"
      r"what error (?:was that|did i (?:just )?get|(?:just )?came up)|what (?:app |program )?(?:just )?crashed|did (?:any|some)thing (?:just )?crash|why did (?P<app>[\w .+-]{2,30}?) (?:just )?crash", "error"),
     (rf"is {ANY} (?:stuck|frozen|hanging|hung|not responding)|{WHO} (?:stuck|frozen|hanging|not responding)", "stuck"),
-    (rf"{WHO} making (?:that|the|this) (?:sound|noise|music|racket)|where(?:'s| is) (?:that|the|this) (?:sound|noise|music) coming from|{WHO} playing (?:that |the |this )?(?:sound|noise)", "sound"),
+    (rf"{WHO} making (?:that|the|this) (?:sound|noise|music|racket)|what (?:makes|made) (?:that|the|this) (?:sound|noise|racket)|where(?:'s| is) (?:that|the|this) (?:sound|noise|music) coming from|{WHO} playing (?:that |the |this )?(?:sound|noise)", "sound"),
     (rf"{WHO} (?:using|accessing|listening to|recording) {MIC}|is {ANY} (?:using|listening to|accessing|recording) {MIC}", "mic"),
     (rf"{WHO} (?:using|accessing|recording) {CAM}|is {ANY} (?:using|accessing) {CAM}|is {CAM} (?:on|in use|being used|recording)", "camera"),
     (rf"{WHO} (?:using|eating|hogging|taking)(?: up)?(?: all)?(?: of)? (?:my|the) (?:internet|bandwidth|network|wifi|wi fi|connection)", "traffic"))]

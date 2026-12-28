@@ -1,0 +1,31 @@
+name = "Zoom"
+exe = ["zoom.exe"]
+tried = false
+sources = ["https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0067050"]
+note = "The meeting and the main window are separate windows with their own keys. Do not press alt alone: it switches whether the toolbar always shows. A click on a reaction shows it to everyone at once."
+
+[[do]]
+say = ["switch to speaker view", "go to speaker view", "show the speaker view"]
+keys = "alt+f1"
+told = "Switched to speaker view"
+
+[[do]]
+say = ["switch to gallery view", "go to gallery view", "show the gallery view"]
+keys = "alt+f2"
+told = "Switched to gallery view"
+
+[[do]]
+say = ["next gallery page", "go to the next gallery page"]
+keys = "pagedown"
+told = "Went to the next gallery page"
+
+[[do]]
+say = ["previous gallery page", "go to the previous gallery page"]
+keys = "pageup"
+told = "Went to the previous gallery page"
+
+[[do]]
+say = ["toggle the floating meeting controls", "toggle the floating controls"]
+keys = "ctrl+alt+shift+h"
+told = "Switched the floating meeting controls"
+toggle = true

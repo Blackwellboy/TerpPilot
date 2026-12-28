@@ -1,0 +1,15 @@
+source: anomalyco/opencode, packages/tui source, December 2026; the layout is guessed from it
+title: OC | Resize pictures
+----
+  ┃  what does this do
+
+     It resizes pictures and writes them to a folder.
+
+     ▣  Build · Claude Opus 5.6 · 4s
+
+  ┃
+  ┃  ▓Ask anything… "Fix broken tests"
+  ┃
+  ┃  Build · Claude Opus 5.6 Anthropic
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+     tab agents  ctrl+p commands

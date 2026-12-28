@@ -1,0 +1,15 @@
+name = "Docker Desktop"
+exe = ["docker desktop.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/docker/docs/main/content/manuals/desktop/use-desktop/_index.md",
+  "https://raw.githubusercontent.com/docker/docs/main/content/manuals/desktop/use-desktop/container.md",
+  "https://raw.githubusercontent.com/docker/docs/main/content/manuals/desktop/use-desktop/logs.md",
+  "https://raw.githubusercontent.com/docker/docs/main/content/manuals/desktop/release-notes.md",
+]
+note = "Quick search at the top left finds a container, image, volume or setting. Buttons on the row of a Compose project act on all its containers. The Exec tab is a real shell in the container. Cleared logs cannot be brought back."
+
+[[do]]
+say = ["search in these container logs", "find something in these container logs"]
+keys = "ctrl+f"
+told = "Opened the search in the logs"

@@ -64,12 +64,14 @@ def match(mic, loud):
     return *best, np.median(mic[on] / (there[on] + 1e-6), 0) if on.any() else np.zeros(BANDS, np.float32)
 
 
-def echo(mic, loud):
-    """Is that sound the loudspeaker and nothing else?"""
+def echo(mic, loud, sure=False):
+    """Is that sound the loudspeaker and nothing else? sure: is there no doubt?"""
     alike, late, share = match(mic, loud)
     size = mic.sum(1)
     words = size > .1 * np.percentile(size, 95)
     his = words & (size > MORE * (loud[LATEST - late:][:len(mic)] @ share))
+    if sure:
+        return alike > SURE + .2 and his.sum() < .15 * words.sum()
     return alike > SURE + .2 or alike > SURE and his.sum() < .15 * words.sum()
 
 
@@ -188,10 +190,11 @@ class Speakers:
     # ---- what the PC plays -------------------------------------------------
     def start(self, skip, wanted, tell=lambda why: None, tap=None, sources=None):
         """skip: the program whose sound is TerpPilot's own voice. wanted: is the microphone open?"""
+        self.skip = skip                        # another one after its windows crashed
         if tap or not LAB:
-            threading.Thread(target=self.keep, args=(skip, wanted, tell, tap, sources), daemon=True).start()
+            threading.Thread(target=self.keep, args=(wanted, tell, tap, sources), daemon=True).start()
 
-    def keep(self, skip, wanted, tell, tap, sources):
+    def keep(self, wanted, tell, tap, sources):
         from ears import voices                 # both take a while, so not when a call opens
         self.talks = voices()
         if not tap:
@@ -202,11 +205,12 @@ class Speakers:
                 continue
             ear = None
             try:
+                skip = self.skip
                 ear, who = tap(skip), sources and sources(skip)
                 if who:                         # the first list takes longest, so not when he already talks
                     who.handed_on(np.ones(1, np.float32), time.perf_counter())
                 self.on, self.failed = True, None
-                while wanted() and not self.shut.is_set():
+                while wanted() and skip == self.skip and not self.shut.is_set():
                     x, at = ear.take(), time.perf_counter()
                     self.played(x, at, bool(who) and who.handed_on(x, at))
             except Exception as e:              # no sound card right now, or a Windows too old for this
@@ -322,26 +326,62 @@ class Speakers:
         return whole(got[gone:])
 
     def theirs(self, began, ended):
-        """Was what the microphone heard in that time nothing but the loudspeaker?"""
+        """Was what the microphone heard in that time nothing but the loudspeaker? None: something played, and too much of it is forgotten or never came, so nobody can tell."""
+        return self.same(began, ended)
+
+    def surely(self, began, ended):
+        """The same, asked for a stop: his has to count over a loud video too, so here there may be no doubt at all."""
+        return self.same(began, ended, True)
+
+    def same(self, began, ended, sure=False):
         if not self.on or ended - self.sounding > 2:
             return False
         end = int(ended * RATE / HOP) + 2
-        first, until = max(min(int(began * RATE / HOP) - 2, end - 24), end - KEEP + LATEST + 20), time.perf_counter() + WAIT
-        while self.on and self.loud.at < end - (self.path or [0])[0] - 6 and time.perf_counter() < until:         # on a busy PC what it plays is handed over late, and until then a video would pass for him
-            time.sleep(.01)
+        first = max(min(int(began * RATE / HOP) - 2, end - 24), end - KEEP + LATEST + 20)
+        self.wait(end, WAIT / 4 if sure else WAIT)          # a stop does not wait for long
         with self.lock:
-            came = self.loud.at + (self.path or [0])[0]
+            late = (self.path or [0])[0]
+            came, gaps = self.loud.at + late, self.loud.lost[np.arange(first - late - 30, end) % KEEP].any()
             mic, loud = self.mic.last(first, end), ringing(self.loud.last(first - LATEST - 9, end))[9:]
-            mic[self.loud.lost[(np.arange(first, end) - (self.path or [0])[0]) % KEEP]] = 0        # nobody knows what played then, so that moment says nothing
+            mic[self.loud.lost[(np.arange(first, end) - late) % KEEP]] = 0        # nobody knows what played then, so that moment says nothing
             mic[np.arange(first, end) >= came] = 0          # nor what is still on its way
-        if not mic.any() or not loud.any():
-            return False
-        if len(mic) < 160:
-            return echo(mic, loud)
-        # A word or two of his are easily lost in a long piece of a video, so that is looked at second by second
+            gone = first < max(self.mic.at, self.loud.at + LATEST) - KEEP
+        no = None if gone or not mic.any() else False
+        if not mic.any() or not loud.any() or sure and came < end - 8:
+            return no
         full = .1 * np.percentile(mic.sum(1), 95)
+        if len(mic) < 160:
+            alike = echo(mic, loud, sure)
+            if alike or sure or not gaps:
+                return bool(alike) or no
+            # On a busy PC a piece of what it played is lost, and until its clock is right again the rest does not fit in one go. So a word at a time, and three of four are enough
+            parts = [echo(mic[i:i + 24], loud[i:i + 24 + LATEST]) for i in {*range(0, len(mic) - 24, 8), len(mic) - 24} if mic[i:i + 24].sum(1).max() > full]
+            return sum(map(bool, parts)) >= .75 * len(parts) > 0 or no
+        # A word or two of his are easily lost in a long piece of a video, so that is looked at second by second
         parts = [(mic[i:i + 64], loud[i:i + 64 + LATEST]) for i in range(0, len(mic) - 63, 32)]
-        return all(echo(m, l) for m, l in parts if m.sum(1).max() > full)
+        return all(echo(m, l, sure) for m, l in parts if m.sum(1).max() > full) or no
+
+    def wait(self, end, most=WAIT):
+        """On a busy PC what it plays is handed over late, and until then a video would pass for him."""
+        until = time.perf_counter() + most
+        while self.on and self.loud.at < end - (self.path or [0])[0] - 6 and time.perf_counter() < until:
+            time.sleep(.01)
+
+    def above(self, began, ended):
+        """Was somebody clearly louder at the microphone than what this PC played then? Nothing if that cannot be told."""
+        if not self.on or ended - self.sounding > 2:       # nothing plays here: it may come out of a television
+            return None
+        first, end = int(began * RATE / HOP), int(ended * RATE / HOP) + 2
+        self.wait(end)
+        with self.lock:
+            if not self.path:                   # headphones: it has played for a while, and none of it came to the microphone
+                return True if (self.loud.last(self.loud.at - KEEP, self.loud.at).sum(1) > 1e-6).sum() > 300 else None
+            late, share = self.path
+            if self.loud.at < end - late - 6 or self.loud.lost[np.arange(first - late, end - late) % KEEP].any():
+                return None                     # nobody knows what played then
+            size, theirs = self.mic.last(first, end).sum(1), ringing(self.loud.last(first - late - 9, end - late))[9:] @ share
+        talks = size > .1 * np.percentile(size, 95)
+        return bool((talks & (size > MORE * theirs)).sum() > .4 * talks.sum())
 
     def others(self, back=8.0):
         """Could somebody be heard from this PC in the last seconds? People stop between two sentences, so it takes a while until nobody can."""

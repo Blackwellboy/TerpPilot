@@ -1,0 +1,67 @@
+# From its own source code. An address without /u/NUMBER opens the account that was used last.
+name = "Proton Mail"
+says = ["proton mail", "protonmail"]
+exe = ["proton mail.exe"]
+site = ["mail.proton.me"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/ProtonMail/WebClients/main/packages/shared/lib/shortcuts/mail.ts",
+  "https://raw.githubusercontent.com/ProtonMail/WebClients/main/packages/shared/lib/mail/constants.ts",
+  "https://raw.githubusercontent.com/ProtonMail/WebClients/main/packages/mail-composer/src/hooks/composer/useComposerHotkeys.tsx",
+  "https://raw.githubusercontent.com/ProtonMail/WebClients/main/applications/mail/src/app/helpers/mailboxUrl.ts",
+  "https://raw.githubusercontent.com/ProtonMail/WebClients/main/applications/mail/src/app/components/header/search/AdvancedSearch.tsx",
+  "https://raw.githubusercontent.com/ProtonMail/WebClients/main/packages/account/bootstrap/index.ts",
+  "https://raw.githubusercontent.com/ProtonMail/WebClients/main/applications/inbox-desktop/src/utils/protocol/default_mailto_windows.test.ts",
+]
+note = "In the address, /u/NUMBER is the account: keep it. After it comes the folder and then the filters, joined with &: /all-mail#keyword=WORDS&from=ADDRESS, or #filter=unread, #filter=has-file. While writing, ctrl+enter sends at once, ctrl+alt+backspace throws the draft away. In the list single letters act on the selected mail: t is trash, s is spam, a is archive. So click a field before typing."
+
+[[place]]
+say = ["inbox"]
+url = "https://mail.proton.me/inbox"
+
+[[place]]
+say = ["unread", "unread mail", "unread emails", "unread messages"]
+url = "https://mail.proton.me/inbox#filter=unread"
+
+[[place]]
+say = ["drafts", "drafts folder"]
+url = "https://mail.proton.me/drafts"
+
+[[place]]
+say = ["sent mail", "sent messages", "sent folder"]
+url = "https://mail.proton.me/sent"
+
+[[place]]
+say = ["starred", "starred messages", "starred mail"]
+url = "https://mail.proton.me/starred"
+
+[[place]]
+say = ["scheduled", "scheduled messages"]
+url = "https://mail.proton.me/scheduled"
+
+[[place]]
+say = ["snoozed", "snoozed messages"]
+url = "https://mail.proton.me/snoozed"
+
+[[place]]
+say = ["all mail"]
+url = "https://mail.proton.me/all-mail"
+
+[[place]]
+say = ["spam", "spam folder"]
+url = "https://mail.proton.me/spam"
+
+[[find]]
+say = ["mail", "mails", "email", "emails", "messages"]
+main = true
+url = "https://mail.proton.me/all-mail#keyword={}"
+
+[[do]]
+say = ["set an expiration time", "add an expiration time", "make this email expire"]
+keys = "ctrl+shift+x"
+told = "Opened the expiration time of this message"
+
+[[do]]
+say = ["password protect this email", "put a password on this email", "encrypt this email with a password"]
+keys = "ctrl+shift+e"
+told = "Opened the password for this message"

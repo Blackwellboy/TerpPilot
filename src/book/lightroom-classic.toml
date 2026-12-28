@@ -1,0 +1,63 @@
+# Only Lightroom Classic. The newer cloud app that is called just Lightroom is another program with other keys.
+name = "Lightroom Classic"
+exe = ["lightroom.exe"]
+tried = false
+sources = ["https://helpx.adobe.com/lightroom-classic/desktop/introduction-to-lightroom-classic/keyboard-shortcuts.html"]
+note = "Letters and digits alone are commands too, so click into a field before typing. Traps: ctrl+shift+r resets all settings of the photo, ctrl+shift+b empties the Quick Collection, and ctrl+alt+shift+e exports at once with the previous settings. Auto tone and auto white balance need the Develop module, a new collection the Library module. If photos seem to be missing, a filter may be on: ctrl+l switches the filters."
+
+[[do]]
+say = ["go to the library module", "open the library module", "switch to the library module"]
+keys = "ctrl+alt+1"
+told = "Opened the library module"
+
+[[do]]
+say = ["go to the develop module", "open the develop module", "switch to the develop module"]
+keys = "ctrl+alt+2"
+told = "Opened the develop module"
+
+[[do]]
+say = ["go to the map module", "open the map module", "switch to the map module"]
+keys = "ctrl+alt+3"
+told = "Opened the map module"
+
+[[do]]
+say = ["go to the print module", "open the print module", "switch to the print module"]
+keys = "ctrl+alt+6"
+told = "Opened the print module"
+
+[[do]]
+say = ["import photos", "import my photos", "import new photos"]
+keys = "ctrl+shift+i"
+told = "Opened the import window"
+
+[[do]]
+say = ["export this photo", "export these photos", "export the selected photos"]
+keys = "ctrl+shift+e"
+told = "Opened the export window"
+
+[[do]]
+say = ["create a new collection", "make a new collection"]
+keys = "ctrl+n"
+told = "Opened the new collection window"
+
+[[do]]
+say = ["toggle the filters", "toggle the library filters"]
+keys = "ctrl+l"
+told = "Switched the filters"
+toggle = true
+
+[[do]]
+say = ["auto tone this photo", "use auto tone", "apply auto tone"]
+keys = "ctrl+u"
+told = "Applied auto tone"
+
+[[do]]
+say = ["use auto white balance", "apply auto white balance"]
+keys = "ctrl+shift+u"
+told = "Applied auto white balance"
+
+[[do]]
+say = ["toggle the filmstrip", "switch the filmstrip"]
+keys = "f6"
+told = "Switched the filmstrip"
+toggle = true

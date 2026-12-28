@@ -1,0 +1,156 @@
+package terp.core
+
+import java.text.Normalizer
+import java.text.Normalizer.Form.*
+
+/** Comparing what was said with what stands on the screen. No model. */
+object Words {
+    private val accents = Regex("""[\u0300-\u036f]+""")
+    private val word = Regex("""[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:'[\p{L}\p{N}\p{M}]+)*""")
+
+    /** Keep apostrophes in words like "don't", and vowel signs in scripts like Hindi. */
+    fun clean(s: String): List<String> {
+        val letters = Normalizer.normalize(s, NFKD).lowercase().replace('’', '\'')
+        val plain = Normalizer.normalize(accents.replace(letters, ""), NFC)
+        return word.findAll(plain).map { it.value }.toList()
+    }
+
+    fun joined(s: String): String = clean(s).joinToString(" ")
+
+    private val polite = Regex("""^(?:(?:hey|terp|terppilot|ok|okay|and|so|please) )*(?:can|could|would|will) you\b""")
+    private val asks = Regex(
+        """\b(?:tell (?:me|us)|what|what's|which|who|who's|when|where|why|how|read|explain|summari[sz]e|sum up|short version|tldr|describe|check|is there|are there|do i|did|let me know|find out|look up|count)\b"""
+    )
+
+    /** "Could you press Back?" is a polite command. */
+    fun wantsWords(goal: String): Boolean {
+        val said = joined(goal)
+        return asks.containsMatchIn(said) || ('?' in goal || '？' in goal) && !polite.containsMatchIn(said)
+    }
+
+    private val counted = setOf("like", "likes", "inbox", "messages", "notifications", "comments", "alerts", "updates")
+    private val count = Regex("""\d+[kmb]?(?: (?:unread|new|items?|messages?|notifications?))?""")
+    private val status = Regex("""online|offline|away|busy|unread|\d+ (?:unread|new)""")
+
+    private fun hasBadgeOrStatus(label: String, full: String, want: String): Boolean {
+        if (!full.startsWith("$want ")) return false
+        val tail = full.substring(want.length + 1)
+        if (want in counted && count.matches(tail)) return true
+        if (!status.matches(tail)) return false
+        val split = if (label.trimEnd().endsWith(')')) '(' else ','
+        return joined(label.substringBeforeLast(split)) == want
+    }
+
+    /** An exact name wins. A count or a status after a name may change. */
+    fun find(name: String, rows: List<Row>): List<Row> {
+        val want = joined(name)
+        if (want.isEmpty()) return emptyList()
+        val exact = mutableListOf<Row>()
+        val qualified = mutableListOf<Row>()
+        for (row in rows) {
+            if (!row.enabled || !row.kind.pressable || row.secret) continue
+            val label = row.label.ifBlank { row.hint }
+            val full = joined(label)
+            if (full == want) exact += row
+            else if (hasBadgeOrStatus(label, full, want)) qualified += row
+        }
+        return exact.ifEmpty { qualified }
+    }
+
+    private val genericSegments = setOf(
+        "com", "org", "net", "io", "co", "app", "apps", "android", "mobile",
+        "free", "pro", "lite", "go", "hd", "my", "the", "new", "old", "open"
+    )
+    private val lockedSpace = Regex("""\b(?:locked folder|private space|secure folder)\b""")
+
+    private fun compact(words: List<String>) = words.joinToString("").replace("'", "")
+
+    private fun compact(name: String): String {
+        val want = joined(name)
+        return if (want == "spot if i") "spotify" else want.replace(" ", "").replace("'", "")
+    }
+
+    private fun packSegments(pack: String) =
+        pack.lowercase().split('.').filter { it.length >= 3 && it !in genericSegments }
+
+    private fun resolve(matches: List<AppInfo>): List<AppInfo> {
+        if (matches.size <= 1) return matches
+        return matches.filter { it.preferred }.singleOrNull()?.let(::listOf) ?: matches
+    }
+
+    /** All installed apps matching [name], preferring the phone's default when names tie. */
+    fun apps(name: String, apps: List<AppInfo>): List<AppInfo> {
+        val want = joined(name)
+        if (want.isEmpty()) return emptyList()
+        val pack = name.trim()
+        val byPack = apps.filter { it.pack == pack }
+        if (byPack.isNotEmpty()) return byPack
+        val key = compact(name)
+        val exact = apps.filter { compact(it.name) == key }
+        if (exact.isNotEmpty()) return resolve(exact)
+        // A unique one-word prefix ("Samsung Notes" -> "Notes", "My Files" -> "Files").
+        val suffixed = apps.filter {
+            val words = clean(it.name)
+            words.size >= 2 && compact(words.drop(1)) == key
+        }
+        if (suffixed.isNotEmpty()) return resolve(suffixed)
+        // A spoken maker prefix ("Google Calculator", "Samsung Messages") matched against package segments.
+        val parts = clean(name)
+        if (parts.size >= 2) {
+            val maker = parts.first()
+            if (maker.length >= 3 && maker !in genericSegments) {
+                val tail = compact(parts.drop(1))
+                val byMaker = apps.filter { compact(it.name) == tail && maker in packSegments(it.pack) }
+                if (byMaker.isNotEmpty()) return resolve(byMaker)
+            }
+        }
+        return emptyList()
+    }
+
+    /** Speech recognition often changes where the spaces in an app name go. */
+    fun app(name: String, apps: List<AppInfo>): AppInfo? = apps(name, apps).singleOrNull()
+
+    /** Password managers and locked spaces stay with the user to open. */
+    fun vault(name: String, apps: List<AppInfo> = emptyList()): String? {
+        val raw = name.trim()
+        if (raw.isEmpty()) return null
+        val hits = apps(raw, apps)
+        val hit = hits.singleOrNull()
+        val label = hit?.name ?: raw
+        val pack = hit?.pack ?: if ('.' in raw && ' ' !in raw) raw else ""
+        val covered = hits.any { Vaults.app(it.pack, it.name) || lockedSpace.containsMatchIn(joined(it.name)) } ||
+            Vaults.app(pack, label) || lockedSpace.containsMatchIn(joined(label))
+        if (!covered) return null
+        val display = if (hit == null && '.' in raw && ' ' !in raw) "that app" else label
+        return "Open $display yourself. I stay out of passwords and private spaces."
+    }
+
+    /** Installed voice or audio recorder apps, excluding screen, call or video recorders. */
+    fun recorder(apps: List<AppInfo>): List<AppInfo> {
+        for (name in listOf("voice recorder", "sound recorder", "audio recorder", "recorder")) {
+            val hits = apps(name, apps).filterNot {
+                val w = clean(it.name)
+                "screen" in w || "call" in w || "video" in w
+            }
+            if (hits.isNotEmpty()) return hits
+        }
+        return emptyList()
+    }
+
+    /** Plain question when two or more apps match and no phone default breaks the tie. */
+    fun clarify(matches: List<AppInfo>): String? {
+        if (matches.size < 2) return null
+        val distinct = matches.map { it.name }.distinct()
+        if (distinct.size == matches.size) {
+            val options = distinct.dropLast(1).joinToString(", ") + " or " + distinct.last()
+            return "Which one should I open: $options?"
+        }
+        val owners = matches.map { packSegments(it.pack).firstOrNull()?.takeIf { seg -> seg.length >= 4 } }
+        if (owners.all { it != null } && owners.distinct().size == matches.size) {
+            val named = matches.zip(owners).map { (app, owner) -> "${owner!!.capital} ${app.name}" }
+            val options = named.dropLast(1).joinToString(", ") + " or " + named.last()
+            return "Which ${matches.first().name} should I open: $options?"
+        }
+        return "There is more than one ${matches.first().name} app on this phone. Which one should I open?"
+    }
+}

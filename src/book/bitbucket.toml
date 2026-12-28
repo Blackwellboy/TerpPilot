@@ -1,0 +1,15 @@
+name = "Bitbucket"
+says = ["bitbucket", "bit bucket"]
+site = ["bitbucket.org"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://raw.githubusercontent.com/raycast/extensions/main/extensions/bitbucket/src/components/pullRequests/pullRequestDetail.tsx",
+  "https://raw.githubusercontent.com/raycast/extensions/main/extensions/bitbucket/src/notifications.tsx",
+]
+note = "bitbucket.org/WORKSPACE/REPO is a repository, with /pull-requests/NUMBER behind it one pull request. bitbucket.org/WORKSPACE/workspace/pull-requests has all of a workspace."
+
+[[find]]
+main = true
+say = ["repositories", "repos"]
+url = "https://bitbucket.org/repo/all/?name={}"

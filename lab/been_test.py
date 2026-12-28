@@ -50,11 +50,6 @@ for goal in SHUT: check(f"a tab was closed, and that is what he wanted: {goal}",
 for goal in ("close my account", "close the deal with Sam", "close this tab and delete the file"): check(f"a closed tab does not prove it: {goal}", not L.only_goes(goal))
 L.steps = []
 for goal in SHUT: check(f"no tab was closed: {goal}", not L.only_goes(goal))
-HOLE = ("https://en.wikipedia.org/wiki/Black_hole", "Black hole - Wikipedia"); GO_ON = "Go to Wikipedia and look up black holes"         # the article was open in a tab already, so nothing changed
-for goal, at, steps, want in ((GO_ON, HOLE, 1, True), ("open Wikipedia and show me the article about black holes", HOLE, 1, True), (GO_ON, ("https://en.wikipedia.org/wiki/Main_Page", "Wikipedia"), 1, False), ("Go to Wikipedia and look up white dwarfs", HOLE, 1, False), (GO_ON, HOLE, 2, False),
-                              ("Go to Wikipedia and edit black holes", HOLE, 1, False), ("Go to Wikipedia and look up black holes and delete my account", HOLE, 1, False), ("Go to Wikipedia and tell me about black holes", HOLE, 1, False), (GO_ON, ("https://en.wikipedia.org/search?q=black+holes", "Search - Wikipedia"), 1, False)):
-    L.steps, L.sound, L.window = [dict(do="click")] * steps, (1, 1, 1), NS(url=at[0], title=at[1]); check(f"{'open already, and that is it' if want else 'not proven by what was open'}: {goal} ({at[1]}, {steps} pressed)", L.there(goal) is want)
-L.steps, L.sound, L.window = [], (0, 0, 0), None
 
 
 # ---- "click the second video", and at that moment an advert slides in where it lies
@@ -69,10 +64,18 @@ class Link:                                     # what the browser gives for a l
     def QueryInterface(s, _): return s
     def Invoke(s): did.append("its link")
 for name, at, value, now, want in (("a video", LIST, ONE, ONE, "its link"), ("the row is an advert by now", LIST, ONE, "https://ads.example/click", ONE), ("the row has gone", LIST, ONE, None, ONE), ("a channel", LIST, "https://www.youtube.com/@somebody", "x", "the place"), ("a video on another page", "https://news.example", ONE, ONE, "the place")):
-    did, p = [], web.Page.__new__(web.Page); p.url, p.stir, p.reach, p.tap, p.visit = at, lambda: None, lambda r: (1, 1), lambda *a: did.append("the place"), did.append
+    did, p = [], web.Page.__new__(web.Page); p.url, p.stir, p.reach, p.tap, p.visit = at, lambda: None, lambda r: (1, 1), lambda *a: did.append("the place"), lambda url, still=None: did.append(url)
+    p.staying, p.still_there = lambda: None, lambda: True
     p.click(dict(web=True, role="Hyperlink", value=value, label="x", el=Link(now))); check(f"{name}: pressed by {'its address' if want == ONE else want}", did == [want], did)
 code = Path(pilot.__file__).read_text("utf-8"); taps = [m.start() for m in __import__("re").finditer(r"page\.tap\(\*spot\)", code)]
 check("nothing on a page is pressed by its place before it was tried by its link", all('"video"' in code[at - 260:at] or "button[0]" in code[at - 260:at] for at in taps) and len(taps) == 3, len(taps))
+HOLE = ("https://en.wikipedia.org/wiki/Black_hole", "Black hole - Wikipedia"); GO_ON = "Go to Wikipedia and look up black holes"         # the article was open in a tab already, so nothing changed
+for goal, at, steps, want in ((GO_ON, HOLE, 1, True), ("open Wikipedia and show me the article about black holes", HOLE, 1, True), (GO_ON, ("https://en.wikipedia.org/wiki/Main_Page", "Wikipedia"), 1, False), ("Go to Wikipedia and look up white dwarfs", HOLE, 1, False), (GO_ON, HOLE, 2, False),
+                              ("Go to Google and look up the weather in Berlin", ("https://www.google.com/search?q=weather+munich", "weather munich - Google Search"), 1, False), ("Go to YouTube and open the video on Mars", ("https://www.youtube.com/watch?v=x", "Funny cat video - YouTube"), 1, False),
+                              ("Go to Google and look up the weather in Berlin", ("https://www.google.com/search?q=weather+berlin", "weather berlin - Google Search"), 1, True), ("open a new tab and look up black holes on Wikipedia", HOLE, 1, True),
+                              ("Go to Wikipedia and edit black holes", HOLE, 1, False), ("Go to Wikipedia and look up black holes and delete my account", HOLE, 1, False), ("Go to Wikipedia and tell me about black holes", HOLE, 1, False), (GO_ON, ("https://en.wikipedia.org/search?q=black+holes", "Search - Wikipedia"), 1, False)):
+    L.steps, L.sound, L.window = [dict(do="click")] * steps, (1, 1, 1), NS(url=at[0], title=at[1]); check(f"{'open already, and that is it' if want else 'not proven by what was open'}: {goal} ({at[1]}, {steps} pressed)", L.there(goal) is want)
+L.steps, L.sound, L.window = [], (0, 0, 0), None
 
 
 # ---- "I'm back, open the calculator": on hold only this PC hears him, so the rest of the sentence has to come from here
@@ -91,10 +94,11 @@ for said, want in (("Be quiet.", "hush"), ("shut up and listen", "hush"), ("be q
                    ("be quiet if you can, I'm on the phone", "hush"), ("Be quiet if you can, thanks.", "hush"), ("be quiet if you can, thank you", "hush"), ("be quiet if you can until I'm back", "hush"), ("be quiet if you want to save the battery", None),
                    ("Be quiet if you can tonight when the baby is asleep", None), ("be quiet tonight when the film starts", None), ("be quiet if you can when I start recording", None), ("be quiet today", "hush"), ("be quiet for me please", "hush"), ("be quiet for me if you can after nine", None), ("be quiet in ten minutes", None), ("be quiet tomorrow", None), ("be quiet in here", "hush"),
                    ("be quiet if possible", "hush"), ("be quiet if possible when I'm on air", None), ("be quiet for ten minutes if you can once the call starts", None), ("Be quiet if you can as the movie starts", None), ("be quiet as the show begins", None), ("Be quiet for ten minutes, as my presentation starts in five minutes and I need to prepare.", "hush"), ("Be quiet, as the movie starts soon", "hush"),
-                   ("Be quiet for ten minutes. After the meeting.", None), ("Be quiet for ten minutes. When does the movie start?", "hush"), ("Be quiet for ten minutes. When does the movie start", "hush"), ("Be quiet for ten minutes. When the movie starts.", None), ("Be quiet. In Chrome open YouTube.", "hush"), ("Be quiet. At what time is dinner?", "hush"), ("Shut up. After the meeting I'll call you.", "hush"), ("Be quiet. When I'm in a game.", None), ("Be quiet. Tomorrow.", None), ("Shut up. Tomorrow we talk about it.", "hush"), ("Be quiet. After that I need you again.", "hush"), ("be quiet if you can as I'm on the phone", "hush"),
+                   ("Be quiet for ten minutes. After the meeting.", None), ("Be quiet for ten minutes. When does the movie start?", "hush"), ("Be quiet for ten minutes. When does the movie start", "hush"), ("Be quiet for ten minutes. When the movie starts.", None), ("Be quiet for ten minutes. When Will calls.", None), ("Be quiet for ten minutes. When will he call.", "hush"), ("Be quiet for ten minutes. When will this end?", "hush"), ("Be quiet for ten minutes. After the meeting, please?", None), ("Be quiet. In Chrome open YouTube.", "hush"), ("Be quiet. At what time is dinner?", "hush"), ("Shut up. After the meeting I'll call you.", "hush"), ("Be quiet. When I'm in a game.", None), ("Be quiet. Tomorrow.", None), ("Shut up. Tomorrow we talk about it.", "hush"), ("Be quiet. After that I need you again.", "hush"), ("be quiet if you can as I'm on the phone", "hush"),
                    ("Be quiet for ten minutes. Tomorrow is going to be busy.", "hush"), ("Shut up. When I need you I'll call you.", "hush"), ("Okay. Stop talking! If somebody calls, I'll take it.", "hush"), ("Be quiet when I'm in a game. Tomorrow I play again.", None), ("Be quiet for ten minutes tomorrow. I have a call.", None), ("Be quiet at 8 p.m. Tomorrow too.", None)):
     check(f"{'quiet now' if want else 'not now, that is for later'}: {said}", words.mode(said) == want, words.mode(said))
 for said, want in (("Be quiet for ten minutes.", 600), ("keep quiet for the next twenty minutes please", 1200), ("Shut up for an hour and a half", 5400), ("be quiet for a second", 1), ("be quiet for now", None), ("be quiet", None), ("Be quiet for 1.5 minutes.", 90), ("be quiet for half a minute", 30), ("be quiet for a couple of minutes", 120), ("be quiet for a few minutes please", 300), ("be quiet for a quarter of an hour", 900),
+                   ("Be quiet for, um, ten minutes.", 600), ("Be quiet for uh ten minutes", 600), ("Be, um, quiet for ten minutes", 600),
                    ("be quiet for five to ten minutes", 600), ("be quiet for half an hour", 1800), ("be quiet for thirty minutes to one hour", 3600), ("be quiet for half an hour or an hour", 3600), ("be quiet for an hour or two", 7200), ("be quiet for an hour or so", 3600), ("be quiet for 1,000 seconds", 1000),
                    ("be quiet for 48 hours", 172800), ("Be quiet for ten minutes, thank you.", 600), ("be quiet for ten minutes if you can, thanks", 600), ("be quiet for ten minutes, I have to call the bank before it closes", 600), ("be quiet if you can for ten minutes", 600), ("be quiet please for ten minutes until I'm done", 600),
                    ("be quiet, I have been working for ten hours", None), ("be quiet, I need to think for five minutes", None), ("set a timer for ten minutes", None), ("be quiet for 90 seconds", 90),
@@ -123,6 +127,9 @@ def dictates(ends): c.moded("be quiet for a short while", "here"); c.before_it, 
 c.mode = ""; check("he dictates meanwhile, and it is quiet again after that", dictates(.1) == "hush", lines); time.sleep(.4); check("  until the time is over", c.mode == "", lines)
 c.mode = ""; check("the time is over while he dictates: it stays as it is until he is done, and then it talks", dictates(.5) == "" and lines[-1] == ("", "Typed it"), lines)
 c.mode = ""; c.moded("be quiet", "here"); c.before_it = c.mode; moved("dictate"); c.dictated("Typed it"); check("quiet without an end is still quiet after it", c.mode == "hush", lines)
+for said in ("Be quiet until I say otherwise.", "Be quiet until I say otherwise, thanks.", "Be quiet from now on, thank you."):
+    c.mode = ""; c.moded("be quiet for a long while", "here"); first = c.quiet_till; c.moded(said, "here"); c.talk_again(first)
+    check(f"quiet even after the old time: {said}", c.mode == "hush" and c.quiet_till is None, lines)
 reflex.quiet_for = was
 check("he still talks to somebody else: nothing is passed on", after("open the window please, it is hot in here") == (True, "hold", []), after("open the window please, it is hot in here"))
 for said in ("Back when I was a kid we had no phones.", "Back in 2019 we went to the coast.", "Back to you, Marlo.", "Go ahead and take it, I don't need it.", "Go ahead.", "Go on, tell me what she said.", "Continue.", "You there?",
@@ -141,6 +148,36 @@ check("however he says that he is back, it counts, and what follows is passed on
 check("the voice service heard it as well: it passes the rest on itself", after("I'm back, open the calculator.", "voice") == (True, "", []))
 for said in ("Turb, I'm back.", "Terb?", "hey turb"): check(f"the name, misheard: {said}", words.names(said).casefold().startswith(("terp", "hey terp")) and after(words.names(said))[1] == "", words.names(said))
 check("a tarp and the turf stay what they are", words.names("Put the tarp on the turf.") == "Put the tarp on the turf.")
+
+
+# ---- falling silent, going deaf, typing along and hanging up: only when he means it, and always a way out
+def turned(said, opening=None):
+    c = Call(); c.mode, c.active, c.pending, c.terppilot, c.dictate, c.no_ears, c.dictation, c.state, c.wake, c.host = "", None, None, NS(roll=NS(on=False)), lambda first="": opening.append(first) if opening is not None else None, lambda: None, NS(add=c.did.append), "live", None, NS(addons={})
+    return c.moded(said, "here") and c.mode or ""
+app.held.on = lambda: False
+opening = []
+check("the opening words go to dictation once", turned("Type what I say. Hello John.", opening) == "dictate" and opening == ["Hello John."], opening)
+for mode, all_ in dict(hush=("Um, be quiet please.", "Turn on quiet mode.", "Shut the hell up.", "Don't talk to me right now.", "Be quiet, my boss is calling.", "Hush, the baby's asleep.", "Quiet mode for the next hour."),
+                       hold=("Hold on.", "Sorry, one second.", "Hold on, he's calling me.", "Hang on, let me grab a coffee.", "Hold on bro, I gotta answer this.", "Give me a couple of minutes.", "I'll be right back.", "Stop listening for a minute."),
+                       dictate=("Um, start dictating.", "Turn on dictation.", "Dictation.", "Dictation mode, please.", "Start typing what I say.", "Just type everything I say till I say done.")).items():
+    for said in all_: check(f"{mode}: {said}", turned(said) == mode, turned(said))
+for said in ("Be quiet if you can.", "Be quiet in here.", "Be, um, quiet.", "Be quiet. When I need you, I will call you.", "Be quiet. As soon as you can.", "Be quiet. Unless it's urgent."): check(f"hush: {said}", turned(said) == "hush", turned(said))
+for said in ("Hold on, my game crashed.", "Give me a sec, I'm healing."): check(f"hold: {said}", turned(said) == "hold", turned(said))
+for said in ("Hold on, this is the wrong file.", "Hold on, I want you to click the blue button.", "Wait a second, this isn't the page I asked for.", "Hold on, just open Spotify.", "Hold on, my file is gone.", "Hold on, the phone number is wrong.", "Hang on, let me rephrase that, open the other folder.",
+             "Stop talking so fast.", "Stop talking in Spanish.", "Don't say anything to Marlo about the party.", "Be quiet when I'm on a call.", "Be quiet. As soon as the meeting starts.", "Shut up, no way!", "Silent mode on my phone is broken.", "Hush money trial news, open that.",
+             "Dictation is not working.", "Dictation off.", "Start dictation later, first open Word.", "Take a dictionary and look up ubiquitous.", "Silent mode off.", "Turn quiet mode off."):
+    check(f"he goes on talking to it, so nothing is switched: {said}", turned(said) == "", turned(said))
+check("while it talks it still falls quiet for these", all(map(words.quiets, ("Hold on, my file is gone.", "Stop talking so fast.", "Don't say anything to Marlo."))))
+for said in ("Silent mode off.", "Turn the quiet mode off, please.", "Exit quiet mode.", "Stop being quiet.", "You don't have to be quiet anymore.", "Talk again."): check(f"it may talk again: {said}", words.mode(said) == "loud", words.mode(said))
+for said in ("Okay, sorry about that, I'm back.", "Yeah, I'm back.", "Thanks for waiting, I'm back.", "Um, I'm back.", "Hello Terp?", "You can listen again."): check(f"he is back: {said}", words.returns(said))
+for said in ("Yeah, I'm back in town next week.", "Thanks for waiting, come in.", "You can listen to it again.", "You don't have to be quiet, they're awake.", "Hello, who is this?"): check(f"to somebody else: {said}", not words.returns(said))
+said_ = lambda rule, text: bool(rule.match(" ".join(words.clean(text))))
+for said in ("Stop dictating, please.", "Turn dictation off.", "Exit dictation.", "Okay, stop.", "Done, thanks.", "That's it, I'm done.", "I am finished.", "You can stop typing now."): check(f"the dictation ends: {said}", said_(words.DONE, said))
+for said in ("I'm done with him.", "Okay, stop the car.", "Done deal.", "Stop typing in the chat.", "That's all we need for Monday."): check(f"that is text: {said}", not said_(words.DONE, said))
+check("the last sentence goes, however politely", all(said_(words.SCRATCH, x) for x in ("Scratch that, please.", "Sorry, delete the last sentence.", "Strike that.")) and not any(said_(words.SCRATCH, x) for x in ("Can you delete that?", "Strike that balance.", "Forget the last one was red.")))
+for said, want in (("Let me dictate an email to Priya.", ""), ("Let me dictate an email to Priya: dear Priya, thank you.", "dear Priya, thank you."), ("Type what I say: dear Anna, thank you.", "dear Anna, thank you.")): check(f"what is typed of: {said}", words.behind(said) == want, words.behind(said))
+for said in ("No, that's all, bye.", "Um, goodbye.", "Thanks for your help, bye.", "Bye for now.", "Goodnight, Terp."): check(f"he hangs up: {said}", words.is_goodbye(said))
+for said in ("No, don't hang up yet.", "Thanks for your help.", "Nothing else for now.", "Goodnight Moon.", "Yeah, bye.", "See you tomorrow."): check(f"no end of the call: {said}", not words.is_goodbye(said))
 
 
 # ---- "Go back" and then "play this one": the going back was still under way, took the page away again, and it said the song was playing
@@ -219,6 +256,19 @@ closes = lambda said: (r := reflex.find(said, NS(at=dict(window_id=9), url="", t
 for said, want in (("close Notepad++", 2), ("close Notepad", 1), ("Close notepad plus plus.", 2)): check(f"{said} closes window {want}", closes(said) == want, closes(said))
 now[:] = both[:1]; check("close Notepad++ with only Notepad open: nothing is closed", not closes("close Notepad++"), closes("close Notepad++"))
 now[:] = both[1:]; check("and the other way round", not closes("close Notepad"), closes("close Notepad"))
+# ---- apps with names in other alphabets: each one was called nothing, so all of them were the same one, and none could be opened
+E = desktop.Desktop.__new__(desktop.Desktop); there = [dict(window_id=1, app_name="WeChat.exe", title="文件传输助手")]; began = []
+E.windows, E.listed, E.apps, E.front, E.front_of = lambda age=2: there, ([], [], 0.0), None, None, lambda x: x["title"]
+E.hands = NS(call=lambda *a: dict(ok=True, data=dict(apps=[dict(name=n, launch_path=n) for n in ("Блокнот", "Калькулятор", "微信", "Paint")])))
+E.start = lambda path: (began.append(path), there.append(dict(window_id=len(there) + 1, app_name="app.exe", title=f"1 - {path}")))
+check("other alphabets: every app keeps its own name", len(E.installed()) == 4 and E.has("Блокнот") and not E.has("网易云音乐") and E.running("微信") is None, list(E.installed()))
+def opens(name):
+    try: return E.open(name)
+    except desktop.Stop as e: return e
+got = [opens(n) for n in ("Калькулятор", "блокнот", "微信")]; check("other alphabets: and is opened by it", got == ["1 - Калькулятор", "1 - Блокнот", "1 - 微信"] and began == ["Калькулятор", "Блокнот", "微信"], got)
+E.apps["editor 2026"] = dict(name="Editor 2026", launch_path="Editor 2026")
+E.hands.call = lambda *a, apps=list(E.apps.values()): dict(ok=True, data=dict(apps=apps))     # a miss refreshes the list of installed apps
+check("an app of another year stays closed", isinstance(opens("Editor 2025"), desktop.Stop) and "Editor 2026" not in began and opens("Editr 2026") == "1 - Editor 2026", began)
 import privacy
 kept = privacy.Names(); kept.list, kept.tests = ["Notepad++"], [("Notepad++", *kept.test("Notepad++"))]; kept.all = lambda: kept.list
 check("private: Notepad++, by its program and by its title, and not Notepad", kept.hides("notepad++.exe") and kept.hides(title="new 1 - Notepad++") and not kept.hides("notepad.exe", "new 1 - Notepad"), kept.tests)
@@ -242,7 +292,7 @@ def run(goal, steps, say, quick=0, slow=False):
         if not left[0]: return None
         left[0] -= 1; M.steps.append(dict(do="go", ms=1)); return dict(status="done", quick=True, say="")
     def act(step, w, meant=None):               # what the real one keeps of a press
-        M.landed(); M.leads = object.__new__(proof.Press); M.leads.url = w.url
+        M.landed(); M.leads = object.__new__(proof.Press); M.leads.url, M.leads.rows, M.leads.step, M.leads.name = w.url, {}, {}, ""
         to = leads.pop(0) or w.url; M.steps.append(dict(step, ms=1))
         if slow: w.steady = lambda: setattr(w, "url", to)
         else: w.url = to
@@ -278,15 +328,15 @@ class Bar:
     def GetCurrentPropertyValue(s, what): return s.text
 def visits(url, loads=(), after=None, title_after=None):
     """loads: is it loading, look after look. Gives how it ended and how long it took."""
-    bar, left = Bar(), list(loads); p = pages.Page.__new__(pages.Page); p.__dict__.update(at=dict(window_id=1), url="https://en.wiki.example/wiki/Cat", title="Cat", asks="", tap=lambda *a: None, chord=lambda *a: None, quit=lambda: False)
-    p.chars = lambda t: setattr(bar, "text", t); p.loading = lambda: left.pop(0) if left else False
-    def key(k):
+    bar, left = Bar(), list(loads); p = pages.Page.__new__(pages.Page); p.__dict__.update(at=dict(window_id=1), url="https://en.wiki.example/wiki/Cat", title="Cat", asks="", tap=lambda *a, **k: None, chord=lambda *a: None, quit=lambda: False, fox=False, which=lambda: None)
+    p.chars = lambda t, *a: setattr(bar, "text", t); p.loading = lambda: left.pop(0) if left else False
+    def key(k, stay=None):
         if k == "enter": bar.text = "en.wiki.example/wiki/Cat"; after and p.__dict__.update(url=after, title=title_after)
     p.key, p.steady = key, lambda: p
-    kept, pages.client = pages.client, lambda: NS(edit=1, ControlViewWalker=NS(GetParentElement=lambda e: None), ElementFromHandle=lambda h: NS(FindAll=lambda *a: NS(Length=1, GetElement=lambda i: bar))); t = time.perf_counter()
+    kept, pages.tabs = (pages.client, pages.tabs), lambda hwnd: []; pages.client = lambda: NS(edit=1, tab=2, ControlViewWalker=NS(GetParentElement=lambda e: None), ElementFromHandle=lambda h: NS(FindAll=lambda *a: NS(Length=1, GetElement=lambda i: bar))); t = time.perf_counter()
     try: how = "the same" if p.visit(url) else "there"
     except pages.Stop as e: how = str(e)
-    finally: pages.client = kept
+    finally: pages.client, pages.tabs = kept
     return how, time.perf_counter() - t
 again = "https://en.wiki.example/w/index.php?search=cat"
 how, took = visits(again, [False, True, True]); check("a search that leads to the page he is on: done as soon as it has loaded", how == "the same" and took < 1, (how, took))
@@ -301,6 +351,7 @@ class Found:
     def arrived(s, before): s.waited += 1
     def links(s): return ("a",)
     read = steady = lambda s: s
+    which = lambda s: ""
 for same, waits in ((True, 0), (False, 1)):
     site = Found(same); me = pilot.TerpPilot.__new__(pilot.TerpPilot); me.__dict__.update(first=None, window=site, halted=False, steps=[], host=NS(), past=NS(count=0), emit=lambda *a, **k: None); me.check = lambda: None
     kept, pilot.undo.went, pilot.undo.spot = (pilot.undo.went, pilot.undo.spot), lambda *a: None, lambda *a: None

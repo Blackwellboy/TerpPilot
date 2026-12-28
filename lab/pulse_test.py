@@ -44,6 +44,49 @@ def made(before, after, windows=(), card=None, disk=((0, 0), (0, 0)), crashes=()
     return p
 
 
+def download_pick():
+    """A new answer replaces the whole file list. No windows or files are touched."""
+    from unittest.mock import patch
+    pc, p = system.System.__new__(system.System), pulse.Pulse.__new__(pulse.Pulse)
+    pc.kept, pc.windows, p.s = dict(done=[], layouts={}), lambda: [], pc
+    at, opened, asked = time.time(), [], []
+    file = Fake(st_size=100, st_mtime=at, st_ctime=at)
+    files = Fake(path=Fake(basename=os.path.basename, splitext=os.path.splitext, exists=lambda path: True), stat=lambda path: file, startfile=opened.append)
+    p.downloads = lambda: ([], [(name, 100, at)])
+    pick = lambda: pc.quick("open it", None)
+    def blocked(step):
+        try: pc.do_file(step, None)
+        except system.Trouble: return not opened and not pc.found and not pc.every and not pc.fresh
+        return False
+    with patch("habits.written_to", return_value=False) as writing, patch.object(system, "os", files), patch.object(system, "starts", return_value=True), patch.object(system, "until", return_value=False):
+        def approve(*args):
+            asked.append(args)
+            writing.return_value = len(asked) == 1      # the browser resumes during the first question
+            return True
+        pc.host = Fake(approve=approve)
+        name = "first.exe"
+        pc.every = [name, "old.exe"]
+        p.download(); step = pick()
+        check("a finished download replaces even a longer list starting with it", step and pc.whole() == [name], pc.whole())
+        name = "second.exe"; writing.return_value = True
+        s = p.download()
+        check("the next download is busy: neither open it nor the prior pick opens the previous file", "still being written" in s and not pick() and blocked(step) and not asked, s)
+        writing.return_value = False; p.download(); step = pick()
+        writing.return_value = True
+        check("the same download resumed before open it", blocked(step) and not asked)
+        writing.return_value = False; p.download()
+        check("writing resumed during the Run question: even yes does not open it", blocked(pick()) and len(asked) == 1, asked)
+        writing.return_value = False; p.download()
+        file.st_size += 1
+        check("changed since the last answer: ask about the download again", blocked(pick()) and len(asked) == 1)
+        file.st_size = 100; p.download(); pc.do_file(pick(), None)
+        check("a fresh unchanged download opens once with its own yes", opened == [name] and len(asked) == 2, (opened, asked))
+        opened.clear(); name = "page.pdf"; p.download()
+        with patch.object(system, "starts", return_value=False):
+            pc.windows = lambda: setattr(writing, "return_value", True) or []
+            check("a document can resume writing just before it opens too", blocked(pick()) and len(asked) == 2, asked)
+
+
 def plain():
     # ---- what is understood
     for about, says in dict(
@@ -56,6 +99,16 @@ def plain():
         check(f"{text} is not for here", pulse.asked(reflex.plain(text)) is None, pulse.asked(reflex.plain(text)))
     t = time.perf_counter(); [pulse.asked("what do you think about the weather up there in the north") for _ in range(200)]; ms = 5 * (time.perf_counter() - t); check("any other sentence costs under a millisecond", ms < 1, ms)
 
+    # ---- how long the battery lasts and the PC has been on: no "1 hours and 0 minutes"
+    import psutil
+    pc, was, k = system.System.__new__(system.System), getattr(psutil, "sensors_battery", None), system.k; pc.host, pc.pulse = Fake(), Fake(answer=lambda *a: None)
+    try:
+        for left, want in ((3900, "1 hour 5 minutes"), (3600, "1 hour"), (2400, "40 minutes"), (30, "1 minute"), (7320, "2 hours 2 minutes")):
+            psutil.sensors_battery = lambda: Fake(percent=41, power_plugged=False, secsleft=left); said = pc.do_pc(dict(about="battery"), None); check(f"the battery lasts {want}", said == f"The battery is at 41 percent, good for about {want}.", said)
+        for on, want in ((0, "1 minute"), (61, "1 hour 1 minute"), (2880, "2 days"), (2945, "2 days and 1 hour"), (4500, "3 days and 3 hours")):
+            system.k = Fake(GetTickCount64=type("Ticks", (), dict(__call__=lambda self: on * 60000))()); said = pc.do_pc(dict(about="uptime"), None); check(f"the PC has been on for {want}", said == f"The PC has been on for {want}.", said)
+    finally: psutil.sensors_battery, system.k = was, k
+
     # ---- one sentence about a made-up PC
     calm = {4: ("System", .1, .1, 900, 0), 10: ("chrome.exe", .2, 3, 300, 0)}
     s = made(0, calm).doing(); check("nothing going on", s.startswith("Nothing big is running: the processor at "), s)
@@ -67,6 +120,9 @@ def plain():
     p = made(0, open_, app); j = p.jobs(p.load(), p.windows()); check("an open program that rests is no job, one with a percentage is, a web page is not", j == [("converting video", "HandBrake.exe", 37, None)], j)
     open_[40] = ("blender.exe", 8, 1, 600, 0); p = made(0, open_, app[:1]); check("an open program that works hard: busy, and not since when", p.job("render", True) == "Blender is still busy. It does not show how far it is.", p.job("render", True))
     check("how far a job is", made(0, open_, app[1:]).job("export", True) == "HandBrake is still converting video, 37 percent done.", made(0, open_, app[1:]).job("export", True))
+    p = made(0, open_, [app[1], (4, 41, "HandBrake.exe", "HandBrake 76% done")])
+    first = p.job("export", True); p.s.rows.reverse(); second = p.job("export", True)
+    check("two jobs in one app: the percentage follows the window in front", "37 percent" in first and "76 percent" in second, (first, second))
     try: made(0, calm).job("render", True); no = ""
     except pilot.Unsure as e: no = str(e)
     check("no render: the planner looks at the window", no); check("and when the planner asks, it gets words", "no render" in made(0, calm).job("render", False))
@@ -91,6 +147,8 @@ def plain():
     check("the picture Windows shows of a window that hangs counts as its program, not as the desktop", s == "Python is not responding.", s); check("and a private one has no name", v == "An app you want left alone is not responding.", v)
     check("but the camera is not said to be off", p.using("camera") == "An app you want left alone is using the camera.", p.using("camera"))
     (DOWN / "Vault papers.pdf").write_bytes(b"x" * 100); check("nor a file with its name", "nothing new" in p.download(), p.download()); (DOWN / "Vault papers.pdf").unlink()
+    long = DOWN / ("monthly report " * 4 + "Vault.pdf.crdownload"); long.write_bytes(b"x" * 100)
+    s = p.download(); long.unlink(); check("a private name beyond the part it would say still hides the download", "nothing new" in s, s)
     check("camera and microphone when nobody has them", made(0, calm, mic=["Old_8wekyb3d8bbwe"]).using("mic") == "Nothing is using the mic right now.")
     check("an app from the Store is found by its program", made(0, {**calm, 60: ("ms-teams.exe", 0, 1, 1, 0)}, cam=["MSTeams_8wekyb3d8bbwe"]).using("webcam") == "Ms-teams is using the camera.", made(0, {**calm, 60: ("ms-teams.exe", 0, 1, 1, 0)}, cam=["MSTeams_8wekyb3d8bbwe"]).using("webcam"))
 
@@ -107,6 +165,14 @@ def plain():
     p.crashes = lambda minutes=30: [(time.time() - 100, "other.exe", "crashed")]; x = pulse.asked("why did it crash"); check("why did it crash: the last one", p.error(x["which"], True) == "Other crashed 2 minutes ago.", x)
     p.crashes = lambda minutes=30: [(time.time() - 900, "other.exe", "crashed")]
     check("or the one he names", p.error("other", True) == "Other crashed 15 minutes ago.", p.error("other", True))
+
+    # Some downloads go straight to their final name.
+    download_pick()
+    from unittest.mock import patch
+    f = DOWN / "movie.mp4"; f.write_bytes(b"x" * 100)
+    with patch("habits.written_to", return_value=True):
+        s = p.download(); check("a file still open for writing is not done or ready to open", "still being written" in s and not p.s.found, (s, p.s.found))
+    s = p.download(); f.unlink(); check("once closed it can be opened", "movie.mp4 is done" in s and p.s.found == [str(f)], (s, p.s.found))
 
     # ---- the real thing, with a process and a folder of its own
     burn = subprocess.Popen([getattr(sys, "_base_executable", sys.executable), "-c", "while 1: pass"], creationflags=0x08000000)         # in a .venv, python.exe only starts another one

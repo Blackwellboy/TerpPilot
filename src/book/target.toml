@@ -1,0 +1,10 @@
+name = "Target"
+says = ["target store", "target website", "target com", "target dot com"]
+site = ["www.target.com"]
+tried = false
+sources = ["https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json"]
+
+[[find]]
+say = ["products", "items"]
+url = "https://www.target.com/s?searchTerm={}"
+main = true

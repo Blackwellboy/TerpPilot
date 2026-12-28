@@ -1,0 +1,70 @@
+# The same in 8.6 and in the source of today.
+name = "Ardour"
+exe = ["ardour.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/Ardour/ardour/8.6/gtk2_ardour/ardour.keys.in",
+  "https://raw.githubusercontent.com/Ardour/ardour/8.6/gtk2_ardour/ardour_ui_ed.cc",
+  "https://raw.githubusercontent.com/Ardour/ardour/master/gtk2_ardour/ardour.keys.in",
+  "https://raw.githubusercontent.com/Ardour/ardour/master/tools/fmt-bindings",
+  "https://raw.githubusercontent.com/Ardour/ardour/master/tools/x-win/package.sh",
+]
+note = "ctrl+space stops and throws away what was just recorded: stop with space alone. shift+space and shift+r are for recording. f1 to f12 bring back saved views, and ctrl with them overwrites one. Single letters are commands: type only in a field that has the focus."
+
+[[do]]
+say = ["add a track", "add a new track", "add a track or bus"]
+keys = "ctrl+shift+n"
+told = "Opened the box for adding a track"
+
+[[do]]
+say = ["import audio", "import an audio file", "import audio files"]
+keys = "ctrl+i"
+told = "Opened the box for importing audio"
+
+[[do]]
+say = ["quick audio export", "open the quick export"]
+keys = "ctrl+e"
+told = "Opened the quick export"
+
+[[do]]
+say = ["take a snapshot of the session", "snapshot this session", "save a snapshot"]
+keys = "ctrl+shift+s"
+told = "Opened the box for a snapshot"
+
+[[do]]
+say = ["open a recent session", "show recent sessions", "show my recent sessions"]
+keys = "ctrl+shift+o"
+told = "Opened the recent sessions"
+
+[[do]]
+say = ["group the selected regions", "group these regions"]
+keys = "ctrl+g"
+told = "Grouped the selected regions"
+
+[[do]]
+say = ["ungroup the selected regions", "ungroup these regions"]
+keys = "ctrl+shift+g"
+told = "Ungrouped the selected regions"
+
+[[do]]
+say = ["select everything in the loop", "select all in the loop range"]
+keys = "ctrl+l"
+told = "Selected everything in the loop range"
+
+[[do]]
+say = ["toggle follow playhead", "toggle following the playhead"]
+keys = "ctrl+f"
+told = "Switched following the playhead"
+toggle = true
+
+[[do]]
+say = ["toggle maximise editor space", "toggle the large editor"]
+keys = "ctrl+alt+f"
+told = "Switched the large editor"
+toggle = true
+
+[[do]]
+say = ["toggle maximise mixer space", "toggle the large mixer"]
+keys = "ctrl+shift+f"
+told = "Switched the large mixer"
+toggle = true

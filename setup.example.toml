@@ -6,13 +6,19 @@
 
 [brain]                         # plans every step on the screen. Fast matters most here.
 # use = "claude"                # your Claude plan, through Claude Code
+# plan_only = true              # for Claude Code, require a subscription sign-in and refuse separate billing or routing
+# Quick setup selects subscription only. To allow Claude Code's own billing or provider settings later,
+# run install.cmd -Brain claude -Voice none (typing only) and answer yes to the billing question.
+# Choose your usual -Voice instead to keep voice on. Enter and -Yes both keep the subscription requirement.
 # use = "chatgpt"               # your ChatGPT plan, through Codex
 # use = "api"                   # a key, billed per use
 # use = "local"                 # a model on your own PC: Ollama, LM Studio, llama.cpp, vLLM
+# model = "claude-sonnet-5-6"   # what "claude" takes by itself. "chatgpt" takes gpt-6.2-sol
+# effort = "low"                # how long it thinks first. This is already there, except with "local", where nothing is sent
 
 # With a Claude key:
 #   use = "api"
-#   key = "ANTHROPIC_API_KEY"
+#   key = "ANTHROPIC_API_KEY"  # and maker = "anthropic", which is what it takes without an address
 # With OpenAI, OpenRouter or anything else that speaks the same protocol:
 #   use = "api"
 #   maker = "openai"
@@ -26,52 +32,81 @@
 #   context = 32768             # set the same in Ollama or LM Studio, or the model never sees half its rules
 #   sees = false                # true if the model can look at pictures
 #   effort = "none"             # plan without thinking first. Better with Qwen 3.8 27B, much worse with small models: docs/LOCAL.md
-#   rules = "short"           # or "full". Without it, models under 20 billion parameters get the short ones
+#   rules = "short"             # or "full". Without it, or with "auto", models under 20 billion parameters get the short ones
 #   extra = { temperature = 0.3 }        # anything more your server wants to be sent. This one is already there
 
 
-[thinker]                       # hard questions, diagrams, drawings, lessons. Without this part it is the same source as the brain.
+[thinker]                       # hard questions, diagrams, drawings, lessons. It takes the same settings as [brain]. Without this part it is the same source as the brain.
+# same_api_model = true         # quick API setup follows the current brain and its exact API model until you set a separate thinker
 # use = "claude"
 # model = "claude-opus-5-6"
 
 
+[helper]                        # off unless you say what it runs on. A small model for small jobs: tidying up what you dictate, summing up a page, a document or a video,
+                                # finding a place in one, the weather in your language, what your live chat is about. The text of those jobs goes to it.
+                                # When it does not answer, or its answer is no use, the usual model does the job
+# use = "claude"                # then it is claude-haiku-5-5, unless you name another model
+# use = "local"                 # needs a model. The other settings are the same as for [brain]
+
+
+# A second model for when the first one cannot be reached or its limit is used up. The request goes on with it, and the usual one comes back by itself.
+# Without this part, TerpPilot waits up to ten minutes for the usual one. It can be anything that [brain] can be. What you ask then goes there: docs/PRIVACY.md
+# [spare]
+# use = "local"                 # its server has to be running: TerpPilot does not start it
+# address = "http://127.0.0.1:11434/v1"
+# model = "..."
+
+
 [voice]
 # use = "chatgpt"               # live voice on your ChatGPT plan
+# spare = false                 # when ChatGPT cannot be reached or its limit is used up, a call runs on this PC's own voice and ears. This switches that off
 # use = "local"                 # Windows' own voice, and this PC's ears. No sound leaves the PC
 # use = "none"                  # typing only
 # name = "Zira"                 # which voice, for "local". Without it, the most natural one that Windows has
-# speed = 120                   # how fast it talks, for "local", in percent
+# speed = 120                   # how fast it talks, in percent. "Speak slower" changes it too. The live voice is only asked to
+# loud = 130                    # how loud, in percent. "Speak louder" and "speak quieter" change it: 50 to 300
 # A more natural voice for "local", from this PC all the same. It talks as soon as its package is installed and its files lie in data/voices:
 #   Kokoro: .venv\Scripts\python src\configure.py --speaker kokoro     (or by hand: .venv\Scripts\python -m pip install kokoro-onnx, then kokoro-v1.0.onnx and voices-v1.0.bin from github.com/thewh1teagle/kokoro-onnx)
 #   Piper:  .venv\Scripts\python src\configure.py --speaker piper      (or by hand: .venv\Scripts\python -m pip install piper-tts, then NAME.onnx and NAME.onnx.json from huggingface.co/rhasspy/piper-voices)
-# engine = "windows"            # stay with Windows' voice all the same. Or "kokoro", "piper"
+# engine = "windows"            # stay with Windows' voice all the same. Or "kokoro", "piper", or "auto" for the best one that is there
 # Or any voice on a speech server of your own, on this PC or another one: KoboldCpp, Kokoro-FastAPI, Speaches. The settings page finds and tries them. docs/LOCAL.md
 # engine = "server"             # while it does not work, Windows' voice talks
 # address = "http://127.0.0.1:5001/v1"          # whatever answers like OpenAI's /audio/speech
+# key = "SPEECH_KEY"            # if it needs one, the name of a Windows variable only. Use https:// on another PC
 # model = "..."                 # only if it has several
 # speaker = "..."               # which of its voices
 
 
 [ears]                          # hears short commands on this PC
 # use = "auto"                  # the large model with a graphics card, a small one without
-# use = "small"                 # or "large", "tiny", "off"
+# use = "small"                 # or "large", "tiny", "off". The local voice needs ears, so not "off" with it
 # use = "elevenlabs"            # Scribe v3 Live, told what is on the screen. What you say, and names from the window in front, go to ElevenLabs.
                                 # Your key goes in the Windows variable ELEVENLABS_API_KEY. Without internet the model on this PC takes over
 # device = "auto"               # or "gpu", "cpu"
 # use = "server"                # a speech server of your own hears. While it does not work, this PC does
 # address = "http://127.0.0.1:5001/v1"          # whatever answers like OpenAI's /audio/transcriptions
+# key = "SPEECH_KEY"            # if it needs one, the name of a Windows variable only. Use https:// on another PC
 # model = "..."                 # only if it has several
+# names_at = "https://speech.example/v1"       # to send names from the window in front and Your words to another PC, repeat the exact address here
 
 
 [addons]                        # all of them, unless you say otherwise
 # leave_out = ["media", "agents"]
+# use = ["draw", "system"]      # only these, and nothing else but the one for your privacy
 # extra = ["dice"]              # add-ons that others wrote, from addons/ or data/addons/. Read them first: kit/GUIDE.md
+
+
+# What you can set for an add-on that somebody else wrote. The settings page has a field for each, under Set up.
+# It counts from the next start, or once you switch the add-on off and on again on that page. A key or a password never goes here.
+# [options.prices]              # the add-on's name
+# currency = "USD"
+# shops = ["Corner Books", "Garden World"]
 
 
 # Other people's MCP servers, as many as you like. Their tools then work by voice: "make an issue of this error in github".
 # TerpPilot starts what you name here, and nothing else. One runs with your rights, like any program, so only name one you trust.
 # What sends, changes or deletes asks you first, every time. What only looks something up asks once an hour.
-# [servers.github]              # what you call it when you talk
+# [servers.github]              # what you call it when you talk, in small letters
 # command = "github-mcp-server" # the program, or its full path. "npx" and "uvx" work too, but fetch theirs from the internet by themselves
 # args = ["stdio"]
 # keys = ["GITHUB_PERSONAL_ACCESS_TOKEN"]        # names of the variables it needs. It does not get to see any other key of yours

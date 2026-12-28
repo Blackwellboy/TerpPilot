@@ -24,8 +24,8 @@ import uuid
 from typing import List, Optional
 
 from .. import procs
-from ..core import (IDLE, NEEDS_YOU, WORKING, Adapter, ConnectError, NotOpen, frame_text, parse_frame, receipt_for,
-                    rest_state, strip_frame)
+from ..core import (IDLE, NEEDS_YOU, WORKING, Adapter, ConnectError, History, NotOpen, ThreadList, frame_text, parse_frame,
+                    receipt_for, rest_state, strip_frame)
 
 _TAIL_BYTES = 1_500_000
 _ENVELOPE = re.compile(r'^<cross-session-message([^>]*)>\n(.*)\n</cross-session-message>\s*$', re.S)
@@ -72,10 +72,10 @@ def _tail_lines(path: str, max_bytes: int = _TAIL_BYTES) -> List[str]:
         size = f.tell()
         f.seek(max(0, size - max_bytes))
         data = f.read().decode("utf-8", "replace")
-    lines = data.splitlines()
+    lines = data.split("\n")            # not splitlines: that also cuts at U+2028 and U+0085, which stand in JSON as they are
     if size > max_bytes and lines:
         lines = lines[1:]  # first line may be partial
-    return lines
+    return History(lines, clipped=size > max_bytes)
 
 
 class ClaudeAdapter(Adapter):
@@ -88,8 +88,8 @@ class ClaudeAdapter(Adapter):
     def available(self) -> bool:
         return os.path.isdir(_sessions_dir())
 
-    def _records(self) -> dict:
-        """What the desktop app knows about each session, by its own id. A file is read again only when it changed."""
+    def _records(self, *, verify=None) -> dict:
+        """Cache the desktop list, but always reread a chat gaining a live process during approval."""
         out, now = {}, time.time()
         for f in (e for d in glob.glob(os.path.join(_desktop_dir(), "*", "*")) if os.path.isdir(d) for e in os.scandir(d)
                   if e.name.startswith("local_") and e.name.endswith(".json")):
@@ -97,7 +97,7 @@ class ClaudeAdapter(Adapter):
                 m, f = f.stat().st_mtime, f.path        # Windows hands the time over with the folder listing: no call per file
                 old = self._seen.get(f)
                 # They can be close to 1 MB and a working session rewrites its own all the time: every 5 s is enough.
-                if not old or old[0] != m and now - old[2] > 5:
+                if not old or (old[0] != m and now - old[2] > 5) or (verify and old[1].get("sessionId") == verify):
                     d = {}
                     if now - m < _SLEEPS:
                         with open(f, encoding="utf-8") as fh:
@@ -108,48 +108,90 @@ class ClaudeAdapter(Adapter):
                 continue
             r = self._seen[f][1]
             if r.get("sessionId") and not r["isArchived"]:
+                if verify == r["sessionId"] and verify in out:
+                    return {}                  # conflicting desktop records cannot prove a destination
                 out[r["sessionId"]] = r
         return out
 
     def doctor(self) -> dict:
         entries = self._entries(alive_only=False)
         live = self._entries(alive_only=True)
-        return {"app": "claude", "running": bool(live), "config_dir": _config_dir(),
-                "sessions_live": len(live), "sessions_total": len(entries)}
+        out = {"app": "claude", "running": bool(live) or live.partial, "config_dir": _config_dir(),
+               "sessions_live": len(live), "sessions_total": len(entries)}
+        if live.partial:
+            out["partial"] = True
+        return out
 
     # ------------------------------------------------------------------ registry
 
-    def _entries(self, alive_only: bool = True) -> List[dict]:
-        out = []
-        for f in glob.glob(os.path.join(_sessions_dir(), "*.json")):
-            stem = os.path.basename(f)[:-5]
-            if not stem.isdigit():
+    def _entries(self, alive_only: bool = True) -> ThreadList:
+        out, unreadable = [], set()
+        folder = _sessions_dir()
+        try:
+            names = os.listdir(folder)  # glob would turn an access error into an empty list
+        except FileNotFoundError:
+            names = []
+        except OSError as e:
+            raise ConnectError("claude: could not list the session registry") from e
+        for name in names:
+            if not re.fullmatch(r"[0-9]+\.json", name, re.I):
                 continue
+            pid, f = int(name[:-5]), os.path.join(folder, name)
             try:
                 with open(f, encoding="utf-8") as fh:
                     reg = json.load(fh)
             except (OSError, ValueError):
+                reg = None
+            if not isinstance(reg, dict) or not any(isinstance(reg.get(k), str) and reg[k].strip()
+                                                    for k in ("sessionId", "hostSessionId", "name", "cwd")):
+                unreadable.add(pid)
                 continue
-            reg["_pid"] = int(stem)
+            reg["_pid"] = pid
             reg["_regfile"] = f
             out.append(reg)
         if alive_only:
-            pids = _live_claude_pids([r["_pid"] for r in out])
+            # A live session may be rewriting its registry. It can conceal a
+            # second match. Stale files left by exited processes cannot.
+            pids = _live_claude_pids({r["_pid"] for r in out} | unreadable)
             out = [r for r in out if r["_pid"] in pids]
+            unreadable.intersection_update(pids)
         out.sort(key=lambda r: str(r.get("updatedAt") or ""), reverse=True)
-        return out
+        return ThreadList(out, len(out), partial=unreadable)
 
     def _transcript_path(self, reg: dict) -> str:
         return os.path.join(_projects_dir(), _encode_cwd(reg.get("cwd") or ""),
                             (reg.get("sessionId") or "") + ".jsonl")
 
+    @staticmethod
+    def _binding(reg: dict) -> list:
+        # The fallback PID can have exactly the same digits as a real session ID.
+        # An older registration may have only the process and its pipe.
+        pipe = reg.get("messagingSocketPath") if not reg.get("sessionId") else None
+        endpoint = hashlib.sha256(pipe.lower().encode()).hexdigest() if isinstance(pipe, str) and pipe else None
+        return [bool(reg.get("sessionId")), reg.get("hostSessionId"), reg.get("procStart"), endpoint]
+
     def _conv(self, reg: dict, rec: Optional[dict] = None) -> dict:
         cwd, status, rec = reg.get("cwd") or "", reg.get("status") or "?", rec or {}
+        # A host can start another CLI session before the desktop record
+        # refreshes. Its title and last question belong to the same session.
+        sid, folder = reg.get("sessionId"), rec.get("cwd")
+        identified = isinstance(sid, str) and sid.strip()
+        conflict = (rec.get("cliSessionId") and rec["cliSessionId"] != sid
+                    or rec.get("sessionId") and rec["sessionId"] != reg.get("hostSessionId")
+                    or folder and (not isinstance(folder, str) or not isinstance(cwd, str) or not cwd
+                                   or os.path.normcase(os.path.normpath(folder)) != os.path.normcase(os.path.normpath(cwd))))
+        if conflict or not identified or rec.get("cliSessionId") != sid:
+            rec = {}
         changed = reg.get("statusUpdatedAt") or reg.get("updatedAt") or ""
         state = WORKING if status not in ("idle", "?", "blocked", "waiting") else \
             NEEDS_YOU if status in ("blocked", "waiting") else self._rest(rec, changed)
-        return {"app": "claude", "id": reg.get("sessionId") or str(reg["_pid"]),
-                "title": rec.get("title") or reg.get("name") or os.path.basename(cwd.rstrip("\\/")) or "(unnamed)",
+        # Process and folder labels remain useful for browsing. They cannot
+        # identify the particular chat and task someone asked us to stop.
+        title = rec.get("title") or reg.get("name")
+        explicit = identified and not conflict and isinstance(title, str) and title.strip()
+        return {"app": "claude", "id": sid or str(reg["_pid"]), "_binding": self._binding(reg),
+                "title": title or os.path.basename(cwd.rstrip("\\/")) or "(unnamed)",
+                "_stop_source": (reg.get("hostSessionId"), bool(rec.get("title"))) if explicit else None,
                 "status": status, "state": state, "updated": reg.get("updatedAt") or "", "steps": 0, "extra": cwd,
                 "kind": reg.get("entrypoint") or "", "_pid": reg["_pid"], "_regfile": reg["_regfile"]}
 
@@ -161,7 +203,7 @@ class ClaudeAdapter(Adapter):
             return NEEDS_YOU
         return rest_state(changed)
 
-    def _all(self) -> List[dict]:
+    def _all(self) -> ThreadList:
         recs = self._records()
         live = self._entries()
         rows = [self._conv(r, recs.get(r.get("hostSessionId"))) for r in live]
@@ -173,11 +215,32 @@ class ClaudeAdapter(Adapter):
             rows.append({"app": "claude", "id": r["cliSessionId"], "title": r.get("title") or "(unnamed)", "status": "closed",
                          "state": self._rest(r, r["lastActivityAt"]) if time.time() - r["lastActivityAt"] / 1000 < 86400 else IDLE,
                          "updated": r["lastActivityAt"], "steps": 0, "extra": r.get("cwd") or "", "kind": "claude-desktop",
-                         "_pid": 0, "_regfile": ""})
-        return rows
+                         "_pid": 0, "_regfile": "", "_binding": ["desktop", k] if r.get("title") else None})
+        return ThreadList(rows, len(rows), partial=live.partial)
+
+    def reopened(self, before: dict, live: dict) -> bool:
+        """Only a desktop conversation can gain a process during approval.
+        Keep the new process binding intact for both reads before dispatch."""
+        binding = live.get("_binding")
+        if (before.get("status") != "closed" or before.get("_pid") != 0 or not live.get("_pid")
+                or live.get("status") == "closed" or not isinstance(binding, list) or len(binding) != 4
+                or binding[0] is not True or not binding[2] or before.get("_binding") != ["desktop", binding[1]]):
+            return False
+        host, sid, cwd, title = binding[1], live["id"], live.get("extra"), live.get("title")
+        if not all(isinstance(v, str) and v.strip() for v in (host, sid, cwd, title)):
+            return False
+        if not os.path.isabs(cwd) or not os.path.splitdrive(cwd)[0]:
+            return False
+        try:
+            rec = self._records(verify=host).get(host) or {}
+        except (OSError, ValueError, TypeError, AttributeError):
+            return False
+        return (rec.get("sessionId") == host and rec.get("cliSessionId") == sid == before.get("id")
+                and rec.get("cwd") == cwd == before.get("extra") and rec.get("title") == title == before.get("title"))
 
     def list(self, limit: int = 20) -> List[dict]:
-        return self._all()[:limit]
+        rows = self._all()
+        return ThreadList(rows, limit, partial=getattr(rows, "partial", False))
 
     def resolve(self, ident: str) -> dict:
         try:
@@ -195,23 +258,35 @@ class ClaudeAdapter(Adapter):
         try:
             with open(conv["_regfile"], encoding="utf-8") as fh:
                 reg = json.load(fh)
+            if (reg.get("sessionId") or str(conv["_pid"])) != conv["id"]:
+                raise ConnectError("claude: that session changed")
             reg["_pid"] = conv["_pid"]
+            if conv.get("_in_project"):
+                source = conv.get("_stop_source")
+                if (not source or not reg.get("sessionId") or self._binding(reg) != conv.get("_binding")
+                        or (reg.get("cwd") or "") != conv.get("extra") or reg.get("status") != conv.get("status")
+                        or (reg.get("updatedAt") or "") != conv.get("updated")
+                        or not source[1] and reg.get("name") != conv.get("title")):
+                    raise ConnectError("claude: the project session changed")
             return reg
         except (OSError, ValueError) as e:
             raise NotOpen(f"claude: that session is closed now ({e.__class__.__name__})")
 
     # ------------------------------------------------------------------ read / status
 
-    def read(self, conv: dict, last: int = 20, full: bool = False) -> List[dict]:
+    def read(self, conv: dict, last: int = 20, full: bool = False, tail: int = _TAIL_BYTES) -> List[dict]:
         reg = self._reg(conv)
         path = self._transcript_path(reg)
         if not os.path.isfile(path):
             raise ConnectError(f"claude: transcript missing: {path}")
         out: List[dict] = []
-        for line in _tail_lines(path):
+        lines = _tail_lines(path, tail)
+        clipped = getattr(lines, "clipped", False)
+        for line in lines:
             try:
                 d = json.loads(line)
             except ValueError:
+                clipped |= bool(line.strip())
                 continue
             t = d.get("type")
             if t == "user":
@@ -259,7 +334,48 @@ class ClaudeAdapter(Adapter):
                     text = (text + "  " if text else "") + "(" + ", ".join(tools) + ")"
                 out.append({"role": role, "text": text, "at": d.get("timestamp") or "",
                             "sender": None})
-        return out[-last:]
+        return History(out[-last:], clipped=clipped or 0 < last < len(out))
+
+    def _mine(self, conv: dict, receipt: dict, msgs: Optional[List[dict]] = None):
+        """The pictures and long outputs of its work can push our message out of the part that is read. Once it is through, all is read that came since we sent it."""
+        pos, msgs = super()._mine(conv, receipt, msgs)
+        if pos < 0 and receipt.get("size") is not None and not self.busy(conv):
+            more = self._size(conv) - receipt["size"] + 1       # with the line end before it, because the first line is dropped
+            if more > _TAIL_BYTES:
+                return super()._mine(conv, receipt, self.read(conv, last=1_000_000, full=True, tail=more))
+        return pos, msgs
+
+    def _send_reg(self, conv: dict) -> dict:
+        try:
+            reg = self._reg(conv)
+        except NotOpen:
+            if not conv.get("_reopened"):
+                raise
+            # The queue cannot carry the desktop and workspace proof forward.
+            raise ConnectError("claude: that session changed before I could send the message") from None
+        if ((reg.get("sessionId") or str(conv["_pid"])) != conv["id"]
+                or conv.get("_reopened") and (reg.get("cwd") != conv["extra"] or reg.get("status") == "closed")
+                or "_binding" in conv and self._binding(reg) != conv["_binding"]):
+            # NotOpen would queue an ordinary message for a later retry.
+            raise ConnectError("claude: that session changed before I could send the message")
+        if conv.get("_targeted_stop"):
+            source = conv.get("_stop_source")
+            if (not source or reg.get("sessionId") != conv["id"] or reg.get("hostSessionId") != source[0]
+                    or (reg.get("cwd") or "") != conv["extra"] or not source[1] and reg.get("name") != conv["title"]
+                    or reg.get("status") in (None, "", "idle", "?", "blocked", "waiting", "closed")):
+                raise ConnectError("claude: that session changed before I could send the message")
+        return reg
+
+    def _size(self, conv: dict, *, expected_pipe=None) -> int:
+        # Only the transcript size is optional. A failed identity check
+        # while preparing a message must prevent the pipe write.
+        reg = self._send_reg(conv) if expected_pipe else self._reg(conv)
+        if expected_pipe and reg.get("messagingSocketPath") != expected_pipe:
+            raise ConnectError("claude: that session changed before I could send the message")
+        try:
+            return os.path.getsize(self._transcript_path(reg))
+        except OSError:
+            return 0
 
     def marker(self, conv: dict):
         reg = self._reg(conv)
@@ -279,12 +395,15 @@ class ClaudeAdapter(Adapter):
     def landed(self, conv: dict, receipt: dict) -> str:
         """A session that skips its permission prompts keeps mail from a sender that has none of its own
         until its human lets it in. That is Claude's safeguard: report it, never talk round it."""
+        # A new session has no transcript before its first message is taken up, and that may be this one.
+        if not os.path.isfile(self._transcript_path(self._reg(conv))):
+            return ""
         return super().landed(conv, receipt) or ("held" if time.time() - receipt["at"] > 8 else "")
 
-    def send(self, conv: dict, text: str, sender: Optional[str] = None, note: str = "", wait: bool = True) -> dict:
+    def send(self, conv: dict, text: str, sender: Optional[str] = None, note: str = "", wait: bool = True, *, cancelled=None) -> dict:
         if not conv.get("_pid"):
             raise NotOpen("claude: that session is closed. Open it in Claude once, then it can be reached")
-        reg = self._reg(conv)
+        reg = self._send_reg(conv)
         pipe = reg.get("messagingSocketPath")
         if not pipe:
             raise ConnectError("claude: session has no messagingSocketPath (old CLI version?)")
@@ -299,7 +418,8 @@ class ClaudeAdapter(Adapter):
         # gives only its name. It asserts no permission mode either, because it has none.
         name = re.sub(r'["<>\r\n]+', "", sender or "agent-connect")
         body = (frame_text(text, name, note) if note else text).replace("</cross-session-message", "<\\/cross-session-message")
-        receipt = receipt_for(text, id=str(uuid.uuid4()))
+        size = self._size(conv, expected_pipe=pipe)
+        receipt = receipt_for(text, id=str(uuid.uuid4()), size=size)
         frames = [
             json.dumps({"type": "auth", "token": token}),
             json.dumps({"msgV": 1, "msg_id": receipt["id"], "type": "user", "priority": "next",
@@ -311,6 +431,8 @@ class ClaudeAdapter(Adapter):
         # WriteFile for the frames, then non-blocking PeekNamedPipe to detect the
         # fast close a bad auth frame triggers (~50 ms). No ack bytes ever arrive
         # on success, so absence of a fast close = accepted.
+        if cancelled and cancelled():
+            raise ConnectError("Stopped, so nothing was sent.")
         k32 = ctypes.windll.kernel32
         INVALID = ctypes.c_void_p(-1).value
         k32.CreateFileW.restype = ctypes.c_void_p
@@ -320,6 +442,9 @@ class ClaudeAdapter(Adapter):
                                f"GetLastError={k32.GetLastError()}")
         try:
             for line in frames:
+                # Opening the connection and sending the first frame can both block.
+                if cancelled and cancelled():
+                    raise ConnectError("Stopped, so nothing was sent.")
                 data = line.encode() + b"\n"
                 off = 0
                 while off < len(data):

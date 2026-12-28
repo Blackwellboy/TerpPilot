@@ -1,0 +1,15 @@
+# Google renamed it Gemini Notebook in July 2026. The old address is the one Chrome ships, and it still leads there.
+name = "NotebookLM"
+says = ["notebooklm", "notebook lm", "gemini notebook"]
+site = ["notebooklm.google.com", "notebook.google.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/chromium/chromium/main/chrome/browser/web_applications/preinstalled_web_apps/notebook_lm.cc",
+  "https://raw.githubusercontent.com/teng-lin/notebooklm-py/main/README.md",
+  "https://raw.githubusercontent.com/teng-lin/notebooklm-py/main/CHANGELOG.md",
+]
+note = "NotebookLM and Gemini Notebook are the same product, renamed in 2026; both addresses work. It is not the Gemini chat on gemini.google.com."
+
+[[place]]
+say = ["notebooks", "notebook list", "home page"]
+url = "https://notebooklm.google.com/"

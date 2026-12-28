@@ -114,6 +114,18 @@ def names():
     check("two names that only look alike", not any(programs.forms(a) & programs.forms(b) for a, b in other))
     his = [("VLC", "VLCをインストールして"), ("微信", "帮我安装微信吧"), ("Spotify", "asenna Spotifyn uudelleen"), ("VLC", "instala VLC, por favor"), ("Visual Studio Code", "get me vs code"), ("Notepad++", "I need notepad plus plus")]; check("he named it, in his own language", all(programs.his_words(a, b) for a, b in his), [a for a, b in his if not programs.his_words(a, b)])
     foul = [("VLC", "installiere das hier"), ("Git", "digital clock"), ("Acme Player", "a player please"), ("GitHub Desktop", "install git"), ("微博", "帮我安装微信吧"), ("VLC Toolbar", "install VLC")]; check("he did not", not any(programs.his_words(a, b) for a, b in foul), [a for a, b in foul if programs.his_words(a, b)])
+    a = dict(name="Twin", id="Acme.Twin", version="1.0", available="2.0", source="winget"); b = dict(a, id="Other.Twin")
+    check("another maker's program is not the one he chose", not programs.same(b, [a]))
+    p = Programs(Host(False)); p.question("remove", [a, b], ""); s = p.quick("the second one", None)
+    check("his choice disappeared: the other one stays", p.installed("remove", s, None, [a]) is None and p.installed("remove", s, None, [dict(b, version="1.1")]) is None)
+    check("another source or edition with the same id and version is not the choice", all(p.installed("remove", s, None, [row]) is None for row in (dict(b, name="Replacement"), dict(b, source="msstore"))))
+    user, machine = dict(a, name="Twin (User)"), dict(a, name="Twin (Machine)", version="1.1", available="2.1")
+    here, updates, makers = programs.here, programs.updates, programs.makers
+    try:
+        programs.here, programs.updates, programs.makers = lambda: [user, machine], lambda: ([user, machine], []), lambda: {"Twin (User)": "Acme", "Twin (Machine)": "Acme"}
+        p.question("update", [user, machine], ""); says(p, "the second one")
+        check("the update for the version he chose", "1.1 to 2.1" in p.host.asked[-1][1], p.host.asked)
+    finally: programs.here, programs.updates, programs.makers = here, updates, makers
     check("exit codes in words", programs.reason(0x8A150108 - 1) == "there is no internet" and "code 1603" in programs.reason(1603) and programs.reason(1602) == "it was cancelled" and plain.why(pc.Trouble(programs.reason(0x8A15000F))) == "winget ended with code 8A15000F")
     codes, run, wait = [0x8A150001, 0x8A150002, 0x8A150001, 0x8A15000F, 0], subprocess.run, time.sleep; subprocess.run = lambda *a, **k: Fake(returncode=codes.pop(0), stdout=b"fine"); time.sleep = lambda s: None
     try: check("while winget trips over itself or renews its list it is asked again", programs.ask("upgrade") == (0, "fine") and not codes); codes += [0x8A150014, 0]; check("and an answer is an answer", programs.ask("upgrade")[0] == 0x8A150014 and codes == [0])
@@ -128,6 +140,9 @@ def ask():
     r = says(p, "install VLC"); check("again: it is already here, no card", "already here" in r and len(h.asked) == 1, r); p.host.yes = False; says(p, "uninstall it"); check("uninstall it: the one just spoken of", h.asked[-1][0] == "Remove VLC media player" and "version 3.0.21" ".0" in h.asked[-1][1], h.asked[-1]); p.clicked(dict(do="list")); check("a panel that opens later sees it", h.cards[-1]["jobs"][0]["state"] == "done")
     p.noted("what time is it", dict(steps=[dict(do="answer")])); check("another request in between: not any more", p.quick("remove that", None) is None)
     p, h = rig(**{"as": "Google.Chrome.EXE"}); says(p, "install Chrome"); quiet(p); check("listed under another id once it is there: still seen", ids() == ["Google.Chrome"] and h.spoken == ["Google Chrome is installed."], h.spoken); r = says(p, "install Google Chrome"); check("and not installed twice", "already here" in r and len(h.asked) == 1, r)
+    p, h = rig(False); says(p, "install Twin"); r = says(p, "install Twin"); check("repeating their shared name chooses neither", not h.asked and "Which one" in r, (r, h.asked))
+    p, h = rig(False); says(p, "install Twin"); r, b = no(pilot.No, brain, p, "Twin", act="install", name="Twin"); check("nor through the brain", not b and not h.asked and "Which one" in r, (r, h.asked))
+    p, h = rig(False); says(p, "install Twin"); check("a name that fits just one still chooses it", p.quick("Other.Twin", None)["row"]["id"] == "Other.Twin")
     p, h = rig(); r = says(p, "install twin"); check("two with that name: a question, no card", not h.asked and "Acme.Twin" in r and "Other.Twin" in r, r); s = p.quick("remove the second one", None); check("remove the second one: not installed", s["act"] == "remove", s); says(p, "the second one"); quiet(p); check("the second one", ids() == ["Other.Twin"], ids())
     p, h = rig(); r, b = no(pilot.Unsure, says, p, "install whatsapp"); check("only something like it: the brain looks at the screen", b and not h.asked); r = brain(p, "install whatsapp", act="install", name="whatsapp"); check("and then it is a question", "WhatsApp Tray" in r and not h.asked, r)
     r, b = no(Exception, brain, p, "install whatsapp", act="install", name="Fern.WhatsappTray"); check("the brain does not answer for him", b and not h.asked, r); h.yes = False; r, b = no(pilot.No, brain, p, "yes WhatsApp Tray", act="install", name="WhatsApp Tray"); check("he does", b and h.asked[-1][0] == "Install WhatsApp Tray", r)
@@ -139,7 +154,38 @@ def ask():
     p, h = rig(); r = says(p, "what needs updating?"); check("what needs updating", r.startswith("4 programs have") and not h.asked, r); r = says(p, "update everything"); quiet(p); many = h.asked[0][2]
     check("update everything: each with its id and both versions", len(many) == 3 and any("Spotify.Spotify, 1.1 to 1.2" in x for x in many) and "Python" not in " ".join(many) and "run on it" in r, (many, r)); check("each by its id, winget itself last", sorted(ids()) == ["Discord.Discord", "Microsoft.AppInstaller", "Spotify.Spotify"] and ids()[-1] == "Microsoft.AppInstaller" and h.spoken == ["Spotify, Discord and App Installer are up to date."], (ids(), h.spoken))
     p, h = rig(); says(p, "update Discord"); quiet(p); check("one that is listed under two ids is updated by winget's", ids() == ["Discord.Discord"] and h.spoken == ["Discord is up to date."], (ids(), h.spoken))
-    p, h = rig(); r = says(p, "uninstall Python"); check("the Python it runs on stays", not h.asked and "run on" in r, r); r = says(p, "uninstall Fotoalbum"); quiet(p); check("one that winget did not install", ran() == [["uninstall", "--id", r"ARP\Machine\X64\Foto", "--exact", "--silent", "--disable-interactivity"]] and h.spoken == ["Fotoalbum 3.2.1 is gone."], (ran(), h.spoken))
+    p, h = rig(); says(p, "uninstall Spotify"); quiet(p); check("remove only the version on the card, even when there was just one", "version 1.1" in h.asked[0][1] and ["--version", "1.1"] == ran()[0][6:8], ran())
+    lines, popen, winget, here, makers = [], programs.subprocess.Popen, programs.winget, programs.here, programs.makers
+    try:
+        programs.winget, programs.subprocess.Popen = lambda: ["winget"], lambda line, **kw: lines.append(line) or Fake(poll=lambda: 0, wait=lambda: 0, returncode=0)
+        row = dict(id="Acme.One", name="One", version="1.10.2", available="2.0", source="winget", maker="Acme")
+        programs.here, programs.makers = lambda *a: current, lambda: {"One": maker}
+        maker = "Acme"
+        for verb in ("remove", "update"):
+            job = programs.Job(p, verb, [row])
+            for current in ([], [row, row], [dict(row, version="1.11")], [dict(row, name="Two")], [dict(row, source="msstore")]):
+                _, refused = no(programs.Trouble, job.go, row, "")
+                check(f"{verb}: the queued choice vanished or changed", refused and not lines, current)
+            current, maker = [row], "Different"
+            _, refused = no(programs.Trouble, job.go, row, "")
+            check(f"{verb}: another publisher", refused and not lines)
+            maker = "Acme"
+        current = [dict(row, available="2.1")]
+        _, refused = no(programs.Trouble, job.go, row, "")
+        check("update: the offered version changed", refused and not lines)
+        job = programs.Job(p, "remove", [row])
+        for version in ("Unknown", "> 1.2", ""):
+            current = [dict(row, version=version)]
+            _, refused = no(programs.Trouble, job.go, current[0], "")
+            check("no unversioned uninstall for " + version, refused and not lines)
+        for version in ("1.10.2", "v2.0-beta"):
+            current = [dict(row, version=version)]
+            job.go(current[0], "")
+        check("only verified versions reach winget", [x[x.index("--version") + 1] for x in lines] == ["1.10.2", "v2.0-beta"], lines)
+        programs.here = lambda *a: setattr(job, "halted", True) or [row]
+        check("a stop during the last read still prevents launch", job.go(row, "") is None and len(lines) == 2)
+    finally: programs.subprocess.Popen, programs.winget, programs.here, programs.makers = popen, winget, here, makers
+    p, h = rig(); r = says(p, "uninstall Python"); check("the Python it runs on stays", not h.asked and "run on" in r, r); r = says(p, "uninstall Fotoalbum"); quiet(p); check("one that winget did not install", ran() == [["uninstall", "--id", r"ARP\Machine\X64\Foto", "--exact", "--version", "3.2.1", "--silent", "--disable-interactivity"]] and h.spoken == ["Fotoalbum 3.2.1 is gone."], (ran(), h.spoken))
 
 
 SENTENCES = """install VLC|Install VLC.|please install vlc|install seven zip|Install 7-Zip|install Notepad++|install notepad plus plus|install Paint.NET|install the program Discord|install Acme Player|install git|install twin|install whatsapp|install VLC and 7-Zip|install photoshop

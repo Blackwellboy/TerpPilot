@@ -1,0 +1,7 @@
+<!doctype html><title>Checkout - Lampworks</title><meta charset=utf-8><style>body{font:16px system-ui;margin:20px;width:1100px}table{border-spacing:0}td button{width:40px;height:34px}.steps span{margin-right:30px}.car{position:relative;height:120px}.car>*{position:absolute;top:40px}</style>
+<script>window.did=[]</script><div class=steps><span>1</span><span>Address</span><span>2</span><span>Delivery</span><span>3</span><span>Payment</span></div>
+<label>Street <input></label><label>Town <input></label><p><button onclick="did.push('back')">Back</button> <button onclick="did.push('wizard')">Next</button></p>
+<h3>Delivery day</h3><div><button onclick="did.push('month back')">‹</button> <b>December 2026</b> <button onclick="did.push('month')">›</button></div><table id=cal></table>
+<div class=car><button style="left:0" aria-label="Previous page" onclick="did.push('car')"></button><a style="left:80px" href="/p/bulb-1">Warm bulb</a><a style="left:300px" href="/p/bulb-2">Cold bulb</a><button style="left:1000px" aria-label="Next page" onclick="did.push('car')"></button></div>
+<p>Size <button>6</button><button>7</button><button>8</button><button>9</button></p><p>Rate us <button aria-label="Rate 1">1</button><button aria-label="Rate 2">2</button><button aria-label="Rate 3">3</button></p><p>Next: <a href="/blog/next">How to change a bulb</a></p>
+<script>let h='';for(let w=0;w<5;w++){h+='<tr>';for(let d=1;d<8;d++){const n=w*7+d;h+=n<32?`<td><button onclick="did.push('day')">${n}</button>`:'<td>'}}cal.innerHTML=h</script>

@@ -1,0 +1,66 @@
+name = "phone"
+about = "Sends a note or a link to your own phone through ntfy, at ntfy.sh or on a server of yours. You see all of it and say yes each time. Before the first one: install the ntfy app, and close your topic so that only your account may read it."
+author = "TerpPilot"
+version = "0.1"
+
+# sites: it sends to ntfy, and only after a yes to a card with the full text. It never reads what is in the topic.
+# private: what is sent stays out of TerpPilot's own logs. The model that answers the user still reads it.
+may = ["sites", "private"]
+
+# To set it up:
+#   1. Install the ntfy app on the phone and sign in to an account at ntfy.sh, or on your own server.
+#   2. Make a topic that only this account may read. At ntfy.sh that is a reserved topic with "deny everyone", and the account's plan has to allow
+#      reserving. On your own server it is auth-default-access: deny-all. Subscribe to it in the app.
+#   3. Make an access token in the account. Put it into the Windows variable NTFY_TOKEN, or NTFY_OWN_TOKEN for your own server,
+#      and the address of your own server into NTFY_URL.
+#   4. In data/setup.toml:
+#         [options.phone]
+#         topic = "the name of the topic"
+#         only_me = true
+#
+# Why a closed topic: in an open one the name is the only lock, so whoever knows it reads everything. The name stands in the settings, on the card
+# and in what this add-on sends, so it cannot be kept like a password. The token can: TerpPilot adds it by itself, and this add-on never sees it.
+[options]
+server = {is = "ntfy.sh", about = "Where notes go: ntfy.sh, or own for your server in the environment variable NTFY_URL", one_of = ["ntfy.sh", "own"]}
+topic = {is = "", about = "The name of your ntfy topic. It can be seen here, so it has to be one that only you may read"}
+only_me = {is = false, about = "Say true once only your own ntfy account may read that topic. Nothing is sent before"}
+
+[sites]
+"ntfy.sh" = {key = "NTFY_TOKEN"}
+own = {address = "NTFY_URL", key = "NTFY_OWN_TOKEN"}
+
+[[try]]
+say = "Text myself buy milk."
+do = "phone"
+
+[[try]]
+say = "Send https://example.com/recipes/bread to my phone."
+do = "phone"
+
+[[try]]
+say = "Push a note to my phone that the parcel is with the neighbour."
+do = "phone"
+
+[[try]]
+say = "I need this on my phone: gate B12, boarding at 9:40."
+do = "phone"
+
+[[try]]
+say = "Text Sam that I am running late."
+do = ""
+
+[[try]]
+say = "Read me the notifications from my phone."
+do = ""
+
+[[try]]
+say = "Make a note: the plumber comes on Tuesday."
+do = ""
+
+[[try]]
+say = "Remind me to buy milk at six."
+do = ""
+
+[[try]]
+say = "Open Phone Link."
+do = ""

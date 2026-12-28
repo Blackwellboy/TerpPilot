@@ -21,19 +21,19 @@ def pptx(p, slides):
         z.writestr("ppt/presentation.xml", f'<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" {R}><p:sldIdLst>' + "".join(f'<p:sldId id="{256 + i}" r:id="rId{i + 1}"/>' for i in range(n)) + "</p:sldIdLst></p:presentation>")
         z.writestr("ppt/_rels/presentation.xml.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + "".join(f'<Relationship Id="rId{i + 1}" Target="slides/slide{n - i}.xml"/>' for i in range(n)) + "</Relationships>")
         for i, lines in enumerate(slides): z.writestr(f"ppt/slides/slide{n - i}.xml", f'<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" {A}>' + "".join(f"<a:p><a:r><a:t>{e(x)}</a:t></a:r></a:p>" for x in lines) + "</p:sld>")
-def xlsx(p, rows, sheet="Sheet1", dates=()):
-    """dates: columns that hold a date, which in the file is a plain number with a look."""
+def xlsx(p, rows, sheet="Sheet1", dates=(), looks={}):
+    """dates: columns that hold a date, which in the file is a plain number with a look. looks: {column: another look}, by its number in Excel or written out."""
     S, R = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"', 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
     texts = []
     def cell(r, c, v):
         at = f"{chr(65 + c)}{r}"
         if isinstance(v, str): texts.append(v); return f'<c r="{at}" t="s"><v>{len(texts) - 1}</v></c>'
-        return f'<c r="{at}" s="{int(c in dates)}"><v>{v}</v></c>'
+        return f'<c r="{at}" s="{2 + list(looks).index(c) if c in looks else int(c in dates)}"><v>{v}</v></c>'
     body = "".join(f'<row r="{r}">' + "".join(cell(r, c, v) for c, v in enumerate(row) if v != "") + "</row>" for r, row in enumerate(rows, 1))
     with zipfile.ZipFile(p, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("xl/workbook.xml", f'<workbook {S} {R}><sheets><sheet name="{sheet}" sheetId="1" r:id="rId1"/></sheets></workbook>'); z.writestr("xl/_rels/workbook.xml.rels", '<Relationships xmlns="x"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>')
         z.writestr("xl/worksheets/sheet1.xml", f"<worksheet {S}><sheetData>{body}</sheetData></worksheet>"); z.writestr("xl/sharedStrings.xml", f"<sst {S}>" + "".join(f"<si><t>{e(t)}</t></si>" for t in texts) + "</sst>")
-        z.writestr("xl/styles.xml", f'<styleSheet {S}><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>')
+        z.writestr("xl/styles.xml", f'<styleSheet {S}><numFmts>' + "".join(f'<numFmt numFmtId="{170 + n}" formatCode="{e(x).replace(chr(34), "&quot;")}"/>' for n, x in enumerate(looks.values()) if isinstance(x, str)) + '</numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/>' + "".join(f'<xf numFmtId="{170 + n if isinstance(x, str) else x}"/>' for n, x in enumerate(looks.values())) + "</cellXfs></styleSheet>")
 
 # file, the page it stands on (0: it has none), the sentence, the question, what a right answer has in it
 FACTS = [

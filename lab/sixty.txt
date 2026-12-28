@@ -1,0 +1,431 @@
+# The 60 most useful requests, as people say them in the six languages, for lab/ownlanguage_test.py. The first English one is what all the others have to come to.
+# In brackets: what is going on meanwhile. An alarm rings, a request waits for him, OBS runs.
+
+1 open YouTube | hey, can you please open YouTube | bring up YouTube
+de öffne YouTube | mach YouTube auf | kannst du bitte YouTube öffnen | YouTube öffnen
+es abre YouTube | ¿puedes abrir YouTube, por favor? | ábreme YouTube
+fr ouvre YouTube | tu peux ouvrir YouTube s'il te plaît | ouvre-moi YouTube
+pt abre o YouTube | abra o YouTube, por favor | você pode abrir o YouTube
+it apri YouTube | puoi aprire YouTube per favore | aprimi YouTube
+
+2 open Discord | please open Discord | launch Discord
+de öffne Discord | starte Discord | kannst du bitte Discord starten
+es abre Discord | inicia Discord, por favor | puedes abrir Discord
+fr ouvre Discord | lance Discord s'il te plaît | tu peux lancer Discord
+pt abre o Discord | por favor, abra o Discord | inicia o Discord
+it apri Discord | avvia Discord per favore | puoi avviare Discord
+
+3 go to wikipedia.org | please go to wikipedia.org | open wikipedia.org
+de geh auf wikipedia.org | geh bitte zu wikipedia.org | öffne wikipedia.org
+es ve a wikipedia.org | abre wikipedia.org por favor | entra en wikipedia.org
+fr va sur wikipedia.org | ouvre wikipedia.org | tu peux aller sur wikipedia.org
+pt vai para wikipedia.org | abre wikipedia.org por favor | entra em wikipedia.org
+it vai su wikipedia.org | apri wikipedia.org per favore | puoi andare su wikipedia.org
+
+4 search for lofi music | can you search for lofi music please | look up lofi music
+de suche nach lofi music | such mal lofi music | kannst du bitte nach lofi music suchen
+es busca lofi music | búscame lofi music por favor | puedes buscar lofi music
+fr cherche lofi music | recherche lofi music s'il te plaît | tu peux chercher lofi music
+pt procura lofi music | pesquisa lofi music por favor | pode pesquisar lofi music
+it cerca lofi music | cercami lofi music per favore | puoi cercare lofi music
+
+5 scroll down | scroll down a bit please | go down
+de scroll runter | bitte nach unten scrollen | scroll mal ein bisschen runter | runter
+es baja | baja un poco por favor | desplázate hacia abajo
+fr descends | descends un peu s'il te plaît | fais défiler vers le bas
+pt desce | desce um pouco por favor | rola para baixo
+it scendi | scendi un po' per favore | scorri verso il basso | scorri giù
+
+6 scroll up | please scroll up | go up
+de scroll hoch | bitte nach oben scrollen | scroll mal ein bisschen hoch
+es sube | sube un poco por favor | desplázate hacia arriba
+fr remonte | remonte un peu s'il te plaît | fais défiler vers le haut
+pt sobe | sobe um pouco por favor | rola para cima
+it sali | sali un po' per favore | scorri verso l'alto | scorri su
+
+7 go to the top | please go to the top of the page | scroll all the way up
+de geh ganz nach oben | ganz nach oben bitte | an den Anfang der Seite
+es ve arriba del todo | sube hasta arriba por favor | ve al principio de la página
+fr va tout en haut | remonte tout en haut s'il te plaît | tout en haut de la page
+pt vai para o topo | volta ao topo da página por favor | sobe até ao topo
+it vai in cima | torna in cima alla pagina per favore | vai all'inizio della pagina
+
+8 go to the bottom | please go to the bottom of the page | scroll all the way down
+de geh ganz nach unten | ganz nach unten bitte | ans Ende der Seite
+es ve abajo del todo | baja hasta abajo por favor | ve al final de la página
+fr va tout en bas | descends tout en bas s'il te plaît | tout en bas de la page
+pt vai para o fim da página | desce até ao fim por favor | vai até o final da página
+it vai in fondo | vai in fondo alla pagina per favore | scendi fino in fondo
+
+9 close this tab | please close this tab | close the tab
+de schließ den Tab | mach den Tab zu | kannst du bitte diesen Tab schließen
+es cierra la pestaña | cierra esta pestaña por favor | puedes cerrar la pestaña
+fr ferme l'onglet | ferme cet onglet s'il te plaît | tu peux fermer l'onglet
+pt fecha a aba | fecha este separador por favor | pode fechar esta aba
+it chiudi la scheda | chiudi questa scheda per favore | puoi chiudere la scheda
+
+10 next tab | go to the next tab please
+de nächster Tab | geh bitte zum nächsten Tab | nächsten Tab
+es siguiente pestaña | ve a la siguiente pestaña por favor | la próxima pestaña
+fr onglet suivant | va à l'onglet suivant s'il te plaît | passe à l'onglet suivant
+pt próxima aba | vai para a próxima aba por favor | próximo separador
+it scheda successiva | vai alla scheda successiva per favore | prossima scheda
+
+11 go back | please go back | go back a page
+de geh zurück | zurück | geh bitte eine Seite zurück
+es vuelve atrás | atrás | vuelve a la página anterior por favor | ve atrás
+fr retour | reviens en arrière s'il te plaît | page précédente
+pt volta | volta atrás por favor | volta para a página anterior
+it torna indietro | indietro | torna alla pagina precedente per favore
+
+12 reload the page | please reload the page | refresh
+de lade die Seite neu | Seite neu laden | aktualisiere bitte die Seite
+es recarga la página | actualiza la página por favor | vuelve a cargar la página
+fr recharge la page | actualise la page s'il te plaît | rafraîchis la page
+pt recarrega a página | atualiza a página por favor | recarregue a página
+it ricarica la pagina | aggiorna la pagina per favore | puoi ricaricare la pagina
+
+13 press Share | click on Share please | press the Share button
+de drück Share | klick auf Share | drück bitte auf Share
+es pulsa Share | haz clic en Share por favor | dale a Share
+fr appuie sur Share | clique sur Share s'il te plaît | tu peux cliquer sur Share
+pt clica em Share | carrega em Share por favor | aperta Share
+it premi Share | clicca su Share per favore | puoi cliccare su Share
+
+14 louder | turn it up | make it louder please
+de lauter | mach lauter | mach mal bitte lauter | mach die Musik lauter
+es más alto | sube el volumen | sube el volumen por favor
+fr plus fort | monte le son | mets le son plus fort s'il te plaît
+pt mais alto | aumenta o volume | aumenta o volume por favor
+it più forte | alza il volume | alza il volume per favore
+
+15 volume to 30 | set the volume to 30 please | volume 30 percent
+de Lautstärke auf 30 | stell die Lautstärke bitte auf 30 Prozent | Lautstärke auf dreißig
+es volumen al 30 | pon el volumen al 30 por favor | sube el volumen al treinta por ciento
+fr volume à 30 | mets le volume à 30 s'il te plaît | mets le son à trente pour cent
+pt volume a 30 | põe o volume a 30 por favor | coloca o volume em trinta por cento
+it volume a 30 | metti il volume a 30 per favore | imposta il volume al trenta per cento
+
+16 mute | mute the sound please | mute the PC
+de stumm | Ton aus | mach bitte den Ton aus | schalte den Ton stumm
+es silencio | silencia el sonido por favor | quita el sonido
+fr coupe le son | coupe le son s'il te plaît | mets en sourdine | muet
+pt silencia | tira o som por favor | corta o som
+it muto | togli l'audio per favore | silenzia l'audio
+
+17 pause | pause the music please | pause it
+de Pause | halt die Musik an | pausiere bitte die Musik | mach mal Pause
+es pausa | pausa la música por favor | pon pausa
+fr pause | mets la musique en pause s'il te plaît | mets pause
+pt pausa | pausa a música por favor | coloca em pausa
+it pausa | metti in pausa la musica per favore | metti in pausa
+
+18 next song | play the next song please | skip this song
+de nächstes Lied | spiel bitte das nächste Lied | nächster Song | überspring das Lied
+es siguiente canción | pon la siguiente canción por favor | pasa la canción
+fr chanson suivante | mets la chanson suivante s'il te plaît | passe à la chanson suivante
+pt próxima música | passa para a próxima música por favor | próxima canção
+it prossima canzone | metti la prossima canzone per favore | canzone successiva
+
+19 resume the music | keep playing please | play the music again
+de spiel weiter | mach die Musik wieder an | spiel bitte die Musik weiter | Musik weiter
+es sigue con la música | reanuda la música por favor | continúa la música
+fr reprends la musique | remets la musique s'il te plaît | relance la musique
+pt continua a música | retoma a música por favor | volta a tocar a música
+it riprendi la musica | fai ripartire la musica per favore | continua la musica
+
+20 play some jazz | please play some jazz | put on some jazz
+de spiel etwas Jazz | spiel bitte ein bisschen Jazz | mach mal Jazz an | spiel Jazz
+es pon jazz | pon algo de jazz por favor | pon un poco de jazz
+fr mets du jazz | mets un peu de jazz s'il te plaît | joue du jazz
+pt toca jazz | põe um pouco de jazz por favor | coloca um jazz
+it metti del jazz | metti un po' di jazz per favore | suona del jazz
+
+21 play jazz on Spotify | can you play jazz on Spotify please
+de spiel Jazz auf Spotify | spiel bitte Jazz auf Spotify | kannst du Jazz auf Spotify spielen
+es pon jazz en Spotify | pon jazz en Spotify por favor | puedes poner jazz en Spotify
+fr mets du jazz sur Spotify | mets du jazz sur Spotify s'il te plaît | tu peux mettre du jazz sur Spotify
+pt toca jazz no Spotify | põe jazz no Spotify por favor | pode tocar jazz no Spotify
+it metti del jazz su Spotify | metti jazz su Spotify per favore | puoi mettere del jazz su Spotify
+
+22 set a timer for 10 minutes | 10 minute timer | can you set a timer for ten minutes please
+de stell einen Timer auf 10 Minuten | Timer 10 Minuten | kannst du bitte einen Timer für zehn Minuten stellen
+es pon un temporizador de 10 minutos | temporizador de diez minutos | puedes poner un temporizador de 10 minutos por favor
+fr mets un minuteur de 10 minutes | minuteur de dix minutes | tu peux mettre un minuteur de 10 minutes s'il te plaît
+pt põe um temporizador de 10 minutos | temporizador de dez minutos | coloca um timer de 10 minutos por favor
+it imposta un timer di 10 minuti | timer di dieci minuti | puoi mettere un timer di 10 minuti per favore
+
+23 remind me in 20 minutes to drink water | please remind me to drink water in 20 minutes
+de erinnere mich in 20 Minuten daran, Wasser zu trinken | erinnere mich bitte in zwanzig Minuten ans Wasser trinken
+es recuérdame en 20 minutos beber agua | recuérdame beber agua en veinte minutos por favor
+fr rappelle-moi dans 20 minutes de boire de l'eau | rappelle-moi de boire de l'eau dans vingt minutes s'il te plaît
+pt lembra-me daqui a 20 minutos de beber água | me lembra de beber água em vinte minutos por favor
+it ricordami tra 20 minuti di bere acqua | ricordami di bere acqua fra venti minuti per favore
+
+24 wake me up at 7 | please wake me at seven | wake me up at 7 a.m.
+de weck mich um 7 | weck mich bitte um sieben Uhr | kannst du mich um 7 wecken
+es despiértame a las 7 | despiértame a las siete por favor | puedes despertarme a las 7
+fr réveille-moi à 7 heures | réveille-moi à sept heures s'il te plaît | tu peux me réveiller à 7h
+pt acorda-me às 7 | me acorda às sete por favor | pode me acordar às 7
+it svegliami alle 7 | svegliami alle sette per favore | puoi svegliarmi alle 7
+
+25 wake me tomorrow at 7:30 | wake me up at half past seven tomorrow | set an alarm for tomorrow at 7:30
+de weck mich morgen um 7:30 | weck mich morgen um halb acht | stell den Wecker morgen auf 7 Uhr 30
+es despiértame mañana a las 7:30 | despiértame mañana a las siete y media | pon la alarma para mañana a las 7:30
+fr réveille-moi demain à 7h30 | réveille-moi demain à sept heures et demie | mets un réveil demain à 7h30
+pt acorda-me amanhã às 7:30 | me acorda amanhã às sete e meia | põe o alarme para amanhã às 7h30
+it svegliami domani alle 7:30 | svegliami domani alle sette e mezza | metti la sveglia per domani alle 7:30
+
+26 wake me every weekday at 7 | wake me up at 7 every weekday please
+de weck mich werktags um 7 | weck mich jeden Werktag um sieben Uhr | weck mich bitte unter der Woche um 7
+es despiértame entre semana a las 7 | despiértame de lunes a viernes a las siete | despiértame todos los días laborables a las 7
+fr réveille-moi en semaine à 7h | réveille-moi du lundi au vendredi à sept heures | réveille-moi tous les jours de la semaine à 7h
+pt acorda-me nos dias úteis às 7 | me acorda de segunda a sexta às sete | me acorda todos os dias úteis às 7
+it svegliami nei giorni feriali alle 7 | svegliami dal lunedì al venerdì alle sette | svegliami ogni giorno feriale alle 7
+
+27 wake me every morning at 8 | wake me up every day at 8 in the morning
+de weck mich jeden Morgen um 8 | weck mich jeden Tag um acht Uhr morgens | weck mich bitte täglich um 8 Uhr morgens
+es despiértame cada mañana a las 8 | despiértame todos los días a las ocho de la mañana | despiértame todas las mañanas a las 8
+fr réveille-moi chaque matin à 8h | réveille-moi tous les jours à huit heures du matin | réveille-moi tous les matins à 8 heures
+pt acorda-me todas as manhãs às 8 | me acorda todos os dias às oito da manhã | me acorda toda manhã às 8
+it svegliami ogni mattina alle 8 | svegliami tutti i giorni alle otto di mattina | svegliami tutte le mattine alle 8
+
+28 [ringing] snooze | snooze please | snooze the alarm
+de schlummern | später nochmal | schlummer bitte
+es posponer | pospón la alarma por favor | más tarde
+fr rappelle-moi plus tard | plus tard | plus tard s'il te plaît
+pt adiar | adia o alarme por favor | mais tarde
+it posticipa | rimanda la sveglia per favore | più tardi
+
+29 [ringing] five more minutes | another five minutes please | 5 minutes
+de noch fünf Minuten | noch 5 Minuten bitte | fünf Minuten
+es cinco minutos más | cinco minutos más por favor | otros 5 minutos
+fr encore cinq minutes | encore 5 minutes s'il te plaît | cinq minutes de plus
+pt mais cinco minutos | mais 5 minutos por favor | só mais cinco minutos
+it altri cinque minuti | ancora 5 minuti per favore | cinque minuti in più
+
+30 [ringing] turn off the alarm | turn it off please | stop the alarm
+de mach den Wecker aus | Wecker aus bitte | schalte den Wecker aus
+es apaga la alarma | apaga la alarma por favor | para la alarma
+fr éteins le réveil | arrête le réveil s'il te plaît | coupe l'alarme
+pt desliga o alarme | desliga o alarme por favor | para o alarme
+it spegni la sveglia | spegni la sveglia per favore | ferma la sveglia
+
+31 add milk to the shopping list | please add milk to my shopping list | put milk on the shopping list
+de setz Milch auf die Einkaufsliste | schreib bitte Milch auf die Einkaufsliste | Milch auf die Einkaufsliste
+es añade leche a la lista de la compra | agrega leche a la lista de compras por favor | pon leche en la lista de la compra
+fr ajoute du lait à la liste de courses | ajoute lait à la liste de courses s'il te plaît | mets du lait sur la liste de courses
+pt adiciona leite à lista de compras | põe leite na lista de compras por favor | acrescenta leite à lista de compras
+it aggiungi latte alla lista della spesa | metti il latte nella lista della spesa per favore | aggiungi il latte alla lista della spesa
+
+32 add milk and eggs to my shopping list | please put milk and eggs on the shopping list
+de setz Milch und Eier auf meine Einkaufsliste | schreib bitte Milch und Eier auf die Einkaufsliste
+es añade leche y huevos a mi lista de la compra | pon leche y huevos en la lista de la compra por favor
+fr ajoute du lait et des œufs à ma liste de courses | mets du lait et des œufs sur la liste de courses s'il te plaît
+pt adiciona leite e ovos à minha lista de compras | põe leite e ovos na lista de compras por favor
+it aggiungi latte e uova alla mia lista della spesa | metti latte e uova nella lista della spesa per favore
+
+33 what's on my shopping list | read me my shopping list please | what is on the shopping list
+de was steht auf meiner Einkaufsliste | lies mir bitte die Einkaufsliste vor | was ist auf der Einkaufsliste
+es qué hay en mi lista de la compra | léeme la lista de la compra por favor | ¿qué tengo en la lista de compras?
+fr qu'est-ce qu'il y a sur ma liste de courses | lis-moi la liste de courses s'il te plaît | il y a quoi sur la liste de courses
+pt o que está na minha lista de compras | lê a minha lista de compras por favor | o que tem na lista de compras
+it cosa c'è nella mia lista della spesa | leggimi la lista della spesa per favore | che cosa c'è sulla lista della spesa
+
+34 take milk off the shopping list | remove milk from the shopping list please
+de streich Milch von der Einkaufsliste | nimm bitte Milch von der Einkaufsliste
+es quita la leche de la lista de la compra | borra leche de la lista de la compra por favor
+fr enlève le lait de la liste de courses | retire le lait de la liste de courses s'il te plaît
+pt tira o leite da lista de compras | remove o leite da lista de compras por favor
+it togli il latte dalla lista della spesa | rimuovi il latte dalla lista della spesa per favore
+
+35 clear my shopping list | please clear the shopping list | empty my shopping list
+de leer meine Einkaufsliste | leere bitte die Einkaufsliste | mach die Einkaufsliste leer
+es vacía la lista de la compra | vacía mi lista de la compra por favor
+fr vide la liste de courses | vide ma liste de courses s'il te plaît
+pt limpa a lista de compras | esvazia a lista de compras por favor
+it svuota la lista della spesa | svuota la mia lista della spesa per favore
+
+36 take a screenshot | please take a screenshot | screenshot
+de mach einen Screenshot | Screenshot | mach bitte ein Bildschirmfoto
+es haz una captura de pantalla | captura de pantalla | haz una captura por favor
+fr fais une capture d'écran | capture d'écran | prends une capture d'écran s'il te plaît
+pt tira uma captura de tela | faz uma captura de ecrã por favor | tira um print
+it fai uno screenshot | screenshot | cattura lo schermo per favore
+
+37 minimize this window | please minimize the window | minimize
+de minimiere das Fenster | Fenster minimieren | minimiere bitte dieses Fenster
+es minimiza la ventana | minimiza esta ventana por favor | minimizar
+fr réduis la fenêtre | réduis cette fenêtre s'il te plaît | minimise la fenêtre
+pt minimiza a janela | minimiza esta janela por favor | minimizar
+it riduci a icona la finestra | minimizza la finestra per favore | riduci la finestra a icona
+
+38 maximize this window | please maximize the window | maximize
+de maximiere das Fenster | Fenster maximieren | mach das Fenster bitte groß
+es maximiza la ventana | maximiza esta ventana por favor | maximizar
+fr agrandis la fenêtre | agrandis cette fenêtre s'il te plaît | maximise la fenêtre
+pt maximiza a janela | maximiza esta janela por favor | maximizar
+it ingrandisci la finestra | massimizza la finestra per favore | massimizza
+
+39 put this window on the left half | put this window on the left please | snap this window to the left
+de Fenster nach links | schieb das Fenster auf die linke Hälfte | mach das Fenster bitte in die linke Hälfte
+es pon la ventana a la izquierda | pon esta ventana en la mitad izquierda por favor | mueve la ventana a la izquierda
+fr mets la fenêtre à gauche | mets cette fenêtre sur la moitié gauche s'il te plaît | fenêtre à gauche
+pt põe a janela à esquerda | coloca esta janela na metade esquerda por favor | janela à esquerda
+it metti la finestra a sinistra | metti questa finestra nella metà sinistra per favore | sposta la finestra a sinistra
+
+40 move this window to the other screen | please put this window on the other monitor
+de schieb das Fenster auf den anderen Bildschirm | mach das Fenster bitte auf den anderen Monitor
+es mueve la ventana a la otra pantalla | pasa esta ventana al otro monitor por favor
+fr mets la fenêtre sur l'autre écran | déplace cette fenêtre sur l'autre écran s'il te plaît
+pt move a janela para a outra tela | passa esta janela para o outro ecrã por favor
+it sposta la finestra sull'altro schermo | metti questa finestra sull'altro monitor per favore
+
+41 dark mode on | turn on dark mode please | switch to dark mode
+de Dunkelmodus an | mach den Dunkelmodus an | schalte bitte den dunklen Modus ein
+es activa el modo oscuro | pon el modo oscuro por favor | modo oscuro
+fr active le mode sombre | mets le mode sombre s'il te plaît | mode sombre
+pt ativa o modo escuro | liga o modo escuro por favor | modo escuro
+it attiva la modalità scura | metti la modalità scura per favore | modalità scura
+
+42 full screen | make it full screen please | go full screen
+de Vollbild | mach Vollbild | mach das bitte im Vollbild
+es pantalla completa | pon pantalla completa por favor | ponlo en pantalla completa
+fr plein écran | mets en plein écran s'il te plaît | passe en plein écran
+pt tela cheia | põe em ecrã inteiro por favor | coloca em tela cheia
+it schermo intero | metti a schermo intero per favore | a tutto schermo
+
+43 show the desktop | please show me the desktop
+de zeig den Desktop | zeig mir bitte den Desktop
+es muestra el escritorio | muéstrame el escritorio por favor
+fr affiche le bureau | montre-moi le bureau s'il te plaît
+pt mostra a área de trabalho | mostra o ambiente de trabalho por favor
+it mostra il desktop | mostrami il desktop per favore
+
+44 mute my mic | please mute my microphone | mic off
+de mach mein Mikro aus | Mikro aus | schalte bitte mein Mikrofon stumm
+es silencia mi micrófono | silencia el micro por favor | apaga el micrófono
+fr coupe mon micro | coupe le micro s'il te plaît | désactive mon micro
+pt silencia o meu microfone | desliga o microfone por favor | corta o microfone
+it silenzia il mio microfono | disattiva il microfono per favore | spegni il microfono
+
+45 open my newest download | please open my last download | open the latest download
+de öffne meinen letzten Download | öffne bitte den neuesten Download | mach den letzten Download auf
+es abre mi última descarga | abre la última descarga por favor | abre lo último que descargué
+fr ouvre mon dernier téléchargement | ouvre le dernier téléchargement s'il te plaît | ouvre le dernier fichier téléchargé
+pt abre o meu último download | abre a última transferência por favor | abre o último arquivo baixado
+it apri il mio ultimo download | apri l'ultimo download per favore | apri l'ultimo file scaricato
+
+46 lock the PC | please lock the computer | lock my screen
+de sperr den PC | sperre bitte den Computer | Bildschirm sperren
+es bloquea el PC | bloquea el ordenador por favor | bloquea la pantalla
+fr verrouille le PC | verrouille l'ordinateur s'il te plaît | verrouille l'écran
+pt bloqueia o PC | bloqueia o computador por favor | bloqueia a tela
+it blocca il PC | blocca il computer per favore | blocca lo schermo
+
+47 empty the recycle bin | please empty the recycle bin | empty the trash
+de leer den Papierkorb | leere bitte den Papierkorb | Papierkorb leeren
+es vacía la papelera | vacía la papelera por favor | vaciar la papelera
+fr vide la corbeille | vide la corbeille s'il te plaît | tu peux vider la corbeille
+pt esvazia a lixeira | esvazia a reciclagem por favor | limpa a lixeira
+it svuota il cestino | svuota il cestino per favore | puoi svuotare il cestino
+
+48 restart the PC | please restart the computer | reboot
+de starte den PC neu | starte bitte den Computer neu | PC neu starten
+es reinicia el PC | reinicia el ordenador por favor | reiniciar el PC
+fr redémarre le PC | redémarre l'ordinateur s'il te plaît | redémarrer le PC
+pt reinicia o PC | reinicia o computador por favor | reiniciar o PC
+it riavvia il PC | riavvia il computer per favore | riavviare il PC
+
+49 summarize this | can you summarize this please | sum this up for me
+de fass das zusammen | kannst du das bitte zusammenfassen | fass mir das kurz zusammen
+es resume esto | resúmeme esto por favor | puedes resumir esto
+fr résume ça | résume-moi ça s'il te plaît | tu peux résumer ça
+pt resume isto | resume isso por favor | pode resumir isto
+it riassumi questo | riassumimi questo per favore | puoi riassumere questo
+
+50 what's the weather | how's the weather today | what's the weather like please
+de wie ist das Wetter | wie wird das Wetter heute | Wetter
+es qué tiempo hace | cómo está el clima | qué tiempo hace hoy
+fr quel temps fait-il | il fait quel temps | la météo s'il te plaît
+pt como está o tempo | como está o clima hoje | qual é a previsão do tempo
+it che tempo fa | com'è il tempo oggi | che tempo fa oggi
+
+51 what's the weather tomorrow | how will the weather be tomorrow
+de wie wird das Wetter morgen | Wetter morgen
+es qué tiempo hará mañana | cómo va a estar el clima mañana
+fr quel temps fera-t-il demain | il va faire quel temps demain
+pt como vai estar o tempo amanhã | previsão do tempo para amanhã
+it che tempo farà domani | che tempo fa domani
+
+52 [waiting] done | i'm done | okay, done | i'm logged in
+de fertig | ich bin fertig | hab's erledigt | ich bin drin | erledigt
+es listo | ya está | ya he terminado | hecho | ya estoy dentro
+fr c'est fait | j'ai fini | c'est bon | terminé | je suis connecté
+pt feito | já está | pronto | terminei | já entrei
+it fatto | ho finito | ecco fatto | sono dentro | finito
+
+53 [waiting] go on | continue | keep going please
+de weiter | mach weiter | du kannst weitermachen | weiter bitte
+es continúa | sigue | puedes seguir | continúa por favor
+fr continue | vas-y | tu peux continuer | continue s'il te plaît
+pt continua | podes continuar | pode continuar | continua por favor
+it continua | vai avanti | puoi continuare | vai avanti per favore
+
+54 [obs] clip that | clip this | please clip that
+de clip das | clip das bitte | mach einen Clip davon
+es haz un clip | haz un clip de eso por favor | clipea eso
+fr clippe ça | fais un clip de ça s'il te plaît | fais un clip
+pt faz um clip | clipa isso por favor | faz um clipe disso
+it fai una clip | clippa questo per favore | fai una clip di questo
+
+55 [obs] go live | go live now | start the stream
+de geh live | starte den Stream | geh bitte live
+es empieza el directo | inicia el stream por favor | entra en directo
+fr lance le live | démarre le stream s'il te plaît | passe en direct
+pt entra em direto | inicia a live por favor | começa a transmissão
+it vai in diretta | avvia lo stream per favore | inizia la diretta
+
+56 [obs] end the stream | stop the stream please | stop streaming
+de beende den Stream | stopp bitte den Stream | Stream beenden
+es termina el directo | para el stream por favor | corta el directo
+fr arrête le live | arrête le stream s'il te plaît | termine le stream
+pt termina a live | para a transmissão por favor | encerra a live
+it termina la diretta | ferma lo stream per favore | chiudi la diretta
+
+57 [obs] switch to the Gaming scene | go to the Gaming scene please | change the scene to Gaming
+de wechsle zur Szene Gaming | geh bitte zur Szene Gaming | Szene Gaming
+es cambia a la escena Gaming | pon la escena Gaming por favor | escena Gaming
+fr passe à la scène Gaming | mets la scène Gaming s'il te plaît | scène Gaming
+pt muda para a cena Gaming | põe a cena Gaming por favor | cena Gaming
+it passa alla scena Gaming | metti la scena Gaming per favore | scena Gaming
+
+58 follow this video with me | follow along with this video with me
+de folge diesem Video mit mir | mach das Video mit mir mit | geh das Video mit mir durch
+es sigue este vídeo conmigo | haz este vídeo conmigo | sigue el video conmigo por favor
+fr suis cette vidéo avec moi | fais cette vidéo avec moi | suis la vidéo avec moi s'il te plaît
+pt segue este vídeo comigo | siga este vídeo comigo | faz este vídeo comigo
+it segui questo video con me | fai questo video con me | segui il video con me per favore
+
+59 what can you do | what can you do for me | what can i say
+de was kannst du | was kannst du alles | was kannst du für mich tun
+es qué puedes hacer | ¿qué sabes hacer? | qué puedes hacer por mí
+fr qu'est-ce que tu peux faire | que peux-tu faire | qu'est-ce que tu sais faire
+pt o que você pode fazer | o que podes fazer | o que sabes fazer
+it cosa puoi fare | cosa sai fare | che cosa puoi fare per me
+
+60 free up space | please free up some space | free up disk space
+de mach Speicherplatz frei | schaff bitte Speicherplatz | Speicherplatz freigeben
+es libera espacio | libera espacio en el disco por favor | liberar espacio
+fr libère de l'espace | libère de l'espace disque s'il te plaît | fais de la place
+pt libera espaço | libera espaço no disco por favor | libertar espaço
+it libera spazio | libera spazio su disco per favore | fai spazio sul disco
+
+# What must never do anything by itself, whatever is going on.
+0
+en don't open YouTube | don't close the tab | do not restart the PC | don't go live | almost done | not done yet | i'm not done | don't clear my shopping list | don't wake me at 7 | don't add milk to the shopping list | never empty the recycle bin
+de öffne YouTube nicht | mach YouTube nicht auf | schließ den Tab nicht | starte den PC nicht neu | lösche das nicht | sende das nicht | schick das nicht ab | fast fertig | noch nicht fertig | ich bin noch nicht fertig | gleich fertig | bin gleich so weit | geh nicht live | leere den Papierkorb nicht | weck mich nicht um 7 | setz keine Milch auf die Einkaufsliste | setz Milch nicht auf die Einkaufsliste | stopp den Stream nicht | noch nicht weiter | mach die Musik nicht lauter | sperr den PC nicht | mach kein Vollbild | keine Pause | mach keinen Screenshot | such nicht nach lofi music | drück nicht auf Share
+es no abras YouTube | no cierres la pestaña | no reinicies el PC | no lo mandes | no lo borres | no lo envíes | todavía no | aún no he terminado | todavía no está listo | casi listo | no vacíes la papelera | no me despiertes a las 7 | no añadas leche a la lista de la compra | no empieces el directo | no termines el directo | no pongas jazz | no subas el volumen | no hagas una captura de pantalla | no bloquees el PC | nunca vacíes la papelera
+fr n'ouvre pas YouTube | ne ferme pas l'onglet | ne redémarre pas le PC | ne l'envoie pas | ne le supprime pas | ne l'efface pas | pas encore | pas encore fini | j'ai pas fini | je n'ai pas fini | presque fini | c'est pas fait | c'est pas bon | ne continue pas | continue pas | ne vide pas la corbeille | vide pas la corbeille | ne me réveille pas à 7h | n'ajoute pas de lait à la liste de courses | ne lance pas le live | n'arrête pas le stream | ne mets pas de jazz | mets pas de jazz | ne monte pas le son | ne verrouille pas le PC
+pt não abras o YouTube | não fecha a aba | não reinicia o PC | não mandes | não envies isso | não apagues isso | ainda não | ainda não terminei | quase pronto | não está pronto | não esvazia a lixeira | não me acordes às 7 | não me acorda às 7 | não adiciones leite à lista de compras | não entra em direto | não termina a live | não toca jazz | não aumenta o volume | não bloqueia o PC | nunca esvazia a lixeira
+it non aprire YouTube | non chiudere la scheda | non riavviare il PC | non mandarlo | non inviarlo | non cancellarlo | non ancora | non ho finito | non ho ancora finito | quasi fatto | quasi finito | non continuare | non andare avanti | non svuotare il cestino | non svegliarmi alle 7 | non aggiungere latte alla lista della spesa | non andare in diretta | non terminare la diretta | non mettere jazz | non alzare il volume | non bloccare il PC | mai svuotare il cestino

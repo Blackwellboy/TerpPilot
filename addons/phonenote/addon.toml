@@ -1,0 +1,40 @@
+name = "phonenote"
+about = "Sends a short text to your phone through ntfy, a push service. You choose the server and the topic; the last part of docs/PHONE.md says how. You see every text and say yes before it leaves this PC. On a public server anyone who knows the topic's name can read it. One way only: it reads nothing from your phone, and nobody can say yes from there."
+author = "TerpPilot"
+version = "0.1"
+
+# network: one request to the server you named, nothing else. files: it reads phonenote.json in its own data folder, and the variables of this PC that phonenote.json names. It writes none.
+# private: what a model writes for you to send stays out of TerpPilot's own logs. Your own sentence is in there like any other one.
+may = ["network", "files", "private"]
+
+[[try]]
+say = "Send this to my phone: buy milk."
+do = "phonenote"
+
+[[try]]
+say = "Tell my phone that the meeting moved to three."
+do = "phonenote"
+
+[[try]]
+say = "Push a note to my phone with the words gate 14, boarding at ten past six."
+do = "phonenote"
+
+[[try]]
+say = "Tell my phone when the render is done."
+do = "phonenote"
+
+[[try]]
+say = "Tell me when the render is done."
+do = ""
+
+[[try]]
+say = "What did my phone get in the last hour?"
+do = ""
+
+[[try]]
+say = "Search for a cheap phone."
+do = ""
+
+[[try]]
+say = "Send this message to Sam."
+do = ""

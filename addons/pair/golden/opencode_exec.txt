@@ -1,0 +1,12 @@
+source: anomalyco/opencode, packages/tui source, December 2026; the layout is guessed from it
+title: OC | Resize pictures
+----
+     I need to run the tests.
+
+  ┃  △ Permission required
+  ┃    # Run the tests
+  ┃
+  ┃    $ npm test
+  ┃
+  ┃   Allow once   Allow always   Reject          ctrl+f fullscreen  ⇆ select  enter confirm
+▓

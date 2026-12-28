@@ -2,7 +2,7 @@
 
     python lab/workers_test.py            everything
     python lab/workers_test.py box gate   only these
-    python lab/workers_test.py gate       alone it starts nothing at all: no Claude Code, no toolbox
+    python lab/workers_test.py gate       alone it starts nothing at all: no Claude Code, no toolbox. The same for apart
 """
 from here import LAB, ROOT, SCRATCH
 import csv
@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, ROOT)
+sys.coinit_flags = 0        # like the app's own threads: otherwise the Recycle Bin's part, loaded first here, sets it up another way and page.py cannot be loaded after it
 import psutil
 
 import pc
@@ -60,7 +61,7 @@ class Host:
         self.logs.append((kind, d))
 
 
-host, still = Host(), sys.argv[1:] == ["gate"]
+host, still = Host(), sys.argv[1:] in (["gate"], ["apart"])
 if still:
     W.Workers.ready = lambda team: team.tools.set()
 team = W.Workers(host)
@@ -134,6 +135,7 @@ def box():
 
 def gate():
     """What the gate says to each tool call, without Claude."""
+    r = json.dumps(W.Claude.mcp(None, dict(id=1, method="tools/list"))); check("the agent is told which tools it has", all(f'"name": "{x}"' in r for x in ("run", "move", "delete", "finish", "split")), r[:200])
     if still:                                   # run often, so nothing of it stays in the Recycle Bin
         from win32com.shell import shell
         shell.SHFileOperation = lambda what: shutil.rmtree(what[2])
@@ -166,6 +168,12 @@ def gate():
     except ValueError:
         check("no network drives", True)
     check("the original is kept before an edit", (w.own / "before/1-a.txt").read_text() == "a")
+    host.said, host.yes, host.asked = "Have an agent compare these three laptops while I keep working.", False, []; t = Pretend(host); before = len(t.all)
+    x = begun(t, name="three laptops", ask="compare the three laptops"); check("the sentence of the front page starts one, and no question holds it up", len(t.all) == before + 1 and x.state == "working" and not host.asked, (x.state, host.asked))
+    host.said = "read me this page"
+    try: t.serve(dict(do="work", act="start", name="nobody asked", ask="compare the three laptops"), None); said = "started"
+    except W.pc.Trouble as e: said = str(e)
+    check("and a page that wants one while he said something else has to wait for his yes, which was a no", len(host.asked) == 1 and "did not say yes" in said, (said, host.asked)); t.close()
     host.yes, host.asked = False, []
     his = named / "del.txt"
     his.write_text("x")
@@ -180,12 +188,12 @@ def gate():
     check("moved inside the folder he named, and written down", (named / "sorted/del.txt").exists() and "sorted" in (w.own / "moved.jsonl").read_text())
     host.yes = True
     check("deleted after a yes", "checked" in w.do_delete([str(named / "sorted")]) and not (named / "sorted").exists())
-    from win32com.shell import shell
-    stick, went, kinds, bin_, n = named / "stick.jpg", [], W.k.GetDriveTypeW, shell.SHFileOperation, len(host.asked); stick.write_text("x")
-    W.k.GetDriveTypeW, shell.SHFileOperation = lambda d: 2, went.append
+    from win32com.shell import shell; import system         # it asks through a kernel32 of its own
+    stick, went, kinds, bin_, n = named / "stick.jpg", [], system.k.GetDriveTypeW, shell.SHFileOperation, len(host.asked); stick.write_text("x")
+    system.k.GetDriveTypeW, shell.SHFileOperation = lambda d: 2, went.append
     try: w.do_delete([str(stick)]); said = "deleted"
     except pc.Trouble as e: said = str(e)
-    W.k.GetDriveTypeW, shell.SHFileOperation = kinds, bin_
+    system.k.GetDriveTypeW, shell.SHFileOperation = kinds, bin_
     check("a drive without a Recycle Bin: nothing is deleted, and he is not asked", "no Recycle Bin" in said and not went and len(host.asked) == n, (said, went))
     two = [named / "scan.pdf", SCRATCH / "taxes" / "scan 2.pdf"]; two[1].parent.mkdir(exist_ok=True); [p.write_text("x") for p in two]; host.yes = False
     try: w.do_delete([str(p) for p in two])
@@ -206,6 +214,13 @@ def gate():
     for what, *moves in (("in a folder that is there", ("2024/IMG_1.jpg", pics / "all"), ("2025/img_1.JPG", pics / "all")), ("in a new one", ("2024/IMG_1.jpg", pics / "new/IMG_1.jpg"), ("2025/img_1.JPG", pics / "New/img_1.JPG")),
                          ("the name of a folder that is not there", ("2024/IMG_1.jpg", pics / "new"), ("2025/b.jpg", pics / "new"))):
         said = moved(*moves); check(f"two files would get the same name, {what}: none is moved, none is lost, and it hears why", "both become" in said and "Nothing was moved" in said and seen() == before, (said, seen()))
+    rename, unlink = os.rename, os.unlink       # b.jpg is open in another program that lets others read it: Windows neither renames nor deletes it
+    def held(real): return lambda p, *a, **k: (_ for _ in ()).throw(PermissionError(13, "in use")) if os.path.basename(p) == "b.jpg" and Path(p).parent.name == "2025" else real(p, *a, **k)
+    os.rename, os.unlink = held(rename), held(unlink)
+    try: said = moved(("2025/b.jpg", far / "b.jpg"))
+    except OSError as e: said = repr(e)
+    finally: os.rename, os.unlink = rename, unlink
+    check("a file that is open in another program stays where it is, and no second copy is left", "in use" in said and not (far / "b.jpg").exists() and seen() == before, (said, os.listdir(far), seen()))
     w.ask_him = lambda *a, **k: (far / "b.jpg").write_text("his own")           # while he thinks about it a file of that name lands there
     said = moved(("2024/IMG_1.jpg", far / "a.jpg"), ("2025/b.jpg", far / "b.jpg")); del w.ask_him
     check("one that is there by the time he said yes is not written over", "Moved before that: 1 of 2" in said and (far / "b.jpg").read_text() == "his own" and (pics / "2025/b.jpg").exists() and (far / "a.jpg").read_text() == before["2024/IMG_1.jpg"], (said, seen()))
@@ -213,14 +228,41 @@ def gate():
     for command, file, its in (("rem node fetch.mjs", w.own / "fetch.mjs", True), ("rem node sync.ts", w.own / "sync.ts", True), ("rem node build", named / "build.js", True), ("rem npm start", w.own / "package.json", False)):
         n = len(host.asked); w.changed.append(file); file.write_text("one"); w.unsealed(command, W.bundle(), 20); file.write_text("two"); w.unsealed(command, W.bundle(), 20)
         check(f"{command[4:]}: his yes was for that one time, and the card says whose script it is", len(host.asked) == n + 2 and ("it wrote itself" in host.asked[-1][0]) == its, host.asked[n:]); w.changed.remove(file); file.unlink()
+    far = str(named / ("a" * 73) / "synced/docs/skills/report"); w.guide = ({}, f"Programs that belong to it are not there: make.py. They lie in {far}. Run one only with outside=true, so that he is asked.\n"); host.yes, said = False, []
+    for tail in ("", " " + "x" * 120, f' "{far}"'):
+        try: w.unsealed(f'python "{far}\\scripts\\make.py"{tail}', None, 5)
+        except pc.Trouble as e: said.append(str(e)[:8])
+    w.guide = ({}, ""); check("a program of a plugin's skill gets to the card, however deep it lies, and a long line of its own does not", said == [W.NO[:8], "Too long", "Too long"], said)
     host.said, host.yes = "have an agent look into it", True; t = Pretend(host); old, still_, late, told = (begun(t, name=x, ask=f"look into {x}") for x in ("bakery", "ferry times", "knee clinics", "bus times")); ago = time.time() - 3600
-    old.do_finish("It opens at seven."); late.do_finish("There are three of them."); old.heard, old.ended, still_.heard, told.heard = ago, ago + 60, ago, ago; told.tell("and is the lift broken"); [x.save() for x in (old, still_, late)]
+    old.do_finish("It opens at seven."); late.do_finish("There are three of them."); old.heard, old.log.at, old.ended, still_.heard, told.heard = ago, ago, ago + 60, ago, ago; told.tell("and is the lift broken"); [x.save() for x in (old, still_, late)]
     import privacy; from types import SimpleNamespace as Plain; p = privacy.Privacy.__new__(privacy.Privacy); p.fresh = lambda s: None           # what "forget the last ten minutes" calls, with nothing else in it
     p.host = Plain(data=host.data, addons=dict(workers=t), s=Plain(file=None, notes=Plain(new={}), outside=Plain(now=True), terppilot=Plain(past=Plain(lock=threading.Lock(), done=[]))))
-    left = lambda: "".join(f.read_text("utf-8") for f in (W.WORK / ".jobs").glob("*")); before, held, now = left(), p.lately(time.time() - 600), left()
-    check("forget the last ten minutes: what he told an agent since, and what it found, is in no note and on no list", all(x in before for x in ("knee clinics", "There are three", "lift broken")) and not held and not any(x in now for x in ("knee clinics", "There are three", "lift broken")) and late not in t.all, (held, now[-600:]))
+    cleared = []
+    p.host.s.forget_chess = cleared.append
+    damaged = W.WORK / ".jobs/7.json"; damaged.write_text("[1]", "utf-8")
+    staged = [damaged.with_name(f"{told.id}{end}") for end in (".new", ".json.new")]
+    for path in staged: path.write_text(json.dumps(dict(home=t.home, ask="lift broken")))
+    left = lambda: "".join(f.read_text("utf-8") for f in (W.WORK / ".jobs").glob("*"))
+    since = time.time() - 600
+    before, held, now = left(), p.lately(since), left()
+    check("worker history and pending game reports use the same cutoff", cleared == [since], cleared)
+    check("forget the last ten minutes: what he told an agent since, and what it found, is in no note and on no list", all(x in before for x in ("knee clinics", "There are three", "lift broken")) and not held and not any(x in now for x in ("knee clinics", "There are three", "lift broken")) and late not in t.all and not any(f"work/{x.id}" in W.agentlog.BOOK.all for x in (late, told)) and f"work/{old.id}" in W.agentlog.BOOK.all, (held, now[-600:]))
+    check("a note without an owner stays, but does not stop him forgetting", damaged.exists() and p.host.s.goals > 0); damaged.unlink()
+    check("an agent still at work keeps its note, not an unfinished copy", (staged[0].with_suffix(".json")).exists() and not any(x.exists() for x in staged))
     check("an older one and those at work stay", "It opens at seven" in now and "ferry times" in now and t.all == [old, still_, told] and still_.state == told.state == "working", [x.name for x in t.all])
-    told.save(); note = next((W.WORK / ".jobs").glob("*.json")); held = open(note, "rb"); real, W.Path.unlink = W.Path.unlink, lambda s, *a, **m: (_ for _ in ()).throw(PermissionError("in use")) if s == note else real(s, *a, **m)
+    note = damaged.with_name(f"{told.id}.json"); told.private = False; told.save()
+    with note.open("rb") as lock:
+        check("if a running agent's note cannot be replaced, forget says which one", note.name in p.notes(time.time() - 600) and b"lift broken" in lock.read())
+    check("on a second try the note is private", not p.notes(time.time() - 600) and "lift broken" not in note.read_text("utf-8"))
+    foreign = damaged.with_name("abcd1234.json.new")
+    foreign.write_text(json.dumps(dict(home=t.home + "-other", ask="not ours")), "utf-8")
+    for path in staged: path.write_bytes(b'{"ask":"unfinished')
+    held = W.clear(t.home, time.time() - 600, {x.id for x in t.all})
+    check("truncated copies are reported, a sibling name is not proof of ownership", sorted(held) == sorted(x.name for x in staged) and all(x.read_bytes() == b'{"ask":"unfinished' for x in staged) and foreign.exists() and note.exists(), held)
+    for path in [foreign, *staged]: path.unlink()
+    damaged.write_text(json.dumps(dict(home=t.home, ended="unknown")))
+    check("a damaged date cannot stop the rest or cost him an older note", damaged.name in p.notes(time.time() - 600) and damaged.exists()); damaged.unlink()
+    told.save(); note = W.WORK / ".jobs" / f"{old.id}.json"; held = open(note, "rb"); real, W.Path.unlink = W.Path.unlink, lambda s, *a, **m: (_ for _ in ()).throw(PermissionError("in use")) if s == note else real(s, *a, **m)
     check("one that another program holds is named", note.name in p.notes(0), note.name); W.Path.unlink = real; held.close()
     told.private = False; told.save(); p.host.addons.clear(); note = W.WORK / ".jobs" / f"{told.id}.json"; note.write_text(json.dumps(dict(json.loads(note.read_text("utf-8")), ended=time.time() - 3600)), "utf-8"); p.lately(time.time() - 600); stays = bool(left()); p.lately(0); check("agents that are switched off: their notes go all the same", stays and not left(), left()[-600:]); p.host.addons["workers"] = t
     told.private = False; told.save(); t.close(); p.lately(0); check("delete everything: no note is left", not left() and not t.all, left()[-600:])
@@ -231,7 +273,18 @@ def gate():
             check(f"not a folder to hand over: {folder}", False)
         except pc.Trouble:
             check(f"not a folder to hand over: {folder}", True)
-    check("Downloads is a folder he can name", W.place("Downloads").is_dir())
+    from unittest.mock import patch
+    from pywintypes import com_error
+    from win32com.shell import shell, shellcon
+    redirected = SCRATCH / "Moved downloads"
+    redirected.mkdir(exist_ok=True)
+    with patch.object(shell, "SHGetKnownFolderPath", return_value=str(redirected)) as known:
+        check("Downloads follows its Windows location", W.place("Downloads") == redirected.resolve())
+        known.assert_called_once_with(shellcon.FOLDERID_Downloads, 0, None)
+    with patch.object(shell, "SHGetKnownFolderPath", side_effect=com_error(-2147024894, "offline", None, None)):
+        try: W.place("Downloads")
+        except pc.Trouble as error: check("a missing redirected folder is not guessed", "Downloads" in str(error))
+        else: check("a missing redirected folder is not guessed", False)
     w.close_with("stopped", "")
     team.all.append(w)
     for text, want in (("what are the agents working on", "status"), ("how are my agents doing", "status"), ("are the agents done yet", "status"), ("stop the agents", "stop"), ("stop all the agents", "stop"),
@@ -243,6 +296,18 @@ def gate():
             ms.append(1000 * (time.perf_counter() - t))
         check(f"quick: {text}", (r and r["act"]) == want and min(ms) < 2, f"{min(ms):.2f} ms" if (r and r["act"]) == want else r)
     team.all.remove(w)
+    host.said, host.yes, host.s = "have an agent look into it", True, Plain(secrets=()); t = Pretend(host); x = begun(t, name="wedding rings", ask="look into rings"); x.private, x.step = True, "Searching for gold rings size nine"
+    def unlogged(**step):
+        """Does what he hears now stay out of the log of the call?"""
+        host.s.secrets = ()
+        try: t.serve(dict(do="work", **step), None); said = host.spoke[-1]
+        except pc.Trouble as e: said = str(e)
+        return bool(host.s.secrets) and set(W.words.clean(said)) == host.s.secrets[-1][1]
+    asks = [dict(act="status"), dict(act="status", name="wedding rings"), dict(act="used"), dict(act="status", name="kitchen tiles")]
+    check("an agent of a private window, asked about at another one: he hears it, and the log does not get it", all([unlogged(**a) for a in asks]) and "gold rings" in " ".join(host.spoke[-3:]), host.spoke[-3:]); check("what goes along with every request says no more than that it is there", t.around() == "Your agents: wedding rings (working)", t.around())
+    x.do_finish("Three shops have them."); check("nor when it is over", all([unlogged(**a) for a in asks]) and "Three shops" in host.spoke[-2] and "shops" not in t.around(), (host.spoke[-3:], t.around()))
+    x.private = False; check("one of an ordinary window is logged as ever", not any([unlogged(**a) for a in asks]) and "Three shops" in t.around(), (host.s.secrets, t.around())); t.close(); host.yes = False; del host.s
+    unseen()
 
 
 class Fake:
@@ -278,6 +343,24 @@ class Pretend(W.Workers):
         return claude
 
 
+def unseen():
+    """What he says at a private window stands on no page and in no note, also not with the parts of a team."""
+    book, here, host.yes, host.said = W.agentlog.BOOK, W.sent.BOOK.here, True, "have a team of agents look into the trip"; t = Pretend(host)
+    split = lambda x, *names: (threading.Thread(target=x.do_split, args=([dict(name=n, job="look up " + n) for n in names],), daemon=True).start(), until(lambda: len(x.kids) == len(names) and all(k.claude and k.claude.orders for k in x.kids)))
+    note = lambda x: (W.WORK / ".jobs" / f"{x.id}.json").read_text("utf-8")
+    try:
+        for whom in ("trip", "hotels"):                     # said to its lead, or to one of its parts
+            x = begun(t, name="trip", team=True, ask="look into the trip"); split(x, "hotels", "flights"); all_ = [x, *x.kids]; shown = [f"work/{y.id}" in book.all for y in all_]
+            W.sent.BOOK.here = lambda: True; t.serve(dict(do="work", act="tell", name=whom, ask="the clinic in Lausanne"), None); W.sent.BOOK.here = here
+            check(f"told {whom} at a private window: the whole team is private from then on", all(shown) and all(y.private for y in all_) and not any(f"work/{y.id}" in book.all for y in all_) and any("Lausanne" in str(y.claude.orders) for y in x.kids), (shown, [y.private for y in all_]))
+            x.kids[0].do_finish("The clinic in Lausanne has rooms."); check("nor does the note have what a part found", "Lausanne" not in note(x), note(x)); x.stop()
+        W.sent.BOOK.here = lambda: True; x, y = (begun(t, name=n, team=True, ask="look into it") for n in ("divorce lawyer", "divorce costs")); W.sent.BOOK.here = here
+        check("one started there: its name is not in the note, and not on its folder", not any("divorce" in note(z).lower() or "divorce" in str(z.own) for z in (x, y)) and x.own != y.own and x.own.is_dir(), (note(x), str(y.own)))
+        split(x, "judges", "fees"); check("and not on those of its parts, which have a folder each", len({k.own for k in x.kids}) == 2 and not any("judges" in str(k.own) or "fees" in str(k.own) for k in x.kids), [str(k.own) for k in x.kids])
+        z = begun(t, name="bakery hours", ask="look into it"); check("one of an ordinary window has its name on the folder as ever", z.own.name.endswith("-bakery-hours") and f"work/{z.id}" in book.all, str(z.own))
+    finally: W.sent.BOOK.here = here; t.close(); host.yes = False
+
+
 def until(ok, seconds=5):
     end = time.time() + seconds
     while not ok() and time.time() < end:
@@ -292,6 +375,126 @@ def begun(t, **step):
     return job
 
 
+def revoked():
+    """A queued worker may only copy and send a skill while the approval still holds."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    import skills
+
+    for when in ("allowed", "queued", "staged", "restarted", "approved again", "edited", "legacy"):
+        h, jobs, claude = Host(), [], Fake()
+        h.data, h.said, h.terppilot = W.WORK / when, "Write the lamp note", SimpleNamespace(guest=None)
+        folder = h.data / "lamp-note"
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text("Use the title Lamp.", encoding="utf-8")
+        x = skills.Skill(folder)
+        h.approve = lambda *a, **k: h.asked.append(a) or len(h.asked) == 1
+        h.skills = skills.Skills(h)
+        h.skills.there = lambda: [x]
+        # Hold the queue and hand the worker a recorder instead of starting Claude.
+        t = W.Workers.__new__(W.Workers)
+        t.host, t.all, t.lock, t.home, t.me = h, [], threading.RLock(), str(h.data), [1, 1]
+        t.todo, t.push, t.log = SimpleNamespace(put=jobs.append), h.push, h.log
+        t.book = t.finished = lambda job: None
+        t.take, t.let_go = lambda n: claude, lambda c: c.close()
+        with patch.object(skills.parts, "asked", return_value=""):
+            t.serve(dict(do="work", act="start", name="lamp", ask=h.said, skill=x.name))
+        job, = jobs
+        staged = job.own / "skill" / "SKILL.md"
+        if when == "queued":
+            h.skills.switch(x, False)
+        elif when == "staged":
+            teach = job.taught
+            def revoke():
+                order = teach()
+                check("the skill was staged before it was switched off", staged.is_file())
+                h.skills.switch(x, False)
+                return order
+            job.taught = revoke
+        elif when == "approved again":
+            h.skills.switch(x, False)
+            h.skills.switch(x, True)
+            h.approve = lambda *a, **k: h.asked.append(a) or True
+            with patch.object(skills.parts, "asked", return_value=""):
+                h.skills.hand(x.name)                 # another job has a fresh yes for the very same file
+        elif when == "edited":
+            (folder / "SKILL.md").write_text("Different instructions.", encoding="utf-8")
+        elif when in ("restarted", "legacy"):
+            job.taught()
+            job.save()
+            if when == "restarted":
+                h.skills.switch(x, False)
+            h.skills = skills.Skills(h)
+            h.skills.there = lambda: [x]
+            saved = json.loads((W.WORK / ".jobs" / f"{job.id}.json").read_text("utf-8"))
+            if when == "legacy":
+                saved.pop("grant", None)
+            job = W.Worker.back(t, saved)
+        job.state, job.begun = "working", time.time()
+        job.begin()
+        if when == "allowed":
+            check("a worker with approval gets the skill", staged.is_file() and len(claude.orders) == 1 and "lamp-note" in claude.orders[0], job.result)
+        else:
+            check(f"{when}: no stale order and no new prompt", not claude.orders and job.state in ("failed", "stopped")
+                  and len(h.asked) == (2 if when == "approved again" else 1)
+                  and (when not in ("queued", "staged", "restarted") or x.place in h.skills.off),
+                  (job.state, job.result, h.asked))
+            if when == "queued":
+                check("nothing was copied after the skill was switched off", not staged.exists())
+
+
+def apart():
+    """Two agents or two files that look alike, and one that is told more after its Claude Code has ended. Starts nothing."""
+    revoked()
+    named = SCRATCH / "apart"; named.mkdir(parents=True, exist_ok=True); host.said = "have an agent look into it"
+    # two that wait for their place at the same time, with names that say nothing to a file name: none of them has made its folder yet
+    host.yes, t = True, Pretend(host); them = [t.add(n, "look into it") for n in ("\u0446\u0435\u043d\u044b", "\u043e\u0442\u0447\u0451\u0442", "C++", "C")]; boss = t.add("trip", "plan it", lead=True); them += [t.add(n, "look into it", boss=boss) for n in ("\u6771\u4eac", "\u5927\u962a")]
+    check("each agent has a folder of its own, whatever it is called", len({x.own for x in them}) == len(them) and all(x.own.parent == (boss.own / "parts" if x.boss else W.WORK) for x in them), [x.own.name for x in them]); t.close()
+    # Claude Code ended while its agent was done and kept awake for a follow-up
+    t = Pretend(host); x = begun(t, name="menu", ask="write a menu"); gone = x.claude; x.do_finish("It is ready."); awake = x.claude is gone; gone.dies(); x.tell("make it shorter")
+    check("more for one whose Claude Code has ended meanwhile: a new one gets it", awake and until(lambda: x.claude not in (None, gone) and x.claude.orders, 3) and "make it shorter" in x.claude.orders[0] and "It is ready" in x.claude.orders[0], (x.state, gone.orders)); t.close()
+    # a team that is stopped in the very moment it hands out its parts: after the second of three is made
+    t = Pretend(host); x = begun(t, name="tour", team=True, ask="three towns"); add = t.add
+    def adds(name, ask, **more):
+        kid = add(name, ask, **more); name == "Lisbon" and t.serve(dict(do="work", act="stop", name="all"), None); return kid
+    t.add = adds
+    threading.Timer(3, lambda: [k.over.set() for k in t.all]).start()           # it would wait for them for ever
+    try: x.do_split([dict(name=n, job="look up " + n) for n in ("Oslo", "Lisbon", "Vienna")]); said = "went on"
+    except pc.Trouble as e: said = str(e)
+    until(lambda: not t.going(), 1); check("a team stopped while it hands out its parts leaves nobody at work", said == "Stopped." and x.state == "stopped" and [k.state for k in t.all if k.boss] == ["stopped"] * 3, (said, [(k.name, k.state) for k in t.all]))
+    t.add, x.kids, n = add, [], len(t.all); threading.Timer(3, lambda: [k.over.set() for k in t.all]).start()
+    try: x.do_split([dict(name="Rome", job="look up Rome")])
+    except pc.Trouble: pass
+    check("and one that wants to hand out only after the stop starts nobody", len(t.all) == n, [k.name for k in t.all[n:]])
+    # Claude Code of the leading agent ends in that moment: the job goes on with a new one, and that one has to be able to hand them out
+    t = Pretend(host); x = begun(t, name="tour", team=True, ask="three towns"); add, first = t.add, x.claude
+    def breaks(name, ask, **more):
+        kid = add(name, ask, **more); name == "Oslo" and x.revive(first); return kid
+    t.add = breaks
+    try: x.do_split([dict(name=n, job="look up " + n) for n in ("Oslo", "Lisbon")]); said = "went on"
+    except pc.Trouble as e: said = str(e)
+    until(lambda: x.claude not in (None, first), 3); check("Claude Code ends while the parts are handed out: the new one can hand them out again", said == "Stopped." and x.state == "working" and not x.kids and all(k.state == "stopped" for k in t.all if k.boss), (said, x.state, [(k.name, k.state) for k in x.kids])); x.stop(); t.close()
+    # two files of one name in one order: the box had only the last of them
+    x = W.Worker(team, "sales", "compare them", folder=named); real, W.real, x.mine = W.real, lambda p: Path(os.path.realpath(p)), lambda p: True; two = [named / y / "sales.csv" for y in ("2024", "2025")]
+    for p in two: p.parent.mkdir(exist_ok=True); p.write_text("of " + p.parent.name)
+    x.own.mkdir(parents=True)
+    try: x.fetch(map(str, two)); said = "copied"
+    except pc.Trouble as e: said = str(e)
+    check("two files of one name for the box: it is told, instead of getting one of them for both", "both be" in said and not (x.own / "in").exists(), (said, [p.read_text() for p in (x.own / "in").glob("*")]))
+    x.fetch([str(two[0]), str(two[0])]); two[0].write_text("newer"); x.fetch([str(two[0])]); check("the same one again is a fresh copy", (x.own / "in/sales.csv").read_text() == "newer")
+    # a file that he protected against writing
+    os.chmod(two[0], 0o444); x.fetch([str(two[0])]); os.chmod(two[0], 0o666); check("the copy of a read-only file is not read-only: the next fresh copy goes over it", (x.own / "in/sales.csv").stat().st_mode & 0o200)
+    # and a copy that an older version of TerpPilot left behind like that. Windows refuses to delete it and to write over it
+    old, takes, real_rm, real_copy = x.own / "in/sales.csv", [], shutil.rmtree, shutil.copy2; os.chmod(old, 0o444)
+    def copy(a, b):
+        takes.append(not os.path.exists(b) or bool(os.stat(b).st_mode & 0o200)); return real_copy(a, b)
+    shutil.rmtree, shutil.copy2 = lambda *a, **k: None, copy
+    try: x.fetch([str(two[0])])
+    finally: shutil.rmtree, shutil.copy2 = real_rm, real_copy
+    check("a read-only copy of an older version does not stand in the way", takes == [True] and old.read_text() == "newer", takes)
+    [shutil.rmtree(p.parent) for p in two]; W.real, host.yes = real, False
+
+
 def results():
     """What he hears is short, true as far as a program can see, and says what is missing."""
     for text, want in (("**Done.** See [the page](https://a.b/c).", "Done. See the page."), ("It is in C:" "\\Users" "\\X\\notes.md now", "It is in notes.md now"), ("- one\n- two", "one two"),
@@ -304,7 +507,7 @@ def results():
         check(f"says why: {text[:30]}", want in W.sorry(text) and "Error" not in W.sorry(text), W.sorry(text))
     import brain, sent
     for text in ("You've hit your limit \u00b7 resets 5pm", "You've reached your Opus limit \u00b7 resets 5pm", "You're out of extra usage \u00b7 resets 5pm", "You're out of usage credits", "Your org is out of usage", "Credit balance is too low"):
-        e = RuntimeError(text); check(f"a plan that is used up is called that: {text}", brain.plainly(e) == text + "." and "used up" in W.sorry(text) and sent.wrong(e) == "It ran out", (brain.plainly(e), W.sorry(text), sent.wrong(e)))
+        e = RuntimeError(text); check(f"a plan that is used up is called that: {text}", re.search(r"^Your Claude (?:plan is used up|account has no credit left)", brain.plainly(e)) and ("It resets 5pm" in brain.plainly(e)) == ("5pm" in text) and "used up" in W.sorry(text) and sent.wrong(e) == "It ran out", (brain.plainly(e), W.sorry(text), sent.wrong(e)))
     check("and an ordinary crash is not", "once more" in brain.plainly(RuntimeError("KeyError 'x'")))
     t, spoke = Pretend(host), host.spoke
     x = begun(t, name="report", ask="look into https://given.example.net/a and write a report")
@@ -646,7 +849,7 @@ def swarm():
     check("a team did it and made one result", len(job.kids) >= 2 and all(x in text for x in ("Oslo", "Lisbon", "Vienna")) and "http" in text, f"{len(job.kids)} agents: " + ", ".join(f"{x.name} {x.seconds()} s" for x in job.kids))
 
 
-ALL = (box, gate, results, teams, notes, sheet, research, two, halfway, crash, pickup, idle, line, outside, folder, swarm)
+ALL = (box, gate, apart, results, teams, notes, sheet, research, two, halfway, crash, pickup, idle, line, outside, folder, swarm)
 if __name__ == "__main__":
     picked = [f for f in ALL if f.__name__ in sys.argv[1:]] or ALL
     try:
@@ -664,6 +867,8 @@ if __name__ == "__main__":
             if m["do"] == "card":
                 by.setdefault(m["id"], []).append(at)
         check("cards: two a second at most", all(b - a > 0.45 for x in by.values() for a, b in zip(x, x[1:])), f"{sum(map(len, by.values()))} cards")
+    except Exception:                               # the exit below would say that all is right
+        import traceback; traceback.print_exc(); bad.append("it broke off")
     finally:
         t = time.perf_counter()
         team.close()

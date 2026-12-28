@@ -1,0 +1,67 @@
+name = "JetBrains IDE"
+exe = ["idea64.exe", "pycharm64.exe", "webstorm64.exe", "clion64.exe", "goland64.exe", "phpstorm64.exe"]
+tried = false
+sources = ["https://www.jetbrains.com/help/idea/reference-keymap-win-default.html", "https://raw.githubusercontent.com/JetBrains/intellij-community/master/platform/platform-resources/src/keymaps/%24default.xml"]
+note = "Never press ctrl+alt+l (Reformat Code): TerpPilot uses those keys itself. Use the Code menu. f5 copies the chosen file or class, it does not refresh. ctrl+b and ctrl+alt+b are about the word at the text cursor: click it first."
+
+[[do]]
+say = ["go to a class", "find a class", "jump to a class"]
+keys = "ctrl+n"
+told = "Opened Go to Class"
+
+[[do]]
+say = ["go to a file", "find a file by name", "jump to a file"]
+keys = "ctrl+shift+n"
+told = "Opened Go to File"
+
+[[do]]
+say = ["find an action", "search the actions", "open find action"]
+keys = "ctrl+shift+a"
+told = "Opened Find Action"
+
+[[do]]
+say = ["search in all files", "find in files", "search the whole project"]
+keys = "ctrl+shift+f"
+told = "Opened Find in Files"
+
+[[do]]
+say = ["show recent files", "open the recent files", "recent files list"]
+keys = "ctrl+e"
+told = "Opened the recent files"
+
+[[do]]
+say = ["show the file structure", "open the file structure"]
+keys = "ctrl+f12"
+told = "Opened the file structure"
+
+[[do]]
+say = ["go to a line", "jump to a line", "go to line number"]
+keys = "ctrl+g"
+told = "Opened Go to Line"
+
+[[do]]
+say = ["go to the declaration", "go to the definition", "go to definition"]
+keys = "ctrl+b"
+told = "Went to the declaration or its usages"
+
+[[do]]
+say = ["go to the implementation", "show the implementations"]
+keys = "ctrl+alt+b"
+told = "Went to the implementations"
+
+[[do]]
+say = ["go to the next error", "jump to the next error"]
+keys = "f2"
+told = "Went to the next error"
+
+[[do]]
+say = ["toggle the terminal", "toggle the terminal window"]
+keys = "alt+f12"
+told = "Switched the terminal window"
+toggle = true
+
+[[do]]
+say = ["toggle the tool windows", "toggle all tool windows"]
+keys = "ctrl+shift+f12"
+told = "Switched the tool windows"
+toggle = true

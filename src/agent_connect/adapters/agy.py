@@ -5,7 +5,8 @@ import os
 from typing import List, Optional
 from pathlib import Path
 
-from ..core import NEEDS_YOU, WORKING, Adapter, ConnectError, NotOpen, frame_text, parse_frame, receipt_for, rest_state, strip_frame
+from ..core import (NEEDS_YOU, WORKING, Adapter, ConnectError, NotOpen, ThreadList, frame_text, parse_frame, receipt_for,
+                    rest_state, strip_frame)
 from . import agy_client
 from .agy_client import Agy, AgyError, AgyGone
 
@@ -56,7 +57,8 @@ class AgyAdapter(Adapter):
                 "extra": r.get("workspace") or "", "_uri": r.get("uri") or ""}
 
     def list(self, limit: int = 20) -> List[dict]:
-        return [self._conv(r) for r in self._do(lambda a: a.conversations()) if not r.get("archived")][:limit]
+        rows = [self._conv(r) for r in self._do(lambda a: a.conversations()) if not r.get("archived")]
+        return ThreadList(rows, limit)
 
     def resolve(self, ident: str) -> dict:
         return self._conv(self._do(lambda a: a.resolve(ident)))
@@ -66,11 +68,15 @@ class AgyAdapter(Adapter):
         return (s.get("steps"), s.get("status"))
 
     def read(self, conv: dict, last: int = 20, full: bool = False, since: int = 0) -> List[dict]:
+        cid = conv["id"]
         if since:
-            steps = [n for i, s in enumerate(self._do(lambda a: a.raw_steps(conv["id"], since)))
+            steps = [n for i, s in enumerate(self._do(lambda a: a.raw_steps(cid, since)))
                      if (n := agy_client.normalize(s, i, full))][-last:]
         else:
-            steps = self._do(lambda a: a.read(conv["id"], last=last, full=full)).get("steps", [])
+            reply = self._do(lambda a: a.read({"id": cid}, last=last, full=full))
+            if (reply.get("conversation") or {}).get("id") != cid:
+                raise ConnectError("agy: that conversation changed")
+            steps = reply.get("steps", [])
         out = []
         for s in steps:
             role, text, who = _ROLE_MAP.get(s.get("role"), s.get("role") or "system"), s.get("text") or "", s.get("sender")
@@ -85,28 +91,46 @@ class AgyAdapter(Adapter):
         s = self._do(lambda a: a.summary(conv["id"]))
         return s.get("status") != "IDLE" or s.get("working", False)
 
-    def send(self, conv: dict, text: str, sender: Optional[str] = None, note: str = "", wait: bool = True) -> dict:
+    def send(self, conv: dict, text: str, sender: Optional[str] = None, note: str = "", wait: bool = True, *, cancelled=None) -> dict:
         steps = self._do(lambda a: a.summary(conv["id"]))["steps"]
         receipt = receipt_for(text, base=steps)         # only what comes after this counts as the answer
-        self._do(lambda a: a.send(conv, frame_text(text, sender, note), sender))
+        message = frame_text(text, sender, note)
+
+        def dispatch(client):
+            # Both the summary and rediscovery after a restart can outlast Stop.
+            if cancelled and cancelled():
+                raise ConnectError("Stopped, so nothing was sent.")
+            return client.send(conv, message, sender)
+
+        self._do(dispatch)
         return receipt
 
     def _mine(self, conv: dict, receipt: dict):
-        msgs = self.read(conv, last=80, full=True, since=receipt.get("base", 0))
+        msgs = self.read(conv, last=10 ** 6, full=True, since=receipt.get("base", 0))      # all of it: after long work the message is far back
         tail = " ".join(receipt["text"].split())[-60:]
         return next((i for i, m in enumerate(msgs) if m["role"] in ("user", "inbox")
                      and " ".join(m["text"].split()).endswith(tail)), -1), msgs
 
     def new(self, text: str, title: Optional[str] = None, model: Optional[str] = None, sender: Optional[str] = None,
-            note: str = "", cwd: Optional[str] = None, wait: bool = True) -> dict:
+            note: str = "", cwd: Optional[str] = None, wait: bool = True, *, cancelled=None) -> dict:
         folder = Path(cwd).as_uri() if cwd and os.path.isdir(cwd) else None
-        res = self._do(lambda a: a.new(frame_text(text, sender, note), model=model, title=title, folder=folder))
-        try:
-            conv = self.resolve(res["id"])
-        except NotOpen:
-            raise
-        except ConnectError:                            # it can take a moment to show up in the list
-            conv = {"app": "agy", "id": res["id"], "title": title or text[:60], "status": "RUNNING", "updated": "", "steps": 0, "extra": ""}
+        prompt = frame_text(text, sender, note)
+
+        def dispatch(client):
+            if cancelled and cancelled():
+                raise ConnectError("Stopped, so nothing was sent.")
+            options = {"cancelled": cancelled} if cancelled is not None else {}
+            return client.new(prompt, model=model, title=title, folder=folder, **options)
+
+        res = self._do(dispatch)
+        # After acceptance a Stop or a missing summary cannot undo delivery.
+        # Never search for another chat with that title.
+        conv = {"app": "agy", "id": res["id"], "title": title or text[:60], "status": "RUNNING", "updated": "", "steps": 0, "extra": ""}
+        if not (cancelled and cancelled()):
+            try:
+                conv = self._conv(self._do(lambda a: a.summary(res["id"])))
+            except ConnectError:
+                pass
         return {**conv, "title": title or conv["title"], "state": WORKING, "receipt": receipt_for(text)}
 
     def discard(self, conv: dict) -> None:

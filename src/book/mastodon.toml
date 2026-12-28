@@ -1,0 +1,73 @@
+name = "Mastodon"
+says = ["mastodon"]
+site = ["mastodon.social"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/mastodon/mastodon/main/config/routes/web_app.rb",
+  "https://raw.githubusercontent.com/mastodon/mastodon/main/config/routes/settings.rb",
+  "https://raw.githubusercontent.com/mastodon/mastodon/main/app/javascript/mastodon/features/ui/index.jsx",
+  "https://raw.githubusercontent.com/mastodon/mastodon/main/app/javascript/mastodon/features/search/index.tsx",
+  "https://raw.githubusercontent.com/mastodon/mastodon/main/app/javascript/mastodon/features/navigation_panel/index.tsx",
+]
+note = "Every server is a site of its own: if the user is signed in on another one than mastodon.social, use the same path there. /@NAME is a person, /@NAME@SERVER one from elsewhere, /tags/TAG a hashtag."
+
+[[place]]
+say = ["home", "home feed", "home timeline"]
+url = "https://mastodon.social/home"
+
+[[place]]
+say = ["private mentions", "direct messages"]
+url = "https://mastodon.social/conversations"
+
+[[place]]
+say = ["bookmarks", "saved posts"]
+url = "https://mastodon.social/bookmarks"
+
+[[place]]
+say = ["favourites", "favorites", "liked posts"]
+url = "https://mastodon.social/favourites"
+
+[[place]]
+say = ["lists", "custom feeds"]
+url = "https://mastodon.social/lists"
+
+[[place]]
+say = ["explore", "trending posts", "trending"]
+url = "https://mastodon.social/explore"
+
+[[place]]
+say = ["public feed", "public feeds", "live feed", "live feeds"]
+url = "https://mastodon.social/public"
+
+[[place]]
+say = ["local feed", "local timeline"]
+url = "https://mastodon.social/public/local"
+
+[[place]]
+say = ["follow requests"]
+url = "https://mastodon.social/follow_requests"
+
+[[place]]
+say = ["followed hashtags"]
+url = "https://mastodon.social/followed_tags"
+
+[[place]]
+say = ["preferences", "settings"]
+url = "https://mastodon.social/settings/preferences/appearance"
+
+[[find]]
+say = ["everything"]
+url = "https://mastodon.social/search?q={}"
+main = true
+
+[[find]]
+say = ["posts"]
+url = "https://mastodon.social/search?type=statuses&q={}"
+
+[[find]]
+say = ["people", "profiles", "accounts", "users"]
+url = "https://mastodon.social/search?type=accounts&q={}"
+
+[[find]]
+say = ["hashtags"]
+url = "https://mastodon.social/search?type=hashtags&q={}"

@@ -1,0 +1,68 @@
+<!doctype html><meta charset="utf-8"><title>A code editor</title>
+<style>
+:root{--bg:#f7f7f7;--fg:#4a4a4a;--line:#dedede;--deep:#ececec;--box:#fff;--dim:#8d8d8d;--on:#dcdfe6;--bar:#d9dde3;--k:#7a4a9c;--s:#8a5a3a;--f:#3f6a94;--c:#7f9480}
+.dark{--bg:#1f2024;--fg:#b3b5ba;--line:#303238;--deep:#191a1d;--box:#26272c;--dim:#6f7279;--on:#2f333c;--bar:#25282f;--k:#a884c4;--s:#b98f6c;--f:#7ea3c8;--c:#5f7561}
+body{margin:0;background:var(--bg);color:var(--fg);font:11px "DejaVu Sans",sans-serif;width:1000px;height:640px;overflow:hidden;position:relative;white-space:nowrap}
+body>div{position:absolute;box-sizing:border-box}svg{display:block;flex:none}.row{display:flex;align-items:center}
+.menu{left:0;top:0;width:1000px;height:26px;background:var(--deep);border-bottom:1px solid var(--line);padding:0 6px}.menu>.m{padding:5px 7px}.ask{margin:0 auto;width:250px;height:18px;border:1px solid var(--line);border-radius:4px;background:var(--box);display:flex;align-items:center;justify-content:center;gap:6px;color:var(--dim);font-size:10px}
+.tool{display:flex;align-items:center;justify-content:center;width:22px;height:20px;flex:none;color:var(--dim)}
+.acts{left:0;top:26px;width:42px;height:594px;background:var(--deep);border-right:1px solid var(--line)}.acts .tool{width:41px;height:40px}.acts .on{color:var(--fg);box-shadow:inset 2px 0 var(--f)}
+.tree{left:42px;top:26px;width:196px;height:594px;background:var(--deep);border-right:1px solid var(--line)}.tree .cap{height:26px;padding:0 4px 0 12px;font-size:9px;letter-spacing:.4px;color:var(--dim)}.tree .cap b{flex:1;font-weight:400}.tree .tool{width:20px}
+.leaf{display:flex;align-items:center;gap:4px;height:20px}.leaf.on{background:var(--on)}.leaf .m{margin-left:auto;padding-right:8px;font-size:9px;color:var(--dim)}
+.tabs{left:239px;top:26px;width:761px;height:28px;background:var(--deep);border-bottom:1px solid var(--line)}.tab{display:flex;align-items:center;gap:7px;height:27px;padding:0 4px 0 11px;border-right:1px solid var(--line);color:var(--dim)}.tab.now{background:var(--bg);color:var(--fg)}.tab .tool{width:18px}
+.crumb{left:239px;top:54px;width:761px;height:18px;padding:0 12px;gap:4px;font-size:9px;color:var(--dim)}
+.code{left:239px;top:72px;width:690px;height:342px;overflow:hidden}.code div{height:18px;line-height:18px;font:11px "DejaVu Sans Mono",monospace;white-space:pre;padding-top:2px;box-sizing:border-box}.code div::before{content:attr(n);display:inline-block;width:34px;text-align:right;margin-right:18px;color:var(--dim)}.now-line{background:var(--deep)}
+.code k{color:var(--k)}.code s{color:var(--s);text-decoration:none}.code f{color:var(--f)}.code c{color:var(--c)}
+.map{left:930px;top:72px;width:70px;height:342px;border-left:1px solid var(--line)}
+.find{left:640px;top:54px;width:282px;height:52px;background:var(--box);border:1px solid var(--line);box-shadow:0 2px 5px #0003;padding:4px 5px}.find .row{height:21px;gap:2px}
+.field{box-sizing:border-box;height:18px;border:1px solid var(--line);background:var(--bg);padding:0 5px;display:inline-flex;align-items:center;font-size:10px}
+.panel{left:239px;top:414px;width:761px;height:206px;border-top:1px solid var(--line)}.panel .head{height:26px;padding:0 6px 0 12px;gap:16px;font-size:9px;letter-spacing:.3px;color:var(--dim)}.panel .head>span:not(.tool):not(.list){padding:7px 0}.panel .head .now{color:var(--fg);box-shadow:inset 0 -1px var(--f)}
+.list{box-sizing:border-box;height:17px;border:1px solid var(--line);background:var(--box);padding:0 5px;display:inline-flex;justify-content:space-between;align-items:center;font-size:9px}
+.term{font:10px/16px "DejaVu Sans Mono",monospace;padding:2px 14px;height:176px;box-sizing:border-box;white-space:pre}
+.state{left:0;top:620px;width:1000px;height:20px;background:var(--bar);font-size:9px;padding:0 6px;gap:3px}.state>span:not(.tool){padding:4px 6px}.state .gap{flex:1}
+</style>
+<div class="row menu"></div><div class="acts"></div><div class="tree"></div><div class="row tabs"></div><div class="row crumb"></div><div class="code" data-is="Edit" data-name=""></div><div class="map"></div><div class="find"></div><div class="panel"></div><div class="row state"></div>
+<script src="painted.js"></script><script>
+put(".menu", ["File", "Edit", "Selection", "View", "Go", "Run", "Terminal", "Help"].map(t => text(t, "m")).join("") + `<span class="ask" data-is="Button" data-name="parcel-tracker">${ic("find", 10)}parcel-tracker</span>` + tool("split", "toggle side bar", "", 13) + tool("blocks", "layout", "", 13))
+put(".acts", tool("files", "explorer", "on", 20) + tool("find", "search", "", 20) + tool("branch", "source control", "", 20) + tool("bug", "run and debug", "", 20) + tool("blocks", "extensions", "", 20) + `<div style="height:314px"></div>` + tool("person", "account", "", 20) + tool("gear", "settings", "", 20))
+const leaf = (name, deep, open, on = "", m = "") => `<div class="leaf ${on}" style="padding-left:${10 + deep * 11}px" data-is="Text" data-name="${name}">${open == null ? ic("page", 11) : ic(open ? "down" : "right", 10)}<span>${name}</span>${m && `<span class="m">${m}</span>`}</div>`
+put(".tree", `<div class="row cap"><b>EXPLORER</b>${tool("page", "new file", "", 12)}${tool("folder", "new folder", "", 12)}${tool("turn", "refresh", "", 12)}${tool("fold", "collapse all", "", 12)}</div>` + leaf("PARCEL-TRACKER", 0, 1) + leaf("config", 1, 0) + leaf("src", 1, 1) + leaf("routes", 2, 1) + leaf("health.py", 3) + leaf("parcels.py", 3, null, "on", "M") + leaf("webhooks.py", 3) + leaf("store", 2, 0) + leaf("clock.py", 2) + leaf("server.py", 2, null, "", "2") + leaf("tests", 1, 1) + leaf("test_parcels.py", 2, null, "", "U") + leaf("test_store.py", 2) + leaf(".env.example", 1) + leaf("Makefile", 1) + leaf("pyproject.toml", 1, null, "", "M") + leaf("README.md", 1) +
+  `<div style="height:140px"></div>` + leaf("OUTLINE", 0, 0) + leaf("TIMELINE", 0, 0))
+const tab = (name, now = "") => `<span class="tab ${now}" data-is="Button" data-name="${name}">${ic("page", 11)}${name}${tool("x", "close " + name, "", 10)}</span>`
+put(".tabs", tab("server.py") + tab("parcels.py", "now") + tab("test_parcels.py") + tab("pyproject.toml") + `<span style="flex:1"></span>` + tool("play", "run file", "", 12) + tool("split", "split editor", "", 12) + tool("dots", "more actions", "", 12))
+put(".crumb", ["src", "routes", "parcels.py", "track"].map(t => text(t)).join(ic("right", 8)))
+const lines = `<k>from</k> datetime <k>import</k> timedelta
+<k>from</k> store <k>import</k> Parcel, session
+<k>import</k> clock
+
+LATE = timedelta(hours=<s>36</s>)
+
+<k>def</k> <f>track</f>(code: str) -> dict:
+    <s>"""Where a parcel is, and whether it is late."""</s>
+    <k>with</k> session() <k>as</k> db:
+        parcel = db.get(Parcel, code.strip().upper())
+        <k>if</k> parcel <k>is</k> <k>None</k>:
+            <k>raise</k> LookupError(code)
+        last = parcel.events[-1]
+        late = clock.now() - last.at > LATE
+        <k>return</k> {<s>"code"</s>: parcel.code, <s>"at"</s>: last.place, <s>"late"</s>: late}
+
+
+<c># Old links still carry the number with dashes</c>
+<k>def</k> <f>clean</f>(code: str) -> str:`.split("\n")
+put(".code", lines.map((l, i) => `<div n="${i + 12}" class="${i == 9 ? "now-line" : ""}">${l}</div>`).join(""))
+put(".map", `<svg width="69" height="342" stroke="var(--dim)" opacity=".5"><path d="${lines.map((l, i) => l && `M${5 + l.search(/\S/)} ${8 + i * 3}h${Math.min(50, l.replace(/<.*?>/g, "").trim().length)}`).join("")}"/></svg>`)
+const small = (t, name, on) => `<span class="tool" style="font-size:9px" data-is="Button" data-name="${name}">${t}</span>`
+put(".find", `<div class="row"><span class="field" style="width:138px" data-is="Edit" data-name="">parcel</span>${small("Aa", "Aa")}${small("ab", "ab")}${small(".*", ".*")}${tool("left", "previous match", "", 11)}${tool("right", "next match", "", 11)}${tool("x", "close find", "", 11)}</div><div class="row"><span class="field" style="width:138px;color:var(--dim)" data-is="Edit" data-name="Replace">Replace</span>${tool("swap", "replace one", "", 11)}${tool("files", "replace all", "", 11)}</div>`)
+put(".panel", `<div class="row head">${text("PROBLEMS")}${text("OUTPUT")}${text("DEBUG CONSOLE")}${text("TERMINAL", "now")}${text("PORTS")}<span style="flex:1"></span>${list("bash", 70)}${tool("plus", "new terminal", "", 12)}${tool("trash", "kill terminal", "", 12)}${tool("x", "close panel", "", 11)}</div><div class="term" data-is="Edit" data-name="">$ make test
+pytest -q tests
+..........F....                                          [100%]
+FAILED tests/test_parcels.py::test_late - assert False is True
+1 failed, 14 passed in 0.82s
+make: *** [Makefile:9: test] Error 1
+$ git status --short
+ M src/routes/parcels.py
+ M pyproject.toml
+$ </div>`)
+put(".state", `<span class="row" style="gap:4px" data-is="Button" data-name="late-parcels">${ic("branch", 10)}late-parcels</span>` + tool("turn", "sync changes", "", 10) + text("2 errors, 1 warning") + `<span class="gap"></span>` + text("Ln 21, Col 34") + text("Spaces: 4") + text("UTF-8") + text("LF") + text("Python 3.12") + tool("bell", "notifications", "", 10))
+</script>

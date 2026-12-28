@@ -1,0 +1,49 @@
+name = "tally"
+about = "Adds up, averages and compares the prices, ratings and other numbers that show in the window in front. It only reads."
+author = "TerpPilot"
+version = "0.1"
+
+# It reads the window in front and never presses anything in it.
+may = ["windows"]
+# Its test makes pretend windows, so it runs on any PC.
+portable = true
+
+[[try]]
+say = "Add up the prices on this page."
+do = "tally"
+
+[[try]]
+say = "What do these come to together?"
+do = "tally"
+
+[[try]]
+say = "How many of these are over 50 euros?"
+do = "tally"
+
+[[try]]
+say = "Which one here is the cheapest?"
+do = "tally"
+
+[[try]]
+say = "What is the average of the ratings?"
+do = "tally"
+
+[[try]]
+say = "Are more than half of the prices in this list below 1,200 dollars?"
+do = "tally"
+
+[[try]]
+say = "Put a total under column C."
+do = ""
+
+[[try]]
+say = "What is 15 percent of 80?"
+do = ""
+
+[[try]]
+say = "When is this invoice due?"
+do = ""
+
+[[try]]
+say = "Find me a cheaper one of these on another site."
+do = ""

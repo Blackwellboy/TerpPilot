@@ -1,0 +1,46 @@
+name = "Notepad++"
+exe = ["notepad++.exe"]
+tried = false
+sources = ["https://github.com/notepad-plus-plus/notepad-plus-plus/blob/master/PowerEditor/src/Parameters.cpp", "https://github.com/notepad-plus-plus/notepad-plus-plus/blob/master/PowerEditor/installer/nativeLang/english.xml"]
+note = "Some keys differ here: f5 opens the box that runs a program, ctrl+l cuts the line, ctrl+shift+l deletes it, ctrl+d duplicates. Replace in Files changes files on the disk, also ones that are not open: to search, use only Find All."
+
+[[do]]
+say = ["find in files", "search in files", "open find in files"]
+keys = "ctrl+shift+f"
+told = "Opened Find in Files"
+
+[[do]]
+say = ["go to a line", "go to line number", "open go to line"]
+keys = "ctrl+g"
+told = "Opened the Go to box"
+
+[[do]]
+say = ["reopen the last closed file", "restore the last closed file", "reopen the closed tab"]
+keys = "ctrl+shift+t"
+told = "Reopened the last closed file"
+
+[[do]]
+say = ["toggle the bookmark", "toggle a bookmark", "toggle bookmark"]
+keys = "ctrl+f2"
+told = "Switched the bookmark of this line"
+toggle = true
+
+[[do]]
+say = ["next bookmark", "go to the next bookmark"]
+keys = "f2"
+told = "Went to the next bookmark"
+
+[[do]]
+say = ["previous bookmark", "go to the previous bookmark"]
+keys = "shift+f2"
+told = "Went to the previous bookmark"
+
+[[do]]
+say = ["go to the matching brace", "go to the matching bracket", "jump to the matching brace"]
+keys = "ctrl+b"
+told = "Went to the matching brace"
+
+[[do]]
+say = ["switch to the other view", "focus on the other view", "go to the other view"]
+keys = "f8"
+told = "Went to the other view"

@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace as Fake
 sys.path[:0] = [ROOT, LAB]; sys.stdout.reconfigure(encoding="utf-8")
 import brain, host, onair, page, pc, undo
-from pilot import No
+from pilot import Halt, No
 good, WHAT = [], sys.argv[1] if len(sys.argv) > 1 else ""
 
 
@@ -49,7 +49,65 @@ def chat_of(site, rows):
     return out
 
 
+def chat_checks():
+    from unittest.mock import patch
+    o = bare(site="kick")
+    for said in ("tell Twitch chat Twitch", "say Twitch in my Twitch chat"):
+        o.host = Fake(said=said)
+        step = o.quick(said)
+        check("repeating the site's name in the message keeps the address", step and o.named(step) == "twitch" and step["text"] == "Twitch", step)
+    check("two sites are not a destination", o.quick("tell Twitch Kick chat hello") is None)
+    for case in ("send", "enter", "stop before typing", "stop after typing", "stop at Enter", "other chat", "other box", "edited"):
+        sent, typed = [], []
+        box = dict(id=1, role="Edit", enabled=True, hint="editor-input", at=(0, 0, 50, 20))
+        x = Fake(url="https://www.twitch.tv/popout/ada/chat", at=dict(window_id=1), body=[box], halted=False, value="")
+        if case not in ("enter", "stop at Enter"):
+            x.body.append(dict(role="Button", enabled=True, label="Send", at=(60, 0, 90, 20)))
+        x.called, x.steady, x.value_of = lambda r: "", lambda: x, lambda r: x.value
+        def write(r, text):
+            typed.append(text)
+            x.value = "edited" if case == "edited" else text
+            if case == "stop after typing": x.halted = True
+            if case == "other chat": x.url = "https://www.twitch.tv/popout/bob/chat"
+            if case == "other box": x.body[0] = dict(box, id=2)
+        def send(key, stay=None):
+            if case == "stop at Enter": x.halted = True
+            if stay: stay()
+            sent.append(x.value)
+            x.value = ""
+        def seen(*_):
+            if case == "stop before typing": x.halted = True
+            return [("ada", text) for text in sent]
+        def running():
+            if x.halted: raise Halt
+        x.set, x.click, x.key = write, send, send
+        o.check, o.seen, o.host = running, seen, Fake(approve=lambda _: True)
+        o.open_chat = lambda _: ((True, "twitch", "ada", x), [])
+        try: o.do_say(dict(text="hello"))
+        except (Halt, pc.Trouble): pass
+        check(f"chat send: {case}", typed == ([] if case == "stop before typing" else ["hello"]) and sent == (["hello"] if case in ("send", "enter") else []), (typed, sent))
+
+    old, replacement, warnings = Fake(hwnd=1, site="twitch"), object(), []
+    def stopped(): raise Halt
+    o.on, o.check = old, stopped
+    o.open_chat = lambda _: ((True, "twitch", "ada", Fake(at=dict(window_id=1))), [])
+    with patch.object(threading, "Thread") as worker:
+        try: o.do_listen(dict(to="all"))
+        except Halt: pass
+        check("Stop while opening a chat leaves the current listener alone", o.on is old and not worker.called)
+    attempts = []
+    o.off, o.host.say = Fake(wait=lambda _: len(attempts) >= 5), warnings.append
+    def unavailable(*_):
+        attempts.append(1)
+        if len(attempts) == 5: o.on = replacement
+        raise pc.Trouble("closed")
+    o.seen = unavailable
+    o.listen(old)
+    check("an old chat losing its window does not stop the new one", o.on is replacement and not warnings)
+
+
 def words_():
+    chat_checks()
     o, known = bare(), bare(site="twitch")
     for said, title, category in INFO:
         got = (known if said.startswith("Set the title to") else o).quick(said) or {}; check(f"{said!r}", got.get("act") == "info" and got.get("title") == title and (got.get("category") or "").casefold() == (category or "").casefold() and got.get("more"), got)
@@ -62,8 +120,15 @@ def words_():
     for said, act in ACTS: check(f"{said!r}: {act}", (known.quick(said) or {}).get("act") == act, known.quick(said))
     check("a chat he never talked about can be any chat", not any(o.quick(x) for x in ("read me chat", "tell chat I'll be right back", "tell me when chat asks a question")))
     check("in Discord, chat is Discord's", known.quick("say gg in chat", Fake(app="Discord.exe")) is None and known.quick("say gg in my twitch chat", Fake(app="Discord.exe")))
+    for said in ("tell chat I might stream later", "say thanks for the Twitch raid in chat"):
+        check(f"{said!r}: the message does not name the chat", known.quick(said, Fake(app="Discord.exe")) is None and o.quick(said) is None)
+    check("the site in the address still counts", known.quick("tell Twitch chat I might stream later", Fake(app="Discord.exe"))["text"] == "I might stream later")
     front = lambda title: Fake(app="chrome.exe", at=dict(title=title)); check("and in a browser, by its title", known.quick("say gg in chat", front("#general | Discord - Google Chrome")) is None and known.quick("read me chat", front("ChatGPT")) is None and known.quick("say gg in chat", front("terptest - Chat - Twitch")))
     for url, mine, chat in PLACES: check(f"address {url[8:70]}", (onair.key(url), onair.talks(url)) == (mine, chat), (onair.key(url), onair.talks(url)))
+    check("the category for version 2.2", onair.fit("version 2.2", ["Version 2.3", "Version 22"]) is None and onair.fit("version 2.2", ["Version 2.3", "Version 2.2 Online"]) == "Version 2.2 Online")
+    side = Fake(body=[], steady=lambda: side, set=lambda *a: side.body.append(dict(id=1, role="ListItem", label="Version 2.3", selected=False)), named=lambda row: row["label"], click=lambda row: side.body.clear())
+    o.check, o.stands = lambda: None, lambda *a: True
+    check("even when the site offers that one category alone", refuses("which category", lambda: o.pick(side, {}, "Version 2.2", onair.SITES["twitch"])) and side.body)
     games = ["Counter-Strike 2", "Counter-Strike", "Counter-Strike: Source", "VALORANT", "Just Chatting", "Games + Demos"]
     for want, name in (("counter strike 2", "Counter-Strike 2"), ("valorant", "VALORANT"), ("chatting", "Just Chatting"), ("counter-strike", "Counter-Strike"), ("strike", None), ("Tetris", None), ("", None), ("games and demos", None)): check(f"category {want!r}: {name}", onair.fit(want, games) == name, onair.fit(want, games))
     rows = [("ada", "hello there"), ("bob", "long first", "line", "goes on here"), ("cy", "nice", "<Kappa>"), ("ada", "hello there")]; want = [("ada", "hello there"), ("bob", "long first line goes on here"), ("cy", "nice Kappa"), ("ada", "hello there")]
@@ -74,6 +139,8 @@ def words_():
     for end in range(155, 401, 7): now = log[max(0, end - 150):end]; new += onair.fresh(had, now); had = now
     check("a chat that moves on: every line once", new == log[150:150 + len(new)] and len(new) > 240, new[:5])
     got = onair.fresh(log[:9] + log[10:20], log[:9] + log[10:15] + log[16:22]); check("a moderator took out a line", got == log[20:22], got)
+    got = [onair.fresh(log[:20], log[:19]), onair.fresh(log[:20], log[:19] + [(log[19][0], "message deleted")] + log[20:22]), onair.fresh(log[:20], log[:17] + log[20:21]), onair.fresh(log[:20], log[60:70])]
+    check("a moderator took out the newest line: the old ones are not read out as new", got == [[], [(log[19][0], "message deleted")] + log[20:22], log[20:21], log[60:70]], got)
     check("nothing new, also with the same words twice", onair.fresh([("a", "x"), ("a", "x")], [("a", "x"), ("a", "x")]) == [])
     for text, ok in (("what rank are you?", 1), ("@terptest what rank are you?", 1), ("@bob what rank are you?", 0), ("???", 0), ("what?", 0), ("how are you", 0)): check(f"question for him: {text!r} {bool(ok)}", onair.question(text, "terptest") == bool(ok))
     boxes = lambda *names: [dict(role="Edit", label=n, web=True) for n in names]
@@ -83,6 +150,14 @@ def words_():
     try: got = o.do_chat(dict(act="chat", sum=True))
     except Exception as e: got = repr(e)
     check("a long chat is summed up, with the answer as a brain really gives it", got == "They ask for your rank.", got)
+    logged, o = [], bare(); o.host, o.file = Fake(log=lambda *a, **k: logged.append(k)), Path(tempfile.mkdtemp()) / "a file" / "stream.json"; o.file.parent.write_text("where the folder should be")
+    try: got = o.do_check(dict(on=False))
+    except Exception as e: got = repr(e)
+    check("the disk takes nothing: it still does what he said, until the program ends", got.startswith("Okay") and o.state == dict(check=False) and len(logged) == 1, (got, logged)); shutil.rmtree(o.file.parent.parent, True)
+    fox, chrome = (Fake(at=dict(window_id=n), fox=n == 5) for n in (5, 6)); o.browsers, was = lambda: [fox, chrome], (page.tabs, page.address, page.u.GetForegroundWindow); page.tabs, page.address, page.u.GetForegroundWindow = lambda _: [1], lambda h: url if h == 5 else "", lambda: front
+    try:
+        for what, front, url, want in (("a Firefox behind other windows comes after Chrome", 9, "", chrome), ("a Firefox in front does not", 5, "", fox), ("nor the one with his dashboard", 9, "https://dashboard.twitch.tv/u/terptest/stream-manager", fox)): check(f"which window to work in: {what}", o.window("twitch") is want)
+    finally: page.tabs, page.address, page.u.GetForegroundWindow = was
 
 
 # ---- the practice pages ---------------------------------------------------------
@@ -186,6 +261,7 @@ def forms(R):
 def talk(R):
     for site, path, called in (("twitch", "/popout/terptest/chat", "Twitch"), ("youtube", "/yt/live_chat", "YouTube"), ("kick", "/kick/popout/terptest/chat", "Kick")):
         new(); R.o.state = dict(site=site, name="terptest"); R.go(path); line = "be right back, five minutes"
+        if site == "youtube" and __import__("gecko").ours(R.hwnd): got = R.say("read me chat"); check("YouTube in Firefox: it says why it cannot read that", not R.said and "does not say who wrote what" in got, (R.said, got)); continue
         got = R.say("read me chat"); check(f"{called}: the last lines, word for word", [x.replace("@", "") for x in R.said] == ["ada: hello. bob: first time here."], (R.said, got))
         got = R.say(f"tell chat {line}", yes=False); check(f"{called}: asked to the letter, and a no sends nothing", not SENT and len(R.asked) == 1 and R.asked[0][0].startswith(f'Send "{line}" to '), (R.asked, SENT, got))
         got = R.say(f"tell chat {line}", yes=True); check(f"{called}: a yes sends exactly that, once, and it says so when it is there", SENT == [line] and "Sent to" in got, (SENT, got))

@@ -1,7 +1,7 @@
 """The whole app with its real windows, on the hidden desktop: capsule, drawing windows, panel, typed requests. No microphone, no call.
     TERPPILOT_LAB=app python lab/aside.py lab/app_test.py"""
 from here import LAB, ROOT, SCRATCH
-import ctypes, json, os, sys, time, zlib
+import ctypes, json, os, re, sys, time, zlib
 from pathlib import Path
 sys.path[:0] = [ROOT, LAB]
 import app
@@ -27,7 +27,7 @@ def picture(hwnd, name):
 
 
 def ready(server):
-    code = 1
+    code, faults = 1, []
     try:
         t = time.time()
         print("add-ons", list(server.session.host.addons), "failed", server.session.host.failed)
@@ -53,7 +53,10 @@ def ready(server):
         while not server.seen.empty():
             at, m = server.seen.get()
             if m.get("t") in ("note", "failed", "broken", "shell trouble", "shell crash", "saying"): print("  ", str(m)[:260])
-        code = 0
+            if m.get("t") in ("failed", "broken", "shell crash") or re.search("has a fault|could not start|does not answer", str(m.get("text"))): faults.append(m)
+        if faults:                              # which mistake it was stands only in the log
+            for f in (OUT / "data" / "calls").glob("*.jsonl"): print(*[x[:400] for x in f.read_text("utf-8", "replace").splitlines() if re.search(r"Error\(|Exception\(", x)][-6:], sep="\n")
+        code = int(bool(faults)); print("FAIL" if faults else "PASS", "no part has a fault", faults or "")
     except Exception:
         import traceback; traceback.print_exc()
     server.result = code; server.closed.set()

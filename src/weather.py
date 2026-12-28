@@ -17,6 +17,7 @@ from collections import Counter, namedtuple
 from pathlib import Path
 from urllib.parse import urlencode
 
+import helper
 import parts
 import pc
 import reflex
@@ -34,9 +35,9 @@ SKY = {0: "clear", 1: "mostly clear", 2: "partly cloudy", 3: "cloudy", 45: "fogg
 SNOW = {71, 73, 75, 77, 85, 86}
 
 # ---- what he says ----------------------------------------------------------
-_DAY, _PART = rf"(?:(?:on|for|next|this|coming) )*(?:{'|'.join(WEEK)})", "(?:morning|afternoon|evening|night)"
+_DAY, _PART = rf"(?:(?:on|for|next|this|coming) )*+(?:{'|'.join(WEEK)})", "(?:morning|afternoon|evening|night)"
 DAY = re.compile(rf"\b(?:right now|now|currently|at the moment|(?:for )?tonight|(?:for )?(?:this|tomorrow|today|{_DAY}) {_PART}|(?:for )?(?:today|tomorrow)|later(?: on)?(?: today)?|{_DAY}|"
-                 r"(?:(?:over|on|at|for|this|the|next|coming) )*weekend|(?:(?:over|for|in|this|the|next|coming|all) )*week|(?:(?:over|for|in|the) )*(?:next|coming) (?:few |couple of |\w+ )?days)\b")
+                 r"(?:(?:over|on|at|for|this|the|next|coming) )*+weekend|(?:(?:over|for|in|this|the|next|coming|all) )*+week|(?:(?:over|for|in|the) )*+(?:next|coming) (?:few |couple of |\w+ )?days)\b")
 _BE = r"(?: (?:is|be|been|like|look|looks|looking|going to|gonna|will|doing|still|get|getting|supposed to|likely to|it|there|any|a chance of|some|start|expected|too|very|really|to))*"
 _ASK = r"(?:(?:tell me|give me|check|get me|look up|do you know|let me know) )?(?:(?:what's|what is|whats|what|how's|how is|hows|how|what will|how will|what does|how does|if|whether) )?(?:the )?"
 _CARRY = r"(?:do|will|would|should|shall) i (?:(?:have to|need to|want to|need|want|take|bring|wear|carry|pack|grab|be wearing|better) )+(?:(?:a|an|my|the|some|any) )?(?:(?:warm|light|winter|thick|big) )?"
@@ -60,7 +61,7 @@ NOWHERE = re.compile(r"(?:the(?! hague\b)|this|that|these|those|my|your|his|her|
 SET = re.compile(r"(?:(?:change|set|switch) (?:my |the )?(?:weather )?(?:home ?town|town|city)(?: for the weather)? to|my (?:home ?town|town|city)(?: for the weather)? is(?: now)?) (.+)|use (.+) for the weather")
 DROP = re.compile(r"forget (?:my|which|what) (?:home ?town|town|city)(?: (?:i live in|i'm in|it is))?")
 REPLY = re.compile(r"(?:(?:it's|it is|i'm in|i am in|i live in|we're in|we live in|in|use|try|near|my (?:town|city) is) )?(.+)")
-TALK = re.compile(r"(?:i|i'm|i'd|i'll|we|you|he|she|they|who|why|how|what|when|where|is|are|am|do|does|did|can|could|would|will|should|not|no|none|nothing|nobody|hello|hi|hey|please|let|tell|say|ask|guess|just|maybe|same|any|anywhere|everywhere|whatever|really|wow|cool|new tab|faster|slower|nice one|bye|one second|one moment|second|top|bottom|next|of course|sounds|call|timer|good (?:question|morning|evening|night|idea|point|one))\b")          # no town begins like that, so it is not sent to anybody
+TALK = re.compile(r"(?:i|i'm|i'd|i'll|we|you|he|she|they|who|why|how|what|when|where|is|are|am|do|does|did|can|could|would|will|should|not|no|none|nothing|nobody|hello|hi|hey|please|let|tell|say|ask|guess|just|maybe|same|any|anywhere|everywhere|whatever|really|wow|cool|new tab|faster|slower|nice one|bye|one second|one moment|second|top|bottom|next|of course|sounds|call|timer|buy|get|pick up|pay|read (?:notes|my)|notes?|(?:shopping|grocery|packing|to do) list|.*\b(?:at \w+|\d+ ?[ap]m)|good (?:question|morning|evening|night|idea|point|one))\b")          # no town begins like that, so it is not sent to anybody
 MORE = re.compile(r"(?:(?:and|or|what about|how about) )*(?:(?P<by>in|for) (?P<town>.+?) )?")          # with the day taken out
 THING = re.compile(r".*\b(?:seconds?|minutes?|hours?|days?|screen|tab|window|mode|browser|chrome|edge|firefox|word|excel|outlook|spotify|discord|youtube|caps|bold|private|english|" + "|".join(t["english"].casefold() for t in tongue.ALL.values()) + r")")
 STATES = set("alabama alaska arizona arkansas california colorado connecticut delaware florida hawaii idaho illinois indiana iowa kansas kentucky louisiana maine maryland massachusetts michigan minnesota mississippi missouri montana nebraska nevada ohio oklahoma oregon pennsylvania tennessee texas utah vermont virginia wisconsin wyoming".split()) | {"new hampshire", "new jersey", "new mexico", "north carolina", "north dakota", "rhode island", "south carolina", "south dakota", "west virginia"}          # the service does not know them, only hamlets of that name
@@ -80,7 +81,7 @@ def fold(text):
 
 def ask(url, **what):
     """One request, with nothing in it but this."""
-    with urllib.request.urlopen(urllib.request.Request(url + "?" + urlencode(what), headers={"User-Agent": "TerpPilot"}), timeout=WAIT) as r:
+    with urllib.request.build_opener(parts.through()).open(urllib.request.Request(url + "?" + urlencode(what), headers={"User-Agent": "TerpPilot"}), timeout=WAIT) as r:
         return json.loads(r.read(2_000_000))
 
 
@@ -117,7 +118,7 @@ def span(day, now):
         monday = midnight + one * (7 - now.weekday())
         return Span(said, monday, monday + 7 * one, True)
     if m := re.fullmatch(r"(?:this |all )?week|(?:next )?(?:(\w+) |couple of )?days", said):
-        n = 7 if "week" in said else int(m[1]) if (m[1] or "").isdigit() else dict(two=2, four=4, five=5, six=6, seven=7, ten=10).get(m[1], 3)
+        n = 7 if "week" in said else int(m[1]) if (m[1] or "").isdigit() else m[1] and reflex.number(m[1]) or 3
         n = min(max(n, 1), AHEAD)
         return Span(f"the next {n} days", hour, midnight + one * n, True)
     if said in ("weekend", "this weekend", "next weekend"):
@@ -159,7 +160,8 @@ class Sky:
         h, cur, day = got["hourly"], got["current"], got["daily"]
         self.hours = [Hour(datetime.datetime.fromisoformat(at), warm, warm if feels is None else feels, chance if chance is not None else 70 if (code or 0) > 50 else 0, code or 0, wind or 0)
                       for at, warm, feels, chance, code, wind in zip(h["time"], h["temperature_2m"], h["apparent_temperature"], h["precipitation_probability"], h["weather_code"], h["wind_speed_10m"]) if warm is not None]
-        self.cur = Hour(None, cur["temperature_2m"], cur["apparent_temperature"], 0, cur["weather_code"], cur["wind_speed_10m"])
+        warm, feels = cur["temperature_2m"], cur["apparent_temperature"]
+        self.cur = Hour(None, warm, warm if feels is None else feels, 0, cur["weather_code"], cur["wind_speed_10m"])
         self.sun = {rise[:10]: dict(sunrise=rise, sunset=down) for rise, down in zip(day["sunrise"], day["sunset"])}
 
     def now(self):
@@ -263,7 +265,8 @@ class Sky:
         days = {}
         for h in hours:
             days.setdefault(h.at.date(), []).append(h)
-        name = lambda d: "today" if d == self.now().date() else d.strftime("%A")
+        called = lambda d: d.strftime("%A") + (f" the {nth(d.day)}" if (d - min(days)).days > 6 else "")         # in ten days there are two Fridays
+        name = lambda d: "today" if d == self.now().date() else called(d)
         both = lambda hs: self.deg(min(h.warm for h in hs), max(h.warm for h in hs))
         lead = f"{label[0].upper()}{label[1:]}{there}: "
         if about in ("rain", "snow", "umbrella"):
@@ -279,7 +282,7 @@ class Sky:
             return lead + "; ".join(out) + "."
         likely = [d for d, hs in days.items() if self.wet(hs)[0] >= 60]
         what = "Snow" if likely and all(self.wet(days[d])[1].code in SNOW for d in likely) else "Rain"
-        return f"{lead}{both(hours)}. " + (f"{what} is likely {'nearly every day' if len(likely) > len(days) - 2 else 'on ' + listed([d.strftime('%A') for d in likely])}." if likely else "No day with much rain.")
+        return f"{lead}{both(hours)}. " + (f"{what} is likely {'nearly every day' if len(likely) > len(days) - 2 else 'on ' + listed([called(d) for d in likely])}." if likely else "No day with much rain.")
 
 
 class Weather:
@@ -347,7 +350,9 @@ class Weather:
 
     def meant(self, text):
         """The day, the town and what about it. Nothing unless every word of it is understood."""
-        text = re.sub(r" in (?:degrees )?(?:celsius|fahrenheit)\b", "", text)
+        unit = re.search(r" in (?:degrees )?(celsius|fahrenheit)\b", text)
+        if unit:
+            text = text[:unit.start()] + text[unit.end():]
         days = DAY.findall(text)
         if len(days) > 1:
             return None
@@ -356,6 +361,8 @@ class Weather:
         for said, town in [(rest, None)] + ([(m["said"], m["town"])] if m else []):
             for rule, about, alone in RULES:
                 if rule.fullmatch(said):
+                    if about == "warm" and town and rest.endswith(" in here") and not outside:         # "the temperature in here" is that of the room
+                        return None
                     town = None if town in HERE else town
                     more = days or outside or town and about != ""
                     if town and not self.place(town) or not alone and not more or not more and not town and re.match(r"(?:the )?(?:weather|forecast|temp)", said):       # "weather" alone is a button on many pages
@@ -364,7 +371,7 @@ class Weather:
                         return None
                     if not days and re.match(r"is it (?:still )?(?:raining|pouring|drizzling|snowing)", said):
                         days = ["now"]
-                    return {k: v for k, v in dict(day=days[0] if days else "", place=town, about=about).items() if v}
+                    return {k: v for k, v in dict(day=days[0] if days else "", place=town, about=about, unit=unit and unit[1]).items() if v}
         return None
 
     # ---- the answer
@@ -380,7 +387,8 @@ class Weather:
             raise
         if tongue.code != "en":
             try:
-                text = self.host.brain("fast").ask(f"Say this to the user in {tongue.ALL[tongue.code]['english']}, with the same numbers and nothing else: {text}")["final"].strip() or text
+                numbers = lambda t: sorted(re.findall(r"\d+", t))
+                text = helper.ask(self.host, f"Say this to the user in {tongue.ALL[tongue.code]['english']}, with the same numbers and nothing else: {text}", lambda new: new and numbers(new) == numbers(text))["final"].strip() or text
             except Exception as e:              # better in English than not at all
                 self.host.log("note", text=f"weather: {e!r}"[:200])
         if not his:                             # that is told, and not what the brain expected
@@ -390,8 +398,9 @@ class Weather:
     def answer(self, step, his):
         if his and step.get("town") == "":
             self.keep(town=None)
+            self.want = self.last = None
             return "Okay, I forgot your town."
-        kept, want = self.kept(), {k: str(step[k]) for k in ("day", "about") if step.get(k)}
+        kept, want = self.kept(), {k: str(step[k]) for k in ("day", "about", "unit") if step.get(k)}
         name = " ".join(str(step.get("town") or step.get("place") or "").split())[:60]
         waits = bool(self.want and time.time() - self.want[0] < OPEN)
         home = bool(name) and (bool(his and step.get("town")) or not his and waits)
@@ -404,7 +413,10 @@ class Weather:
         if home:
             self.keep(town=town, knows=kept["knows"] or parts.stays())
             self.want = None
-        text = self.sky(town).say(want.get("day"), want.get("about"), full=home or town.get("rare") and bool(name))
+        sky = self.sky(town)
+        if want.get("unit") in ("celsius", "fahrenheit"):
+            sky.unit = dict(sky.unit, f=want["unit"] == "fahrenheit")
+        text = sky.say(want.get("day"), want.get("about"), full=home or town.get("rare") and bool(name))
         self.last = time.time(), dict(want, **(dict(place=name) if name and not home else {}))
         return text
 
@@ -442,7 +454,7 @@ class Weather:
         except (OSError, ValueError, http.client.HTTPException) as e:      # no internet, too slow, or an answer that is none
             self.silent = time.time()
             self.host.log("note", text=f"weather: {e!r}"[:200])
-            raise Trouble("the weather service does not answer")
+            raise Trouble(parts.unsealed(e, "the weather service").rstrip(".") or "the weather service does not answer")
 
     def find(self, name):
         """The town of that name. The service knows names only, so what stands behind one is compared here: "London, Ontario", "Portland Maine"."""

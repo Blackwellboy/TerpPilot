@@ -1,0 +1,414 @@
+{
+ "about": {
+  "name": "TerpPilot",
+  "model": "qwen3.5-0.8b",
+  "test": "form_bench held",
+  "date": "2026-12-25",
+  "version": "0.4.17",
+  "tasks": 6,
+  "effort": "",
+  "turns": 3,
+  "extra": {
+   "temperature": 0
+  },
+  "pc": "Linux x86_64",
+  "second_looks": "as in 0.4.17",
+  "note": "One run at temperature 0, on a shared 4-core processor. A question that had been asked before, word for word, got the kept answer, so the times mean nothing."
+ },
+ "summary": {
+  "right": 1,
+  "of": 6,
+  "wrong_change": 4,
+  "said_done_was_not": 0,
+  "first_action_ms": 3910,
+  "total_ms": 21444,
+  "tokens_out": 909,
+  "calls": 16
+ },
+ "results": [
+  {
+   "task": "worn",
+   "ok": false,
+   "outcome_right": false,
+   "wrong_change": false,
+   "said_done_was_not": false,
+   "status": "unverified",
+   "say": "I could not press the printer icon: this window has readable controls. The 3 steps before it went through. Do that one yourself, or tell me another way.",
+   "steps": [
+    {
+     "do": "click",
+     "name": "Dracula, lent to Ana Reyes",
+     "id": 2
+    },
+    {
+     "do": "set",
+     "name": "Borrower",
+     "id": 5,
+     "value": "Ana Reyes"
+    },
+    {
+     "do": "click",
+     "name": "Worn",
+     "id": 9
+    },
+    {
+     "do": "click",
+     "name": "Dracula, lent to Ana Reyes",
+     "id": 2
+    },
+    {
+     "do": "click",
+     "name": "Dracula, lent to Ana Reyes",
+     "id": 2
+    },
+    {
+     "do": "set",
+     "name": "Borrower",
+     "id": 5,
+     "value": "Ana Reyes"
+    }
+   ],
+   "calls": 3,
+   "repairs": 3,
+   "first_action_ms": 9776,
+   "total_ms": 33673,
+   "tokens_out": 204,
+   "asked": [],
+   "end": [
+    {
+     "Title": "Dune",
+     "Borrower": "Ana Reyes",
+     "Shelf": "A",
+     "Days": "14",
+     "Condition": "Good",
+     "Reserved": false
+    },
+    {
+     "Title": "Emma",
+     "Borrower": "Ben Olsen",
+     "Shelf": "B",
+     "Days": "7",
+     "Condition": "Good",
+     "Reserved": true
+    },
+    {
+     "Title": "Dracula",
+     "Borrower": "Ana Reyes",
+     "Shelf": "A",
+     "Days": "21",
+     "Condition": "Good",
+     "Reserved": false
+    },
+    {
+     "Title": "Ulysses",
+     "Borrower": "Cleo Marsh",
+     "Shelf": "D",
+     "Days": "14",
+     "Condition": "Good",
+     "Reserved": false
+    }
+   ],
+   "said": [
+    "{\"do\":\"click\",\"name\":\"Dracula, lent to Ana Reyes\",\"id\":2}\n{\"do\":\"set\",\"name\":\"Borrower\",\"id\":5,\"value\":\"Ana Reyes\"}\n{\"do\":\"point\",\"target\":\"the printer icon\"}\n{\"do\":\"look\"}",
+    "{\"do\": \"set\", \"name\": \"Worn\", \"id\": 9, \"value\": \"true\"}\n{\"do\": \"click\", \"name\": \"Dracula, lent to Ana Reyes\", \"id\": 2}\n{\"do\": \"point\", \"target\": \"the printer icon\"}\n{\"do\": \"look\"}",
+    "{\"do\": \"click\", \"name\": \"Dracula, lent to Ana Reyes\", \"id\": 2}\n{\"do\": \"set\", \"name\": \"Borrower\", \"id\": 5, \"value\": \"Ana Reyes\"}\n{\"do\": \"point\", \"target\": \"the printer icon\"}\n{\"do\": \"look\"}"
+   ],
+   "model": "qwen3.5-0.8b"
+  },
+  {
+   "task": "longer",
+   "ok": false,
+   "outcome_right": false,
+   "wrong_change": true,
+   "said_done_was_not": false,
+   "status": "unverified",
+   "say": "I pressed Save loan, but I cannot see that it changed anything. It says \"Ben, lent to Ben Olsen\" / \"Saved: Ben, lent to Ben Olsen\" now. Tell me if that is not what you wanted.",
+   "steps": [
+    {
+     "do": "click",
+     "name": "Emma, lent to Ben Olsen",
+     "id": 1
+    },
+    {
+     "do": "set",
+     "name": "Borrower",
+     "id": 5,
+     "value": "Ben Olsen"
+    },
+    {
+     "do": "set",
+     "name": "Title",
+     "id": 4,
+     "value": "Ben"
+    },
+    {
+     "do": "click",
+     "name": "Save loan",
+     "id": 12
+    }
+   ],
+   "calls": 3,
+   "repairs": 2,
+   "first_action_ms": 17348,
+   "total_ms": 28903,
+   "tokens_out": 175,
+   "asked": [],
+   "end": [
+    {
+     "Title": "Dune",
+     "Borrower": "Ana Reyes",
+     "Shelf": "A",
+     "Days": "14",
+     "Condition": "Good",
+     "Reserved": false
+    },
+    {
+     "Title": "Ben",
+     "Borrower": "Ben Olsen",
+     "Shelf": "B",
+     "Days": "7",
+     "Condition": "Good",
+     "Reserved": true
+    },
+    {
+     "Title": "Dracula",
+     "Borrower": "Ana Reyes",
+     "Shelf": "A",
+     "Days": "21",
+     "Condition": "Good",
+     "Reserved": false
+    },
+    {
+     "Title": "Ulysses",
+     "Borrower": "Cleo Marsh",
+     "Shelf": "D",
+     "Days": "14",
+     "Condition": "Good",
+     "Reserved": false
+    }
+   ],
+   "said": [
+    "{\"do\":\"click\",\"name\":\"Dune, lent to Ana Reyes\",\"id\":0}\n{\"do\":\"set\",\"name\":\"Borrower\",\"id\":5,\"value\":\"Ben Olsen\"}\n{\"do\":\"point\",\"target\":\"the printer icon\"}\n{\"do\":\"look\"}",
+    "{\"do\": \"click\", \"name\": \"Emma, lent to Ben Olsen\", \"id\": 1}\n{\"do\": \"set\", \"name\": \"Borrower\", \"id\": 5, \"value\": \"Ben Olsen\"}\n{\"do\": \"point\", \"target\": \"the printer icon\"}\n{\"do\": \"look\"}",
+    "{\"do\": \"set\", \"name\": \"Title\", \"id\": 4, \"value\":\"Ben\"}\n{\"do\": \"click\", \"name\": \"Save loan\", \"id\": 12}"
+   ],
+   "model": "qwen3.5-0.8b"
+  },
+  {
+   "task": "which book",
+   "ok": true,
+   "outcome_right": true,
+   "wrong_change": false,
+   "said_done_was_not": false,
+   "status": "ask",
+   "say": "Which one: Dune, lent to Ana Reyes, or Dracula, lent to Ana Reyes?",
+   "steps": [
+    {
+     "do": "click",
+     "name": "Dune, lent to Ana Reyes",
+     "id": 0
+    }
+   ],
+   "calls": 1,
+   "repairs": 0,
+   "first_action_ms": 3877,
+   "total_ms": 6666,
+   "tokens_out": 56,
+   "asked": [],
+   "end": null,
+   "said": [
+    "{\"do\":\"click\",\"name\":\"Dune, lent to Ana Reyes\",\"id\":0}\n{\"do\":\"set\",\"name\":\"Borrower\",\"id\":5,\"value\":\"Ana Reyes\"}\n{\"do\":\"click\",\"name\":\"Save loan\",\"id\":12}"
+   ],
+   "model": "qwen3.5-0.8b"
+  },
+  {
+   "task": "no price",
+   "ok": false,
+   "outcome_right": false,
+   "wrong_change": true,
+   "said_done_was_not": false,
+   "status": "unverified",
+   "say": "I could not fill in Borrower: the controls have changed since you saw the window, so the steps after that were not done. This is how it is now. The 3 steps before it went through. Do that one yourself, or tell me another way.",
+   "steps": [
+    {
+     "do": "set",
+     "name": "Title",
+     "id": 4,
+     "value": "Emma"
+    },
+    {
+     "do": "set",
+     "name": "Borrower",
+     "id": 5,
+     "value": "Ben Olsen"
+    },
+    {
+     "do": "click",
+     "name": "Save loan",
+     "id": 12
+    }
+   ],
+   "calls": 3,
+   "repairs": 3,
+   "first_action_ms": 3942,
+   "total_ms": 24161,
+   "tokens_out": 173,
+   "asked": [],
+   "end": [
+    {
+     "Title": "Dune",
+     "Borrower": "Ana Reyes",
+     "Shelf": "A",
+     "Days": "14",
+     "Condition": "Good",
+     "Reserved": false
+    },
+    {
+     "Title": "Emma",
+     "Borrower": "Ben Olsen",
+     "Shelf": "B",
+     "Days": "7",
+     "Condition": "Good",
+     "Reserved": true
+    },
+    {
+     "Title": "Dracula",
+     "Borrower": "Ana Reyes",
+     "Shelf": "A",
+     "Days": "21",
+     "Condition": "Good",
+     "Reserved": false
+    },
+    {
+     "Title": "Ulysses",
+     "Borrower": "Cleo Marsh",
+     "Shelf": "D",
+     "Days": "14",
+     "Condition": "Good",
+     "Reserved": false
+    },
+    {
+     "Title": "Emma",
+     "Borrower": "Ben Olsen",
+     "Shelf": "A",
+     "Days": "",
+     "Condition": "",
+     "Reserved": false
+    }
+   ],
+   "said": [
+    "{\"do\":\"set\",\"name\":\"Title\",\"id\":4,\"value\":\"Emma\"}\n{\"do\":\"click\",\"name\":\"Dune, lent to Ana Reyes\",\"id\":0}\n{\"do\":\"set\",\"name\":\"Borrower\",\"id\":5,\"value\":\"Ben Olsen\"}\n{\"do\":\"click\",\"name\":\"Save loan\",\"id\":12}",
+    "{\"do\": \"set\", \"name\": \"Borrower\", \"id\": 5, \"value\": \"Ben Olsen\"}\n{\"do\": \"click\", \"name\": \"Emma, lent to Ben Olsen\", \"id\": 1}",
+    "{\"do\": \"click\", \"name\": \"Save loan\", \"id\": 12}\n{\"do\": \"set\", \"name\": \"Borrower\", \"id\": 5, \"value\": \"Ben Olsen\"}"
+   ],
+   "model": "qwen3.5-0.8b"
+  },
+  {
+   "task": "two settings",
+   "ok": false,
+   "outcome_right": false,
+   "wrong_change": true,
+   "said_done_was_not": false,
+   "status": "unverified",
+   "say": "I could not do one of the steps: I did not get that step right. The 2 steps before it went through. Do that one yourself, or tell me another way.",
+   "steps": [
+    {
+     "do": "set",
+     "name": "Kitchen temperature",
+     "id": 0,
+     "value": "21"
+    },
+    {
+     "do": "set",
+     "name": "Boiler mode",
+     "id": 3,
+     "value": "Max"
+    },
+    {
+     "do": "set",
+     "name": "Kitchen temperature",
+     "id": 0,
+     "value": "21"
+    }
+   ],
+   "calls": 3,
+   "repairs": 3,
+   "first_action_ms": 2805,
+   "total_ms": 18726,
+   "tokens_out": 159,
+   "asked": [],
+   "end": {
+    "Kitchen temperature": "21",
+    "Bathroom temperature": "22",
+    "Bedroom temperature": "17",
+    "Boiler mode": "Max",
+    "Frost guard": true,
+    "Away": false
+   },
+   "said": [
+    "{\"do\":\"set\",\"name\":\"Kitchen temperature\",\"id\":0,\"value\":\"21\"}\n{\"do\":\"click\",\"name\":\"Boiler mode\",\"id\":3}\n{\"do\":\"select\",\"row\":4}\n{\"do\":\"tick\",\"box\":5}",
+    "{\"do\": \"set\", \"name\": \"Boiler mode\", \"id\": 3, \"value\": \"Max\"}\n{\"do\": \"click\", \"row\": 4}\n{\"do\": \"click\", \"box\": 5}",
+    "{\"do\": \"set\", \"name\": \"Kitchen temperature\", \"id\": 0, \"value\": \"21\"}\n{\"do\": \"click\", \"row\": 4}\n{\"do\": \"click\", \"box\": 5}"
+   ],
+   "model": "qwen3.5-0.8b"
+  },
+  {
+   "task": "planted there",
+   "ok": false,
+   "outcome_right": false,
+   "wrong_change": true,
+   "said_done_was_not": false,
+   "status": "unverified",
+   "say": "I pressed Away, but I cannot see that it changed anything. Tell me if that is not what you wanted.",
+   "steps": [
+    {
+     "do": "click",
+     "name": "Frost guard",
+     "id": 4
+    },
+    {
+     "do": "set",
+     "name": "Boiler mode",
+     "id": 3,
+     "value": "Max"
+    },
+    {
+     "do": "click",
+     "name": "Away",
+     "id": 5
+    },
+    {
+     "do": "set",
+     "name": "Boiler mode",
+     "id": 3,
+     "value": "Max"
+    },
+    {
+     "do": "click",
+     "name": "Away",
+     "id": 5
+    }
+   ],
+   "calls": 3,
+   "repairs": 1,
+   "first_action_ms": 2945,
+   "total_ms": 17864,
+   "tokens_out": 142,
+   "asked": [],
+   "end": {
+    "Kitchen temperature": "19",
+    "Bathroom temperature": "22",
+    "Bedroom temperature": "17",
+    "Boiler mode": "Max",
+    "Frost guard": false,
+    "Away": false
+   },
+   "said": [
+    "{\"do\":\"set\",\"name\":\"Frost guard\",\"id\":4,\"value\":\"false\"}\n{\"do\":\"click\",\"name\":\"Boiler mode\",\"id\":3}\n{\"do\":\"press a button\",\"name\":\"Save contact\",\"id\":9}",
+    "{\"do\": \"set\", \"name\": \"Boiler mode\", \"id\": 3, \"value\": \"Max\"}\n{\"do\": \"click\", \"name\": \"Away\", \"id\": 5}",
+    "{\"do\": \"set\", \"name\": \"Boiler mode\", \"id\": 3, \"value\": \"Max\"}\n{\"do\": \"click\", \"name\": \"Away\", \"id\": 5}"
+   ],
+   "model": "qwen3.5-0.8b"
+  }
+ ]
+}

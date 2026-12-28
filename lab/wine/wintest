@@ -1,0 +1,5 @@
+#!/bin/bash
+# wintest DIR "test_name.py args" ... : lab tests of worktree DIR under wine, side by side
+D=$1; shift; export D
+one(){ n=$(echo "$D$1"|tr '/ ' '__'); s=$(date +%s); mkdir -p /tmp/w/$n; b='\'; T="Z:${b}tmp${b}w${b}$n"; cd "$D"; LIMIT=${LIMIT:-60} WINPY_ENV="TEMP=$T TMP=$T" winpy lab/$1 > /tmp/w/$n.log; echo "rc=$? pass=$(grep -c ^PASS /tmp/w/$n.log) fail=$(grep -c ^FAIL /tmp/w/$n.log) $(($(date +%s)-s))s $1 | $(tail -1 /tmp/w/$n.log | cut -c1-150)  [/tmp/w/$n.log]"; }
+export -f one; printf '%s\0' "$@" | xargs -0 -P${JOBS:-4} -I{} bash -c 'one "$1"' _ {}; exit 0

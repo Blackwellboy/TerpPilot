@@ -1,0 +1,26 @@
+name = "DuckDuckGo"
+says = ["duckduckgo", "duck duck go"]
+site = ["duckduckgo.com"]
+tried = false
+sources = ["https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json", "https://raw.githubusercontent.com/R74nCom/R74n-Main/HEAD/sitesearch/search_engines.js"]
+
+[[find]]
+say = ["web", "results"]
+url = "https://duckduckgo.com/?q={}"
+main = true
+
+[[find]]
+say = ["images", "pictures"]
+url = "https://duckduckgo.com/?q={}&iax=images&ia=images"
+
+[[find]]
+say = ["videos"]
+url = "https://duckduckgo.com/?q={}&iar=videos&iax=videos&ia=videos"
+
+[[find]]
+say = ["news"]
+url = "https://duckduckgo.com/?q={}&iar=news&ia=news"
+
+[[find]]
+say = ["maps"]
+url = "https://duckduckgo.com/?q={}&iaxm=maps"

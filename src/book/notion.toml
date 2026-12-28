@@ -1,0 +1,33 @@
+name = "Notion"
+exe = ["notion.exe"]
+site = ["app.notion.com", "www.notion.so"]
+tried = false
+sources = ["https://www.notion.com/help/keyboard-shortcuts", "https://matthiasfrank.de/en/notion-updates/notion-web-address-moving-to-app-notion-com.md"]
+note = "ctrl+k is no search: it adds a link to selected text. In a page enter starts a new block, shift+enter a new line. Typing / or @ or [[ opens a menu that escape shuts; otherwise escape selects the whole block, and backspace then deletes it."
+
+[[do]]
+say = ["jump to a page", "open the page search", "search my pages"]
+keys = "ctrl+p"
+told = "Opened the search"
+
+[[do]]
+say = ["go up one level", "go to the parent page", "open the parent page"]
+keys = "ctrl+shift+u"
+told = "Went up one level"
+
+[[do]]
+say = ["toggle dark mode", "switch between light and dark"]
+keys = "ctrl+shift+l"
+told = "Switched between light and dark"
+toggle = true
+
+[[do]]
+say = ["toggle all toggles", "toggle all the toggles", "toggle every toggle"]
+keys = "ctrl+alt+t"
+told = "Switched all the toggles"
+toggle = true
+
+[[do]]
+say = ["add a comment here", "comment on this", "comment on the selected text"]
+keys = "ctrl+shift+m"
+told = "Opened a new comment"

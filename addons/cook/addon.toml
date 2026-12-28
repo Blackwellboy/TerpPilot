@@ -1,0 +1,53 @@
+name = "cook"
+about = "Goes through a recipe with you, one step at a time, and works out the amounts for more or fewer people. The recipe is one that is open in front of you, that you type in, or that you saved. It looks up nothing on the internet. Saved recipes lie in a plain file on this PC, data/addons-data/cook/recipes.json."
+author = "TerpPilot"
+version = "1.0"
+
+# windows: it reads the recipe from the window in front when it is asked to, and presses nothing there.
+may = ["windows"]
+# Its test makes pretend windows, so it runs on any PC.
+portable = true
+
+[[try]]
+say = "Walk me through the recipe on this page, one step at a time."
+do = "cook"
+
+[[try]]
+say = "I'm cooking the recipe that's open here, but for six people instead of four."
+do = "cook"
+
+[[try]]
+say = "Keep this recipe as grandma's pancakes so we can cook it again."
+do = "cook"
+
+[[try]]
+say = "Let's cook the pancakes I saved."
+do = "cook"
+
+[[try]]
+say = "Find me a good pancake recipe."
+do = ""
+
+[[try]]
+say = "Put the ingredients of this recipe on my shopping list."
+do = ""
+
+[[try]]
+say = "Set a timer for 12 minutes for the pasta."
+do = ""
+
+[[try]]
+say = "How many grams is a cup of flour?"
+do = ""
+
+[[try]]
+say = "How much protein is in an egg?"
+do = ""
+
+[[try]]
+say = "Next step."
+do = ""
+
+[[try]]
+say = "Play this cooking video and stop after every step."
+do = ""

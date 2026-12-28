@@ -1,0 +1,50 @@
+name = "Visual Studio"
+exe = ["devenv.exe"]
+tried = false
+sources = ["https://learn.microsoft.com/en-us/visualstudio/ide/default-keyboard-shortcuts-in-visual-studio?view=visualstudio", "https://learn.microsoft.com/en-us/visualstudio/ide/go-to?view=vs-2022"]
+note = "Never press ctrl+alt+l (Solution Explorer) or ctrl+alt+k (Call Hierarchy): TerpPilot uses those keys itself. Use the View menu. f12, shift+f12 and alt+f12 are about the word at the text cursor: click it first."
+
+[[do]]
+say = ["go to a file", "find a file or type", "open code search"]
+keys = "ctrl+t"
+told = "Opened the code search"
+
+[[do]]
+say = ["search in all files", "find in files", "search the whole solution"]
+keys = "ctrl+shift+f"
+told = "Opened Find in Files"
+
+[[do]]
+say = ["go to a line", "jump to a line", "go to line number"]
+keys = "ctrl+g"
+told = "Opened Go To Line"
+
+[[do]]
+say = ["go to the definition", "go to definition", "jump to the definition"]
+keys = "f12"
+told = "Went to the definition"
+
+[[do]]
+say = ["peek at the definition", "peek definition"]
+keys = "alt+f12"
+told = "Opened the definition in a peek window"
+
+[[do]]
+say = ["find all references", "show all references"]
+keys = "shift+f12"
+told = "Looked for all references"
+
+[[do]]
+say = ["go to the next error", "jump to the next error"]
+keys = "ctrl+shift+f12"
+told = "Went to the next error"
+
+[[do]]
+say = ["open the output window", "show the output window"]
+keys = "ctrl+alt+o"
+told = "Opened the Output window"
+
+[[do]]
+say = ["open the breakpoints window", "show all breakpoints"]
+keys = "ctrl+alt+b"
+told = "Opened the Breakpoints window"

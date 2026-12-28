@@ -1,0 +1,38 @@
+name = "Google Contacts"
+says = ["google contacts"]
+site = ["contacts.google.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://github.com/Byron/google-apis-rs/blob/78b8ced0f9dd66a7673f45de74d5768f1bfc67c2/etc/api/people/v1/people-api.json",
+  "https://github.com/JustYannicc/iii-workers/blob/cf1a7290ecf217ef82a1c1e393199befdfe725d2/workers/google-contacts/README.md",
+  "https://github.com/kyesil/callsoul/blob/5542f0d55103b4c2c2154e95eef0248f89ad164c/android/app/src/main/kotlin/com/bettercallsoul/ui/DuplicatesScreen.kt",
+  "https://github.com/Eliaxs1900/google-contacts-layout-clone/blob/b9fb389cfbe83e0318aeddf09779f7d0f3ff442f/README.md",
+  "https://support.google.com/contacts/answer/7280886",
+  "https://github.com/rsb-23/digital-literacy/blob/f58103a3042cbab375258d3719ba9af6d01de2b2/mds/Online.md",
+  "https://github.com/angelod1as/positiv/blob/83cbf9eda93856dd89cddd60ff812a9f39a4617d/app/lib/helpers/google-contacts.ts",
+  "https://github.com/foysal0322/get-nsu-email/blob/2f6f484ef8e652091f08ef561f3ccb6999e04ed2/test_scrape_active.py",
+  "https://github.com/kacskrz/miui-decompiled-xml-china/blob/6970159270bdaef88bfad0301916629b008c5cee/lmi_global/GoogleContacts/res/values/strings.xml",
+]
+note = "People the user only wrote to are under contacts.google.com/other, not in the main list. /suggestions merges duplicates, which changes the contacts. Deleted ones stay in /trash for 30 days."
+
+[[place]]
+say = ["other contacts"]
+url = "https://contacts.google.com/u/0/other"
+
+[[place]]
+say = ["merge suggestions", "suggestions", "duplicates", "duplicate contacts"]
+url = "https://contacts.google.com/suggestions"
+
+[[place]]
+say = ["trash", "bin", "deleted contacts"]
+url = "https://contacts.google.com/trash"
+
+[[place]]
+say = ["new contact form", "new contact"]
+url = "https://contacts.google.com/u/0/new"
+
+[[find]]
+say = ["contacts", "people"]
+main = true
+url = "https://contacts.google.com/u/0/search/{}"

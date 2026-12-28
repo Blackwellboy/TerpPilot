@@ -1,0 +1,38 @@
+<!doctype html><meta charset="utf-8"><title>Settings of a chat program, flat</title>
+<style>
+:root{--bg:#fafafa;--fg:#22252a;--dim:#6d737c;--line:#dfe2e6;--side:#eef0f3;--pick:#dbe4f5;--on:#3a62d7;--field:#fff;--off:#b9bec6}
+.dark{--bg:#1e2025;--fg:#e4e6ea;--dim:#989ea8;--line:#363a42;--side:#17191d;--pick:#2b3650;--on:#6f93f5;--field:#292c33;--off:#565c67}
+*{box-sizing:border-box}body{margin:0;width:1000px;height:640px;overflow:hidden;background:var(--bg);color:var(--fg);font:14px Inter,sans-serif}
+nav{position:absolute;inset:0 auto 0 0;width:220px;background:var(--side);padding:18px 10px}
+nav h1{font-size:18px;margin:4px 12px 16px}nav div{padding:9px 12px;border-radius:6px;margin-bottom:2px;display:flex;gap:10px;align-items:center}nav .now{background:var(--pick);font-weight:600}
+svg{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;display:block}
+main{position:absolute;left:220px;right:0;top:0;padding:22px 34px}h2{font-size:22px;margin:0 0 8px;font-weight:600}
+.x{position:absolute;right:18px;top:16px;padding:8px}
+.row{display:flex;align-items:center;justify-content:space-between;height:58px;border-bottom:1px solid var(--line)}.row small{display:block;color:var(--dim);font-size:12px;margin-top:3px}
+.sw{width:40px;height:22px;border-radius:11px;background:var(--off);position:relative}.sw i{position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#fff}.sw.on{background:var(--on)}.sw.on i{left:21px}
+.drop{width:210px;height:34px;border:1px solid var(--line);border-radius:6px;background:var(--field);display:flex;align-items:center;justify-content:space-between;padding:0 10px}
+input{width:210px;height:34px;border:1px solid var(--line);border-radius:6px;background:var(--field);color:inherit;font:inherit;padding:0 10px}
+.seg{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}.seg div{padding:8px 16px;border-left:1px solid var(--line)}.seg div:first-child{border:0}.seg .now{background:var(--on);color:var(--bg)}
+.slide{width:210px;height:20px;position:relative}.slide:before{content:"";position:absolute;left:0;right:0;top:8px;height:4px;border-radius:2px;background:linear-gradient(90deg,var(--on) 60%,var(--off) 60%)}.slide b{position:absolute;left:118px;top:2px;width:16px;height:16px;border-radius:50%;background:var(--on)}
+footer{position:absolute;left:220px;right:0;bottom:0;height:64px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:0 34px}
+footer div{padding:9px 18px;border-radius:6px}.main{background:var(--on);color:var(--bg);font-weight:600}.plain{border:1px solid var(--line)}
+</style>
+<nav><h1>Settings</h1>
+<div data-is="Text"><svg width="16" height="16"><circle cx="8" cy="5" r="3"/><path d="M2 14c1-4 11-4 12 0"/></svg>Account</div>
+<div class="now" data-is="Text"><svg width="16" height="16"><path d="M3 11V7a5 5 0 0 1 10 0v4l1 1H2zM7 14h2"/></svg>Notifications</div>
+<div data-is="Text"><svg width="16" height="16"><rect x="3" y="7" width="10" height="7" rx="1"/><path d="M5 7V5a3 3 0 0 1 6 0v2"/></svg>Privacy</div>
+<div data-is="Text"><svg width="16" height="16"><circle cx="8" cy="8" r="6"/><path d="M8 2v12"/></svg>Appearance</div>
+<div data-is="Text"><svg width="16" height="16"><path d="M2 6v4h3l4 3V3L5 6zM12 6v4"/></svg>Sound and video</div>
+<div data-is="Text"><svg width="16" height="16"><rect x="1" y="4" width="14" height="8" rx="1"/><path d="M4 7h1M7 7h1M10 7h1M5 10h6"/></svg>Shortcuts</div>
+<div data-is="Text"><svg width="16" height="16"><circle cx="8" cy="8" r="6"/><path d="M8 7v4M8 5v0"/></svg>About</div></nav>
+<main><h2>Notifications</h2>
+<div class="row"><span>Show notifications<small>On this computer, while the window is closed</small></span><div class="sw on" data-is="CheckBox" data-name="Show notifications"><i></i></div></div>
+<div class="row"><span>Preview messages<small>Names and first words</small></span><div class="sw" data-is="CheckBox" data-name="Preview messages"><i></i></div></div>
+<div class="row"><span>Flash the taskbar</span><div class="sw on" data-is="CheckBox" data-name="Flash the taskbar"><i></i></div></div>
+<div class="row"><span>Sound</span><div class="drop" data-is="Edit" data-name="Sound">Soft bell<svg width="12" height="12"><path d="M2 4l4 4 4-4"/></svg></div></div>
+<div class="row"><span>Volume</span><div class="slide"><b data-is="Icon" data-name="volume"></b></div></div>
+<div class="row"><span>Notify me about</span><div class="seg"><div data-is="Button">Everything</div><div class="now" data-is="Button">Mentions</div><div data-is="Button">Nothing</div></div></div>
+<div class="row"><span>Words to watch for</span><input value="lunch, release" data-is="Edit" data-name="Words to watch for"></div>
+<div class="row" style="border:0"><span>Quiet from</span><input value="22:00" data-is="Edit" data-name="Quiet from"></div></main>
+<div class="x" data-is="Icon" data-name="close"><svg width="14" height="14"><path d="M2 2l10 10M12 2L2 12"/></svg></div>
+<footer><div data-is="Text" style="margin-right:auto;padding-left:0;color:var(--on)">Restore defaults</div><div class="plain" data-is="Button">Cancel</div><div class="main" data-is="Button">Save changes</div></footer>

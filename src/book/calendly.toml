@@ -1,0 +1,27 @@
+name = "Calendly"
+says = ["calendly"]
+site = ["calendly.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/AnswerDotAI/gitlab-handbook/main/content/handbook/support/workflows/calendly.md",
+  "https://raw.githubusercontent.com/AnswerDotAI/gitlab-handbook/main/content/handbook/customer-success/csm/calendly/index.md",
+  "https://raw.githubusercontent.com/airbytehq/airbyte/master/docs/integrations/sources/calendly.md",
+  "https://raw.githubusercontent.com/microsoft/PowerPlatformConnectors/dev/certified-connectors/Calendly/intro.md",
+]
+note = "calendly.com/NAME and calendly.com/NAME/EVENT are public booking pages: a time confirmed there is a real meeting with that person. The user's own event types are at /event_types/user/me."
+
+[[place]]
+say = ["event types"]
+url = "https://calendly.com/event_types/user/me"
+
+[[place]]
+say = ["availability", "availability schedules", "working hours"]
+url = "https://calendly.com/app/availability/schedules"
+
+[[place]]
+say = ["calendar connections", "connected calendars"]
+url = "https://calendly.com/app/personal/availability/connected_calendars"
+
+[[place]]
+say = ["integrations"]
+url = "https://calendly.com/integrations"

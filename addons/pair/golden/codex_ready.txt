@@ -1,0 +1,18 @@
+source: openai/codex, codex-rs/tui snapshots, December 2026; put together from several of them
+title: shop
+----
+› Why does the build fail?
+
+• Explored
+  └ Search target
+    Read build.gradle
+
+• The build fails because `target` is set to 8 in /tmp/project/app/build.gradle. Set it to 17 and it runs.
+
+  Worked for 2m 5s • 14:25
+
+
+› ▓Ask Codex to do anything
+
+  GPT-5.6-Sol default · /tmp/project
+  ? for shortcuts

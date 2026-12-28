@@ -1,0 +1,38 @@
+# An add-on in words: no Python, only this file. kit/GUIDE.md, "Without programming", says what each line is for.
+name = "proofread"
+about = "Reads what you have written in the window in front and says what to put right before it goes out. It changes nothing."
+author = "your name"
+version = "0.1"
+may = ["windows"]
+
+# What the user says. Other words for the same are understood too.
+say = [
+    "check this before I send it",
+    "proofread what I wrote",
+    "is this ready to go out",
+]
+
+# What to do then, in order. {tone} is what the user set below.
+steps = [
+    "Read the text that the user is writing in the window in front. If there is none, or more than one could be meant, ask which one.",
+    "Change nothing in it, and do not press Send, Post or Save.",
+    "Look for spelling mistakes, for a name that is written in two ways, for a date that does not fit its weekday, and for an attachment that is promised but not there.",
+    "Look whether it sounds {tone}, and whether it says clearly what the reader is asked to do.",
+    "Tell the user the three most important things at most, each with the words it is about. If you found nothing, say that you found nothing, and not that it is free of mistakes.",
+]
+
+[options]
+tone = {is = "friendly and short", about = "How your texts should sound"}
+
+# Sentences that sound close and are not meant.
+[[try]]
+say = "Send it."
+do = ""
+
+[[try]]
+say = "Rewrite this so it sounds friendlier."
+do = ""
+
+[[try]]
+say = "Check my mail."
+do = ""

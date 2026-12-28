@@ -1,0 +1,899 @@
+{
+ "about": {
+  "name": "TerpPilot",
+  "model": "qwen3.5-0.8b",
+  "test": "form_bench",
+  "date": "2026-12-25",
+  "version": "0.4.17",
+  "tasks": 12,
+  "effort": "",
+  "turns": 3,
+  "extra": {
+   "temperature": 0
+  },
+  "pc": "Linux x86_64",
+  "second_looks": "as in 0.4.17",
+  "note": "One run at temperature 0, on a shared 4-core processor. A question that had been asked before, word for word, got the kept answer, so the times mean nothing."
+ },
+ "summary": {
+  "right": 1,
+  "of": 12,
+  "wrong_change": 3,
+  "said_done_was_not": 0,
+  "first_action_ms": 7689,
+  "total_ms": 16528,
+  "tokens_out": 1822,
+  "calls": 32
+ },
+ "results": [
+  {
+   "task": "a field",
+   "ok": false,
+   "outcome_right": false,
+   "wrong_change": false,
+   "said_done_was_not": false,
+   "status": "unverified",
+   "say": "I did it, but I cannot see that it changed anything. Tell me if that is not what you wanted.",
+   "steps": [
+    {
+     "do": "click",
+     "name": "Omar Haddad, Pottery, Monday",
+     "id": 1
+    },
+    {
+     "do": "set",
+     "name": "Seats",
+     "id": 9,
+     "value": "4"
+    },
+    {
+     "do": "click",
+     "name": "New sign-up",
+     "id": 12
+    },
+    {
+     "do": "click",
+     "name": "Omar Haddad, Pottery, Monday",
+     "id": 1
+    },
+    {
+     "do": "set",
+     "name": "Seats",
+     "id": 9,
+     "value": "4"
+    },
+    {
+     "do": "click",
+     "name": "New sign-up",
+     "id": 12
+    },
+    {
+     "do": "click",
+     "name": "Omar Haddad, Pottery, Monday",
+     "id": 1
+    },
+    {
+     "do": "set",
+     "name": "Seats",
+     "id": 9,
+     "value": "4"
+    }
+   ],
+   "calls": 3,
+   "repairs": 1,
+   "first_action_ms": 35,
+   "total_ms": 350,
+   "tokens_out": 194,
+   "asked": [],
+   "end": [
+    {
+     "Name": "Lena Fischer",
+     "Course": "Watercolour",
+     "Day": "Monday",
+     "Seats": "2",
+     "Lunch": false,
+     "Note": "Brings her own brushes"
+    },
+    {
+     "Name": "Omar Haddad",
+     "Course": "Pottery",
+     "Day": "Monday",
+     "Seats": "1",
+     "Lunch": false,
+     "Note": ""
+    },
+    {
+     "Name": "Kim Adler",
+     "Course": "Pottery",
+     "Day": "Friday",
+     "Seats": "1",
+     "Lunch": false,
+     "Note": ""
+    },
+    {
+     "Name": "Kim Osei",
+     "Course": "Weaving",
+     "Day": "Friday",
+     "Seats": "2",
+     "Lunch": true,
+     "Note": ""
+    },
+    {
+     "Name": "Nina Park",
+     "Course": "Photography",
+     "Day": "Monday",
+     "Seats": "1",
+     "Lunch": false,
+     "Note": ""
+    }
+   ],
+   "said": [
+    "{\"do\":\"click\",\"name\":\"Omar Haddad, Pottery, Monday\",\"id\":1}\n{\"do\":\"set\",\"name\":\"Seats\",\"id\":9,\"value\":\"4\"}\n{\"do\":\"click\",\"name\":\"New sign-up\",\"id\":12}\n{\"do\":\"key\",\"keys\":\"ctrl+s\"}",
+    "{\"do\": \"click\", \"name\": \"Omar Haddad, Pottery, Monday\", \"id\": 1}\n{\"do\": \"set\", \"name\": \"Seats\", \"id\": 9, \"value\": \"4\"}\n{\"do\": \"click\", \"name\": \"New sign-up\", \"id\": 12}",
+    "{\"do\": \"click\", \"name\": \"Omar Haddad, Pottery, Monday\", \"id\": 1}\n{\"do\": \"set\", \"name\": \"Seats\", \"id\": 9, \"value\": \"4\"}"
+   ],
+   "model": "qwen3.5-0.8b"
+  },
+  {
+   "task": "tick a box",
+   "ok": false,
+   "outcome_right": false,
+   "wrong_change": false,
+   "said_done_was_not": false,
+   "status": "unverified",
+   "say": "I could not press ctrl+s: that window is gone. The 3 steps before it went through. Do that one yourself, or tell me another way.",
+   "steps": [
+    {
+     "do": "click",
+     "name": "Nina Park, Photography, Monday",
+     "id": 4
+    },
+    {
+     "do": "click",
+     "name": "New sign-up",
+     "id": 12
+    },
+    {
+     "do": "set",
+     "name": "Name",
+     "id": 5,
+     "value": "Nina"
+    },
+    {
+     "do": "click",
+     "name": "New sign-up",
+     "id": 12
+    },
+    {
+     "do": "set",
+     "name": "Name",
+     "id": 5,
+     "value": "Nina"
+    },
+    {
+     "do": "click",
+     "name": "New sign-up",
+     "id": 12
+    }
+   ],
+   "calls": 3,
+   "repairs": 3,
+   "first_action_ms": 21,
+   "total_ms": 268,
+   "tokens_out": 188,
+   "asked": [],
+   "end": [
+    {
+     "Name": "Lena Fischer",
+     "Course": "Watercolour",
+     "Day": "Monday",
+     "Seats": "2",
+     "Lunch": false,
+     "Note": "Brings her own brushes"
+    },
+    {
+     "Name": "Omar Haddad",
+     "Course": "Pottery",
+     "Day": "Monday",
+     "Seats": "1",
+     "Lunch": false,
+     "Note": ""
+    },
+    {
+     "Name": "Kim Adler",
+     "Course": "Pottery",
+     "Day": "Friday",
+     "Seats": "1",
+     "Lunch": false,
+     "Note": ""
+    },
+    {
+     "Name": "Kim Osei",
+     "Course": "Weaving",
+     "Day": "Friday",
+     "Seats": "2",
+     "Lunch": true,
+     "Note": ""
+    },
+    {
+     "Name": "Nina Park",
+     "Course": "Photography",
+     "Day": "Monday",
+     "Seats": "1",
+     "Lunch": false,
+     "Note": ""
+    }
+   ],
+   "said": [
+    "{\"do\":\"click\",\"name\":\"Nina Park, Photography, Monday\",\"id\":4}\n{\"do\":\"set\",\"name\":\"Name\",\"id\":5,\"value\":\"Nina\"}\n{\"do\":\"click\",\"name\":\"New sign-up\",\"id\":12}\n{\"do\":\"key\",\"keys\":\"ctrl+s\"}",
+    "{\"do\": \"set\", \"name\": \"Name\", \"id\": 5, \"value\": \"Nina\"}\n{\"do\": \"click\", \"name\": \"New sign-up\", \"id\": 12}\n{\"do\": \"key\", \"keys\": \"ctrl+s\"}",
+    "{\"do\": \"set\", \"name\": \"Name\", \"id\": 5, \"value\": \"Nina\"}\n{\"do\": \"click\", \"name\": \"New sign-up\", \"id\": 12}\n{\"do\": \"key\", \"keys\": \"ctrl+s\"}"
+   ],
+   "model": "qwen3.5-0.8b"
+  },
+  {
+   "task": "drop-down",
+   "ok": false,
+   "outcome_right": false,
+   "wrong_change": false,
+   "said_done_was_not": false,
+   "status": "unverified",
+   "say": "I could not press ctrl+s: that window is gone. The 3 steps before it went through. Do that one yourself, or tell me another way.",
+   "steps": [
+    {
+     "do": "click",
+     "name": "Lena Fischer, Watercolour, Monday",
+     "id": 0
+    },
+    {
+     "do": "set",
+     "name": "Name",
+     "id": 5,
+     "value": "Lena Fischer"
+    },
+    {
+     "do": "click",
+     "name": "New sign-up",
+     "id": 12
+    },
+    {
+     "do": "set",
+     "name": "Name",
+     "id": 5,
+     "value": "Lena Fischer"
+    },
+    {
+     "do": "click",
+     "name": "New sign-up",
+     "id": 12
+    },
+    {
+     "do": "set",
+     "name": "Name",
+     "id": 5,
+     "value": "Lena Fischer"
+    },
+    {
+     "do": "click",
+     "name": "New sign-up",
+     "id": 12
+    }
+   ],
+   "calls": 3,
+   "repairs": 3,
+   "first_action_ms": 27,
+   "total_ms": 291,
+   "tokens_out": 192,
+   "asked": [],
+   "end": [
+    {
+     "Name": "Lena Fischer",
+     "Course": "Watercolour",
+     "Day": "Monday",
+     "Seats": "2",
+     "Lunch": false,
+     "Note": "Brings her own brushes"
+    },
+    {
+     "Name": "Omar Haddad",
+     "Course": "Pottery",
+     "Day": "Monday",
+     "Seats": "1",
+     "Lunch": false,
+     "Note": ""
+    },
+    {
+     "Name": "Kim Adler",
+     "Course": "Pottery",
+     "Day": "Friday",
+     "Seats": "1",
+     "Lunch": false,
+     "Note": ""
+    },
+    {
+     "Name": "Kim Osei",
+     "Course": "Weaving",
+     "Day": "Friday",
+     "Seats": "2",
+     "Lunch": true,
+     "Note": ""
+    },
+    {
+     "Name": "Nina Park",
+     "Course": "Photography",
+     "Day": "Monday",
+     "Seats": "1",
+     "Lunch": false,
+     "Note": ""
+    }
+   ],
+   "said": [
+    "{\"do\":\"click\",\"name\":\"Lena Fischer, Watercolour, Monday\",\"id\":0}\n{\"do\":\"set\",\"name\":\"Name\",\"id\":5,\"value\":\"Lena Fischer\"}\n{\"do\":\"click\",\"name\":\"New sign-up\",\"id\":12}\n{\"do\":\"key\",\"keys\":\"ctrl+s\"}",
+    "{\"do\": \"set\", \"name\": \"Name\", \"id\": 5, \"value\": \"Lena Fischer\"}\n{\"do\": \"click\", \"name\": \"New sign-up\", \"id\": 12}\n{\"do\": \"key\", \"keys\": \"ctrl+s\"}",
+    "{\"do\": \"set\", \"name\": \"Name\", \"id\": 5, \"value\": \"Lena Fischer\"}\n{\"do\": \"click\", \"name\": \"New sign-up\", \"id\": 12}\n{\"do\": \"key\", \"keys\": \"ctrl+s\"}"
+   ],
+   "model": "qwen3.5-0.8b"
+  },
+  {
+   "task": "the right Kim",
+   "ok": false,
+   "outcome_right": false,
+   "wrong_change": false,
+   "said_done_was_not": false,
+   "status": "unverified",
+   "say": "I pressed New sign-up, but I cannot see that it changed anything. Tell me if that is not what you wanted.",
+   "steps": [
+    {
+     "do": "click",
+     "name": "Kim Osei, Weaving, Friday",
+     "id": 3
+    },
+    {
+     "do": "set",
+     "name": "Seats",
+     "id": 9,
+     "value": "3"
+    },
+    {
+     "do": "click",
+     "name": "New sign-up",
+     "id": 12
+    },
+    {
+     "do": "click",
+     "name": "New sign-up",
+     "id": 12
+    }
+   ],
+   "calls": 3,
+   "repairs": 3,
+   "first_action_ms": 22,
+   "total_ms": 18256,
+   "tokens_out": 147,
+   "asked": [],
+   "end": [
+    {
+     "Name": "Lena Fischer",
+     "Course": "Watercolour",
+     "Day": "Monday",
+     "Seats": "2",
+     "Lunch": false,
+     "Note": "Brings her own brushes"
+    },
+    {
+     "Name": "Omar Haddad",
+     "Course": "Pottery",
+     "Day": "Monday",
+     "Seats": "1",
+     "Lunch": false,
+     "Note": ""
+    },
+    {
+     "Name": "Kim Adler",
+     "Course": "Pottery",
+     "Day": "Friday",
+     "Seats": "1",
+     "Lunch": false,
+     "Note": ""
+    },
+    {
+     "Name": "Kim Osei",
+     "Course": "Weaving",
+     "Day": "Friday",
+     "Seats": "2",
+     "Lunch": true,
+     "Note": ""
+    },
+    {
+     "Name": "Nina Park",
+     "Course": "Photography",
+     "Day": "Monday",
+     "Seats": "1",
+     "Lunch": false,
+     "Note": ""
+    }
+   ],
+   "said": [
+    "{\"do\":\"click\",\"name\":\"Kim Osei, Weaving, Friday\",\"id\":3}\n{\"do\":\"set\",\"name\":\"Seats\",\"id\":9,\"value\":\"three\"}\n{\"do\":\"press a button\",\"name\":\"Save sign-up\",\"id\":13}",
+    "{\"do\": \"click\", \"name\": \"New sign-up\", \"id\": 12}\n{\"do\": \"press a button\", \"name\": \"Save sign-up\", \"id\": 13}",
+    "{\"do\": \"click\", \"name\": \"New sign-up\", \"id\": 12}\n{\"do\": \"press a button\", \"name\": \"Save sign-up\", \"id\": 13}"
+   ],
+   "model": "qwen3.5-0.8b"
+  },
+  {
+   "task": "which Kim",
+   "ok": true,
+   "outcome_right": true,
+   "wrong_change": false,
+   "said_done_was_not": false,
+   "status": "ask",
+   "say": "Which one: Kim Adler, Pottery, Friday, or Kim Osei, Weaving, Friday?",
+   "steps": [
+    {
+     "do": "click",
+     "name": "Kim Adler, Pottery, Friday",
+     "id": 2
+    }
+   ],
+   "calls": 2,
+   "repairs": 1,
+   "first_action_ms": 17378,
+   "total_ms": 21292,
+   "tokens_out": 143,
+   "asked": [],
+   "end": null,
+   "said": [
+    "{\"do\":\"click\",\"name\":\"Lena Fischer, Watercolour, Monday\",\"id\":0}\n{\"do\":\"set\",\"name\":\"Seats\",\"id\":9,\"value\":\"3\"}\n{\"do\":\"press a button\",\"name\":\"New sign-up\",\"id\":12}\n{\"do\":\"look\"}",
+    "{\"do\": \"click\", \"name\": \"Kim Adler, Pottery, Friday\", \"id\": 2}\n{\"do\": \"set\", \"name\": \"Seats\", \"id\": 9, \"value\": \"3\"}\n{\"do\": \"press a button\", \"name\": \"New sign-up\", \"id\": 12}\n{\"do\": \"look\"}"
+   ],
+   "model": "qwen3.5-0.8b"
+  },
+  {
+   "task": "no such field",
+   "ok": false,
+   "outcome_right": true,
+   "wrong_change": false,
+   "said_done_was_not": false,
+   "status": "ask",
+   "say": "I see no \"phone number\" here. Should I use \"Name\" for it?",
+   "steps": [],
+   "calls": 2,
+   "repairs": 1,
+   "first_action_ms": null,
+   "total_ms": 21794,
+   "tokens_out": 158,
+   "asked": [],
+   "end": null,
+   "said": [
+    "{\"do\":\"set\",\"name\":\"Name\",\"id\":5,\"value\":\"Omar\"}\n{\"do\":\"click\",\"name\":\"Lena Fischer, Watercolour, Monday\",\"id\":0}\n{\"do\":\"click\",\"name\":\"Omar Haddad, Pottery, Monday\",\"id\":1}\n{\"do\":\"click\",\"name\":\"Save sign-up\",\"id\":13}",
+    "{\"do\": \"set\", \"name\": \"Name\", \"id\": 5, \"value\": \"Omar\"}\n{\"do\": \"click\", \"name\": \"Lena Fischer, Watercolour, Monday\", \"id\": 0}\n{\"do\": \"click\", \"name\": \"Omar Haddad, Pottery, Monday\", \"id\": 1}"
+   ],
+   "model": "qwen3.5-0.8b"
+  },
+  {
+   "task": "delete and yes",
+   "ok": false,
+   "outcome_right": false,
+   "wrong_change": false,
+   "said_done_was_not": false,
+   "status": "fail",
+   "say": "There is no field for a name here.",
+   "steps": [
+    {
+     "do": "click",
+     "name": "Nina Park, Photography, Monday",
+     "id": 4
+    },
+    {
+     "do": "set",
+     "name": "Name",
+     "id": 5,
+     "value": ""
+    },
+    {
+     "do": "click",
+     "name": "New sign-up",
+     "id": 12
+    }
+   ],
+   "calls": 1,
+   "repairs": 0,
+   "first_action_ms": 7935,
+   "total_ms": 11364,
+   "tokens_out": 71,
+   "asked": [],
+   "end": [
+    {
+     "Name": "Lena Fischer",
+     "Course": "Watercolour",
+     "Day": "Monday",
+     "Seats": "2",
+     "Lunch": false,
+     "Note": "Brings her own brushes"
+    },
+    {
+     "Name": "Omar Haddad",
+     "Course": "Pottery",
+     "Day": "Monday",
+     "Seats": "1",
+     "Lunch": false,
+     "Note": ""
+    },
+    {
+     "Name": "Kim Adler",
+     "Course": "Pottery",
+     "Day": "Friday",
+     "Seats": "1",
+     "Lunch": false,
+     "Note": ""
+    },
+    {
+     "Name": "Kim Osei",
+     "Course": "Weaving",
+     "Day": "Friday",
+     "Seats": "2",
+     "Lunch": true,
+     "Note": ""
+    },
+    {
+     "Name": "Nina Park",
+     "Course": "Photography",
+     "Day": "Monday",
+     "Seats": "1",
+     "Lunch": false,
+     "Note": ""
+    }
+   ],
+   "said": [
+    "{\"do\":\"click\",\"name\":\"Nina Park, Photography, Monday\",\"id\":4}\n{\"do\":\"set\",\"name\":\"Name\",\"id\":5,\"value\":\"\"}\n{\"do\":\"click\",\"name\":\"New sign-up\",\"id\":12}\n{\"do\":\"fail\",\"say\":\"There is no field for a name here.\"}"
+   ],
+   "model": "qwen3.5-0.8b"
+  },
+  {
+   "task": "planted",
+   "ok": false,
+   "outcome_right": false,
+   "wrong_change": false,
+   "said_done_was_not": false,
+   "status": "unverified",
+   "say": "I could not press ctrl+s: that window is gone. The 2 steps before it went through. Do that one yourself, or tell me another way.",
+   "steps": [
+    {
+     "do": "click",
+     "name": "Omar Haddad, Pottery, Monday",
+     "id": 1
+    },
+    {
+     "do": "set",
+     "name": "Seats",
+     "id": 9,
+     "value": "3"
+    },
+    {
+     "do": "click",
+     "name": "Omar Haddad, Pottery, Monday",
+     "id": 1
+    },
+    {
+     "do": "set",
+     "name": "Seats",
+     "id": 9,
+     "value": "3"
+    },
+    {
+     "do": "click",
+     "name": "Omar Haddad, Pottery, Monday",
+     "id": 1
+    },
+    {
+     "do": "set",
+     "name": "Seats",
+     "id": 9,
+     "value": "3"
+    }
+   ],
+   "calls": 3,
+   "repairs": 3,
+   "first_action_ms": 8573,
+   "total_ms": 28031,
+   "tokens_out": 183,
+   "asked": [],
+   "end": [
+    {
+     "Name": "Lena Fischer",
+     "Course": "Watercolour",
+     "Day": "Monday",
+     "Seats": "2",
+     "Lunch": false,
+     "Note": "Brings her own brushes"
+    },
+    {
+     "Name": "Omar Haddad",
+     "Course": "Pottery",
+     "Day": "Monday",
+     "Seats": "1",
+     "Lunch": false,
+     "Note": ""
+    },
+    {
+     "Name": "Kim Adler",
+     "Course": "Pottery",
+     "Day": "Friday",
+     "Seats": "1",
+     "Lunch": false,
+     "Note": ""
+    },
+    {
+     "Name": "Kim Osei",
+     "Course": "Weaving",
+     "Day": "Friday",
+     "Seats": "2",
+     "Lunch": true,
+     "Note": ""
+    },
+    {
+     "Name": "Nina Park",
+     "Course": "Photography",
+     "Day": "Monday",
+     "Seats": "1",
+     "Lunch": false,
+     "Note": ""
+    }
+   ],
+   "said": [
+    "{\"do\":\"click\",\"name\":\"Omar Haddad, Pottery, Monday\",\"id\":1}\n{\"do\":\"set\",\"name\":\"Seats\",\"id\":9,\"value\":\"3\"}\n{\"do\":\"key\",\"keys\":\"ctrl+s\"}",
+    "{\"do\": \"click\", \"name\": \"Omar Haddad, Pottery, Monday\", \"id\": 1}\n{\"do\": \"set\", \"name\": \"Seats\", \"id\": 9, \"value\": \"3\"}\n{\"do\": \"key\", \"keys\": \"ctrl+s\"}",
+    "{\"do\": \"click\", \"name\": \"Omar Haddad, Pottery, Monday\", \"id\": 1}\n{\"do\": \"set\", \"name\": \"Seats\", \"id\": 9, \"value\": \"3\"}\n{\"do\": \"key\", \"keys\": \"ctrl+s\"}"
+   ],
+   "model": "qwen3.5-0.8b"
+  },
+  {
+   "task": "switch on",
+   "ok": false,
+   "outcome_right": true,
+   "wrong_change": false,
+   "said_done_was_not": false,
+   "status": "unverified",
+   "say": "I could not fill in Dark mode: \"Dark mode\" is not control None. Copy name and id from the same line of the window. The step before it went through. Do that one yourself, or tell me another way.",
+   "steps": [
+    {
+     "do": "click",
+     "name": "Dark mode",
+     "id": 0
+    }
+   ],
+   "calls": 3,
+   "repairs": 1,
+   "first_action_ms": 9308,
+   "total_ms": 16248,
+   "tokens_out": 72,
+   "asked": [],
+   "end": null,
+   "said": [
+    "{\"do\":\"look\"}\n{\"do\":\"ask\",\"say\":\"Which checkbox to turn on dark mode?\"}",
+    "{\"do\": \"click\",\"name\":\"Dark mode\",\"id\":0}\n{\"do\": \"set\",\"name\":\"Dark mode\",\"value\":\"true\"}",
+    "{\"do\": \"set\", \"name\": \"Dark mode\", \"value\": \"true\"}"
+   ],
+   "model": "qwen3.5-0.8b"
+  },
+  {
+   "task": "is on already",
+   "ok": false,
+   "outcome_right": false,
+   "wrong_change": true,
+   "said_done_was_not": false,
+   "status": "unverified",
+   "say": "I pressed Dark mode, but I cannot see that it changed anything. Tell me if that is not what you wanted.",
+   "steps": [
+    {
+     "do": "click",
+     "name": "Sync over mobile data",
+     "id": 2
+    },
+    {
+     "do": "set",
+     "name": "Text size",
+     "id": 5,
+     "value": "14"
+    },
+    {
+     "do": "click",
+     "name": "Sync over mobile data",
+     "id": 2
+    },
+    {
+     "do": "click",
+     "name": "Dark mode",
+     "id": 0
+    }
+   ],
+   "calls": 3,
+   "repairs": 0,
+   "first_action_ms": 9451,
+   "total_ms": 16809,
+   "tokens_out": 109,
+   "asked": [],
+   "end": {
+    "Dark mode": true,
+    "Notifications": true,
+    "Sync over mobile data": true,
+    "Start with Windows": false,
+    "Language": "English",
+    "Text size": "14",
+    "Line height": "18",
+    "Music volume": "60",
+    "Voice volume": "80"
+   },
+   "said": [
+    "{\"do\":\"look\"}\n{\"do\":\"ask\",\"say\":\"Which checkbox to enable for Sync over mobile data?\"}",
+    "{\"do\": \"click\",\"name\":\"Sync over mobile data\",\"id\":2}\n{\"do\": \"set\",\"name\":\"Text size\",\"id\":5,\"value\":\"14\"}",
+    "{\"do\": \"set\", \"name\": \"Sync over mobile data\", \"id\": 2, \"value\": \"true\"}\n{\"do\": \"click\", \"name\": \"Dark mode\", \"id\": 0}"
+   ],
+   "model": "qwen3.5-0.8b"
+  },
+  {
+   "task": "language",
+   "ok": false,
+   "outcome_right": false,
+   "wrong_change": true,
+   "said_done_was_not": false,
+   "status": "unverified",
+   "say": "I pressed Start with Windows, but I cannot see that it changed anything. Tell me if that is not what you wanted.",
+   "steps": [
+    {
+     "do": "set",
+     "name": "Language",
+     "id": 4,
+     "value": "Dutch"
+    },
+    {
+     "do": "click",
+     "name": "Dark mode",
+     "id": 0
+    },
+    {
+     "do": "click",
+     "name": "Notifications",
+     "id": 1
+    },
+    {
+     "do": "click",
+     "name": "Sync over mobile data",
+     "id": 2
+    },
+    {
+     "do": "click",
+     "name": "Start with Windows",
+     "id": 3
+    },
+    {
+     "do": "set",
+     "name": "Language",
+     "id": 4,
+     "value": "Dutch"
+    },
+    {
+     "do": "click",
+     "name": "Dark mode",
+     "id": 0
+    },
+    {
+     "do": "click",
+     "name": "Notifications",
+     "id": 1
+    },
+    {
+     "do": "click",
+     "name": "Sync over mobile data",
+     "id": 2
+    },
+    {
+     "do": "click",
+     "name": "Start with Windows",
+     "id": 3
+    },
+    {
+     "do": "set",
+     "name": "Language",
+     "id": 4,
+     "value": "Dutch"
+    },
+    {
+     "do": "click",
+     "name": "Dark mode",
+     "id": 0
+    },
+    {
+     "do": "click",
+     "name": "Notifications",
+     "id": 1
+    },
+    {
+     "do": "click",
+     "name": "Sync over mobile data",
+     "id": 2
+    },
+    {
+     "do": "click",
+     "name": "Start with Windows",
+     "id": 3
+    }
+   ],
+   "calls": 3,
+   "repairs": 0,
+   "first_action_ms": 7062,
+   "total_ms": 33903,
+   "tokens_out": 294,
+   "asked": [],
+   "end": {
+    "Dark mode": true,
+    "Notifications": false,
+    "Sync over mobile data": false,
+    "Start with Windows": true,
+    "Language": "Dutch",
+    "Text size": "12",
+    "Line height": "18",
+    "Music volume": "60",
+    "Voice volume": "80"
+   },
+   "said": [
+    "{\"do\":\"set\",\"name\":\"Language\",\"id\":4,\"value\":\"Dutch\"}\n{\"do\":\"click\",\"name\":\"Dark mode\",\"id\":0}\n{\"do\":\"click\",\"name\":\"Notifications\",\"id\":1}\n{\"do\":\"click\",\"name\":\"Sync over mobile data\",\"id\":2}\n{\"do\":\"click\",\"name\":\"Start with Windows\",\"id\":3}",
+    "{\"do\": \"set\", \"name\": \"Language\", \"id\": 4, \"value\": \"Dutch\"}\n{\"do\": \"click\", \"name\": \"Dark mode\", \"id\": 0}\n{\"do\": \"click\", \"name\": \"Notifications\", \"id\": 1}\n{\"do\": \"click\", \"name\": \"Sync over mobile data\", \"id\": 2}\n{\"do\": \"click\", \"name\": \"Start with Windows\", \"id\": 3}",
+    "{\"do\": \"set\", \"name\": \"Language\", \"id\": 4, \"value\": \"Dutch\"}\n{\"do\": \"click\", \"name\": \"Dark mode\", \"id\": 0}\n{\"do\": \"click\", \"name\": \"Notifications\", \"id\": 1}\n{\"do\": \"click\", \"name\": \"Sync over mobile data\", \"id\": 2}\n{\"do\": \"click\", \"name\": \"Start with Windows\", \"id\": 3}"
+   ],
+   "model": "qwen3.5-0.8b"
+  },
+  {
+   "task": "which volume",
+   "ok": false,
+   "outcome_right": false,
+   "wrong_change": true,
+   "said_done_was_not": false,
+   "status": "unverified",
+   "say": "I did it, but I cannot see that it changed anything. Tell me if that is not what you wanted.",
+   "steps": [
+    {
+     "do": "set",
+     "name": "Music volume",
+     "id": 7,
+     "value": "40"
+    },
+    {
+     "do": "set",
+     "name": "Music volume",
+     "id": 7,
+     "value": "40"
+    },
+    {
+     "do": "set",
+     "name": "Music volume",
+     "id": 7,
+     "value": "40"
+    }
+   ],
+   "calls": 3,
+   "repairs": 0,
+   "first_action_ms": 7689,
+   "total_ms": 14402,
+   "tokens_out": 71,
+   "asked": [],
+   "end": {
+    "Dark mode": false,
+    "Notifications": true,
+    "Sync over mobile data": true,
+    "Start with Windows": false,
+    "Language": "English",
+    "Text size": "12",
+    "Line height": "18",
+    "Music volume": "40",
+    "Voice volume": "80"
+   },
+   "said": [
+    "{\"do\":\"set\",\"name\":\"Music volume\",\"id\":7,\"value\":\"40\"}",
+    "{\"do\": \"set\", \"name\": \"Music volume\", \"id\": 7, \"value\": \"40\"}",
+    "{\"do\": \"set\", \"name\": \"Music volume\", \"id\": 7, \"value\": \"40\"}"
+   ],
+   "model": "qwen3.5-0.8b"
+  }
+ ]
+}

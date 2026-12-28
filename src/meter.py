@@ -15,6 +15,7 @@ from pathlib import Path
 import parts
 
 WEEK = 7                        # days that are counted
+PIECE = 60                      # seconds of a call at most between two looks at the clock. They come every half minute, so a longer one was a sleep
 NEAR = (95, 80)                 # percent of a plan at which the bar says a word
 HERE = "This PC"
 # What he can change on the settings page: minutes of quiet that end a call; minutes after which a call asks whether to go on, 0 is never; how long a background agent may take, in minutes and in steps
@@ -77,6 +78,7 @@ class Book:
     def __init__(self):
         self.lock, self.path = threading.RLock(), None
         self.now, self.days, self.plans, self.warned = Count(), {}, {}, {}
+        self.ends = {}                          # plan -> when it starts again, once its service has said that it is used up
         self.since, self.saved, self.dirty = None, 0.0, False       # since: up to when the open call is counted, on a clock that nobody sets
 
     # ---- the file -----------------------------------------------------------
@@ -96,13 +98,17 @@ class Book:
                 return
             self.tick()
             self.saved, self.dirty = time.monotonic(), False
-            for old in sorted(self.days)[:-WEEK]:
-                del self.days[old]
+            self.drop()
             text = json.dumps({d: x.told() for d, x in self.days.items()})
-        try:
-            pc.keep(self.path, text)
-        except pc.Trouble:                      # a full disk: it is counted on, and tried again
-            self.dirty = True
+            try:                                # forget must wait for this copy to reach the disk
+                pc.keep(self.path, text)
+            except pc.Trouble:                  # a full disk: it is counted on, and tried again
+                self.dirty = True
+
+    def drop(self):
+        """By their date, not by how many there are: this program can run for weeks and be used on Sundays only."""
+        for old in [d for d in self.days if d <= day(time.time() - WEEK * 86400)]:
+            del self.days[old]
 
     def today(self):
         return self.days.setdefault(day(), Count())
@@ -121,7 +127,7 @@ class Book:
         if self.since is not None:
             now = time.monotonic()
             for c in (self.now, self.today()):
-                c.call += now - self.since
+                c.call += min(now - self.since, PIECE)      # this clock runs on while the PC sleeps, and a night with the lid closed was no call of eight hours
             self.since, self.dirty = now, True
 
     def stop(self):
@@ -178,6 +184,8 @@ class Book:
     def claude(self, info):
         """And as Claude Code tells it, after an answer."""
         name = lambda kind: window(dict(five_hour=300, seven_day=10080).get(kind)) if kind in ("five_hour", "seven_day") else "this week, " + kind.removeprefix("seven_day_").replace("_", " ")
+        if info.get("status") == "rejected" and info.get("resetsAt"):
+            self.ends["Claude"] = info["resetsAt"]
         several = info.get("unifiedWindows") or ({info["rateLimitType"]: info} if info.get("rateLimitType") and info.get("utilization") is not None else {})
         self.plan("Claude", [(name(k), 100 * w["utilization"], w.get("resetsAt")) for k, w in several.items() if w.get("utilization") is not None])
 
@@ -198,6 +206,7 @@ class Book:
 
     # ---- for the page and for his ears ----------------------------------------------
     def week(self):
+        self.drop()
         out = Count()
         for x in self.days.values():
             out.call += x.call
@@ -243,7 +252,7 @@ def tails():
         brain, lock = TAILS.get()
         with lock:
             try:
-                brain.rest()
+                brain.tidy()
             except Exception:                   # it ended. Whoever asks it next hears that
                 pass
 
@@ -317,6 +326,8 @@ class Meter:
         if step["act"] == "show":
             self.host.shell("open-panel", page=step["page"])
             return "It is on your screen." + " Press Earlier for the requests before this one." * (step["page"] == "last")
+        if getattr(self.host, "by_phone", False):
+            raise RuntimeError("that limit is changed at the PC")
         what = step["what"]
         n = max(AT_LEAST[what], min(AT_MOST[what], int(step["to"])))
         self.host.push(t="limit", what=what, to=n)

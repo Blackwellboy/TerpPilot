@@ -6,7 +6,7 @@ import _thread, contextlib, io, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent)); sys.stdout.reconfigure(encoding="utf-8")
 import check as c
-TOP, JS = Path(tempfile.mkdtemp(prefix="check-")), Path(tempfile.mkdtemp(prefix="check-")); good = bad = 0
+TOP, JS = Path(tempfile.mkdtemp(prefix="check Zoë-")), Path(tempfile.mkdtemp(prefix="check-")); good = bad = 0
 
 
 def check(name, ok, seen=""):
@@ -48,11 +48,70 @@ if c.shutil.which("git"):
     put(".gitignore", "data/\n.venv/\n"); subprocess.run(["git", "init", "-q", str(TOP)], creationflags=c.HIDE); here = [p.relative_to(TOP).as_posix() for p in c.files(TOP)]
     check("nor in a clone, and a new file is", here == [".gitignore", "src/a.py"], here)
 
+# ---- what two files have to say alike: the project as it is, with one thing changed that a merge can lose
+sys.path.insert(0, str(c.SRC)); import parts
+PANEL, SETUP, FRONT = (c.where(x).read_text("utf-8-sig") for x in ("ui/panel.html", "setup.example.toml", "README.md")); CODE = {p.name: p.read_text("utf-8-sig") for p in c.SRC.glob("*.py")}
+def without(text, a, b=""):
+    assert a in text, f"this test no longer finds {a!r}"; return text.replace(a, b, 1)
+nav = c.re.search(r'<button[^>]*data-page="memory".*?</button>', PANEL, c.re.S)[0]
+for what, rows, says in (
+        ("a page without its button at the side", lambda: c.pages(without(PANEL, nav)), "no button at the side opens the page memory"), ("a button whose page was lost", lambda: c.pages(without(PANEL, "\nmemory(){", "\nold_memory(){")), "V has no memory()"),
+        ("a button that opens the wrong page", lambda: c.pages(without(PANEL, "'memory','usage'", "'usage'")), "go() does not know it"),
+        ("a part of the settings that is made and not shown", lambda: c.pages(PANEL + "\nout.lost=group('x')"), "the part lost of the settings is made and never shown"), ("one that is shown and not made", lambda: c.pages(PANEL + "\nP.lost"), "shown and never made"),
+        ("a list at the side that is gone", lambda: c.pages("<p>x</p>"), "has no list of pages"), ("a button that nobody listens to", lambda: c.switches(PANEL + "\nsend({t:'lost thing'})", CODE), "sends 'lost thing'"),
+        ("a switch that is not kept", lambda: c.switches(PANEL + "\nsend({t:'set',lost:1})", CODE), "a switch 'lost'"),
+        ("a setting that the example does not show", lambda: c.settings(SETUP + "\n", CODE, type("P", (), dict(vars(parts), FIELDS=dict(parts.FIELDS, brain=dict(parts.FIELDS["brain"], lost=str))))), "does not show lost, which can be set in [brain]"),
+        ("one that nothing reads", lambda: c.settings(SETUP, CODE, type("P", (), dict(vars(parts), FIELDS=dict(parts.FIELDS, brain=dict(parts.FIELDS["brain"], unheard=str))))), "nothing in the code reads unheard"),
+        ("one that the example shows and nobody takes", lambda: c.settings(without(SETUP, "[brain]", "[brain]\n# lost = 1"), CODE, parts), "shows lost in [brain]"),
+        ("one that the code reads and nobody can set", lambda: c.settings(SETUP, dict(CODE, x="setup['brain'].get('lost')"), parts), "the code reads lost in [brain]"),
+        ("a sentence on the front page that no test says", lambda: c.sentences(FRONT + '\n', ["nothing"]), "tells people to say")):
+    got = rows(); check(f"found: {what}", any(says in x for _, x in got), got)
+got = c.whole(); check("and the project as it is has none of them", not got, got)
+
+# ---- the parts that the program loads
+fine = "class Mine:\n    DO, PROMPT = {'x'}, ''\n    def serve(self, step, window): pass\n    def quick(self, text, window=None): pass\n    def told(self, *step): pass\n"
+put("src/host.py", "ADDONS = dict(mine='Mine')\nADDONS['mine'] = 'Mine'\n"); put("src/door.py", (c.SRC / "door.py").read_text("utf-8"))
+for what, more, says in [("a good one", "    def stop(self): self.all = 1\n    close = stop\n", ""), ("a lock under the name busy", "    def __init__(self, h):\n        self.busy = 1\n", "self.busy is a value"), ("a value for all of them", "    stop = None\n", "stop is a value"),
+                         ("a function of its own under that name", "    def heard(self, who, text, start): pass\n", "heard() has to take 1"), ("one that asks for more", "    def around(self, *, now): pass\n", "around() has to take 0")]:
+    put("src/mine.py", fine + more); got = c.loaded(TOP / "src"); check(f"a part: {what}", [says in x for *_, x in got] == [True] * bool(says), got)
+for how, asks in (("import half", "half.Half"), ("from half import Half", "Half")):
+    put("src/half.py", "class Half:\n    def __init__(self, h):\n        self.own, self.doing = 1, ''\n"); put("src/mine.py", how + "\n" + fine.replace("class Mine:", f"class Mine({asks}):")); got = c.loaded(TOP / "src")
+    check(f"a part whose other half is in a file of its own ({how}): that is read as well", [(p.name, "self.doing is a value" in x) for p, _, x in got] == [("half.py", True)], got)
+put("src/mine.py", fine.replace("told", "said")); got = c.loaded(TOP / "src"); check("a part: something is missing", [x for *_, x in got] == ["Mine has no told"], got)
+put("src/mine.py", "x = 1\n"); got = c.loaded(TOP / "src"); check("a part: not the class that is loaded", len(got) == 1 and "no class Mine" in got[0][2], got); c.shutil.rmtree(TOP / "src")
+
+check("the list says which practice windows need PowerShell 7", all("pwsh" in c.ELSEWHERE[n] for n in ("drops", "proof", "controls", "longday", "reader", "yourown", "real")) and "pwsh" not in c.ELSEWHERE["carry"])
+
+# ---- one list for several machines
+def whole_list(some, of): return sorted(t for n in range(1, of + 1) for t in c.share(some, n, of)) == sorted(some)
+later = [*c.TESTS, "zz_test.py", "zz_test.py more", "aa_test.py", c.TESTS[0], *(f"new{n}_test.py" for n in range(40))]          # what somebody adds one day, and one that is there twice
+check("every test is in exactly one share, however many there are", all(whole_list(x, of) for x in (c.TESTS, later, c.TESTS[:2], []) for of in range(1, 9)))
+check("each machine comes to the same shares, in whatever order the list is", all(c.share(later, n, 3) == c.share(later[::-1], n, 3) for n in (1, 2, 3)))
+load = [sum(c.SECONDS.get(t, 9) for t in c.share(c.TESTS, n, 3)) + 120 * (n == 1) for n in (1, 2, 3)]; check("and they take about as long as each other", max(load) - min(load) < 4 * 60, load)
+order = [c.SECONDS.get(t, 9) for t in c.longest(c.TESTS)]; check("without a share all of them run, the longest first", sorted(c.longest(c.TESTS)) == sorted(c.TESTS) and order == sorted(order, reverse=True), order)
+WORKS = c.TOP / ".github/workflows/tests.yml"
+if WORKS.is_file():
+    text = WORKS.read_text("utf-8"); line = c.re.search(r"^ +share: \[(.*)\]", text, c.re.M); shares = c.re.findall(r"'(\d+)/(\d+)'", line[1]) if line else []; of = len(shares)
+    check("GitHub runs everything on every Python: in one piece, or in all the shares there are", "exclude:" not in text and ("python lab/check.py share=${{ matrix.share }}\n" in text and shares == [(str(n), str(of)) for n in range(1, of + 1)] if line else "run: python lab/check.py\n" in text), shares)
+    check("and where it is shared out, the last job fails unless all of them are good", not line or all(x in text for x in ("needs: shares", "if: always()", '"${{ needs.shares.result }}" = success')))
+# main() with everything that takes time put aside: what would it read, and what would it run?
+kept = {x: getattr(c, x) for x in ("tests", "files", "read", "whole", "loaded", "TOP", "CHROME", "CI", "subprocess")}; ran, looked = [], []
+c.tests = lambda picked, tmp, once=False: ran.append(picked) or []; c.files = lambda: looked.append(1) or []; c.read = lambda *a: []; c.whole = lambda: []; c.loaded = lambda src: []; c.TOP = JS; c.subprocess = type("Idle", (), dict(run=lambda *a, **k: None))
+def goes(*words):
+    ran.clear(); looked.clear()
+    with contextlib.redirect_stdout(io.StringIO()): return c.main(list(words)), sorted(ran[0]) if ran else None, len(looked)
+every = goes(); got = [goes(f"share={n}/3") for n in (1, 2, 3)]
+check("the three shares together run what one run does, and only the first reads", [x[0] for x in got] == [0] * 3 and sorted(sum((x[1] for x in got), [])) == every[1] and [x[2] for x in (every, *got)] == [1, 1, 0, 0], (every, got))
+c.CHROME = not c.CHROME; other = [goes(f"share={n}/3")[1] for n in (1, 2, 3)]; c.CHROME = not c.CHROME
+check("a machine without a Chrome does not move the others about", all({x for x in set(a) ^ set(b[1]) if not x.startswith("barmic_test.py")} <= {"sheet_test.py startup"} for a, b in zip(other, got)), other)
+got = [goes(*x) for x in (["share=4/3"], ["share=0/3"], ["share=2"], ["share=1/3", "rules"], ["share=1/3", "quick"], ["share=1/3", "share=2/3"])]; check("a share that makes no sense runs nothing and is no success", got == [(2, None, 0)] * 6, got)
+for x, y in kept.items(): setattr(c, x, y)
+
 # ---- running
 c.LAB = c.TOP = TOP
 once = "import os, sys\nfrom pathlib import Path\np = Path(__file__).with_suffix('.ran'); n = p.read_text() if p.exists() else ''; p.write_text(n + 'x')\n"
 put("good_test.py", "print('1/1')\n"); put("wrong_test.py", "print('FAIL it adds up')\nraise SystemExit(1)\n"); put("busy_test.py", once + "print('' if n else 'FAIL in time')\nsys.exit(not n)\n"); put("rules.py", once + "print('FAIL a yes')\nsys.exit(1)\n")
-put("own_test.py", "import os, tempfile\nassert os.environ['TEMP'] in tempfile.mkdtemp() and 'none.toml' in os.environ['TERPPILOT_SETUP']\n")
+put("own_test.py", "import os, tempfile\nassert os.environ['TEMP'] in tempfile.mkdtemp() and 'none.toml' in os.environ['TERPPILOT_SETUP'] and os.environ['TERPPILOT_LAB']\n")
 with contextlib.redirect_stdout(io.StringIO()) as told: out = c.tests(["good_test.py", "wrong_test.py", "busy_test.py", "rules.py", "own_test.py"], TOP)
 check("a real mistake fails, a busy moment does not", sorted(out) == ["rules.py", "wrong_test.py"], out)
 check("both are told, with what went wrong", all(x in told.getvalue() for x in ("exit 1, twice\n      FAIL it adds up", "at the second try. The first said:\n      FAIL in time")), told.getvalue())

@@ -1,0 +1,40 @@
+name = "OpenToonz"
+exe = ["opentoonz.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/opentoonz/opentoonz/v1.7.1/stuff/profiles/layouts/shortcuts/defopentoonz.ini",
+  "https://raw.githubusercontent.com/opentoonz/opentoonz/master/stuff/profiles/layouts/shortcuts/defopentoonz.ini",
+  "https://raw.githubusercontent.com/opentoonz/opentoonz/master/toonz/sources/toonz/mainwindow.cpp",
+  "https://raw.githubusercontent.com/opentoonz/opentoonz/master/toonz/sources/toonz/CMakeLists.txt",
+]
+note = "ctrl+o opens the output settings, not a file: a scene is loaded with ctrl+l. ctrl+s saves the scene and all its levels, ctrl+shift+s only the scene. ctrl+r starts rendering a preview. ctrl+shift+r starts the final render at once, with the output settings as they are. Many keys can be changed, and the brush keys differ between versions."
+
+[[do]]
+say = ["load a scene", "open a scene", "load another scene"]
+keys = "ctrl+l"
+told = "Opened the box for loading a scene"
+
+[[do]]
+say = ["open the output settings", "show the output settings"]
+keys = "ctrl+o"
+told = "Opened the output settings"
+
+[[do]]
+say = ["add an effect", "add a new effect", "new fx"]
+keys = "ctrl+f"
+told = "Opened the list of new effects"
+
+[[do]]
+say = ["open the fx editor", "show the fx editor", "edit the effect"]
+keys = "ctrl+k"
+told = "Opened the FX editor"
+
+[[do]]
+say = ["open the history panel", "show the history panel"]
+keys = "ctrl+h"
+told = "Opened the history"
+
+[[do]]
+say = ["open the toonz preferences", "show the toonz preferences"]
+keys = "ctrl+u"
+told = "Opened the preferences"

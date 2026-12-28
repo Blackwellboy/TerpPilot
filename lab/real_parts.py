@@ -173,12 +173,13 @@ def updates(t):
 def terminal(t):
     """A command in Windows Terminal: it is typed only after a yes."""
     there = r"if (Test-Path $env:PUBLIC\from-terminal) { 'the folder is there' } else { 'no folder' }"
-    typed = [[dict(do="type", text="mkdir %PUBLIC%\\from-terminal\n"), dict(do="look")], [dict(do="done", say="It is made.")]]
+    typed = [[dict(do="type", text="mkdir %PUBLIC%\\from-terminal\n"), dict(do="look")], [dict(do="done", say="I ran the command.")]]
+    typed.append(typed[-1])  # No folder listing in the terminal. Only the independent disk check can prove it.
     t.do("which Windows Terminal is here", "(Get-AppxPackage Microsoft.WindowsTerminal).Version; (Get-Command wt.exe -EA 0).Source")
     t.start("Windows Terminal", ["wt.exe", "cmd.exe", "/d", "/k", "title real terminal"], title="real terminal")
     t.ask("make a folder in this terminal", no=True, steps=typed)
     t.still("the folder", there, "no folder")
-    t.ask("make a folder in this terminal", steps=typed)
+    t.ask("make a folder in this terminal", steps=typed, expect="unproven")
     t.fact("the folder", there, "the folder is there", 20)
 
 
@@ -217,9 +218,14 @@ def quiet(t):
 Add-Type -TypeDefinition 'class P { static void Main() { System.Threading.Thread.Sleep(1500000); } }' -OutputAssembly "$d\obs64.exe" -OutputType WindowsApplication; Start-Process "$d\obs64.exe"; """ + f"Set-Content \"{log}\" '10:00:00.000: OBS'")
     t.stand("Do Not Disturb is off at the start, which it is not on these machines", loud=True)
     t.fact("Do Not Disturb before", QUIET, "off")
-    t.do("OBS goes live", f"Add-Content \"{log}\" '10:00:01.000: {live.format('Start')}'")
+    # Add-Content requests an exclusive handle. OBS writes while TerpPilot reads.
+    def mark(what, at, event):
+        line = f"10:00:0{at}.000: {live.format(event)}"
+        t.do(what, f'[IO.File]::AppendAllText("{log}", "{line}`r`n")')
+        t.fact("OBS wrote " + event, f'Get-Content -LiteralPath "{log}" -Tail 1', line.replace(".", r"\."))
+    mark("OBS goes live", 1, "Start")
     t.fact("Do Not Disturb while live", QUIET, "priority only", 60)
-    t.do("OBS stops", f"Add-Content \"{log}\" '10:00:02.000: {live.format('Stop')}'")
+    mark("OBS stops", 2, "Stop")
     t.fact("Do Not Disturb afterwards", QUIET, "off", 60)
 
 
@@ -284,38 +290,44 @@ def vscode(t):
     t.do("installs VS Code and makes a file", winget("Microsoft.VisualStudioCode") + r"; Set-Content $env:PUBLIC\real.md 'first line'")
     t.fact("VS Code", installed("Microsoft Visual Studio Code"), "Microsoft Visual Studio Code.*")
     t.start("VS Code", [r"%LOCALAPPDATA%\Programs\Microsoft VS Code\Code.exe", "--skip-welcome", "--skip-release-notes", "--disable-workspace-trust", t.public("real.md")], title="real.md")
-    t.ask("write the word at the end and save", steps=[[dict(do="key", keys="ctrl+end"), dict(do="type", text=f"\n{word}"), dict(do="key", keys="ctrl+s"), dict(do="look")], [dict(do="done", say="It is saved.")]])
+    saved = [dict(do="done", say="I pressed Save.")]
+    t.ask("write the word at the end and save", steps=[[dict(do="key", keys="ctrl+end"), dict(do="type", text=f"\n{word}"), dict(do="key", keys="ctrl+s"), dict(do="look")], saved, saved], expect="unproven")
     t.fact("the file", r"(Get-Content $env:PUBLIC\real.md) -join ' / '", f"first line.*{word}.*", 20)
 
 
 def browser(t, name, line):
     word = t.word()
     got = f"$f = '{t.home('sent.txt')}'; if (Test-Path $f) {{ (Get-Content $f) -join ' and ' }} else {{ 'nothing was sent' }}"
-    form = [[dict(do="set", id="Name", value=word), dict(do="look")], [dict(do="click", id="Send"), dict(do="look")], [dict(do="done", say="It is sent.")]]
-    t.start(f"{name} with a new profile on a practice page", [*line, t.page()], title="Practice order")
-    t.ask("put the word into Name and send it", no=True, steps=form)
+    form = [[dict(do="set", id="Name", value=word), dict(do="look")], [dict(do="click", id="Send"), dict(do="look")], [dict(do="done", expect=[dict(shows="Thank you")], say="It is sent.")]]
+    url = t.page()
+    t.start(f"{name} with a new profile on a practice page", [*line, url], title="Practice order", firefox_form=url if name == "Firefox" else "")
+    t.ask("put the word into Name and send it", no=True, steps=form, expect="declined")
     t.still("what the page's own server got", got, "nothing was sent")
-    t.ask("put the word into Name and send it", steps=form)
+    t.ask("put the word into Name and send it", steps=form, expect="done")
     t.fact("what the page's own server got", got, f"name={word}", 20)
 
 
 def tour(t, name, line, private, tools=None):
     """What people do in a browser, with three tabs and nobody's profile. What came of it is told by the pages themselves. Each request to be done once: a second press would be in the row, too."""
     done, told = [dict(do="done", say="It is done.")], [[dict(do="answer", say="It is the practice page.")]]
-    does = lambda *steps: [[*steps, dict(do="look")], done]
+    def does(step, proof=None):
+        # If asked to verify the count, repeat only the check, never the input.
+        ending = [dict(do="done", expect=[proof], say="It is done.")] if proof else done
+        return [[step, dict(do="look")], ending, ending]
     text = t.word()
     t.start(f"{name} with three tabs", [*line[:-1], t.page("Mail"), t.page("Notes"), t.page("Shop")], title="Practice")
+    t.do("gives the browser a moment: right after its start Vivaldi puts another tab in front by itself", "Start-Sleep 4; 'done'")
     t.ask("switch to the tab Practice Notes", steps=[[dict(do="tab", id="Practice Notes", say="Here it is.")]]); t.saw("the page", "Notes: shown")
     t.ask("go to the tab with Practice Shop"); t.saw("the page", "Shop: shown")
-    t.ask("which page is this and what does it say", steps=told); t.knew("Shop")
-    t.ask("press Order", steps=does(dict(do="click", id="Order"))); t.saw("the page", "Shop: pressed Order")
-    t.ask("put the word into Your name", steps=does(dict(do="set", id="Your name", value=text))); t.saw("the field", f"Shop: name is {text}")
-    t.ask("write two lines into the letter", steps=does(dict(do="set", id="Letter", value=f"Dear {text}\nthank you"))); t.saw("the editor", f"(Shop: letter is .* and )?Shop: letter is Dear {text} / thank you")
-    t.ask("make the colour blue", steps=does(dict(do="set", id="Colour", value="blue"))); t.saw("the drop-down", "Shop: colour is blue")
+    t.ask("which page is this and what does it say", steps=told, expect="answer"); t.knew("Shop")
+    t.ask("press Order", steps=does(dict(do="click", id="Order"), dict(shows="Order received")), expect="done"); t.saw("the page", "Shop: pressed Order")
+    t.ask("put the word into Your name", steps=does(dict(do="set", id="Your name", value=text), dict(shows=text)), expect="done"); t.saw("the field", f"Shop: name is {text}")
+    t.ask("write two lines into the letter", steps=does(dict(do="set", id="Letter", value=f"Dear {text}\nthank you"), dict(shows=f"Dear {text}\nthank you")), expect="done"); t.saw("the editor", f"(Shop: letter is .* and )?Shop: letter is Dear {text} / thank you")
+    t.ask("make the colour blue", steps=does(dict(do="set", id="Colour", value="blue"), dict(shows="blue")), expect="done"); t.saw("the drop-down", "Shop: colour is blue")
     t.ask("scroll down"); t.saw("the page", "Shop: scrolled down")
     t.ask("find lighthouse on this page"); t.saw("the page", "(Shop: scrolled down and )*Shop: lighthouse in view( and Shop: scrolled down)*")
     t.ask("scroll to the top"); t.saw("the page", "(Shop: .* and )?Shop: at the top")
-    t.ask("open Next page", steps=does(dict(do="click", id="Next page"))); t.saw("the page", "Next: shown")
+    t.ask("open Next page", steps=does(dict(do="click", id="Next page"), dict(address=t.page("Next"))), expect="done"); t.saw("the page", "Next: shown")
     t.ask("go back"); t.saw("the page", "Shop: shown( and Shop: .*)?")
     t.do("makes a file in Downloads", r"$null = New-Item -ItemType Directory -Force $env:USERPROFILE\Downloads; Set-Content $env:USERPROFILE\Downloads\ticket.txt ticket; 'done'")
     t.ask("choose the ticket as the file", steps=does({"do": "pick", "act": "file", "words": "ticket", "with": "Choose a file"}))
@@ -323,14 +335,14 @@ def tour(t, name, line, private, tools=None):
     t.ask("go to the garden page", steps=does(dict(do="go", url=t.page("Garden")))); t.saw("the address field, in the same tab", "Garden: shown")
     t.private(False)
     t.start("a second window", [*line, t.page("Office")], title="Practice Office")
-    t.ask("press Order", steps=does(dict(do="click", id="Order"))); t.saw("the page in the window in front", "Office: pressed Order")
+    t.ask("press Order", steps=does(dict(do="click", id="Order"), dict(shows="Order received")), expect="done"); t.saw("the page in the window in front", "Office: pressed Order")
     t.start("a private window", [*line[:-1], *private, t.page("Secret")], title="Practice Secret")
     t.private(True)
     if tools:
         t.start("a window with the developer tools open", [*tools, t.page("Tools")], title="Practice Tools"); t.saw("the page has come up", "(.* and )?Tools: shown")
         t.do("gives the tools a moment: Firefox moves the page about while they come up", "Start-Sleep 3; 'done'")
-        t.ask("which page is this and what does it say", steps=told); t.knew("Tools")
-        t.ask("press Order", steps=does(dict(do="click", id="Order"))); t.saw("the page beside the tools", "Tools: pressed Order")
+        t.ask("which page is this and what does it say", steps=told, expect="answer"); t.knew("Tools")
+        t.ask("press Order", steps=does(dict(do="click", id="Order"), dict(shows="Order received")), expect="done"); t.saw("the page beside the tools", "Tools: pressed Order")
     t.untried("tabs in a group", "pinned tabs", "tabs that are asleep", "a split view", "an address in a new tab, because this browser is not the usual one of that machine")
 
 
@@ -437,14 +449,17 @@ class Plan:
         command = " ".join(command.split())
         self.lines.append(f"  {who:10} {text}" + (f"\n{'':13}> {command if self.whole or len(command) < 170 else command[:170] + ' ...'}" if command else ""))
     def do(self, what, command): self.add("prepared", what, command)
-    def ask(self, text, no=False, leave=False, steps=None):
+    def ask(self, text, no=False, leave=False, steps=None, expect=None):
         self.add("asked", f"\"{text}\", and to its question, if there is one: {'No' if no else 'Yes'}" + ", and then it is left alone" * leave)
+        if expect: self.add("reported", expect)
         for s in sum(steps or [], []): self.add("", "the script says: " + ", ".join(str(v).replace("\n", " then Enter") if k == "text" else str(v) for k, v in s.items()))
     def fact(self, what, command, want, wait=10): self.add("Windows", f"{what}: has to be {want!r} within {wait} s", command)
     def still(self, what, command, want, wait=6): self.add("Windows", f"{what}: has to be {want!r} and stay so for {wait} s", command)
     def heard(self, what, command, word, yes): self.add("Windows", f"has the word in its list, and TerpPilot {'tells it' if yes else 'does not tell it'} {what}", command)
     def keep(self, name, command): self.add("Windows", f"says how it is now, to compare it later with <{name}>", command)
-    def start(self, what, line, title, high=False): self.add("started", what + ", as administrator" * high, " ".join(line))
+    def start(self, what, line, title, high=False, firefox_form=""):
+        self.add("started", what + ", as administrator" * high, " ".join(line))
+        if firefox_form: self.add("waited", "for Firefox to describe Name and Send on the practice page in that window")
     def stand(self, what, **_): self.add("pretended", what)
     def set(self, what, **_): self.add("switched", what)
     def needs(self, addon): self.add("only if", f"this version has the part called {addon}. Otherwise the table says that it has not")

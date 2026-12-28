@@ -1,0 +1,14 @@
+source: made up: Claude Code ended, the shell is back
+title: Windows PowerShell
+----
+● The login test passes again.
+
+✻ Cooked for 8s
+
+────────────────────────────────────────────────────────────────────────────────
+❯ /exit
+────────────────────────────────────────────────────────────────────────────────
+
+Resume this session with: claude --resume 1234
+
+PS C:\work\shop> ▓

@@ -1,0 +1,54 @@
+# Default Windows shortcuts, from the list that Microsoft's PowerToys ships for its Shortcut Guide. Adobe's own page could not be read when this was written.
+name = "Illustrator"
+exe = ["illustrator.exe"]
+tried = false
+sources = ["https://raw.githubusercontent.com/microsoft/PowerToys/main/src/modules/ShortcutGuide/ShortcutGuide.Ui/Assets/ShortcutGuide/Manifests/Adobe.Illustrator.en-US.yml"]
+note = "Letters alone switch tools, so click into a field before typing. Traps: ctrl+f is not a search, it pastes in front, and ctrl+b pastes at the back; f12 reverts the file; f2 cuts and f4 pastes. Text turned into outlines can no longer be edited as text. In outline view only the paths are drawn: missing colors there are not an error."
+
+[[do]]
+say = ["place a file", "place an image", "place a file in the document"]
+keys = "ctrl+shift+p"
+told = "Opened the window to place a file"
+
+[[do]]
+say = ["open the document setup", "show the document setup"]
+keys = "ctrl+alt+p"
+told = "Opened the document setup"
+
+[[do]]
+say = ["toggle outline view", "switch outline view", "toggle outline mode"]
+keys = "ctrl+y"
+told = "Switched outline view"
+toggle = true
+
+[[do]]
+say = ["toggle smart guides", "toggle the smart guides"]
+keys = "ctrl+u"
+told = "Switched the smart guides"
+toggle = true
+
+[[do]]
+say = ["group these objects", "group the selected objects", "group the selection"]
+keys = "ctrl+g"
+told = "Grouped the objects"
+
+[[do]]
+say = ["ungroup these objects", "ungroup the selected objects", "ungroup the selection"]
+keys = "ctrl+shift+g"
+told = "Ungrouped the objects"
+
+[[do]]
+say = ["lock the selection", "lock these objects", "lock the selected objects"]
+keys = "ctrl+2"
+told = "Locked the selection"
+
+[[do]]
+say = ["make a clipping mask", "create a clipping mask"]
+keys = "ctrl+7"
+told = "Made a clipping mask"
+
+[[do]]
+say = ["toggle the layers panel", "switch the layers panel"]
+keys = "f7"
+told = "Switched the layers panel"
+toggle = true

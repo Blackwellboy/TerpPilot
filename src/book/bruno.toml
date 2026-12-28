@@ -1,0 +1,40 @@
+name = "Bruno"
+exe = ["bruno.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/usebruno/bruno/main/packages/bruno-app/src/providers/Hotkeys/keyMappings.js",
+  "https://raw.githubusercontent.com/usebruno/bruno/main/packages/bruno-app/src/providers/Hotkeys/index.js",
+  "https://raw.githubusercontent.com/usebruno/bruno-docs/main/get-started/configure/keybindings.mdx",
+]
+note = "Requests are files on this PC, and ctrl+s writes a change to its file. ctrl+enter sends the open request. In the sidebar ctrl+r renames and ctrl+d clones the selected item. ctrl+f searches the text while the cursor is in an editor, otherwise it toggles the sidebar search."
+
+[[do]]
+say = ["open the global search", "search everywhere", "find a request"]
+keys = "ctrl+k"
+told = "Opened the global search"
+
+[[do]]
+say = ["edit the environment", "edit the environments", "show the environments"]
+keys = "ctrl+e"
+told = "Opened the environments of this collection"
+
+[[do]]
+say = ["create a new request", "make a new request"]
+keys = "ctrl+n"
+told = "Opened the box for a new request"
+
+[[do]]
+say = ["import a collection", "open or import a collection"]
+keys = "ctrl+o"
+told = "Opened the box to open or import a collection"
+
+[[do]]
+say = ["toggle the layout", "switch the layout", "change the layout"]
+keys = "ctrl+j"
+told = "Switched the layout of request and response"
+toggle = true
+
+[[do]]
+say = ["reopen the last tab", "bring back the last tab"]
+keys = "ctrl+shift+t"
+told = "Brought back the last tab"

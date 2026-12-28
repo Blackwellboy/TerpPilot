@@ -1,6 +1,8 @@
 """The weather and today's date. No model, no microphone, and a stand-in for the weather service on this PC.
 
     python lab/weather_test.py          what he may say, what is told, what goes out, and what is kept
+    python lab/weather_test.py pictures     only which thinker gets a picture and which answers can be drawn
+    python lab/weather_test.py research     only web capability, progress, failure and Stop with stand-in models
     python lab/weather_test.py live     asks the real service about London twenty times, and says how long that took and how often it did not answer
 """
 import datetime, json, statistics, sys, tempfile, threading, time
@@ -29,7 +31,14 @@ PLACES = [place("London", "England", "United Kingdom", "GB", 8961989, 51.50853, 
           place("Bathinda", "Punjab", "India", "IN", 285788, 30.2, 74.9), place("Bath", "England", "United Kingdom", "GB", 101557, 51.38, -2.36), place("Rio Branco", "Acre", "Brazil", "BR", 419452, -9.97, -67.8), place("Rio de Janeiro", "Rio de Janeiro", "Brazil", "BR", 6747815, -22.9, -43.2),
           place("Bali", "West Bengal", "India", "IN", 296973, 22.6, 88.3), place("Bali", "Bali", "Indonesia", "ID", 4225384, -8.5, 115.0, "ISL"), place("Florida", "Florida", "Uruguay", "UY", 36471, -34.1, -56.2),
           place("Oslo", "Oslo", "Norway", "NO", 580000, 59.91273, 10.74609, "PPLC"), place("New York", "New York", "United States", "US", 8804190, 40.71427, -74.00597), place("Spain", None, "Spain", "ES", 46723749, 40.0, -4.0, "PCLI")]
-asked, mode = [], dict(how="well")
+asked, mode, gate = [], dict(how="well"), threading.Event()
+
+
+def came():
+    """The question that nobody waited for is with the service, once; only now is it let go. One that came in later would count as asked by the test after this one."""
+    end = time.monotonic() + 20
+    while not asked and time.monotonic() < end: time.sleep(.01)
+    gate.set(); return len(asked) == 1
 
 
 def forecast():
@@ -46,15 +55,20 @@ def forecast():
 class Service(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlsplit(self.path); q = {k: v[0] for k, v in parse_qs(url.query).items()}
-        if mode["how"] == "hangs":
-            time.sleep(1.5)
+        how = mode["how"]       # a delayed request must not inherit the next case
         asked.append(dict(path=url.path, q=q, agent=self.headers["User-Agent"]))
+        if how == "hangs": gate.wait(30)
         if url.path == "/towns":
-            body = dict(results=[p for p in PLACES if p["name"].casefold().startswith(q["name"].casefold())]) if mode["how"] != "empty" else {}
+            body = dict(results=[p for p in PLACES if p["name"].casefold().startswith(q["name"].casefold())]) if how != "empty" else {}
         else:
-            body = {} if mode["how"] == "empty" else forecast()
-        self.send_response(500 if mode["how"] == "broken" else 200); self.end_headers()
-        self.wfile.write(b"<html>sign in to this wifi</html>" if mode["how"] == "wifi" else json.dumps(body).encode())
+            body = {} if how == "empty" else forecast()
+        try:
+            self.send_response(500 if how == "broken" else 200); self.end_headers()
+            self.wfile.write(b"<html>sign in to this wifi</html>" if how == "wifi" else json.dumps(body).encode())
+        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            # Only the two deliberately stalled requests outlive their clients.
+            if how != "hangs":
+                raise
 
     def log_message(self, *a): pass
 
@@ -116,6 +130,8 @@ def days():
     for text, label, since, until in [("tomorrow", "tomorrow", d(24), d(25)), ("on friday", "Friday", d(25), d(26)), ("wednesday", "today", d(23, 12), d(24)), ("next friday", "Friday the 1st", datetime.datetime(2027, 1, 1), datetime.datetime(2027, 1, 2)), ("tonight", "tonight", d(23, 18), d(24, 6)),
                                       ("this weekend", "this weekend", d(26), d(28)), ("tomorrow morning", "tomorrow morning", d(24, 6), d(24, 12)), ("2026-12-26", "Saturday", d(26), d(27)), ("this evening", "this evening", d(23, 18), d(24)), ("next week", "next week", d(28), datetime.datetime(2027, 1, 4))]:
         got = day(text); check(f"{text} is {label}", got[:3] == (label, since, until), got)
+    for text, n in (("for the next eight days", 8), ("next twelve days", 12), ("next 9 days", 9), ("next few days", 3)):
+        got = day(text); check(f"{text}: as many as he said", got.label == f"the next {n} days" and got.until == d(23) + datetime.timedelta(days=n), got)
     for text in ("this morning", "2026-12-01", "someday", "2026-13-45"):
         try: check(f"no answer for {text}", False, day(text))
         except weather.Trouble as e: check(f"no answer for {text}", True); print("  ", e)
@@ -128,6 +144,10 @@ def told():
                         ("What's the weather this weekend?", "Saturday 7 to 11 degrees, snow likely; Sunday 6 to 10 degrees, partly cloudy and dry."), ("Do I need a coat tomorrow?", "Yes, a warm one."), ("How windy is it tomorrow?", "Quite windy in London tomorrow, up to 30 kilometers an hour."),
                         ("What's the weather next Wednesday?", "On Wednesday the 30th in London: 3 to 7 degrees")]:
         got = tell(w, text); check(text, got and wants in got, got)
+    got = forecast(); h = got["hourly"]; h["precipitation_probability"] = [80 if t[8:10] in ("24", "31") else 5 for t in h["time"]]; ten = [weather.Sky(got, LONDON["town"], dict(f=False, miles=False, noon=True)).say("next 10 days", x) for x in ("", "rain")]
+    got["current"]["apparent_temperature"] = None; sky = weather.Sky(got, LONDON["town"], dict(f=False, miles=False, noon=True))
+    check("no felt temperature: he still hears today's weather and whether to take a coat", "12 degrees and partly cloudy in London." in sky.say("today") and "Yes," in sky.say("today", "coat"))
+    check("in ten days there are two Thursdays, and he hears which is which", all("Thursday and Thursday the 31st" in x for x in ten), ten)
     check("one forecast served them all", len(asked) == 1 and not w.host.models, asked)
     check("all that went out: a position to about a kilometer, and no word of his", set(asked[0]["q"]) == {"latitude", "longitude", "timezone", "forecast_days", "current", "hourly", "daily"} and asked[0]["q"]["latitude"] == "51.51" and asked[0]["agent"] == "TerpPilot", asked)
     check("and tomorrow?", "tomorrow" in (tell(w, "And tomorrow?") or "").casefold()); got = tell(w, "What about in Paris?"); check("what about in Paris?", got and "Tomorrow in Paris" in got, got)
@@ -135,6 +155,8 @@ def told():
     odd = [t for t in ("in Chrome", "in full screen", "in five minutes", "in Spanish", "for John", "for me") if w.quick(reflex.plain(t), None)]; check("what may be about something else goes to nobody", not odd, odd)
     w.noted("open youtube", dict(steps=[dict(do="go")])); check("after something else, 'tomorrow' is no weather any more", w.quick("tomorrow", None) is None)
     us = fresh(LONDON, unit=dict(f=True, miles=True, noon=False)); check("Fahrenheit, miles and 24 hours, as Windows is set", "54 degrees" in tell(us, "What's the weather?") and "19 miles" in tell(us, "How windy is it tomorrow?") and "15:54" in tell(us, "When is sunset?"))
+    got = tell(us, "What's the temperature in degrees Celsius?"); check("Celsius when asked, then back to Fahrenheit", "12 degrees" in got and "54 degrees" in tell(us, "What's the weather?"), got)
+    w = fresh(LONDON); got = tell(w, "What's the weather in Fahrenheit?"); check("Fahrenheit for this question and the next day", "54 degrees" in got and "48 to 55 degrees" in tell(w, "And tomorrow?") and len(asked) == 1, got)
     got = tell(fresh(LONDON), "What's the weather in London, Ontario?"); check("London, Ontario is not London, England, and it says so", "London, Ontario" in got and asked[-1]["q"]["latitude"] == "42.98", (got, asked))
     for said, full in (("Bath", "Bath, England"), ("Rio", "Rio de Janeiro, Brazil"), ("Bali", "island"), ("Florida", "state")):
         try: got = fresh().find(said)["full"]
@@ -148,7 +170,7 @@ def town():
     w = fresh(); got = tell(w, "Do I need an umbrella tomorrow?")
     check("without a town it asks, and nothing goes out", got.startswith("Which town are you in?") and not asked, (got, asked))
     check("an order in between is no town", w.quick("open youtube", None) is None and w.quick("stop", None) is None and w.quick("yes", None) is None)
-    talk = [t for t in ("Go back", "Louder", "New tab", "Whatever", "Good morning", "One second", "In five minutes", "I don't know", "Hello", "Who cares?", "None of your business", "I won't tell you", "How are you?", "Is that safe?", "Where are my files?", "Never mind", "Thank you") if w.quick(reflex.plain(t), None)]
+    talk = [t for t in ("Go back", "Louder", "New tab", "Whatever", "Good morning", "One second", "In five minutes", "I don't know", "Hello", "Who cares?", "None of your business", "I won't tell you", "How are you?", "Is that safe?", "Where are my files?", "Never mind", "Thank you", "Note to self", "Buy milk", "Shopping list, milk", "Read notes", "Pick up milk", "Get my notes", "Pay rent", "Dentist at eight", "Dentist 8 am") if w.quick(reflex.plain(t), None)]
     check("nor is anything else he may say then, so it is not sent out", not talk, talk)
     check("towns are", all(w.quick(reflex.plain(t), None) for t in ("Bath", "San Francisco", "I'm in New York", "near Oslo", "It's Portland, Maine")))
     got = tell(w, "I'm in London"); check("the answer is about what he asked", got == "Yes, take one: rain is likely in London, England tomorrow, in the afternoon.", got)
@@ -157,6 +179,7 @@ def town():
     check("another town for one question changes nothing", "Paris" in tell(again, "What's the weather in Paris?") and again.town() == "London, England")
     tell(again, "Change my town to Oslo"); check("change my town to Oslo", again.town() == "Oslo, Norway", again.town())
     tell(again, "Forget my town"); check("forget my town", again.town() == "" and "Oslo" not in again.path.read_text("utf-8"))
+    w = fresh(); tell(w, "When is sunset?"); tell(w, "Forget my town"); check("forgetting ends the question about his town", w.quick("london", None) is None and not asked)
     for text in ("", "{", "[]", '{"town": "London"}', '{"town": {"name": 1}, "at": "x"}'):
         again.path.write_text(text, "utf-8"); check(f"a damaged file ({text[:12]!r}) means that it asks again", "Which town" in tell(again, "What's the weather?"))
     w = fresh(LONDON); w.lately(5.0); check("what is older than what he wants forgotten stays", w.path.exists()); check("forgotten with the rest", w.lately(0.5) and not w.path.exists())
@@ -193,12 +216,12 @@ def outside():
     w = fresh(LONDON); mode["how"], w.host.terppilot.check, start = "hangs", lambda: time.perf_counter() - start > .2 and (_ for _ in ()).throw(pilot.Halt()), time.perf_counter()
     try: got = tell(w, "What's the weather?")
     except pilot.Halt as e: got = e
-    check("his stop does not wait for the service", isinstance(got, pilot.Halt) and time.perf_counter() - start < 1, (got, time.perf_counter() - start))
-    w = fresh(LONDON); mode["how"], weather.WAIT, old, start = "hangs", .3, weather.WAIT, time.perf_counter()
+    check("his stop does not wait for the service", isinstance(got, pilot.Halt) and time.perf_counter() - start < 1, (got, time.perf_counter() - start)); check("and it was asked", came(), asked)
+    gate.clear(); w = fresh(LONDON); mode["how"], weather.WAIT, old, start = "hangs", .3, weather.WAIT, time.perf_counter()
     try: got = tell(w, "What's the weather?")
     except pilot.Unsure as e: got = e
     finally: weather.WAIT = old
-    check("a service that hangs is given up in time", isinstance(got, pilot.Unsure) and time.perf_counter() - start < 1, (got, time.perf_counter() - start)); mode["how"] = "well"
+    check("a service that hangs is given up in time", isinstance(got, pilot.Unsure) and time.perf_counter() - start < 1, (got, time.perf_counter() - start)); check("that one was asked as well", came(), asked); mode["how"] = "well"
     w = fresh(); tell(w, "What's the weather?"); check("no credit where nothing was looked up", not w.credit); tell(w, "London"); check("and one where it was", w.credit == w.BY)
     w = fresh(LONDON, yes=False); w.serve(dict(do="weather", place="k4 9x"), None); check("short bits of something need his yes as well", len(w.host.questions) == 1 and not asked, w.host.questions)
     for text in ("What's the weather in Spain?", "What's the weather in Minecraft?"):
@@ -247,13 +270,304 @@ def path():
 def thinking():
     for needs in ("nothing", "window", "picture", "web"):
         s = app.Session.__new__(app.Session); heard = []
-        brain = Fake(ask=lambda text, flow=None, picture=None: heard.append(text) or dict(final="Fine."))
+        brain = Fake(runs=dict(use="chatgpt"), gone=lambda: False, ask=lambda text, flow=None, picture=None: heard.append(text) or dict(final="Fine.", search="completed"))
+        s.search_setup = lambda: dict(brain=brain.runs)
+        s.push, s.speak = lambda **k: None, lambda *a: None
         s.searcher, s.thinker, s.pictures, s.mode, s.alone = (brain if needs == "web" else None), brain, 0, "", False
         s.host = Fake(addons=dict(weather=Fake(town=lambda: "Oslo, Norway"))); s.terppilot = Fake(window=Fake(at=dict(window_id=1), describe=lambda: "A window."))
-        s.notes, s.draws, s.picture = Fake(fit=lambda *a: []), lambda q: False, lambda: None
+        s.notes, s.draws, s.picture = Fake(fit=lambda *a: []), lambda q: False, lambda: "practice picture"
         s.thought(brain, "Is the bakery open?", [], needs)
         check(f"it knows today's date ({needs})", time.strftime("%A, %B %d, %Y") in heard[0].split("\n")[0], heard)
         check(f"his town goes {'along' if needs == 'web' else 'nowhere'} ({needs})", ("Oslo" in heard[0]) == (needs == "web"), heard)
+
+
+def research():
+    """No provider, spare, browser or real setup. Exercise the decision before the question leaves the session."""
+    from unittest.mock import patch
+    goal = "Use web search to explain how to reset the Windows print queue."
+    spooler = "Use web search to explain how to stop the Windows print spooler"
+    for question in (goal, spooler, "Look up on the web how to stop a service on Windows?",
+                     "Use web search to explain how to mute Discord", "Use web search to explain how to stop the spooler",
+                     "Use web search to explain how to switch to the next tab",
+                     "Use web search to explain how to apply for college next year",
+                     "Use web search to explain how to finally fix Bluetooth audio delay",
+                     "Use web search to explain how to stop the Windows Update service",
+                     "Use web search to explain how to fix audio dropouts after volume changes",
+                     "Use web search to explain how to schedule a disk check for the next restart",
+                     "Use web search to explain how to queue a scan on the next reboot please",
+                     "Use web search to explain how to fix flickering after brightness changes",
+                     "Use web search to explain how to fix uneven backlighting while brightness around one corner keeps dropping",
+                     "Use web search to explain how to fix uneven backlighting while brightness around 2 corners keeps dropping",
+                     "Use web search to explain how to fix flickering while brightness around 20 percent fluctuates",
+                     "Use web search to explain how to prevent eye strain while brightness around 50 percent in the evening still feels too bright",
+                     "Use web search to explain how to fix sound while volume at 20 percent at night keeps dropping",
+                     "Use web search to explain how to fix sound while volume around 30 tonight seems too quiet",
+                     "Use web search to explain how to fix sound while volume 30 at eight thirty still cuts out",
+                     "Use web search to explain how to fix dimming while brightness around 50 tonight for ten minutes keeps fluctuating",
+                     "Use web search to explain how to fix sound while volume 30 at noon in VLC keeps dropping",
+                     "Use web search to explain how to fix sound while volume 30 for ten minutes or so keeps dropping",
+                     "Use web search to explain how to fix sound while volume 30 for at least ten minutes straight still drops",
+                     "Use web search to explain how to fix sound while volume 30 for ten minutes total keeps dropping",
+                     "Use web search to explain how to fix dimming while brightness around 50 for ten minutes at most still hurts",
+                     "Use web search to explain how to fix flickering while brightness 50 at noon on monitor two fluctuates",
+                     "Use web search to explain how to reduce glare while brightness around 40 at noon still hurts",
+                     "Use web search to explain how to fix sound while volume around 20 percent in VLC keeps dropping",
+                     "Use web search to explain how to fix audio cutouts followed by volume at 100 percent after resuming playback",
+                     "Use web search to explain how to read the next volume one chapter at a time",
+                     "Use web search to explain how to fix power cuts followed by brightness at 90 percent after reboot",
+                     "Use web search to explain how to restore audio after restart",
+                     "Use web search to explain how to save work before shutdown",
+                     "Use web search to explain how to fix crackling while volume around one speaker keeps dropping",
+                     "Use web search to explain how to fix crackling while volume around twenty-five channels fluctuates",
+                     "Use web search to explain how to fix flickering after brightness up button presses",
+                     "Use web search to explain how to fix flickering while brightness down button is pressed",
+                     "Use web search to explain how to fix flickering while brightness up button is held down by a case",
+                     "Use web search to explain how to fix flickering after brightness up button presses ten times",
+                     "Use web search to explain how to fix crackling after volume down arrow presses",
+                     "Use web search to explain how to increase brightness",
+                     "Use web search to explain how to turn volume all the way down",
+                     "Look up on the web how to place a window next to another",
+                     "Use web search to learn how to stop a nosebleed.", "Look up on the web how to make a paper plane?",
+                     "hey terp pilot can you use web uh search to explain how to update Windows please"):
+        check("standalone search question: " + question, app.words.web_question(question))
+    check("the how-to question is not itself a Stop", not app.words.is_stop(spooler) and app.words.called_off(spooler) is None)
+    check("a real Stop still cancels", app.words.is_stop("Stop now") and app.words.called_off("Stop now") == "")
+    for topic in ("stop the spooler", "reset the Windows print queue"):
+        for tail in ("next mute Discord", "then mute Discord", "next restart Chrome", "afterwards mute Discord",
+                     "followed by mute Discord", "finally mute Discord", "please mute Discord", "now switch tabs",
+                     "next send a message", "after volume up", "next volume fifty", "next restart",
+                     "next reboot", "before restart Chrome", "after reboot my PC",
+                     "next increase brightness", "next decrease brightness", "next brighten the monitor",
+                     "next brightness up ten", "next volume all the way down", "next volume all the way up",
+                     "next volume down thirty five", "next brightness down thirty five", "next brightness to 120",
+                     "next volume 30 percent in VLC", "next brightness to 50 percent in five minutes from now",
+                     "next brightness to 50 percent tonight", "next volume to 30 tomorrow morning",
+                     "followed by volume 25 at noon", "next brightness to 20 percent by midnight",
+                     "next volume 30 next Friday", "next brightness to 45 percent daily",
+                     "next volume 30 tomorrow at noon", "next brightness to 40 percent in the evening",
+                     "next volume 30 at eight thirty", "next brightness to 50 tonight for ten minutes",
+                     "next volume 30 for ten minutes or so", "next brightness 50 for ten minutes at most",
+                     "next volume 30 for at least ten minutes straight", "next volume 30 for at most ten minutes total",
+                     "next volume 30 for at least ten minutes longer", "next volume 30 for ten minutes without interruption",
+                     "while volume 30 for ten minutes straight",
+                     "next volume 30 for at least ten minutes in VLC", "next volume 30 at noon for at most five minutes",
+                     "next volume 30 at noon in VLC", "next volume 30 tomorrow at eight thirty pm in Spotify",
+                     "next volume 30 at eight thirty p m in VLC for ten minutes",
+                     "next volume 30 at eight thirty in Windows Media Player",
+                     "next brightness to 40 by eight fifteen", "next brightness 50 tomorrow morning at seven for ten minutes",
+                     "next brightness to 50 at noon on monitor two", "next volume 30 every day at nine",
+                     "next brightness 40 for two days", "next volume 30 tonight for two days",
+                     "please volume 20 today", "finally brightness to 60 in three days", "next volume 20 next morning",
+                     "followed by volume at 100 percent in VLC", "next brightness to 50 percent after five minutes",
+                     "finally volume twenty five in my music player", "afterwards brightness forty for the other display",
+                     "while brightness to 45 per cent in ten minutes from now",
+                     "after brightness up thirty five", "after volume down by 120", "after volume up a lot",
+                     "after brightness down by about ten percent", "before brightness up by around thirty-five",
+                     "while brightness down by just a little", "after brightness up about ten",
+                     "after brightness to around twenty", "before volume down by roughly ten percent",
+                     "while brightness around one", "while brightness around 20 percent",
+                     "after brightness approximately thirty-five percent", "before volume about twenty five percent",
+                     "while brightness down around thirty five points", "after volume up thirty-five",
+                     "after brightness up one notch", "before volume down five more points",
+                     "while brightness to 45 per cent in ten minutes", "before volume around 60 or so",
+                     "after brightness around one hundred twenty", "while volume roughly 120",
+                     "after brightness around sixty percent on monitor two", "before volume 30 for ten minutes",
+                     "after brightness around 20 percent mute Discord", "after volume down ten brightness to forty",
+                     "after brightness up send a message",
+                     "next skip ahead ten seconds", "next take a screenshot"):
+            mixed = f"Use web search to explain how to {topic} {tail}"
+            check("leave a second instruction to the planner: " + mixed, not app.words.web_question(mixed))
+    for topic in ("stop", "stop now", "stop the search", "stop the web lookup", "stop the current task", "stop the service stop",
+                  "stop the spooler mute Discord", "stop the service actually wait", "stop the service cancel", "stop the service then restart", "stop the service and print",
+                  "stop the service without going online", "stop the service using my notes", "stop the service from this screen",
+                  "stop the service with credentials", "stop the private service", "stop the service sk-" + "test" * 4):
+        check("keep an ambiguous or private stop out of web search: " + topic, not app.words.web_question("Use web search to explain how to " + topic))
+    for other in ("Look up how to reset the Windows print queue", "Search my Work vault for Roadmap 42",
+                  "Don't " + goal, "Type " + goal, '"' + goal + '"', "Use web search to explain how to",
+                  "Use web search to explain how to fix crackling after volume down key presses",
+                  "Use web search to explain how to fix flickering after brightness up key presses",
+                  *(goal[:-1] + tail for tail in (" without using the internet", " and do it", " then send a message",
+                                                  " using my notes", " from this screen", ", no, stop", " in Documents/Work"))):
+        check("not a standalone search question: " + other, not app.words.web_question(other))
+    answer = "Open the printer queue in Settings."
+
+    def run(use="chatgpt", *, needs="web", result=answer, state="", maker="", receipt="provider"):
+        s = app.Session.__new__(app.Session)
+        events, requests = [], []
+        setup = dict(brain=dict(use=use, maker=maker))
+        s.limited, s.searcher, s.pictures, s.alone = state == "offline", None, 0, False
+        s.host, s.draws = Fake(), lambda _: False
+        s.terppilot = Fake(halted=False, gone=lambda: False, window=Fake(describe=lambda: "private-window"), came=["private-result"])
+        s.notes = Fake(fit=lambda *a: events.append("notes") or ['private-note'])
+        s.push = lambda **k: events.append("web" if k["web"] else "thinking")
+        def speak(cue):
+            events.append("look" if cue in app.LOOK else "ponder")
+            if state == "switched":
+                setup["brain"] = dict(use="claude")
+        s.speak = speak
+        s.spare = Fake(gave_up=lambda *a: events.append("spare"))
+        s.standin = Fake(offer=lambda *a: events.append("stand-in"))
+        s.thinker = Fake(gone=lambda: False, ask=lambda *a, **k: events.append("thinker") or dict(final="General steps."))
+
+        def read(host, addon, *a, **k):
+            events.append(addon)
+            if state == "changed":
+                setup["brain"] = dict(use="claude")
+            return "private-context" if addon in ("skills", "gamefeed", "reader") else ""
+
+        def ask(text, heard, picture):
+            events.append("asked")
+            requests.append((text, picture))
+            if state == "stop":
+                s.terppilot.halted = True
+            if isinstance(result, Exception):
+                raise result
+            if state == "late switch":
+                setup["brain"] = dict(use="claude")
+            proof = ("completed" if use == "chatgpt" else "hits") if receipt == "provider" else receipt
+            return dict(final=result, search=proof) if proof is not None else dict(final=result)
+
+        def make(role, system, web, setup):
+            events.append((role, web, setup["brain"]["use"]))
+            if state == "unavailable":
+                raise RuntimeError("private-account")
+            return Fake(runs=setup["brain"], gone=lambda: False, ask=ask, kill=lambda: events.append("retired"))
+
+        if state == "stale":
+            s.searcher = Fake(runs=dict(use="claude"), gone=lambda: False, ask=ask, kill=lambda: events.append("retired"))
+        if state == "warming":
+            s.warming = Fake(join=lambda _: setattr(s.terppilot, "halted", True), is_alive=lambda: not s.terppilot.halted)
+        with patch.object(app.parts, "now", return_value=setup), patch.object(app.spare, "setup", return_value=None), \
+                patch.object(app.brains, "make", make), patch.object(app.gaming, "playing", return_value=state == 'gaming'), \
+                patch.object(app.door, "ask", read), patch.object(app.tongue, "note", return_value=""):
+            try:
+                say = s.think(goal if needs == "web" else "Give me general steps without a search", [("me", "Earlier context")], needs)
+                return "answer", say, events, requests
+            except app.NoSearch as e:
+                return "fail", str(e), events, requests
+
+    for use, maker in (("local", ""), ("local", "anthropic"), ("api", "openai")):
+        status, say, events, requests = run(use, maker=maker)
+        check("no search capability: no cue, private context or fallback " + use + maker,
+              status == "fail" and "can't search the web" in say and "without a search" in say and not events and not requests, (say, events))
+    status, say, events, _ = run("local", needs="nothing")
+    check("explicit general help still uses the ordinary thinker", (status, say) == ("answer", "General steps.")
+          and events[:2] == ["thinking", "ponder"] and events[-1] == "thinker", events)
+    for use, maker in (("chatgpt", ""), ("claude", ""), ("api", "anthropic")):
+        status, say, events, requests = run(use, maker=maker)
+        check("only the chosen search model gets the request " + use, (status, say) == ("answer", answer)
+              and events[0] == ("brain", True, use) and events[-3:] == ["web", "look", "asked"] and len(requests) == 1
+              and goal in requests[0][0] and "Earlier context" in requests[0][0] and "private-" not in requests[0][0] and requests[0][1] is None, events)
+        for proof in (None, "none", "hits" if use == "chatgpt" else "completed"):
+            status, say, events, requests = run(use, maker=maker, receipt=proof)
+            check(f"{use} needs proof of its own search ({proof})", status == "fail" and "web" in say
+                  and answer not in say and len(requests) == 1 and events[-1] == "asked", (say, events))
+    status, say, events, requests = run(state="gaming")
+    check("a web request doesn't pull in game details, project skills, notes or the screen", say == answer
+          and not {"notes", "skills", "reader", "gamefeed"}.intersection(events) and "private-" not in requests[0][0], events)
+    status, say, events, requests = run(state="late switch")
+    check("discard an answer after the selected model has changed", status == "fail" and "model changed" in say
+          and len(requests) == 1 and events[-2:] == ["asked", "retired"], (say, events))
+    for state in ("offline", "unavailable", "stale", "changed"):
+        status, say, events, requests = run(state=state)
+        check("no lookup cue or disclosure before a ready destination: " + state,
+              status == "fail" and "private-" not in say and not requests and not {"web", "look", "thinker", "spare", "stand-in"}.intersection(events)
+              and ("retired" in events) == (state in ("stale", "changed")), (say, events))
+    status, say, events, requests = run(state="switched")
+    check("a model change during the cue cancels the request", status == "fail" and events[-2:] == ["look", "retired"] and not requests, events)
+    for result in ("", "NO_SEARCH", "NO_SEARCH: private-response", RuntimeError("private-account"), app.brains.Refused("private-policy")):
+        status, say, events, requests = run(result=result)
+        check("no invented answer or fallback after a failed lookup", status == "fail" and "web" in say and "private-" not in say
+              and len(requests) == 1 and events[-1] == "asked", (say, events))
+    for state in ("warming", "stop"):
+        _, say, events, requests = run(state=state)
+        check("Stop suppresses the lookup or its answer: " + state, not say and len(requests) == int(state == "stop")
+              and ("look" in events) == (state == "stop"), events)
+
+
+def pictures():
+    """The thinker and the planner can be different. Only a usable answer goes on to the drawing model."""
+    from unittest.mock import patch
+    goal = "Look at this picture and draw me how it works"
+    def run(needs="picture", *, sees=False, game=False, window=True, capture="practice picture", answer="Two teams.", stop="", switched=False, question=goal):
+        s = app.Session.__new__(app.Session)
+        events = []
+        s.host, s.notes = Fake(addons={"draw": True}), Fake(fit=lambda *a: "")
+        s.pictures, s.searcher, s.alone = 0, None, False
+        s.push, s.speak = lambda **k: None, lambda *a: None
+        w = Fake(at=dict(window_id=1), describe=lambda: "Two teams.") if window else None
+        s.terppilot = Fake(window=w, brain=Fake(sees=not sees), halted=False, gone=lambda: False,
+                           serve=lambda step, w: events.append(("draw", step["diagram"])))
+        def ask(text, heard, picture):
+            events.append(("asked", picture))
+            if isinstance(answer, Exception):
+                raise answer
+            s.terppilot.halted = stop == "answer"
+            return dict(final=answer)
+        def read(host, addon, *a, **k):
+            if addon == "reader":
+                events.append("read")
+                s.terppilot.halted = stop == "reader"
+                if switched:
+                    s.terppilot.window = Fake(at=dict(window_id=2))
+            return ""
+        s.thinker = Fake(sees=sees, ask=ask, gone=lambda: False)
+        s.picture = lambda: events.append("capture") or capture
+        with patch.object(app.gaming, "playing", return_value=game), patch.object(app.gaming, "closed", return_value=app.gaming.GAME if game else None), \
+                patch.object(app.door, "ask", read):
+            try:
+                r = s.drawn(question, dict(status="answer", say=s.think(question, [], needs)))
+                return r["say"] if question != goal else r["status"], events
+            except (app.NoPicture, app.brains.Refused) as e:
+                return str(e), events
+
+    for needs, game in (("picture", False), ("window", True)):
+        why, events = run(needs, game=game, answer="I cannot see pictures.")
+        check(f"text-only thinker, {needs}: no reading, capture, question or drawing", "Hard questions" in why and not events, (why, events))
+    why, events = run(sees=True, window=False)
+    check("without a window no picture is invented", "front" in why and not events, (why, events))
+    why, events = run(sees=True, capture=None)
+    check("an empty capture reaches no model", "capture" in why and events == ["read", "capture"], (why, events))
+    why, events = run(sees=True, switched=True)
+    check("the next window is not captured after a slow read", "capture" in why and events == ["read"], (why, events))
+    for answer, why in (("  ", "fail"), ("NO_PICTURE", "clearer"), (app.brains.Refused("no"), "turned")):
+        status, events = run(sees=True, answer=answer)
+        check("no drawing from a missing answer or refusal", why in status and events == ["read", "capture", ("asked", "practice picture")], (status, events))
+    draw = ("draw", goal + "\nWhat it has to show: Two teams.")
+    check("a text-only thinker can still use window text", run("window") == ("done", ["read", ("asked", None), draw]))
+    check("a thinker with vision can draw even if the planner only reads text", run(sees=True) == ("done", ["read", "capture", ("asked", "practice picture"), draw]))
+    check("a game still uses only a picture", run("window", sees=True, game=True) == ("done", ["capture", ("asked", "practice picture"), draw]))
+    check("Stop while reading prevents capture", run(sees=True, stop="reader") == ("stopped", ["read"]))
+    check("Stop during the answer prevents drawing", run(sees=True, stop="answer") == ("stopped", ["read", "capture", ("asked", "practice picture")]))
+    for answer in ("I cannot see the picture you attached", "Sorry, I can’t view images. Please describe it.",
+                   "I don't have access to the uploaded screenshot.", "NO_PICTURE: it is too dark."):
+        status, events = run(sees=True, answer=answer)
+        check("the thinker reports no picture: " + answer, "clearer" in status and events == ["read", "capture", ("asked", "practice picture")], events)
+    for caption in ("I cannot see the price, but the blue bar is twice as high.", "The caption reads 'I cannot see the picture'.",
+                    "I can't see the image clearly, but two teams are visible."):
+        status, events = run(sees=True, answer=caption)
+        check("a useful caption is still drawn", status == "done" and events[-1][1].endswith(caption), events)
+    answer = "I cannot see the picture you attached."
+    check("ordinary answers stay as written", run(sees=True, question="What is in this photo?", answer=answer)[0] == answer)
+    check("a text-only lesson about image access is still drawn", run("window", answer=answer)[0] == "done")
+
+    for end in ("error", "halted", "gone", "error after Stop", "halt", "done"):
+        s = app.Session.__new__(app.Session)
+        reports, steps = [], []
+        def serve(step, window):
+            reports.append(s.covered_up(step, None))
+            s.terppilot.halted = end in ("halted", "error after Stop")
+            s.terppilot.gone = lambda: end == "gone"
+            if end.startswith("error"):
+                raise RuntimeError("private-exception")
+            if end == "halt":
+                raise app.Halt()
+            steps.append(dict(step, ms=1))
+        s.terppilot = Fake(window=None, halted=False, serve=serve)
+        s.host, s.log = Fake(addons={"draw": True}), lambda *a, **k: reports.append((a, k))
+        result = s.drawn(goal, dict(status="answer", say="private-caption", steps=steps))
+        check("drawing ends with " + end, result["status"] == {"error": "fail", "done": "done"}.get(end, "stopped")
+              and "private-" not in str((result, reports)) and ("on your screen" in result["say"]) == (end == "done"))
 
 
 def live():
@@ -273,11 +587,15 @@ def live():
 
 if sys.argv[1:] == ["live"]:
     live()
+elif sys.argv[1:] == ["pictures"]:
+    pictures()
+elif sys.argv[1:] == ["research"]:
+    research()
 else:
     server = ThreadingHTTPServer(("127.0.0.1", 0), Service); threading.Thread(target=server.serve_forever, daemon=True).start()
     weather.TOWNS, weather.FORECAST = (f"http://127.0.0.1:{server.server_port}/{x}" for x in ("towns", "forecast"))
     weather.time = Clock()
-    for part in (words_, days, told, town, outside, path, thinking):
+    for part in (words_, days, told, town, outside, path, thinking, research, pictures):
         print(f"-- {part.__name__.strip('_')}"); part()
     server.shutdown()
 print(f"{good} passed, {bad} failed"); sys.exit(bool(bad))

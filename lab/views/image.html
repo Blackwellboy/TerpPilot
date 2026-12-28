@@ -1,0 +1,47 @@
+<!doctype html><meta charset="utf-8"><title>An image editor</title>
+<style>
+:root{--bg:#d6d6d6;--fg:#3c3c3c;--line:#b4b4b4;--deep:#c4c4c4;--box:#e6e6e6;--on:#b2b2b2;--dim:#747474;--desk:#a6a6a6}
+.dark{--bg:#424242;--fg:#c9c9c9;--line:#343434;--deep:#383838;--box:#363636;--on:#5a5a5a;--dim:#8f8f8f;--desk:#262626}
+body{margin:0;background:var(--bg);color:var(--fg);font:10px "DejaVu Sans",sans-serif;width:1000px;height:640px;overflow:hidden;position:relative;white-space:nowrap}
+body>div{position:absolute;box-sizing:border-box}svg{display:block;flex:none}
+.row{display:flex;align-items:center;gap:5px}
+.menu{left:0;top:0;width:1000px;height:21px;padding:0 4px}.menu span{padding:4px 7px}
+.opts{left:0;top:21px;width:1000px;height:28px;padding:0 6px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.tool{display:flex;align-items:center;justify-content:center;width:22px;height:20px;border-radius:2px;flex:none}.on{background:var(--on)}
+.field,.list{box-sizing:border-box;height:17px;line-height:15px;border:1px solid var(--line);background:var(--box);padding:0 4px;display:inline-flex;justify-content:space-between;align-items:center;flex:none;font-size:9px}
+.label{color:var(--dim);font-size:9px}.sep{width:1px;height:18px;background:var(--line)}
+.tick{display:inline-flex;align-items:center;gap:4px;font-size:9px}.tick i{width:9px;height:9px;border:1px solid var(--dim);background:var(--box)}
+.slider{position:relative;height:12px;display:inline-block;flex:none}.slider i{position:absolute;left:0;right:0;top:4px;height:3px;background:var(--line)}.slider b{position:absolute;top:5px;border:4px solid transparent;border-bottom:6px solid var(--fg);border-top:0;width:0}
+.tools{left:0;top:49px;width:32px;height:571px;border-right:1px solid var(--line);padding:5px 4px}
+.swatch{position:relative;height:34px;margin-top:4px}.swatch span{position:absolute;width:14px;height:14px;border:1px solid var(--fg)}
+.docs{left:32px;top:49px;width:708px;height:22px;background:var(--deep);gap:0}.docs>span{display:flex;align-items:center;gap:8px;height:22px;padding:0 6px 0 9px;border-right:1px solid var(--line);color:var(--dim);font-size:9px}.docs>.now{background:var(--bg);color:var(--fg)}
+.desk{left:32px;top:71px;width:708px;height:549px;background:var(--desk);overflow:hidden}.desk svg{display:block}
+.side{left:740px;top:49px;width:260px;height:571px;border-left:1px solid var(--line)}
+.tabs{display:flex;background:var(--deep);height:20px;border-bottom:1px solid var(--line)}.tabs>span:not(.tool){padding:4px 9px;border-right:1px solid var(--line);color:var(--dim);font-size:9px;box-sizing:border-box}.tabs>.now{background:var(--bg);color:var(--fg)!important}.tabs .tool{margin-left:auto}
+.pad{padding:6px 8px;border-bottom:1px solid var(--line)}.pad .row{height:21px}
+.layer{display:flex;align-items:center;gap:7px;height:29px;border-bottom:1px solid var(--line);padding-right:6px}.layer .tool{width:24px;height:28px}.layer .words{flex:1;padding:8px 0}.thumb{width:28px;height:21px;border:1px solid var(--dim);background:linear-gradient(160deg,#6d8aa0,#a89b7a)}
+.foot{height:23px;justify-content:flex-end;padding:0 6px}
+.state{left:0;top:620px;width:1000px;height:20px;border-top:1px solid var(--line);padding:0 6px;font-size:9px}
+</style>
+<div class="row menu"></div><div class="row opts"></div><div class="tools"></div><div class="row docs"></div>
+<div class="desk"><svg width="708" height="549"><defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#5f8bb0"/><stop offset=".7" stop-color="#d9c4a0"/><stop offset="1" stop-color="#7a6248"/></linearGradient></defs>
+<rect x="64" y="52" width="580" height="430" fill="url(#sky)"/><circle cx="500" cy="190" r="34" fill="#f0dfb4"/><path d="M64 390l120-130 90 80 110-150 140 160 120-70v202H64z" fill="#4d5a55"/><path d="M64 430q150-60 290 0t290-10v62H64z" fill="#6c7a4f"/><path d="M250 440v-70l30-24 30 24v70z" fill="#8c5a44"/><rect x="272" y="392" width="16" height="20" fill="#e5d08c"/></svg></div>
+<div class="side"></div><div class="row state"></div>
+<script src="painted.js"></script><script>
+put(".menu", ["File", "Edit", "Image", "Layer", "Type", "Select", "Filter", "View", "Window", "Help"].map(t => text(t)).join(""))
+put(".opts", tool("brush", "brush preset", "on") + `<span class="sep"></span>` + named("Size", "24 px", 44) + named("Hardness", "80%", 38) + `<span class="sep"></span><span class="label">Mode</span>` + list("Normal", 78) + named("Opacity", "72%", 38) + tool("pen", "pressure for opacity") + named("Flow", "100%", 38) + tool("blur", "airbrush") + named("Smoothing", "10%", 38) + tool("gear", "smoothing options") + named("Angle", "0°", 32) + tick("Sample all", 1) + tick("Aligned", 0) + tool("find", "search"))
+const tools = "move:move marquee:rectangle_select lasso:lasso wand:magic_wand crop:crop pick:color_picker heal:healing brush:brush stamp:clone_stamp undo:history_brush eraser:eraser bucket:fill blur:blur dodge:dodge pen:pen type:type path:path_select box:rectangle hand:hand zoom:zoom"
+put(".tools", tools.split(" ").map(t => { const [a, b] = t.split(":"); return tool(a, b.replaceAll("_", " "), b == "brush" ? "on" : "") }).join("") +
+  `<div class="swatch"><span style="left:9px;top:12px;background:#ece7da" data-is="Icon" data-name="background color"></span><span style="left:0;top:2px;background:#39617c" data-is="Icon" data-name="foreground color"></span></div>` + tool("mask", "quick mask"))
+const doc = (name, now) => `<span class="${now}" data-is="Button" data-name="${name}">${name}<span data-is="Icon" data-name="close ${name}">${ic("x", 9)}</span></span>`
+put(".docs", doc("ridge_house.tif @ 66.7%", "now") + doc("label-front.png @ 100%", "") + doc("Untitled-3 @ 50%", ""))
+const tab = (name, now = "") => `<span class="${now}" data-is="Button">${name}</span>`
+const rgb = (name, at, v) => `<div class="row"><span class="label" style="width:10px">${name}</span>${slider(name, at, 180)}${field(name, v, 34)}</div>`
+const layer = (name, eye, on, more = "") => `<div class="layer ${on}">${eye ? tool("eye", "show " + name, "", 12) : `<span class="tool" data-is="Icon" data-name="show ${name}"></span>`}<span class="thumb" data-is="Icon" data-name="${name} thumbnail"></span><span class="words" data-is="Text">${name}</span>${more}</div>`
+put(".side", `<div class="tabs">${tab("Color", "now")}${tab("Swatches")}${tab("Gradients")}${tool("more", "color menu")}</div><div class="pad">${rgb("R", .22, 57)}${rgb("G", .38, 97)}${rgb("B", .49, 124)}</div>
+<div class="tabs">${tab("Properties", "now")}${tab("Adjustments")}${tool("more", "properties menu")}</div><div class="pad"><div class="row">${named("W", "2400 px", 62)}${tool("link", "keep proportions")}${named("H", "1780 px", 62)}</div><div class="row">${named("X", "0 px", 62)}<span style="width:22px"></span>${named("Y", "36 px", 62)}</div></div>
+<div class="tabs">${tab("Layers", "now")}${tab("Channels")}${tab("Paths")}${tool("more", "layers menu")}</div><div class="pad"><div class="row">${list("Multiply", 104)}${named("Opacity", "85%", 40)}</div><div class="row"><span class="label">Lock</span>${tool("grid", "lock transparency", "", 12)}${tool("brush", "lock pixels", "", 12)}${tool("move", "lock position", "", 12)}${tool("lock", "lock all", "", 12)}${named("Fill", "100%", 40)}</div></div>` +
+  layer("Curves 1", 1, "") + layer("Sun glow", 1, "on", tool("fx", "effects", "", 12)) + layer("House", 1, "") + layer("Ridge copy", 0, "") + layer("Ridge", 1, "") + layer("Background", 1, "", tool("lock", "locked", "", 11)) +
+  `<div class="row foot">${tool("link", "link layers", "", 12)}${tool("fx", "add effect", "", 12)}${tool("mask", "add mask", "", 12)}${tool("adjust", "new adjustment", "", 12)}${tool("folder", "new group", "", 12)}${tool("page", "new layer", "", 12)}${tool("trash", "delete layer", "", 12)}</div>`)
+put(".state", field("", "66.7%", 46) + `<span class="label">2400 x 1780 px (300 ppi)</span>` + tool("right", "status menu", "", 10))
+</script>

@@ -1,0 +1,43 @@
+name = "editor"
+about = "Works the code editor in front by voice: go to a line, a file or a definition, search, comment, breakpoints, step through a program. For VS Code, Cursor, Windsurf, VSCodium, JetBrains IDEs, Visual Studio, Sublime Text and Notepad++, with the shortcuts they come with. If you changed those, it presses the wrong ones. In Rider it can only go to a line, search and duplicate a line."
+author = "TerpPilot"
+version = "0.1"
+
+# windows: it reads which editor is in front and what stands in it, and presses its keys, menus and boxes. Nothing else: no files, no programs, no internet.
+may = ["windows"]
+
+[[try]]
+say = "Go to line forty two in the editor."
+do = "editor"
+
+[[try]]
+say = "In VS Code, jump to where this function is defined."
+do = "editor"
+
+[[try]]
+say = "Toggle a breakpoint on this line in my code editor."
+do = "editor"
+
+[[try]]
+say = "Rename this symbol to user count in the editor."
+do = "editor"
+
+[[try]]
+say = "Search in all files of the project in VS Code for fetch user."
+do = "editor"
+
+[[try]]
+say = "Go back."
+do = ""
+
+[[try]]
+say = "Delete the second row."
+do = ""
+
+[[try]]
+say = "Close this tab."
+do = ""
+
+[[try]]
+say = "What does this error mean?"
+do = ""

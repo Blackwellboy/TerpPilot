@@ -1,0 +1,51 @@
+name = "spending"
+about = "Keeps a list of what you spend: say what it cost and what for, ask for totals or the biggest one. It is one plain table on this PC, spending.csv in data/addons-data/spending, that opens in Excel. It connects to no bank and gives no advice about money."
+author = "TerpPilot"
+version = "1.0"
+
+# private: what you spend stays out of the logs. The table lies in the add-on's own folder, so it needs nothing else.
+may = ["private"]
+
+[[try]]
+say = "I spent 12.50 on lunch."
+do = "spending"
+
+[[try]]
+say = "Forty dollars for gas yesterday."
+do = "spending"
+
+[[try]]
+say = "I paid 18 euros for ramen and 4 for the tram last Friday."
+do = "spending"
+
+[[try]]
+say = "How much did I spend on food this month?"
+do = "spending"
+
+[[try]]
+say = "What was my biggest expense this week?"
+do = "spending"
+
+[[try]]
+say = "Undo the last expense."
+do = "spending"
+
+[[try]]
+say = "The groceries on Monday were 51 dollars, not 15. Fix that in my expenses."
+do = "spending"
+
+[[try]]
+say = "Add lunch meat to my shopping list."
+do = ""
+
+[[try]]
+say = "Put a total under the amount column in this spreadsheet."
+do = ""
+
+[[try]]
+say = "I spent two hours on this report, remind me to send it at five."
+do = ""
+
+[[try]]
+say = "Send Sam forty dollars for gas."
+do = ""

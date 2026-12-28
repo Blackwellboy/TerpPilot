@@ -1,0 +1,43 @@
+name = "reckon"
+about = "Sums, percentages, units and the time in other places, answered at once and without a model. In English. It sends nothing and keeps nothing."
+author = "TerpPilot"
+version = "0.1"
+
+# programs: only to ask Windows itself (icu.dll, in clock.py) what time it is in other places. It starts no program.
+may = ["programs"]
+
+[[try]]
+say = "What's 18 percent of 240?"
+do = "reckon"
+
+[[try]]
+say = "72 Fahrenheit in Celsius."
+do = "reckon"
+
+[[try]]
+say = "3 PM in Tokyo, my time."
+do = "reckon"
+
+[[try]]
+say = "Three of us had dinner for 96 dollars. What does each pay with 20 percent tip?"
+do = "reckon"
+
+[[try]]
+say = "I'm five foot ten, what is that in centimeters?"
+do = "reckon"
+
+[[try]]
+say = "Set the volume to 40 percent."
+do = ""
+
+[[try]]
+say = "What time is my call with Tokyo?"
+do = ""
+
+[[try]]
+say = "Set a timer for three times five minutes."
+do = ""
+
+[[try]]
+say = "Add 18 percent to the total on this page and save it."
+do = ""

@@ -1,0 +1,43 @@
+name = "convert"
+about = "Converts units exactly: lengths, weights, temperatures, cooking measures, speed, area, fuel use, data sizes, pressure, energy, power and time. It says which gallon, cup, ton or ounce it took. No currencies."
+author = "TerpPilot"
+version = "1.0"
+
+# It needs nothing: no window, no file, no internet. The definitions are in units.py.
+may = []
+
+[[try]]
+say = "How many ounces is 250 grams?"
+do = "convert"
+
+[[try]]
+say = "The oven wants 350 Fahrenheit, what do I set on my Celsius one?"
+do = "convert"
+
+[[try]]
+say = "My car does 38 miles per gallon, what is that in litres per 100 kilometres?"
+do = "convert"
+
+[[try]]
+say = "I'm five foot eleven, what do I write if they want centimetres?"
+do = "convert"
+
+[[try]]
+say = "Is a UK pint bigger than an American one? Give me both in millilitres."
+do = "convert"
+
+[[try]]
+say = "How much is 50 dollars in euros?"
+do = ""
+
+[[try]]
+say = "Convert this Word document to a PDF."
+do = ""
+
+[[try]]
+say = "Set a timer for 90 seconds."
+do = ""
+
+[[try]]
+say = "How many miles is it from Boston to New York?"
+do = ""

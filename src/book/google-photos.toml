@@ -1,0 +1,50 @@
+name = "Google Photos"
+says = ["google photos"]
+site = ["photos.google.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/kagisearch/bangs/main/data/bangs.json",
+  "https://github.com/GoogleChromeLabs/photospurge/blob/187f4ee009e2b8262056d0ec4e957c5304cab191/manifest.json",
+  "https://github.com/vierisid/jarvis/blob/dbd21f6c92c1da313b547d6997e587f44504d440/webapp-templates/gphotos.yaml",
+  "https://github.com/germanilia/joint-bob/blob/c7c013fe7f44cf735f4cd3875ae7991a6519bb02/scripts/bob-master/flows/apps/google-photos.md",
+  "https://github.com/AaronCWacker/AI-UI-UX-JS/blob/698f5cac5654e1929d931d8fd0c8d4ba3ea00d27/README-old0418.md",
+  "https://github.com/KamarajuKusumanchi/public/blob/f4eeb63a687274fb26297918424ab4b668f869e2/notes/dokuwiki/data/pages/google_notes.txt",
+  "https://github.com/web-arena-x/webarena-infinity/blob/1ca77813bf8d8e4011aa3fb1f740f70d78bd522d/apps/user-manuals/gmail/getting-started/6374270-manage-your-storage-in-drive-gmail-photos.md",
+  "https://github.com/DryIce1/accent-obsidian-vault/blob/f85547da88116f43d0c5b907e8377bd8e65fed2f/20%20My/21%20Journal/2025/2025-02-22.md",
+  "https://github.com/brandonkrull/obento/blob/1f01b1868ca7614e217f93e491bf67c1759b3376/docs/SHARING-CHECKLIST.md",
+  "https://github.com/jcontini/gphotos-export/blob/da9da496109839b2d816f9bdb72afa55a6a341f4/README.md",
+]
+note = "Search by address is quicker than scrolling: /search/WORDS, %20 for a space. It takes things, places, dates, kinds (screenshots, videos) and people who were given a name. Taking a photo out of an album keeps it in the library; deleting it moves it to the trash."
+
+[[place]]
+say = ["albums", "album list"]
+url = "https://photos.google.com/u/0/albums"
+
+[[place]]
+say = ["favorites", "favourites", "favorite photos", "favourite photos"]
+url = "https://photos.google.com/favorites"
+
+[[place]]
+say = ["people", "faces"]
+url = "https://photos.google.com/people"
+
+[[place]]
+say = ["shared albums", "shared photos", "sharing"]
+url = "https://photos.google.com/sharing"
+
+[[place]]
+say = ["archive", "archived photos"]
+url = "https://photos.google.com/u/0/archive"
+
+[[place]]
+say = ["trash", "bin", "deleted photos"]
+url = "https://photos.google.com/u/0/trash"
+
+[[place]]
+say = ["storage", "storage manager"]
+url = "https://photos.google.com/quotamanagement"
+
+[[find]]
+say = ["photos", "pictures", "library"]
+main = true
+url = "https://photos.google.com/u/0/search/{}"

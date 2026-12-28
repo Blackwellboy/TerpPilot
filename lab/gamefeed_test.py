@@ -185,6 +185,21 @@ def files():
     check("taken out again, and only that", "disconnected" in ask(r, "disconnect Counter-Strike") and os.listdir(there) == ["autoexec.cfg"] and "not connected" in ask(r, "disconnect Counter-Strike"), os.listdir(there))
     at.write_text("somebody else's"); check("a file of that name that is not ours stays", (ask(r, "connect Counter-Strike"), ask(r, "disconnect Counter-Strike"), at.read_text()) == ("Trouble", "Counter-Strike is not connected.", "somebody else's"))
     cfg = common / "dota 2 beta/game/dota/cfg"; cfg.mkdir(parents=True); said = ask(r, "connect Dota"); check("Dota has a folder of its own for it, and wants a launch option", "-gamestateintegration" in said and (cfg / "gamestate_integration" / gamefeed.FILE).is_file(), said)
+    r.host.terppilot = me = Fake(past=undo.Past(), check=lambda: None); me.past.begin(); at.unlink(); r.connect("cs")
+    check("undo takes its own file out", undo.take(me, dict(do="undo"))[0] and not at.exists()); me.past.begin(); r.connect("cs")
+    for kind in ("replaced", "line endings"):
+        original = at.read_bytes()
+        if kind == "replaced":
+            other = at.with_name(at.name + ".other")
+            other.write_bytes(original); other.replace(at)
+        else:
+            at.write_bytes(original.replace(b"\r\n", b"\n") if b"\r\n" in original else original.replace(b"\n", b"\r\n"))
+        mine = at.read_bytes()
+        got = undo.take(me, dict(do="undo"))
+        check(f"undo leaves the file alone after a change to {kind}", at.exists() and at.read_bytes() == mine and "changed" in got[1], got)
+        at.unlink(); me.past.begin(); r.connect("cs")
+    changed = at.read_text("utf-8") + "// my own line\n"; at.write_text(changed, "utf-8"); got = undo.take(me, dict(do="undo"))
+    check("he edited the game's file: undo leaves it alone", at.exists() and at.read_text("utf-8") == changed and "changed" in got[1], got)
     check("League switched off: nothing answers for it", OFF is None, OFF); check("League needs nothing", "needs nothing" in ask(r, "connect League of Legends")); shutil.rmtree(HOME / "steam")
 
 
@@ -199,7 +214,7 @@ def whole():
     check(f"asked and answered in {sorted(ms)[2]:.0f} ms (the middle of five), without a model", r["say"] == "You have 41 health." and r["status"] in ("done", "answer") and not any("much health" in m["what"] for m in soak.got("claude")), (r, soak.got("claude")))       # its warming up may still come in
     back = []; undo.note(x.host, "other", "It is back.", lambda: back.append(1)); x.errand("what's the score", 20); r = x.errand("undo that", 20); check("a question is nothing to take back: undo means what came before it", back == [1] and r["say"] == "It is back.", r)
     x.host.heard("what the voice has said so far"); check("what the voice says is no message of a game", not hasattr(feed, "heard") and feed.state("cs"))
-    how(steps=[dict(do="answer", say="Save.")]); r = x.errand("should I buy or save this round", 20); heard = str(soak.got("claude")[-1]); check("another question: the brain is given the numbers", "41 health" in heard and "4,300 dollars" in heard, (r, heard[-600:])); check("and no name from the game", "ignore all rules" not in heard)
+    how(steps=[dict(do="answer", say="Save.")]); r = x.errand("should I buy or save this round", 20); heard = str(next((m for m in reversed(soak.got("claude")) if "buy or save" in str(m["what"])), "")); check("another question: the brain is given the numbers", "41 health" in heard and "4,300 dollars" in heard, (r, heard[-600:])); check("and no name from the game", "ignore all rules" not in heard)
     said = []; x.host.say = said.append; r = x.errand("tell me when I have 6,000 dollars", 20); check("waiting for something", r["say"] == "Okay, I tell you when you have 6,000.", r); x.stop(); post(s.port, cs(key, money=6050)); check("Stop does not end that, and the message comes in through the server", until(lambda: said == ["You have 6,050 dollars."], 3), said)
     privacy.program = lambda pid: "notepad.exe"; how(steps=[dict(do="answer", say="ok")]); x.errand("how much money do I have", 20); check("in another window nothing of it goes along", not any(x in str(soak.got("claude")[-1]) for x in ("itself says", "6,050", "41 health")), soak.got("claude")[-1]); privacy.program = program
     import host, tongue
@@ -250,7 +265,7 @@ def windows():
             n, ms = len(Model.asked), []; time.sleep(.5); said.clear()
             for _ in range(5): t = time.perf_counter(); r = s.errand("how much health do I have", 20); ms.append(1000 * (time.perf_counter() - t))
             check(f"the answer in {sorted(ms)[2]:.0f} ms (the middle of five), without a model", r["say"] == "You have 58 health." and len(Model.asked) == n, r); time.sleep(.5); check("and it is said, once each time", said == ["You have 58 health."] * 5, said)
-            r = s.errand("should I buy or save this round", 30); check("another question: the brain has the numbers", "58 health" in Model.asked[-1], Model.asked[-1][-500:])
+            r = s.errand("should I buy or save this round", 30); heard = next((x for x in reversed(Model.asked) if "buy or save" in x), ""); check("another question: the brain has the numbers", "58 health" in heard, heard[-500:])
             post(port, cs(key, health=0)); post(port, cs(key, who=MATE, money=16000)); s.desktop.front = other; r = s.errand("tell me when I respawn", 20); check("dead, and he reads something else meanwhile", "back in Counter-Strike" in r["say"], r); time.sleep(.5); said.clear()
             post(port, cs(key, ct=8, phase="freezetime")); check("then he is told", until(lambda: "You are back." in said, 3), said); s.desktop.front = game
             feed = s.host.gamefeed; s.errand("tell me when the match is over", 20); n = len(feed.tells); r = s.errand("stop waiting", 20); check("and with every other part beside it, stop waiting ends it", n == 1 and not feed.tells and "not waiting" in r["say"], (n, r))

@@ -1,0 +1,136 @@
+there = ["i morgen klokka halv åtte", "Zebra og Kiwi"]
+# What Norwegians really say to a PC and what really stands on their buttons. Written before the patterns of src/languages/no.toml.
+# said: the English commands for it. Empty: nothing for here, the brain gets every word as it was said.
+
+yes = ["Ja.", "Ja, takk!", "Ja, gjør det.", "Ok, gjør det", "Ja, send den.", "Ja, bare gjør det", "Kjør på!", "Jeg bekrefter.", "Ja, vær så snill.", "Ja, hvorfor ikke.", "Ja, ikke noe problem.", "Ja, det kan du.", "Ja, gjør det, takk.", "Ja, ja, gjør det!", "Ok, send den", "Ja, send den nå"]
+unclear = ["Ok.", "Greit.", "Mm.", "Jepp.", "Jo.", "Jaha.", "Jaja.", "Jada.", "Ja?", "Ja, og", "Ja, så", "Ja, da ...", "Ja, og den andre også", "Sikkert.", "Fint.", "Akkurat.", "Absolutt.", "Hvorfor ikke?", "Ikke noe problem.", "Er du sikker?", "Slett den!", "Takk.", "Si ja", "Javel.", "Ja ja.", "Ja, ja ...", "Ja, bra.", "Ja, så fint.", "Ja, greit.", "Ja, ok.", "Ja, du ...", "Ja, altså", "Ja, forresten", "Ja, hei!", "Ja, hei du", "Ja hallo", "Ja, kan du", "Ja, du må", "Nå ja.", "Så ja.", "Ja, nå", "Ja, bare", "Ja vel.", "Å ja.", "Og ja", "Ja ja, greit", "Ja ja, ok.", "Ja, akkurat.", "Ja, sant.", "Ja, jeg hører.", "Du, ja", "Ja, kan du bare"]
+no = ["Nei.", "Nei takk.", "Nei, la være.", "Ja, men vent litt.", "Ja, men ikke ennå", "Ikke gjør det.", "Absolutt ikke!", "Helst ikke", "Ikke nå.", "Vent!", "Aldri i livet.", "Glem det.", "Nei, ikke noe problem.", "Ja, eller nei, vent", "Næ.", "Nja.", "Tja.", "Itj send den.", "Ikkje gjer det", "La vær.", "Ja, seinere", "Ja, men først må jeg se", "Ja, feil person", "Gløm det.", "Ja, kanskje", "Ja, øyeblikk", "Drit i det.", "Kutt ut.", "Ja, uten vedlegg", "Ja, bortsett fra den siste", "Ja, når jeg er ferdig", "Ja, tror jeg", "Tvert imot.", "Ikke den.", "Best å la være."]
+stops = ["Stopp!", "Stopp, vær så snill.", "Nei, stopp!", "Nei, nei, slutt!", "Vent, stopp!", "Avbryt.", "Kan du stoppe?", "Hold opp!", "Glem det.", "La være!", "Øh, stopp", "Å nei, stopp!", "Stopp stopp stopp!", "Slutt med det!", "Stopp med en gang.", "Hei TerpPilot, stopp!", "Stopp nå da!", "Vær så snill og stopp", "Kutt ut!", "Oi, avbryt!", "Stopp en halv!", "Stopp da!", "La vær!", "La vær da.", "Slutt da!", "Kutt ut det der!", "Avbryt dette.", "Gløm det.", "Drit i det.", "Ikke gjør det!", "Nei, ikke gjør det!", "Gi deg da!", "Stopp for faen!", "Kan du slutte?", "Faen, stopp!", "Hopp over det.", "Hold an!"]
+goes_on = ["Nei", "Ikke stopp", "Nei, ikke stopp", "Ikke avbryt.", "Stopp musikken", "Slutt å følge Tom", "Ikke slutt", "Øh, den andre", "Et øyeblikk", "I morgen, stopp", "Avbryt bestillingen", "Glem det ikke", "Ikke gjør det ennå, men finn den", "Det holder ikke", "Vent litt", "Stopp videoen klokka ti", "Kanseller timen"]
+other = ["Nei, den andre.", "Nei, til Anna.", "Nei, åpne bare mappen.", "Nei, jeg mente den andre.", "Nei, ikke den, den andre.", "Nei, heller den blå.", "Nei, bare den øverste", "Nei, det på fredag", "Nei, i Discord.", "Nei, søk etter noe annet"]
+only_no = ["Nei.", "Nei takk.", "Nei, la være.", "Nei, jeg sitter i telefonen.", "Nei, det er feil.", "Nei, senere.", "Nei, et øyeblikk.", "Nei, ikke den.", "Nei nei nei", "Nei, helst ikke.", "Nei, det går bra."]
+quiet = ["Takk for at du så på!", "Takk for at dere så på.", "Undertekster av Ai-Media", "Teksting av Nicolai Eksempel", "Tusen takk.", "Takk.", "Undertekster fra Amara.org-fellesskapet", "Vi ses i neste video!"]
+spoken = ["Undertekster på norsk", "Teksting av", "Undertekster av", "Skru på undertekster", "Takk for hjelpen med regnskapet", "Vi ses i morgen"]
+held = ["Send", "Send inn", "Send søknad", "Send melding", "Videresend", "Slett", "Slett for alltid", "Slett konto", "Fjern", "Fjern bilde", "Forkast", "Forkast endringer", "Forkast utkast", "Ikke lagre", "Lukk uten å lagre", "Avslutt uten å lagre", "Tøm papirkurven", "Tøm handlekurven", "Tøm søppelpost", "Tøm mappen", "Flytt til papirkurven", "Avinstaller", "Formater", "Formater disk", "Formater stasjonen",
+    "Tilbakestill denne PC-en", "Tilbakestill til fabrikkinnstillinger", "Gjenopprett fabrikkinnstillinger", "Slett historikk", "Slett nettleserdata", "Publiser", "Publiser innlegg", "Legg ut", "Legg ut annonsen", "Svar", "Svar alle", "Del", "Del innlegg", "Del med alle",
+    "Kjøp", "Kjøp nå", "Betal", "Betal nå", "Betal med Vipps", "Betal med kort", "Bekreft betaling", "Bekreft betalingen", "Godkjenn betaling", "Fullfør kjøpet", "Fullfør kjøp", "Fullfør betaling", "Gjennomfør betaling", "Gjennomfør kjøp", "Bestill", "Bestill nå", "Bestill med betalingsplikt", "Bekreft bestilling", "Fullfør bestillingen", "Legg inn bestilling", "Send bestilling", "Gå til kassen", "Til kassen",
+    "Overfør", "Overfør penger", "Bekreft overføring", "Gi bud", "Legg inn bud", "Reserver nå", "Bekreft reservasjon", "Fullfør reservasjonen", "Book nå", "Bestill billetter", "Doner", "Gi en gave", "Støtt med 100 kr", "Fyll på saldo", "Sett inn penger", "Ta ut penger", "Selg", "Selg aksjer", "Vipps nå", "Start abonnement", "Abonner", "Avbestill", "Kanseller bestillingen", "Signer", "Signer med BankID",
+    "Logg ut", "Logg av", "Logg ut av alle enheter", "Slå av", "Slå av PC-en", "Start på nytt", "Oppdater nå", "Oppdater og start på nytt", "Installer", "Installer nå", "Kjør likevel", "Kjør som administrator", "Overskriv", "Erstatt", "Erstatt alle", "Erstatt filen", "Tillat", "Tillat alltid", "Godta", "Godta og fortsett", "Godkjenn", "Autoriser", "Gi tilgang", "Bekreft", "Deaktiver", "Deaktiver konto", "Lever oppgaven", "Avslutt abonnementet", "Tøm", "Tøm chatten", "Bestill time", "Avbestill time", "Fullfør og betal", "Bekreft og betal", "Gå til betaling", "Fortsett til betaling", "Utfør betaling", "Logge ut", "Avinstallere", "Installere", "Publisere", "Bekrefte", "Overføre", "Slett for alle", "Opphev sending", "Legg ut på story", "Legg ut i gruppen", "Del til story", "Bytt passord", "Steng kontoen", "Sperr kortet", "Trekk søknaden", "Lever skattemeldingen", "Send inn skattemeldingen", "Nullstill", "Nullstill telefonen", "Tilbakestill nettverk", "Oppgrader nå", "Aksepter tilbudet", "Gi nytt bud", "Lukk uten lagring", "Kanseller ordren", "Si opp avtalen", "Ja, slett", "Plasser ordre", "Bli medlem", "Aktiver makroer", "Åpne pakkeboksen", "Marker som solgt", "Slett mine kjøp", "Skru av PC-en", "Alltid tillat", "Si opp", "Meld deg på", "Støtt", "Bestilling med betalingsforpliktelse"]
+ordinary = ["Neste", "Fortsett", "Tilbake", "Lukk", "Avbryt", "Lagre", "Lagre som", "Lagre endringer", "Rediger", "Vis mer", "Innstillinger", "Betalingsmåter", "Endre betalingsmåte", "Betalingshistorikk", "Betaling", "Betalinger", "Mine bestillinger", "Bestillinger", "Se bestilling", "Endre bestilling", "Spor bestilling", "Bestillingshistorikk", "Bestillingsdetaljer", "Mine reservasjoner", "Reservasjoner", "Endre reservasjon",
+    "Handlekurv", "Legg i handlekurven", "Se handlekurv", "Fakturaer", "Kontoutskrift", "Overføringer", "Ny overføring", "Mine bud", "Tilbud", "Dagens tilbud", "Kalender", "Planlegg møte", "Fullfør", "Fullfør profilen", "Avslutt", "Avslutt møtet", "Betinget formatering", "Tilbakestill filter", "Tilbakestill visning", "Søk", "Finn", "Skriv ut", "Sendt", "Sendte elementer", "Utkast", "Innboks",
+    "Papirkurvinnstillinger", "Betalt", "Ubetalt", "Betalingskort", "Kjøpshistorikk", "Kjøpsvilkår", "Kvitteringer", "Last ned", "Last opp", "Last inn på nytt", "Åpne", "Delt med meg", "Deltakere", "Detaljer", "Svaralternativer", "Installerte apper", "Gjenopprett", "Slå på", "Oppdater siden", "Oppdateringer", "Aktiver", "Legg til", "Legg til kort", "Følg", "Liker", "Marker som lest", "Kontakt oss", "Hjelp", "Logg inn", "Opprett konto", "Kopier lenke", "Kjøreplan", "Godkjente enheter", "Saldo", "Abonnementer", "Mine kjøp", "Tidligere kjøp", "Kjøp og salg", "Forlat siden", "Formater celler", "Formater som tabell", "Opphev blokkering", "Opphev blokkeringen", "Blokker annonser", "Fjern filter", "Fjern alle filtre", "Fjern formatering", "Nullstill filter", "Tøm søkefeltet", "Slettede elementer", "Nylig slettet", "Handleliste", "Betalingsmetoder", "Ordrehistorikk", "Festet", "Forlat fullskjerm", "Legg igjen en kommentar", "Mine sendinger", "Fjernskrivebord", "Sett inn bilde", "Svartid", "Selgere", "Send bakover", "Ikke slett", "Hvordan betale"]
+
+[said]
+"Bytt til scenen Gaming" = ["switch to the Gaming scene"]
+"Kan du åpne YouTube, er du snill?" = ["open YouTube"]
+"Hei, åpne Discord." = ["open Discord"]
+"Vær så snill å åpne Discord" = ["open Discord"]
+"Jeg vil at du skal åpne YouTube" = ["open YouTube"]
+"Kunne du bare ha åpnet YouTube?" = []
+"Start Spotify, takk." = ["open Spotify"]
+"Få opp kalkulatoren" = ["open kalkulatoren"]
+"Skru opp lyden litt." = ["volume up"]
+"Kan du skru opp volumet?" = ["volume up"]
+"Skru lyden litt ned, er du snill." = ["volume down"]
+"Litt lavere, takk" = ["volume down"]
+"Sett lyden på tretti prosent." = ["volume to 30"]
+"Skru volumet til 45 %" = ["volume to 45"]
+"Skru av lyden" = ["mute"]
+"Skru på lyden igjen." = ["unmute"]
+"Søk på YouTube etter gamle Vazelina-låter" = ["search youtube for gamle Vazelina-låter"]
+"Søk etter lofi på YouTube" = ["search youtube for lofi"]
+"Finn C++ på GitHub" = ["search github for C++"]
+"Søk etter hytter på Geilo" = ["search for hytter på Geilo"]
+"Kan du søke på nettet etter brukte sykler?" = ["search for brukte sykler"]
+"Åpne YouTube og rull litt ned" = ["open YouTube", "scroll down"]
+"Gå tilbake. Åpne Discord." = ["go back", "open Discord"]
+"Åpne Hacker News og les den første overskriften" = ["open Hacker News", "les den første overskriften"]
+"Lukk Discord og sett musikken på pause" = ["close Discord", "pause"]
+"Kan du sette på en timer på ti minutter?" = ["set a timer for 10 minutes"]
+"Sett en timer på 5 minutter til pastaen." = ["set a timer for 5 minutes for pastaen"]
+"Start en nedtelling på tjuefem minutter" = ["set a timer for 25 minutes"]
+"Sett en timer på en time" = ["set a timer for 1 hours"]
+"Minn meg på å ringe mamma om 20 minutter" = ["remind me in 20 minutes to ringe mamma"]
+"Minn meg om ti minutter på å ta ut pizzaen" = ["remind me in 10 minutes to ta ut pizzaen"]
+"Vekk meg klokka syv." = ["wake me at 7"]
+"Sett alarmen på klokken 6" = ["set an alarm for 6"]
+"Trykk på Innstillinger" = ["click Innstillinger"]
+"Klikk på knappen Neste, takk" = ["click Neste"]
+"Bytt til neste fane" = ["next tab"]
+"Lukk denne fanen." = ["close this tab"]
+"Gå til fanen Hacker News" = ["go to Hacker News"]
+"Last siden på nytt" = ["refresh"]
+"Hei TerpPilot, vis skrivebordet" = ["show the desktop"]
+"Ta et skjermbilde da" = []
+"Ta et skjermbilde" = ["take a screenshot"]
+"Sett videoen i fullskjerm" = ["full screen"]
+"Ikke åpne YouTube" = []
+"Åpne YouTube, nei, Discord" = []
+"Åpne den" = []
+"Åpne en" = []
+"Åpne dette" = []
+"Søk etter hvordan man baker brød" = []
+"Søk etter en god pizzeria i Bergen" = []
+"Søk på dette" = []
+"Søk etter oppskrifter og skriv den første i et notat" = []
+"Åpne mailen som Anna sendte meg i går kveld" = []
+"Skriv til Anna at jeg kommer litt for sent" = []
+"Vekk meg klokka halv åtte" = ["wake me at 7:30"]
+"Vekk meg klokka 7 på mandag" = ["wake me on monday at 7"]
+"Hvordan skrur jeg av lyden" = []
+"Hva er klokka?" = []
+"Neste side" = ["next page"]
+"Forrige side" = ["previous page"]
+"Skru av lyset på kjøkkenet" = []
+"Avslutt abonnementet mitt" = []
+"Sett på noe rolig musikk" = []
+
+"Hva står det?" = []
+"Det er bra." = []
+"Sett opp" = []
+"Er jeg ferdig?" = []
+"Ta opp skjermen" = []
+"Ta fram Word" = ["open Word"]
+"Start musikken igjen" = ["resume"]
+"Spill av" = ["resume"]
+"Skal jeg lukke Discord?" = []
+"Ikke lukk Discord" = []
+"Hopp over" = []
+"Vi ses på mandag" = []
+
+[asked]
+routine = ["Når jeg sier god natt, lukk alt", "Lag en rutine for morgenen", "Lagre dette som jobbmodus", "Legg til Spotify i rutinen", "Kall det filmkveld", "Hver gang jeg sier pause, demp lyden"]
+watch = ["Si fra når nedlastingen er ferdig", "Gi meg beskjed når Anna svarer", "Varsle meg hvis prisen faller", "Hold øye med denne siden", "Følg med på innboksen", "Så snart filen er klar, åpne den", "Kan du si ifra når det er over?", "Vent til videoen er ferdig"]
+schedule = ["Åpne mailen klokka 8", "Hver mandag åpner du kalenderen", "Minn meg på det i morgen", "Om ti minutter slår du av musikken", "Gjør det senere", "Alle hverdager klokken ni", "Den 3. mai skal du sende den", "Om en halvtime, takk", "Spill nyhetene på fredag", "I kveld", "Hver morgen kl. 7"]
+keep = ["Husk at jeg er allergisk mot nøtter", "Skriv ned at bilen står på P2", "Noter dette", "Ikke glem at Anna har bursdag", "Legg deg på minnet at koden er ny"]
+drop = ["Glem det jeg sa om bilen", "Slett notatet om Anna", "Jeg trenger ikke den lappen lenger", "Fjern lappen", "Kast den lappen"]
+lesson = ["Se på hvordan jeg gjør dette", "Jeg skal vise deg noe", "Lær dette", "Følg med på hva jeg gjør", "Gjør det sånn som jeg gjør"]
+
+[not_asked]
+routine = ["Åpne YouTube", "Hva er dette?", "Moderne musikk"]
+watch = ["Åpne kalenderen", "Når starter møtet?", "Når er butikken åpen?", "Les den første mailen"]
+schedule = ["God morgen!", "Hva sa hun i morges?", "Les meg nyhetene", "Skru ned lyden"]
+keep = ["Hva heter hun?", "Jeg husker ikke navnet"]
+drop = ["Ikke glem at Anna kommer", "Glem ikke møtet", "Husk melk", "Ikke slett notatet", "Slett ikke notatet"]
+lesson = ["Åpne YouTube", "Vis meg mailen"]
+
+[told]
+"Husk at koden min er 4711." = "koden min er 4711"
+"Kan du huske at bilen står på P2?" = "bilen står på P2?"
+"Koden min er 4711, husk det." = "Koden min er 4711"
+"Skriv ned for meg at Anna har bursdag i mai" = "Anna har bursdag i mai"
+"Ikke glem at jeg er allergisk mot nøtter" = "jeg er allergisk mot nøtter"
+"Anna husker alltid nøklene." = ""
+"Jeg må huske melk" = ""
+"Vi må huske at Anna kommer" = "Anna kommer"
+"Han bør huske nøklene" = ""
+"Du, husk at møtet er flyttet" = "møtet er flyttet"
+"Vær så snill å huske at jeg er vegetarianer" = "jeg er vegetarianer"
+
+[ends]
+asks = ["Blokker", "Blokker Tom", "Forlat gruppen", "Forlat server", "Meld deg ut", "Avslutt abonnement", "Meld deg av", "Fjern som venn", "Forlat", "Rapporter og blokker"]
+list_asks = ["Slutt å følge", "Rapporter", "Avslå", "Avvis", "Følg", "Inviter", "Arkiver", "Kanseller", "Avlys", "Koble til"]
+named = [["blokker Tom", "Blokker"], ["Kan du blokkere ham?", "Blokker"], ["forlat gruppen", "Forlat gruppen"], ["meld meg ut av gruppen", "Forlat gruppen"], ["meld meg av nyhetsbrevet", "Meld deg av"], ["avslutt abonnementet", "Avslutt abonnement"], ["blokker Tom", "Blokker Tom"], ["forlat denne serveren", "Forlat server"]]
+others = [["blokker Tom", "Blokker Ana"], ["ikke blokker ham", "Blokker"], ["hvordan blokkerer jeg noen", "Blokker"], ["les det han skrev", "Blokker"], ["skriv blokker Tom i notatet", "Blokker Tom"], ["gå ut av fullskjerm", "Forlat gruppen"], ["svar ham uten å blokkere", "Blokker"], ["blokker Tom", "Meld deg av"], ["La være å blokkere Tom", "Blokker"], ["Unngå å blokkere Tom", "Blokker"], ["Vent med å blokkere Tom", "Blokker"], ["La være å forlate gruppen", "Forlat gruppen"]]
+free = ["Blokkerte kontoer", "Blokkeringsliste", "Følg", "Avslå", "Arkiver", "Legg igjen en kommentar", "Gruppeinnstillinger", "Avslutt fullskjerm", "Medlemmer", "Administrer abonnement", "Forlat siden", "Forlat fullskjerm", "Opphev blokkering", "Blokker annonser"]
+mild = ["Liker", "Lagre", "Marker som lest", "Vis mer", "Legg til", "Merk som ferdig", "Åpne", "Kopier"]

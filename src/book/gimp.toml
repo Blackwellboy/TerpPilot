@@ -1,0 +1,73 @@
+# GIMP 3.0 and 3.2. The program is gimp-MAJOR.MINOR.exe, with copies called gimp-3.exe and gimp.exe: a later 3.x needs its name added here.
+name = "GIMP"
+exe = ["gimp.exe", "gimp-3.exe", "gimp-3.0.exe", "gimp-3.2.exe"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/GNOME/gimp/GIMP_3_2_0/meson.build",
+  "https://raw.githubusercontent.com/GNOME/gimp/GIMP_3_2_0/app/meson.build",
+  "https://raw.githubusercontent.com/GNOME/gimp/GIMP_3_2_0/app/actions/dialogs-actions.c",
+  "https://raw.githubusercontent.com/GNOME/gimp/GIMP_3_2_0/app/actions/layers-actions.c",
+  "https://raw.githubusercontent.com/GNOME/gimp/GIMP_3_2_0/app/actions/view-actions.c",
+  "https://raw.githubusercontent.com/GNOME/gimp/GIMP_3_2_0/app/actions/file-actions.c",
+  "https://raw.githubusercontent.com/GNOME/gimp/GIMP_3_2_0/app/actions/image-actions.c",
+  "https://raw.githubusercontent.com/GNOME/gimp/GIMP_3_2_0/app/actions/select-actions.c",
+  "https://raw.githubusercontent.com/GNOME/gimp/GIMP_3_2_0/app/dialogs/file-save-dialog.c",
+]
+note = "Save writes only GIMP's own xcf file; for png or jpg export. ctrl+e can write straight over the file exported before. ctrl+d duplicates the whole image. Paint and filters work on the selected layer and only inside the selection. Letters alone switch tools: click into a field before typing."
+
+[[do]]
+say = ["show the layers panel", "open the layers panel", "show my layers"]
+keys = "ctrl+l"
+told = "Opened the layers"
+
+[[do]]
+say = ["show the brushes panel", "open the brushes panel", "show my brushes"]
+keys = "ctrl+shift+b"
+told = "Opened the brushes"
+
+[[do]]
+say = ["add a new layer", "create a new layer", "make a new layer"]
+keys = "ctrl+shift+n"
+told = "Opened the new layer window"
+
+[[do]]
+say = ["duplicate the layer", "duplicate this layer", "copy this layer"]
+keys = "ctrl+shift+d"
+told = "Duplicated the layer"
+
+[[do]]
+say = ["open an image as a layer", "open a file as a layer", "add an image as a layer"]
+keys = "ctrl+alt+o"
+told = "Opened the file window for a new layer"
+
+[[do]]
+say = ["export this image", "export the image", "export the picture"]
+keys = "ctrl+shift+e"
+told = "Opened the export window"
+
+[[do]]
+say = ["fit the image in the window", "fit image in window", "zoom to fit the image"]
+keys = "ctrl+shift+j"
+told = "Fitted the image in the window"
+
+[[do]]
+say = ["select nothing", "deselect everything", "drop the selection"]
+keys = "ctrl+shift+a"
+told = "Selected nothing"
+
+[[do]]
+say = ["toggle the rulers", "switch the rulers"]
+keys = "ctrl+shift+r"
+told = "Toggled the rulers"
+toggle = true
+
+[[do]]
+say = ["toggle the guides", "switch the guides"]
+keys = "ctrl+shift+t"
+told = "Toggled the guides"
+toggle = true
+
+[[do]]
+say = ["show this image in its folder", "show the image in the file manager", "open the folder of this image"]
+keys = "ctrl+alt+f"
+told = "Opened the folder of the image"

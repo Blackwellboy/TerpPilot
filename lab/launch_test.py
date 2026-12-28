@@ -4,6 +4,7 @@ import ctypes as c, os, sys, tempfile
 from pathlib import Path
 TOP = Path(__file__).resolve().parents[1]; sys.path[:0] = [str(TOP / "src"), str(TOP)]
 import native
+sys.argv[0] = "stand-in"; os.environ.pop("TERPPILOT_LAB", None)          # launch() opens no address for a test. Here nothing is opened at all, so it may tell what it would have opened
 failed = []
 
 
@@ -19,12 +20,17 @@ class Shell:
         self.got = None
 
         def start(_, verb, exe, rest, *more):
-            self.got = exe, rest; return code
+            self.got, self.home = (exe, rest), more[0]; return code
         self.ShellExecuteW = start
 
 
+def began(command):
+    """The folder it begins in."""
+    started(command); return Shell.last.home
+
+
 def started(command, code=42):
-    shell = Shell(code); real, native.c = native.c, type("C", (), dict(windll=type("W", (), dict(shell32=shell))(), __getattr__=lambda s, k: getattr(c, k)))()
+    shell = Shell.last = Shell(code); real, native.c = native.c, type("C", (), dict(WinDLL=lambda s, *a, **k: shell, __getattr__=lambda s, k: getattr(c, k)))()
     try:
         native.launch(command)
     finally:
@@ -49,6 +55,10 @@ with tempfile.TemporaryDirectory() as t:
     check("  in quotes it is clear", started(f'"{view}"') == (str(view), None)); os.remove(view); tools.rmdir()
     check("with quotes it is as before", started(f'"{exe}"') == (str(exe), None) and started(f'"{exe}" -a "b c"') == (str(exe), '-a "b c"'))
     check("a path without a space is as before", started(str(plain)) == (str(plain), None) and started(f"{plain} -x") == (str(plain), "-x"))
+    check("it begins in its own folder, where it finds its files, and not in ours", began(f'"{exe}" -a') == str(home) and began(str(plain)) == t and began("https://example.com") is None, began(str(plain)))
+    root = os.environ.get("SystemRoot"); os.environ["SystemRoot"] = t
+    try: check("one of Windows' own begins in his folder", began(str(plain)) == os.path.expanduser("~"))
+    finally: os.environ.pop("SystemRoot") if root is None else os.environ.__setitem__("SystemRoot", root)
     short.write_bytes(b"")
     check("a file called Program beside Program Files is not taken for it", started(f"{exe} -x") == (str(exe), "-x"))
     check("a folder with a space in its name opens", started(str(home)) == (str(home), None))

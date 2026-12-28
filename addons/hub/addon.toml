@@ -1,0 +1,49 @@
+name = "hub"
+about = "GitHub by voice, over the internet, through GitHub's own program gh on this PC and the account it uses, which every question names: pull requests that wait for you, whether the checks are green and why they failed, review comments. Comments, new issues, new pull requests, approving, merging and running checks again only after your yes. Only github.com. It never asks for a token and deletes nothing."
+author = "TerpPilot"
+version = "0.1"
+
+# programs: it runs gh.exe, which has to be installed and signed in by you. files: it reads .git/config and .git/HEAD of the project in front, and which
+# folders VS Code and its relatives had open, to know which repository is meant. It writes no file. windows: the address, title or prompt of the window in front, for the same reason.
+# words: to tell you when a text that would go out is not what you said. private: a repository can be private, so what comes back stays out of the logs.
+may = ["programs", "files", "windows", "words", "private"]
+
+[[try]]
+say = "Are there any pull requests waiting for me?"
+do = "hub"
+
+[[try]]
+say = "Why did the checks fail on pull request forty two?"
+do = "hub"
+
+[[try]]
+say = "Read me the review comments on that pull request."
+do = "hub"
+
+[[try]]
+say = "Open an issue on GitHub called login button does nothing on a small window."
+do = "hub"
+
+[[try]]
+say = "Make a pull request from this branch."
+do = "hub"
+
+[[try]]
+say = "Merge pull request seventeen."
+do = "hub"
+
+[[try]]
+say = "Merge these two cells."
+do = ""
+
+[[try]]
+say = "What's new on YouTube?"
+do = ""
+
+[[try]]
+say = "Commit this and push it."
+do = ""
+
+[[try]]
+say = "Read me the comments under this video."
+do = ""

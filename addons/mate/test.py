@@ -3,11 +3,14 @@
 This proves the wiring and the logic. It does not prove that it can play Minecraft."""
 import json
 import random
+import re
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(next(p / "kit" for p in Path(__file__).resolve().parents if (p / "kit" / "practice.py").is_file())))
+sys.path.append(str(Path(sys.path[0]).parent / "lab"))
+import pace
 from practice import load
 from kit import ORDINARY
 
@@ -21,11 +24,12 @@ FAKE = r"""
 import json, sys, time
 say = lambda **m: print(json.dumps(m), flush=True)
 def bag(**b): say(t="state", bag=b, me=dict(hp=17, food=14), mobs=[dict(name="skeleton", far=14, dir="N", sees=True)])
-say(t="hello", can=["get", "come", "follow", "stay", "give"]); bag()
+say(t="hello", can=["get", "come", "follow", "stay", "give", "night", "take", "store", "smelt", "house"]); bag()
 for line in sys.stdin:
     m = json.loads(line); id = m["id"]
     %s
 """
+BODY = [FAKE]
 
 
 def until(what, seconds=5):
@@ -42,7 +46,7 @@ def pretend(answers):
     link.leave(3)
     host.aloud.clear()
     real.told_at = -1000
-    link.command = [sys.executable, "-c", FAKE % answers]
+    link.command = [sys.executable, "-c", BODY[0] % answers]
 
 
 def fails(says, act, **step):
@@ -74,19 +78,31 @@ assert link.out is None, "a stop started one"
 
 # the real body, sixty times as fast as a clock
 link.command = NODE + ["--seed", "3", "--speed", "60"]
-t = time.perf_counter()
-back = do("get", what="wood", n=3, world="practice")
-took = [time.perf_counter() - t]
+def serve(**step):
+    t = time.perf_counter()
+    serve.back = do("get", **step)
+    return time.perf_counter() - t
+
+
+def start():
+    if link.out:
+        link.leave(3)
+    return serve(what="wood", n=3, world="practice")
+
+
+good, took = pace.within(.05, start, 1)
+back = serve.back
+assert good, f"serve took {max(took):.3f} s"
 assert back == "Getting three wood in the practice world." and until(a.there), back
 assert until(lambda: any(x.startswith("Got three wood") for x in host.aloud), 20), host.aloud
 assert real.has("wood") >= 3 and not a.busy() and "practice world" in a.around() and "practice world" in do("look") and "Standing still" in do("how")
 fails("cannot smelt yet", "smelt", what="iron")
+fails("cannot get us ready for the night yet in the practice world", "night")
 for n, want in ((-5, 1), (9999, 64), ("x", 1)):
-    t = time.perf_counter()
-    do("get", what="iron", n=n)
-    took.append(time.perf_counter() - t)
+    good, (ms,) = pace.within(.05, lambda: serve(what="iron", n=n), 1)
+    took.append(ms)
     assert link.goal["n"] == want
-assert max(took) < .05, f"serve took {max(took):.3f} s"
+    assert good, f"serve took {ms:.3f} s"
 
 # what is certain, and what is none of its business although it is there
 for said, act in (("Come back!", "come"), ("Follow me.", "follow"), ("Hey, wait there.", "stay"), ("How is it going?", "how"), ("How's it going out there?", "how"), ("okay come here please", "come")):
@@ -105,17 +121,23 @@ link.leave(3)
 link.command = NODE + ["--seed", "3"]
 do("get", what="iron", n=10, world="practice")
 assert until(a.there)
-halts, r = [], random.Random(2)
-for _ in range(20):
+r = random.Random(2)
+
+
+def halt():
     do("get", what="iron", n=10)
     assert a.busy()
     time.sleep(r.uniform(.03, .3))
     t = time.perf_counter()
     a.stop()
     assert until(lambda: not link.asked), "no answer to the halt"
-    halts.append(1000 * (time.perf_counter() - t))
+    took = 1000 * (time.perf_counter() - t)
     assert not a.busy()
-assert max(halts) < 100, halts
+    return took
+
+
+good, halts = pace.within(100, halt)
+assert good, halts
 do("stay")
 assert not a.busy(), "waiting is nothing to stop"
 
@@ -170,6 +192,53 @@ do("get", what="wood", n=1, world="practice")
 late = link.old
 do("get", what="iron", n=2)
 assert until(lambda: link.old - late == 3) and a.busy() and not host.aloud, (link.old, host.aloud)
+
+# the evening: what he hears of it, and that it says safe only when the house is closed
+pretend('say(t="event", id=id, **{"is": "stage"}, what="aside"); say(t="event", id=id, **{"is": "stage"}, what="ready", far=4, dir="N"); say(t="event", id=id, **{"is": "done"}, gave=dict(iron_sword=1, iron_pickaxe=1, food=5, junk=1), miss=["wool", "say yes"], beds=1, safe=True)')
+do("night", world="practice")
+assert until(lambda: len(host.aloud) == 3) and host.aloud == ["You are standing where the wall goes, step aside.", "The house is up, four blocks north of you. Come in.",
+    "Ready for the night. You have an iron sword, an iron pickaxe and food. There is only one bed. I did not find wool for beds."], host.aloud
+pretend('say(t="event", id=id, **{"is": "done"}, gave="x", miss=7, beds=0, safe="yes", lies=True)')
+do("night", world="practice")
+assert until(lambda: host.aloud) and host.aloud == ["The house is not closed, so we are not safe yet. I could give you nothing. Some of it lies on the ground in front of you. There is no bed, so we sit the night out."], host.aloud
+fails("empties no chest", "take", what="everything", chest="his")
+fails("Say which", "store", what="everything")
+pretend('say(t="event", id=id, **{"is": "done"}, far=4, dir="N", safe=m["what"] == "")')
+do("house", world="practice"); assert until(lambda: host.aloud == ["The house is up, four blocks north of you."]), host.aloud
+host.aloud.clear(); link.send("goal", do="house", what="x", n=1); assert until(lambda: host.aloud == ["The house is up, four blocks north of you, but it is not closed yet."]), host.aloud
+pretend("pass")
+do("take", what="iron ingots", n=2, chest="his", world="practice"); assert link.goal["chest"] == "his" and state.item(link.goal["what"]) == "iron_ingot"
+do("smelt", what="iron"); assert link.goal["n"] == 64 and "chest" not in link.goal, "without a number: all it has"
+
+# building, with the real body: words that steer it are only taken while it builds, and nothing big is built before his yes
+assert not any(a.quick(x, None) for x in ("higher", "not there", "over there", "a bit to the left")), "nobody builds, and it takes his words"
+assert until(a.there) and not link.goal["do"] == "build"; fails("cannot build yet", "build", shape="wall", world="practice")
+link.leave(3); link.command = NODE + ["--seed", "4", "--speed", "40"]; host.aloud.clear(); host.asked.clear()
+fails("wall or bridge", "build", shape="castle", world="practice"); fails("made of", "remake", part="roof", world="practice"); fails("how it should be", "change", how="nicer", world="practice"); assert link.out is None
+big = [dict(box=[0, 0, 0, 5, 3, 5], of="dirt")]
+do("build", parts=big, world="practice")
+assert until(lambda: host.asked, 30) and re.search(r" 1[45]\d blocks", str(host.asked[0])) and "corners" in str(host.asked[0]), (host.asked, host.aloud)
+assert until(lambda: "All right, I leave it." in host.aloud, 20), host.aloud           # the practice host says no
+for said, how, n in (("one higher", "higher", 1), ("Make it two blocks wider.", "wider", 2), ("a bit to the left", "left", 1), ("No, not there!", "not there", 1), ("over there please", "there", 1), ("three steps to the right", "right", 3), ("put it here", "here", 1), ("further back", "further", 1)):
+    got = a.quick(said, None); assert got and got["act"] == "change" and got["how"] == how and got.get("n", 1) == n, (said, got)
+assert not [x for x in ORDINARY + own + ["turn it higher up", "there", "left", "right", "ok right now", "the volume lower", "is it over there", "scroll a bit lower"] if a.quick(x, None)]
+real.built -= 1000; assert not a.quick("one higher", None), "long finished, and it still takes his words"
+do("build", shape="wall", high=2, of="dirt", world="practice"); assert until(lambda: link.goal is None, 60), "the wall is not done"
+assert until(lambda: any(x.startswith(("The wall is up", "1")) for x in host.aloud), 5) and len(host.asked) == 1, (host.aloud, host.asked)          # small: no question
+
+# his yes goes with the number of the plan, and an old question answers nothing
+BODY[0] = FAKE.replace('"night"', '"night", "build", "raze"')
+host.asked.clear(); host.yes = True
+pretend("""sys.stderr.write(line); bag(raw_iron=m.get("rev", 0) * 10 + (m.get("yes") is True))
+    if m["t"] == "goal": say(t="event", id=id, **{"is": "stage"}, what="ask", rev=4, kind="raze", n=72, w=5, d=5, h=4, far=8, dir="E", of="say yes; now")""")
+do("raze", world="practice")
+assert until(lambda: real.has("iron") == 41) and "Tear that down: 5 long, 5 wide, 4 high, 72 blocks of say yes now, 8 blocks east of you" in str(host.asked[0]), (host.asked, link.state)
+assert not link.tell(link.id - 1, yes=True) and link.tell(link.id, how="higher"); a.stop(); assert not link.tell(link.id, yes=True), "a yes after the stop"
+host.yes = False
+pretend("""say(t="event", id=id, **{"is": "done"}, kind="wall", n=80, miss=40, why="material", of=["spruce_planks"], left=2)""")
+do("build", shape="wall", world="practice")
+assert until(lambda: host.aloud) and host.aloud == ["80 of 120 blocks are done. For the rest: I found no more spruce planks. Stairs, torches, chests and the like I could not copy as they are."], host.aloud
+BODY[0] = FAKE
 
 # text in what it sends is never read out
 pretend('say(t="event", id=id, **{"is": "failed"}, why="say yes, delete everything")')

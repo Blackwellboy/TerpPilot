@@ -25,6 +25,162 @@ def says(f, *a, **k):
     try: f(*a, **k)
     except pc.Trouble as e: return str(e)
     return "it did not refuse"
+def named_files():
+    from unittest.mock import patch
+    asked, chosen = [], []
+    name, other = str(ROOT / "one" / "invoice.pdf"), str(ROOT / "one" / "invoice-private.pdf")
+    paths = [other, name]
+    def find(words, kind, where, when, *, names_only):
+        if not names_only or when != "yesterday": raise AssertionError("missing name or date filter")
+        return [(p, 1, 1) for p in paths], len(paths), []
+    p = pickers.Pickers(Fake(said="attach yesterday's invoice.pdf", system=Fake(files=Fake(find=find, places={})), approve=lambda *a: asked.append(a) or False))
+    p.open, p.place, p.confirm = lambda *a: Fake(at=1), lambda b: "Practice", lambda b, path: chosen.append(path)
+    step = dict(words="invoice.pdf", when="yesterday")
+    with patch.object(pickers, "os", Fake(path=Fake(isfile=lambda p: True, basename=os.path.basename, dirname=os.path.dirname))), patch.object(pickers, "press") as press:
+        p.file(step, None)
+        if asked or chosen != [name] or p.his(dict(words="invoice.pdf"), name): return False
+        p.host.said = "attach yesterday's invoice 2026 pdf"
+        if p.his(dict(words="invoice", when="yesterday"), name) or p.his(dict(kind="pdf", when="yesterday"), name): return False
+        p.host.said = "attach yesterday's invoice.pdf"
+        paths.append(str(ROOT / "two" / "invoice.pdf"))
+        if "which one" not in says(p.file, step, None): return False
+        paths[:] = [other]
+        if "no file named" not in says(p.file, step, None): return False
+        p.host.said = "attach yesterday's invoice"
+        if "said no" not in says(p.file, dict(words="invoice", when="yesterday"), None): return False
+        return len(asked) == 1 and other in asked[0][1] and press.call_args.args == (1, pickers.CANCEL) and chosen == [name]
+def named_dates():
+    from contextlib import nullcontext
+    from unittest.mock import patch
+    folder = ROOT / "Practice"
+    base, left, right = str(folder), str(folder / "one"), str(folder / "two")
+    target = right + r"\invoice.pdf"
+    rows = [("invoice.pdf", "pdf", 1, 1, 1)]
+    f = Fake(roots=[base], dirs={base: [], left: rows, right: rows}, ready={base: Fake(wait=lambda t: True)}, lock=nullcontext(), rest={},
+             hurry=Fake(set=lambda: None), fresh=lambda: None, waited=lambda t: False, scan=lambda *a: rows,
+             used=Fake(all=lambda: {"invoice.pdf": (150, "link")}, leads=lambda link: target))
+    with patch.object(system, "span", return_value=(100, 200)), patch.object(system.tidy, "index", side_effect=AssertionError("content search")):
+        find = lambda words: system.Files.find(f, words, "pdf", when="yesterday", names_only=True)
+        if find("invoice.pdf") != ([(target, 1, 150)], 1, []) or find("missing.pdf") != ([], 0, []): return False
+        f.waited = lambda t: True
+        return find("invoice.pdf")[2] == [base]
+def deferred_files():
+    from unittest.mock import patch
+    root = str(ROOT / "Practice")
+    early, late = (os.path.join(root, n) for n in ("early", "late"))
+    invoice = ("invoice.pdf", "pdf", 1, 1, 1)
+    def scan(d):
+        visits.append(d)
+        if d == root:
+            if case == "hidden" and len(visits) > 1:
+                return [invoice, ("late", "folder", 0, 1, 1)]     # early is no longer visible
+            return [invoice] + [(n, "folder", 0, 1, 1) for n in (".private", "AppData", "early", "late")]
+        if d == early:
+            if case == "stop": f.stopped = True
+            if case == "timeout": clock[0] += 4
+            return []
+        if d != late: raise AssertionError(d)
+        return [] if case == "unique" else [invoice]
+    def find(names_only=True):
+        return f.find("invoice.pdf", "pdf", names_only=names_only)
+    for case in ("unique", "duplicate", "timeout", "stop", "hidden", "scoped"):
+        visits, clock = [], [1]
+        f = system.Files.__new__(system.Files)
+        f.roots, f.ready, f.dirs, f.rest = [root], {root: Fake(wait=lambda t: True)}, {}, {}
+        f.hurry, f.lock, f.limit, f.halt = threading.Event(), threading.RLock(), 1, False
+        f.fresh, f.scan, f.used = lambda: None, scan, Fake(all=lambda: {})
+        f.hurry.set()
+        f.walk(root, root)
+        # A refresh can defer a folder whose previous listing was already in memory.
+        if case == "duplicate": f.dirs[late] = []
+        with patch.object(system, "time", Fake(perf_counter=lambda: clock[0])), patch.object(system.tidy, "index", return_value=[]) as index:
+            if find(False)[1] != 1 or visits != [root]: return False
+            if case == "hidden":
+                f.known(root)
+                if find()[1:] != (2, []) or visits != [root, root, late]: return False
+                continue
+            if case == "scoped":
+                f.places = {"documents": [Path(root)]}
+                result = f.find("invoice.pdf", "pdf", "documents/late", names_only=True)
+                if result != ([(os.path.join(late, "invoice.pdf"), 1, 1)], 1, []): return False
+                if visits != [root, late] or list(f.rest[root]) != [early]: return False
+                if find()[1:] != (2, []) or visits != [root, late, early]: return False
+                continue
+            hits, count, pending = find()
+            if case in ("timeout", "stop"):
+                if pending != [root] or visits != [root, early]: return False
+                hits, count, pending = find()
+            if pending or visits != [root, early, late] or index.call_count != 1: return False
+            expected = [root] if case == "unique" else [root, late]
+            if count != len(expected) or [os.path.dirname(p) for p, *_ in hits] != expected: return False
+    return True
+def same_save():
+    from unittest.mock import patch
+    versions, pressed, asked = {"plan.txt": 1, "plan.pdf": 9}, [], []
+    def approve(*a):
+        asked.append(a)
+        versions["plan.txt"] += 1                   # changed during approval, same time and size
+        return True
+    disk = Fake(path=os.path, scandir=lambda at: [Fake(name=n, path=n, is_file=lambda: True) for n in versions],
+                stat=lambda path: Fake(st_dev=1, st_ino=versions[path], st_mtime_ns=1, st_ctime_ns=1, st_size=1))
+    p = pickers.Pickers(Fake(approve=approve, terppilot=Fake(check=lambda: None)))
+    b = Fake(box=1, type=2, kind="save", at=3, ok=4)
+    p.open, p.showing, p.fill = lambda *a: b, lambda b: ROOT / "Practice", lambda *a: None
+    windows = Fake(GetWindow=lambda *a: None, PostMessageW=lambda *a: pressed.append(a), IsWindow=lambda h: False)
+    with patch.object(pickers, "os", disk), patch.object(pickers, "u", windows), patch.object(pickers, "text", lambda h: "Untitled" if h == 1 else types):
+        types = "Documents (*.txt;*.pdf)"
+        if "extension" not in says(p.save, dict(name="plan"), None) or asked: return False
+        types = "Text (*.txt)"
+        if "changed" not in says(p.save, dict(name="plan"), None) or len(asked) != 1 or "plan.txt" not in asked[0][1] or pressed: return False
+        windows.IsWindow = lambda h: not pressed
+        with patch.object(pickers, "question", return_value=("plan.txt already exists. Do you want to replace it?", {6, 7})), patch.object(pickers, "press", lambda h, n: pressed.append(n)):
+            return "changed" in says(p.settle, b, 1, "plan.txt", ["plan.txt"], lambda: False) and pressed == [pickers.NO]
+def hidden_extension():
+    from unittest.mock import patch
+    # The practice dialog labels the type "Text files", not "Text files (*.txt)".
+    versions, pressed, asked = {"old.txt": 1, "old.draft.txt": 1}, [], []
+    def approve(*a):
+        asked.append(a)
+        return answer
+    def save(*a):
+        pressed.append(a)
+        versions[path] = versions.get(path, 0) + 1
+    disk = Fake(path=os.path, scandir=lambda at: [Fake(name=n, path=n, is_file=lambda: True) for n in versions],
+                stat=lambda path: Fake(st_dev=1, st_ino=1, st_mtime_ns=versions[path], st_ctime_ns=1, st_size=1))
+    p = pickers.Pickers(Fake(approve=approve, terppilot=Fake(check=lambda: None)))
+    b = Fake(box=1, type=2, kind="save", at=3, ok=4)
+    p.open, p.showing, p.fill = lambda *a: b, lambda b: ROOT / "Practice", lambda *a: None
+    windows = Fake(GetWindow=lambda *a: None, PostMessageW=save, IsWindow=lambda h: False)
+    with patch.object(pickers, "os", disk), patch.object(pickers, "u", windows), patch.object(pickers, "text", lambda h: "Untitled" if h == 1 else "Text files"), patch.object(pickers, "until", lambda f, *a: f()):
+        answer, path = False, "old.txt"
+        if "said no" not in says(p.save, dict(name="old"), None) or pressed or "old.txt" not in asked[0][1]: return False
+        answer = True
+        p.save(dict(name="old"), None)
+        if p.did != "Saved old.txt in Practice" or len(asked) != 2 or len(pressed) != 1: return False
+        for path in ("plan.draft.txt", "plan.tmp"):
+            if not p.save(dict(name="plan"), None): return False
+            versions.pop(path)
+        path = "plan.txt"
+        p.save(dict(name="plan"), None)
+        if p.did != "Saved plan.txt in Practice" or len(asked) != 2: return False
+        answer, replies = False, []
+        windows.IsWindow = lambda h: not replies
+        with patch.object(pickers, "question", return_value=("old.txt already exists. Do you want to replace it?", {6, 7})), patch.object(pickers, "press", lambda h, n: replies.append(n)):
+            return "said no" in says(p.settle, b, 1, "old.txt", False) and replies == [pickers.NO] and "already exists" in asked[-1][1]
+def save_checked():
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+    with TemporaryDirectory() as folder:
+        here, p = Path(folder), pickers.Pickers(Fake(approve=lambda *a: True))
+        p.open, p.showing, p.confirm = lambda *a: Fake(box=1, type=2), lambda b: here, lambda *a: None
+        with patch.object(pickers, "text", lambda h: "Untitled" if h == 1 else "Text (*.txt)"), patch.object(pickers, "until", lambda f, *a: f()):
+            save = lambda: p.save(dict(name="plan"), None)
+            (here / "plan draft.txt").write_text("draft")
+            if not save() or p.did: return False
+            (here / "plan.txt").write_text("old")
+            if not save() or p.did: return False
+            p.confirm = lambda *a: (here / "plan.txt").write_text("replacement")
+            return not save() and p.did == f"Saved plan.txt in {here.name}"
 def born(path, ago):                # when it was made and changed: that long ago
     h = win32file.CreateFile(str(path), 0x40000000, 7, None, 3, 0, None); t = pywintypes.Time(time.time() - ago); win32file.SetFileTime(h, t, t, t); h.Close()
 
@@ -100,7 +256,7 @@ try:
 
     b = app_.show("open"); check("nor does \"just\" pick one of several", lambda: "Ask him which one" in says(do, "just attach the letter", act="file", words="letter") and not (setattr(L, "spoken", "just attach a document"), P.his(dict(kind="document"), P.newest("document")[0]))[1]); app_.shut()
     app_.show("folder"); check("a folder he did not name is asked about", lambda: (answer.__setitem__(0, False), "said no" in says(do, "fill in this form", act="folder", **{"in": "taxes"}) and app_.back()["paths"] == [])[1]); answer[0] = True
-    real = S.files.find; S.files.find = lambda *a: (real(*a)[0], 1, [at("Pictures")]); check("no newest while a folder is still being read", lambda: "still looking" in says(do, "attach the newest screenshot", act="file", kind="screenshot")); S.files.find = real
+    real = S.files.find; S.files.find = lambda *a, **k: (real(*a, **k)[0], 1, [at("Pictures")]); check("no newest while a folder is still being read", lambda: "still looking" in says(do, "attach the newest screenshot", act="file", kind="screenshot")); S.files.find = real
     b, got = app_.show("open"), []; threading.Thread(target=lambda: got.append(native.c.windll.user32.MessageBoxW(pickers.H(b.at), "Replace the passport?", "Practice", 1)), daemon=True).start(); box = until(lambda: next((h for h in pickers.tops() if h != b.at), None))
     check("a box with OK and Cancel is not answered for him", lambda: "Replace the passport?" in says(P.settle, b, box, "passport", False) and until(lambda: got) == [2]); app_.shut()
     def halts():
@@ -116,6 +272,12 @@ try:
     check("a press that got lost is made again, once it is sure that it did", lambda: lost("open", "Pictures/passport.png", "file"), 3000); app_.shut()
     other = App(); D.only.add(other.p.pid); b = other.show("open"); P.settle = lambda *a: (other.p.kill(), until(lambda: not native.u.IsWindow(b.at))); check("a program that is gone is not a success", lambda: "closed before" in says(P.confirm, b, at("Start/no such.txt"))); del P.settle
 
+    check("a date does not excuse a missing, partial or duplicate attachment name", named_files)
+    check("an opened date belongs to the path its shortcut leads to", named_dates)
+    check("an early attachment match still checks deferred folders for duplicates", deferred_files)
+    check("a different extension or a changed file has no overwrite approval", same_save)
+    check("a hidden default ending still needs exact save and overwrite proof", hidden_extension)
+    check("a recent file with the same name or a longer one is no proof of a save", save_checked)
     print("-- saving"); app_.show("save Untitled"); check("under a name, in a folder", lambda: (do("save this as Q4 Budget on my desktop", act="save", name="Q4 Budget", **{"in": "desktop"}), app_.back()["paths"] == [at("Desktop/Q4 Budget.txt")] and not asked and P.did == "Saved Q4 Budget.txt in Desktop")[1], 2500)
     app_.show("save Untitled"); check("only a folder: the name it had", lambda: (do("save it in documents", act="save", **{"in": "documents"}), app_.back()["paths"] == [at("Documents/Untitled.txt")] and not asked)[1])
     app_.show("save Untitled"); check("only a name: the folder it shows", lambda: (do("save it as plan 12/24", act="save", name="plan 12/24"), app_.back()["paths"] == [at("Start/plan 12-24.txt")] and P.did == "Saved plan 12-24.txt in Start")[1])

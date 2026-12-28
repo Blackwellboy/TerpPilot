@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><title>Three editors</title>
+<style>body{font:16px system-ui;margin:24px;max-width:760px}label{display:block;margin:14px 0 4px}textarea,.box{width:100%;height:150px;overflow:auto;box-sizing:border-box;font:inherit;padding:8px;border:1px solid #888}ul{margin:0}.dot{border-left:6px dotted #333;padding-left:8px}</style>
+<h1>Three editors</h1>
+<label id="l1">Notes</label><div id="notes" class="box" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="l1"></div>
+<label id="l2">Post</label><div id="post" class="box" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="l2"></div>
+<label for="plain">Message</label><textarea id="plain"></textarea>
+<label for="readme">Readme</label><textarea id="readme"></textarea>
+<div id="letter" class="box" contenteditable="true" role="document" aria-label="Letter" style="height:40px"></div><div id="mail" tabindex="0" role="listitem">A mail</div>
+<script>
+// Notes shows a dot for a dash, begins the next line of a list with its sign by itself, and keeps the sign when the text behind it is replaced. An empty entry is a list that has ended.
+const DASH=/^[-*+] $/,LINE=/^(•|(\d+)\.) (.*)$/s,keys=[];let lines=[''],slow=0,drawn=0            // drawn: its dots are no letters, and nobody can read them
+const show=()=>{notes.replaceChildren(...lines.map(t=>{const d=document.createElement('div');if(drawn&&t[0]=='•'){d.className='dot';t=t.slice(2)}d.append(t||document.createElement('br'));return d}));const r=document.createRange();r.selectNodeContents(notes.lastChild);if(!lines.at(-1))r.setStart(notes.lastChild,0);r.collapse(!lines.at(-1));getSelection().removeAllRanges();getSelection().addRange(r)}
+const wipe=()=>{const m=lines[0].match(LINE);lines=[m?m[1]+' ':'']}
+notes.addEventListener('beforeinput',e=>{e.preventDefault();keys.push(e.inputType);const all=!getSelection().isCollapsed,last=lines.length-1,m=lines[last].match(LINE),end=getSelection();
+ if(e.inputType.startsWith('delete')&&all&&m&&!m[3]&&notes.lastChild.contains(end.anchorNode)&&notes.lastChild.contains(end.focusNode)){lines[last]='';return show()}
+ if(e.inputType.startsWith('delete')){if(all)wipe();else if(m&&!m[3])lines[last]='';else if(!lines[last]&&last)lines.pop();else lines[last]=[...lines[last]].slice(0,-1).join('')}
+ else if(/^insert(LineBreak|Paragraph)$/.test(e.inputType)){if(m&&!m[3])lines[last]='';else{lines.push('');if(m)setTimeout(()=>{lines[last+1]=(m[2]?+m[2]+1+'.':'•')+' '+lines[last+1];show()},slow)}}
+ else{if(all)wipe();const n=lines.length-1;lines[n]+=e.data||'';if(DASH.test(lines[n]))lines[n]='• '}
+ show()})
+// Readme is made of letters, like the boxes for Markdown: it begins the next line with the sign of the last one, its spaces and an empty box to tick, and takes the sign away again if nothing was written behind it.
+readme.addEventListener('beforeinput',e=>{if(e.inputType!='insertLineBreak')return;const at=readme.selectionStart,to=readme.value.lastIndexOf('\n',at-1)+1,m=readme.value.slice(to,at).match(/^(\s*)([-*+]|(\d+)([.)]))( \[[ xX]\])? (.*)$/);if(!m)return
+ e.preventDefault();if(m[6])readme.setRangeText('\n'+m[1]+(m[3]?+m[3]+1+m[4]:m[2])+(m[5]?' [ ]':'')+' ',at,readme.selectionEnd,'end');else readme.setRangeText('',to,at,'end')})
+// Post makes a list of a dash at the beginning, and a new line stays in the same entry
+post.addEventListener('input',()=>{const t=getSelection().focusNode;if(t?.nodeType===3&&/^[-*+]\s$/.test(t.data)&&!t.parentNode.closest('li')&&post.innerText.trim().length===1){t.data='';document.execCommand('insertUnorderedList')}})
+mail.gone=0;mail.onkeydown=e=>{if(e.key=='Backspace')mail.gone++}
+show()
+</script>

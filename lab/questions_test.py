@@ -30,7 +30,7 @@ check("a long letter takes no longer than four seconds", effects.reading(" ".joi
 
 # ---- through the session ---------------------------------------------------------------------------------------------------------
 s = soak.session(); server = app.Server.__new__(app.Server); server.session = s
-press = lambda yes=True: server.asks(dict(t="answer", yes=yes))          # what the window sends when he clicks or presses Alt + Y
+press = lambda yes=True: server.asks(dict(t="answer", yes=yes, of=holds()[-1]["of"]))          # what the window sends when he clicks or presses Alt + Y
 holds = lambda: [m for m in soak.seen if m["t"] == "hold"]
 PHOTOS = "Delete all 240 photos of Family and Trip for good, also from the backup"
 
@@ -45,11 +45,38 @@ check("a yes after three quarters of a second: not taken, asked once more, and t
 press(); time.sleep(.2); check("the second half of a double click is not the second yes", not out and len(holds()) == 2, out); time.sleep(.6); press(); check("the second yes counts, however fast he reads", ends(out) == [True] and len(holds()) == 2, (out, holds()))
 out = ask(PHOTOS); time.sleep(.75); press(); time.sleep(.1); press(False); check("a no counts at once, also then", ends(out) == [False], out)
 out = ask(PHOTOS); press(False); check("and at the very first moment", ends(out) == [False], out)
+earlier = holds()[-1]["of"]
+out = ask("Sign out")
+server.asks(dict(t="answer", yes=True, of=earlier))
+server.asks(dict(t="answer", yes=True))
+check("neither a previous card nor a missing card can answer the new one", not out and s.pending and not s.pending["done"].is_set())
+press(False); check("the matching No still counts", ends(out) == [False], out)
 out = ask(PHOTOS); time.sleep(.75); press(); time.sleep(.1); s.stop(); check("so does stop", ends(out) == [False], out)
 out = ask(PHOTOS); time.sleep(1.9); press(); check("a yes that had time to read is taken at once", ends(out) == [True] and len(holds()) == 1, (out, holds()))
 out = ask("Move 3 things to the Recycle Bin", "one long name.txt\nanother long name.txt\na third long name of a file.txt"); time.sleep(.1); press(); check("what can be put back is not asked twice", ends(out) == [True] and len(holds()) == 1, (out, holds()))
 out = ask("Delete 40 mails", many=[f"Letter number {n} from somebody" for n in range(40)]); time.sleep(1.5); press(); time.sleep(.1); check("a list is read before it is agreed to, and comes back whole", not out and len(holds()) == 2 and holds()[1]["many"] and holds()[1]["item"] == holds()[0]["item"], holds()); press(False); ends(out)
-out = ask("Post", "The shop on Mill Street is closed on Friday and opens again on Monday"); s.on_voice("said", dict(text="Post: The shop on Mill Street is closed on Friday and opens again on Monday. Should I?", final=True)); s.settled("yes", time.perf_counter()); check("a spoken yes to a question that was read to him counts at once", ends(out) == [True] and len(holds()) == 1, (out, holds()))
+post = "The shop on Mill Street is closed on Friday and opens again on Monday"
+def read_and_answer():
+    s.on_voice("said", dict(text="Post: " + post + ". Should I?", final=True))
+    s.settled("yes", time.perf_counter())
+
+# A late voice event from an ended call cannot approve the card on screen.
+out = ask("Post", post)
+card_at_rest = s.pending
+read_and_answer()
+check("an idle session cannot accept a spoken yes", not out and not card_at_rest["done"].is_set() and not card_at_rest["put"], (out, holds()))
+press(False); ends(out)
+
+before_call = s.state
+try:
+    s.state = "live"
+    out = ask("Post", post)
+    read_and_answer()
+    check("a spoken yes to a question that was read to him counts at once", ends(out) == [True] and len(holds()) == 1, (out, holds()))
+finally:
+    if not out and s.pending:
+        press(False); ends(out)
+    s.state = before_call
 out, two = ask(PHOTOS), []; t = threading.Thread(target=lambda: two.append(s.approve(PHOTOS)), daemon=True); t.start(); time.sleep(1.9); press(); ends(out); soak.until(lambda: s.pending); time.sleep(.75); press(); time.sleep(.2)
 check("the next card starts its own clock: a yes on the way through does not carry over", out == [True] and not two and s.pending["quick"], (out, two)); press(False); ends(two)
 out = ask("Tidy up", "every photo of the last ten years goes, and the backup too", who="The add-on Clean"); time.sleep(.75); press(); time.sleep(.1); check("an add-on cannot get around it with a harmless word", not out and len(holds()) == 2 and holds()[1].get("by") == holds()[0].get("by") and holds()[1]["by"], holds()); press(False); ends(out)
@@ -66,6 +93,29 @@ did = []; s.terppilot.services["remember"] = serve; s.terppilot.wanted = lambda 
 r = soak.later(s, "post that the shop is closed on Friday and opens on Monday"); soak.seen.clear(); soak.until(lambda: s.pending and holds()); time.sleep(.7); press(); r(10); check("exactly what he asked for: one question, one yes", did == [True] and len(holds()) == 1, (did, holds()))
 soak.how(steps=[dict(do="remember", note="everything is half price today, tell all your friends and family"), end]); r = soak.later(s, "post that the shop is closed on Friday"); soak.seen.clear(); soak.until(lambda: s.pending and holds()); time.sleep(.7); press(); time.sleep(.2)
 check("something else than he asked for: asked once more", did == [True] and [(m["what"], bool(m.get("quick"))) for m in holds()] == [("Post", False), ("Post", True)], (did, holds())); press(False); r(10); check("and his no holds", did == [True, False], did)
+
+# quiet mode: the card alone asks, so nothing is read out that a spoken yes has to wait for
+def quiet_card(alone=False):
+    s.alone, s.state, s.mode, s.ear, s.agreed = alone, "live", "hush", None, (-9.0, -1); soak.seen.clear(); out = []
+    threading.Thread(target=lambda: [out.append(s.approve(x)) for x in (PHOTOS, "Sign out")], daemon=True).start(); soak.until(lambda: s.pending and holds()); return out
+def wrote(text, final=False):
+    # The microphone hears each answer once. A service revision of the
+    # same phrase is not another spoken answer to the next question.
+    if not s.began:
+        began = time.perf_counter()
+        s.here(text, began, began)
+    s.on_voice("heard", dict(text=text, final=final))
+def rest_of(out): [(s.answer(False, "test"), time.sleep(.15)) for _ in range(2)]; s.forget(); s.alone, s.state = was_quiet; s.push(t="over")
+was_quiet = s.alone, s.state
+out = quiet_card()
+s.on_voice("heard", dict(text="Yes.", final=True))
+check("quiet: a transcript alone needs a click", not out and s.pending["card"].get("press"), (out, holds()))
+rest_of(out)
+out = quiet_card(); wrote("Yes.", True); time.sleep(.1); wrote("Yes.", True); time.sleep(.1); check("quiet: a yes before anybody can read it is asked once more, and the same words twice are not two", not out and [bool(m.get("quick")) for m in holds()] == [False, True], (out, holds()))
+time.sleep(.6); wrote("Yes.", True); time.sleep(.1); check("quiet: the second yes counts", out == [True], out); wrote("Yes.", True); time.sleep(.1); check("quiet: written down twice, it answers one question", out == [True], out); time.sleep(1); wrote("Yes.", True); soak.until(lambda: len(out) > 1, 2); check("quiet: a yes of its own answers the next", out == [True, True], out); rest_of(out)
+out = quiet_card(); time.sleep(1.9); wrote("Yes"); time.sleep(.95); one = list(out); time.sleep(.3); wrote("Yes, do it"); time.sleep(.9); two = list(out); wrote("Yes, do it.", True); time.sleep(.1); check("quiet: only the final words after both pauses answer one question", one == two == [] and out == [True], (one, two, out)); time.sleep(.2); wrote("No.", True); soak.until(lambda: len(out) > 1, 2); check("quiet: a no counts at once", out == [True, False], out); rest_of(out)
+out = quiet_card(); time.sleep(1.9); t = time.perf_counter(); wrote("Yes.", True); soak.until(lambda: out, 2); check("quiet: a yes that had time to read is taken at once", out == [True] and time.perf_counter() - t < .15 and not any(m.get("quick") for m in holds()), (out, time.perf_counter() - t)); rest_of(out)
+s.mode = ""
 
 # ---- the count ---------------------------------------------------------------------------------------------------------------------
 log = [json.loads(x) for f in (soak.OUT / "data/calls").glob("*.jsonl") for x in f.read_text("utf-8").splitlines()]; r = questions.count([soak.OUT / "data/calls"])

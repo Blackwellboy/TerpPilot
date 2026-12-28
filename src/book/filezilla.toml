@@ -1,0 +1,50 @@
+name = "FileZilla"
+exe = ["filezilla.exe"]
+tried = false
+sources = [
+  "https://wiki.filezilla-project.org/Hotkeys",
+  "https://raw.githubusercontent.com/basvodde/filezilla/master/data/install.nsi.in",
+]
+note = "Left is this PC, right is the server. Enter on a file transfers it at once: do not use it to look at a file. Ctrl+c stops the running operation and does not copy, ctrl+p starts the queue and ctrl+d disconnects. With synchronized browsing both sides change folder together."
+
+[[do]]
+say = ["open the site manager", "show the site manager", "show my saved sites"]
+keys = "ctrl+s"
+told = "Opened the site manager"
+
+[[do]]
+say = ["search the server", "search remote files", "search for files on the server"]
+keys = "f3"
+told = "Opened the search on the server"
+
+[[do]]
+say = ["filter the file list", "open the file filters", "show the file filters"]
+keys = "ctrl+i"
+told = "Opened the filters"
+
+[[do]]
+say = ["toggle directory comparison", "switch directory comparison"]
+keys = "ctrl+o"
+told = "Switched the comparison"
+toggle = true
+
+[[do]]
+say = ["toggle synchronized browsing", "switch synchronized browsing"]
+keys = "ctrl+y"
+told = "Switched synchronized browsing"
+toggle = true
+
+[[do]]
+say = ["show the files i am editing", "show files being edited"]
+keys = "ctrl+e"
+told = "Opened the files being edited"
+
+[[do]]
+say = ["manage my bookmarks", "manage the bookmarks"]
+keys = "ctrl+shift+b"
+told = "Opened the bookmarks"
+
+[[do]]
+say = ["bookmark this folder", "add a bookmark", "bookmark this place"]
+keys = "ctrl+b"
+told = "Opened a new bookmark"

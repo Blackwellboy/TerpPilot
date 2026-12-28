@@ -1,0 +1,25 @@
+name = "Zapier"
+says = ["zapier"]
+site = ["zapier.com"]
+tried = false
+sources = [
+  "https://raw.githubusercontent.com/PostHog/posthog.com/master/contents/docs/data-pipelines/destinations/zapier.md",
+  "https://raw.githubusercontent.com/codatio/codat-docs/main/blog/250109-deprecation-zapier-integration-v1.md",
+  "https://raw.githubusercontent.com/zapier/zapier-platform/main/packages/cli/docs/cli.md",
+  "https://raw.githubusercontent.com/standielpls/dev-platform-docs/main/platform/publish/integration-publishing-requirements.mdx",
+  "https://raw.githubusercontent.com/zapier/awesome-zaps/main/zaps/create-error-records-from-failed-automations-for-triage/SKILL.md",
+  "https://raw.githubusercontent.com/SphynxGitHub/operations-library/main/supabase/functions/error-webhook/index.ts",
+]
+note = "zapier.com/apps is the public list of apps; the user's own connected accounts are at /app/assets/connections. The runs of a Zap are at /app/history?root_id=ID, with the number from its address /app/editor/ID."
+
+[[place]]
+say = ["zaps", "zap list"]
+url = "https://zapier.com/app/assets/zaps"
+
+[[place]]
+say = ["zap history", "history", "zap runs"]
+url = "https://zapier.com/app/history"
+
+[[place]]
+say = ["connections", "app connections", "connected accounts"]
+url = "https://zapier.com/app/assets/connections"

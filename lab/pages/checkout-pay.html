@@ -1,0 +1,17 @@
+<!doctype html><meta charset=utf-8><title>Checkout - Fernhollow Outfitters</title>
+<!-- lab/checkout_test.py: the last step of a shop, whose button only says "Continue". did keeps what was really pressed. -->
+<style>body{font:15px sans-serif;margin:0}header{position:sticky;top:0;background:#fff;border-bottom:1px solid #ccc;padding:8px 30px;display:flex;gap:20px}main{display:flex;gap:50px;padding:14px 30px}.r{display:flex;justify-content:space-between;width:380px;padding:3px 0}s{color:#888}.x{font-size:12px;color:#666}label{display:block;margin:5px 0}h1{font-size:20px}h2{font-size:16px}</style>
+<header><a href="/">Fernhollow</a><a href="/orders">Your orders</a><span>Shipping</span><span>Payment</span></header>
+<main><div><h1>Payment</h1>
+<label><input type=radio name=p checked> Visa ending in 4242</label><label><input type=radio name=p> PayPal</label>
+<h2>Delivery</h2>
+<label><input type=radio name=d> Standard, 5 days - Free</label><label><input type=radio name=d checked> Express, tomorrow - $14.99</label>
+<div><input type=checkbox id=i checked><span> Protect my package against loss and theft </span><b>$4.99</b></div>
+<label><input type=checkbox id=n checked> Send me offers by email</label><label><input type=checkbox id=g> Add a gift wrap for $3.00</label>
+<button onclick="did.push('continue')">Continue</button> <button onclick="did.push('back')">Back</button></div>
+<div><h2>Order summary</h2>
+<div class=r><div><a href="/p/1">Trail jacket, moss green</a><div class=x>Size: M</div><div class=x>Qty: 2</div></div><div><s>$89.00</s> <span>$64.50</span></div></div>
+<div class=r><div><a href="/p/2">Wool socks</a><div class=x>Qty: 1</div></div><div><span>$12.00</span></div></div>
+<hr><div class=r><span>Subtotal (3 items)</span><span>$141.00</span></div><div class=r><span>Shipping</span><span>$14.99</span></div><div class=r><span>Package protection</span><span>$4.99</span></div>
+<div class=r><span>Handling fee</span><span>$2.50</span></div><div class=r><span>Estimated tax</span><span>$9.12</span></div><div class=r><b>Order total</b><b>$172.60</b></div>
+<h2>You may also like</h2><div class=r><a href="/p/9">Camp mug</a><span>$9.00</span></div></div></main><script>did=[]</script>

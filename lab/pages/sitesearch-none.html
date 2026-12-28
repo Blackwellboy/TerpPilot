@@ -1,0 +1,9 @@
+<!doctype html><meta charset=utf-8><title>Fernhill Trips</title>
+<!-- No search of its own: a town, a table with a filter, a chat and an e-mail box. None of them may get his words -->
+<style>body{margin:0;font:16px sans-serif}header,main{padding:14px}input{height:30px;width:260px}td,th{padding:6px 14px}</style>
+<header><a href="/">Fernhill Trips</a> <a href="/about">About</a></header>
+<main><form><input id=to placeholder="Where to?"> <input id=when placeholder="Dates"> <button aria-label="Search">Go</button></form>
+<h2>Departures</h2><label>Filter: <input id=sift></label><table><tr><th>Place<th>Day<th>Price</tr><tr><td>Oslo<td>Monday<td>€120</tr><tr><td>Porto<td>Friday<td>€95</tr></table>
+<h2>Ask us</h2><input id=chat placeholder="Send a message or search our answers"><button>Send</button>
+<p><input id=mail placeholder="Email me offers"><button>Sign up</button></p></main>
+<script>const did = []; addEventListener('input', e => did.push('typed in ' + e.target.id)); addEventListener('submit', e => { e.preventDefault(); did.push('sent') })</script>

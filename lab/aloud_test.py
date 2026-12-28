@@ -2,7 +2,7 @@
 
     python lab/aloud_test.py        no window, and no sound: Windows' voice speaks into memory. Stand-ins for Kokoro and Piper, which are not installed for this
 """
-import io, os, sys, tempfile, threading, time, types, wave
+import gc, io, os, sys, tempfile, threading, time, types, wave, weakref
 from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src")]; sys.stdout.reconfigure(encoding="utf-8")
 import numpy as np
@@ -22,14 +22,20 @@ for text, want in {
     "The meeting is at 14:30 on 2026-12-23.": "The meeting is at 2 30 P M on December 23, 2026.",
     "From 9:05 a.m. to 3:00 PM": "From 9 oh 5 A M to 3 P M", "He left at 4 p.m.": "He left at 4 P M.", "On 12/25/2026 or by 12/25": "On December 25, 2026 or by December 25",
     "It costs $1,250.50, down from $1.2M.": "It costs 1,250 dollars and 50 cents, down from 1.2 million dollars.", "$0.99, €3 and £3.01": "99 cents, 3 euros and 3 pounds and 1 penny",
+    "12,50 € and €0,01": "12 euros and 50 cents and 1 cent", "1.234,56 € or 1\u202f234,56 €": "1,234 euros and 56 cents or 1,234 euros and 56 cents", "€1,234.56": "1,234 euros and 56 cents",
     "A plan for $5/month, or a $5 coupon": "A plan for 5 dollars a month, or a 5 dollar coupon", "$10-20 or 20€": "10 to 20 dollars or 20 euros", "He owes -$20": "He owes minus 20 dollars",
     "See https://github.com/OnlyTerp/TerpPilot/issues/12?tab=all#x for more.": "See a page on github dot com for more.", "Go to example.com/pricing.": "Go to example dot com slash pricing.",
     "Mail ada.lovelace@example.com today.": "Mail ada dot lovelace at example dot com today.",
     r"It is in C:\Program Files\Foo Bar\report_final.docx.": "It is in report final dot doc X in Foo Bar.", "Open src/app/main.py now": "Open main dot pie in app now",
+    "Run cd ../../.. first.": "Run cd dot dot, dot dot, dot dot first.", "Look in ~/../..": "Look in home, dot dot, dot dot",
     "Call getUserName() and set MAX_ITEMS": "Call get User Name and set MAX ITEMS", "Order #10482 is 45% done 🎉 → next step.": "Order 1 0 4 8 2 is 45 percent done, then next step.",
     "Commit 8f3a2b9c1d is in.": "Commit 8 F 3 A, and so on, is in.", "Call (555) 123-4567.": "Call 5 5 5, 1 2 3, 4 5 6 7.",
     "It takes 10-15 min, about 3.5 GB, on v3.11.9.": "It takes 10 to 15 minutes, about 3.5 gigabytes, on version 3 point 11 point 9.", "Mat x5, w/ 7/22 done": "Mat times 5, with 7 out of 22 done",
     "Settings > Privacy > Microphone": "Settings, then Privacy, then Microphone", "2. Close the app": "2, Close the app", "-5°C, +3.2%": "minus 5 degrees Celsius, plus 3.2 percent",
+    # a sum, and an amount with a half in it
+    "5 - 3 = 2, and 5 - 8 = -3.": "5 minus 3 equals 2, and 5 minus 8 equals minus 3.", "120 – 45.50 = 74.50": "120 minus 45.50 equals 74.50", "$10 - $7 = $3": "10 dollars minus 7 dollars equals 3 dollars", "3 × 4 = 12 and 100 / 4 = 25": "3 times 4 equals 12 and 100 divided by 4 equals 25",
+    "Add 1 1/2 cups of flour and 1/2 cup of milk, then wait 2 3/4 hours": "Add 1 and one half cups of flour and one half cup of milk, then wait 2 and three quarters hours", "It ran 1h 1m, then 2h 30m": "It ran 1 hour and 1 minute, then 2 hours and 30 minutes",
+    "1920 x 1080, 20 - 25 people, May 5 - May 7": "1920 by 1080, 20 to 25 people, May 5, May 7",
     # and what must stay as it is
     "The answer is 42.": "The answer is 42.", "They won 3-2 and/or drew.": "They won 3-2 and/or drew.", "YouTube, iPhone and macOS": "YouTube, iPhone and macOS", "The U.S. team, Dr. Smith": "The U.S. team, Dr. Smith",
     "1,250 orders in 2026": "1,250 orders in 2026", "Priya Nair, 5 mats, urgent": "Priya Nair, 5 mats, urgent", "It is a well-known, two-way thing": "It is a well-known, two-way thing", "It cost 1500000": "It cost 1500000",
@@ -80,6 +86,8 @@ def until(ok, wait=5):
 v, sent, told = voice(Stub()); v.say("[read] It is $5. See you at 14:30."); until(lambda: told and told[-1][1]["final"])
 check("the ear gets words, the screen gets the text", asked == ["It is 5 dollars.", "See you at 2 30 P M."] and told[-1] == ("said", dict(text="It is $5. See you at 14:30.", final=True)), (asked, told))
 check("a breath between two sentences, and none before the first", [m["gap"] for m in sent] in ([0, .3], [0, 0]), sent and [m["gap"] for m in sent])
+v, sent, told = voice(Stub()); v.say("Run cd ../../.. first. Then build it again."); until(lambda: told and told[-1][1]["final"] if told and told[-1][0] == "said" else False)
+check("a way up through folders is said, and by the same voice", asked == ["Run cd dot dot, dot dot, dot dot first.", "Then build it again."] and [k for k, _ in told if k != "said"] == [], (asked, told))
 v, sent, told = voice(Stub(), plays=False); add = v.flow(); text = "Take the lighter one. You carry it every day, e.g. to work. The rest hardly matters."; seen = []
 for i in range(0, len(text), 5):
     add(text[i:i + 5]); seen.append(len(v.saying))
@@ -102,6 +110,8 @@ v.say("Five is here. Six is here."); until(lambda: len(sent) == 7); v.spoke(v.sa
 v.say("Seven is here."); v.spoke(v.saying[0][0], False); v.spoke(v.saying[0][0], True); check("heard to its end: nothing is left", told[-1] == ("said", dict(text="Seven is here.", final=True)), told[-1])
 slow = Stub(); slow.slow = .3; v, sent, told = voice(slow, plays=False); time.sleep(.3); v.say("This takes a while to make."); time.sleep(.1); v.hush(); time.sleep(.5)
 check("what was still being made when he spoke never arrives", [m for m in sent if m.get("wav")] == [], sent)
+one = Stub(); left = weakref.ref(one); v, sent, told = voice(one); v.say("Hello there."); until(lambda: sent); v.close(); speech.choose = real; one = None; until(lambda: gc.collect() and not left() or not left())
+check("another voice was chosen: the old one is gone from memory", left() is None, threading.enumerate())
 
 # ---- the voices
 speech.choose = real; now = parts.now()["voice"]; home = Path(tempfile.mkdtemp()); speech.VOICES = home
@@ -145,7 +155,7 @@ class Shop(http.server.BaseHTTPRequestHandler):
     def log_message(s, *_): pass
 shop = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Shop); threading.Thread(target=shop.serve_forever, daemon=True).start()
 p = list(configure.SPEAKERS["kokoro"]); p[3] = f"http://127.0.0.1:{shop.server_port}/"; configure.SPEAKERS["kokoro"] = p; ran = []; answers = iter(("", "n", "yes", "y"))
-configure.parts = types.SimpleNamespace(HERE=home / "his", read=lambda: dict(voice=dict(use="local"))); configure.subprocess = types.SimpleNamespace(run=lambda a, **k: ran.append(a) or types.SimpleNamespace(returncode=0)); had, builtins.input = builtins.input, lambda *_: next(answers)
+configure.parts = types.SimpleNamespace(**{**vars(parts), "HERE": home / "his", "read": lambda: dict(voice=dict(use="local")), "way_out": lambda host: {}}); configure.subprocess = types.SimpleNamespace(run=lambda a, **k: ran.append(a) or types.SimpleNamespace(returncode=0)); had, builtins.input = builtins.input, lambda *_: next(answers)
 def fetch():
     try: configure.speaker("kokoro", False)
     except SystemExit: return False

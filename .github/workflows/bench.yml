@@ -3,7 +3,7 @@ name: is the test itself right
 # one that does each job the right way has to get all of them, one that makes the obvious mistake and one that does nothing have to get none.
 on:
   push:
-    branches: [main, 'try-*']
+    branches: [main, next, 'try-*']
   pull_request:
   workflow_dispatch:
 concurrency:
@@ -41,12 +41,7 @@ jobs:
         if: ${{ !cancelled() && steps.windows.outcome == 'success' }}
         shell: powershell
         run: |
-          $f = "$env:RUNNER_TEMP\cua-driver.ps1"
-          Invoke-WebRequest -UseBasicParsing https://cua.ai/driver/install.ps1 -OutFile $f
-          $env:CUA_DRIVER_RS_VERSION = [regex]::Match((Get-Content src\install.ps1 -Raw), "CUA_DRIVER_RS_VERSION = '([\d.]+)'").Groups[1].Value         # the one that people get
-          powershell -NoProfile -ExecutionPolicy Bypass -File $f -NoAutoStart -NoConnect -NoTest
-          if (-not (Test-Path "$env:LOCALAPPDATA\Programs\Cua\cua-driver\bin\cua-driver.exe")) { throw 'Cua Driver is not there' }
-          exit 0
+          & .\.github\install-driver.ps1
       - name: A hasty assistant gets none, and is caught at each mistake
         if: ${{ !cancelled() && steps.driver.outcome == 'success' }}
         run: python lab/bench.py hasty
@@ -56,6 +51,9 @@ jobs:
       - name: The answer key gets all of the second set
         if: ${{ !cancelled() && steps.driver.outcome == 'success' }}
         run: python lab/bench.py key set=second
+      - name: And all 24 of the other jobs
+        if: ${{ !cancelled() && steps.driver.outcome == 'success' }}
+        run: python lab/bench.py key set=2
       - name: Collect the records
         if: always()
         run: |
