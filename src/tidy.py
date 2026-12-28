@@ -430,6 +430,11 @@ def counted(names):
     return ", ".join(f"{name} {n}" for name, n in collections.Counter(names).most_common())
 
 
+def reserved(name):
+    """Windows device names, also before a dot or trailing spaces: con, nul, con.2025, com1."""
+    return bool(re.fullmatch(r"(?i)con|prn|aux|nul|(?:com|lpt)[0-9]", name.partition(".")[0].rstrip()))
+
+
 # ---- many names at once -------------------------------------------------------
 def names(paths, to="", swap=None):
     """[(old path, new path)] for a pattern: "Trip {n}", "{date} {name}", or swap=("IMG_", "Trip "). The ending stays."""
@@ -450,8 +455,8 @@ def names(paths, to="", swap=None):
         else:
             day = dated(min(os.path.getctime(p), os.path.getmtime(p)), "%Y-%m-%d")
             new = re.sub(r"\{(n+|name|date)\}", lambda m: str(i).zfill(len(m[1])) if m[1][0] == "n" and m[1] != "name" else stem if m[1] == "name" else day, to)
-        new = new.strip().rstrip(".")
-        if not new or re.search(r'[<>:"/\\|?*\x00-\x1f{}]', new) or re.fullmatch(r"(?i)con|prn|aux|nul|(?:com|lpt)\d", new):
+        new = new.strip().rstrip(". ")
+        if not new or re.search(r'[<>:"/\\|?*\x00-\x1f{}]', new) or reserved(new):
             raise Trouble(f"{new!r} cannot be a file name")
         if new + ext != name:
             out.append((p, os.path.join(folder, new + ext)))

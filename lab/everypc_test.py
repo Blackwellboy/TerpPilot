@@ -1357,5 +1357,61 @@ def kept_out(path):
     s = Fake(host=Fake(system=Fake(files=Fake(roots=[D]))))
     with instead((privacy, "names", Fake(all=lambda: [])), (papers, "os", Fake(path=ntpath))): return bool(papers.Papers.secret(s, D + path))
 check("  and a folder called after passwords is left alone there too, however deep", lambda: kept_out("Passwords\\old\\bank\\x.pdf") and not kept_out("Taxes\\old\\bank\\x.pdf"))
+def rename_blank():
+    d = Path(tempfile.mkdtemp(dir=HOME)); f = d / "report.pdf"; f.write_text("x")
+    s = mine(save=lambda: None); s.host.said = "rename report to something"
+    for bad in ("", ".", "..", ".pdf", "..pdf"):
+        s.found = [str(f)]
+        got = said(lambda: s.do_file(dict(n=1, how="rename", to=bad), None))
+        assert "cannot be a file name" in got and f.exists(), f"accepted {bad!r}: {got!r} {os.listdir(d)}"
+    return True
+def rename_reserved():
+    d = Path(tempfile.mkdtemp(dir=HOME)); f = d / "report.pdf"; f.write_text("x")
+    s = mine(save=lambda: None); s.host.said = "rename report to something"
+    for bad in ("con", "NUL", "com1", "lpt9", "con.2025", "con .pdf"):
+        s.found = [str(f)]
+        got = said(lambda: s.do_file(dict(n=1, how="rename", to=bad), None))
+        assert "cannot be a file name" in got and f.exists(), f"single accepted {bad!r}: {got!r}"
+    for bad in ("con", "NUL", "con.2025", "lpt1.log", "aux .2026"):
+        got = said(lambda: tidy.names([str(f)], swap=("report", bad)))
+        assert "cannot be a file name" in got, f"tidy.names swap accepted {bad!r}: {got!r}"
+    for bad in ("con.{n}", "con.2025"):
+        got = said(lambda: tidy.names([str(f)], bad))
+        assert "cannot be a file name" in got, f"tidy.names pattern accepted {bad!r}: {got!r}"
+    assert tidy.names([str(f)], swap=("report", "console")) and tidy.names([str(f)], swap=("report", "com10"))
+    return True
+def rename_folder_dot():
+    d = Path(tempfile.mkdtemp(dir=HOME)); folder = d / "Draft"; folder.mkdir(); (folder / "a.txt").write_text("a")
+    s = mine(save=lambda: None); s.found, s.host.said = [str(folder)], "rename draft to v2"
+    s.do_file(dict(n=1, how="rename", to="v2."), None)
+    assert os.path.basename(s.found[0]) == "v2" and (d / "v2").is_dir(), f"folder trailing dot: {s.found}"
+    assert not s.returned(s.kept["done"][-1])[0] and folder.is_dir(), f"folder undo failed: {os.listdir(d)}"
+    return True
+def rename_asks():
+    d = Path(tempfile.mkdtemp(dir=HOME)); f = d / "report.pdf"; f.write_text("x"); folder = d / "Draft"; folder.mkdir()
+    s = mine(save=lambda: None)
+    s.host.approve = lambda what, item="": (s.host.asked.append(what), False)[1]
+    for path, order, target, must_ask in (
+        (f, "rename report to plan a", "plan_b", True),
+        (f, "rename report to plan", "plans", True),
+        (f, "rename report to plan", "planet", True),
+        (f, "rename report to a", "b", True),
+        (folder, "rename draft to v2.0", "v2.1", True),
+        (f, "rename report to plan a", "plan_a", False),
+        (f, "rename report to plan", "plan", False),
+        (f, "rename report to draft two", "draft 2", False),
+        (folder, "rename draft to v2.0", "v2.0", False),
+    ):
+        s.found, s.host.said, s.host.asked = [str(path)], order, []
+        got = said(lambda: s.do_file(dict(n=1, how="rename", to=target), None))
+        assert bool(s.host.asked) == must_ask, f"order={order!r} target={target!r} asked={s.host.asked} got={got}"
+        if not must_ask:
+            assert not s.returned(s.kept["done"][-1])[0], f"undo failed for {target!r}"
+        assert path.exists(), f"{path.name} missing after {target!r}"
+    return True
+check("single-file rename refuses empty and dot-only names", rename_blank)
+check("single-file and batch rename refuse Windows device names", rename_reserved)
+check("folder rename strips trailing dots to match Windows and undo", rename_folder_dot)
+check("rename confirmation catches short, prefix and dotted-folder differences", rename_asks)
 
 print(f"{sum(good)}/{len(good)}"); shutil.rmtree(HOME, True); sys.stdout.flush(); os._exit(0 if all(good) else 1)

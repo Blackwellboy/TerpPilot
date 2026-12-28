@@ -2742,13 +2742,24 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
             raise Trouble(f"{label} did not open")
         return True
 
+    @staticmethod
+    def unspoken(to, said):
+        """Every word or number of a new file name has to stand in his words, without dropping short words or matching 4-letter starts."""
+        cut = lambda x: [words.DIGITS.get(w, w) for w in re.findall(r"[^\W_]+", words.plain(x).casefold())]
+        parts, his = cut(to), set(cut(said))
+        if not parts:
+            return [to] if to.strip() and to.strip().casefold() not in str(said).casefold() else []
+        all_ = "" if str(said).isascii() else "".join(his)
+        return [w for w in parts if w not in his and (w.isascii() or w not in all_)]
+
     def allowed(self, how, what, to=""):
         """His own words were clear, or he says yes now. That includes where to: a file's name or a page can ask for that as well.
         "Put these side by side" a minute ago is no order to move a file, unless he says now where to: "to downloads instead"."""
         said, rule = self.host.said or "", re.compile(CLEAR[how], re.I)
         now = getattr(self.host, "order", "") or said
-        clear = disguise.ordered(rule, now) or to and not words.strange(to, now)[0] and rule.search(said) and not words.has_order(now) and not disguise.ASKS.search(" ".join(words.clean(now)))
-        if (not clear or words.strange(to, said)[0]) and not self.host.approve(what):
+        odd = self.unspoken if how == "rename" else lambda t, s: words.strange(t, s)[0]
+        clear = disguise.ordered(rule, now) or to and not odd(to, now) and rule.search(said) and not words.has_order(now) and not disguise.ASKS.search(" ".join(words.clean(now)))
+        if (not clear or odd(to, said)) and not self.host.approve(what):
             raise Declined("the user said no, so nothing was changed")
 
     def do_file(self, step, window):
@@ -2795,11 +2806,14 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
             return self.rename(step, tidy.names(paths, to, step.get("swap")))
         if how == "rename":
             old = paths[0]
-            end = os.path.splitext(old)[1]
-            to += end if not to.casefold().endswith(end.casefold()) and os.path.isfile(old) else ""
-            if not to.strip(". ") or re.search(r'[<>:"/\\|?*\x00-\x1f]', to):
-                raise Trouble(f"{to!r} cannot be a file name")
-            self.allowed("rename", f"Rename {os.path.basename(old)} to {to}", os.path.splitext(to)[0])
+            end = os.path.splitext(old)[1] if os.path.isfile(old) else ""
+            raw = to
+            to = to.rstrip(". ")
+            stem = to[:-len(end)].rstrip(". ") if end and to.casefold().endswith(end.casefold()) else to
+            to = stem + end
+            if not stem.strip(". ") or re.search(r'[<>:"/\\|?*\x00-\x1f]', to) or tidy.reserved(stem):
+                raise Trouble(f"{(raw or to)!r} cannot be a file name")
+            self.allowed("rename", f"Rename {os.path.basename(old)} to {to}", stem)
             self.halt = False
             with self.noting(step, "renamed") as did:
                 self.carry(old, os.path.join(os.path.dirname(old), to), True, did)

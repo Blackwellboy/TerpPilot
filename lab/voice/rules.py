@@ -2414,6 +2414,24 @@ def a_project_yes_is_for_one_waiting_question():
 def a_project_reply_waits_for_a_clear_yes():
     return project_reply("No.") and project_reply("Stop.")
 
+def rename_asks_when_short_or_prefix_word_differs():
+    import pc, shutil, system, tempfile
+    d = Path(tempfile.mkdtemp())
+    try:
+        f = d / "report.pdf"; f.write_text("x"); g = d / "Draft"; g.mkdir()
+        s = object.__new__(system.System); s.files, s.kept, s.home, s.halt, s.every = Fake(dirty=set()), dict(done=[]), None, False, []; s.save = lambda: None
+        def asks(path, order, to):
+            asked = []; s.found = [str(path)]; s.host = Fake(said=order, order=order, approve=lambda what, *a: asked.append(what) and False, terppilot=Fake(past=Fake(add=lambda *a, **k: None)))
+            try: s.do_file(dict(n=1, how="rename", to=to), None)
+            except (pc.Declined, pc.Trouble): pass
+            return bool(asked)
+        return (asks(f, "rename report to plan a", "plan_b") and asks(f, "rename report to plan", "plans")
+                and asks(f, "rename report to a", "b") and asks(g, "rename draft to v2.0", "v2.1")
+                and f.exists() and not (d / "plan_b.pdf").exists()
+                and not asks(f, "rename report to plan a", "plan_a") and (d / "plan_a.pdf").exists())
+    finally:
+        shutil.rmtree(d, True)
+
 bad = 0
 came = {}
 CALLS = (swallowed_answer_is_told_again, heard_answer_is_not_told_again, question_after_an_order_is_what_runs, words_after_a_pause_do_not_run_the_first_ones_again, order_is_pressed_once_with_the_real_planner, cancel_reaches_the_real_planner, new_order_ends_the_old_one, cancel_and_the_new_order_in_two_breaths, order_without_a_cancel_waits_its_turn)
@@ -2446,6 +2464,7 @@ TESTS += (a_spent_command_can_be_spoken_again,)
 TESTS += (live_feedback_is_not_a_job, live_feedback_without_a_local_preview, offline_steering_does_not_widen_consent, new_command_takes_the_hands)
 TESTS += (steering_replay_keeps_only_the_new_command, a_final_hint_belongs_only_to_the_task_that_heard_it)
 TESTS += (switch_during_a_slow_answer, live_switches_and_side_commands)
+TESTS += (rename_asks_when_short_or_prefix_word_differs,)
 TESTS = [f for f in TESTS if not HALF or ("Paint" in f.__code__.co_names) == (HALF == "paint")]
 TESTS = TESTS[int(HALF[-1]) - 1::2] if HALF[-1:].isdigit() else TESTS         # talk1 and talk2: every other one of them, because all of them together take longer than one test may
 if __name__ == "__main__":
