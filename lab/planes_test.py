@@ -30,10 +30,10 @@ sys.addaudithook(seen)
 
 
 class Models(BaseHTTPRequestHandler):
-    asked = []
+    asked, has = [], [dict(id="qwen"), dict(id="kokoro-tts")]
     def log_message(self, *_): pass
     def do_GET(self):
-        self.asked.append(("GET", self.path)); body = json.dumps(dict(data=[dict(id="qwen"), dict(id="kokoro-tts")])).encode()
+        self.asked.append(("GET", self.path)); body = json.dumps(dict(data=self.has)).encode()
         self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
     def do_POST(self):
         self.asked.append(("POST", self.path)); self.send_response(500); self.end_headers()
@@ -75,6 +75,9 @@ r = look('[brain]\nuse="local"\nmodel="qwen"\naddress="http://127.0.0.1:9/v1"\n[
 check("a server on this PC that is off: start it", r["Planner"].works == "if" and "nothing answers" in r["Planner"].seen and r["Starting it"].works == "yes", r)
 r = look(LOCAL.replace('"qwen"', '"other"') + '[voice]\nuse="local"')
 check("a server without the chosen model", r["Planner"].works == "if" and "does not have" in r["Planner"].seen, r["Planner"])
+for none in ([], [dict(id="nomic-embed-text")], None):
+    Models.has, had = none, Models.has; r = look(LOCAL + '[voice]\nuse="local"'); Models.has = had
+    check(f"a server that has {'only one for searching' if none else 'no model at all'} is not ready", (r["Planner"].works, r["Thinker"].works, r["Documents"].works) == ("if", "if", "if") and "does not have" in r["Planner"].seen, r["Planner"])
 r = look(LOCAL + '[voice]\nuse="local"', models=())
 check("no speech model on the disk: the command that gets it", r["Ears"].works == "if" and r["Ears"].fix == r".\install.cmd -Keep", r["Ears"])
 r = look(LOCAL + '[voice]\nuse="local"', models=("base.en",), switches=dict(language="de", wake=True))

@@ -7,6 +7,8 @@ no full stop he did not ask for. "Insert my address" puts in the text he saved u
   shape()    what he said, as it is written in that kind of place. Rules only: no word is added, and none is lost. Boxes of a form are in formboxes.py
   Styles     what he can say and click about it
 """
+import _winapi
+import hashlib
 import re
 import threading
 from pathlib import Path
@@ -277,19 +279,31 @@ class Kept:
     def __init__(self, path=None, clip=lambda: ""):
         self.path, self.clip, self.lock, self.stamp = path and Path(path), clip, threading.RLock(), None
         self.programs, self.texts, self.wrong, self.rule, self.writing = {}, {}, "", None, dict.fromkeys(WRITING, True)
+        self.digest, self.revision = None, object()
+        self.behind = False                     # the file is another one by now, and could not be read when it was last looked at
+
+    def there(self):
+        """Which file is there: when it was written, and how long it is. None: there is none."""
+        try:
+            s = self.path and self.path.stat()
+            return s and (s.st_mtime_ns, s.st_size)
+        except FileNotFoundError:
+            return None
 
     def look(self):
         """As it is now. A slip in the file costs him nothing: what was good before it still counts, and he is told where it is."""
         try:
-            s = self.path and self.path.stat()
-            stamp = s and (s.st_mtime_ns, s.st_size)
-        except OSError:
-            stamp = None
+            stamp = self.there()
+        except OSError:                         # Windows lets nobody near it right now. That is not the same as none
+            stamp = 0
         with self.lock:
-            if stamp == self.stamp:
+            self.behind = stamp == 0
+            if self.behind or stamp == self.stamp:
                 return self
             try:
-                d = tomllib.loads(self.path.read_text("utf-8-sig")) if stamp else {}
+                raw = self.path.read_bytes() if stamp else None
+                self.digest = hashlib.sha256(raw).digest() if stamp else None
+                d = tomllib.loads(raw.decode("utf-8-sig")) if stamp else {}
                 programs, texts, writing = d.get("programs", {}), d.get("texts", {}), d.get("writing", {})
                 if not isinstance(programs, dict) or not isinstance(texts, dict) or not isinstance(writing, dict):
                     raise ValueError("[programs], [writing] and [texts] stand in brackets")
@@ -299,25 +313,41 @@ class Kept:
                 self.writing = {n: writing.get(n) is not False for n in WRITING}
                 self.wrong = f"In dictation.toml I do not understand {', '.join(odd[:3])}" if odd else ""
             except OSError:                     # an editor has it open right now
+                self.behind = True
                 return self
             except ValueError as e:             # tomllib's own mistake is one, and so is a file in another writing
                 self.wrong = f"dictation.toml has a mistake: {e}"[:200]
-            self.stamp, self.rule = stamp, self.phrases()
+            self.stamp, self.rule, self.revision = stamp, self.phrases(), object()
         return self
 
-    def write(self, programs=None, texts=None, writing=None):
+    def write(self, programs=None, texts=None, writing=None, *, revision=None):
         with self.lock:
-            self.look()
+            behind, known = self.behind, self.stamp         # what is to be written was put together from what was known until then
+            if self.look().behind or behind:    # and without the texts in the file, those would be gone from it
+                raise Trouble("another program holds dictation.toml, so I could not read what is in it and left it as it is. Try it again in a moment")
             if self.wrong:                      # writing it anew would throw away what he wrote there
                 raise Trouble(f"{self.wrong}. Mend that first")
+            changed = Trouble("dictation.toml was changed at this very moment, so I left it as it is. Try it again")
+            if self.stamp != known or revision is not None and revision is not self.revision:             # an editor has just saved it, or is about to: it empties the file first
+                raise changed
+
+            def unchanged():                    # asked again each time while it waits for another program
+                if self.there() != known:
+                    raise changed
+                if known:
+                    # A save or sync can preserve the timestamp and length. Check
+                    # the bytes we parsed while Windows excludes other writers.
+                    handle = _winapi.CreateFile(str(self.path), 0x80000000, 1 | 4, 0, 3, 0, 0)
+                    try:
+                        if hashlib.sha256(self.path.read_bytes()).digest() != self.digest:
+                            self.stamp = 0      # retry must read even the same timestamp
+                            raise changed
+                    finally:
+                        _winapi.CloseHandle(handle)
             programs, texts = self.programs if programs is None else programs, self.texts if texts is None else texts
             writing = self.writing if writing is None else writing
             text = (HEAD + "\n[programs]\n" + "".join(f"{quoted(n)} = {quoted(v)}\n" for n, v in programs.items()) + "\n[writing]\n" + "".join(f"{n} = {str(v).lower()}\n" for n, v in writing.items()) + "\n[texts]\n" + "".join(f"{quoted(n)} = {quoted(v)}\n" for n, v in texts.items()))
-            try:
-                pc.keep(self.path, text)
-            except Trouble:                     # what he wanted saved does not stay behind in a half-finished file either
-                self.path.with_name(self.path.name + ".new").unlink(missing_ok=True)
-                raise
+            pc.keep(self.path, text, before_replace=unchanged)  # also removes its temporary file under the file lock
             self.stamp = 0
             self.look()
 
@@ -573,17 +603,21 @@ class Styles:
             text, where = system.selected(window) if system and window is not None else "", "nothing is marked here. Mark the text first, or copy it and say: save the clipboard as snippet, and the name"
         if not text.strip():
             raise Trouble(where)
-        old = kept.find(name)
-        if old and kept.texts[old] != text and not self.host.approve(f"Replace your saved text \u201c{old}\u201d", kept.texts[old][:200]):
+        with kept.lock:
+            old = kept.find(name)
+            original = kept.texts.get(old)
+        if old and original != text and not self.host.approve(f"Replace your saved text \u201c{old}\u201d", original[:200]):
             raise Trouble("the old one stays")
-        self.save(old or name, text)
+        self.save(old or name, text, expected=original)
         return f"Saved. Say insert {old or name}, and it is typed."
 
-    def save(self, name, text, was=None):
+    def save(self, name, text, was=None, *, expected=...):
         """was: what it was called before, "" for a new one. Without it, one of that name is replaced: he has said yes to that."""
         text = text.replace("\r\n", "\n").replace("\r", "\n").strip("\n").encode("utf-8", "ignore").decode()
         name = " ".join(name.split())[:40]
-        kept.look()                             # while he was asked he may have written in the file himself, and that stays
+        revision = kept.look().revision
+        if expected is not ... and kept.texts.get(name) != expected:
+            raise Trouble("That saved text changed while I was asking. Try it again.")
         if not text.strip() or len(squash(name)) < 3:
             raise Trouble("it needs a name of three letters or more, and a text")
         if len(text) > LONG or len(kept.texts) >= MOST and name not in kept.texts and not was:
@@ -593,28 +627,32 @@ class Styles:
         other = next((n for n in kept.texts if squash(n) == squash(name) and n != name and n != was), None)
         if other or was != name and was is not None and name in kept.texts:
             raise Trouble(f"there is one called {other or name} already")
-        self.change(texts={name if n == was else n: v for n, v in kept.texts.items()} | {name: text}, said=f"the saved text {name}")
+        self.change(revision, texts={name if n == was else n: v for n, v in kept.texts.items()} | {name: text}, said=f"the saved text {name}")
 
-    def change(self, said, **new):
+    def change(self, revision, said, **new):
         """One change of the file, and how it goes back."""
         before = {what: dict(getattr(kept, what)) for what in new}
-        kept.write(**new)
-        after = {what: dict(getattr(kept, what)) for what in new}
+        kept.write(**new, revision=revision)
 
         def undone():
-            if any(getattr(kept.look(), what) != x for what, x in after.items()):
+            current = kept.look().revision
+            if any(getattr(kept, what) != x for what, x in new.items()):
                 raise undo.Left("You changed that list since, so I left it.")
-            kept.write(**before)
+            kept.write(**before, revision=current)
             self.show()
         undo.note(self.host, "setting", said, undone)
         self.show()
 
     def drop(self, step, _=None):
-        name = self.named(step)
-        if not self.host.approve(f"Delete your saved text \u201c{name}\u201d", kept.texts[name][:200]):
+        with kept.lock:
+            name = self.named(step)
+            original = kept.texts[name]
+        if not self.host.approve(f"Delete your saved text \u201c{name}\u201d", original[:200]):
             raise Trouble("it stays")
-        kept.look()
-        self.change(texts={n: v for n, v in kept.texts.items() if n != name}, said=f"the saved text {name}")
+        revision = kept.look().revision
+        if kept.texts.get(name) != original:
+            raise Trouble("That saved text changed while I was asking. Try it again.")
+        self.change(revision, texts={n: v for n, v in kept.texts.items() if n != name}, said=f"the saved text {name}")
         return f"Deleted {name}."
 
     def list(self, *_):
@@ -631,7 +669,7 @@ class Styles:
             if not site and app + ".exe" in reflex.BROWSERS:
                 raise Trouble("there is no site in this tab")
             key = known[1] if known else site or app
-        self.change(programs=kept.programs | {key if key in GROUPS else self.key(key): way}, said=f"the style for {key}")
+        self.change(kept.revision, programs=kept.programs | {key if key in GROUPS else self.key(key): way}, said=f"the style for {key}")
         return f"Okay. When you dictate in {GROUPS[key][0].lower() if key in GROUPS else key}, I write it {'with ' * (way != 'plain')}{KINDS[way]}."
 
     def writing(self, step, _=None):
@@ -640,7 +678,7 @@ class Styles:
         if what not in WRITING or not isinstance(on, bool):
             raise Trouble("say what to switch: numbers, signs, lists or slips")
         if kept.writing[what] != on:
-            self.change(writing=kept.writing | {what: on}, said=f"how dictation writes {what}")
+            self.change(kept.revision, writing=kept.writing | {what: on}, said=f"how dictation writes {what}")
         return f"Okay. When you dictate, {SWITCHED[what][on]}."
 
     def how(self, step, window):
@@ -662,13 +700,13 @@ class Styles:
             if do == "save":
                 self.save(name, str(d.get("text") or ""), d.get("was") if d.get("was") in kept.texts else "")
             elif do == "remove" and name in kept.texts:
-                self.change(texts={n: v for n, v in kept.texts.items() if n != name}, said=f"the saved text {name}")
+                self.change(kept.revision, texts={n: v for n, v in kept.texts.items() if n != name}, said=f"the saved text {name}")
             elif do == "style" and d.get("way") in KINDS and flat(name):
-                self.change(programs=kept.programs | {name if name in GROUPS else self.key(self.called(name) or name): d["way"]}, said=f"the style for {name}")
+                self.change(kept.revision, programs=kept.programs | {name if name in GROUPS else self.key(self.called(name) or name): d["way"]}, said=f"the style for {name}")
             elif do == "writing" and name in WRITING and isinstance(d.get("on"), bool):
                 self.writing(dict(what=name, on=d["on"]))
             elif do == "unstyle":
-                self.change(programs={n: v for n, v in kept.programs.items() if n != name}, said=f"the style for {name}")
+                self.change(kept.revision, programs={n: v for n, v in kept.programs.items() if n != name}, said=f"the style for {name}")
             else:
                 self.show()
         except Trouble as e:
