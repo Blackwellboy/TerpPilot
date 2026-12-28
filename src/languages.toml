@@ -1109,6 +1109,7 @@ every = ["los {d}", "cada {d}", "todos los {d}"]
 [es.cards]          # what it asks a yes for, said with the question at the end and shown on the bar
 "Send to Hermes in T3 Code" = "Enviar a Hermes en T3 Code"
 "Send to Hermes Agent" = "Enviar a Hermes Agent"
+"Send to T3 Code" = "Enviar a T3 Code"
 "Start a Hermes thread in T3 Code" = "Iniciar un hilo con Hermes en T3 Code"
 "Start a chat in Hermes Agent" = "Iniciar un chat en Hermes Agent"
 "Stop Hermes in {}" = "Detener a Hermes en {}"
@@ -2042,6 +2043,7 @@ every = ["jeden {d}", "{d}s"]
 [de.cards]
 "Send to Hermes in T3 Code" = "An Hermes in T3 Code senden"
 "Send to Hermes Agent" = "An Hermes Agent senden"
+"Send to T3 Code" = "An T3 Code senden"
 "Start a Hermes thread in T3 Code" = "Einen Thread mit Hermes in T3 Code starten"
 "Start a chat in Hermes Agent" = "Einen Chat in Hermes Agent starten"
 "Stop Hermes in {}" = "Hermes in {} stoppen"
@@ -2974,6 +2976,7 @@ every = ["le {d}", "tous les {d}s", "chaque {d}"]
 [fr.cards]
 "Send to Hermes in T3 Code" = "Envoyer à Hermes dans T3 Code"
 "Send to Hermes Agent" = "Envoyer à Hermes Agent"
+"Send to T3 Code" = "Envoyer à T3 Code"
 "Start a Hermes thread in T3 Code" = "Démarrer un fil avec Hermes dans T3 Code"
 "Start a chat in Hermes Agent" = "Démarrer une conversation dans Hermes Agent"
 "Stop Hermes in {}" = "Arrêter Hermes dans {}"
@@ -3909,6 +3912,7 @@ every = ["toda {d}", "todas as {d}s", "todo {d}", "todos os {d}s"]
 [pt.cards]
 "Send to Hermes in T3 Code" = "Enviar para o Hermes no T3 Code"
 "Send to Hermes Agent" = "Enviar para o Hermes Agent"
+"Send to T3 Code" = "Enviar para o T3 Code"
 "Start a Hermes thread in T3 Code" = "Iniciar uma conversa com o Hermes no T3 Code"
 "Start a chat in Hermes Agent" = "Iniciar uma conversa no Hermes Agent"
 "Stop Hermes in {}" = "Parar o Hermes em {}"
@@ -4840,6 +4844,7 @@ every = ["ogni {d}", "tutti i {d}"]
 [it.cards]
 "Send to Hermes in T3 Code" = "Invia a Hermes in T3 Code"
 "Send to Hermes Agent" = "Invia a Hermes Agent"
+"Send to T3 Code" = "Invia a T3 Code"
 "Start a Hermes thread in T3 Code" = "Inizia una conversazione con Hermes in T3 Code"
 "Start a chat in Hermes Agent" = "Inizia una chat in Hermes Agent"
 "Stop Hermes in {}" = "Ferma Hermes in {}"
