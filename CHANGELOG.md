@@ -51,6 +51,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 ### Fixed
 
 - **"What changed since I last looked" keeps your inbox and a mail apart.** After you had opened a mail in Gmail, every mail in the inbox could be told as new.
+- **"That's wrong" goes back a field.** On the way through a form, "undo", "take that back" and "that's wrong" were typed into the next field. Now TerpPilot goes back to the field before. If something stands in the field you are at, it asks what it should say.
 - **What you look for in your own notes or mails is not typed into the page in front.** In English that was so already. Now it also holds for more places in German, Spanish, French, Portuguese and Italian, and for Polish, Turkish, Hindi and Chinese. "Busca contraseñas en Notas" went into the search box of the website you had open.
 - **A mistake in your setup file no longer moves you to Claude and ChatGPT.** Everything ran on your PC, `data/setup.toml` had a mistake when TerpPilot started, and one click in the settings wrote a new file with Claude's model and ChatGPT's voice. Now you are asked to choose the model first, and the voice stays on your PC.
 - **"マイクを切って" mutes your microphone.** "Turn the microphone off" ended the talk with TerpPilot in Japanese and left your microphone open in the call. In the other languages it muted it already.
