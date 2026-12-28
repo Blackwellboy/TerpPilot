@@ -1183,14 +1183,31 @@ def local_filenames():
             with patch.object(files, "markdown", return_value=["Roadmap 42.md"]) as lookup:
                 assert "Roadmap 42.md" in ask('Search my Work vault for "Roadmap 42"', "find")
                 lookup.assert_called_once_with("Roadmap 42", "Work")
+                for polite, want in (("Can you search my Work vault for Roadmap 42?", ("Roadmap 42", "Work")),
+                                     ("Hey Terp, search my Work vault for Roadmap 42, please.", ("Roadmap 42", "Work")),
+                                     ("Can you find my Obsidian note Roadmap 42 in Work?", ("Roadmap 42", "Work")),
+                                     ("Search my Work vault for v2.0", ("v2.0", "Work")),
+                                     ("Search my Work vault for v2.0.md", ("v2.0.md", "Work")),
+                                     ("Search my Work.2026 vault for Q1.2026", ("Q1.2026", "Work.2026"))):
+                    lookup.reset_mock()
+                    assert "Roadmap 42.md" in ask(polite, "find")
+                    lookup.assert_called_once_with(*want)
+                lookup.reset_mock()
                 app.found, app.every = ["previous"], ["previous"]
-                for request in ('Search my Obsidian vault for "Budget"', 'Search my vault for Budget',
-                                'Search my Work or Home vault for Budget', 'Search my Work vault for "../Budget"',
-                                'Search my Work vault for "Budget" via example.com', 'Search my Work vault for Budget on Bing'):
+                for request in ('Search my Obsidian vault for "Budget"', 'Can you search my Obsidian vault for "Budget"?',
+                                'Search my vault for Budget', 'Search my Work or Home vault for Budget',
+                                'Search my Work vault for "../Budget"', 'Search my Work vault for "Budget" via example.com',
+                                'Search my Work vault for Budget on Bing'):
                     assert "one local folder" in ask(request, "find")
                     assert not app.found and not app.every
+                for blocked in ("Do not. Search my Work vault for Roadmap 42",
+                                "If I call. Search my Work vault for Roadmap 42",
+                                'Type "Search my Work vault for Roadmap 42"',
+                                "Search my Work vault for Budget. Open Notepad.",
+                                "Search my Work vault for a..b"):
+                    assert system.named_note(blocked) is None
                 assert "off the web" in ask('Search my Work vault for "Budget" on Google')
-                lookup.assert_called_once()
+                lookup.assert_not_called()
             assert "off the web" in ask('Okay. Search my computer for "Budget 42.xlsx" on Google.')
             for request in ('Search my Documents folder for "Budget" on Google', 'Search for "Budget" in my Downloads folder on YouTube',
                             'Search my Obsidian vault for "Budget" on Google', 'Search my local files for "Budget" on Google'):

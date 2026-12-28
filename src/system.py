@@ -731,15 +731,26 @@ def under(path, folder):
 
 
 NOTE_LOOKUP = re.compile(r"(?:please )?(?:find|locate|look for|where is) (?:the |my |a )?(?:obsidian|markdown) note\b", re.I)
-VAULT_WORDS = re.compile(r'[\w-]+(?: [\w-]+)*(?:\.(?:md|markdown))?', re.I)
+NOTE_LEAD = re.compile(
+    r"^(?:(?:hey|hi|okay|ok|alright|all right|thanks|thank you|terp ?pilot|terp|please|just|now|uh|um|uhm|er|"
+    r"(?:can|could|would|will) you|i (?:want|need) you to)(?:[,.]?\s+))+", re.I)
+VAULT_WORDS = re.compile(r'[\w-]+(?:\.[\w-]+)*(?: [\w-]+(?:\.[\w-]+)*)*', re.I)
 VAULT_JOIN = re.compile(r'\b(?:and|or|then|on|in|using|via|with|from|to|for|across|through)\b', re.I)
+
+
+def vault_clause(text):
+    """Strip polite openings from a note lookup without accepting negations or other clauses."""
+    if not isinstance(text, str) or len(text) > 600:
+        return ""
+    return NOTE_LEAD.sub("", text.strip().replace("“", '"').replace("”", '"'))
 
 
 def named_note(text):
     """Only a request to locate a named Markdown file, never to read or act on it."""
-    if not isinstance(text, str) or len(text) > 600:
+    text = vault_clause(text)
+    if not text:
         return None
-    text = text.strip().replace("“", '"').replace("”", '"')
+    text = re.sub(r'(?<!\bfor)(?:,\s+|\s+)please([?.!]*)$', r'\1', text, flags=re.I)
     if vault := reflex.VAULT_SEARCH.match(text):
         # Only one named folder and one filename. "My Obsidian vault" is
         # not permission to guess which folder, even if one is named Obsidian.
@@ -2560,7 +2571,7 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         kind, where = str(step.get("kind") or ""), step.get("in")
         goal = getattr(getattr(self.host, "terppilot", None), "goal", "")
         note = named_note(goal)
-        vault = isinstance(goal, str) and reflex.VAULT_SEARCH.match(goal.strip())
+        vault = bool(reflex.VAULT_SEARCH.match(vault_clause(goal)))
         if note or vault or kind.casefold() == "markdown note":
             # Only the user's current request can supply a title and scope, never a planner step.
             if not (note or vault) or (self.host.said or "").partition(" user:")[0].strip() != goal.strip():
