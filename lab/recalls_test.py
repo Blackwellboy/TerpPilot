@@ -168,5 +168,34 @@ def real_run():
         x = r.l.run(first, None, 8, desktop, [], head=lambda known: told.pop(0) if len(told) > 1 else told[0]); check(f"{way}: one card, and it is gone", x and x["status"] == "done" and len(r.asked) == 1 and r.m.notes.all() == ["I own a boat"], (x, r.asked, r.l.order))
 
 
-asking(); forgetting(); whole_way(); learned(); panel(); round_two(); long_notes(); real_run()
+def short_and_numbers():
+    """Single-letter labels like plan A and dotted version numbers stay apart in both recall and forget."""
+    notes = ["My plan A is Berlin", "My plan B is Rome", "My plan is to buy a car", "My plan A is called Harbor", "My plan B is called Beacon", "My plan is called Lighthouse",
+             "My project v2.0 is due Monday", "My project v2.0.1 is due Friday", "My project v2 is archived", "My project v2.0 is called Orion", "My project v2.0.1 is called Vega", "My project v2.0 one year ago",
+             "My room 2 is blue", "My room 20 is red", "My room 2.1 is green", "My taxes for 2026 cost 500 dollars", "My taxes for 2025 cost 400 dollars"]
+    r = Room("short_num", *notes)
+    for said, want in (
+        ("What do you know about my plan A?", ["My plan A is Berlin", "My plan A is called Harbor"]),
+        ("What do you know about my plan B?", ["My plan B is Rome", "My plan B is called Beacon"]),
+        ("What have I told you about plan A?", ["My plan A is Berlin", "My plan A is called Harbor"]),
+        ("What is my plan A called?", ["My plan A is called Harbor"]),
+        ("What is my plan called?", ["My plan is called Lighthouse"]),
+        ("What do you know about my project v2.0?", ["My project v2.0 is due Monday", "My project v2.0 is called Orion", "My project v2.0 one year ago"]),
+        ("What do you know about my project v2.0.1?", ["My project v2.0.1 is due Friday", "My project v2.0.1 is called Vega"]),
+        ("What do you know about my project v2?", ["My project v2 is archived"]),
+        ("What is my project v2.0 called?", ["My project v2.0 is called Orion"]),
+        ("What do you know about my room 2?", ["My room 2 is blue"]),
+        ("What do you know about my room two?", ["My room 2 is blue"]),
+        ("What do you know about my 2026 taxes?", ["My taxes for 2026 cost 500 dollars"]),
+    ):
+        s = r.quick(said) or {}
+        check(f"exact topic: {said}", s.get("do") == "recall" and s.get("notes") == want, s)
+    r.yes = False
+    r.says("Forget everything about my plan A")
+    check("forget plan A shows only plan A notes", r.asked[-1][2] == ["My plan A is Berlin", "My plan A is called Harbor"], r.asked[-1])
+    r.says("Forget everything about my project v2.0")
+    check("forget project v2.0 shows only v2.0 notes", r.asked[-1][2] == ["My project v2.0 is due Monday", "My project v2.0 is called Orion", "My project v2.0 one year ago"], r.asked[-1])
+
+
+asking(); forgetting(); whole_way(); learned(); panel(); round_two(); long_notes(); real_run(); short_and_numbers()
 print(f"{good}/{good + bad}"); sys.exit(bool(bad))
