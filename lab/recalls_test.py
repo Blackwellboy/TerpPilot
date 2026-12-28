@@ -218,6 +218,10 @@ def short_and_numbers():
     for note, text in (("My plan A is Berlin", "Forget the note about my plan A"), ("My project v2.0 is due Monday", "Forget the note about my project v2.0"), ("My room 2 is blue", "Forget the note about my room two")):
         r = Room("same_label", note, "I like jazz"); r.says(text)
         check(f"{text}: that one goes", r.m.notes.all() == ["I like jazz"], (r.m.notes.all(), r.asked))
+    # two notes fit. The "a" of "a car" is no letter that tells them apart
+    for text, *notes in (("Forget the note about buying a car", "I am thinking of buying a car", "I am buying the car from Sam"), ("Forget the note about planning a trip", "We are planning a trip to Rome", "Mia is planning the trip with us")):
+        r = Room("two_fit", *notes); step = r.quick(text); r.says(text)
+        check(f"{text}: two fit, so the brain asks which", step is None and r.m.notes.all() == notes and not r.asked, (step, r.m.notes.all(), r.asked))
 
 
 asking(); forgetting(); whole_way(); learned(); panel(); round_two(); long_notes(); real_run(); short_and_numbers()
