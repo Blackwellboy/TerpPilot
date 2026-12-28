@@ -82,6 +82,17 @@ class PilotPromisesTest {
         assertEquals(listOf("Tried, not confirmed: Pressed Next"), result.steps)
     }
 
+    @Test fun `whoever goes by ear hears the names behind the numbers, and nothing keeps them`() = runBlocking {
+        val phone = FakePhone(listOf(next, Row(3, Kind.BUTTON, "Send to Mia")))
+        val seen = pilot(phone).run("Show numbers")
+        assertEquals("Which number?", seen.say)
+        assertFalse(seen.localOnly)
+        val heard = Pilot(phone, phone, { null }, { null }, { false }, byEar = { true }).run("Show numbers")
+        assertEquals("Which number? 1, Next. 2, Send to Mia.", heard.say)
+        assertTrue(heard.localOnly)
+        assertEquals("" to "Which number?", heard.aloud to heard.english)
+    }
+
     @Test fun `closing words on the first step of a longer request finish nothing`() = runBlocking {
         val open = """{"do":"open","app":"Contacts","say":"Opened Contacts."}"""
         val wifi = """{"do":"settings","page":"wifi","say":"Wi-Fi is on."}"""

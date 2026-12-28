@@ -251,6 +251,8 @@ class History(private val store: Store, private val now: () -> Long = System::cu
         }.toString())
     }
 
+    internal fun canKeep(entry: Entry) = entry.safe()
+
     private fun Entry.safe() =
         listOf(said, told, brain).none(secret::containsMatchIn) && steps.none(secret::containsMatchIn)
 }

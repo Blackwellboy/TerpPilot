@@ -1,5 +1,6 @@
 package terp.core
 
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
@@ -118,5 +119,39 @@ class ApprovalPolicyTest {
         assertTrue(line.json in prepared.request)
         assertFalse(line in prepared.request)
         assertTrue(phone.did.isEmpty() && phone.served.isEmpty())
+    }
+
+    @Test fun `the card for sending cannot answer the next question about deleting`() = runBlocking {
+        val phone = screen("Send")
+        val silent = object : Ears, Voice {
+            override suspend fun listen(onPartial: (String) -> Unit, onLevel: (Float) -> Unit) = error("Unexpected listen")
+            override fun finish() {}
+            override suspend fun speak(text: String) = error("Unexpected speech")
+            override fun hush() {}
+        }
+        val store = MemoryStore()
+        val settings = Settings(store).apply { all = all.copy(speaks = false) }
+        withTimeout(6000) {
+            val session = Session(this, silent, silent, History(store), settings) { ask, show ->
+                Pilot(phone, phone, { null }, { null }, ask, show)
+            }
+            try {
+                session.say("press send")
+                val first = session.view.first { it.mode == View.Mode.ASKING }.question!!
+                session.answer(first, true)
+                assertEquals(Status.DONE, session.view.first { it.mode == View.Mode.DONE }.outcome!!.status)
+                phone.rows = listOf(Row(1, Kind.BUTTON, "Delete"))
+                session.say("press delete")
+                val second = session.view.first { it.mode == View.Mode.ASKING }.question!!
+                assertTrue("Send" in first && "Delete" in second)
+                session.answer(first, true)
+                assertSame(second, session.view.value.question)
+                session.answer(second, false)
+                assertEquals(Status.DECLINED, session.view.first { it.mode == View.Mode.DONE }.outcome!!.status)
+                assertEquals(listOf("press Send"), phone.did)
+            } finally {
+                session.stop()
+            }
+        }
     }
 }

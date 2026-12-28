@@ -1,6 +1,9 @@
 package terp.core
 
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -114,6 +117,34 @@ class RoundNineWordsTest(private val name: String, private val wanted: Boolean, 
             val phone = FakePhone().apply { onServe = { "Done." } }
             Pilot(phone, phone, { null }, { null }, { false }).run(said)
             phone.served
+        }
+
+        /** Does the whole sentence get to the phone or the brain, if it is heard word by word, or typed? */
+        private fun spoken(said: String, aloud: Boolean = true): Boolean = runBlocking {
+            val asked = mutableListOf<String>()
+            val brain = object : Brain {
+                override val name = "Prepared"
+                override val room = 9000
+                override suspend fun ask(text: String, picture: ByteArray?, onText: (String) -> Unit) = """{"do":"fail","say":"No."}""".also { asked += text; onText(it) }
+                override fun fresh() {}
+            }
+            val ears = object : Ears, Voice {
+                override suspend fun listen(onPartial: (String) -> Unit, onLevel: (Float) -> Unit): String {
+                    val words = said.split(' ')
+                    for (n in 1..words.size) { onPartial(words.take(n).joinToString(" ")); delay(1) }
+                    return said
+                }
+                override fun finish() {}
+                override suspend fun speak(text: String) {}
+                override fun hush() {}
+            }
+            val phone = FakePhone(listOf(button("Next"))).apply { onServe = { "Done." } }
+            val store = MemoryStore()
+            val session = Session(this, ears, ears, History(store), Settings(store)) { ask, emit -> Pilot(phone, phone, { brain }, { brain }, ask, emit) }
+            if (aloud) session.talk() else session.say(said)
+            val end = withTimeout(5000) { session.view.first { it.mode == View.Mode.DONE } }
+            session.stop()
+            end.heard == said && (asked.isNotEmpty() || phone.served.isNotEmpty() || phone.did.isNotEmpty())
         }
 
         @JvmStatic
@@ -523,6 +554,19 @@ class RoundNineWordsTest(private val name: String, private val wanted: Boolean, 
             table("stops the work", true, over) { Later.kind(it) == Later.Kind.STOP }
             table("ends the open question", true, over) { Later.kind(it) == Later.Kind.STOP || Trust.answer(it) == false }
             table("is never a yes", false, "$over    yes, forget it\n                ok, forget about it then") { Trust.answer(it) == true }
+            table("is no request of its own", true, "stop\nnever mind\nforget it\nforget about it\nno, forget it\nnever mind, forget it\nactually, forget it") { !spoken(it) && !spoken(it, aloud = false) }
+            // Android tells what it heard word by word. "Stop" is not the end of "stop the music".
+            table("heard to its end", true, """
+                scroll down
+                open my calendar
+                stop the music
+                cancel the pasta timer
+                cancel my appointment on Friday
+                never mind the typo, send it
+                stop the timer and set a new one for 5 minutes
+                para mañana pon una alarma a las siete
+                forget it, call Mia instead
+            """) { spoken(it) }
             table("does not stop", false, """
                 forget it, call Mia instead
                 forget the milk, add bread
@@ -759,6 +803,22 @@ class RoundNineWordsTest(private val name: String, private val wanted: Boolean, 
             case("a yes is not for a timer of another name", false) { sent(texts("Pasta 4:59"), texts("Eggs 4:58")) }
             case("a yes is not for a page with one line more", false) { sent(texts("4:59"), texts("4:58", "Also to: Tom")) }
             case("a yes is not for another amount", false) { sent(texts("4:59", "Total 12.50"), texts("4:58", "Total 13.50")) }
+
+            /** The new timer of [length] seconds, 3 seconds after it was asked for, beside [old] ones. */
+            fun newOne(length: Int, before: String, after: String, old: List<Countdown.Other> = emptyList()) =
+                fun(): Boolean {
+                    fun times(line: String) = Countdown.times(line.split(" | ").mapIndexed { i, text -> Row(i, Kind.TEXT, text) })
+                    return Countdown.runs(times(before), times(after), 1000, length, 3000, 10_000, old)
+                }
+            fun ran(before: String, after: String) =
+                Countdown.others(Countdown.times(listOf(Row(1, Kind.TEXT, before))), Countdown.times(listOf(Row(1, Kind.TEXT, after))), 0, 1000)
+            case("the second timer of two runs", true, newOne(600, "Eggs | 4:40 | Pasta | 9:57", "Eggs | 4:39 | Pasta | 9:56"))
+            case("only the first timer of two runs", false, newOne(600, "Eggs | 4:40", "Eggs | 4:39"))
+            case("only the first timer of two runs, the second one waits", false, newOne(600, "Eggs | 4:40 | Pasta | 10:00", "Eggs | 4:39 | Pasta | 10:00"))
+            case("a second timer of the same length runs", true, newOne(300, "4:47 | 4:57", "4:46 | 4:56", ran("4:57", "4:56")))
+            case("a second timer of the same length does not run", false, newOne(300, "4:47", "4:46", ran("4:57", "4:56")))
+            case("a second timer in words runs", true, newOne(600, "4 minutes 40 seconds | 9 minutes 57 seconds", "4 minutes 39 seconds | 9 minutes 56 seconds"))
+            case("the second timer passes the hour", true, newOne(3601, "4:40 | 1:00:00", "4:39 | 59:59"))
 
             val names = map { it[0] as String }
             check(names.size == names.toSet().size) { "Twice: " + names.groupBy { it }.filterValues { it.size > 1 }.keys }

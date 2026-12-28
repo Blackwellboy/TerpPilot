@@ -87,6 +87,12 @@ For longer requests you can use your own server, or a provider such as OpenAI, O
 
 An address without encryption only works in your own network, and a key only goes over an encrypted connection or to a server on the phone itself. A redirect to a different server is refused.
 
+## Following the conversation
+
+You can say "show numbers" and then choose a number in your next turn. A saved routine stops if one of its steps fails or you say no.
+
+A spoken yes is for the current question only, and a typed one never counts. The app has to supply a voice on the phone itself for reading questions aloud. "Stop" ends the work and takes the numbers away. Previews of notifications stay out of history and out of later requests.
+
 ## The files
 
 | File in `core/src/main/kotlin/terp/core/` | |
@@ -106,6 +112,8 @@ An address without encryption only works in your own network, and a key only goe
 | `ReflexLanguages.kt`, `ReflexAmounts.kt`, `ReflexNumbers.kt` | The same in German, Spanish, French, Portuguese and Italian |
 | `ReflexWords.kt`, `ReflexWordsTable.kt` | And in 15 more languages |
 | `Answers.kt` | Short answers to its own questions, such as "phone volume" or "number three", in all 21 languages |
+| `Session.kt` | One conversation: listening, speaking, answering a question and following up |
+| `Pages.kt` | Cutting a long question into pages for a small screen |
 | `Pilot.kt` | Works through a request. Start here for the longer ones |
 | `Later.kt`, `Asks.kt` | What you say while it works, and requests that only ask something |
 | `Describe.kt` | The screen as a list for the model, and what counts as proof |
@@ -131,7 +139,6 @@ It looks for private words, builds `core` and runs its tests. The first run down
 
 ## What comes next
 
-1. The rest of `core/`, a part at a time: the conversation itself.
-2. The app itself, once it has proved itself on a real phone.
+The app itself, once it has proved itself on a real phone.
 
 Google Play doesn't allow an app that plans and acts by itself through Accessibility. So it will be an APK to download here.

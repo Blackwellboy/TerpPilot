@@ -61,10 +61,18 @@ data class Line(val key: Template, val args: List<Any> = emptyList()) {
     }
 
     enum class Key(override val english: String, override val kinds: String = "", override val one: String = "") : Template {
-        // General replies
+        // Session
+        HEAR_FAILED("I could not hear you. Try typing instead."),
         REFUSE_SIGN_IN("I cannot handle sign-in details."),
+        SAY_YES_LAST_PAGE("Please say yes when you are on the last page."),
+        HEARD_WORDS("I heard “%1\$s”.", "s"),
+        NEED_YES_NO("I still need your yes or no."),
+        COULD_NOT_TAKE_IN("I could not take that in. Please say it again when I am done."),
         SOMETHING_WENT_WRONG("Something went wrong. Please check the phone."),
         STOPPED("Stopped."),
+        HISTORY_SAVE_FAILED("I could not save the history."),
+        DONE_BEFORE_FINISHED("I was done before you finished speaking. Please say it again."),
+        SPEAK_FAILED("I could not speak. Please check the voice settings."),
 
         // Pilot, Later and Asks
         BUSY("I am still working on the last request."),

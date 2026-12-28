@@ -21,6 +21,8 @@ class Pilot(
     private val now: () -> Long = System::currentTimeMillis,
     private val says: (Line) -> String = Line::toString,
     private val closed: Closed? = null,
+    /** Somebody goes by ear and can't see the numbers on the screen. */
+    private val byEar: () -> Boolean = { false },
 ) {
     private val running = AtomicReference<Job?>()
     // Talk is supplied by the caller and can be replayed. A cancelled question
@@ -388,9 +390,14 @@ class Pilot(
                         it.enabled && !it.secret && (it.kind.pressable || it.kind.holdsText)
                     }
                     if (page.partial || rows.isEmpty()) throw Trouble(Line(Line.Key.NO_CONTROLS_TO_NUMBER))
+                    // Whoever goes by ear needs longer than the eye, also for a few.
                     choice = Choice(page, rows, now() + 60000)
                     emit(Event.Numbers(rows.map { it.box }))
-                    return finish(Status.ASK, Line(Line.Key.WHICH_NUMBER))
+                    val which = Line(Line.Key.WHICH_NUMBER)
+                    if (!byEar()) return finish(Status.ASK, which)
+                    // The numbers are only drawn. What stands on the screen is told here and kept nowhere.
+                    val names = rows.take(9).mapIndexed { i, row -> "${i + 1}, ${row.label.flat}." }.joinToString(" ")
+                    return finish(Status.ASK, says(which) + " " + names, "", which.toString()).copy(localOnly = true)
                 }
                 is Move.Do -> try {
                     for (step in move.steps) act(step)

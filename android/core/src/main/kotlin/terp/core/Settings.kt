@@ -4,7 +4,7 @@ import java.util.zip.CRC32
 import kotlinx.serialization.json.*
 import terp.core.brains.AddressBrain
 
-/** What the user chose. A key is never in here. */
+/** What the user chose. A key is never in here: only [Keys] has it. */
 class Settings(private val store: Store) {
     enum class BrainKind { NONE, ADDRESS, ANTHROPIC }
     data class All(
@@ -120,3 +120,9 @@ private fun <T> decodeSaved(saved: String?, missing: T, damaged: T, checked: Boo
         decode(Json.parseToJsonElement(body))
     }
 } catch (_: Exception) { damaged } catch (_: StackOverflowError) { damaged }
+
+/** Where a key is kept. The app encrypts it with a key that never leaves the phone's own key store. */
+interface Keys {
+    fun get(name: String): String?
+    fun set(name: String, key: String?)
+}

@@ -237,6 +237,10 @@ internal class Later(private val goal: String) {
             "ok|okay|yes|alright|all right|right|good|great|fine|perfect|nice|cool|thanks|thank you|mhm|uh huh|got it|i see|um|uh|hmm?|oh|well|" +
             "ja|gut|genau|passt|super|danke|sí|vale|bueno|gracias|oui|bien|d'accord|merci|sim|tá bom|obrigad[oa]|sì|bene|va bene|certo|grazie)" + AFTER)
 
+        private val dropped = rule(FORGET)
+        /** "Forget it", "actually, forget it". With nothing running it is no request either. */
+        internal fun forgets(said: String) = said.length <= 80 && dropped.matches(plain(said))
+
         internal fun kind(said: String): Kind {
             val s = plain(said).let { if (it.length > 80) it else twice.replace(it, "$1") }
             return when {

@@ -1,12 +1,16 @@
 package terp.core
 
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
 import org.junit.Assert.*
 import org.junit.Test
 import terp.core.Event.Hold.Action
 import terp.core.Line.Key
+import terp.core.View.Mode
 import terp.core.brains.AddressBrain
 
+/** Core localization contract: Line formatting, says routing, untranslated comparison/identity, action enum, and model-prompt invariance. */
 class LineTest {
     private class StubBrain(vararg val replies: String) : Brain {
         override val name = "Stub"
@@ -17,6 +21,42 @@ class LineTest {
         override suspend fun ask(text: String, picture: ByteArray?, onText: (String) -> Unit): String {
             prompts += text
             return replies.getOrElse(prompts.lastIndex) { "" }.also(onText)
+        }
+    }
+
+    private class PretendAudio : Ears, Voice {
+        val listening = Channel<CompletableDeferred<String>>(Channel.UNLIMITED)
+        val spoken = Channel<String>(Channel.UNLIMITED)
+        var hearError: Exception? = null
+        var speakError: Exception? = null
+        override suspend fun listen(onPartial: (String) -> Unit, onLevel: (Float) -> Unit): String {
+            hearError?.let { throw it }
+            return CompletableDeferred<String>().also { listening.send(it) }.await()
+        }
+        override fun finish() {}
+        override suspend fun speak(text: String) {
+            speakError?.let { throw it }
+            spoken.send(text)
+        }
+        override suspend fun ask(text: String) = speak(text)
+        override fun hush() {}
+    }
+
+    private fun runSession(
+        phone: FakePhone,
+        brain: Brain? = null,
+        speaks: Boolean = false,
+        says: (Line) -> String = Line::toString,
+        sound: PretendAudio = PretendAudio(),
+        test: suspend Session.(PretendAudio) -> Unit,
+    ) = runBlocking {
+        val store = MemoryStore()
+        val settings = Settings(store).apply { all = all.copy(speaks = speaks, language = "en") }
+        withTimeout(6000) {
+            val session = Session(this, sound, sound, History(store) { 500_000L }, settings, { 500_000L }, says) { ask, emit ->
+                Pilot(phone, phone, { brain }, { brain }, ask, emit, says = says)
+            }
+            try { session.test(sound) } finally { session.stop() }
         }
     }
 
@@ -102,6 +142,53 @@ class LineTest {
         val asked = Asked(Asked.Deed.SEND, "Send", Asked.App("WhatsApp", "com.whatsapp"), unknown = setOf(Asked.Part.WHO))
         assertEquals("I cannot see who this goes to. Please check in WhatsApp and press “Send” there yourself.", asked.byHand)
         assertEquals("T:ASKED_WHO_TO() T:ASKED_CHECK_APP_PRESS(WhatsApp,Send)", asked.byHand(tagged))
+
+        // Session + Pilot: Event.Did, Event.Hold, spoken question, View.answer, Outcome.say/.aloud, Trouble/Down, and verbatim model output
+        val phone = FakePhone(
+            listOf(Row(1, Kind.TEXT, "Priya", code = "toolbar_title"), Row(2, Kind.FIELD, "Message", "On my way"), Row(3, Kind.BUTTON, "Send")),
+            "WhatsApp", "com.whatsapp",
+        )
+        val brain = StubBrain("""{"do":"answer","say":"Priya said five o'clock."}""")
+        val sound = PretendAudio()
+        runSession(phone, brain, speaks = true, says = tagged, sound = sound) { audio ->
+            // Model-generated answer comes through verbatim
+            say("what time did Priya say")
+            val ans = view.first { it.mode == Mode.DONE }.outcome!!
+            assertEquals("Priya said five o'clock.", ans.say)
+            assertEquals("Priya said five o'clock.", audio.spoken.receive())
+
+            // Approval question, Event.Did, spoken lines, View.answer all go through says
+            say("press send")
+            val q = view.first { it.mode == Mode.ASKING }.question!!
+            assertTrue(q, q.startsWith("T:GATE_PRESS("))
+            assertTrue("WhatsApp" in q && "Priya" in q && "On my way" in q)
+            assertEquals(q, audio.spoken.receive())
+            delay(40)
+
+            // SAY_YES_LAST_PAGE via View.answer
+            pages(q, Shown(2))
+            talk(q)
+            audio.listening.receive().complete("yes")
+            val notice = view.first { it.answer.isNotBlank() }.answer
+            assertEquals("T:SAY_YES_LAST_PAGE()", notice)
+
+            // Approve on last page
+            pages(q, Shown(2).next())
+            answer(q, true)
+            val done = view.first { it.mode == Mode.DONE }.outcome!!
+            assertEquals(Status.DONE, done.status)
+            assertEquals("T:STEP_PRESSED(Send)", done.say)
+            assertEquals(done.say, done.aloud)
+            assertEquals(listOf("T:STEP_PRESSED(Send)"), done.steps)
+            assertEquals(done.say, audio.spoken.receive())
+
+            // Down error from ears flows through says
+            audio.hearError = Down(Line(Key.BRAIN_TIMEOUT))
+            talk(null)
+            val err = view.first { it.mode == Mode.DONE && it.outcome?.status == Status.ERROR }.outcome!!
+            assertEquals("T:BRAIN_TIMEOUT()", err.say)
+            assertEquals(Key.BRAIN_TIMEOUT.english, err.english)
+        }
     }
 
     @Test fun `before and after yes comparison and question identity never use shown text`() {
@@ -129,6 +216,23 @@ class LineTest {
         assertEquals(2, holds.size)
         assertEquals(listOf(false, true), holds.map { it.again })
         assertEquals(listOf(listOf(Asked.Who("Priya")), listOf(Asked.Who("Mia"))), holds.map { it.asked!!.to })
+
+        // In Session, two cards with identical rendered text still have distinct identity
+        val phone2 = FakePhone(listOf(to, msg, send), "Chats", "example.chats")
+        runSession(phone2, says = constantSays) {
+            say("press send")
+            val first = view.first { it.mode == Mode.ASKING && !it.again }.question!!
+            phone2.replace(to.copy(label = "Mia"))
+            answer(first, true)
+            val second = view.first { it.mode == Mode.ASKING && it.again }.question!!
+            assertNotSame(first, second)
+            // Answering the stale first card does nothing
+            answer(first, true)
+            assertSame(second, view.value.question)
+            assertTrue(phone2.did.isEmpty())
+            answer(second, false)
+            assertEquals(Status.DECLINED, view.first { it.mode == Mode.DONE }.outcome!!.status)
+        }
     }
 
     @Test fun `approval card action enum is explicit on Event Hold and View across languages`() {
@@ -174,5 +278,60 @@ class LineTest {
         assertEquals(Action.KEEP, holdFor(emptyList(), Step("do" to "routine", "name" to "morning", "goals" to listOf("open clock"))).action)
         assertEquals(Action.TURN_ON, holdFor(listOf(Row(1, Kind.CHECKBOX, "Share location", selected = false)), Step("do" to "click", "id" to 1)).action)
         assertEquals(Action.TURN_OFF, holdFor(listOf(Row(1, Kind.CHECKBOX, "Share location", selected = true)), Step("do" to "click", "id" to 1)).action)
+
+        // View.action is set while ASKING and reset to NONE once released/done
+        val phone = FakePhone(listOf(Row(1, Kind.BUTTON, "Send"), toPriya, body), "WhatsApp", "com.whatsapp")
+        runSession(phone) {
+            assertEquals(Action.NONE, view.value.action)
+            say("press send")
+            val q = view.first { it.mode == Mode.ASKING }.question!!
+            assertEquals(Action.SEND, view.value.action)
+            answer(q, false)
+            view.first { it.mode == Mode.DONE }
+            assertEquals(Action.NONE, view.value.action)
+        }
+    }
+
+    @Test fun `prompts sent to a model are identical letter for letter regardless of language`() {
+        fun capture(says: (Line) -> String): Pair<List<String>, List<String>> {
+            val field = Row(1, Kind.FIELD, "Message", "", box = Box(20, 400, 800, 500))
+            val send = Row(2, Kind.BUTTON, "Send", box = Box(820, 400, 1000, 500))
+            val to = Row(3, Kind.TEXT, "Tom", code = "toolbar_title", box = Box(20, 100, 800, 180))
+            val phone = FakePhone(listOf(to, field, send), "Messages", "example.messages")
+            phone.onPress = {
+                if (it.id == 2) phone.rows = listOf(to, Row(4, Kind.TEXT, "Sent"))
+            }
+            val brain = StubBrain(
+                // Turn 1 of request 1: invalid step triggers repair -> "Stopped at this problem"
+                """{"do":"set","id":1,"value":"Hi Tom"}{"do":"click","id":999}""",
+                // Turn 2 of request 1: clicks Send and finishes with empty say -> localized core result
+                """{"do":"click","id":2}{"do":"done","expect":[{"shows":"Sent"}]}""",
+                // Request 2 (read-only question): gets Recent talk from request 1 + Asks rule
+                """{"do":"answer","say":"It says Sent."}""",
+            )
+            val seenOutcomes = mutableListOf<String>()
+            runSession(phone, brain, says = says) {
+                say("tell Tom Hi Tom")
+                val q = view.first { it.mode == Mode.ASKING }.question!!
+                answer(q, true)
+                seenOutcomes += view.first { it.mode == Mode.DONE }.outcome!!.say
+
+                say("what does the screen say")
+                seenOutcomes += view.first { it.mode == Mode.DONE && it.outcome!!.say == "It says Sent." }.outcome!!.say
+            }
+            return brain.prompts.toList() to seenOutcomes
+        }
+
+        val (enPrompts, enOut) = capture(Line::toString)
+        val (otherPrompts, otherOut) = capture { l -> "JA[${l.key.name}:${l.args.joinToString(",")}]" }
+
+        assertEquals(3, enPrompts.size)
+        assertEquals(enPrompts, otherPrompts)
+        assertTrue(enPrompts[1].contains("Already performed, do not repeat"))
+        assertTrue(enPrompts[1].contains("Stopped at this problem"))
+        assertTrue(enPrompts[2].contains("Recent talk"))
+        assertTrue(enPrompts[2].contains("Wrote text") || enPrompts[2].contains("Pressed"))
+        assertNotEquals(enOut[0], otherOut[0])
+        assertEquals("It says Sent.", otherOut[1])
     }
 }
