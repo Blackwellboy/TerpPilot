@@ -51,6 +51,7 @@ ENDINGS = frozenset(("look", "see", "done", "ask", "fail", "answer", "think"))
 NEEDS = {"set": "value", "type": "text", "replace": "text", "key": "keys", "menu": "path"}
 
 VOLUME_QUESTION = "Which volume should I change? Say the field name or system volume."
+REPEAT_NUMBER = "That edit was cancelled. Please say the field name and number together."
 OFTEN = re.compile(r"\b(?:twice|thrice|times|again|double)\b", re.I)
 
 
@@ -398,6 +399,8 @@ class Pilot:
         self._open_question = self._replying = False                # the last job ended with a question of ours, and this one may be the answer
         self._local_question = self._local_goal = False
         self._number_question = self._number_goal = None
+        self._numeric_edits = []
+        self._number_epoch = 0
         self._number_reply = ""
         self._site_question = None
         self._last_open: tuple[float, Opened, object] | None = None
@@ -532,7 +535,7 @@ class Pilot:
         if not self.guest and status != "stopped" and not (status in ("error", "unproven", "fail") and self._replying):
             self._open_question = status == "ask" and expect_reply and not self._choice
             self._local_question = self._open_question and self._local_goal
-            self._number_question = self._number_goal if self._open_question else None
+            self._number_question = (self._number_goal, self._number_epoch) if self._open_question and self._number_goal else None
             self._site_question = None
         ms = int(1000 * (time.monotonic() - self.started - self.waited))
         return Told(status, say, list(self.steps), ms, self.used_model, aloud and bool(say), undo, voice, withheld=self._withheld)
@@ -569,9 +572,14 @@ class Pilot:
         # Keep only the destination restriction across a clarification, never a permission.
         self._local_goal = self._replying and self._local_question
         self._number_goal = fields.number_field(goal) if self._direct else None
+        self._numeric_edits = fields.numeric_edits(goal) if self._direct else []
+        self._number_epoch = epoch
         self._number_reply = ""
-        if self._direct and not self._number_goal and self._replying and self._number_question:
-            self._number_goal, self._number_reply = self._number_question, goal
+        # Stop drops references even while idle. Never renew the original edit
+        # from a field name alone, even when a retry sees the old conversation.
+        if self._direct and not self._number_goal and not self._numeric_edits and self._number_question and (self._replying or self._number_question[1] != epoch):
+            self._number_goal, self._number_epoch = self._number_question
+            self._number_reply = goal
         current = chess_game.current_report(goal) if self._direct and not typing else None
         after = chess_game.after_report(current or goal) if self._direct and not typing else None
         if (after or current) and quick:
@@ -821,9 +829,11 @@ class Pilot:
             if found is not None and quick and any(s.act in ("remember", "routine", "private", "forget", "chrome tab") or
                                                    s.act == "pc" and s.get("act") == "new tab" for s in found):
                 return None                                         # half a sentence is not kept
-            if found and len(found) == 1 and (route := self._volume_route(found[0])) in ("ask", "field"):
+            if found and len(found) == 1 and (route := self._volume_route(found[0])) in ("ask", "field", "cancelled"):
                 if quick:
                     return None
+                if route == "cancelled":
+                    return self._finish("ask", REPEAT_NUMBER)
                 if route == "ask":
                     return self._finish("ask", VOLUME_QUESTION)
                 found = None  # The planner can propose the single field. It must still match at dispatch.
@@ -1139,7 +1149,11 @@ class Pilot:
         """Don't take the system shortcut when the request could be about a visible field."""
         if step.act != "pc" or step.get("act") != "volume" or step.get("app") or step.get("to") is None:
             return ""
+        if self._numeric_edits:
+            return "ask"
         name = self._number_reply or (self._number_goal[0] if self._number_goal else "")
+        if self._number_reply and self._number_epoch != self._open_epoch:
+            return "cancelled"
         if re.fullmatch(r"(?:the |my )?(?:computer|pc|laptop|machine|system)(?:'s)? (?:volume|sound)[.!]?", flat(name), re.I):
             return "system"
         if self._number_reply or name and name.casefold() not in ("volume", "sound"):
@@ -1719,11 +1733,19 @@ class Pilot:
             target = batch.target(s, s.focused())
         # A reply can also start a new task. Only carry the restriction to a numeric write.
         number = self._number_goal if act in ("set", "type") else None
+        edits = self._numeric_edits if act in ("set", "type") else None
         if number and self._number_reply and not re.fullmatch(r"[+-]?\d+(?:[.,]\d+)?\s*%?", str(step[need]).strip()):
             number = None
-        if number:
+        def matches(box):
+            if edits:
+                return fields.matches_edits(s, box, edits, str(step[need]))
+            return fields.matches_number(s, box, number, self._number_reply, str(step[need]))
+
+        if number or edits:
+            if self._number_epoch != self._open_epoch:
+                raise FieldQuestion(REPEAT_NUMBER)
             number_box = s.focused() if act == "type" else row_of(s, step.id)
-            if not fields.matches_number(s, number_box, number, self._number_reply):
+            if not matches(number_box):
                 raise FieldQuestion
         if act in ("click", "set", "mark"):
             row = row_of(s, step.id)
@@ -1923,12 +1945,12 @@ class Pilot:
             if batch.target(s, current) != target or batch.read(s) != batch.current:
                 raise Unsure("The count or the control changed before I could press it")
             self._require_front(batch.window)
-        if number:
+        if number or edits:
             # Both the planner and the highlight may outlast the original row.
             if not self._reads(s) or not self._in_front(s, confirmed=True):
                 raise FieldQuestion
             current = s.focused() if act == "type" else row_of(s, step.id)
-            if current != number_box or not fields.matches_number(s, current, number, self._number_reply):
+            if current != number_box or not matches(current):
                 raise FieldQuestion
             if act == "set":
                 row = current
@@ -3353,8 +3375,8 @@ class Pilot:
                     continue
                 try:
                     a = step.act
-                    if self._number_goal and self._volume_route(step) in ("ask", "field"):
-                        return self._finish("ask", VOLUME_QUESTION)
+                    if (self._number_goal or self._numeric_edits) and (route := self._volume_route(step)) in ("ask", "field", "cancelled"):
+                        return self._finish("ask", REPEAT_NUMBER if route == "cancelled" else VOLUME_QUESTION)
                     if self._local_goal:
                         # A planner cannot turn a local lookup into a web query.
                         # Check each step, since opening a window changes the target.
@@ -3480,8 +3502,8 @@ class Pilot:
                         trouble = f"this could not be read, or it broke off: {quote(cut(a[11:], 90))}. Write that step again, whole, and an ending as the last line"
                     else:
                         trouble = f"unknown step {quote(cut(a, 90))}"
-                except FieldQuestion:
-                    return self._finish("ask", "Which field should I change? Please give its full name.")
+                except FieldQuestion as e:
+                    return self._finish("ask", str(e) or "Which field should I change? Please give its full name.")
                 except RetryDeclined:
                     return self._finish("declined", "Okay, I didn't press Save again. The app said the change wasn't saved.")
                 except Declined as d:

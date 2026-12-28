@@ -81,6 +81,42 @@ function bar(voice = 'chatgpt', firstOffer) {
   }
   return { $, run, mics, peers, push, enter, later: ms => clock += ms, sent: type => sent.filter(m => m.t === type) }
 }
+test('a short job keeps the limited Claude sign-in action until the plan changes', () => {
+  const { $, push, sent, later } = bar('none')
+  const main = $('main')
+  push({t: 'limited', on: true, fix: 'claude', text: 'Sign in with a Claude plan'})
+  assert.equal(main.textContent, 'Sign in')
+  $('write').click()
+  $('box').value = 'open the calculator'
+  $('box').oninput()
+  assert.equal(main.textContent, 'Send')
+  main.click()
+  assert.deepEqual(sent('type'), [{t: 'type', text: 'open the calculator'}])
+  push({t: 'job', text: 'open the calculator'})
+  assert.equal(main.textContent, 'Stop')
+  push({t: 'result', status: 'done', text: 'Done: opened calculator', ms: 30})
+  later(800)
+  assert.equal(main.textContent, 'Sign in')
+  main.click()
+  assert.deepEqual(sent('signin'), [{t: 'signin', who: 'claude'}])
+  push({t: 'limited', on: true, fix: '', text: 'Check Claude settings'})
+  assert.equal(main.textContent, 'Type')
+  push({t: 'limited', on: true, fix: 'claude', text: 'Sign in with a Claude plan'})
+  push({t: 'job', text: 'start timer'})
+  main.click()
+  assert.deepEqual(sent('stop'), [{t: 'stop'}])
+  push({t: 'limited', on: false, fix: '', text: 'Everything works again'})
+  push({t: 'result', status: 'stopped', text: 'Stopped', ms: 50})
+  assert.equal(main.textContent, 'Type')
+})
+test('a transient Try anyway action still clears when a job starts', () => {
+  const { $, push } = bar('none')
+  push({t: 'limited', on: true, fix: 'anyway', text: 'No connection to Claude'})
+  assert.equal($('main').textContent, 'Try anyway')
+  push({t: 'job', text: 'start timer'})
+  push({t: 'result', status: 'done', text: 'Done: started timer', ms: 30})
+  assert.equal($('main').textContent, 'Type')
+})
 for (const phase of ['microphone', 'answer']) {
   test('work controls during pending ' + phase, async () => {
     const { $, run, push, mics, later, sent, enter } = bar()

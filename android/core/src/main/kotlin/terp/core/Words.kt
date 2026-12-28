@@ -143,6 +143,11 @@ object Words {
         return "Open $display yourself. I stay out of passwords and private spaces."
     }
 
+    /** The icon of such an app on the home screen, perhaps with "2 notifications" behind the name. "Forgot password?" is only a button. */
+    fun vaultIcon(label: String, apps: List<AppInfo>): String? = apps.firstOrNull { app ->
+        (joined(label) == joined(app.name) || label.startsWith(app.name + ",")) && vault(app.pack, apps) != null
+    }?.let { vault(it.pack, apps) }
+
     /** Installed voice or audio recorder apps, excluding screen, call or video recorders. */
     fun recorder(apps: List<AppInfo>): List<AppInfo> {
         for (name in listOf("voice recorder", "sound recorder", "audio recorder", "recorder")) {

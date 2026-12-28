@@ -107,7 +107,11 @@ def rules():
     air.put(call="Zoom"); s.ring(pill["what"], 0, pill); s.quieted(); soak.seen.clear(); air.put(call="", live=True); a = sees(); air.put(live=False); check("answered without seeing it: it is shown afterwards, and not before all of it is over", not a and len(sees()) == 1 and "call the clinic" in sees()[0], (a, sees()))
     s.timers.ringing = [pill]; air.put(call="Zoom"); s.ring(pill["what"], 0, pill); s.quieted(600); soak.seen.clear(); air.put(call=""); check("snoozed: it says so when it rings again", not sees(), sees()); s.timers.put([]); air.put(call="Zoom"); soak.seen.clear(); H.habits.late.say("I was not running then, so I did not do this: write to the clinic."); a = flat(soak.seen); air.put(call=""); check("what was missed waits the same way", "clinic" not in a and "Something was due" in a and "write to the clinic" in flat(sees()), (a, sees()))
     check("what came in during a call is asked about too", bool(READ := veil.READS["call"][1]("missed")) and not veil.READS["call"][1]("mute"), READ)
-    import meetings; told, box = [], [["Sam wrote: the test came back positive", "secret", None, None]]; m = Fake(EVERY=0, off=threading.Event(), others=lambda: None, lock=threading.RLock(), kept=box, waiting=True, host=Fake(say=told.append, addons=H.addons), say=lambda *a: told.append(a[0])); m.untold = lambda: meetings.Meetings.untold(m)
+    import meetings
+    told = []
+    m = meetings.Meetings(Fake(data=data, say=told.append, quote=lambda text, **kw: told.append(text), addons=H.addons))
+    m.EVERY, m.others, m.waiting = 0, lambda: None, True
+    m.kept.append(["Sam wrote: the test came back positive", "secret", None, None])
     air.put(call="Zoom"); meetings.Meetings.wait(m); a, b = list(told), list(m.kept); air.put(call=""); meetings.Meetings.wait(m); check("a message kept for the end of a call is not read out by itself while others watch, and is still there", len(a) == 1 and "positive" not in a[0] and len(b) == 1 and "positive" in told[-1] and not m.kept, (told, b))
     html = (ROOT / "src/ui/panel.html").read_text("utf-8"); pages = set(re.findall(r"'(\w+)'", re.search(r"page=\[(.*?)\]\.includes\(p\)", html)[1])); check("every page of the panel with something of his waits behind a click", pages - set(re.findall(r"(\w+):'", re.search(r"SHY=\{(.*?)\}", html)[1])) == {"usage", "settings"}, pages)
     check("what he is told is what is done", "sticky notes are hidden" in veil.HIDDEN and "ask before I show or read out your lists, your day or your notifications" in veil.HIDDEN, veil.HIDDEN)
