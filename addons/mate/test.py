@@ -238,6 +238,9 @@ host.yes = False
 pretend("""say(t="event", id=id, **{"is": "done"}, kind="wall", n=80, miss=40, why="material", of=["spruce_planks"], left=2)""")
 do("build", shape="wall", world="practice")
 assert until(lambda: host.aloud) and host.aloud == ["80 of 120 blocks are done. For the rest: I found no more spruce planks. Stairs, torches, chests and the like I could not copy as they are."], host.aloud
+pretend("""say(t="event", id=id, **{"is": "failed"}, kind="parts", n=0, miss=8, why="has nothing to build with", of=["red_wool"])""")
+do("build", shape="wall", world="practice")
+assert until(lambda: host.aloud) and host.aloud == ["0 of 8 blocks are done. For the rest: I found no more red wool."], host.aloud
 BODY[0] = FAKE
 
 # text in what it sends is never read out

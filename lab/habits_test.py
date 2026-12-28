@@ -78,6 +78,14 @@ def job(code):
 
 # ---- his words -------------------------------------------------------------
 def test_words():
+    from types import SimpleNamespace
+    from unittest.mock import patch
+    noted = []
+    sample = SimpleNamespace(host=None, touched=False, running=False, errands=[], remote=lambda: False, recent=[],
+                             lesson_noted=lambda request, result, private: noted.append(private))
+    with patch.object(habits.privacy.names, "all", return_value=habits.privacy.Names.UNREAD):
+        Habits.noted(sample, "open calculator", dict(status="done"))
+    ok("an unreadable list excludes the step from teaching and recent requests", noted == [True] and not sample.recent)
     host = Host("words"); h = Mine(host)
     said = "when I say stream mode open OBS open Twitch put Discord on the left monitor and turn the music down"
     ask(h, said, act="routine", name="stream mode", steps=["open OBS", "open Twitch", "put Discord on the left monitor", "turn the music down"])

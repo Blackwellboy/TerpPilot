@@ -37,7 +37,7 @@ internal object ReflexLanguages {
             "(?:(?:torna|vai|tornare) )?indietro|pagina precedente"
         ),
         key("home") to listOf(
-            "(?:(?:(?:gehe?|zurück) )?zum )?(?:startbildschirm|homescreen)|(?:gehe?|zurück) zur startseite",
+            "(?:(?:(?:gehe?|zurück) )?zum )?(?:startbildschirm|homescreen)|(?:(?:gehe?|zurück) )?zur startseite",
             "(?:(?:ve|vuelve|regresa) a la )?pantalla (?:de inicio|principal)|(?:ve|vuelve|regresa) al inicio",
             "(?:(?:va|reviens|retourne|retour) à l')?écran d'accueil|(?:va|reviens|retourne|retour) à l'accueil|accueil",
             "(?:(?:vá|vai|volta|volte) (?:para a|à|pra) )?(?:tela|página|ecrã) inicial",

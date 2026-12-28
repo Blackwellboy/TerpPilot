@@ -293,6 +293,49 @@ def longlist():
     look = s.landed(N(steady=lambda: page), row, target, "after", "down", N(before=None, slow=0))
     page.body = [dict(row, at=(120, 120, 220, 158)), target]
     check("after a card, but it landed beside it in another column: he is told", "did not land" in str(look(1)))
+
+    def arrival(what, after, accepted, paint, got):
+        page.body = [row, target]
+        aim = N(before=0, slow=0, goal=(50, 139), look=lambda at: int(paint), differ=lambda a, b: a != b)
+        check_drop = s.landed(N(steady=lambda: page), row, target, None, "down", aim)
+        page.body = after
+        result = check_drop(got)
+        check(what, (result is None) == accepted, result)
+
+    away = dict(target, at=(200, 120, 300, 158))
+    over = dict(row, at=target["at"])
+    for what, after, accepted, paint, got in (
+        ("the target moved away without the card", [row, away], False, False, 1),
+        ("a hover glow without a move", [row, target], False, True, None),
+        ("a badge changed but the card did not arrive", [row, dict(target, value="Updated")], False, False, 1),
+        ("the card moved to the old spot and the target vanished", [over], False, False, 1),
+        ("the source and target both disappeared during the drop", [], False, False, 1),
+        ("a copy landed at the old spot after the target moved", [row, away, dict(over, id=3)], False, False, 1),
+        ("a copy landed on the moving target", [row, away, dict(row, id=3, at=away["at"])], True, False, 1),
+        ("the card followed the moving target", [dict(row, at=away["at"]), away], True, False, 1),
+        ("an unchanged card and target", [row, target], False, False, None),
+        ("a target which refused the drop", [row, target], False, True, False),
+        ("the card stopped at the old spot when the target slid sideways", [over, away], False, False, 1),
+        ("a refused drop while the card is still hovering over the target", [over, target], False, False, False),
+        ("the source vanished without a receipt from the destination", [target], False, False, None),
+        ("a disappearing source and a highlight are not a receipt", [target], False, True, None),
+        ("the destination kept the item and removed it from the list", [target], True, False, 1),
+        ("a different card went into the destination", [dict(row, label="Music", at=target["at"]), target], False, False, None),
+    ):
+        arrival(what, after, accepted, paint, got)
+
+    for what, order, accepted in (
+        ("one remounted target with the card after it", [(5, "Edit"), (1, "Film")], True),
+        ("two new namesakes at the target", [(5, "Edit"), (1, "Film"), (6, "Edit")], False),
+        ("two namesakes, one with the old number", [(2, "Edit"), (1, "Film"), (6, "Edit")], False),
+        ("two new cards with the same name on the list", [(2, "Edit"), (5, "Film"), (6, "Film")], False),
+    ):
+        page.body = [row, target]
+        check_drop = s.landed(N(steady=lambda: page), row, target, "after", "down", N(before=None, slow=0))
+        page.body = [dict(row, label=label, id=key, at=(0, i*40, 100, i*40+38)) for i, (key, label) in enumerate(order)]
+        result = check_drop(1)
+        check(what, (result is None) == accepted, result)
+
     def dropped(edge, got, moves, gone=False, cost=.02, into=False):
         """A list of 100 rows of which 15 are to be seen. moves: the page does it. gone: the list has no rows but those in sight, so the first cannot be brought back. into: it goes into the other one, and out of the list."""
         names, top = [f"Task {i}" for i in range(100)], [0]

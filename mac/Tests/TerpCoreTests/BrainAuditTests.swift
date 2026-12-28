@@ -22,7 +22,11 @@ private func audited(_ text: String, by n: Int = 6) -> [String] {
     /// Whoever keeps what it has read finds it again only if not a letter is different.
     @Test func theGuideIsAlwaysTheSame() {
         #expect(Knacks.guide.hasSuffix(Knacks.all.map(\.guide).filter { !$0.isEmpty }.joined(separator: "\n")))
-        #expect(!Knacks.guide.contains(String(Calendar.current.component(.year, from: Date())) + "-\(Calendar.current.component(.month, from: Date()))-\(Calendar.current.component(.day, from: Date()))T"))
+        // Pin the examples, including repeated dates. Searching for today's
+        // date fails on the example day and misses other moving dates.
+        let dates = Rule(#"\d{4}-\d{1,2}-\d{1,2}(?:[T ]\d{1,2}:\d{2}(?::\d{2})?)?"#)
+        let examples = dates.all(Knacks.guide).compactMap { $0[0] }
+        #expect(examples == ["2026-03-05", "2026-03-05", "2026-12-31", "2027-01-01 17:00", "2026-03-05T15:00"])
     }
     @Test func theSmallModelIsToldLittle() {
         #expect(Prompts.small.count < 2_600 && Prompts.smallAnswer.count < 900 && Prompts.thinker.count < 900)

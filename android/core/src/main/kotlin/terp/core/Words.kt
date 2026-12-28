@@ -5,7 +5,8 @@ import java.text.Normalizer.Form.*
 
 /** Comparing what was said with what stands on the screen. No model. */
 object Words {
-    private val accents = Regex("""[\u0300-\u036f]+""")
+    // Latin accents are optional in speech. In other scripts a mark can distinguish two app names.
+    private val accents = Regex("""(?<=\p{IsLatin})[\u0300-\u036f]+""")
     private val word = Regex("""[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:'[\p{L}\p{N}\p{M}]+)*""")
 
     /** Keep apostrophes in words like "don't", and vowel signs in scripts like Hindi. */
@@ -63,11 +64,14 @@ object Words {
     )
     private val lockedSpace = Regex("""\b(?:locked folder|private space|secure folder)\b""")
 
-    private fun compact(words: List<String>) = words.joinToString("").replace("'", "")
+    // Voice can split a name ("You Tube"). Keep number boundaries so 2.2 cannot mean 22.
+    private val nameSpace = Regex("""(?<!\p{Nd}) | (?!\p{Nd})""")
+    private fun compact(words: List<String>) = compactJoined(words.joinToString(" "))
+    private fun compactJoined(text: String) = text.replace("'", "").replace(nameSpace, "")
 
     private fun compact(name: String): String {
         val want = joined(name)
-        return if (want == "spot if i") "spotify" else want.replace(" ", "").replace("'", "")
+        return if (want == "spot if i") "spotify" else compactJoined(want)
     }
 
     private fun packSegments(pack: String) =
@@ -78,22 +82,36 @@ object Words {
         return matches.filter { it.preferred }.singleOrNull()?.let(::listOf) ?: matches
     }
 
+    // Keep every match here. Only the initial request may use the current default to break a tie.
+    private fun labels(key: String, apps: List<AppInfo>): List<AppInfo> {
+        val exact = apps.filter { compact(it.name) == key }
+        if (exact.isNotEmpty()) return exact
+        // A unique one-word prefix ("Samsung Notes" -> "Notes", "My Files" -> "Files").
+        return apps.filter {
+            val words = clean(it.name)
+            words.size >= 2 && compact(words.drop(1)) == key
+        }
+    }
+
+    /** A maker, package, or default selected from a tie must survive a later change of default. */
+    internal fun launchName(spoken: String, selected: AppInfo, apps: List<AppInfo>): String {
+        if (selected.pack.isBlank()) return selected.name
+        if (spoken.trim() == selected.pack || labels(compact(spoken), apps).singleOrNull() != selected) return selected.pack
+        return if (app(selected.name, apps) == selected) selected.name else selected.pack
+    }
+
+    private val packageName = Regex("""[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*)+""")
+
     /** All installed apps matching [name], preferring the phone's default when names tie. */
     fun apps(name: String, apps: List<AppInfo>): List<AppInfo> {
         val want = joined(name)
         if (want.isEmpty()) return emptyList()
         val pack = name.trim()
         val byPack = apps.filter { it.pack == pack }
-        if (byPack.isNotEmpty()) return byPack
-        val key = compact(name)
-        val exact = apps.filter { compact(it.name) == key }
-        if (exact.isNotEmpty()) return resolve(exact)
-        // A unique one-word prefix ("Samsung Notes" -> "Notes", "My Files" -> "Files").
-        val suffixed = apps.filter {
-            val words = clean(it.name)
-            words.size >= 2 && compact(words.drop(1)) == key
-        }
-        if (suffixed.isNotEmpty()) return resolve(suffixed)
+        // A package bound to a previous choice may have disappeared. Never retry it as speech.
+        if (byPack.isNotEmpty() || packageName.matches(pack)) return byPack
+        val labels = labels(compact(name), apps)
+        if (labels.isNotEmpty()) return resolve(labels)
         // A spoken maker prefix ("Google Calculator", "Samsung Messages") matched against package segments.
         val parts = clean(name)
         if (parts.size >= 2) {

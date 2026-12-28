@@ -172,10 +172,12 @@ class Runs:
         """What he wants with a run or a routine, where no model is needed."""
         if not self.sign or self.remote():
             return None
-        raw = self.heard(raw)
+        original, raw = raw, self.heard(raw)
         said, run = " ".join(words.clean(raw)), self.state["course"]
         going = bool(self.running)
         got = course.quick(said, run, going)
+        if got and got["act"] not in ("where", "pause") and course.tentative(original):
+            return None
         if got and not going and (self.elsewhere() or self.since_run and not (got["act"] == "resume" and ONWARD.search(said))) and not course.quick(said, dict(run, when=run.get("when", 0) - course.SOON), False):
             got = None                          # "try again" is about what he asked for last, and that was something else
         if got:
@@ -533,6 +535,10 @@ class Runs:
                     if not cue.get("open") and not text.strip():
                         raise Trouble("I can't read anything in that window")
                     did = "then" if cues.holds(cue, text, self.programs() if cue.get("open") else ()) else "other", 0
+                    # A slow read can finish after Stop or Pause. No action
+                    # committed this choice yet, so re-read it on resume.
+                    if not on() or self.pausing:
+                        return dict(status="paused" if self.pausing else "stopped")
                 side, n = cue["did"] = list(did)
             except Trouble as e:
                 return dict(status="failed", say=str(e))
@@ -575,8 +581,15 @@ class Runs:
                 return dict(status="failed", lost_target=True, say="I cannot find the window the routine waited for")
             began = time.monotonic()
             try:
-                if began <= end and cues.holds(cue, self.shown(hwnd)) and time.monotonic() <= end:
-                    return dict(status="done")
+                if began <= end and cues.holds(cue, self.shown(hwnd)):
+                    if not on() or self.pausing:
+                        return dict(status="paused" if self.pausing else "stopped")
+                    # A slow read can return Ready after the document closed.
+                    # Even a local next step like "say" must not run then.
+                    if hwnd and not self.intact(self.target.bound.chain):
+                        return dict(status="failed", lost_target=True, say="I cannot find the window the routine waited for")
+                    if time.monotonic() <= end:
+                        return dict(status="done")
                 blind = 0
             except Trouble as e:
                 blind += 1

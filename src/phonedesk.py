@@ -101,7 +101,7 @@ class Desk:
                 return dict(status="stopped", say="Stopped before it began.")
             s.log("phone", name=called(name))
             r = s.errand(text.strip(), still=lambda: not self.locked() and not (job and job.halted) and self.begins(s), waits=True, back=back)
-            if r.get("say") and r["status"] != "done" and (s.mode or s.state != "live"):         # as for what he types: "the second one" has to mean something
+            if r.get("say") and r["status"] != "done" and (s.mode or s.state != "live") and back.begun:         # as for what he types: "the second one" has to mean something
                 s.recent = (s.recent + [("assistant", r["say"])])[-8:]
             return dict(status=str(r["status"]), say=tongue.say(privacy.scrub(str(r.get("say") or ""))))
         finally:
@@ -159,10 +159,14 @@ class Desk:
         if kind == "working":
             send(dict(t="working", text=self.text))
         elif kind == "step":
-            send(dict(t="step", text=privacy.scrub(str(m.get("text") or "")), ok=bool(m.get("ok")), doing=m.get("doing"), do=m.get("do")))
+            # Progress stays in the phone's job after the answer. Ordinary
+            # clipboard words need not look like a password to scrub().
+            text = privacy.GONE if getattr(s, "hush", False) else privacy.scrub(str(m.get("text") or ""))
+            send(dict(t="step", text=text, ok=bool(m.get("ok")), doing=m.get("doing"), do=m.get("do")))
         elif kind == "turn":                    # a password or a code that he has to type himself
-            was, self.turned = self.turned, m.get("text") or ""          # the bar is told again each time it comes back
-            self.turned and self.turned != was and send(dict(t="step", text=f"{privacy.scrub(self.turned)} (at the PC)", ok=True))
+            text = m.get("text") or ""
+            was, self.turned = self.turned, privacy.GONE if text and getattr(s, "hush", False) else privacy.scrub(text)
+            self.turned and self.turned != was and send(dict(t="step", text=f"{self.turned} (at the PC)", ok=True))
         elif kind == "hold" and (p := s.pending) and p["job"] and p["card"]["of"] == m.get("of"):      # not one that another program or an agent asks meanwhile
             self.shown = m["of"]
             send(dict(t="hold", what=privacy.scrub(str(m.get("what") or "")), item=privacy.scrub(str(m.get("item") or "")), of=m["of"]))

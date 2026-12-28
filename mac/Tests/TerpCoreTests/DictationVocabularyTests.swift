@@ -3,6 +3,59 @@ import Testing
 @testable import TerpCore
 
 @Suite struct DictationVocabularyCommands {
+    @Test func vocabularyNeverCreatesARoutineOrANote() {
+        #expect(DictationVocabulary.command("Please remember the word Canary", for: .en) == .save(term: "Canary", spoken: ""))
+        #expect(DictationVocabulary.command("Please, when I say cue app, I mean QueryApp", for: .en) == .save(term: "QueryApp", spoken: "cue app"))
+        #expect(DictationVocabulary.command("Bitte, lerne das Wort Bodensee", for: .de) == .save(term: "Bodensee", spoken: ""))
+        #expect(DictationVocabulary.command("Remember the word That’ll Do Farm", for: .en) == .save(term: "That’ll Do Farm", spoken: ""))
+        #expect(Reflexes.kept(Slips.settled(Words.mend("When I say that, I mean tomorrow"))) == nil)
+        #expect(Reflexes.kept("When I say morning, open Notes")?.act == "routine")
+        #expect(Reflexes.kept("Please remember that I like tea")?.act == "remember")
+        #expect(DictationVocabulary.command("Type remember the word Canary", for: .en) == nil)
+    }
+
+    @Test func withdrawnVocabularyNeverPersists() throws {
+        for text in ["Remember the word Canary, scrap this.", "Remember the word Canary, scrap that.",
+                     "Remember the word Alpha Beta Gamma Delta Epsilon Zeta Eta, stop now."] {
+            var v = DictationVocabulary(enabled: true)
+            let c = try #require(DictationVocabulary.command(text, for: .en))
+            _ = v.manage(c, for: .en, direct: true)
+            #expect(v.entries(for: .en).isEmpty)
+        }
+    }
+
+    @Test func noChangeFromAQuestionOrATrailingWithdrawal() {
+        for (language, goal, cancel) in [(Tongue.en, "Remember the word Bob", ", never mind, thanks."),
+                                         (.de, "Lerne das Wort Bob", ", doch nicht, danke.")] {
+            #expect(DictationVocabulary.command(goal + "？", for: language) == .invalid)
+            #expect(DictationVocabulary.command(goal + cancel, for: language) == .withdrawn)
+            #expect(DictationVocabulary.command(goal, for: language) == .save(term: "Bob", spoken: ""))
+        }
+    }
+
+    @Test func personalSpokenFormSurvivesBuiltInNameCorrection() throws {
+        var vocab = DictationVocabulary()
+        vocab.enabled = true
+        try vocab.add(term: "ProjectX", spoken: "x code", for: .en)
+        try vocab.add(term: "yes", spoken: "ProjectX", for: .en)
+        let raw = "Check x code and excali draw."
+        let words = vocab.mendingNames(raw, for: .en)
+        #expect(words == "Check x code and Excalidraw.")
+        #expect(vocab.mendingNames(raw, for: .de) == "Check Xcode and Excalidraw.")
+        #expect(vocab.mendingNames("ProjectX", for: .en) == "ProjectX")
+        var sheet = Dictation.Sheet(language: .en, vocabulary: vocab)
+        let change = try sheet.hear(words, before: "")
+        #expect(change.put == "Check ProjectX and Excalidraw.")
+        #expect(Tongue.en.verdict("ProjectX", to: "Send") == nil)
+    }
+    @Test func aGermanExplanationDoesNotTeachAPronoun() {
+        for text in ["Wenn ich es sage, meine ich es ernst.", "Wenn ich ES sage, meine ich morgen."] {
+            #expect(DictationVocabulary.command(text, for: .de) == nil)
+        }
+        #expect(DictationVocabulary.command("Im Wörterbuch, ersetze es durch Espresso", for: .de)
+            == .save(term: "Espresso", spoken: "es"))
+    }
+
     @Test func managementRequiresOptInAndDirectInput() {
         var vocabulary = DictationVocabulary()
         let save = DictationVocabulary.Command.save(term: "Canary", spoken: "")
@@ -458,6 +511,17 @@ import Testing
         #expect(tricky.apply("play wright and foo and c plus plus", for: .en) == "Playwright and bar and C++ $1")
     }
 
+    @Test func wordBoundariesCoverConnectorPunctuationAndCombiningMarks() throws {
+        var vocab = DictationVocabulary(enabled: true)
+        try vocab.add(term: "Private", spoken: "_private", for: .en)
+        try vocab.add(term: "Café", spoken: "cafe", for: .en)
+        #expect(vocab.apply("keep _private here", for: .en) == "keep Private here")
+        #expect(vocab.apply("keep bar_private here", for: .en) == "keep bar_private here")
+        #expect(vocab.apply("a cafe\u{301} au lait", for: .en) == "a cafe\u{301} au lait")
+        #expect(vocab.apply("a cafe au lait", for: .en) == "a Café au lait")
+        #expect(vocab.apply("❤️cafe", for: .en) == "❤️Café")
+    }
+
     @Test func replacementsAreScopedByLanguageAndStopWhenCleared() throws {
         var vocab = DictationVocabulary(enabled: true)
         try vocab.add(term: "Healio", spoken: "heelio", for: .en)
@@ -483,6 +547,15 @@ import Testing
         #expect(try cleared.hear("Visit heelio.", before: "").put == "Visit heelio.")
         var stillDe = Dictation.Sheet(language: .de, vocabulary: vocab)
         #expect(try stillDe.hear("In munchen.", before: "").put == "In München.")
+    }
+
+    @Test func latinReplacementsWorkInsideContinuousCJKText() throws {
+        var vocab = DictationVocabulary(enabled: true)
+        try vocab.add(term: "Google", spoken: "google", for: .zh)
+        try vocab.add(term: "5G", spoken: "5g", for: .zh)
+
+        #expect(vocab.apply("我用google搜索5g网络", for: .zh) == "我用Google搜索5G网络")
+        #expect(vocab.apply("googlex and 5gx", for: .zh) == "googlex and 5gx")
     }
 
     @Test func preservesCapitalizationMidSentenceAndSupportsDictationRetraction() throws {

@@ -322,6 +322,18 @@ def another(root, name):
 
 def owners():
     # Small real moves. No installed app or network.
+    folder = OUT / "owners case"
+    lay(folder, {"Info.txt": b"my edit"})
+    if (folder / "INFO.txt").exists():
+        for before, after, files, his, kept in (
+            (b"old", b"old", [], [], ["INFO.txt"]),
+            (b"my edit", b"new", ["INFO.txt"], [], []),
+            (b"old", b"new", ["INFO.txt"], ["INFO.txt"], []),
+        ):
+            plan, aside, stay = renew.compare(folder, {"INFO.txt": after}, {"Info.txt": swap.same(before)})
+            check(f"case-only rename, {before!r} to {after!r}",
+                  (plan["files"], aside, stay) == (files, his, kept) and not plan["gone"], (plan, aside, stay))
+
     def ready(name, retired="gone"):
         root = OUT / ("owners " + name)
         home = root / ".update"
@@ -415,6 +427,41 @@ def owners():
     os.link(home / "old/gone", root / "gone")    # an earlier updater made a link before taking the original away
     check("the original is still in place under both names", swap.settle(home)
           and swap.read(home)["state"] == "back" and (root / "gone").read_bytes() == b"retired")
+
+    for name in ("one", "two"):
+        for copy in (shutil.copy2, os.link):
+            root, home, plan = ready("recreated staging " + name + " " + copy.__name__)
+            swap.forth(home, plan)
+            at, staged = root / name, home / "new" / name
+            copy(at, staged)
+            before = swap.stamp(at), swap.stamp(staged)
+            for attempt in range(2):
+                try: swap.settle(home)
+                except swap.Changed: pass
+                else: raise AssertionError("accepted a recreated staging file as an untouched update")
+            check(f"stop on recreated staging file {name} ({copy.__name__})",
+                  swap.read(home)["state"] == "switching" and (swap.stamp(at), swap.stamp(staged)) == before)
+
+    for how in ("missing", "edited", "line endings", "already restored"):
+        root, home, plan = ready("replacement backup " + how)
+        swap.forth(home, plan)
+        was, at = home / "old/one", root / "one"
+        if how == "already restored":
+            os.replace(was, at)
+            check("restart after original was restored", swap.settle(home) and at.read_bytes() == b"old\n"
+                  and swap.read(home)["state"] == "back")
+            continue
+        if how == "missing":
+            was.unlink()
+        else:
+            was.write_bytes(b"old\r\n" if how == "line endings" else b"changed")
+        before = swap.stamp(at), swap.stamp(was)
+        for attempt in range(2):
+            try: swap.settle(home)
+            except swap.Changed as e: assert ".update/old/one" in str(e)
+            else: raise AssertionError("accepted an unverified replacement backup")
+        check("stop before launching mixed files: " + how,
+              swap.read(home)["state"] == "switching" and (swap.stamp(at), swap.stamp(was)) == before)
 
     for how in ("edited", "replaced", "missing"):
         root, home, plan = ready("backup " + how)
@@ -548,6 +595,14 @@ def owners():
     root, home, plan = ready("late start")
     swap.forth(home, plan)
     swap.mark(home, plan, state="trying")
+    # Clearing and restoring the native Windows environment loses empty Git config values.
+    with swap.lock(home) as mine, mock.patch.object(os, "environ", dict(os.environ)):
+        assert mine
+        os.environ.pop("TERPPILOT_TRYING", None)
+        check("a second icon click leaves the trial launch alone", not swap.settle(home))
+        os.environ["TERPPILOT_TRYING"] = "1"
+        check("the switcher's own trial may start while it owns the lock", swap.settle(home)
+              and swap.read(home)["state"] == "trying" and not swap.came(home, plan))
     swap.up(home, plan["to"])                        # just after the switcher decided it had timed out
     def first_only(*args, **kwargs):
         put(*args, **kwargs)

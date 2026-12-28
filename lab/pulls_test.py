@@ -158,8 +158,56 @@ def addresses():
         check(f"{url or 'no address'} is {'' if good else 'not '}opened", pulls.leads_to(dict(url=url, repo=repo, host=host, n=7)) == bool(good))
 
 
+def identity_changes():
+    """A quick answer starts from the panel, then looks at the latest snapshot."""
+    def row(repo, state="open", n=17, seen=30, host="vcs.invalid"):
+        item = dict(pull(n, "Same title", state, repo=repo, seen=seen), host=host)
+        p = T.T3Adapter._pulls(dict(pullRequests=[item]))[0]
+        return dict(id=repo, title="Thread", pulls=[dict(p, **{"in": []})])
+
+    def answer(step):
+        try:
+            return a.pulled(step)
+        except agents.pc.Trouble:
+            return None
+
+    a = agents.Agents.__new__(agents.Agents)
+    a.hub, a.host = SimpleNamespace(apps=["t3"]), SimpleNamespace(asked="")
+    a.pull, a.pull_turn, a.lock, a.off, a.eyes, a.file = None, 0, threading.RLock(), threading.Event(), [], None
+    a.here, a.t3s, a.shy = lambda w: None, lambda w: False, lambda _: False
+    a.keep_peeping, a.about_these = lambda: None, lambda rows: None
+    a.session_cache = lambda: a.look()
+    a.look = lambda **kw: [dict(app="t3", ok=True, rows=rows)]
+    first, other = row("team/fern"), row("team/fern-docs", "merged")
+    rows = [first]
+    status = a.of_pulls("is pr 17 merged", None)
+    watch = a.of_pulls("tell me when pr 17 is merged", None)
+    check("first repository is open", answer(status).startswith("Not yet"))
+    for substitute in (other, row("team/fern", "merged", host="second.invalid")):
+        rows = [substitute]
+        check("a refresh cannot replace the repository or host", answer(status) is None)
+        check("no notification for the replacement", answer(watch) is None and not a.eyes)
+        check("it still means the original", answer(dict(ask="merged", of="it")) is None)
+    rows = [row("team/fern", n=32), other]
+    check("an exact repo without that number beats a longer name", answer(dict(ask="merged", of="17 in fern")) is None)
+    rows = [other]
+    check("a missing repository cannot fall through to its docs", answer(dict(ask="merged", of="17 in team/fern")) is None)
+    check("an explicit repository and server still match", answer(dict(ask="merged", of="17 in team/fern-docs on vcs.invalid")).startswith("Yes."))
+    for field in ("host", "repo"):
+        missing = row("team/fern", "merged")
+        missing["pulls"][0][field] = ""
+        check("no cross-project status without a " + field, not pulls.gather([missing]))
+    rows = [first]
+    answer(watch)
+    rows = [row("team/fern", "merged", seen=90)]
+    check("an older snapshot cannot override the watch", answer(status) is None)
+    rows = [row("team/fern", "merged", seen=1)]
+    check("the same repository can update", answer(status).startswith("Yes."))
+
+
 def asks():
     """Through the pretend T3 Code: his words, the step, and what he hears."""
+    identity_changes()
     a, h, g, *_ = made(at="a1"); other, web = SimpleNamespace(app="Code.exe", url="", text=""), SimpleNamespace(app="chrome.exe", url="https://github.com/x/y/pull/3", text="")
 
     def hears(text, window=None):
@@ -898,6 +946,16 @@ def watch_queue():
 
     class Queue:
         data, blocked = None, False
+        name = "queue.json"
+
+        def with_name(self, name):
+            assert name == self.name + ".cancelled"
+            return marker
+
+        def read_text(self, encoding):
+            if self.data is None:
+                raise FileNotFoundError(self.name)
+            return self.data.decode(encoding)
 
         def put(self, text):
             if self.blocked:
@@ -907,7 +965,7 @@ def watch_queue():
         def unlink(self, missing_ok):
             self.put(None)
 
-    queue, news, now = Queue(), [], time.time()
+    queue, marker, news, now = Queue(), Queue(), [], time.time()
     pending = dict(host="github.com", repo="someone/lamp-shop", n=133, at=now - 120, state="open",
                    checks="pending", review="", draft=False, behind=False, clash=False, failed=[], free=True)
     green = dict(pending, at=now - 5, checks="passing", review="approved")

@@ -198,7 +198,12 @@ try:
         def Invoke(s): s.on = not s.on; s.busy = 0 if s.on else 4
         @property
         def CurrentName(s): s.busy -= s.busy > 0; return s.words[2 if s.busy else s.on]
-    def rec(words, on, to): b = Rec(words, on); S.button = lambda n: b; said = do("record", to=to); return b.on, said if on == (to == "start") else None, b.busy
+    def rec(words, on, to):
+        b = Rec(words, on)
+        pause = types.SimpleNamespace(CurrentName="Pause Recording", GetCurrentPropertyValue=lambda n: False)
+        S.button = lambda n: b if n == "recordButton" else pause
+        said = do("record", to=to)
+        return b.on, said if on == (to == "start") else None, b.busy
     for words in (("Start Recording", "Stop Recording", "Stopping Recording..."), ("Aufnahme starten", "Aufnahme beenden", "Aufnahme wird beendet \u2026"), ("Iniciar Grabación", "Detener Grabación", "Deteniendo Grabación..."), ("Démarrer l'enregistrement", "Arrêter l'enregistrement", "Arrêt de l'enregistrement..."),
                   ("Iniciar gravação", "Interromper gravação", "Interrompendo gravação..."), ("Iniciar gravação", "Parar gravação", "A parar gravação..."), ("Avvia la registrazione", "Termina la registrazione", "Arresto della registrazione...")):
         check("record, " + words[1], lambda: rec(words, True, "stop") == (False, None, 0) and rec(words, False, "start") == (True, None, 0) and rec(words, True, "start") == (True, "It is already recording.", 0) and rec(words, False, "stop") == (False, "It is not recording.", 0))

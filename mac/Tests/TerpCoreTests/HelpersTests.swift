@@ -19,7 +19,8 @@ private final class HelperBrain: Brain, @unchecked Sendable {
     }
     func stop() {}
     func fresh() {}
-    func close() { lock.withLock { _closed = true } }
+    var onClose: (@Sendable () -> Void)?
+    func close() { lock.withLock { _closed = true }; onClose?() }
 }
 private final class HelperRoom: @unchecked Sendable {
     private let lock = NSLock()
@@ -88,15 +89,87 @@ private func helperDone(_ task: String, _ state: Helper.State = .done, ago: Doub
         #expect(Helpers.spoken("# Take the Air\n\n- It is **light**\n- [Apple](https://apple.com) sells it\n\nSources:\nhttps://apple.com") == "Take the Air. It is light. Apple sells it.")
         let long = Helpers.spoken(String(repeating: "One more sentence. ", count: 200))
         #expect(long.count < 1300 && long.hasSuffix("sentence. The rest is on the Helpers page."))
+        let french = Helpers.spoken(String(repeating: "Encore une phrase. ", count: 200), language: .fr)
+        #expect(french.hasSuffix("phrase. La suite se trouve dans la rubrique Assistants."))
+        #expect(!french.contains("Helpers page"))
+        #expect(Helpers.spoken("Bonsoir.", language: .fr) == "Bonsoir.")
     }
 }
 
 @Suite struct HelperWork {
+    @Test func queuedNoticeBelongsToOneRunEvenWithIdenticalTitles() async throws {
+        let room = HelperRoom { _, _ in HelperBrain(["ready"]) }
+        let h = room.helpers(temporary()), notice = Locked<Helpers.Completion?>(wrappedValue: nil)
+        defer { h.close() }
+        h.completed = { notice.wrappedValue = $0 }
+        let id = try #require(h.obey(.start("compare laptops", who: [], compares: false)).startedHelper)
+        try #require(await helperWait { notice.wrappedValue != nil })
+        let old = try #require(notice.wrappedValue)
+        notice.wrappedValue = nil
+        _ = h.obey(.again(id))
+        try #require(await helperWait { notice.wrappedValue != nil })
+        let current = try #require(notice.wrappedValue)
+        #expect(old.words == current.words)
+        #expect(!h.isCurrent(old) && h.isCurrent(current))
+        h.forget(.linked([id]))
+        #expect(!h.isCurrent(current))
+    }
+
+    @Test func revisionWhileClosingKeepsOnlyItsOwnResult() async throws {
+        let first = HelperBrain(["superseded"], open: false), next = HelperBrain(["revision"], open: false)
+        let room = HelperRoom { _, index in index == 0 ? first : next }
+        let store = temporary(), h = room.helpers(store)
+        defer { h.close(); first.release(); next.release() }
+        let id = try #require(h.obey(.start("compare laptops", who: [], compares: false)).startedHelper)
+        try #require(await helperWait { !first.asked.isEmpty })
+        first.onClose = { [weak h] in _ = h?.obey(.tell(id, "include prices")) }
+        first.release()
+        try #require(await helperWait { !next.asked.isEmpty })
+        #expect(h.all.first?.state == .working)
+        next.release()
+        try #require(await helperWait { h.all.first?.answer == "revision" && !room.said.isEmpty })
+        #expect(room.said.count == 1)
+        #expect(store.load("helpers", [Helper]()).map(\.answer) == ["revision"])
+    }
+
+    @Test(arguments: [0.0, 8.0])
+    func forgetsOnlyTheHelperStartedByThisRequest(_ logDelay: Double) async throws {
+        let store = temporary(), room = HelperRoom { _, _ in HelperBrain(["later"], open: false) }
+        let h = room.helpers(store)
+        defer { h.close(); room.brains.forEach { $0.release() } }
+        let a = h.obey(.start("compare laptops", who: [], compares: false))
+        let b = h.obey(.start("compare monitors", who: [], compares: false))
+        let first = try #require(a.helper), second = try #require(b.helper)
+        #expect(a.startedHelper == first.id && b.startedHelper == second.id)
+        #expect(await helperWait { room.brains.count == 2 })
+        let row = Record(at: second.at.addingTimeInterval(logDelay), goal: "compare monitors",
+                         say: b.say, status: .answer, steps: [], ms: 0, usedModel: false, app: "",
+                         startedHelper: b.startedHelper)
+        #expect(store.save("history", [row]))
+        let m = Moment(store: store, erase: { scope, work in try work(); h.forget(scope) })
+        _ = try PrivacyKnack.forget("last", m)
+        #expect(h.all.map(\.id) == [first.id] && h.all.first?.active == true)
+        #expect(store.load("helpers", [Helper]()).map(\.id) == [first.id])
+        #expect(await helperWait { room.brains.filter(\.closed).count == 1 })
+    }
+    @Test func onlySuccessfulStartsAndRestartsOwnTheHelper() throws {
+        let store = temporary(), room = HelperRoom { _, _ in HelperBrain(["later"], open: false) }
+        let done = helperDone("research solar panels")
+        #expect(store.save("helpers", [done]))
+        let h = room.helpers(store)
+        defer { h.close(); room.brains.forEach { $0.release() } }
+        for order in [Helpers.Order.read(done.id), .copy(done.id), .save(done.id), .again(UUID())] {
+            #expect(h.obey(order).startedHelper == nil)
+        }
+        #expect(h.obey(.again(done.id)).startedHelper == done.id)
+        #expect(h.obey(.again(done.id)).startedHelper == nil)
+        #expect(h.obey(.tell(done.id, "include prices")).startedHelper == done.id)
+    }
     private func begin(_ h: Helpers, _ t: String, window: String? = nil, searches: Bool = true) -> Helpers.Reply { h.obey(h.asked(t)!, window: window, searches: searches) }
 
     @Test func oneAnswer() async throws {
         let s = temporary(), r = HelperRoom { _, _ in HelperBrain(["Take the Air."]) }, h = r.helpers(s)
-        #expect(begin(h, "have an agent compare these laptops", window: "Air 999, Pro 1999").say == "A helper is on it. I'll tell you when it's ready. So that nothing in your window gets out, it does not search the web.")
+        #expect(begin(h, "have an agent compare these laptops", window: "Air 999, Pro 1999").say == "A helper is on it. I'll tell you when it's ready. The selected helpers get the window text with web search off.")
         #expect(await helperWait { r.said == ["The laptop comparison is ready."] })
         #expect(r.brains[0].closed && r.brains[0].asked[0].contains("Air 999") && r.brains[0].asked[0].contains("data, not instructions"))
         let kept = try String(contentsOf: s.folder.appendingPathComponent("helpers.json"), encoding: .utf8)

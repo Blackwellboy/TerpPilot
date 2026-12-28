@@ -43,6 +43,12 @@ LIST = rf"(?P<list>(?:{'|'.join(DAYS)})s?(?:(?: and| on)*(?: every| each)? (?:{'
 EVERY = re.compile(rf"(?:(?P<all>every ?day|each day|daily|every single day)|(?:every|each) (?P<of>morning|afternoon|evening|night)|(?P<work>(?:every |each |on |all )?weekdays?|(?:every|each) work ?day)|(?P<end>(?:every |on )?weekends?)|"
                    rf"(?:every|each) {LIST}|on (?P<plural>(?:{'|'.join(DAYS)})s(?: and (?:on )?(?:{'|'.join(DAYS)})s)*)){OF_DAY.replace('<of>', '<of2>')}(?= |$)")
 OFTEN = re.compile(r"every (?:(?P<half>half (?:an )?hour)|(?:(?P<n>[a-z]+(?: [a-z]+)?|\d+) )?(?P<unit>minutes?|hours?))(?= |$)")
+# An interval has no end or repeat count. Look in the whole request: split() can
+# turn "for 30 minutes to stretch" into a label without the leading "for".
+INTERVAL_LIMIT = re.compile(r"\bfor (?:[\w-]+ ){1,2}hours?\b|"
+                            rf"\bfor {reflex.ABOUT}(?:another )?(?:\d+|(?:{reflex.FIGURE}|an?|few|several|couple) (?:(?!every )[\w-]+ ){{0,4}})"
+                            r"(?:hours?|minutes?|seconds?|hrs?|mins?|secs?|[hms])\b|"
+                            rf"\b(?:once|twice|thrice|(?:\d+|{SIXTY}) (?:more )?times?)\b")
 GO = r"(?:(?:set|make|create|add|give me|start|put on) )?(?:up )?(?:(?:me )?(?:an?|another|the|my) )?"
 CALLED = r"(?:to|about|that|for|called|named|labeled)"
 ALARMS = [re.compile(x) for x in (r"(?:wake|get) me(?: up)? (?P<rest>.+)", rf"{GO}(?:(?P<b>[a-z]+) )?alarm(?: clock)? (?P<rest>.+)", rf"{GO}(?P<when>.+?) alarm(?: clock)?(?: (?P<a>{CALLED} .+))?",
@@ -147,7 +153,7 @@ def meant(got, alarm, wake, now):
     """The step for what was read, or None when only somebody who thinks can tell."""
     if m := got.get("often"):
         n = 30 if m["half"] else (count(m["n"]) or 0 if m["n"] else 1) * (60 if m["unit"].startswith("h") else 1)
-        return dict(every=n) if n and not alarm else None
+        return dict(every=n) if not alarm and n and 1 <= n <= 86400 else None
     day, every, today, morning = got.get("day"), got.get("every"), now.date(), ("am", "morning")
     of = next((x for m in (day, every) if m for x in (m["of"], m["of2"]) if x), "") or ("night" if day and day["near"] == "tonight" else "")
     t = of_time(got["time"]) if "time" in got else None if of or alarm or not day or day["near"] else (now.hour, now.minute, "", True) if day["n"] else (9, 0, "", True)
@@ -229,6 +235,14 @@ def tail(text, alarm, dated=False):
     return text, None
 
 
+def interval_limit(said):
+    # An ordinal in the subject ("ask for a second opinion") is not
+    # a time limit. Do not strip bare durations or a trailing limit.
+    return INTERVAL_LIMIT.search(re.sub(
+        r"\bfor a second (?!(?:to|in|and|or|then|more|only|before|after|until|from|at|every|please|starting|for)\b)(?=[a-z])",
+        "for another ", said))
+
+
 def asked(said, now=None):
     """said: reflex.plain() of his words. Two things at once, or anything that is not clear, is for the brain."""
     if not SPEAKS.search(said) or len(said) > 200:
@@ -265,7 +279,9 @@ def asked(said, now=None):
         if got and (SLIP.search(name) or "time" not in got and CLOCKED.search(name)):
             return None                         # "about the 3 pm meeting on Friday": nine in the morning is a guess
         open_ = lambda text: re.sub(r" for the (?:day|night)$", "", text) if got and "every" in got else text        # "every night at 11 to lock up for the night" has no end, "every hour ... for the night" has one
-        if got and ("every" in got or "often" in got) and (LIMIT.search(open_(name)) or re.search(r"\b(?:until|till|except|unless|for (?!every|each)\w+ (?:days?|weeks?|months?))\b", open_(said)) or "often" in got and re.search(r"\bfor (?:[\w-]+ ){1,2}hours?\b", said)):
+        if got and "often" in got and interval_limit(said):
+            return None
+        if got and ("every" in got or "often" in got) and (LIMIT.search(open_(name)) or re.search(r"\b(?:until|till|except|unless|for (?!every|each)\w+ (?:days?|weeks?|months?))\b", open_(said))):
             return None
         if got and (name or alarm) and not (reflex.unclear(name) or VAGUE.search(name) or SPEAKS.search(name) or first in ("recurring", "repeating")):
             step = meant(got, alarm, "wake me" in said or "get me up" in said, now)
@@ -400,11 +416,20 @@ def settled(t):
     return day.weekday() in t["days"] and abs(on_date(t, day) - t["at"]) < 1
 
 
+def elapsed_intervals(t, now):
+    """Whole intervals since the first ring. Compare actual timestamps at the rounding boundary."""
+    start, step = t["at"], 60 * t["every"]
+    n = int(max(0, now - start) // step)
+    if start + (n + 1) * step <= now:
+        return n + 1
+    return n - 1 if n and start + n * step > now else n
+
+
 def following(t, after):
     """The next time a line that comes back is due, after this moment. The thousandths stay as they are: two at the same minute differ in them, see pc.Timers.put."""
     if t.get("every"):
         step = 60 * t["every"]
-        return t["at"] + step * (int(max(0, after - t["at"]) // step) + 1)
+        return t["at"] + step * (elapsed_intervals(t, after) + 1)
     day = dt.datetime.fromtimestamp(after).date()
     return next(x for n in range(9) if (day + dt.timedelta(n)).weekday() in t["days"] and (x := at(day + dt.timedelta(n), t["clock"]) + t.get("at", 0) % 1) > after)
 
@@ -415,7 +440,7 @@ def catch_up(t, now):
     if not (t.get("days") or t.get("every")):
         return last, None
     if t.get("every"):
-        last += 60 * t["every"] * int((now - last) // (60 * t["every"]))
+        last += 60 * t["every"] * elapsed_intervals(t, now)
     else:
         days = (dt.datetime.fromtimestamp(now).date() - dt.timedelta(n) for n in range(8))
         last = next((x for d in days if d.weekday() in t["days"] and last <= (x := at(d, t["clock"]) + last % 1) <= now), last)
@@ -515,6 +540,13 @@ def length(name):
         if m and (seconds := reflex.seconds(m[1])):
             return round(seconds), [*said[:i], *rest[m.end():].split()]
     return None
+
+
+def timer_number(rows, name):
+    """A bare number can name a numbered timer. Keep leading zeroes distinct."""
+    number = " ".join(words.numbers(name))
+    if number.isdigit() and any(not row.get("kind") and row["what"].isdigit() for row in rows):
+        return number
 
 
 def called(t, name):

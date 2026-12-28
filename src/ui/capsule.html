@@ -295,7 +295,7 @@ function paint(){
  B.className=[state,end&&'ended '+end,awaits&&'waits',tools&&'near',(kind==='quiet'||idle)&&'quiet',muted&&'muted',A.shut&&mic&&(awaits||state==='on')&&'shut',tiny&&'tiny',main&&'acts',typing&&!busy&&'typed',rings&&'rings',inline&&'inline',keys&&'keys',mood==='broken'&&'why',holding&&big&&'big',rings&&quiet&&'seen'].filter(Boolean).join(' ');
  steps(tools);
  $('tools').hidden=!tools;$('mute').hidden=$('end').hidden=!live();$('ask').hidden=!holding;$('rang').hidden=!rings;$('by').textContent=stuck?LAIN:!byHand()?'':typing?'Alt + O or Alt + S':writeKey?writeKey+', then Alt + O or Alt + S':'';$('type').hidden=!typing||holding;$('words').hidden=typing&&!holding||swap;$('write').setAttribute('aria-pressed',typing);
- const m=$('main');m.hidden=!main;put(m,T(busy?'Stop':typing&&ready?'Send':yours?'Stop':own?'Done':fix?{key:'Set key',anyway:'Try anyway',again:'Try again'}[fix]||'Sign in':retry?'Try again':helps()?helper(helps()):cure?'Settings':byHand()?'Type':'Talk'));m.disabled=!fix&&!cure&&!own&&!live()&&!busy&&!yours&&!retry&&(!ready||mood==='calling')||stopping();m.title=live()||busy||typing||yours||own||fix||cure||byHand()?'':keyName;stopGoes(main&&m.textContent===T('Stop'));
+ const m=$('main');m.hidden=!main;put(m,T(busy?'Stop':typing&&ready?'Send':yours?'Stop':own?'Done':fix?{key:'Set key',anyway:'Try anyway',again:'Try again'}[fix]||'Sign in':retry?'Try again':helps()?helper(helps()):cure?'Settings':byHand()?'Type':'Talk'));m.disabled=!fix&&!cure&&!own&&!live()&&!busy&&!yours&&!retry&&(!ready||mood==='calling'&&!typing)||stopping();m.title=live()||busy||typing||yours||own||fix||cure||byHand()?'':keyName;stopGoes(main&&m.textContent===T('Stop'));
  put($('time'),typing||holding?'':time);put($('sub'),under+(detail&&over&&mood==='broken'?'\n'+detail:''));if(holding)weigh();else if(mood==='broken')folders();
  if(ill())B.classList.add('why');if(page()){m.textContent=T('Settings');m.disabled=false}
  const beside=16+26+12+(main?m.offsetWidth+20:20)+Math.max($('time').textContent?$('time').offsetWidth+12:0,busy&&!holding?wide('88 s',13)+12:0),px=holding&&big?17:15,need=Math.max(wide(line,px),wide(under,13))+beside+(inline&&!swap?$('tools').offsetWidth:0);
@@ -433,11 +433,14 @@ function on(m){counted(m);switch(m.t){
  case'line':lined(m.rows);break;
  case'replay':replay(m);break;
  case'speak':m.stop?hushed():m.go?goOn():aloud(m);break;
- case'answer':if(m.of&&m.of!==dialed)break;if(pc&&!pc.here&&m.sdp==='local')stays();if(pc&&pc.here){tries=0;mood='listening';if(!catching)say('Listening','','quiet');send({t:'open'});listen();break}pc&&pc.setRemoteDescription({type:'answer',sdp:m.sdp}).catch(fail);break;
+ case'answer':if(m.of&&m.of!==dialed)break;if(pc&&!pc.here&&m.sdp==='local')stays();if(pc&&pc.here){tries=0;mood='listening';if(!catching)say('Listening','','quiet');send({t:'open'});listen();break}if(pc){const me=pc;me.setRemoteDescription({type:'answer',sdp:m.sdp}).catch(e=>{if(me===pc)fail(e)})}break;
  case'failed':if(m.of&&m.of!==dialed)break;fix=quiet?'':m.fix||'';if(m.page)withAid(m.why,m.page);fail(m.why);if(!quiet)kind='it';paint();break;      // it: all of it, how to go on stands at its end
  case'signed in':fix='';say('Signed in to '+m.who,byHand()?'':'Click Talk and go on','it');break;
- case'again':if(quiet)break;if(m.back){if(shy)say('The connection is back','Press Talk to go on');else call();break}send({t:'end'});recall();say('One second, reconnecting',m.fresh?'With a clean memory':'Please say that again');break;
- case'toggle':pc?end():ready?call():early();break;
+ case'again':if(quiet)break;if(m.back){if(shy)say('The connection is back','Press Talk to go on');else call();break}
+  // Forget starts over. A speech timeout only replaces the connection, keeping the job and its question.
+  if(m.fresh){send({t:'end'});recall()}else{if(!pc)break;lost();recall('',true)}
+  say('One second, reconnecting',m.fresh?'With a clean memory':'Please say that again');break;
+ case'toggle':pc?end():opening?hang('',true):ready?call():early();break;
  case'talk':byHold(m);break;
  case'wait':phrase=m.phrase;if(!phrase)unwait(m.on);arm();if(ready&&!live()&&!own&&(resting()||kind==='tip'))rest();break;
  case'woke':if(quiet)break;if(how!=='none')call();sound().catch(none);blip();break;
@@ -473,7 +476,7 @@ function on(m){counted(m);switch(m.t){
   $('item').className=[m.many&&'many',m.code&&'code'].filter(Boolean).join(' ');
   /* the headline is TerpPilot's own (effects.py). What the window or he himself wrote stands in the box, and in front of it in grey what it is */
   if(made)boxed([['Not in your request: ',m.new],['It says: ',m.about||m.says],...lines.filter(first).map(cells),['',m.body],...lines.filter(x=>!first(x)).map(cells),m.picked?['Files: ',h.includes(m.picked)?'':m.picked]:[m.line?'It is this one: ':m.among?'':'Selected: ',m.item]]);
-  else $('item').textContent=[m.new&&'Not in your request: '+m.new,m.says,q,m.item&&m.item!==q&&!h.includes(m.item)?m.item:'',...lines].filter(Boolean).join('\n');
+  else $('item').textContent=[m.new&&'Not in your request: '+m.new,m.says,q,m.item&&(m.paste||m.item!==q&&!h.includes(m.item))?m.item:'',...lines].filter(Boolean).join('\n');
   of_=m.of;dwell=m.dwell||'';manual=!!m.manual||A.answer!=='usual';$('yes').firstChild.nodeValue=m.yes||'Yes, do it';$('no').firstChild.nodeValue=m.no||'No, leave it';big=h.length<=90;
   say(h,'');holding=true;aim(here||!!m.again);mark();lay=mouse;rested();if(A.mode&&!keys&&!(live()&&!way&&A.mode==='voice'))tellReader(spokenCard(),'card');$('line').scrollTop=$('sub').scrollTop=$('item').scrollTop=0;more();asksHim(m)}break;
  case'dwell':if(holding&&m.of===of_){dwell=m.dwell;rested()}break;
@@ -562,8 +565,17 @@ $('reply').onsubmit=e=>{e.preventDefault();const a=crew.get(cur),v=$('back').val
  note(a,'me',v);a.log[a.log.length-1].sending=true;a.state='waiting';a.step='answering';a.until=now()+LONG;send({t:'agent',do:'send',app:a.app,id:a.id,text:v});crews(1)};
 /* ---- clicks -------------------------------------------------------------------------------------------------------- */
 /* The same Yes button serves every question. A press that began on the one before cannot answer this one. */
-let pressedFor=null;$('yes').onpointerdown=e=>pressedFor={id:e.pointerId,of:of_};
-$('yes').addEventListener('click',e=>{if(e.detail&&(!holding||pressedFor?.id!==e.pointerId||pressedFor?.of!==of_))e.stopImmediatePropagation()},true);
+for(const button of [$('yes'),$('no')]){
+ let press=null;
+ button.onpointerdown=e=>press={id:e.pointerId,of:of_};
+ button.onpointercancel=e=>{if(press?.id===e.pointerId)press=null};
+ button.addEventListener('click',e=>{
+  if(!e.detail)return;
+  const start=press;
+  press=null;
+  if(!holding||start?.id!==e.pointerId||start?.of!==of_)e.stopImmediatePropagation()
+ },true)
+}
 /* A click too many, or one that comes just as the button turns into another: the second one on Stop is not for the Talk that stands there by then. */
 let clicked='';$('main').onclick=e=>{const is=$('main').textContent;if(e.detail>1&&is!==clicked)return;clicked=is;page()?helps()==='windows'?assist():host.settings(page()):busy?send({t:'stop'}):typing&&(ready||!fix&&!cure&&!retry)?$('type').requestSubmit():yours?send({t:'stop'}):own?send({t:'dictate',do:'end'}):fix?signs():retry?again():helps()?assist():cure?send({t:'panel',page:cure}):call()};$('end').onclick=()=>end();
 /* The work can end while he is on his way to Stop, and then Talk or Send stands there. In its first 0.7 seconds a click of the mouse was still meant for Stop, and there is nothing left to stop. */
@@ -653,20 +665,21 @@ function spokenCard(){const box=$('item').innerText.trim(),long=box.length>1200;
 let leave;const near_=on=>{clearTimeout(leave);if(on&&!over){over=true;paint();crews()}else if(!on&&over)leave=setTimeout(()=>{over=false;last=Math.max(last,now()-1500);paint();crews()},350)};
 addEventListener('mousemove',e=>e.target===wipe||e.target===undo?clearTimeout(leave):near_(!!e.target.closest('#cap,.chip')));document.documentElement.addEventListener('mouseleave',()=>near_(false));
 /* ---- the call ------------------------------------------------------------------------------------------------------ */
-let dialed=0;        // which call this is: the answer to one that he hung up meanwhile is not for the next
-async function call(still=false){if(pc||opening||own||!ready)return;if(deaf&&!quiet){opening=true;await plugged().catch(none);opening=false}if(byHand())return byKey();opening=true;dialed++;mood='calling';if(!catching)pass('Connecting');
+let dialed=0;        // Hangup also invalidates a pending microphone request or negotiation.
+async function call(still=false){if(pc||opening||own||!ready)return;const attempt=++dialed;
+ if(deaf&&!quiet){opening=true;await plugged().catch(none);if(attempt!==dialed)return;opening=false}if(byHand())return byKey();opening=true;mood='calling';if(!catching)pass('Connecting');
  try{sound().catch(none);        // not waited for: it takes 20 ms after a rest, and without speakers it may never answer
-  if(waiting){waiting=false;hush(false)}else{mic=await mike();near=tap(mic);known()}ear=meter(mic);if((keyed||still)&&!talking)hush(true);
+  if(waiting){waiting=false;hush(false)}else{const s=await mike();if(attempt!==dialed)return s.getTracks().forEach(t=>t.stop());mic=s;near=tap(mic);known()}ear=meter(mic);if((keyed||still)&&!talking)hush(true);
   if(how==='local'){stays();send({t:'offer',of:dialed,sdp:'here'});return}
   pc=new RTCPeerConnection();const me=pc;pc.addTrack(mic.getAudioTracks()[0],mic);voiced();
   const dc=pc.createDataChannel('oai-events');dc.onopen=()=>{if(me===pc){tries=0;mood='listening';if(!catching)pass(muted?'':'Listening');send({t:'open'});listen()}};
   setTimeout(()=>{if(me!==pc||dc.readyState==='open')return;send({t:'slow',ice:pc.iceConnectionState,state:pc.connectionState,answered:!!pc.remoteDescription});if(tries++){tries=0;fail('The voice did not connect. Press Talk to try again')}else{lost();recall('',true)}},8000);
-  pc.ontrack=e=>{const a=new Audio();a.muted=!!way||A.mode==='text';a.srcObject=e.streams[0];a.play();pc.sound=a;mouth=meter(e.streams[0]);hearing()};
+  pc.ontrack=e=>{if(me!==pc)return;const a=new Audio();a.muted=!!way||A.mode==='text';a.srcObject=e.streams[0];a.play();pc.sound=a;mouth=meter(e.streams[0]);hearing()};
   pc.onconnectionstatechange=()=>{const s=me.connectionState,gone=()=>{if(me===pc&&['failed','disconnected'].includes(me.connectionState)){lost(!muted);hang('The connection dropped'+(muted?'. Press Talk to go on':''),true);cue('fail')}};if(s==='failed')gone();else if(s==='disconnected')setTimeout(gone,5000)};      // a short gap in the wireless heals by itself
-  await pc.setLocalDescription(await pc.createOffer());
-  await gathered(pc);
+  const offer=await me.createOffer();if(me!==pc)return;await me.setLocalDescription(offer);
+  if(me!==pc)return;await gathered(me);
   if(me!==pc)return;send({t:'offer',of:dialed,sdp:pc.localDescription.sdp,voice:localStorage.voice||null})
- }catch(e){fail(deafWhy(e))}finally{opening=false}}
+ }catch(e){if(attempt===dialed)fail(deafWhy(e))}finally{if(attempt===dialed)opening=false}}
 /* This PC's own addresses for the voice. Windows names them all at once, but on some PCs Chrome never says that these were all: then a fifth of a second without a new one is enough, not a second and a half. */
 const gathered=p=>new Promise(r=>{let t;const more=()=>{clearTimeout(t);t=setTimeout(r,200)};if(p.iceGatheringState==='complete')return r();p.onicecandidate=e=>e.candidate?more():r();p.onicegatheringstatechange=()=>p.iceGatheringState==='complete'&&r();if(/^a=candidate/m.test(p.localDescription.sdp))more();setTimeout(r,1500)});
 const deafWhy=e=>e.name==='NotAllowedError'?withAid(BARRED,'windows'):e.name==='NotFoundError'?(deaf=true,afar||'No microphone found. Plug one in, or '+(writeKey?'press '+writeKey+' and type':'click the keyboard here and type')):e.name==='NotReadableError'||e.name==='AbortError'?'Another program holds the microphone. Close it, then try again.':e.name==='Error'&&e.message?e.message:odd(e);
@@ -688,7 +701,7 @@ function unwait(on){if(!on)quietly=false;if(waiting){quietly=!!on&&muted;if(mute
 /* The call key, held: he is heard for as long as it is down. A tap starts and ends a call as always. */
 let keyed=false,talking=false,was=false;
 function byHold(m){if(m.on){if(mood==='broken')return need();was=!!pc||opening;talking=true;if(was){hush(false);if(!busy&&!holding)say('Listening','','quiet')}else call();return}
- talking=false;if(!m.held){keyed=false;if(was&&pc)end();return}
+ talking=false;if(!m.held){keyed=false;if(was&&pc)end();else if(was&&opening)hang('',true);return}
  keyed=!!(pc||opening);setTimeout(()=>{if(keyed&&!talking&&(pc||opening)){hush(true);if(text[0]==='Listening')say('','','quiet')}},60)}       // the last sound of his last word is still on its way when he lets go
 function take(on,m){
  newest=m;if(on&&quiet){send({t:'dictate',do:'drop'});return false}if(pc){if(on&&keyed)hush(false);if(on&&muted){send({t:'dictate',do:'drop',why:'Muted. Unmute first'});return false}
@@ -726,7 +739,7 @@ async function plugged(ask=!test){if(!ask)return;const was=deaf;deaf=!(await nav
 if(navigator.mediaDevices){navigator.mediaDevices.addEventListener('devicechange',changed);navigator.mediaDevices.addEventListener('devicechange',()=>plugged().catch(none));plugged().catch(none)}
 function end(){send({t:'end'});hang()}
 function recall(...how){const k=keyed,m=muted;hang(...how);keyed=k;call(m)}      // somebody who holds the key, or had muted it, does not find the microphone open afterwards
-function hang(why,kept){if(!kept){trail=blank();busy='';count=null;holding=keys=false}if(pc)shy=muted||keyed;if(muted)host.muted(false);muted=keyed=waiting=catching=false;flash='';way='';from=turn=0;B.dataset.way='';muteLooks();
+function hang(why,kept){dialed++;opening=false;if(!kept){trail=blank();busy='';count=null;holding=keys=false}if(pc)shy=muted||keyed;if(muted)host.muted(false);muted=keyed=waiting=catching=false;flash='';way='';from=turn=0;B.dataset.way='';muteLooks();
  shut();own=aside=apart=false;if(pc){pc.sound&&(pc.sound.srcObject=null);const p=pc;pc=null;p.close()}mouth=null;mood=ready?'idle':'warming';if(why)happened(why,'it');else if(!kept||!busy&&!holding)say(ready?calmed=quiet?'Silent':'Terp':'Waking up','','quiet');else paint();setTimeout(arm)}
 /* speech made on this PC, one sentence after the other. The moment you talk it is quiet; if that was only a cough, it goes on from a little before */
 let how='',out=null,line=Promise.resolve(),round=0,play=null,held=false,wake=.04,fooled=0;

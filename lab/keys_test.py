@@ -15,6 +15,12 @@ def check(what, ok, more=""):
     bad.append(what) if not ok else None
 
 
+for said in ("press control plus plus s", "press control and and s", "press control and plus s"):
+    check(said + " is not a shortcut", keys.read(said) is None)
+for said, want in (("press control plus plus", "ctrl+plus"), ("press control plus s", "ctrl+s")):
+    check(said, (keys.read(said) or {}).get("keys") == want)
+
+
 class Page:
     """A browser page that writes down what was pressed. does(key) is what the page makes of it."""
     tabs, options, snapshot, old, painted, sight, blind, canvas, labels, hasty, asks, menus = [], {}, 1, False, {}, None, False, None, [], False, "", []

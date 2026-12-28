@@ -107,6 +107,57 @@ class FakeACP:
         self.release.set()
 
 
+class Workspace(unittest.TestCase):
+    def test_preview_folder_cannot_be_rebound_while_starting_or_loading(self):
+        from agent_connect.adapters import hermes
+        root = Path(__file__).resolve().parent
+        approved, other = root / "fixture-one", root / "fixture-two"
+        for existing in (False, True):
+            for when in ("unchanged", "approval", "connect", "rpc"):
+                with self.subTest(existing=existing, when=when):
+                    calls, moved = [], set()
+
+                    def resolve(folder):
+                        return other if folder in moved else folder
+
+                    class Peer:
+                        def __init__(self, *args, **kwargs):
+                            if when == "connect":
+                                moved.add(approved)
+
+                        def rpc(self, method, params, **kwargs):
+                            calls.append((method, params.get("cwd")))
+                            if when == "rpc":
+                                moved.add(approved)
+                            return dict(sessionId="one", stopReason="end_turn")
+
+                        def close(self):
+                            pass
+
+                    app = HermesAdapter(home=approved.parent, argv=["fake"], factory=Peer)
+                    profile = app.profile_key()
+                    if existing:
+                        chat = hermes._Chat("one", "Fixture", str(approved), "bound", 1)
+                        app._chats[chat.id] = chat
+                        send = partial(app.send, chat.row(), PROMPT)
+                    else:
+                        send = partial(app.new, PROMPT, cwd=approved, expected_profile=profile)
+                    if when == "approval":
+                        moved.add(approved)
+                    with patch.object(Path, "resolve", resolve), patch.object(Path, "is_dir", return_value=True):
+                        if when == "unchanged":
+                            send()
+                        else:
+                            with self.assertRaisesRegex(ConnectError, "working folder changed"):
+                                send()
+                    start = "session/load" if existing else "session/new"
+                    expected = [(start, str(approved))] if when in ("unchanged", "rpc") else []
+                    if when == "unchanged":
+                        expected.append(("session/prompt", None))
+                    self.assertEqual(calls, expected)
+                    self.assertEqual(len(app.list()), int(existing or when == "unchanged"))
+
+
 class Sessions(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=SCRATCH))).resolve()

@@ -78,7 +78,14 @@ def told_of(item):
 
 def same(a, b):
     """Is this still what was read out? A link that leads somewhere else by now is not."""
-    return (a["kind"], a["name"], a["value"]) == (b["kind"], b["name"], b["value"])
+    return (a["kind"], a["name"], a["value"], a.get("target")) == (b["kind"], b["name"], b["value"], b.get("target"))
+
+
+def target(window, row):
+    """Native controls only. Keep the destination and owner as read out. Bounds and row numbers can move."""
+    return (window.at["window_id"], window.at.get("pid"), getattr(window, "app", ""), row["role"], named(row.get("label")),
+            row.get("win"), row.get("window_id"), row.get("hint"), row.get("automation_id"),
+            repr(row.get("runtime_id")), row.get("value"), row.get("url"), row.get("href"))
 
 
 def find(items, name):
@@ -259,7 +266,7 @@ class Tree:
     @staticmethod
     def controls(window):
         kinds = dict(Button="button", SplitButton="button", Hyperlink="link")
-        return [dict(kind=kinds[r["role"]], id=("row", id), name=named(r.get("label")), level=0, value="", enabled=r.get("enabled") is not False, off=False, at=None, el=None)
+        return [dict(kind=kinds[r["role"]], id=("row", id), name=named(r.get("label")), level=0, value="", target=target(window, r), enabled=r.get("enabled") is not False, off=False, at=None, el=None)
                 for id, r in window.rows.items() if r["role"] in kinds and r.get("label") not in CAPTION]
 
     @staticmethod
@@ -356,6 +363,8 @@ class Tree:
                 return id
         roles = ("Hyperlink",) if item["kind"] == "link" else ("Button", "SplitButton")
         like = [i for i, r in window.rows.items() if r["role"] in roles and named(r.get("label")) == item["name"]]
+        if "target" in item:
+            like = [i for i in like if target(window, window.rows[i]) == item["target"]]
         if self.web:                            # the same link twice, one inside the other: only the outer one is listed
             box = page.box_of(item["el"])
             like = [i for i in like if window.rows[i].get("web") and (page.inside(box, window.rows[i]["at"]) or page.inside(window.rows[i]["at"], box))]
@@ -778,8 +787,17 @@ class Outline:
             raise Trouble(f"I cannot get hold of {short(x['name'], 60)} on this page")
         state = lambda: (getattr(window, "url", ""), window.title, [(r["role"], r.get("label"), r.get("value"), r.get("selected"), r.get("focused")) for r in list(window.rows.values())[:300]], len(getattr(window, "labels", ())))
         before, title, had, said = state(), window.title, L.pressed, short(x["name"], 60)
+
+        def recheck(step):
+            # A refresh or highlight can outlive the control, even when another Open still occupies its slot.
+            current = window.read().rows.get(step["id"])
+            if (not current or current.get("enabled") is False or step["id"] != id
+                    or target(window, current) != x["target"]):
+                raise Trouble("that control changed since I read it out, ask me for the list again")
+            return current
+
         try:
-            L.act(dict(do="click", id=id), window)
+            L.act(dict(do="click", id=id), window, **({"before_press": recheck} if "target" in x else {}))
         except PermissionError as e:
             raise No(str(e))
         except His as e:                        # the long way tells him what to do, and waits for him

@@ -118,6 +118,8 @@ object Gate {
             """radera|kop|betala|wyslij|usun|kup|zaplac|gonder|sil|satin al|""" +
             """usunac|eliminare|smazat|odstranit|изтриване|izbrisati|διαγραφη|torles|stergeti|firma (?:ora|il contratto)|firmar|""" +
             """signer|assinar|signieren|unterschreiben|annuler (?:l['’]|mon |votre )?abonnement|slutfor kop|archivar|archivieren|""" +
+            """cancelar (?:(?:mi|tu|su|la) )?suscripcion|cancelar (?:a )?(?:(?:minha|sua) )?(?:assinatura|subscricao)|""" +
+            """annulla (?:l['’]|il (?:mio |tuo )?)?abbonamento|""" +
             """archiver|arquivar|archivia|archiveren|archiwizuj|arsivle|архивировать|arkivera|llamar|appeler|anrufen|chiama|ligar|""" +
             """bel nu|звонить)(?![\p{L}\p{N}])|למחוק|""" +
             """送信|注文|保存しない|インストール|ログアウト|上書き|不保存|安装|安裝|退出登录|登出|替换|取代|주문|저장 안|설치|로그아웃|덮어쓰기|заказать|установить|заменить|не сохранять|""" +
@@ -168,10 +170,21 @@ object Gate {
     private val receivers = Regex("""intentresolver|chooser|sharelive|mishare|^android$""")
     private val quickShare = Regex("""\b(?:quick|nearby) share\b""")
     private val codeAction = Regex("""\b(?:send|submit|post|reply|publish|tweet|repost|share|delete|trash|remove|destroy|discard|checkout|purchase|buy|pay|logout|signout|install|uninstall|update|call|dial|dialpad fab|archive|allow|approve|confirm|grant|accept|permission allow|subscribe|forward|transfer|donate|order|payment|sos|emergency|unlock|power off|(?:block|report|leave|unfriend|exit) (?:btn|button|fab|group|chat|user|contact|spam))\b""")
-    private val codeEnds = Regex("""(?:btn|fab|action|icon|button)(?:send|call|delete|submit|buy|pay|share|allow|install)|(?:send|call|delete|submit|buy|pay|share|allow|install)(?:btn|button|icon)""")
+    private val prefixedAction = Regex("""(?:btn|fab|action|icon|button)(send|call|delete|submit|buy|pay|share|allow|install)""")
+    private val codeEnds = Regex("""(?:send|call|delete|submit|buy|pay|share|allow|install)(?:btn|button|icon)""")
     private val receiver = Regex("""^(?:to|cc|bcc|from|recipient|recipients|phone number|calling|sending to|message to|chat with|reply to|attached|attachment|subject|guests|attendees)\b""")
     private val header = Regex("""\b(?:recipient|recipients|chat title|conversation title|contact name|recipient name|toolbar title|chat header|conversation name|display name|thread title|phone number|contact chip)\b""")
     private val afterWriting = Regex("""(?:add (?:a )?)?(?:comment|answer|invite|respond|ask|say it|add reply|chat|call|sign up|register|join|create (?:an? |my |your )?account)""")
+
+    private fun actionCode(id: String) = codeAction.containsMatchIn(id) ||
+        prefixedAction.containsMatchIn(id) || codeEnds.containsMatchIn(id)
+
+    // A harmless label can hide an action disclosed by the control's hint or value.
+    private fun secondaryActions(r: Row, s: Screen): List<String> {
+        if (r.secret || r.hint.isBlank() && r.value.isBlank()) return emptyList()
+        val name = title(r)
+        return listOf(r.hint, r.value).filter { it.isNotBlank() && it != name && grave(it, s) }
+    }
 
     private fun code(r: Row) = plain(camel.replace(r.code.substringAfterLast('/'), " "))
     private fun title(r: Row) = r.label.ifBlank { r.hint }.ifBlank { if (r.secret || r.kind.holdsText) "" else r.value }
@@ -352,7 +365,7 @@ object Gate {
         val set = step.act == "set"
         val value = step.string("value").orEmpty()
         val choice = r.kind == Kind.CHECKBOX || r.kind == Kind.RADIO || r.kind == Kind.POPUP
-        val identified = codeAction.containsMatchIn(id) || codeEnds.containsMatchIn(id)
+        val identified = actionCode(id)
         val called = when {
             n.isNotBlank() && identified && !label(n) -> "“$n” (marked “$id” by the app)"
             n.isNotBlank() -> "“$n”"
@@ -386,7 +399,8 @@ object Gate {
         if (identified) return ask()
         if (r.kind.holdsText && !permission.containsMatchIn(pack)) return null
         if (r.url.isNotBlank() && asks(r.url, spoken, known + "\n" + seen(s, r), link = true)) return ask()
-        if (r.hint.isNotBlank() && r.hint != n && grave(r.hint, s) || r.value.isNotBlank() && r.value != n && grave(r.value, s)) return ask()
+        val secondary = secondaryActions(r, s)
+        if (secondary.isNotEmpty()) return ask("The control also says “" + secondary.distinct().joinToString("”, “") + "”.")
         // “No” under a message is an answer. In a question of the app it is a refusal.
         if (Verbs.reply(name) && (chats(s) || s.dialog == null && pack.endsWith(".systemui"))) return ask("This can be an answer that is sent at once.")
         // A device or contact can be named “Cancel”. A Cancel button still declines.
@@ -399,6 +413,12 @@ object Gate {
         // Suggested replies are unmarked buttons beside the notification's Reply action.
         if (pack.endsWith(".systemui") && r.kind == Kind.BUTTON && id.isEmpty() &&
             s.rows.any { it.code == "reply_icon_action" || it.code == "action0" }) return ask("This can be an answer that is sent at once.")
+        // In “Cancel your subscription?” the Cancel button can confirm the action.
+        val verb = name.trimEnd('.', '!', '…')
+        if (verb in setOf("cancel", "cancelar", "annuler", "annulla") && s.dialog.orEmpty().any {
+                val prompt = plain(it).removePrefix("¿").trimStart()
+                prompt.startsWith("$verb ") && label(it)
+            }) return ask()
         if (denies.matches(name) || name in s.tongue.refuses) return null
         if (permission.containsMatchIn(pack)) return ask()
         if (onward && (pack.endsWith(".emergency") || pack.endsWith(".safetyassurance"))) return ask()
@@ -516,22 +536,24 @@ object Gate {
         val box = r?.label ?: typed?.box.orEmpty()
         val text = r?.let { s.whole(it) }?.ifEmpty { null } ?: typed?.text.orEmpty()
         if (r != null && searches(box, r.hint) && s.dialog.orEmpty().none { serious(it, s) } && !paying(s) &&
-            !permission.containsMatchIn(s.pack) && !codeAction.containsMatchIn(code(r))) {
+            !permission.containsMatchIn(s.pack) && !actionCode(code(r))) {
             return search(s, r, text, spoken, known)
         }
         val action = if (text.isBlank()) "Press Enter" else "Press Enter to send the text below"
         return question(s, action + (if (box.isBlank()) "" else " in “$box”"), typed)
     }
 
-    // Require the actual label in order, including symbols, not just the same set of words.
+    // Clock labels and destinations must appear in order, including symbols.
+    private fun mentions(request: String, label: String): Boolean {
+        if (label.isBlank() || label.length > request.length) return false
+        val phrase = Regex("""(?<![\p{L}\p{N}\p{M}])""" + Regex.escape(label) + """(?![\p{L}\p{N}\p{M}])""", RegexOption.IGNORE_CASE)
+        return phrase.containsMatchIn(request)
+    }
+
     private fun clock(step: Step, spoken: String): String? {
         if (step.act == "timer" && "cancel" in step.raw) return null
         val label = step.string("for")?.takeIf { it.isNotBlank() } ?: return null
-        val request = spoken.substringAfterLast('\n')
-        if (label.length <= request.length) {
-            val phrase = Regex("""(?<![\p{L}\p{N}\p{M}])""" + Regex.escape(label) + """(?![\p{L}\p{N}\p{M}])""", RegexOption.IGNORE_CASE)
-            if (phrase.containsMatchIn(request)) return null
-        }
+        if (mentions(spoken.substringAfterLast('\n'), label)) return null
         return "Give Clock this " + step.act + " label?\n“$label”"
     }
 
@@ -547,6 +569,8 @@ object Gate {
         fun field(key: String) = step.string(key).orEmpty()
         val action = if (step.act == "phone") plain(field("act")) else step.act
         return when (action) {
+            "app" -> ReflexApps.question(step)
+            "navigate" -> "Share “${field("to")}” with Maps for directions?"
             "timer", "alarm" -> clock(step, "")
             "screenshot" -> "Save a screenshot to your gallery?"
             "dial" -> "Open the dialler with “${field("number")}”?"
@@ -561,13 +585,70 @@ object Gate {
         }
     }
 
+    // A named numeric edit must refer to one field. Never match a box by its current value.
+    private val numberEdit = Regex(
+        """(?:please )?(?:set|change|adjust|update|make|put) (?:the |my )?(.{1,120}?) (?:(?:to|at) )?[+-]?\d+(?:[.,]\d+)?(?: ?%| percent)?[.!]?""" +
+            """(?:,? (?:but )?(?:do not|don['’]t) change (?:the )?(.{1,120}))?"""
+    )
+    private val putNumber = Regex("""(?:please )?put [+-]?\d+(?:[.,]\d+)?%? (?:in|into) (?:the )?(.{1,120}?)(?: field)?[.!]?""")
+    private val noChange = Regex("""(?:please )?(?:do not|don['’]t|never) change (?:the )?(.{1,120})""")
+
+    private fun fieldName(text: String) = Normalizer.normalize(text.flat.lowercase(), Normalizer.Form.NFC)
+    private fun matchesField(row: Row, name: String): Boolean {
+        val label = fieldName(row.label.ifBlank { row.hint })
+        return label.isNotEmpty() && (" $label ").contains(" $name ")
+    }
+
+    private val globalVolume = setOf("volume", "sound", "phone volume", "system volume", "media volume", "device volume")
+
+    private fun numberName(spoken: String): String? {
+        if (spoken.length > 320 || '\n' in spoken) return null
+        val text = fieldName(spoken)
+        putNumber.matchEntire(text)?.let { return it.groupValues[1] }
+        return numberEdit.matchEntire(if (text.startsWith("volume ")) "set $text" else text)?.groupValues?.get(1)
+    }
+
+    internal fun volumeChoice(screen: Screen?, name: String): Boolean {
+        if (name != "volume" && name != "sound") return false
+        return screen?.rows?.any {
+            it.enabled && !it.secret && (it.kind.holdsText || it.kind == Kind.SLIDER) &&
+                "volume" in words(it.label.ifBlank { it.hint })
+        } == true
+    }
+
+    private fun numberConflict(s: Screen, r: Row?, spoken: String): Boolean {
+        val name = numberName(spoken) ?: return false
+        if (s.partial || r == null) return true
+        return s.rows.singleOrNull {
+            it.enabled && !it.secret && (it.kind.holdsText || it.kind == Kind.SLIDER) && matchesField(it, name)
+        }?.id != r.id
+    }
+
+    private fun forbiddenChange(step: Step, s: Screen, goal: String): Boolean {
+        if (goal.length > 320 || '\n' in goal) return false
+        val text = fieldName(goal).trimEnd('.', '!')
+        val name = noChange.matchEntire(text)?.groupValues?.get(1)
+            ?: numberEdit.matchEntire(text)?.groups?.get(2)?.value ?: return false
+        if (step.act == "phone" && step.string("act") == "volume")
+            return name in globalVolume
+        val r = when (step.act) {
+            "set" -> s.row(step.id)
+            "type" -> s.focused()
+            else -> null
+        }
+        return r != null && (r.kind.holdsText || r.kind == Kind.SLIDER) && matchesField(r, name)
+    }
+
     /** [spoken] is the user's words. [known] is everything else shown to the brain, including earlier screens. */
     fun risk(step: Step, s: Screen, typed: Typed? = null, spoken: String = "", known: String = ""): String? {
         fun allKnown() = known + "\n" + seen(s)
         fun field(key: String) = step.string(key).orEmpty()
         when (step.act) {
             "timer", "alarm" -> return clock(step, spoken)
-            "phone" -> if (plain(field("act")) == "screenshot") {
+            "phone" -> if (plain(field("act")) == "volume") {
+                val name = numberName(spoken)
+                if (name != null && (name !in globalVolume || volumeChoice(s, name))) return "Did you mean the phone's media volume?"
+            } else if (plain(field("act")) == "screenshot") {
                 if ('\n' !in spoken && screenshot.matches(spoken.flat)) return null
                 return "Save a screenshot of " + app(s) + " to your gallery?"
             }
@@ -579,8 +660,9 @@ object Gate {
             }
             "navigate" -> {
                 val to = field("to")
-                return if (carries(to, spoken, allKnown()) || (words(to) - words(spoken)).isNotEmpty())
-                    "Share “$to” with Maps for directions?" else null
+                val request = spoken.substringAfterLast('\n')
+                // Unquoted shortcuts flatten whitespace and straighten apostrophes.
+                return if (mentions(request, to) || mentions(request.flat.replace('’', '\''), to)) null else grave(step)
             }
             "remember", "routine", "private" -> {
                 grave(step)?.let { return it }
@@ -601,6 +683,8 @@ object Gate {
             "click", "hold", "set", "type" -> {
                 val r = if (step.act == "type") s.focused() else s.row(step.id)
                 if (r?.secret == true) return "Use a password field in ${app(s)}?"
+                if ((step.act == "set" || step.act == "type") && numberConflict(s, r, spoken))
+                    return "Which field should I change? Please give its full name."
                 if (step.act == "type" || step.act == "set" && r?.kind?.holdsText == true) {
                     val text = field(if (step.act == "type") "text" else "value")
                     if (own(s) || r == null || !r.kind.holdsText)
@@ -645,6 +729,7 @@ object Gate {
 
     /** Keep an explicit refusal even if a plan changes how it tries to get there. */
     fun ruledOut(step: Step, s: Screen, goal: String): String? {
+        if (forbiddenChange(step, s, goal)) return "You asked me not to change that setting."
         val refusals = hold.findAll(plain(goal)).map { it.groupValues[1] }.toList()
         if (refusals.isEmpty()) return null
         // Only the exact, fully quoted draft can contain a refusal as its text. Sending it is a separate action.
@@ -670,7 +755,11 @@ object Gate {
         val names = buildString {
             append(effects)
             if (row != null && !row.kind.holdsText) {
-                append(" ").append(title(row)).append(" ").append(code(row)).append(" ").append(row.url)
+                val id = code(row)
+                append(" ").append(title(row)).append(" ").append(id).append(" ").append(row.url)
+                // A prefix hides the verb from the refusal check. Only expand complete tokens.
+                for (token in words(id)) prefixedAction.matchEntire(token)?.let { append(" ").append(it.groupValues[1]) }
+                for (action in secondaryActions(row, s)) append(" ").append(action)
                 if (!denies.matches(plain(title(row)))) s.dialog?.forEach { append(" ").append(it) }
             }
         }

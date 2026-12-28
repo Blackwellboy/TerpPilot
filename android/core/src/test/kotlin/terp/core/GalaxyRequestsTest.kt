@@ -379,6 +379,56 @@ class GalaxyRequestsTest {
         assertEquals("Inside Out", (read("Play Inside Out", stockGalaxyApps()) as Move.Do).steps.single().string("query"))
     }
 
+    @Test fun `a private search never becomes a web search just because the scope starts with an article`() {
+        for (scope in listOf("the Gmail app", "the company intranet", "a private folder", "an email", "one account",
+            "5 folders", "the Gmail app within 5 km")) {
+            val text = "Search for invoices within $scope"
+            assertNull(text, read(text, stockGalaxyApps()))
+        }
+        for (distance in listOf("5 km", "a mile", "two miles", "10 kilometres", "walking distance", "driving distance",
+            "a 5-mile radius", "500 m of Central Station")) {
+            val text = "Search for hotels within $distance"
+            val step = (read(text, stockGalaxyApps()) as Move.Do).steps.single()
+            assertEquals(text, "https://www.google.com/search?q=hotels+within+" + distance.replace(" ", "+"), step.string("url"))
+        }
+        val title = (read("Search YouTube for \"Within the Woods\"", stockGalaxyApps()) as Move.Do).steps.single()
+        assertEquals("https://www.youtube.com/results?search_query=Within+the+Woods", title.string("url"))
+    }
+
+    @Test fun `a request to take public transportation cannot silently become driving directions`() {
+        for (mode in listOf("public transportation", "public transport", "the bus", "a train", "the subway")) {
+            val text = "Navigate to Miami taking $mode"
+            assertNull(text, read(text, stockGalaxyApps()))
+        }
+        val transit = (read("Transit directions to Miami", stockGalaxyApps()) as Move.Do).steps.single()
+        assertEquals(Step("do" to "navigate", "to" to "Miami", "how" to "transit"), transit)
+        val route = (read("Show me walking directions to Rome on Google Maps", stockGalaxyApps()) as Move.Do).steps.single()
+        assertEquals(Step("do" to "navigate", "to" to "Rome", "how" to "walk"), route)
+        val museum = (read("Show me directions to the museum on the map", stockGalaxyApps()) as Move.Do).steps.single()
+        assertEquals(Step("do" to "navigate", "to" to "the museum", "how" to "drive"), museum)
+        assertNull(read("Show me directions to Rome avoiding tolls on Google Maps", stockGalaxyApps()))
+        val search = (read("Show me directions to the museum in Paris on Google Maps", stockGalaxyApps()) as Move.Do).steps.single()
+        assertEquals("go", search.string("do"))
+        assertTrue(search.string("url").orEmpty().contains("Paris", ignoreCase = true))
+        for (name in listOf("Public Transportation Museum", "Taking the Bus Cafe", "\"Miami Taking the Bus\"")) {
+            val step = (read("Drive to $name", stockGalaxyApps()) as Move.Do).steps.single()
+            assertEquals(name, name.trim('"'), step.string("to"))
+        }
+    }
+
+    @Test fun `map app qualifiers after a destination keep the map search`() {
+        for (suffix in listOf("using Google Maps", "with Google Maps")) {
+            for (prefix in listOf("Find", "Show me directions to")) {
+                val text = "$prefix the museum in Paris $suffix"
+                val expected = read("$prefix the museum in Paris on Google Maps", stockGalaxyApps())
+                assertTrue(text, expected is Move.Do)
+                assertEquals(text, expected, read(text, stockGalaxyApps()))
+            }
+            assertNull(read("Show me directions to Rome avoiding tolls $suffix", stockGalaxyApps()))
+            assertNull(read("Find my messages $suffix", stockGalaxyApps()))
+        }
+    }
+
     @Test fun `a condition for the way is not part of the place`() {
         for (text in listOf("Get directions to Paris walking", "Navigate to Paris avoiding tolls", "Drive to Paris leaving now",
             "Drive to Paris tonight", "Drive to work every day", "Walk to Paris through the park", "Directions to the airport fastest route"))

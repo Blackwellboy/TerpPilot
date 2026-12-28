@@ -98,17 +98,24 @@ public struct DictationVocabulary: Codable, Equatable, Sendable {
     private static let editing = Rule(#"\b(?:this|that|it|text|line|sentence|paragraph|selection|everything|all|das|dies|diesen|diese|dieser|dieses|zeile|satz|absatz|auswahl|alles|markierung)\b"#, .caseInsensitive)
     private static let enList = Rule(#"what custom words do you know|(?:show|list) (?:my )?custom words"#, .caseInsensitive)
     private static let deList = Rule(#"welche eigenen wörter kennst du|zeige meine eigenen wörter|welche wörter hast du dir gemerkt"#, .caseInsensitive)
-    private static let withdrawn = Rule(#"(?:^|[\s,.;!?…—–])(?:never ?mind|forget (?:it|that|about it)|cancel(?: that)?|scrap that|scratch that|stop|stopp|abbrechen|doch nicht|vergiss (?:es|das))(?: (?:please|sorry|thanks|bitte|danke))?$"#, .caseInsensitive)
+    private static let withdrawn = Rule(#"(?:^|[\s,.;!?…—–])(?:never ?mind|forget (?:it|that|about it)|cancel(?: that)?|scrap that|scratch that|stop|stopp|abbrechen|doch nicht|vergiss (?:es|das))(?:[\s,.;!?…—–]+(?:please|sorry|thanks|bitte|danke))?$"#, .caseInsensitive)
 
+    private static let polite = Rule(#"^please,?\s+"#, .caseInsensitive)
+    private static let bitte = Rule(#"^bitte,?\s+"#, .caseInsensitive)
     public static func command(_ raw: String, for language: Tongue) -> Command? {
         guard language == .en || language == .de else { return nil }
         let de = language == .de
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: ".!?")).trimmingCharacters(in: .whitespaces)
+        let text = (de ? bitte : polite).replace(trimmed, "")
         if (de ? deList : enList).full(text) != nil { return .list }
         func edit(_ action: Command) -> Command {
             if withdrawn.has(text) { return .withdrawn }
-            return raw.contains("?") ? .invalid : action
+            // A separate trailing clause may be a complete Stop request.
+            // Never scan arbitrary substrings of a name for control words.
+            if let split = text.lastIndex(where: { ",.;!…—–".contains($0) }),
+               language.isStopRequest(String(text[text.index(after: split)...])) { return .withdrawn }
+            return Words.questionMark.has(raw) ? .invalid : action
         }
         func name(_ s: String) -> String {
             s.trimmingCharacters(in: CharacterSet(charactersIn: "\"„“”«» "))
@@ -121,6 +128,7 @@ public struct DictationVocabulary: Codable, Equatable, Sendable {
         // A conversational explanation like “when I say that, I mean …”
         // isn't permission to remember a sentence.
         if let match = (de ? deMeaning : enMeaning).full(text), let heard = match[1], let term = match[2],
+           !(de && name(heard).lowercased() == "es"),
            !editing.has(heard), heard.split(separator: " ").count <= 5, term.split(separator: " ").count <= 5 {
             return edit(.save(term: name(term), spoken: name(heard)))
         }
@@ -232,20 +240,34 @@ public struct DictationVocabulary: Codable, Equatable, Sendable {
     /// Applies whole-word/phrase replacements for `language` in a single left-to-right pass
     /// so rules never cascade into each other or rewrite substrings inside larger words.
     public func apply(_ text: String, for language: Tongue) -> String {
+        transform(text, for: language, namesOnly: false)
+    }
+
+    /// Before the sheet sees the transcript, let "x code" survive a built-in
+    /// name correction if it is an explicit spoken form. Do not expand it here.
+    public func mendingNames(_ text: String, for language: Tongue) -> String {
+        let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ordinary = Words.mend(input)
+        guard enabled, ordinary != input else { return ordinary }
+        return transform(input, for: language, namesOnly: true)
+    }
+
+    private func transform(_ text: String, for language: Tongue, namesOnly: Bool) -> String {
+        func gap(_ part: String) -> String { namesOnly ? Words.mendNames(part) : part }
         guard !text.isEmpty else { return text }
         let rules = replacements(for: language)
-        guard !rules.isEmpty else { return text }
+        guard !rules.isEmpty else { return gap(text) }
         var patterns: [String] = []
         patterns.reserveCapacity(rules.count)
         for rule in rules {
             patterns.append("(" + Self.pattern(for: rule.spoken) + ")")
         }
         guard let regex = try? NSRegularExpression(pattern: patterns.joined(separator: "|"), options: [.caseInsensitive]) else {
-            return text
+            return gap(text)
         }
         let source = text as NSString
         let matches = regex.matches(in: text, options: [], range: NSRange(location: 0, length: source.length))
-        guard !matches.isEmpty else { return text }
+        guard !matches.isEmpty else { return gap(text) }
         var out = ""
         out.reserveCapacity(text.count)
         var cursor = 0
@@ -253,7 +275,12 @@ public struct DictationVocabulary: Codable, Equatable, Sendable {
             let range = match.range
             guard range.location >= cursor else { continue }
             if range.location > cursor {
-                out += source.substring(with: NSRange(location: cursor, length: range.location - cursor))
+                out += gap(source.substring(with: NSRange(location: cursor, length: range.location - cursor)))
+            }
+            if namesOnly {
+                out += source.substring(with: range)
+                cursor = range.location + range.length
+                continue
             }
             var replacement: String?
             for i in rules.indices where match.range(at: i + 1).location != NSNotFound {
@@ -264,7 +291,7 @@ public struct DictationVocabulary: Codable, Equatable, Sendable {
             cursor = range.location + range.length
         }
         if cursor < source.length {
-            out += source.substring(with: NSRange(location: cursor, length: source.length - cursor))
+            out += gap(source.substring(with: NSRange(location: cursor, length: source.length - cursor)))
         }
         return out
     }
@@ -273,14 +300,15 @@ public struct DictationVocabulary: Codable, Equatable, Sendable {
         let parts = spoken.split(whereSeparator: \.isWhitespace).map { NSRegularExpression.escapedPattern(for: String($0)) }
         // Formatting has already turned explicit line and paragraph commands into newlines.
         let body = parts.joined(separator: #"\h+"#)
-        let left = spoken.first.map(needsWordBoundary) == true ? #"(?<![\p{L}\p{N}_])"# : ""
-        let right = spoken.last.map(needsWordBoundary) == true ? #"(?![\p{L}\p{N}_])"# : ""
+        // Mixed-script dictation may put a Latin term directly beside a CJK character.
+        let left = spoken.first.map(needsWordBoundary) == true ? #"(?:(?<![\p{L}\p{N}\p{M}_])|(?<=\p{So}[\uFE0E\uFE0F])|(?<=[\p{Han}\p{Hiragana}\p{Katakana}]))"# : ""
+        let right = spoken.last.map(needsWordBoundary) == true ? #"(?:(?![\p{L}\p{N}\p{M}_])|(?=[\p{Han}\p{Hiragana}\p{Katakana}]))"# : ""
         return left + body + right
     }
 
     /// Latin/Cyrillic/Greek words and digits require word boundaries; CJK ideographs and kana do not use spaces.
     private static func needsWordBoundary(_ c: Character) -> Bool {
-        guard c.isLetter || c.isNumber else { return false }
+        guard c.isLetter || c.isNumber || c == "_" else { return false }
         return !c.unicodeScalars.contains(where: isCJK)
     }
 

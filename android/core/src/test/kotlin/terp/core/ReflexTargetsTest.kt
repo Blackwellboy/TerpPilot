@@ -70,4 +70,23 @@ class ReflexTargetsTest {
         assertNull(Reflexes.clarification("Find the one I meant in Contacts if you can"))
         assertNull(Reflexes.clarification("Find Tom in Contacts"))
     }
+
+    @Test fun `pointing without a target and impossible dates get a question`() {
+        for (goal in listOf("Select this one", "Please pick that for me", "Open it", "Press that button",
+                "Show me the event on April 31", "Book a table for the thirtieth of February",
+                "Find February 29 of 2025", "Find February 29,2025",
+                "Move to June thirty-first", "Go to 2026-02-29", "Find February twenty-ninth, 2025"))
+            assertNotNull(goal, Reflexes.clarification(goal))
+        for (goal in listOf("Tap Next", "Pick item 9", "Open the map", "Schedule February 29",
+                "Find February 29 of 2024", "Find February 29,2028",
+                "Choose February twenty-ninth, 2024", "Find 2028-02-29", "Show May 2026", "Book May 31"))
+            assertNull(goal, Reflexes.clarification(goal))
+    }
+
+    @Test fun `a leap day in a year is checked against that year`() {
+        for (date in listOf("February 29", "29 February", "the 29th of February")) {
+            assertNotNull(date, Reflexes.clarification("Find $date in 2025"))
+            assertNull(date, Reflexes.clarification("Find $date in 2024"))
+        }
+    }
 }

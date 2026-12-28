@@ -2,6 +2,7 @@
 
     python lab/aside.py lab/across_test.py                    without a model: what is read, what is written, what is refused
     python lab/aside.py lab/across_test.py notes              only synthetic windows, no browser or model
+    python lab/across_test.py cell                           direct cell write with a simulated tab switch
     python lab/across_test.py note-planner                   only the planner with synthetic windows
     python lab/across_test.py note-history                   only two-request note history
     python lab/across_test.py note-thinker                   only the offline hard-question and search handoffs
@@ -499,8 +500,18 @@ def note_thinker():
             s.thinker.close()
             s.thinker = None
         if history == "search":
-            s.think("Find more about that on the web", conversation, "web")
-            assert secret in sent[-1][-1]
+            sent.clear()
+            first = "Find more about that on the web"
+            s.think(first, conversation, "web")
+            check("the first web request leaves local note history behind",
+                  len(sent) == 1 and first in sent[0][-1] and all(secret not in m and prior not in m for m in sent[0]))
+            # Seed only the fake searcher's own history. Its next ordinary
+            # request must retain the marker before the exclusion drops it.
+            s.searcher.ask(secret, None, None)
+            follow = "What else did you find?"
+            s.think(follow, [], "web")
+            check("an ordinary web request still uses the seeded search conversation",
+                  follow in sent[-1][-1] and secret not in sent[-1][-1] and secret in sent[-1][:-1])
         s.terppilot.goal, s.terppilot.window = question, window("OneNote.exe", "ALLOWED_BODY", 2)
         talk = conversation + [("user", question)] if history in ("talk", "both") else []
         sent.clear()
@@ -536,7 +547,52 @@ def note_thinker():
         case("a current allowed window cannot import unscoped memories", "context", "window")
 
 
+def cell_guard():
+    from across import Across
+    checked, wrote = [], []
+    def left_tab():
+        checked.append(True)
+        raise pc.Trouble("you went to another tab")
+    direct = dict(box=True, el=Fake(GetCurrentPattern=lambda *_: Fake(QueryInterface=lambda *_: Fake(SetValue=wrote.append))))
+    a = Across.__new__(Across)
+    def put(stay):
+        a.write(Fake(sheet=True), Fake(tap=True), direct, "x", 0, True, False, stay)
+    check("a cell that takes text without a click checks the tab first",
+          refuses("you went to another tab", lambda: put(left_tab)) and checked == [True] and not wrote, (checked, wrote))
+    wrote.clear()
+    put(lambda: None)
+    check("a cell on the same tab takes its value once", wrote == ["x"], wrote)
+    # The page can wake slowly. A refusal after the click is too late if a
+    # button in a different tab has already received the press.
+    from unittest.mock import patch
+    for when in ("wake", "move"):
+        events = []
+        browser = Fake(at={"window_id": 10}, point=lambda _: (2, 3), fox=False,
+                       stir=lambda: events.append("wake"), strays=lambda *a: False)
+        browser.tap = page.Page.tap.__get__(browser)
+        def guard(*a):
+            if when in events:
+                raise pc.Trouble("you went to another tab")
+        with patch.object(page, "fox", return_value=False), patch.object(page, "u") as user:
+            user.AttachThreadInput.return_value = False
+            user.GetWindowThreadProcessId.return_value = 1
+            user.PostMessageW.side_effect = lambda h, msg, *rest: events.append("move" if msg == 0x200 else msg)
+            stopped = refuses("you went to another tab", lambda: a.write(
+                Fake(sheet=True), browser, dict(box=False, el=None), "x", 0, False, False, guard))
+        check(f"a tab change during {when} prevents button down",
+              stopped and when in events and 0x201 not in events and 0x202 not in events, events)
+    cells = {(0, 0): "TP", (1, 0): "done", (2, 0): "TP-123"}
+    table = Fake(text=lambda r, c: cells[r, c], same=lambda v, s: v == s)
+    a.reach = lambda *_: None
+    a.put = lambda to, window, want: cells.update(want)
+    a.back = [(table, None, {(0, 0): undo.Begun("TP-123"), (1, 0): "done", (2, 0): undo.Begun("TP-123")})]
+    warning = a.empty()
+    check("undo leaves an uncertain prefix alone and clears confirmed values",
+          cells == {(0, 0): "TP", (1, 0): "", (2, 0): ""} and bool(warning), (cells, warning))
+
+
 def without_model(R):
+    cell_guard()
     note_sources()
     a, clip, front = R.a, u.GetClipboardSequenceNumber(), u.GetForegroundWindow()
     name = lambda prompt, where: next(l.split()[1] for l in prompt.split("\n") if l.startswith("Table") and f"in {where}:" in l)
@@ -607,6 +663,35 @@ def without_model(R):
     R.yes = True; a.fill(one, w); check("with his yes it goes in", R.rows("cells")[1][0] == bad); R.yes = False; R.asked.clear(); R.fresh("cells")
     u.ShowWindow(native.w.HWND(R.w["cells"]), 6); time.sleep(.6); st, w = pair("cells"); a.fill(dict(st, cols={"Order": "Order number"}, only=[1, 2]), w)
     check("a sheet in a window that was minimized is filled too", [x[0] for x in R.rows("cells")[1:4]] == ORDERS[:2] + [""], R.rows("cells")[:4]); R.fresh("cells")
+    # Same title, same window, different selected tab. Refuse even before a first click.
+    st, w = pair("cells")
+    original = w.tabs
+    try:
+        w.tabs = []
+        check("no selected tab is not permission to type into a browser sheet",
+              refuses("which tab is showing", lambda: a.fill(dict(st, cols={"Order": "Order number"}, only=[1]), w))
+              and not any(map(any, R.rows("cells")[1:])))
+        w.tabs = [dict(selected=True, el=Fake(GetCurrentPropertyValue=lambda prop: False))]
+        check("a different selected tab blocks a write even with the same title",
+              refuses("you went to another tab", lambda: a.fill(dict(st, cols={"Order": "Order number"}, only=[1]), w))
+              and not any(map(any, R.rows("cells")[1:])))
+    finally:
+        w.tabs = original
+    # Move during the last wait for Chrome, after the initial check but before Tab.
+    moved = []
+    def after_wait(again=False):
+        if again:
+            moved.append(True)
+        return True
+    def same_tab():
+        if moved:
+            raise page.Moved("changed tabs while waiting")
+    w.hears = after_wait
+    try:
+        check("a tab change during the last browser wait blocks navigation",
+              refuses("changed tabs while waiting", lambda: w.chord("tab", stay=same_tab)))
+    finally:
+        del w.hears
     # he goes to another tab in the middle of it: no letter may land in the page that shows then
     R.fresh("cells2")
     tab = next(t for t in page.tabs(R.w["orders"]) if "Price list" in t["label"]); w = R.at("orders").read(); a.more(w); src = list(a.tables)[-1]; w.click(tab); time.sleep(.6); w = R.at("orders").read(); a.more(w); sheet = list(a.tables)[-1]
@@ -651,6 +736,9 @@ def goals(R, names, plain):
     brain.close()
 
 
+if "cell" in sys.argv:
+    cell_guard()
+    sys.exit(0 if all(good) else 1)
 if "note-thinker" in sys.argv:
     note_thinker()
     sys.exit(0 if all(good) else 1)
