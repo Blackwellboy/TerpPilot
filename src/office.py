@@ -1425,7 +1425,7 @@ They are checked here, so end with done and no checks. Answer questions about th
         if filled and sum(is_unpadded(v, f) for v, f in filled) > len(filled) / 2:
             raise Trouble(f"the dates in {name} are only text, so they would be sorted by their first digit. Write them as real dates first")
         if any(is_num(v) for v in now) and (bad := next((r for r, v in enumerate(now, first + 1) if isinstance(v, str) and NUMBER_TEXT.fullmatch(v)), None)):
-            raise Trouble(f"{letters(col)}{bad} looks like a number but is text, so it would not sort with the numbers in {name}. Make it a number first")
+            raise Trouble(f"{letters(col)}{bad} looks like a number but is text, so it would not sort with the numbers in {name}. Make them all numbers, or all text, first")
 
         def go():
             app.sort(area, col, down)
