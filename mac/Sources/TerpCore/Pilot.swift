@@ -210,6 +210,9 @@ public final class Pilot: @unchecked Sendable {
     // A number alone does not tell us whether the user means the Mac
     // or one of the visible controls. Do not send it to a model to guess.
     private static let volumeCommand = Rule(#"(?:(?:set|turn|put|change) )?(?:the |my )?((?:[\p{L}\d]+ ){0,3}volume) (?:to |at )?([a-z0-9 ]+?)(?: percent)?"#)
+    // In “set title to Volume 40” the words before the number are the
+    // requested text, not the name of an audio control.
+    private static let literalVolume = Rule(#"^(?:type|write|enter|insert|dictate|say|copy|paste|search|find)\b|\b(?:to|as|called|named|and|then) "#)
     private static let systemVolume = Rule(#"^(?:(?:whole |entire )?(?:mac|computer|system)(?:'s|s)?) volume$"#)
     private static func volumeName(_ r: Row) -> String {
         Words.joined(r.label.isEmpty ? r.hint : r.label)
@@ -649,6 +652,7 @@ public final class Pilot: @unchecked Sendable {
                 return quick ? nil : finish(.ask, "What level should I set? Please say the field name and number.")
             }
             if let match = Self.volumeCommand.full(said), let target = match[1], let amount = match[2],
+               !Self.literalVolume.has(target),
                let n = Reflexes.number(amount), !Self.systemVolume.has(target), Knacks.asked(goal) == nil, let s = screen {
                 guard (try? s.read()) != nil, !s.partial, desktop.current()?.key == s.key else {
                     return quick ? nil : finish(.ask, "Which volume? I can't verify the controls in this window.")
