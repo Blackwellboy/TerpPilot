@@ -633,6 +633,7 @@ blank = "tomt felt"
 [da.cards]
 "Send to Hermes in T3 Code" = "Sende til Hermes i T3 Code"
 "Send to Hermes Agent" = "Sende til Hermes Agent"
+"Send to T3 Code" = "Sende til T3 Code"
 "Start a Hermes thread in T3 Code" = "Starte en tråd med Hermes i T3 Code"
 "Start a chat in Hermes Agent" = "Starte en chat i Hermes Agent"
 "Stop Hermes in {}" = "Stoppe Hermes i {}"
