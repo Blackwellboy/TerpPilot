@@ -64,6 +64,20 @@ def bars_of(data, **more):
     """A chart of scene.py as the box around it, and its words with where they stand."""
     g = scene.Scene(dict(screen=(0, 0, 1920, 1080)), 1.0, board=True).place([dict(k="chart", type="bar", data=data, **more)])[0]
     return g["box"], {p["v"]: scene.box_of(p) for p in g["parts"] if p["k"] == "text"}
+
+
+def values_of(data, kind="bar"):
+    return scene.Scene(dict(screen=(0, 0, 1920, 1080)), 1.0, board=True).place([dict(k="chart", type=kind, data=data)])
+
+
+for kind in ("bar", "line", "pie"):
+    numbers = values_of([["First", 3.5], ["Next", 10.5]], kind)
+    check(f"{kind}: decimal commas draw the same shapes and labels", numbers and values_of([["First", "3,5 %"], ["Next", "10,5%"]], kind) == numbers)
+check("a comma and a negative sign survive a chart", values_of([["A", "-3,5"], ["B", "0,125"]]) == values_of([["A", -3.5], ["B", .125]]))
+check("grouping and decimal places survive a chart", {"1,500", "1,234.5"} <= set(bars_of([["A", "1,500"], ["B", "1.234,5"]])[1]))
+check("a list is not a chart value", values_of([["A", "3,5,6"], ["B", 8]]) == values_of([["B", 8]]))
+
+
 for data in ([["Mon", -50], ["Tue", -48]], [["Mon", -5]], [["Mon", 4], ["Tue", -3]]):
     b, w = bars_of(data)
     check(f"bars with losses {[v for _, v in data]} stay on the screen, no number on a name", b[1] >= 0 and b[3] <= 1080 and not any(deep(w[str(v)], w[n]) > 0 for n, v in data), (b, w))

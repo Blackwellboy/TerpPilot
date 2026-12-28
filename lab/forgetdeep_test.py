@@ -131,7 +131,7 @@ def used(name, began=NOON - 3 * HOUR, spoke=NOON - 20 * MINUTE, more=False):
     workers.WORK = OUT / name / "TerpPilot"; jobs = workers.WORK / ".jobs"; note = lambda n, at, text, home=data, ended=None: put(jobs / f"{n}.json", json.dumps(dict(home=str(home), ended=ended, ask=text, result=text)), at)
     note("new", new, NEW, ended=new); note("busy", new, NEW); note("again", new, OLD + " j1", ended=old); note("old", yesterday, OLD + " j0", ended=yesterday); note("other", new, "not this one's", home=OUT / "else", ended=new); put(jobs / "odd.json", "{half", new); put(workers.WORK / "report.txt", "made for him")
     # the session around it
-    s = Fake(data=data, asked=[], yes=True, seen=[], file=None, thinker=1, state="idle", active=None, speaking=False, pending=None, from_phone=lambda: False, terppilot=Fake(past=undo.Past(), goal="", window=None), outside=Fake(now=None, brain=Fake(close=lambda: s.seen.append("closed")), known={1: NEW}), renew=lambda: s.seen.append("renewed"), log=lambda kind, **f: s.seen.append((kind, f)),
+    s = Fake(data=data, asked=[], yes=True, seen=[], file=None, thinker=Fake(close=lambda: s.seen.append("old thinker")), state="idle", active=None, speaking=False, pending=None, from_phone=lambda: False, terppilot=Fake(past=undo.Past(), goal="", window=None), outside=Fake(now=None, brain=Fake(close=lambda: s.seen.append("closed")), known={1: NEW}), warm_thinker=lambda: s.seen.append("renewed"), log=lambda kind, **f: s.seen.append((kind, f)),
              recent=[("user", NEW)], handed=[NEW], outcome=(1, NEW), last=NEW, raw=NEW, kept=NEW, piece=(NEW, 1.0), lastly=NEW, rest=NEW)
     mind = Fake(lock=threading.Lock(), real=Fake(close=lambda: s.seen.append("mind"))); approve = lambda what, item: s.asked.append((what, item)) or s.yes
     s.host = host = Fake(s=s, data=data, addons={}, minds=dict(fast=mind), push=lambda **m: None, log=s.log, approve=approve, terppilot=s.terppilot, desktop=Fake(has=lambda n: False), said="", asked="")
@@ -189,6 +189,7 @@ system = s.host.addons["system"]; check("nor in what the add-ons know", not (sys
 check("it did not ask, and says what it did", not s.asked and told.startswith("Done, I forgot the last hour."), (told, s.asked))
 s.file.write(line(NOON, "after")); s.file.flush(); check("the log that is open goes on behind what is left", [json.loads(x)["text"] for x in (s.data / "calls/2025-06-18_open.jsonl").read_text("utf-8").splitlines()] == [OLD + " o1", "after"])
 was = all_of(s.data.parent); s.file.close(); s.file = None; clock[0] += HOUR + 1; say(s, "forget the last ten minutes"); now = all_of(s.data.parent); check("said when nothing has happened since: nothing changes", was == now, other(was, now))
+check("the next question cannot use a forgotten model conversation", s.thinker is None and s.searcher is None and s.history_revision is not None)
 s.p.fresh = None; privacy.Privacy.fresh(s.p, s); check("the models that heard it are closed", s.host.minds["fast"].real is None and "mind" in s.seen and "renewed" in s.seen, s.seen)
 
 s = used("today")

@@ -1,5 +1,6 @@
 package terp.core
 
+import java.text.Normalizer
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -20,7 +21,8 @@ internal object Orders {
     private fun pieces(text: String) = text.split(apart).filter(String::isNotEmpty)
 
     // Without its signs a Vietnamese word is another one: “bán” is “sell”, “bạn” is “you”.
-    private fun form(language: String, text: String) = if (language == "vi") text.lowercase() else fold(text)
+    private fun form(language: String, text: String) =
+        if (language == "vi") Normalizer.normalize(text.lowercase(), Normalizer.Form.NFC) else fold(text)
 
     private val read = ConcurrentHashMap<String, Words>()
     private fun words(language: String): Words? {

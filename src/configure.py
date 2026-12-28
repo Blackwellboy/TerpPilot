@@ -132,12 +132,19 @@ def roomy(root, model):
     return name
 
 
-def can(root, model):
+def capabilities(reply):
+    """A missing or malformed list is not evidence of a text-only model."""
+    caps = reply.get("capabilities")
+    return caps if isinstance(caps, list) and all(isinstance(c, str) for c in caps) else None
+
+
+def can(root, model, report_missing=False):
     """What Ollama says about it: vision, thinking, ..."""
     try:
-        return list(get(root + "/api/show", dict(model=model)).get("capabilities") or [])
+        caps = capabilities(get(root + "/api/show", dict(model=model)))
     except ODD:
-        return []
+        caps = None
+    return caps if caps is not None or report_missing else []
 
 
 def sizes(root):
@@ -516,14 +523,14 @@ def vision_note(role):
 
 
 def local(a, previous=None):
-    """Which model, where. previous is the old local setup if it specified effort."""
+    """Which model, where. previous includes effort only if explicitly set."""
     address, have = found_at(a)
     shown = [m for m in have if not m.startswith(OWN)] or have
     if a.model and a.model not in have and a.model + ":latest" not in have:
         stop(f"{address} has no model called {a.model}. It has: {', '.join(shown) or 'none'}")
     if not a.model and a.yes and len(shown) > 1:
         stop(f"There are several models, so say which one with -Model: {', '.join(shown)}")
-    look, root = [], ollama(address)
+    look, root = None, ollama(address)
     big, mine = sizes(root) if root else {}, cards() if parts.at_home(dict(address=address)) else []
     room = sum(mine)                                            # Ollama spreads a model over all of them when one is too small
     space = f"{room} GB card" if len(mine) < 2 else f"{len(mine)} cards with {room} GB together"
@@ -540,7 +547,7 @@ def local(a, previous=None):
     if heavy(model):
         print(f"    {model} does not fit into your {space}, so part of it runs on the processor and every answer takes long. docs/LOCAL.md says what fits")
     if root:
-        look = can(root, model)
+        look = can(root, model, True)
         try:
             first, model = model, roomy(root, model)
             if model != first:
@@ -554,9 +561,11 @@ def local(a, previous=None):
         if not a.yes:
             input("    Press Enter when it is loaded, or to go on as it is: ")
     out = dict(use="local", address=address, model=model, context=ROOM)
-    if "vision" in look:     # False is already the local default. Reserve a written false for an opt-out.
+    same = previous and previous["address"] == address and previous["model"] == model
+    if "vision" in (look or []) or (look is None and same and previous.get("sees") is True
+                                   and previous.get("extra", {}).get("model", model) == model):
         out["sees"] = True
-    if previous and previous["address"] == address and previous["model"] == model:
+    if same and "effort" in previous:
         out["effort"] = previous["effort"]
         print(f"    How much it thinks first stays as you set it: {previous['effort'] or 'its usual amount'}")
     elif effort := quick(address, model):
@@ -984,9 +993,12 @@ def unseen(brain, thinker, selected=True):
         thinker = dict(thinker, extra=options["extra"])
         if options.get("sees") is False:
             thinker["sees"] = False
-    if not thinker or not parts.theirs(brain):
+    seller = parts.seller_route(brain)
+    if not thinker or not (seller or parts.theirs(brain)):
         return thinker
     own = parts.read(said=dict(brain=brain, thinker=thinker))["thinker"]        # it can leave out what it has in common with [brain]
+    if seller:
+        return dict(thinker, sees=False) if not brain.get("sees") and parts.seller_route(own) else thinker
     no = brain.get("sees") is False or parts.routed(brain) and not parts.routed(own) and "sees" not in thinker
     return dict(thinker, sees=False) if no and parts.theirs(own) else thinker
 
@@ -1026,6 +1038,47 @@ def set_it(key):
     return f"Press the Windows key, type environment variables, open 'Edit environment variables for your account', and add one called {key} with your key as its value. TerpPilot sees it by itself then"
 
 
+def setup_snapshot():
+    """Compare the original file, even when the user is repairing invalid TOML."""
+    return pc.bytes_of(parts.FILE)
+
+
+def check_setup(original):
+    if setup_snapshot() != original:
+        raise pc.Trouble("Your setup changed. Choose it once more.")
+
+
+def prepare_replace(original, keep):
+    """Check inside each save attempt, before changing either file."""
+    if original is not ...:
+        check_setup(original)
+    if keep and parts.FILE.is_file():
+        shutil.copyfile(parts.FILE, parts.FILE.with_name("setup.before.toml"))
+        if original is not ...:
+            check_setup(original)
+
+
+def refusals(original):
+    """A damaged file can restrict pictures, never authorize them or specify a destination."""
+    if not original:
+        return set()
+    try:
+        tables = tomllib.loads(original.decode("utf-8-sig"))
+    except (ValueError, RecursionError):
+        # With no reliable table boundaries an explicit refusal protects both roles.
+        # Include dotted keys and inline tables, even after a Windows editor changed the encoding.
+        data = original.replace(b"\0", b"").removeprefix(b"\xef\xbb\xbf").removeprefix(b"\xff\xfe").removeprefix(b"\xfe\xff")
+        refusal = re.compile(rb"""(?:^|[.,{])\s*['"]?sees['"]?\s*=\s*false\b""")
+        if any(refusal.search(line) for line in data.splitlines() if not line.lstrip().startswith(b"#")):
+            return {"brain", "thinker"}
+        return set()
+    roles = {r for r in ("brain", "thinker") if isinstance(tables.get(r), dict) and tables[r].get("sees") is False}
+    own = tables.get("thinker") or {}
+    if "brain" in roles and isinstance(own, dict) and not own.get("use") and "sees" not in own:
+        roles.add("thinker")
+    return roles
+
+
 def before():
     """What the file says now, word for word. Nothing if there is none, or if it is broken."""
     try:
@@ -1057,7 +1110,7 @@ def written(tables):
         f"\n[{name}]\n" + "".join(f"{k} = {toml(v)}\n" for k, v in table.items()) for name, table in tables.items() if table)
 
 
-def write(tables, keep=True):
+def write(tables, keep=True, *, original=...):
     """keep: the file as it was becomes setup.before.toml."""
     parts.FILE.parent.mkdir(parents=True, exist_ok=True)
     new = parts.FILE.with_name("setup.new.toml")
@@ -1067,13 +1120,19 @@ def write(tables, keep=True):
     except parts.Wrong as e:
         new.unlink()
         stop(str(e).replace("setup.new.toml", "setup.toml"))
-    if keep and parts.FILE.is_file():
-        shutil.copyfile(parts.FILE, parts.FILE.with_name("setup.before.toml"))
-    pc.patient(lambda: os.replace(new, parts.FILE), 5)          # a virus scanner looks at what was written just now
+    def commit():
+        prepare_replace(original, keep)
+        os.replace(new, parts.FILE)
+    try:
+        pc.patient(commit, 5)
+    except pc.Trouble as e:
+        new.unlink(missing_ok=True)
+        stop(str(e))
 
 
 def ears(device, said, languages=False):
     """Downloads the speech models that the setup needs, and says in the setup which one it is. said: he chose the card or the processor himself. languages: also the one for more than English."""
+    original = setup_snapshot()
     had = before()
     own = dict(had.get("ears", {}))
     if device == "gpu" and own.get("use") == "small":       # only small because no card was known
@@ -1081,7 +1140,7 @@ def ears(device, said, languages=False):
     if said:
         own["device"] = "cpu" if device == "cpu" else "auto"
     if own != had.get("ears", {}):
-        write({**had, "ears": own}, not had or parts.FILE.read_text("utf-8-sig") != written(had))           # setup calls this right after it wrote the file: his older one has to stay in setup.before.toml
+        write({**had, "ears": own}, not had or parts.FILE.read_text("utf-8-sig") != written(had), original=original)           # setup calls this right after it wrote the file: his older one has to stay in setup.before.toml
     want = parts.read()["ears"]["use"]
     names = dict(large=["distil-large-v3"], small=["small.en"], tiny=["tiny.en"], off=[]).get(want) or (["distil-large-v3", "base.en"] if device == "gpu" else ["base.en"])
     if want == "off":
@@ -1211,10 +1270,28 @@ def preset(provider):
     return table
 
 
+def display_name(m):
+    """Name only a known API endpoint. A variable name alone can point to another service."""
+    if m["use"] != "api":
+        return ""
+    at = asked_at(m)
+    known = dict(SERVICES, OPENAI="https://api.openai.com/v1", ANTHROPIC="https://api.anthropic.com/v1")
+    return next((LABELS.get(code, code.title()) for code, address in known.items() if at == address), "")
+
+
+def display_routes(setup):
+    """Disambiguate the same model offered through different services on the setup and settings screens."""
+    told = parts.told(setup)
+    for role in ("brain", "thinker"):
+        if name := display_name(setup[role]):
+            told[role] += f" ({name})"
+    return told
+
+
 def routes():
     """Say which billing rule was saved, without guessing how Claude Code is signed in."""
     setup = parts.read()
-    told = parts.told(setup)
+    told = display_routes(setup)
     for role in ("brain", "thinker"):
         model = setup[role]
         if model["use"] == "claude":
@@ -1224,11 +1301,13 @@ def routes():
 
 
 def setup(a):
+    original = setup_snapshot()
     if a.brain in ("", "api"):
         parts.check_address(a.maker, a.address)     # before even looking for keys on this PC
     had = before()
     if a.yes and not had and not (a.brain and a.voice):
         parts.read()                           # a broken file cannot tell us what he wanted to keep
+    restricted = set() if had else refusals(original)
     was = had.get("brain") or {}
     source, spoke = was.get("use", "claude"), had.get("voice", {}).get("use", "chatgpt")
     more = a.model or a.address or a.key or a.maker         # something else about the brain
@@ -1282,7 +1361,8 @@ def setup(a):
         same = had and not a.brain and not more and not asked                  # only the voice is new
         try:
             explicit = "effort" in was and not isinstance(was["effort"], Probed)
-            table = dict(was) if same else local(a, now if explicit else None) if brain == "local" else (picked or api(a, now)) if brain == "api" else dict(use=brain, **(dict(model=a.model) if a.model else {}))
+            previous = now if explicit or not now else {k: v for k, v in now.items() if k != "effort"}
+            table = dict(was) if same else local(a, previous) if brain == "local" else (picked or api(a, now)) if brain == "api" else dict(use=brain, **(dict(model=a.model) if a.model else {}))
             break
         except Back:
             a = argparse.Namespace(**named)
@@ -1291,8 +1371,16 @@ def setup(a):
         table = kept(was, now, table)
     if not same and not getattr(a, "kept_model", False):
         table = selected_model(table)
-    if was.get("sees") is False and not (getattr(a, "route_opt_in", False) and parts.routed(table)):
+    if ("brain" in restricted or was.get("sees") is False) and not (getattr(a, "route_opt_in", False) and parts.routed(table)):
         table["sees"] = False
+    if not same and (route := parts.seller_route(table)):
+        print(f"    What you ask and the text of your windows go to {parts.goes(table)}. {parts.SELLER_WARNING}")
+        # --yes chooses a model. Only a separate answer can newly allow pictures.
+        allowed = bool(was.get("address")) and was.get("sees") is True and parts.seller_route(now) == route
+        if table.get("sees") is not False:
+            table["sees"] = allowed if a.yes else agreed("Send pictures of your windows to those sellers too?")
+        if not table["sees"]:
+            print("    Pictures stay off for this model. To allow them, set sees = true under [brain] in data/setup.toml.")
     hears = had.get("ears") or (dict(use="small") if voice == "local" else {})
     if voice == "local" and hears.get("use") == "off":
         hears = dict(hears, use="small")
@@ -1306,7 +1394,7 @@ def setup(a):
         # key, endpoint or other provider settings should travel with it.
         linked = previous.get("same_api_model") and not previous.get("use")
         thinker = dict(same_api_model=True) if linked else {}
-    if previous.get("sees") is False:
+    if "thinker" in restricted or previous.get("sees") is False:
         thinker["sees"] = False
     if verify and brain == "claude":
         # The picker offered a subscription, even if Claude Code is installed later.
@@ -1324,7 +1412,9 @@ def setup(a):
         thinker = unseen(table, thinker, selected=not getattr(a, "kept_model", False))
     if verify and (why := verify()):
         stop(why)
-    write(dict(had, brain=table, thinker=thinker, voice=replies or dict(dict(had.get("voice", {})) if voice == spoke else {}, use=voice), ears=hears))
+    if setup_snapshot() != original:
+        stop("Your setup changed while I was checking the model. Run setup again.")
+    write(dict(had, brain=table, thinker=thinker, voice=replies or dict(dict(had.get("voice", {})) if voice == spoke else {}, use=voice), ears=hears), original=original)
     if vision and table.get("sees") is False:
         print("    " + vision_note("brain"))
     if reset and previous and previous != thinker:

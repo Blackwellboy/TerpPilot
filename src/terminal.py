@@ -270,6 +270,10 @@ def enters(text):
     return f", and press Enter {more} more time{'s' * (more > 1)}" if more > 0 else ""
 
 
+class Typed(str):
+    """Keep the spoken summary separate from the exact text for the approval card."""
+
+
 def question(step, window):
     """What he is asked before something goes into a terminal: all of it, on whose line, and whether it runs."""
     app = named(window)
@@ -282,7 +286,11 @@ def question(step, window):
     rows = [" ".join(x.split()) for x in re.split(r"\r\n|\r|\n", typed)]
     runs, rows = len(rows) > 1, [x for x in rows if x] or [""]
     said = '", then "'.join(rows)
-    return f'{"Run" if runs else "Type"} "{said}" in {app}{waits(window)}{comes(window)}{enters(typed)}'
+    verb, where = "Run" if runs else "Type", f"in {app}{waits(window)}{comes(window)}{enters(typed)}"
+    question = Typed(f'{verb} "{said}" {where}')
+    question.heading = f"{verb} this {where}"
+    question.text = re.sub(r"\r\n?", "\n", typed)
+    return question
 
 
 # ---- who is in it --------------------------------------------------------------

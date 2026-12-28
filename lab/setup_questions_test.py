@@ -197,8 +197,11 @@ with patch.object(sys.stdin, "isatty", return_value=True), patch.object(welcome,
             fresh()
             checks = {name: welcome.credential(name)[1] for name in (provider + "_API_KEY", "XAI_API_KEY")}
             picker.return_value = (provider, "test-chat", "", "grok", checks)
-            go("--welcome", found=pc())
+            summary = []
+            go("--welcome", found=pc(), output=summary)
             loaded = parts.read()
+            label = configure.LABELS.get(provider, provider.title())
+            check("setup identifies both routes for " + provider, summary[-1].count(f"({label})") == 2)
             check("provider " + provider, loaded["brain"]["key"] == provider + "_API_KEY" and
                   loaded["brain"]["model"] == "test-chat" and loaded["thinker"] == loaded["brain"] and
                   loaded["brain"].get("address") == configure.preset(provider).get("address") and
@@ -210,6 +213,13 @@ with patch.object(sys.stdin, "isatty", return_value=True), patch.object(welcome,
             moved = parts.read(said=raw)
             check(provider + " follows the planner to local without a second key or endpoint",
                   moved["thinker"] == moved["brain"] and "key" not in moved["thinker"])
+            check(provider + " disappears on the switch to local", f"({label})" not in configure.display_routes(moved)["brain"])
+
+        shared = dict(loaded, brain=dict(configure.preset("GROQ"), model="same", key="WORK_KEY"),
+                      thinker=dict(configure.preset("MISTRAL"), model="same"))
+        labels = configure.display_routes(shared)
+        check("one model, two providers", "(Groq)" in labels["brain"] and "(Mistral)" in labels["thinker"])
+        check("a key name cannot identify a custom endpoint", not configure.display_name(dict(shared["brain"], key="GROQ_API_KEY", address="https://api.groq.com.example.test/v1")))
 
         fresh()
         picker.return_value = ("ANTHROPIC", "picked", "", "none", {"ANTHROPIC_API_KEY": welcome.credential("ANTHROPIC_API_KEY")[1]})

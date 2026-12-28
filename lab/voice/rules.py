@@ -1371,6 +1371,37 @@ def advice_while_the_first_half_is_not_taken_up():      # on a busy PC the secon
     free = threading.Event(); s, ran = tried(True, busy=free); s.voice.kind, facts = "chatgpt", []; s.voice.know = facts.append
     here(s, "I never have time to edit my videos."); waits = not s.jobs.empty(); here(s, "Should I hire an editor?", 1.0); told = len(facts) == 1; free.set(); soon(lambda: ran)
     return waits and told and [g for g, _ in ran] == ["I never have time to edit my videos. Should I hire an editor?"]
+def joined_advice_outlives_the_first_preview():
+    """The first job is still queued when its original expiry beats the joined question's timer."""
+    import app
+    from unittest.mock import patch
+    first, second = "I never have time to edit my videos.", "Should I hire an editor?"
+    for retired in (False, True):
+        s, timers, now = fresh(), [], 1000.
+        s.voice.kind = "chatgpt"
+        class Timer:
+            def __init__(self, delay, fn, args=()): self.at, self.fn, self.args = now + delay, fn, args
+            def start(self): timers.append(self)
+        clock = Fake(**dict(vars(time), perf_counter=lambda: now))
+        threads = Fake(**dict(vars(threading), Timer=Timer))
+        with patch.object(app, "time", clock), patch.object(app, "threading", threads):
+            s.here(first, now - 2, now)
+            head = s.head
+            if not head or s.jobs.qsize() != 1: return False
+            now += 2.25
+            s.here(second, now - 1.25, now)
+            if retired: s.epoch += 1
+            while timers:
+                tick = min(timers, key=lambda t: t.at)
+                timers.remove(tick)
+                if tick.at > 1010: return False
+                now = tick.at + .001
+                tick.fn(*tick.args)
+            if s.jobs.qsize() != 1 or head.waits: return False
+            _, original, _, queued = s.jobs.get_nowait()
+            if queued is not head or queued.wait(original, lambda: False) != (None if retired else first + " " + second, True): return False
+    return True
+
 def a_fact_for_the_voice_never_waits():     # it once waited for an answer that only the thread it held up could read: 25 s of nothing
     import voice; v = voice.Voice(lambda *a: None); sent = []; v.live, v.thread, v.p, v.send = True, "t", 1, sent.append
     a = time.perf_counter(); v.know("a fact"); quick = time.perf_counter() - a < .1 and len(sent) == 1
@@ -1475,6 +1506,63 @@ def steer_game():
     s.terppilot.live_task, s.terppilot.gone = LiveTask(s.epoch), lambda: False
     return s
 
+def stop_playing_the_active_game():
+    s = steer_game()
+    s.settled("Stop playing", time.perf_counter(), preview=True)
+    if s.terppilot.halted: return False
+    hear(s, "Stop playing music.")
+    if s.terppilot.halted: return False
+    for text, expected in (("Stop playing.", []), ("Stop this game!", []),
+                           ("Stop playing this game.", []), ("Stop playing the game!", []),
+                           ("Stop playing and open Notepad.", ["open Notepad."]),
+                           ("Stop playing chess, then open Calculator.", ["open Calculator."]),
+                           ("Stop playing chess, then explain the phases of the moon.", ["explain the phases of the moon."]),
+                           ("Stop playing chess, then read the next paragraph.", ["read the next paragraph."]),
+                           ("Stop playing chess, then what time is it?", ["what time is it?"]),
+                           ("Stop playing the game of chess.", []), ("Stop playing the chess game.", []),
+                           ("Stop chess and open Notes.", ["open Notes."]),
+                           ("Stop playing an open notepad.", [])):
+        for path in ("handoff", "final", "both"):
+            s = steer_game()
+            if path == "both":
+                now = time.perf_counter()
+                s.here(text, now - .5, now)
+            if path == "final":
+                hear(s, text); hand(s, text)
+            else:
+                part(s, text); hand(s, text); hear(s, text)
+            if not s.terppilot.halted or [job[1] for job in s.jobs.queue] != expected: return False
+    s = steer_game()
+    if s.cancellation("Stop playing and open Notepad.", s.active, asked=True) is not None: return False
+    for text in ("Stop playing music.", "Don't stop playing.", 'Type "Stop playing."', "Stop playing after this move."):
+        s = steer_game()
+        if s.called_off(text, time.perf_counter()) is not None or s.terppilot.halted: return False
+    s = steer_game()
+    s.active = "Finish filling the form."
+    if s.called_off("Stop chess and open Notes.", time.perf_counter()) is not None: return False
+    return s.called_off("Stop playing.", time.perf_counter()) is None and not s.terppilot.halted
+
+
+def a_game_stop_needs_its_whole_turn():
+    from unittest.mock import patch
+    for final, halt in (("Stop playing the chess game.", True), ("Stop playing the chess game video.", False),
+                        ("Don't stop playing chess and open Notes.", False)):
+        s = steer_game()
+        prefix = "Stop playing chess and open Notes" if final.startswith("Don't") else "Stop playing the chess game"
+        with patch.object(threading.Timer, "start", lambda t: None):
+            part(s, prefix)
+        if s.terppilot.halted: return False
+        timer = s.quiet
+        timer.function(*timer.args, **timer.kwargs)
+        if s.terppilot.halted: return False
+        s.on_voice("heard", dict(text=final, final=True))
+        if s.terppilot.halted != halt or not s.jobs.empty(): return False
+    for text in ('Stop playing “Chess”', 'Type "Stop chess and open Notes"', "Don’t stop playing the chess game.",
+                 "Stop playing chess music.", "Stop the game of chess after this move."):
+        if s.cancellation(text, "Play chess.") is not None: return False
+    return True
+
+
 def live_feedback_is_not_a_job():
     s = steer_game()
     now = time.perf_counter()
@@ -1498,6 +1586,69 @@ def live_feedback_without_a_local_preview():
     for text in ("Without cheating.", "Faster, bro."):
         part(s, text); hand(s, text); hear(s, text)
     return all(s.terppilot.live_task.hints) and s.jobs.empty() and not s.going.added
+
+def pace_and_a_constraint_in_one_breath():
+    for text, fast in (("Without cheating. Faster, bro.", True),
+                       ("Quick question, play faster without cheating.", True),
+                       ("Play faster but do not cheat.", True),
+                       ("One second, play faster without cheating.", True),
+                       ("Actually, can you play faster without cheating?", True),
+                       ("Without cheating. Keep playing, but do it faster.", True),
+                       ("Keep playing, but do it faster and without cheating.", True),
+                       ("Can you play faster without cheating?", True),
+                       ("Faster, but don't cheat.", True),
+                       ("No engine help and go a little bit faster.", True),
+                       ("Please slow down and play fair.", False)):
+        for route in ("local", "service", "offline"):
+            s = steer_game()
+            task = s.terppilot.live_task
+            if route == "offline":
+                s.alone, s.onset = True, time.perf_counter()
+                s.deliver_turn(text, s.onset, s.epoch, s.speech_cut, None)
+            else:
+                if route == "local":
+                    now = time.perf_counter()
+                    s.here(text, now - .5, now)
+                    if not all(task.hints): return False
+                part(s, text); hand(s, text); hear(s, text)
+            if not all(task.hints) or task.fast != fast or task.switched or s.terppilot.halted: return False
+            if not s.jobs.empty() or not s.going or s.going.added: return False
+    for text in ("Play Faster by someone", "Faster and open Notes", "Faster and slower",
+                 "Don't play faster", "Without cheating then go faster", "Faster but",
+                 "Play Fair and Square by someone", "Keep playing but don't go faster"):
+        s = steer_game()
+        task = s.terppilot.live_task
+        if s.steer(text, time.perf_counter()) or task.fast or any(task.hints): return False
+    # The pause is meaningful even though words.clean removes its punctuation.
+    for punctuation in ("…", "..."):
+        for offline in (False, True):
+            s = steer_game()
+            task = s.terppilot.live_task
+            unfinished = "Play faster without cheating" + punctuation
+            if s.steer(unfinished, time.perf_counter()): return False
+            if offline:
+                s.alone, s.onset = True, time.perf_counter()
+                s.deliver_turn(unfinished, s.onset, s.epoch, s.speech_cut, None)
+            else:
+                part(s, unfinished); hand(s, unfinished); hear(s, unfinished)
+            if task.switched or task.fast or any(task.hints) or not s.jobs.empty(): return False
+            complete = "Play faster without cheating."
+            if offline:
+                s.onset = time.perf_counter()
+                s.deliver_turn(complete, s.onset, s.epoch, s.speech_cut, None)
+            else:
+                hear(s, complete); hand(s, complete)
+            if not task.fast or not all(task.hints) or task.switched: return False
+            if not s.jobs.empty(): return False
+    for text, fair in (("Play fair and square.", True), ("Play fairly.", True),
+                       ("Play fair and square, no cheating.", True), ("Go faster and speed it up.", False),
+                       ("Keep playing, but do it faster.", False), ("You can go faster.", False)):
+        s = steer_game()
+        part(s, text); hand(s, text); hear(s, text)
+        task = s.terppilot.live_task
+        if task.switched or not s.jobs.empty() or not task.hints[0 if fair else 1]: return False
+    return True
+
 
 def offline_steering_does_not_widen_consent():
     s = steer_game()
@@ -1569,8 +1720,32 @@ def a_final_hint_belongs_only_to_the_task_that_heard_it():
     return ok
 
 
+def punctuation_only_final_finishes_its_own_direction():
+    from app import LiveTask
+    text = "Play faster without cheating"
+    for mark in ("…", "..."):
+        for variant in ("complete", "unfinished", "extended", "another job", "stop"):
+            s = steer_game()
+            task = s.terppilot.live_task
+            part(s, text + mark); hand(s, text + mark)
+            if any(task.hints) or task.switched or not s.jobs.empty(): return False
+            if variant == "another job":
+                s.terppilot.live_task, s.active = LiveTask(s.epoch), "A different game."
+            if variant == "stop":
+                s.speech_cut += 1
+            end = {"unfinished": mark, "extended": " at the next game."}.get(variant, ".")
+            s.on_voice("heard", dict(text=text + end, final=True))
+            if variant == "complete":
+                if not task.fast or not all(task.hints): return False
+                hand(s, text + end)
+            elif any(task.hints) or any(s.terppilot.live_task.hints): return False
+            if task.switched or s.terppilot.halted or not s.jobs.empty(): return False
+    return True
+
+
 def live_switches_and_side_commands():
     for command in ("Hey, I need you to pull up Calculator.", "Switch gears, summarize the quarterly report.",
+                    "One second, open Calculator.", "Quick question, what time is it?",
                     "Could you set an alarm for seven?", "Remind me to walk the dog in ten minutes."):
         s = steer_game()
         part(s, command); hand(s, command); hear(s, command)
@@ -1579,10 +1754,18 @@ def live_switches_and_side_commands():
     for text in ("Please next open Calculator", "Actually make it blue", "Instead don't send it",
                  "When you're done, summarize the quarterly report.", "Switch gears after this."):
         if s.steer(text, time.perf_counter(), confirmed=True): return False
+    for text in ("Play faster and slower.", "Play slower but play faster.", "Play ‘Faster’",
+                 "Play 'Faster'", 'Play "Faster"', "“Play faster”"):
+        s.steer(text, time.perf_counter(), confirmed=True)
+        if s.terppilot.halted or any(s.terppilot.live_task.hints) or not s.jobs.empty(): return False
     sounds = []
     s.sounded = sounds.append
     s.desktop = Fake(current=lambda: None)
+    s.active = s.going.text = "Play a full game of chess."
     text = "Pause the music."
+    s.jobs.put((s.epoch, "Play some music.", [], None))
+    if s.sound_only(text) or s.steer(text, time.perf_counter(), confirmed=True): return False
+    s.jobs.get_nowait()
     part(s, text); hand(s, text); hear(s, text)
     return (waits(lambda: sounds, 1) and [step["act"] for step in sounds] == ["pause"]
             and not s.terppilot.halted and s.jobs.empty())
@@ -2303,6 +2486,17 @@ def a_first_part_never_needs_a_yes():
     return ok or print("   ", bad, plain, held, through)
 
 
+def a_message_that_a_model_wrote_is_shown_whole_first():         # he named the agent, but these are not his words. Without the word "proper" they are, and go at once
+    import agents_test
+    text, cards = "Make the login page quicker.\nKeep how it looks.\nDo not add a package.\nTell me the time before and after.", []
+    def out(said, yes, wrote=text, **step):
+        a, h, apps = agents_test.made(said); cards.clear(); h.engaged, h.forget, h.brain = False, lambda whose: None, lambda kind="fast", whose=None: Fake(ask=lambda t, **_: dict(final=wrote)); h.approve = lambda what, item="", many=(): cards.append(list(many) or [item]) or yes
+        try: a.serve(dict(dict(act="send", to=["Codex"], text="Make the login page quicker."), **step))
+        except agents_test.pc.Declined: pass
+        agents_test.until(lambda: not a.wording); return len(apps["codex"].sent), sum(cards, [])
+    said = "tell codex to make the login page quicker"
+    return out(said, False) == (1, []) and out(said, False, proper=True) == out(said, False, proper="true") == (0, text.split("\n")) and out(said, True, proper=True) == (1, text.split("\n")) and out(said, False, "Make the login page quicker.", proper=True)[0] == 0 and len(cards) == 1 or print("   ", cards)
+
 def a_project_of_t3_code_that_he_did_not_name_is_shown_first():      # the model may pick any of them, and an agent works in it at once
     import agents, pc
     a, asked, there = agents.Agents.__new__(agents.Agents), [], [dict(id="p1", title="lamp-shop", folder="no/lamp"), dict(id="p2", title="weather notes", folder="no/weather")]
@@ -2430,6 +2624,7 @@ assert HALF in ("", "paint", "talk", "talk1", "talk2"), HALF
 TESTS += (a_page_in_a_usual_window_sends_with_enter,)
 TESTS += (a_message_that_speaks_of_a_pull_request_is_shown_first, a_chat_that_is_named_by_its_pull_request_is_shown_first_in_every_app)
 TESTS += (a_first_part_never_needs_a_yes, a_project_of_t3_code_that_he_did_not_name_is_shown_first)
+TESTS += (a_message_that_a_model_wrote_is_shown_whole_first,)
 TESTS += (hermes_shows_the_folder_and_message_even_for_a_direct_request, hosted_hermes_shows_the_project_and_folder)
 TESTS += (a_hermes_follow_up_shows_the_host_and_project, a_guest_cannot_answer_in_hermes_or_t3_code)
 TESTS += (dictation_opens_once, dictation_passed_on_in_pieces, dictation_cannot_answer)
@@ -2446,6 +2641,10 @@ TESTS += (a_spent_command_can_be_spoken_again,)
 TESTS += (live_feedback_is_not_a_job, live_feedback_without_a_local_preview, offline_steering_does_not_widen_consent, new_command_takes_the_hands)
 TESTS += (steering_replay_keeps_only_the_new_command, a_final_hint_belongs_only_to_the_task_that_heard_it)
 TESTS += (switch_during_a_slow_answer, live_switches_and_side_commands)
+TESTS += (pace_and_a_constraint_in_one_breath,)
+TESTS += (punctuation_only_final_finishes_its_own_direction, stop_playing_the_active_game)
+TESTS += (a_game_stop_needs_its_whole_turn,)
+TESTS += (joined_advice_outlives_the_first_preview,)
 TESTS = [f for f in TESTS if not HALF or ("Paint" in f.__code__.co_names) == (HALF == "paint")]
 TESTS = TESTS[int(HALF[-1]) - 1::2] if HALF[-1:].isdigit() else TESTS         # talk1 and talk2: every other one of them, because all of them together take longer than one test may
 if __name__ == "__main__":

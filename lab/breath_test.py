@@ -3,6 +3,7 @@
     python lab/breath_test.py        no sound, no model, no window. Seconds
 """
 import sys, threading, time
+from unittest.mock import patch
 from pathlib import Path
 from types import SimpleNamespace as Fake
 HERE = Path(__file__).resolve().parent
@@ -63,12 +64,22 @@ for text, score in (("Send the invoice", .9), ("Move this file", .5), ("Post it 
     due = s.rested(s.head)
     check(text + " waits on both the timer and a ready first step", s.waits[-1] >= 1.1 and due and due >= now + .25 + 1.1, (s.waits, due and due - now))
 
-for text, wait in (("Open Notes,", 1.1), ("Click Send,", 1.1), ("Open Notes.", .05), ("Next tab", .05),
+for text, wait in (("Open Notes,", 1.1), ("Click Send,", 1.1), ("Open Notes.", .75), ("Next tab", .05),
                    ("Back to the page before", .05), ("turn it op", .05), ("turn the wolume don", .05), ("Could you turn it op?", .05),
                    ("Turn it op,", 1.1), ("Go back to the page before,", 1.1), ("Open the page before", 1.1)):
     s, now = listener(), time.perf_counter()
-    s.turn_here(text, now - 1, now)
+    with patch.object(turns_test.app, "time", wraps=time) as clock:
+        clock.perf_counter.return_value = now
+        s.turn_here(text, now - 1, now)
     check(text + " has the right short-command timer", s.waits == [wait + words.extra()] and s.jobs.empty(), s.waits)
+
+# Recognition already consumed part or all of the title extension window.
+for lag, wait in ((.4, .35), (.8, .05)):
+    s, now = listener(), time.perf_counter()
+    with patch.object(turns_test.app, "time", wraps=time) as clock:
+        clock.perf_counter.return_value = now + lag
+        s.turn_here("Open Notes.", now - 1, now)
+    check("recognition delay counts toward the launch wait", len(s.waits) == 1 and abs(s.waits[0] - wait - words.extra()) < 1e-6 and s.jobs.empty(), s.waits)
 
 s, now = listener(), time.perf_counter()
 s.turn_here("Who is the person sitting by", now - 2, now - 1)
@@ -89,10 +100,12 @@ for lead in ("I want you", "Can you", "How about", "I want you.", "Can you?", "H
     s, now = listener(), time.perf_counter()
     s.turn_here(lead, now - 4, now - 3)
     check(lead + " waits without planning", s.jobs.empty() and not s.head and s.waits and s.waits[-1] > 2, s.waits)
-    s.turn_here("Open Notes.", now - 1, now)        # two seconds of silence, even with a confident endpoint
+    with patch.object(turns_test.app, "time", wraps=time) as clock:
+        clock.perf_counter.return_value = now
+        s.turn_here("Open Notes.", now - 1, now)
     s.ears.talking = False
     s.turn_over(lead, now - 3, s.epoch)             # the old timer cannot finish the new words
-    check(lead + " and a complete command stay fast", s.jobs.empty() and s.waits[-1] == .05 + words.extra(), s.waits)
+    check(lead + " keeps the launch extension window", s.jobs.empty() and s.waits[-1] == .75 + words.extra(), s.waits)
     s.turn_over(*s.piece, s.epoch)
     job = s.jobs.get_nowait() if not s.jobs.empty() else None
     hit = job and reflex.find(job[1], None, desktop=desk)

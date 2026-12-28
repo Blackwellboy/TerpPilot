@@ -12,6 +12,10 @@ from pilot import Halt, TerpPilot, Stop, Window
 good, bad, tally = 0, [], {}
 native.kind = lambda hwnd: {7: "#32770"}.get(hwnd, "Practice")
 native.options = lambda hwnd, rows: {}
+# Native below supplies synthetic PID 1 and HWND 7 for every Practice dialog.
+# Use that same identity for approval instead of looking up HWND 7 on the host.
+scope = native.ButtonScope(7, (3, 1), frozenset({(7, (3, 1))}))
+native.button_scope = lambda hwnd: scope if hwnd == scope.hwnd else None
 
 
 def check(group, name, ok, seen=""):
@@ -211,6 +215,11 @@ w = Web(B("OK"), says="Delete a.txt?"); r = act(w, press()); check("yes, then th
 w = Native(B("New"), B("Next")); r = act(w, press(2), twice=lambda: setattr(w, "next", rows(B("Extra"), B("New"), B("Next")))); check("yes, then the press", "a row more above it, and it still finds the same button", r[0] == "did" and len(r[2]) == 2, r)
 w = Native(B("Extra"), B("New"), B("Next")); r = act(w, press(1), meant=("Button", "New")); check("yes, then the press", "the brain meant New, which has another number by now: New is judged, not what has its number", r[0] == "did", r)
 w = Native(B("Delete"), B("New")); r = act(w, press(2), meant=("Button", "Delete")); check("yes, then the press", "the same with Delete: he is asked", [x[0] for x in r[1]] == ["Delete"], r)
+from unittest.mock import patch
+with patch.object(native, "button_scope", side_effect=[scope, None]):
+    w = Native(B("Delete"), B("New"))
+    r = act(w, press(2), meant=("Button", "Delete"))
+    check("yes, then the press", "the approved window disappeared", len(r[1]) == 1 and r[0] != "did" and not r[2], r)
 def dropped(during=lambda w: None, guest=None):
     """An entry let go on Delete: what he was asked, by whom, and whether it was refused. The card says which entry."""
     import strokes

@@ -81,7 +81,12 @@ struct SettingsPage: View {
             Block {
                 Line(title: ui("Shortcut", "Raccourci"), about: shortcutHelp) {
                     Button(ui("Retry", "Réessayer")) { terp.retryShortcut() }.accessibilityLabel(ui("Retry selected shortcut", "Réessayer le raccourci sélectionné"))
-                    Picker(ui("Shortcut", "Raccourci"), selection: $terp.prefs.shortcut) { ForEach(Shortcut.choices.indices, id: \.self) { Text(Shortcut.choices[$0].name).tag($0) } }.labelsHidden().fixedSize()
+                    Picker(ui("Shortcut", "Raccourci"), selection: $terp.prefs.shortcut) {
+                        if !Shortcut.choices.indices.contains(terp.prefs.shortcut) {
+                            Text(ui("Unavailable", "Indisponible")).tag(terp.prefs.shortcut).disabled(true)
+                        }
+                        ForEach(Shortcut.choices.indices, id: \.self) { Text(Shortcut.choices[$0].name).tag($0) }
+                    }.labelsHidden().fixedSize()
                 }
                 Line(title: ui("Language", "Langue"), about: spoken) {
                     LanguagePicker(selection: $terp.prefs.language)
@@ -726,23 +731,36 @@ struct Permissions: View {
     @Bindable var terp: Assistant
     var all = false
     private var handsHelp: String {
-        terp.permits.recovery.install ?? HandsPane.help(terp.permits.appName, bundled: terp.permits.isAppBundle, terp.permits.reach)
+        terp.permits.recovery.install ?? HandsPane.help(terp.permits.appName, bundled: terp.permits.isAppBundle,
+                                                       terp.permits.reach, language: InterfaceLanguage.shared.language)
     }
     var body: some View {
         Block {
             VStack(alignment: .leading, spacing: 10) {
-                row(HandsPane.name, handsHelp, terp.permits.reach == .all, label: terp.permits.handsLabel) { terp.permits.askHands() }
+                row(HandsPane.title(language: InterfaceLanguage.shared.language), handsHelp, terp.permits.reach == .all,
+                    label: terp.permits.handsLabel) { terp.permits.askHands() }
                 HandsRecovery(recovery: terp.permits.recovery)
             }
             let capture = terp.prefs.wake ? ui("Open while you talk to Terp, and to wait for “\(Wake.phrase)”. The wake phrase stays on this Mac.", "Ouvert pendant que vous parlez à Terp, et pour attendre « \(Wake.phrase) ». La phrase de réveil reste sur ce Mac.") : ui("Open only while you talk to Terp.", "Ouvert uniquement pendant que vous parlez à Terp.")
             let recognition = terp.prefs.liveVoice ? ui("Clicking the mic sends call audio to OpenAI. The shortcut uses Apple on this Mac.", "Cliquer sur le micro envoie l'audio de l'appel à OpenAI. Le raccourci utilise Apple sur ce Mac.") : ui("Apple transcribes locally unless you choose a speech server.", "Apple transcrit localement, sauf si vous choisissez un serveur vocal.")
             row(ui("Microphone", "Microphone"), capture + " " + recognition, terp.permits.mic) { terp.permits.askMic() }
             if all {
-                let help = Doctor.captureHelp + (terp.permits.picture ? "" : " " + Doctor.captureFix + ".")
-                row(ui("Screen Recording", "Enregistrement de l'écran"), help, terp.permits.picture) { terp.permits.askPicture() }
-                Line(title: ui("Pictures of windows", "Captures de fenêtres"), about: terp.prefs.windowInput.sharing(pictures: terp.prefs.pictures) + ".") {
+                let help = ui(Doctor.captureHelp, "Facultatif pour les commandes courantes. Permet les captures d’écran et la lecture locale du texte affiché dans les fenêtres, même si le partage des captures est désactivé.")
+                let fix = ui(Doctor.captureFix, "Dans Réglages Système → Confidentialité et sécurité → Enregistrement de l’écran et de l’audio du système, activez TerpPilot, puis quittez et rouvrez l’app")
+                row(ui("Screen Recording", "Enregistrement de l’écran"), help + (terp.permits.picture ? "" : " " + fix + "."),
+                    terp.permits.picture) { terp.permits.askPicture() }
+                let sharing = terp.prefs.windowInput.sharing(pictures: terp.prefs.pictures, language: InterfaceLanguage.shared.language)
+                Line(title: ui("Pictures of windows", "Captures de fenêtres"), about: sharing + ".") {
                     Toggle(ui("Pictures of windows", "Captures de fenêtres"), isOn: $terp.prefs.pictures).labelsHidden().toggleStyle(Switch())
                 }
+            } else {
+                // Explain optional access during setup. Opening the pane here
+                // must never reset or request a grant on the user's behalf.
+                let help = ui("Optional for ordinary controls. Lets Terp read text drawn on screen. Picture sharing is a separate setting.",
+                              "Facultatif pour les commandes courantes. Permet à Terp de lire le texte dessiné à l’écran. Le partage d’images se règle séparément.")
+                let restart = ui(" Reopen TerpPilot after granting access.", " Relancez TerpPilot après avoir accordé l’accès.")
+                row(ui("Screen Recording", "Enregistrement de l’écran"), help + (terp.permits.picture ? "" : restart),
+                    terp.permits.picture, label: ui("Open Settings", "Ouvrir Réglages")) { Permits.open("ScreenCapture") }
             }
         }
     }
@@ -1045,7 +1063,15 @@ struct BrainPicker: View {
                         let no = await terp.test()
                         guard !Task.isCancelled, check == currentCheck, k == terp.prefs.brain, asked.claudeModel == terp.prefs.claudeModel, asked.chatgptModel == terp.prefs.chatgptModel,
                               k != .server || ServerModels.current(asked, terp.prefs) else { return }
-                        result = (no == nil, no ?? (k == .claude ? ui("The steps model answered.", "Le modèle des étapes a répondu.") : ui("It works.", "Ça fonctionne.")))
+                        let success: String
+                        if k == .server {
+                            success = terp.prefs.serverSees
+                                ? ui("Text and pictures work.", "Le texte et les images fonctionnent.")
+                                : ui("Text works. This model doesn't accept pictures.", "Le texte fonctionne. Ce modèle n’accepte pas les images.")
+                        } else {
+                            success = k == .claude ? ui("The steps model answered.", "Le modèle des étapes a répondu.") : ui("It works.", "Ça fonctionne.")
+                        }
+                        result = (no == nil, no ?? success)
                     }
                 }.buttonStyle(Pill()).disabled(testing || ((k == .claude || k == .chatgpt) && (signed == nil || signed == .key || signed == .no)))
                 if let result { Text(result.1).font(.system(size: 13.5)).foregroundStyle(result.0 ? Look.lime : Look.red).fixedSize(horizontal: false, vertical: true) }
@@ -1304,7 +1330,7 @@ struct Welcome: View {
                         title(kind.account == nil ? kind.title : ui("Connect \(kind.title)", "Connecter \(kind.title)"), kind.about)
                         BrainPicker(terp: terp, short: true, connected: { confirmed = $0 })
                     case 2:
-                        title(ui("How do you want to talk?", "Comment voulez-vous discuter ?"), ui("You can always type. Allow the microphone to speak and Accessibility to control apps.", "Vous pouvez toujours taper au clavier. Autorisez le micro pour parler et l’accessibilité pour contrôler les applis."))
+                        title(ui("How do you want to talk?", "Comment voulez-vous discuter ?"), ui("You can always type. Allow the microphone to speak and Accessibility to control apps.", "Vous pouvez toujours écrire au clavier. Autorisez le micro pour parler et le contrôle des apps pour agir dans vos fenêtres."))
                         Block {
                             CallChoice(terp: terp, live: $live)
                             Line(title: ui("Speak replies", "Réponses parlées"), about: ui("You can always read the answer.", "Vous pouvez toujours lire la réponse.")) {

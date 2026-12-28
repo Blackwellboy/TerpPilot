@@ -42,13 +42,28 @@ public enum Tongue: String, Codable, CaseIterable, Sendable {
 
     // MARK: commands
 
+    // Punctuation is discarded when matching commands. Keep it until a
+    // question, a quoted instruction or a signed quantity has been ruled out.
+    private static let signedValue = Rule(#"(?:^|\s)[+−\-＋－]\s*\p{N}"#)
+    private static let frenchQuantity = Rule(#"\b(?:volume|minuteur|alarme|reveil|reveille|secondes?|minutes?|heures?)\b"#)
+    private static let frenchAction = Rule(#"^(?:ouvre|ouvrez|lance|lancez|installe|clique|appuie|presse|ferme|quitte|supprime|envoie|vide|pause|dictee|termine|volume|regle|mets|met|coupe|active|desactive|arrete|efface|ajoute|deplace|renomme|cree|enregistre|avance|recule|affiche)\b"#)
+    private static let cited = Rule(#"^\s*["'“„‘«‹].+["'”’»›][.!]?\s*$"#)
+    public func needsClarification(_ text: String) -> Bool {
+        guard self == .fr else { return false }
+        if Self.signedValue.has(text), Self.frenchQuantity.has(Lingo.plain(text)) { return true }
+        guard Words.questionMark.has(text) || Self.cited.has(text) else { return false }
+        return Self.frenchAction.has(Lingo.plain(text))
+    }
+
     /// The English command for these words, or the words as they are.
     public func command(_ text: String) -> String {
+        if needsClarification(text) { return text }
         guard let got = lingo?.turned(text), !got.isEmpty, got.allSatisfy(\.known) else { return text }
         return got.map(\.text).joined(separator: " and ")
     }
     /// What was asked for, one thing after the other. In another language only if the first is a command; what comes behind a search has to be one too.
     func parts(_ text: String) -> [String] {
+        if needsClarification(text) { return [text] }
         if let got = lingo?.turned(text), let first = got.first, first.known, got.allSatisfy(\.known) || !first.text.hasPrefix("search ") { return got.map(\.text) }
         if self == .zh, Mandarin.han.has(text) { return [text] }
         return Reflexes.parts(text)
@@ -78,20 +93,33 @@ public enum Tongue: String, Codable, CaseIterable, Sendable {
 
     // MARK: how a sentence is meant
 
+    private func unfinishedGerman(_ text: String) -> Bool {
+        guard self == .de else { return false }
+        if GermanStart.fragment(text) { return true }
+        // A recognized command may lead into an unfinished one. Do not
+        // split literal text or a search query just because it contains “und”.
+        let parts = Self.german.turned(text)
+        guard parts.count > 1, let last = parts.last, !last.known,
+              parts.dropLast().allSatisfy({ $0.known && !$0.text.hasPrefix("search ") }) else { return false }
+        return GermanStart.fragment(last.text)
+    }
+
     /// How many seconds of quiet mean that this is all.
     public func settles(_ text: String) -> Double {
-        if self == .de, GermanStart.fragment(text) { return 1.8 }
+        if unfinishedGerman(text) { return 1.8 }
         return isOpen(text) ? 0.4 : lingo?.settles(text) ?? Words.settles(text)
     }
 
     /// A gap in transcript revisions is not necessarily a gap in speech.
     /// Bound the wait in case steady background sound keeps resetting the meter.
-    public func speechContinues(quietFor: TimeInterval, unchangedFor: TimeInterval, text: String = "", beginning: Words.Beginning = .init()) -> Bool {
+    public func speechContinues(quietFor: TimeInterval, unchangedFor: TimeInterval, text: String = "", beginning: Words.Beginning = .init(), partial: Bool = false) -> Bool {
         guard unchangedFor < 4 else { return false }
         if self == .de || self == .zh { return quietFor < 0.65 }
+        if self != .en, partial, quietFor < 0.45, !text.isEmpty, !isStop(text),
+           Reflexes.mayLaunchApp(command(text)) { return true }
         guard self == .en, quietFor < 0.65, !text.isEmpty else { return false }
         // An artist or condition can follow a seemingly complete shortcut.
-        if beginning.needsPause(text) { return quietFor < 0.45 }
+        if beginning.needsPause(text, partial: partial) { return quietFor < 0.45 }
         // Leave the early shortcut path alone. At the normal commit point,
         // wait for a real pause before acting on free speech like “I want you to look”.
         return unchangedFor >= Words.settles(text) && !Words.isStop(text) && !Reflexes.shaped(text)
@@ -99,13 +127,13 @@ public enum Tongue: String, Codable, CaseIterable, Sendable {
 
     public func stump(_ text: String) -> String? {
         if self == .en { return Words.stump(text) }
-        return self == .de && GermanStart.fragment(text) ? "Wie geht der Satz weiter?" : nil
+        return unfinishedGerman(text) ? "Wie geht der Satz weiter?" : nil
     }
 
     public func whole(_ begun: String, _ rest: String) -> String {
         if self == .en { return Words.whole(begun, rest) }
-        guard self == .de, GermanStart.fragment(begun), !isStop(rest), verdict(rest) == nil,
-              !GermanStart.fragment(rest), GermanStart.anew.start(Lingo.plain(rest)) == nil else { return rest }
+        guard unfinishedGerman(begun), !isStop(rest), verdict(rest) == nil,
+              !unfinishedGerman(rest), GermanStart.anew.start(Lingo.plain(rest)) == nil else { return rest }
         let first = Lingo.plain(begun), next = Lingo.plain(rest)
         if first == next || next.hasPrefix(first + " ") { return rest }
         return begun.trimmingCharacters(in: CharacterSet(charactersIn: " .,…!?")) + " " + rest.flat
@@ -290,7 +318,8 @@ final class Lingo: @unchecked Sendable {
             if !text.contains("?"), !text.contains("？"), let m = Self.frenchLayout.full(said),
                let a = m[1], let x = m[2], let b = m[3], let y = m[4],
                a != b, x != y, !no.has(said), orders.start(said) == nil, asking.start(said) == nil {
-                return "\(a) \(x == "gauche" ? "left" : "right"), \(b) \(y == "gauche" ? "left" : "right")"
+                let one = Words.original(a, in: text).lowercased(), two = Words.original(b, in: text).lowercased()
+                return "\(one) \(x == "gauche" ? "left" : "right"), \(two) \(y == "gauche" ? "left" : "right")"
             }
         }
         for o in open where said.hasPrefix(o.starts) && said.hasSuffix(o.ends) {
@@ -391,7 +420,7 @@ final class Lingo: @unchecked Sendable {
         let left = spared(text), said = Self.plain(left)
         if no.has(said) { return false }
         // "¿Sí?" is a question, and "sí, y" is not over.
-        guard yes.full(said) != nil, !left.contains("?"), !left.contains("¿"), last.full(String(said.split(separator: " ").last ?? "")) == nil else { return nil }
+        guard yes.full(said) != nil, !Words.unclearAnswer(left), last.full(String(said.split(separator: " ").last ?? "")) == nil else { return nil }
         return true
     }
     /// Without what has a no in it and is none, at the end: "ja, warum nicht", "sí, ¿por qué no?". What is left says whether that is a yes.
@@ -613,6 +642,6 @@ enum GermanStart {
     private static let starts = "(?:\(verbs))(?: (?:mir|mal|auf|nach|zu|zum|zur|in))?(?: (?:der|die|den|dem|ein|eine|einen|mein|meine|meinen))?"
     private static let fragments = #"(?:was|wer|wo|wann|wie|warum|wieso|weshalb|welche[rsnm]?|(?:was|wer|wo|wann|wie|warum|wieso|weshalb) (?:ist|sind|war|waren|wird|werden|hat|haben|kann|kannst|soll|muss|steht|stehen|gibt|liegt|liegen|kommt|kommen|macht|machen|passiert|heisst|heißt|bedeutet|kostet|kosten|braucht|brauchen|sagt|sagen)(?: (?:der|die|den|dem|ein|eine|einen|einem|mein|meine|meinen))?|wie (?:spat|viel|viele|lange|oft|hoch|gross|groß|weit|alt)(?: (?:ist|sind|war|waren))?|(?:kannst|konntest|wurdest|magst|darfst) du(?: (?:mir|mal|bitte))?|ich (?:mochte|will|brauche|hatte gern|wurde gern)(?: (?:ein|eine|einen|den|die|das|mal|bitte))?)"#
     static let begun = Rule("(?:(?:hey|ok|okay|bitte|terp|und|dann|jetzt|also|kannst du|konntest du|ich mochte|ich will) )*(?:\(starts)|\(fragments))")          // "Lösch das" is complete
-    static let anew = Rule("^(?:(?:bitte|terp|nein|ok|okay|hey|kannst du|konntest du) )*(?:\(verbs)|spiel(?:e)?|pause|stopp?|halt|abbrechen|vergiss|was|wer|wo|wann|warum|wie|welche[rsnm]?|ja|nein|lies|merk|erinner(?:e)?)\\b")
+    static let anew = Rule("^(?:(?:bitte|terp|nein|ok|okay|hey|kannst du|konntest du) )*(?:\(verbs)|spiel(?:e)?|pause|stopp?|halt|abbrechen|vergiss|was|wer|wo|wann|warum|wieso|weshalb|wie|welche[rsnm]?|ja|nein|lies|merk|erinner(?:e)?)\\b")
     static func fragment(_ text: String) -> Bool { begun.full(Lingo.plain(text)) != nil }
 }

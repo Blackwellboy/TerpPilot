@@ -62,7 +62,40 @@ def said(text, begin=1.0, each=None):
 
 
 # ---- the words ---------------------------------------------------------------------------
+def timed_references():
+    heard = said("remove this link", 1) + said("delete this link", 10)
+    got = pointat.matched(bare("remove this link"), heard)
+    check("a repeated action heard with a synonym uses the latest pointing", got.get(1) == heard[-2][1:], got)
+    heard = said("copy this", 1) + said("um copy that", 10)
+    got = pointat.matched(bare("copy this"), heard)
+    check("a hesitation before a repeated action does not revive the old target", got.get(1) == heard[-1][1:], got)
+    span = pointat.when({0:(1,1.2), 2:(1.5,1.8), 3:(1.9,2)}, 1, 2)
+    check("the first missed word of a two-word reference lies after its neighbour", span == (1.2,1.8), span)
+    path = [(10 + i*.01, 150 if i <= 33 else 350, 120) for i in range(60)]
+    check("moving only after the word does not count as hurrying during it", not pointat.hurry(path, 10, 10.3))
+    path = [(round(9.9+i*.03, 2), x, 120) for i, x in enumerate([50]*5+[150]*9+[250]+[350]*7)]
+    spots = [(t, x, 120, Fake(leaf=None)) for t,x in [(10.05,150),(10.32,250),(10.35,350)]]
+    a, transit, b, lost = pointat.weigh(spots, path, (10,10.3), 10.55, pointat.still)
+    ref = Fake(things=["second","first"], weight=[b,a], none=transit+lost)
+    if a > b:
+        ref.things.reverse()
+        ref.weight.reverse()
+    check("moving after 'there' cannot select only the next box", pointat.Pointat.sure(None, ref) != ["second"], ref)
+    def selected(keys):
+        spots = [(at, 0, 0, Fake(top=1, leaf=Fake(key=k), ours=())) for at,k in keys]
+        trail = Fake(words=said("delete these three", 1), path=[(1,0,0),(2,0,0)], spots=spots)
+        owner = Fake(trail=trail, host=Fake(terppilot=Fake()),
+                     meant=lambda s,*args: [Fake(key=s[3].leaf.key, top=1, ours=(), role="Button")])
+        cmd = Fake(said=bare("delete these three"), n=3, act="delete")
+        return [t.key for t in pointat.Pointat.several(owner, cmd, Fake(refs=[Fake(span=(1.1,1.7))]))]
+    got = selected([(1,"A"), (1.45,"D"), (1.59,"B"), (2.19,"D"), (2.33,"B"), (2.68,"C")])
+    check("two short visits do not count as a deliberate third selection", got == ["A","B","C"], got)
+    got = selected([(1,"A"), (1.45,"D"), (1.59,"B"), (2.19,"D")])
+    check("a later sustained visit counts in deliberate order", got == ["A","B","D"], got)
+
+
 def words_():
+    timed_references()
     for text, want in {"copy this": ("copy", "", 0), "Copy this link, please.": ("copy", "link", 0), "can you delete these three": ("delete", "", 3), "put this there": ("put", "", 0), "move this one over here": ("put", "", 0), "delete the one below this": ("delete", "", 0),
                        "open this": ("open", "", 0), "close this": ("close", "", 0), "delete this one": ("delete", "", 0), "Okay, and now copy that heading": ("copy", "heading", 0), "delete both of these": ("delete", "", 2), "make this one a bit bigger": ("bigger", "", 0), "drag this into this box": ("put", "", 0),
                        "What's this?": None, "copy this week": None, "close this tab": None, "close this window": None, "refresh this page": None, "open this in a new tab": None, "copy this and send it to Ada": None, "delete this email from Ada": None, "don't delete this": None, "copy that he is late": None, "delete these when I say so": None, "put this off": None, "open this link in Firefox": None}.items():
@@ -495,7 +528,83 @@ def under_mouse():
     finally: native.kind, pointat.fresh, pointat.above, gaming.closed, sight.capture, sight.lines_in, undermouse.hidden, undermouse.u, page.modern = was
 
 
+def changing_target():
+    """An accessible button can keep the same object when a list recycles it."""
+    import native
+    was = native.kind, pointat.above, page.client, pointat.element
+    try:
+        native.kind = lambda top: "Practice"
+        pointat.above = lambda leaf: iter([leaf])
+        page.client = lambda: Fake(wanted=None)
+        pointat.element = lambda cached: cached
+        for change in ("move", "renumber", "recycle", "rename", "role", "password"):
+            leaf = bit("Button", "Alpine", (100, 80, 200, 130))
+            current = Fake(**vars(leaf))
+            leaf.el.BuildUpdatedCache = lambda _: current
+            window = Fake(at=dict(window_id=41))
+            def read():
+                window.rows = {1: dict(role=current.role, label=current.name, at=current.at)}
+                return window
+            window.read = read
+            P = pointat.Pointat(Fake(addons={}, terppilot=Fake(guest=None)), lambda: None)
+            def show(*_):
+                if change == "renumber":
+                    window.read = lambda: window
+                    window.rows = {1: dict(role="Button", label="Bay", at=leaf.at), 2: window.rows[1]}
+                    current.at = window.rows[2]["at"] = (300, 80, 400, 130)
+                elif change == "recycle":
+                    current.name = "Cove"
+                    read()
+            P.show = show
+            now = clock()
+            P.trail.heard([("click", now - 1.5, now - 1.2), ("this", now - 1.1, now - .8)])
+            P.trail.path.extend((now - 2 + i * .03, 150, 100) for i in range(67))
+            P.trail.spots.append((now - 2, 150, 100, Fake(top=41, ours=[], leaf=leaf)))
+            if change == "move": current.at = (500, 80, 600, 130)
+            if change == "rename": current.name = "Cove"
+            if change == "role": current.role = "Edit"
+            if change == "password": current.secret = True
+            P.home("click this", window)
+            step = P.quick("click this", window)
+            if change in ("move", "renumber"):
+                ok = getattr(step, "kind", "") == "click" and step.value["label"] == "Alpine" and step.value["id"] == (2 if change == "renumber" else 1)
+            else:
+                ok = isinstance(step, pointat.Sure) and step.get("act") == "changed" and P.serve(step, window).endswith("?")
+            check(f"pointed button, {change}: follow the same control or ask again", ok, step)
+    finally:
+        native.kind, pointat.above, page.client, pointat.element = was
+
+
+def drop_position():
+    """Re-read after the stroke. The old point can now belong to a different list."""
+    P = pointat.Pointat(Fake(terppilot=Fake(check=lambda: None)), lambda: None)
+    source, old, new = (10, 20, 90, 50), (210, 20, 290, 50), (210, 180, 290, 210)
+    item = P.thing(bit("Button", "Meadow", source), None)
+    target = P.thing(bit("Button", "Archive", old), None, point=(250, 35), top=7)
+    window = Fake(at=dict(window_id=7), read=lambda: window)
+    was = pointat.fresh, pointat.time
+    try:
+        ticks = iter(range(1000))
+        pointat.time = Fake(perf_counter=lambda: next(ticks))
+        for what, spot, cards, ok in (
+            ("unchanged", old, [source], False),
+            ("at its destination", old, [old], True),
+            ("still at the old point", new, [old], False),
+            ("followed the destination", new, [new], True),
+            ("a missing destination", None, [old], False),
+            ("a namesake instead", new, [source, new], False),
+            ("destination moved underneath the card", source, [source], False),
+        ):
+            pointat.fresh = lambda el: bit("Button", "Archive", spot) if spot else None
+            window.rows = {i: dict(role="Button", label="Meadow", at=a) for i, a in enumerate(cards)}
+            check("put this there, " + what, P.lies(item, target, window) == ok)
+    finally:
+        pointat.fresh, pointat.time = was
+
+
 def plain():
+    drop_position()
+    changing_target()
     under_mouse(); mix_ups(); words_(); arithmetic(); screens(); folders(); right_one(); drawings(); watch(); cost(); whole_way()
 
 
