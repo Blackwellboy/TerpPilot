@@ -346,9 +346,15 @@ def repair_consent():
             check(kind + " preserves the refusal and original bytes at setup",
                   saved("chatgpt", False) and backup.read_bytes() == data)
 
-        page = open_page(denied + b"[bad\n")
-        page.to_ears(dict(id="off"), False)
-        check("a cold repair trusts only the refusal, not the broken route", saved("claude", False))
+        broken = denied.replace(b'"local"', b'"api"') + b"[bad\n"
+        page = open_page(broken)
+        try:
+            page.to_ears(dict(id="off"), False)
+            refused = False
+        except choices.No:
+            refused = True
+        check("a cold repair trusts only the refusal, not the broken route",
+              refused and parts.FILE.read_bytes() == broken and page.said()["brain"]["sees"] is False)
         parts.FILE.write_bytes(b"# brain.sees = false\n[bad\n")
         configure.setup(args)
         check("a comment alone does not change the repair defaults", saved("chatgpt", True))
@@ -361,6 +367,68 @@ def repair_consent():
         page = open_page(b"")
         page.to_mind(dict(what="brain", id="key OPENAI_API_KEY", model="test"), True)
         check("a fresh empty setup can still try a key", trials == [True], trials)
+
+
+def damaged_at_the_start():
+    """Everything ran on his PC. A slip in setup.toml, a new start, and one click on the page: no service gets anything that he did not choose there."""
+    from unittest.mock import patch
+    home = ('[brain]\nuse = "local"\naddress = "http://127.0.0.1:11434/v1"\nmodel = "qwen"\nsees = false\n\n[voice]\nuse = "local"\nspeed = 110\n\n'
+            '[ears]\nuse = "small"\n\n[addons]\nleave_out = ["media"]\n')
+
+    def start(data):
+        parts.FILE.write_bytes(data)
+        parts.NOW = None
+        page = choices.Choices(Quiet())
+        page.say = lambda text: None
+        return page
+
+    def click(page, do):
+        """What the page answers, and what the file says then."""
+        try:
+            do(page)
+        except choices.No as e:
+            return str(e), None
+        return "", parts.read()
+
+    off, ears = lambda page: page.to_addons(dict(id="draw", on=False), False), lambda page: page.to_ears(dict(id="tiny"), False)
+    voice, hard = lambda page: page.to_voice(dict(id="local"), False), lambda page: page.to_mind(dict(what="thinker", id="same"), False)
+    model = lambda page: page.to_mind(dict(what="brain", id="at http://127.0.0.1:11434/v1", model="qwen"), False)
+    with patch.object(parts, "FILE", HOME / "damaged" / "setup.toml"), patch.object(parts, "NOW", None), \
+         patch.object(choices, "trial", lambda role, m, stop: {}), patch.object(choices, "fitted", lambda m, *a: m):
+        parts.FILE.parent.mkdir(parents=True, exist_ok=True)
+        for slip, text in (("a name that is not there", home.replace('"small"\n', '"small"\ndevise = "cpu"\n')), ("no quotes", home.replace('"small"', "small")), ("half a heading", home.replace("[voice]", "[voice")),
+                           ("a misspelt heading", home.replace("[brain]", "[brian]")), ("a misspelt kind", home.replace('"local"', '"lokal"')), ("typing only", home.replace('[voice]\nuse = "local"', '[voice]\nuse = "none"') + "[bad\n"),
+                           ("only its beginning", home[:14]), ("only zeros", "\0" * 300), ("a note about a service", home + '# use = "claude"\n[bad # use = "claude"\n'),
+                           ("quoted note", home + '[options.draw]\nnote = "Do not use Claude"\n[bad\n'),
+                           ("other role", home + '[options.draw]\nuse = "api"\n[bad\n'),
+                           ("too many nested lists", home + "nested = " + "[" * 1500 + "]" * 1500)):
+            for data in (text.encode(), text.encode("utf-16")) if slip == "no quotes" else (text.encode(),):
+                page = start(data)
+                got = [click(page, do) for do in (off, ears, voice, hard)]
+                check(f"damaged at the start, {slip}: no click picks a service, and the file stays as it is", all("under Planning first" in why for why, _ in got) and parts.FILE.read_bytes() == data, got)
+                why, now = click(page, model)
+                check("  once he chose his model, all of it is on this PC, and what he wrote is beside it", now and parts.stays(now) and not now["brain"]["sees"] and now["voice"]["use"] == ("none" if slip == "typing only" else "local")
+                      and parts.FILE.with_name("setup.before.toml").read_bytes() == data, why or now)
+                why, now = click(page, off)
+            parts.NOW = None
+            check("  and the next click changes only what it is for, even after restart",
+                  now and parts.stays(parts.now()) and "draw" in parts.now()["addons"]["leave_out"]
+                  and parts.FILE.with_name("setup.before.toml").read_bytes() == data, why or now)
+        for what, text in (("brain", home.replace('"local"\naddress', '"claude"\naddress')), ("voice", home.replace('"local"\nspeed', '"chatgpt"\nspeed'))):
+            broken = (text + "[bad\n").encode()
+            page = start(broken)
+            why, now = click(page, off)
+            check(f"a broken {what} choice cannot authorize a service", not now and "Planning" in why and parts.FILE.read_bytes() == broken, why or now)
+            why, now = click(page, model)
+            check(f"a local repair after a broken {what} choice stays local", now and parts.stays(now) and not now["brain"]["sees"], why or now)
+        page = start(b"[brain\n")
+        click(page, off)
+        parts.FILE.write_text(home, "utf-8")
+        why, now = click(page, off)
+        check("once he has corrected the file, everything in it counts", now and parts.stays(now) and now["brain"]["model"] == "qwen" and "media" in now["addons"]["leave_out"], why or now)
+        parts.FILE.write_bytes(b"[brain\n")
+        why, now = click(page, ears)
+        check("and if it breaks again while the program runs, that is what is kept", now and parts.stays(now) and now["brain"]["model"] == "qwen", why or now)
 
 
 def vision_lookup():
@@ -683,6 +751,45 @@ def denied():
         for pasted in (at + "?token=private-value", "https://me:private-pass@lab.invalid/v1"):
             check("a pasted credential is cleared before Find", find(pasted) and shown[-1].get("slip") == dict(what="brain", id="")
                   and "private-" not in str(shown) + str(page.tried) and not request.called)
+
+
+def fixed_model_rows():
+    """Try and Use must match the model named on each row without a text box."""
+    from unittest.mock import patch
+    page = choices.Choices.__new__(choices.Choices)
+    page.good, page.found, page.lists, page.tried = {}, None, {}, {}
+    page.halt, page.say, page.claude_plan = threading.Event(), lambda *_: None, lambda: None
+    key = "ANTHROPIC_API_KEY"
+    local = dict(use="local", model="offline", sees=False)
+    paid = dict(use="api", maker="anthropic", key=key, sees=False)
+    with patch.dict(os.environ, ANTHROPIC_BASE_URL=""), patch.object(choices.configure, "setup_snapshot", return_value=None), \
+            patch.object(choices.welcome, "override", return_value=""), patch.object(parts, "has", lambda k: k == key), \
+            patch.object(choices, "raw", lambda: page.said()), patch.object(choices, "trial") as trial:
+        trial.return_value = dict(said="ok")
+        for kind in ("anthropic", "claude", "chatgpt"):
+            provider = paid if kind == "anthropic" else dict(use=kind, sees=False)
+            first, second = parts.MODELS[kind]
+            row_id = "key " + key if kind == "anthropic" else kind
+            page.known = {row_id: dict(provider, model=second)}
+            for role, brain, thinker, expected in (
+                    ("brain", local, dict(provider, model=second), first),
+                    ("thinker", dict(provider, model=first), local, second),
+                    ("thinker", local, dict(provider, model=first), first)):
+                saved = []
+                page.said = lambda: dict(brain=dict(brain), thinker=dict(thinker))
+                page.put = lambda settings, **kw: saved.append(parts.read(said=settings))
+                row = next(r for r in page.rows(parts.read(said=page.said())) if r["id"] == row_id)
+                # panel.html sends the raw role model or an empty string when the row has none.
+                request = dict(what=role, id=row_id, model=row.get("model", {}).get(role, ""))
+                trial.reset_mock()
+                page.to_mind(request, True)
+                page.to_mind(request, False)
+                models = [call.args[1] for call in trial.call_args_list] + [s[role] for s in saved]
+                check(f"{kind} {role} shows, tries and saves {expected}",
+                      row["usual"][role] == parts.called(expected) and len(saved) == 1 and len(models) == 3
+                      and all(m["model"] == expected and choices.source(m) == row_id and not m["sees"]
+                              and bool(m.get("plan_only")) == (kind == "claude") for m in models),
+                      (row["usual"][role], [m["model"] for m in models]))
 
 
 def key_routes():
@@ -1016,7 +1123,7 @@ def rules():
         def __init__(self, name): self.name, self.shut = name, False
         def close(self): self.shut = True
     made, new = [], lambda: (made.append(Mind(parts.now()["brain"]["model"])), time.sleep(.4), made[-1])[-1]
-    s = type("S", (), dict(terppilot=type("L", (), dict(busy=threading.Lock(), brain=Mind("old"), sent=0))(), host=type("H", (), dict(addons={}))(), goals=0, pondering=False, rests=lambda _: None, thinker=Mind("old"), searcher=None, log=lambda *_, **k: None, new_brain=lambda _: new(), new_thinker=lambda _: new(), search_brain=lambda _: new()))()
+    s = type("S", (), dict(terppilot=type("L", (), dict(busy=threading.Lock(), brain=Mind("old"), sent=0))(), host=type("H", (), dict(addons={}))(), goals=0, pondering=False, rests=lambda _: None, thinker=Mind("old"), searcher=None, searching=threading.Lock(), gone=False, log=lambda *_, **k: None, new_brain=lambda _: new(), new_thinker=lambda _: new(), search_brain=lambda _: new()))()
     for do, now in ((app.Session.refresh, lambda: s.terppilot.brain.name), (app.Session.renew, lambda: s.thinker.name), (app.Session.warm_search, lambda: s.searcher and s.searcher.name)):
         parts.NOW = parts.read(said=dict(brain=dict(use="claude"))); made.clear(); t = threading.Thread(target=do, args=(s,)); t.start(); until(lambda: made); parts.NOW = parts.read(said=dict(brain=dict(use="local", model="mine"))); until(lambda: made[0].shut and now() in ("mine", None)); time.sleep(.2); t.join()
         check(f"{do.__name__}: the model he left does not come back", now() in ("mine", None) and made[0].shut, (now(), [(m.name, m.shut) for m in made]))
@@ -1161,4 +1268,5 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["others"]: others(); sys.exit()
     if sys.argv[1:] == ["window"]: window(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))
     trial_auth()
-    screenshot_choice(); repair_consent(); vision_lookup(); claude_plan(); signed_in_while_looking(); denied(); key_routes(); told(); nearby(); mend(); rules(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))
+    fixed_model_rows()
+    screenshot_choice(); repair_consent(); damaged_at_the_start(); vision_lookup(); claude_plan(); signed_in_while_looking(); denied(); key_routes(); told(); nearby(); mend(); rules(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))

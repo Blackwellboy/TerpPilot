@@ -1058,6 +1058,12 @@ def prepare_replace(original, keep):
             check_setup(original)
 
 
+def loose(original):
+    """The lines of a file that cannot be read as TOML, without his notes, even after a Windows editor changed the encoding."""
+    data = original.replace(b"\0", b"").removeprefix(b"\xef\xbb\xbf").removeprefix(b"\xff\xfe").removeprefix(b"\xfe\xff")
+    return [line for line in data.splitlines() if not line.lstrip().startswith(b"#")]
+
+
 def refusals(original):
     """A damaged file can restrict pictures, never authorize them or specify a destination."""
     if not original:
@@ -1066,10 +1072,9 @@ def refusals(original):
         tables = tomllib.loads(original.decode("utf-8-sig"))
     except (ValueError, RecursionError):
         # With no reliable table boundaries an explicit refusal protects both roles.
-        # Include dotted keys and inline tables, even after a Windows editor changed the encoding.
-        data = original.replace(b"\0", b"").removeprefix(b"\xef\xbb\xbf").removeprefix(b"\xff\xfe").removeprefix(b"\xfe\xff")
+        # Include dotted keys and inline tables.
         refusal = re.compile(rb"""(?:^|[.,{])\s*['"]?sees['"]?\s*=\s*false\b""")
-        if any(refusal.search(line) for line in data.splitlines() if not line.lstrip().startswith(b"#")):
+        if any(refusal.search(line) for line in loose(original)):
             return {"brain", "thinker"}
         return set()
     roles = {r for r in ("brain", "thinker") if isinstance(tables.get(r), dict) and tables[r].get("sees") is False}
@@ -1077,6 +1082,14 @@ def refusals(original):
     if "brain" in roles and isinstance(own, dict) and not own.get("use") and "sees" not in own:
         roles.add("thinker")
     return roles
+
+
+def homely(original):
+    """Recover a restriction only. A service name in broken text, even in
+    another role's settings, never selects a provider for voice or planning."""
+    text = b"\n".join(line.partition(b"#")[0] for line in loose(original)).lower()
+    use = set(re.findall(rb"""\buse['"]?\s*=?\s*['"]?(\w+)""", text))
+    return "none" if b"none" in use else "local"
 
 
 def before():
@@ -1339,7 +1352,7 @@ def setup(a):
                 chosen = dict(same_api_model=True)    # never pin a second copy of the API route
                 a.brain = "api"
             else:
-                chosen = dict(use=a.brain, model=hard)
+                chosen = dict(use=a.brain, model=hard) if hard and hard != parts.MODELS[a.brain][1] else {}
             if a.voice == "grok":
                 a.voice = "local"
                 replies = dict(use="local", engine="server", address=SERVICES["XAI"], key="XAI_API_KEY", speaker="eve")
@@ -1385,10 +1398,10 @@ def setup(a):
     if voice == "local" and hears.get("use") == "off":
         hears = dict(hears, use="small")
     previous = had.get("thinker", {})
-    thinker = chosen or previous
+    thinker = previous if chosen is None else chosen
     # An inherited route must not carry an old key to the new API.
     moved = now and not same and brain == "api" and not same_api(now, table)
-    reset = not chosen and (brain != source or moved and not previous.get("use"))
+    reset = chosen is None and (brain != source or moved and not previous.get("use"))
     if reset:
         # The link follows the planner even through a non-API setup. No model,
         # key, endpoint or other provider settings should travel with it.
@@ -1398,7 +1411,9 @@ def setup(a):
         thinker["sees"] = False
     if verify and brain == "claude":
         # The picker offered a subscription, even if Claude Code is installed later.
-        table["plan_only"] = thinker["plan_only"] = True
+        table["plan_only"] = True
+        if thinker:
+            thinker["plan_only"] = True
     elif current and a.brain == "claude" and not a.yes and sys.stdin.isatty():
         # Only an explicit interactive -Brain claude may relax a saved subscription requirement.
         roles = [name for role, name in (("brain", "planning"), ("thinker", "hard questions")) if current[role].get("plan_only")]

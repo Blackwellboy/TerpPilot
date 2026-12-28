@@ -22,6 +22,7 @@ import parts
 import pc
 import privacy
 import reflex
+import tongue
 import words
 from pc import Trouble
 
@@ -335,6 +336,7 @@ SAYS = [(act, re.compile(rule)) for act, rule in (        # the one group in eac
     ("day", rf"(?:good morning )?{_ASK}(?:(?:what|how) (?:does|will) {_MY_DAY} look(?: like)?(?: today)?|(?:what|how) {_MY_DAY} (?:looks|is looking|is)(?: like)?(?: today)?|(?:what's|what is|how's|how is) {_MY_DAY}(?: (?:look|looking|going to look))?(?: like)?(?: today)?|about my day)|(?:run|walk|take) me through my day"),
     ("next", rf"{_ASK}(?:(?:when|what|where|what time)(?:'s| is|s)?|how (?:long|much time)(?: is it| do i have)? (?:until|till|before|to)|how soon is) (?:my |the )?next {_ONE}(?: is| starts?| on my {_CAL})?|(?:my )?next (?:meeting|appointment)|what(?:'s| is) (?:up )?next on my {_CAL}|what do i have (?:up )?next|do i have (?:a|an|any) {_ONE}s? (?:soon|coming up)"),
     ("free", rf"(?:am i|will i be|how) (?:(?:still|completely|totally) )?(?:free|available|busy|booked)(?: am i)?{_MAY}"), ("free", rf"do i have (?:any )?(?:free |spare )?time(?: free)?{_WHEN}"),
+    ("free", rf"(?:check|see|tell me) (?:if|whether) i(?:'m| am) (?:free|available){_WHEN}"),
     ("when", rf"(?:when|what times?) (?:am i|will i be) (?:free|available){_MAY}"), ("when", rf"when do i have (?:free |some )?time{_MAY}"), ("free", rf"(?:is|are) (?:my )?{_ROW}(.+?) (?:still )?(?:free|open)(?: on my calendar| for me)?"),
     ("read", rf"{_ASK}(?:what's|whats|what is|is there anything|anything|what do i have|do i have anything) (?:on|in) (?:my|the) {_CAL}{_MAY}"), ("read", rf"(?:read|tell)(?: me)?(?: out)? (?:my|the) {_CAL}{_MAY}"), ("read", rf"my {_CAL}{_WHEN}"),
     ("read", rf"{_ASK}(?:what|how)(?:'s| is| does)? my {_CAL}(?: look(?:s|ing)?)?(?: like)?{_MAY}"), ("read", rf"{_ASK}(?:what (?:else )?(?:do i have|have i got|i have)|what've i got|what are my plans){_ON}{_WHEN}"),
@@ -683,6 +685,11 @@ class Agenda:
 
     # ---- the add-on
     def quick(self, text, window):
+        step = self.sure(text)
+        rest = step and tongue.parts(str(getattr(getattr(self, "host", None), "goal", "") or ""))         # taken apart and cleaned as this text was, or an "um" at its end would hide what comes behind
+        return None if step and text in (reflex.plain(reflex.smooth(p)) for p in rest[:-1]) else step         # "what do I have on Friday, and open Notepad": an answer ends the request, so the brain does both
+
+    def sure(self, text):
         now, text = self.here.wall(self.now()), " ".join(re.sub(r"\b(?:um+|uh+|uhm|erm)\b", " ", text).split())        # "on, um, Friday"
         for act, rule in SAYS:
             if m := rule.fullmatch(text):

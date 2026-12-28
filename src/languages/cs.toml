@@ -2,6 +2,7 @@
 # "jo" and "no" are said while listening, and "no" is a no in English: neither counts as a yes. "jo" in front of a real yes or an order does no harm.
 
 [cs.wants]
+yes_send = ["(pošli|pošlete|odešli|odešlete)"]
 routine = ["když řeknu", "(pokaždé|vždy|vždycky|kdykoli|kdykoliv) když", "(kdykoli|kdykoliv|jakmile|až) řeknu", "(rutina|rutinu|rutiny|rutině|rutin)", "(režim|režimu)", "(makro|makra)", "(zkratka|zkratku|zkratky|zkratce)", "(pojmenuj|pojmenujte|pojmenovat|nazvi)", "říkej (tomu|mu|jí)", "(ulož|uložte|uložit) (to|ho|ji|mi|si|tohle|toto)", "(zapamatuj|zapamatujte|pamatuj|zapamatovat)", "(přidej|přidejte|přidat|doplň|doplnit)",
     "(odeber|odebrat|odstraň|odstranit|smaž|smazat|vymaž|vymazat|vyhoď|zapomeň|zapomenout)", "(změň|změnit|uprav|upravit)", "(vytvoř|vytvořte|vytvořit)", "(nastav|nastavit)", "(naučím|naučit) tě", "tě (naučím|naučit)", "(nauč|naučte|naučit) se", "místo (toho|něj|ní)"]
 watch = ["(dej|dejte|dát|dáš) (mi|nám) vědět", "(řekni|řekněte|řekneš) (mi|nám)", "(mi|nám) (řekni|řekneš|říct|říci)", "(upozorni|upozorněte|upozornit|varuj|varujte|vzbuď|vzbuďte|informuj) (mě|nás)", "(mě|nás) (upozorni|upozornit|varovat|vzbuď|vzbudit|informovat)", "(připomeň|připomeňte|připomenout|zavolej|napiš) mi", "mi připomeň", "(ozvi|ozvěte|ozvat) se", "(ohlas|ohlaste|nahlas) [mi ](to|se|až|když)", "každý [nový ](mail|e mail|email)", "(každá|každou) [nová |novou ](zpráva|zprávu)", "každé nové zprávě",
@@ -649,6 +650,7 @@ blank = "mezera"
 [cs.cards]
 "Send to Hermes in T3 Code" = "Poslat agentovi Hermes v T3 Code"
 "Send to Hermes Agent" = "Poslat do aplikace Hermes Agent"
+"Send to T3 Code" = "Poslat do aplikace T3 Code"
 "Start a Hermes thread in T3 Code" = "Začít nové vlákno s agentem Hermes v T3 Code"
 "Start a chat in Hermes Agent" = "Zahájit chat v aplikaci Hermes Agent"
 "Stop Hermes in {}" = "Zastavit agenta Hermes v {}"
