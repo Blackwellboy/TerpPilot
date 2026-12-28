@@ -21,6 +21,7 @@ import native
 import page
 import rowbook
 import sent
+import small
 import tongue
 import undo
 from pc import Trouble
@@ -1107,7 +1108,10 @@ More: certain ids, a second button after each, columns by hand, rows he did hims
     def now(self, row, rows=None):
         """The same control in a fresh look. A program numbers its controls anew every time, a page only when it is built anew."""
         rows, mark = self.whole() if rows is None else rows, lambda r: (r["role"], r["label"], r.get("hint"))
-        hits = self.web and [r for r in rows if r["id"] == row["id"]] or [r for r in rows if mark(r) == mark(row)]
+        if self.web and row["role"] == "CheckBox":       # the same name elsewhere is not this box
+            hits = [r for r in rows if r["id"] == row["id"] and mark(r) == mark(row)]
+        else:
+            hits = self.web and [r for r in rows if r["id"] == row["id"]] or [r for r in rows if mark(r) == mark(row)]
         return hits[0] if len(hits) == 1 else None
 
     def text_in(self, row):
@@ -1116,15 +1120,27 @@ More: certain ids, a second button after each, columns by hand, rows he did hims
     def key_of(self, row):
         return row["id"] if self.web else (row["label"], row.get("hint"))
 
+    def tick(self, row):
+        """Only an explicit mixed state permits a third value. Missing state is no proof of off."""
+        if row.get("enabled") is False:
+            raise pilot.Stop("the box is disabled")
+        if self.web:
+            state = row["el"].GetCurrentPropertyValue(page.TOGGLE)
+            if state in (0, 1, 2):
+                return None if state == 2 else bool(state)
+        elif "selected" in row and not row.get("seen"):
+            return small.lit(row)
+        raise pilot.Stop("I could not read the state of the box")
+
     def holds(self, row, value):
         """Is this in the field? To the letter, or as the form wrote it when it was typed, or when the cursor went on. What only looks like the same number can stand there from the row before."""
         if value is None:                   # it stays as the form has it
             return True
         if row["role"] == "CheckBox":
-            on = row["el"].GetCurrentPropertyValue(page.TOGGLE) == 1 if self.web else bool(row.get("selected"))
+            on = self.tick(row)
             if flat(value) not in YES | NO:
                 raise pilot.Stop(f"{value[:40]!r} is neither yes nor no for {row['label'][:40] or 'a box to tick'}")
-            return on == (flat(value) in YES)
+            return on is (flat(value) in YES)
         got, (typed, shown) = self.text_in(row), self.took.get(self.key_of(row), (None, ""))
         return flat(got) == flat(value) or bool(got) and typed == value and (got == shown or rewritten(value, got) and rewritten(shown, got))
 
@@ -1135,20 +1151,55 @@ More: certain ids, a second button after each, columns by hand, rows he did hims
         got = self.text_in(row)
         return row["role"] in ("Edit", "Spinner") and bool(value and got) and rewritten(value, got, got != old)
 
+    def put_box(self, row, value):
+        """Allow a second press only after seeing a transition on the same box."""
+        def current(rows=None):
+            here = self.now(row, rows)
+            if self.place() != self.where:
+                raise Trouble("another page is showing now, so I stopped")
+            if not here:
+                raise pilot.Stop(GONE)
+            return here
+
+        def before_press(rows, spot):
+            live = current(rows)
+            if self.tick(live) is not was or spot is not None and self.window.point(live) != spot:
+                raise pilot.Stop("the box changed before I could press it")
+
+        wanted = flat(value) in YES
+        here = current()
+        for attempt in range(2):
+            was = self.tick(here)
+            if was is wanted:
+                return
+            self.tap(here, before_press)
+            end = time.perf_counter() + 1
+            while True:
+                self.terppilot.check()
+                here = current()
+                now = self.tick(here)
+                if now is wanted:
+                    return
+                if not attempt and now is not was:
+                    break
+                if time.perf_counter() > end:
+                    raise pilot.Stop(f"{row['label'] or 'a field'} did not take {value[:40]!r}")
+                time.sleep(.03)
+
     def put(self, row, value, item=None):
         """One field, and a look whether it took."""
         w = self.window
         w.rows[row["id"]] = row
         step = dict(do="set", id=row["id"], value=value)
-        what = row["role"] != "CheckBox" and self.terppilot.risk(step, w)
+        if row["role"] == "CheckBox":
+            return self.put_box(row, value)
+        what = self.terppilot.risk(step, w)
         if what and id(item) in self.yes[0] and value in self.line(item):
             what = self.terppilot.risk(step, w, value)         # his address stood on the card, so it had its yes
         if what:
             raise pilot.Stop("it has the address of your Claude account in it, and the card had no room for that" if what.endswith("Claude account in it") else f"I do not put {value[:40]!r} in from a list")
-        old = "" if row["role"] == "CheckBox" else self.text_in(row)
-        if row["role"] == "CheckBox":
-            self.tap(row)
-        elif not self.web:
+        old = self.text_in(row)
+        if not self.web:
             row = self.now(row) or row
             r = self.host.hands.call("set_value", **w.at, element_token=f"{w.snapshot}:{row['id']}", value=value)
             if not r["ok"]:
@@ -1162,10 +1213,9 @@ More: certain ids, a second button after each, columns by hand, rows he did hims
         end = time.perf_counter() + 1
         while not self.shows(here := row if self.web else self.now(row) or row, value, old):
             if time.perf_counter() > end:
-                raise pilot.Stop(f"{row['label'] or 'a field'} did not take {value[:40]!r}" + (f" and shows {got[:40]!r}" if row["role"] != "CheckBox" and (got := self.text_in(here)) else ""))
+                raise pilot.Stop(f"{row['label'] or 'a field'} did not take {value[:40]!r}" + (f" and shows {got[:40]!r}" if (got := self.text_in(here)) else ""))
             time.sleep(.03)
-        if row["role"] != "CheckBox":
-            self.took[self.key_of(here)] = value, self.text_in(here)
+        self.took[self.key_of(here)] = value, self.text_in(here)
 
     @staticmethod
     def listed(item, texts):

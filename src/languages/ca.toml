@@ -1,6 +1,7 @@
 # Catalan. The comment at the top of ../languages.toml explains every list, README.md the rest.
 
 [ca.wants]
+yes_send = ["(envia|publica)"]
 routine = ["quan [jo ](digui|dic|diré)", "(cada vegada|cada cop|cada volta|sempre) que (jo|digui|dic)", "(rutina|rutines)", "mode", "(macro|macros)", "(drecera|dreceres)", "(anomena-ho|anomena'l|anomena-la|digue-li|digues-li|dir-li)", "(guarda|guardar|guarda-ho|guarda-la|guardi|desa|desar|desa-ho|desa-la|desi)", "(recorda|recordar|recorda-ho|recorda-te'n|memoritza|memoritzar)", "(afegeix|afegir|afegeixi|afegeix-ho|afegeix-hi|afegeix-li)",
     "(treu|treure|treu-ho|treu-li|tregui|elimina|eliminar|elimina-ho|suprimeix|suprimir|esborra|esborrar|esborra-ho|esborra-la|oblida|oblidar|oblida-ho|oblida-te'n)", "(canvia|canviar|canvia-ho|canvia-la|edita|editar|modifica|modificar)", "(crea|crear|crea'm|crea-ho)", "(configura|configurar)", "(t'ensenyo|t'ensenyaré|ensenyar-te)", "(aprèn|aprendre|aprèn-ho|aprèn-te)", "en (lloc|comptes|canvi) de"]
 watch = ["(avisa'm|avisa'ns|avisar-me|avisi'm|avisa|avisis|avisi|avises)", "(digue'm|digues-me|digue'm-ho|digui'm|dir-me|em diguis|em dius|em digui)", "(notifica'm|notificar-me|alerta'm|alertar-me|adverteix-me|advertir-me|recorda'm|recorda-m'ho|recordar-me|truca'm|trucar-me|desperta'm|despertar-me)", "(fes-me|feu-me|fer-me|fes-m'ho|fer-m'ho) saber", "cada [nou ](missatge|correu|email|mail)", "tots els [nous ](missatges|correus|emails|mails)",
