@@ -112,8 +112,13 @@ class Page:
     def point(s, x): return x["id"], 0
     def tap(s, x, y): s.at = x
     def digits(s, text): typed[s.at] = int(text)
-was = knobs.field; knobs.field = lambda p, x: typed.get(x["id"]); r = why(lambda: knobs.fill(Page(), dict(id=9, role="Edit"), fields, "14:30")); knobs.field = was
-check("page: a time box with seconds is not left half empty, which counts as empty", not r and typed == {1: 14, 2: 30, 3: 0}, (r, typed)); knobs.months.__dict__.clear()
+was = knobs.field; knobs.field = lambda p, x: typed.get(x["id"]); r = why(lambda: knobs.fill(Page(), dict(id=9, role="Edit"), fields, "14:30"))
+check("page: a time box with seconds is not left half empty, which counts as empty", not r and typed == {1: 14, 2: 30, 3: 0}, (r, typed)); typed.clear()
+pc(); birth = [("m", dict(id=1, label="Month")), ("d", dict(id=2, label="Day")), ("y", dict(id=3, label="Year"))]
+r = why(lambda: knobs.fill(Page(), dict(id=9, role="Edit"), birth, "3/14/85")); check("page: a birthday in 85 is typed as 1985", not r and typed == {1: 3, 2: 14, 3: 1985}, (r, typed))
+r = why(lambda: knobs.fill(Page(), dict(id=3, role="Spinner"), birth, "72")); check("page: and so is a year by itself", not r and typed == {1: 3, 2: 14, 3: 1972}, (r, typed)); knobs.field = was
+for text, year in {"3/14/85": 1985, "March 14 85": 1985, "14 March '99": 1999, "3/14/50": 1950, "3/14/49": 2049, "3/14/26": 2026, "3/14/2085": 2085, "1985-03-14": 1985}.items(): r = knobs.wish(text); check(f"a date with a short year: {text} is in {year}", r == dict(y=year, m=3, d=14), r)
+back(); knobs.months.__dict__.clear()
 
 
 # ---- a program that needs a moment for each message

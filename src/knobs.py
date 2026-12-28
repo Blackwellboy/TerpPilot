@@ -528,12 +528,17 @@ SPELLED = re.compile(rf"(?i)\b(?:{'|'.join(sorted((d.replace(' ', '[ -]') for d 
 LOOSE = re.compile(r"(?i)\bat \d+\b(?!:| ?[ap]\b| ?[ap]\.?m\b)|\b\d+ ?o['\u2019 ]?clock\b|\b(?:half|quarter) (?:past|to)\b")       # a time that is not written out: its number would be taken for the day or the year
 
 
+def century(year):
+    """85 is 1985 and 35 is 2035: Windows draws the line at 50 as well, and nobody is born in 2085."""
+    return year + (2000 if year < 50 else 1900) if year < 100 else year
+
+
 def wish(value):
     """The date or the time he wants. Looked at before anything is touched: a wrong one must not leave half a date behind."""
     said = re.sub(r"(?i)\b(?:12(?::00)? ?)?(noon|midnight)\b", lambda m: "12:00" if m[1].lower() == "noon" else "0:00", SPELLED.sub(lambda m: str(DAYS[m[0].lower().replace("-", " ")]), value))
     want = when(said) if not LOOSE.search(said) else {}
-    if want.get("y", 100) < 100:
-        want["y"] += 2000
+    if "y" in want:
+        want["y"] = century(want["y"])
     try:
         datetime.datetime(want.get("y", 2024), want.get("m", 1), want.get("d", 1), want.get("h", 0), want.get("mi", 0), want.get("s", 0))
     except ValueError:
@@ -1246,7 +1251,7 @@ def fill(page, r, fields, value):
         return True
     mine = next((k for k, x in fields if x["id"] == r["id"]), None)
     if mine and re.fullmatch(r"\s*(?:\d+|[apAP]\.?[mM]\.?)\s*", value):        # only this one field
-        want = {mine: when("1 " + value)["pm"] if mine == "pm" else int(value) + 2000 * (mine == "y" and int(value) < 100)}
+        want = {mine: when("1 " + value)["pm"] if mine == "pm" else century(int(value)) if mine == "y" else int(value)}
     else:
         want = wish(value)
         have = {k for k, _ in fields}
