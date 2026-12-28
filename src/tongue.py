@@ -279,10 +279,11 @@ class Words:
         self.fixed, self.open = {}, []          # whole sentences, and those with something in them to fill in
         endings = []
         for english, patterns in sorted(d["do"].items(), key=lambda x: self.own and not x[0].endswith(" scene")):         # "go to the scene {x}" before "go to {x}"
-            ways, tails = {}, {}                # what stands from the first gap on: all the ways to begin before it. One rule for them together, or five languages take eight seconds to get ready
+            ways, tails, starts = {}, {}, {}    # collect literal beginnings for rules sharing the same slots
             for p in sorted((p for pattern in patterns for p in spread(tidy(pattern))), key=len, reverse=True):         # "press the button {x}" before "press {x}"
                 bits = re.split(r"(\{\w+\})", " ".join(p.split()))
                 last = bits[-1]
+                head = bits[0]
                 bits = [slots[b[1:-1]] if b[:1] == "{" else literal(b, i == 0, i == len(bits) - 1) for i, b in enumerate(bits)]
                 if len(bits) == 1:
                     self.fixed.setdefault(plain(p), english)
@@ -293,10 +294,15 @@ class Words:
                         # characters. Never infer them from a regular expression.
                         tails[rest] = plain(last)[-2:]
                     ways.setdefault(rest, []).append(bits[0])
+                    starts.setdefault(rest, set()).add(plain(head)[:2])
             # What stands behind a gap first, or the gap takes it.
             order = sorted(ways, key=len, reverse=True) if self.own else ways
             for rest in order:
-                self.open.append((Late(f"(?:{'|'.join(ways[rest])}){rest}"), english))
+                rule = Late(f"(?:{'|'.join(ways[rest])}){rest}")
+                # Avoid compiling unrelated rules on the first spoken command.
+                # A slot at the start or a short literal may match any prefix.
+                rule.heads = starts[rest] if all(len(x) == 2 for x in starts[rest]) else None
+                self.open.append((rule, english))
                 endings.append(tails[rest])
         # Index only the language's own endings, never the user's words.
         # A short or missing ending can match any bucket. Keep its place
@@ -307,7 +313,9 @@ class Words:
 
     def candidates(self, said):
         """Rules that can match these already flattened words, in their original order."""
-        return self.by_end.get(said[-2:], self.any_end)
+        head = said[:2]
+        return (pair for pair in self.by_end.get(said[-2:], self.any_end)
+                if not pair[0].heads or head in pair[0].heads)
 
     def peel(self, said):
         """Without the politeness around it, and how much of that was in front."""

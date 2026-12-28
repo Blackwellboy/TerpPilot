@@ -139,6 +139,8 @@ class Heed:
         elif what:
             if had := self.put.get(kind):
                 what.old, what.seen = had.old, had.seen
+                if had.new in self.used and any(self.names(had, n) for n in numbers(had.new)):        # "three seats", and the 3 did not stay there
+                    self.used.remove(had.new)
             self.put[kind] = what
             self.used.append(what.name if what.role in ("CheckBox", "RadioButton") else what.new)
         self.next = None
@@ -172,8 +174,8 @@ class Heed:
 
     def other(self, chosen, options, old=None):
         """The options that stand word for word in his request, if the chosen one does not."""
-        there = set(self.said.split())
-        hits = {t: o for o in options if o and (first := re.match(r"\W*(\w+)", o)) and first[1].casefold() in there and within(t := flat(o), self.said) and not set(t.split()) <= VAGUE | words.SMALL and len(t) > 1}
+        there = set(self.said.split()) | set(re.findall(r"\w+", self.goal.casefold()))        # "Four Seasons" is "4 seasons" in said, and "O'Malley" one word
+        hits = {t: o for o in options if o and (first := re.match(r"\W*(\w+)", o)) and first[1].casefold() in there and within(t := flat(o), self.said) and not set(t.split()) <= VAGUE | words.SMALL and len(t) > 1 and not (t.isdigit() and first[1].isalpha())}        # "Ten" can be ten o'clock
         if not hits:
             return ""
         said, mine, denied = self.said, flat(chosen), set()
@@ -211,19 +213,33 @@ class Heed:
                 continue
             new = numbers(f.new) - said - numbers(f.old) - {0.0}
             digits = lambda x: re.sub(r"\D", "", x)
-            if not new or digits(f.new).strip("0") in digits(self.said):        # "four eighty" is 4.80
+            if not new or digits(f.new).strip("0") in digits(self.said) and not self.short(f, said):        # "four eighty" is 4.80
                 continue
-            used = numbers(" ".join([*self.used, *self.rows])) if used is None else used
+            if used is None:
+                used = numbers(" ".join([*self.used, *self.rows]))
+                used |= {n for n in said if 1900 <= n < 2100 and n % 100 in used}        # "March 2027" is 03 and 27
             left = (said & numbers(re.sub(r"(?i)\bat \w+", " ", self.goal))) - used - {1.0}        # "at eight" is a time
             if not left or SUMS.search(self.said) or CLOCK.search(f.new) or WHEN.search(flat(f.name)) and WHEN.search(self.said):
                 continue
-            direct = [n for n in left if n == int(n) and any(within(f"{int(n)} {w}", self.said) for w in flat(f.name).split())]       # "three seats"
+            direct = [n for n in left if self.names(f, n)]
             if not direct:
                 new -= numbers(self.screen(f))
             known = said if direct else said | numbers(f.old)       # "three friends come too" is one more than three, "three seats" is three
             if new and not any(x in {a + b, a - b, b - a, a * b} for x in new for a in said for b in known):
                 return f"the goal says {' and '.join(f'{n:g}' for n in sorted(direct or left)[:3])}, but {q(f.new)} was put into {q(f.name)}"
         return ""
+
+    def names(self, field, n):
+        """"Three seats": he said this number right in front of what the field is called."""
+        return n == int(n) and any(within(f"{int(n)} {w}", self.said) for w in flat(field.name).split())
+
+    def short(self, field, said):
+        """He said "thirty seats", and 3 or 300 was put into "Seats". Only as plainly as that: 2 can also be 2000 grams in kilos, 0.5 is 50 %, and a code can have a box for each digit."""
+        if not re.fullmatch(r"[1-9]0*", field.new) or re.search(rf"(?<!\d){field.new[0]}(?!\d)", self.said):
+            return False
+        x, boxes = int(field.new), "".join(v for v in self.used if re.fullmatch(r"\d", v))
+        split = any(x * n in said for n in said) or any(n > 9 and all(f"{n:.0f}".count(d) <= boxes.count(d) for d in f"{n:.0f}") for n in said)        # 30 seats in 10 rows are 3 in each
+        return not split and any(n > 9 and n / x not in (1e3, 1e6) and self.names(field, n) for n in said)
 
     def screen(self, field):
         """All that the brain can have read this number in before it put it there, without the numbers of the controls."""
