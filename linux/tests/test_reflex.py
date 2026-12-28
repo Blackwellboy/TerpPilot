@@ -745,7 +745,7 @@ def test_how_often_and_how_long_is_not_dropped(text):
     assert do(text) is None
 
 
-@pytest.mark.parametrize("text,want", [("skip twice", "next | next"), ("next song three times", "next | next | next"), ("go back a song twice", "previous | previous"), ("play the next song", "next"), ("play the last song", "previous"), ("pause it for a minute", "pause"), ("pause the music for one second", "pause")])
+@pytest.mark.parametrize("text,want", [("skip twice", "next | next"), ("next song three times", "next | next | next"), ("go back a song twice", "previous | previous"), ("play the next song", "next"), ("play the last song", "previous"), ("pause it for a minute", "pause"), ("pause it, just one minute", "pause"), ("pause the music for one second", "pause")])
 def test_going_on_by_several_songs(text, want):
     assert short(do(text)) == want
 

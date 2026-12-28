@@ -78,7 +78,7 @@ _LOOSE = [(re.compile(p), says) for p, says in (
     (rf"(?:go|slide|move (?:the |this )?(?:page|screen))(?: (?:a (?:little|bit|little bit) )?(?:further|farther))? (?:down|lower){_AMOUNT}|(?:a (?:little|bit|little bit) )?(?:further|farther|lower) down", "scroll down"),
     (rf"(?:go|slide|move (?:the |this )?(?:page|screen))(?: back)? (?:up|higher){_AMOUNT}|(?:a (?:little|bit|little bit) )?(?:further|farther|higher) up", "scroll up"),
     (r"(?:give|do|hit)(?: (?:it|this|that|the page))?(?: a)?(?: quick)?(?: page)? (?:refresh|reload)", "refresh"),
-    (r"(?:hit|press) pause|put (?:it|this|that|the (?:music|song|video|movie)) on pause|pause (?:it|this|that|the (?:music|song|video|movie))(?: (?:for|just) (?:(?:a|one) (?:sec|second|moment|bit)|a (?:minute|min)))|"
+    (r"(?:hit|press) pause|put (?:it|this|that|the (?:music|song|video|movie)) on pause|pause (?:it|this|that|the (?:music|song|video|movie))(?: (?:for|just) (?:(?:a|one) (?:sec|second|moment|bit)|a (?:minute|min))| just one (?:minute|min))|"
      r"stop playing(?: (?:it|this|that|the (?:music|song|video)))?|(?:stop|kill|cut) (?:the|this|that|my) (?:music|song|track|podcast)", "pause"),
     (r"(?:keep|continue|carry on|go on) playing(?: (?:it|this|that|the (?:music|song|video)))?|continue (?:the|this|that|my) (?:music|song|track|podcast|video|movie|episode)", "resume"))]
 
