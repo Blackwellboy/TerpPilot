@@ -1060,7 +1060,11 @@ struct MCPSession {
                 case .wait: break
                 case .submit: commit()
                 case .useButtons:
-                    if takeHeard(finishing: false) != nil { sub = ui("I couldn't hear that. Use the buttons to answer.") }
+                    // An interim yes cannot be consumed. Still show the
+                    // fallback while the recognizer can correct those words.
+                    if receipt?.isFinal == false || takeHeard(finishing: false) != nil {
+                        sub = ui("I couldn't hear that. Use the buttons to answer.")
+                    }
                 }
             }
             else if pen {}                                  // it is written when the key is let go
