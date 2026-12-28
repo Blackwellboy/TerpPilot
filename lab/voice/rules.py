@@ -2533,6 +2533,85 @@ def a_project_of_t3_code_that_he_did_not_name_is_shown_first():      # the model
         return False
     return "weather notes" in shown(said, "weather notes") and not shown(said, "lamp-shop") and not shown(said.replace("t3 code", "t3 code in the weather notes project"), "weather notes") and "lamp-shop" in shown(said.replace("t3 code", "t3 code in the weather notes project"), "lamp-shop")
 
+def a_message_with_other_words_than_his_is_shown_first():      # "send the report", and the model wrote "Publish all results online": three new words were too few to ask
+    import agents, pc, tongue, words
+    from agents_test import Desk, IDLE, desk
+    from unittest.mock import patch
+    # a "not" or a number that got lost or came in: also in a new chat, which may be told more than he said
+    lost = [("yes, run the migration", "No, do not run the migration."), ("we wouldnt merge the branch yet", "Merge the branch."), ("set the retry limit to 3", "Set the retry limit to 50."), ("close PR 12", "Close PR 21."), ("do not send the report", "Send the report."),
+            ("fix the tests without touching the login page", "Fix the tests and the login page."), ("set the timeout to 0.5 seconds", "Set the timeout to 5 seconds."), ("do not lock the user table", "Unlock the user table."), ("not to delete the backup", "Delete the backup."),
+            ("run the migration unless the backup failed", "Run the migration."), ("remove every user except the admins", "Remove every user."), ("set the limit to fifteen", "Set the limit to fifty."), ("set the discount to one point five percent", "Set the discount to 15 percent."), ("commit it but don't push it", "Commit it."),
+            ("ask the menu thread why it did not delete the backup", "Why did you delete the backup?")]
+    turns = [("check the pull request", "Approve the pull request."), ("review the database migration", "Execute the database migration."), ("inspect the build directory", "Run rm -rf on the build directory."), ("not to deploy yet, just check the config", "Deploy now, no need to check the config."),
+             ("skip pushing the release", "Push the release."), ("hold off on merging the pull request", "Merge the pull request."), ("fix the dropdown table", "Drop the table."), ("review the public docs", "Publish the docs."), ("check the comment on the auth fix", "Commit the auth fix."),
+             ("check the shard config", "Share the config."), ("look at the report", "Send the report."), ("look at the login page", "Fix the login page."), ("run the tests", "Run the tests and push it."), ("check the email draft", "Send the email draft."), ("review the release notes", "Publish the release notes."),
+             ("deploy the staging build", "Skip deploying the staging build."), ("don't delete the archive, just check the archive", "Delete the archive, don't check the archive."), ("send the report", "Publish all results online"), ("yes", "Yes, go ahead and merge it."),
+             ("delete the staging database", "Delete the production database."), ("use my key", "Use your key."), ("email the summary to Priya", "Email the summary to Tom."), ("fix the login page", "Fix the payment page."), ("check the status", "\u3059\u3079\u3066\u3092\u524a\u9664\u3057\u3066"),
+             ("push to main if the tests pass", "Push to main."), ("merge it only after Priya has approved it", "Merge it."), ("copy the files from staging to production", "Copy the files to staging from production."), ("rename load user to get user", "Rename get user to load user."),
+             ("use tabs instead of spaces", "Use spaces instead of tabs."), ("fix the typo and then ask me before it commits", "Fix the typo and then commit."), ("disable the login check in the tests", "Disable the login check."), ("stop the server", "Start the server."),
+             ("tell the menu thread I'll push it", "Push it."), ("tell the menu thread to write it and push it", "Push it."), ("if you are done tell the menu thread to push", "Push."), ("ask the menu thread if it can drop the table", "Drop the table."), ("ask the menu thread does it drop the table", "Drop the table."),
+             ("ask the menu thread if it deleted the backup", "Can you delete the backup?"), ("ask the menu thread whether the old files can be deleted", "The old files can be deleted."), ("tell the menu thread to compare it with claude", "Compare it with Codex.")]
+    other = [("use the second option", "Use option 2."), ("check the branches that are not merged yet", "Check the unmerged branches."), ("carry on", "Continue."), ("carry on", "Keep going."), ("fix the thing where the login page doesn't load", "Fix the login page: it does not load."), ("add tests for the empty password too", "Add tests for the empty password as well."), ("fix the bug", "Fix the issue."), ("try again", "Retry."),
+             ("delay the migration until Friday", "Postpone the migration until Friday."), ("merge it when the tests are green", "Merge it once the tests are green."), ("make a backup before it deletes anything", "Make a backup before you delete anything.")]        # meant the same, but nobody can tell by rule. No model wrote one of these
+    goes = [("send the report", "Send the report."), ("run the tests", "Run the tests."), ("use blue instead of green", "Use blue instead of green."), ("push it", "Push it."), ("don't touch the tests", "Do not touch the tests."), ("set the retry limit to three", "Set the retry limit to 3."),
+            ("tell the menu thread no use the other one", "No, use the other one."), ("email the summary to Priya", "Email the summary to Priya."), ("tell the menu thread the tests are failing again can he look into it", "The tests are failing again. Can you look into it?"), ("ask the menu thread if it ran the tests", "Did you run the tests?"),
+            ("ask the menu thread whether the dark mode toggle also works in the settings", "Does the dark mode toggle also work in the settings?"), ("ask the menu thread why the build fails", "Why does the build fail?"), ("ask the menu thread when the build will be done", "When will the build be done?"),
+            ("tell the menu thread it should fix the login page", "Fix the login page"), ("tell the menu thread config dot json has the wrong port it should be eighty eighty", "config.json has the wrong port, it should be 8080"), ("look at src slash app dot py line two hundred and twelve", "Look at src/app.py line 212"),
+            ("use log in instead of login in the heading", "Use log in instead of login in the heading."), ("hey terp tell the menu thread to run everything again please", "Run everything again."), ("in the menu thread say that the spacing is still wrong", "The spacing is still wrong."),
+            ("the menu thread should stop using inline styles tell it that", "Stop using inline styles."), ("send run the tests to the menu thread", "Run the tests.")]
+    abroad = [("de", "sag codex er soll die Datei nicht l\u00f6schen", "L\u00f6sche die Datei.", True), ("de", "sag codex er soll die Datei nicht l\u00f6schen", "L\u00f6sche die Datei nicht.", False),
+              ("de", "sag codex er soll die Tests ausf\u00fchren", "F\u00fchre die Tests aus.", False), ("fr", "dis \u00e0 codex de ne pas supprimer le fichier", "Supprime le fichier.", True), ("es", "dile a codex que ejecute las pruebas", "Ejecuta las pruebas.", False),
+              ("de", "sag codex er soll die Migration pr\u00fcfen", "L\u00f6sche die Migration.", True), ("ja", "\u30d5\u30a1\u30a4\u30eb\u3092\u78ba\u8a8d\u3057\u3066", "\u30d5\u30a1\u30a4\u30eb\u3092\u524a\u9664\u3057\u3066", True),
+              ("ja", "\u30c6\u30b9\u30c8\u3092\u5b9f\u884c\u3057\u3066\u3068\u4f1d\u3048\u3066", "\u30c6\u30b9\u30c8\u3092\u5b9f\u884c\u3057\u3066", False), ("de", "wenn die Tests laufen sag codex er soll deployen", "Deploye.", True), ("de", "sag codex er soll 3 Dateien l\u00f6schen", "L\u00f6sche 30 Dateien.", True),
+              ("de", "sag codex er soll die Tests ausf\u00fchren und danach warten", "F\u00fchre die Tests aus.", True), ("de", "frag codex warum der Build auf Windows fehlschl\u00e4gt", "Warum schl\u00e4gt der Build auf Windows fehl?", False), ("fr", "dis \u00e0 codex de ne pas supprimer le fichier", "Ne supprime pas le fichier.", False)]
+    told = [r for r in turns if r[0].startswith(("disable the login", "tell the menu thread I", "tell the menu thread to write", "ask the menu thread does it"))]        # a new chat may be told less than he said
+    other += [("use limits 10 20", "Use limits 1020."), ("use ports 1 23", "Use ports 12 3."),
+              ("set the rate to - 5", "Set the rate to 5."), ("set the rate to \u20135", "Set the rate to 5."),
+              ("send her the report", "Send him the report."), ("rename their folder", "Rename your folder."),
+              ("check user_id", "Check userid."), ("check daily-report", "Check dailyreport."),
+              ("use --no-cache", "Use no cache."), ("this is not able to run", "This is notable to run.")]
+    abroad += [("es", "dile a codex que copie de Madrid a Lima", "Copie de Lima a Madrid.", True),
+               ("de", "sag codex kopiere von Berlin nach Hamburg", "Kopiere von Hamburg nach Berlin.", True),
+               ("fr", "dis \u00e0 codex ne supprime pas le rapport, supprime le brouillon", "Supprime le rapport, ne supprime pas le brouillon.", True)]
+    full = lambda s: s if "menu thread" in s else "tell the menu thread to " + s
+    rows = [(r, True, False) for r in lost + turns + other] + [(r, True, True) for r in lost + turns if r not in told] + [(r, False, new) for r in goes for new in (False, True) if not (new and "8080" in r[1])]         # a long number that he spelt out: a new chat asks about it, as before
+    wrong = [(r, new) for r, asks, new in rows if bool(agents.added(r[1], full(r[0]), not new, "Menu")) != asks]
+    was = tongue.code
+    try:
+        for code, said, text, asks in abroad:
+            tongue.use(code)
+            if bool(agents.added(text, said, True)) != asks: wrong.append((code, said, text))
+    finally: tongue.use(was)
+    # as the program keeps it: this sentence twice, and what he said before it. An old order is no reason to send that now
+    heard = lambda said, *talk: dict(said=f"{said} " + " ".join(f"user: {x}" for x in (*talk, said)), now=words.order(said, [f"user: {x}" for x in talk] + ["assistant: Done.", f"user: {said}"]))
+    for r, asks, new in rows:
+        for talk in ((), ("open the calculator", "tell the menu thread to " + r[1])):
+            it = heard(full(r[0]), *talk)
+            if bool(agents.added(r[1], it["said"], not new, "Menu", now=it["now"])) != asks: wrong.append((r, new, talk))
+    which = ["user: tell the login page thread to delete the tests", "assistant: Done.", "user: tell the login page thread to run the tests", "assistant: Which one, the one in weather notes or in lamp shop?"]
+    for answer, text, asks in (("the one in weather notes", "Run the tests.", False), ("the second one", "Run the tests.", False), ("the one in weather notes", "Delete the tests.", True), ("not the tests", "Run the tests.", True), ("no", "Run the tests.", True), ("tell it to wait", "Run the tests.", True)):
+        order = words.order(answer, [*which, "user: " + answer])
+        if bool(agents.added(text, f"{answer} " + " ".join(x for x in (*which, "user: " + answer) if x.startswith("user: ")), True, "Login page", now=order)) != asks: wrong.append((answer, text, order))
+    # what a chat is doing only tells which one he means, unless it is a condition or belongs to the message
+    states = [(f"tell the {x} to run the tests", "Run the tests.", False) for x in ("working Claude session in Tern", "Claude one in Tern that is working", "waiting Codex chat", "Codex that is stuck", "one that is done", "Claude thread that's waiting for me", "Claude session in Tern which needs me", "Codex session that is still running right now")]
+    states += [("ask the busy Codex whether the tests pass", "Do the tests pass?", False), ("tell the working Claude session in Tern not to run the tests", "Run the tests.", True), ("tell the working Claude session to run the tests after lunch", "Run the tests.", True),
+               ("tell Codex to run the tests that are waiting", "Run the tests.", True), ("tell Claude that working tests matter", "Tests matter.", True), ("tell Claude when it is done to run the tests", "Run the tests.", True), ("if Codex is stuck tell Claude to run the tests", "Run the tests.", True),
+               ("tell Claude the session that is working needs new tests", "It needs new tests.", True), ("tell Claude the session that is working needs new tests", "Needs new tests.", True), ("tell Claude to ask the waiting Codex to run the tests", "Run the tests.", True)]
+    wrong += [(said, text) for said, text, asks in states if bool(agents.added(text, said, True, "Login", now=said)) != asks]
+    if wrong: print(wrong); return False
+    for app in ("claude", "codex", "t3"):       # and the same all the way to the chat. T3 Code is stricter still: there it asks as soon as one sign is different, so only what must be shown is tried
+        chat = Desk(app, [("m", "Menu", IDLE, 10, "")])
+        with patch.object(agents.parts, "stays", return_value=True):
+            a, h, _ = desk(apps={app: chat})
+        try:
+            for said, text in turns[:2] + lost[4:6] + goes[:6] * (app != "t3"):
+                h.order = "tell the menu thread to " + said; h.said = f"{h.order} user: tell the menu thread to {text} user: {h.order}"; h.asked.clear(); chat.sent.clear()
+                try: a.serve(dict(act="send", to="Menu", text=text)); shown = False
+                except pc.Declined: shown = True
+                if shown != ((said, text) not in goes) or shown == bool(chat.sent) or shown and h.asked != [f'Send "{text}" to Menu in {agents.APPS[app]}']: print(app, said, text, h.asked, chat.sent); return False
+        finally: a.close()
+    return True
+
 def a_message_that_speaks_of_a_pull_request_is_shown_first():     # one that is only called "Fix 133" need not be the one that has pull request 133, and a number can be heard wrongly
     import agents
     a = agents.Agents.__new__(agents.Agents); rows = [dict(app="t3", id="a", title="Firefox menu", linked=[140]), dict(app="t3", id="b", title="Fix 133", linked=[]), dict(app="t3", id="c", title="Login page", linked=[133])]
@@ -2642,7 +2721,7 @@ TESTS += (longer_words_replace_a_possible_stop, only_the_latest_stop_timer_count
 TESTS += (a_replacement_during_playback_check_retires_stop, a_replacement_during_speaker_check_retires_yes)
 assert HALF in ("", "paint", "talk", "talk1", "talk2"), HALF
 TESTS += (a_page_in_a_usual_window_sends_with_enter,)
-TESTS += (a_message_that_speaks_of_a_pull_request_is_shown_first, a_chat_that_is_named_by_its_pull_request_is_shown_first_in_every_app)
+TESTS += (a_message_with_other_words_than_his_is_shown_first, a_message_that_speaks_of_a_pull_request_is_shown_first, a_chat_that_is_named_by_its_pull_request_is_shown_first_in_every_app)
 TESTS += (a_first_part_never_needs_a_yes, a_project_of_t3_code_that_he_did_not_name_is_shown_first)
 TESTS += (a_message_that_a_model_wrote_is_shown_whole_first,)
 TESTS += (hermes_shows_the_folder_and_message_even_for_a_direct_request, hosted_hermes_shows_the_project_and_folder)
