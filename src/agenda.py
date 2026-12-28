@@ -525,9 +525,9 @@ class Agenda:
     def called(self, e, now, **how):
         return f'"{title(e.name) or "something without a name"}" {self.when(e, now, **how)}'
 
-    def read(self, s, now, most=7):
-        """Everything in that time. s: a Span. most: so many by name, of a longer list only how many there are."""
-        got = self.on(s.since, s.until)
+    def read(self, s, now, most=7, got=None):
+        """Everything in that time. s: a Span. most: so many by name, of a longer list only how many there are. got: only these."""
+        got = self.on(s.since, s.until) if got is None else got
         timed, whole = [e for e in got if not e.whole], [e for e in got if e.whole]
         if not got:
             before = s.since == now and s.days == 1 and any(not e.whole for e in self.on(datetime.combine(now.date(), datetime.min.time()), now))
@@ -589,13 +589,13 @@ class Agenda:
             after = next((e for e in timed if wall(e.start) >= s.since), None)
             return f"{first}{you} free {s.label}" + (f", until {self.called(after, now)}." if after else ", and nothing comes after that.")
         if self.incomplete(got):
-            return UNCERTAIN + (" " + self.read(s, now) if got else "")
+            return UNCERTAIN + (" " + self.read(s, now, got=got) if got else "")
         if s.days > 1:
             if not got:
                 return f"You are free {s.label}."
             busy = {wall(e.start).date() + timedelta(i) for e in got for i in range((wall(max(e.end - 1, e.start)).date() - wall(e.start).date()).days + 1)}
             none = [f"{d:%A}" for d in (s.since.date() + timedelta(i) for i in range((s.until.date() - s.since.date()).days)) if d not in busy]
-            return (f"Nothing at all on {listed(none)}. " if none else f"There is something on every day {s.label}. ") + self.read(s, now)
+            return (f"Nothing at all on {listed(none)}. " if none else f"There is something on every day {s.label}. ") + self.read(s, now, got=got)
         if not timed:
             return f"{first}{you} free {s.label}."
         gaps, at = [], s.since
