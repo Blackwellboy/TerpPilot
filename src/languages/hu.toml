@@ -703,6 +703,7 @@ never = ["ne", "nem", "sose", "soha", "sosem", "nehogy", "nélkül", "hogyan", "
 [hu.cards]
 "Send to Hermes in T3 Code" = "Küldés a Hermes ügynöknek a T3 Code-ban"
 "Send to Hermes Agent" = "Küldés a Hermes Agent alkalmazásba"
+"Send to T3 Code" = "Küldés a T3 Code alkalmazásba"
 "Start a Hermes thread in T3 Code" = "Új beszélgetési szál indítása a Hermes ügynökkel a T3 Code-ban"
 "Start a chat in Hermes Agent" = "Beszélgetés indítása a Hermes Agent alkalmazásban"
 "Stop Hermes in {}" = "A Hermes leállítása itt: {}"
