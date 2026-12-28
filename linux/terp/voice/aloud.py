@@ -197,6 +197,11 @@ def slashed(m):
     return day(y and (y if len(y) == 4 else ("20" if y < "70" else "19") + y), a, b) or m[0]
 
 
+def dated(m):
+    """"The closing date is 07/11." But "up to date: 7/11" and "done by the due date: 7/11" count something."""
+    return m[0] if re.search(r"(?i)\b(?:(?:to|of|with|without|no|missing)[ -]|(?:to|of|by|on|at|for|from|before|after|past|since|until|with|without|have|has) (?:the|this|that|a) (?:(?!the )\w+ ){0,2})date(?: is|:| was) $", m.string[:m.start()]) else slashed(m)
+
+
 def code(m):
     """A commit, a wallet, a key: the beginning is enough to tell them apart."""
     return spaced(m[0].removeprefix("0x")[:4].upper()) + ", and so on,"
@@ -217,8 +222,17 @@ def unit(m):
 
 
 def reckoned(m):
-    """A sum: "10 - 7 = 3" is not "10, 7 equals 3". But in "1 - 10 = 5 points" it is from 1 to 10: a sum that takes away more than there is ends below nothing."""
-    if (two := re.fullmatch(rf"\D?({NUM})%? ?[-−–] ?\D?({NUM})%?", m[0])) and not m[1] and float(two[1].replace(",", "")) < float(two[2].replace(",", "")):
+    """A sum that comes out: "10 - 7 = 3" is not "10, 7 equals 3". But "9-5 = 8 hours" is from 9 to 5, and in "10 x 15 = 4 x 6" both are sizes."""
+    terms, result = [], re.search(NUM, m.string[m.end():])[0].replace(",", "")         # what stands behind the "="
+    for by, n in re.findall(rf"([-−–+*×x/÷]?) ?[$€£]?({NUM})", m[0]):
+        n = float(n.replace(",", ""))
+        if by and by in "*×x":
+            terms[-1] *= n
+        elif by and by in "/÷":
+            terms[-1] /= n or .001
+        else:
+            terms.append(n if by in ("", "+") else -n)
+    if abs(sum(terms) - float(result) * (-1 if m[1] else 1)) >= .5 / 10 ** len(result.partition(".")[2]):       # it may be rounded
         return m[0]
     return re.sub(r" ([+*×x/÷]) | ?[-−–] ?", lambda s: {None: " minus ", "+": " plus ", "/": " divided by ", "÷": " divided by "}.get(s[1], " times "), m[0])
 
@@ -253,7 +267,7 @@ def spoken(text, whole=False):
     sub(r"\$(?=[A-Z]{2,12}\b)", "")
     sub(r"\b((?:19|20)\d\d)-(\d\d)-(\d\d)(?:T(?=\d\d:\d\d))?", lambda m: (day(m[1], int(m[2]), int(m[3])) or m[0]) + (" at " if m[0].endswith("T") else ""))
     sub(r"(?<![\d/])(\d{1,2})/(\d{1,2})/(\d{4}|\d\d)(?![\d/])", slashed)
-    sub(r"(?i)(?:(?<=\b(?:on|by) )|(?<=\bdate is )|(?<=\bdate was )|(?<=\bdate: ))(\d{1,2})/(\d{1,2})()(?![\d/])", slashed)
+    sub(r"(?i)(?:(?<=\b(?:on|by) )|(?<=\bdate is )|(?<=\bdate was )|(?<=\bdate: ))(\d{1,2})/(\d{1,2})()(?![\d/])", dated)
     sub(r"(?<=\d)\s?[-–]\s?(?=\d{1,2}:\d\d)", " to ")
     sub(r"(?i)(?<![\d:.])([01]?\d|2[0-3]):([0-5]\d)(?!:?\d)(?:\s?([ap])\.?m\b\.?)?", clock)
     sub(r"(?i)(?<![\d:.])(1[0-2]|0?[1-9])()\s?([ap])\.?m\b\.?", lambda m: f"{int(m[1])} {m[3].upper()} M" + ("." if m[0].endswith(".") and not re.match(r"\s*[a-z,;:.]", m.string[m.end():]) else ""))
