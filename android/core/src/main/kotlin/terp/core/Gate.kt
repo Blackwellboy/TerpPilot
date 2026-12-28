@@ -590,7 +590,7 @@ object Gate {
         """(?:please )?(?:set|change|adjust|update|make|put) (?:the |my )?(.{1,120}?) (?:(?:to|at) )?([+-]?\d+(?:[.,]\d+)?)(?: ?%| percent)?[.!]?""" +
             """(?:,? (?:but )?(?:do not|don['’]t) change (?:the )?(.{1,120}))?"""
     )
-    private val putNumber = Regex("""(?:please )?put [+-]?\d+(?:[.,]\d+)?%? (?:in|into) (?:the )?(.{1,120}?)(?: field)?[.!]?""")
+    private val putNumber = Regex("""(?:please )?put ([+-]?\d+(?:[.,]\d+)?)%? (?:in|into) (?:the )?(.{1,120}?)(?: field)?[.!]?""")
     private val noChange = Regex("""(?:please )?(?:do not|don['’]t|never) change (?:the )?(.{1,120})""")
 
     private fun fieldName(text: String) = Normalizer.normalize(text.flat.lowercase(), Normalizer.Form.NFC)
@@ -614,12 +614,17 @@ object Gate {
 
     private val literalLevel = Regex("""(?:please )?(?:(?:type|write)|(?:set|change|update) (?:the |my )?(.{1,120}?) to) ((?:.{1,80} )?volume [+-]?\d+(?:[.,]\d+)?%?)[.!]?""")
 
-    internal fun numberName(spoken: String): String? {
+    private data class NumberEdit(val name: String, val amount: String)
+
+    internal fun numberName(spoken: String) = singleNumber(spoken)?.name
+
+    private fun singleNumber(spoken: String): NumberEdit? {
         if (spoken.length > 320 || '\n' in spoken) return null
         val text = fieldName(spoken)
         if (paired(text) != null || literalLevel.matches(text)) return null
-        putNumber.matchEntire(text)?.let { return it.groupValues[1] }
-        return numberEdit.matchEntire(if (text.startsWith("volume ")) "set $text" else text)?.groupValues?.get(1)
+        putNumber.matchEntire(text)?.let { return NumberEdit(it.groupValues[2], it.groupValues[1]) }
+        val match = numberEdit.matchEntire(if (text.startsWith("volume ")) "set $text" else text) ?: return null
+        return NumberEdit(match.groupValues[1], match.groupValues[2])
     }
 
     internal fun volumeChoice(screen: Screen?, name: String): Boolean {
@@ -668,9 +673,14 @@ object Gate {
                     !row.kind.holdsText || fieldName(value.orEmpty()) != literal.groupValues[2]
             }
         }
-        val name = numberName(goal)
-        if (name != null) return if (phone) name !in globalVolume || volumeChoice(s, name)
-            else numberConflict(s, target, goal)
+        singleNumber(goal)?.let { edit ->
+            // Compare with this request, even when the planner recalls an earlier value for the same field.
+            val amount = value?.trim()?.removeSuffix("%")?.trimEnd()?.replace(',', '.')
+            if (amount != edit.amount.replace(',', '.')) return true
+            if (phone) return edit.name !in globalVolume || volumeChoice(s, edit.name)
+            if (target == null || s.partial || editor(s, edit.name)?.id != target.id) return true
+            return (step.act == "type" || step.bool("add")) && target.value.isNotEmpty()
+        }
 
         val reply = fieldName(goal).trimEnd('.', '!')
         val numeric = value?.trim()?.removeSuffix("%")?.trimEnd() ?: return false
@@ -684,8 +694,8 @@ object Gate {
         if (!answering && named.isEmpty() && reply !in globalVolume) return false
         if (stopped || !answering || s.partial) return true
         val original = recent[prior].substringAfter(':').trim()
-        val topic = numberName(original) ?: return true
-        if (level.findAll(original).singleOrNull()?.value != numeric) return true
+        val (topic, amount) = singleNumber(original) ?: return true
+        if (amount.replace(',', '.') != numeric.replace(',', '.')) return true
         if (phone) return topic !in globalVolume || reply !in globalVolume || volumeChoice(s, reply)
         return target == null || named.singleOrNull { matchesField(it, topic) }?.id != target.id
     }

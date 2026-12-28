@@ -732,6 +732,35 @@ class PilotTest {
         }
     }
 
+    @Test fun `a fresh amount cannot be replaced by a stale value on the correct field`() = runBlocking {
+        val mistakes = mutableListOf<String>()
+        for (goal in listOf("Set Music volume to 24", "Put 24 in the Music volume field", "Set Music volume to 24%")) {
+            for (amount in listOf("40", "24")) {
+                val screen = FakePhone(volumeRows)
+                val plan = (writeLevel + levelDone).replace("40", amount)
+                val history = listOf("user: Set volume to 40", "terp: Which volume?")
+                val result = pilot(Prepared(plan, failed), screen) { true }.run(goal, history)
+                val ok = amount == "24"
+                if (result.status != (if (ok) Status.DONE else Status.ASK) || screen.served.isNotEmpty() ||
+                    screen.row(1)?.value != (if (ok) "24" else "7") || screen.did.size != (if (ok) 1 else 0) ||
+                    screen.row(2)?.value != "8" || holds.isNotEmpty())
+                    mistakes += "$goal proposed=$amount ${result.status} ${screen.did} ${screen.served}"
+                events.clear()
+            }
+        }
+        assertTrue(mistakes.joinToString("\n"), mistakes.isEmpty())
+    }
+
+    @Test fun `a matching number appended to an existing value is not a replacement`() = runBlocking {
+        for (plan in listOf("""{"do":"type","text":"24"}""", """{"do":"set","id":1,"value":"24","add":true}""")) {
+            val screen = FakePhone(volumeRows).apply { focus = 1 }
+            val result = pilot(Prepared(plan, failed), screen) { true }.run("Set Music volume to 24")
+            assertEquals(Status.ASK, result.status)
+            assertTrue(screen.did.isEmpty() && holds.isEmpty())
+            assertEquals("7", screen.row(1)?.value)
+        }
+    }
+
     @Test fun `a correctly named answer uses only the requested editor`() = runBlocking {
         val screen = FakePhone(volumeRows)
         val edit = (writeLevel + levelDone).replace("\"id\":1", "\"id\":2")
