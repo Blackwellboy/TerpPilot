@@ -329,7 +329,8 @@ class Reader:
     @staticmethod
     def key(window):
         """What counts as the same place: the address in a browser, else the window, with the channel or file its title names."""
-        url = getattr(window, "url", "").split("#")[0]
+        url = getattr(window, "url", "")
+        url = re.sub(r"\?compose=[^/]*$" if url.startswith("https://mail.google.com/") else r"#[^/]*$", "", url)      # "#pricing" is a place on the page, "#/pricing" another page. In Gmail "#inbox" and "#sent" are two, also while he writes a mail there
         return url if url.startswith(("http", "file")) else (window.at["window_id"], AGO.sub("", re.sub(r"^\W*\(?\d*\)?\W*", "", window.title)).strip())
 
     def watch(self):

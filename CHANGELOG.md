@@ -49,6 +49,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 
 ### Fixed
 
+- **"What changed since I last looked" keeps your inbox and a mail apart.** After you had opened a mail in Gmail, every mail in the inbox could be told as new.
 - **A reminder can name a notes app.** The notes are not read for that any more. Try this: "Remind me in ten minutes to check my Obsidian notes."
 - **Linux checks the original window before filling in a form.** If you ask Copilot to find Sam’s number in your contacts and put it in the open form, switching back to the form no longer counts as finishing the job. If the tab or record changes, Copilot stops before typing.
 - **Linux resumes unfinished setup.** If you press Talk or reopen TerpPilot before clicking Done, you return to your place in setup. Click Done, then press Talk to start listening.

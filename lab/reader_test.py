@@ -107,6 +107,11 @@ def plain():
     S.keep("http://x/b", "somewhere else"); S.keep("http://x/a", old.replace("412", "700")); H.mind.text = "The total went from 412 to 900. That is it."
     check("he came back, it changed again while he was here: compared with the time before", lambda: "412 to 900" in change(old.replace("412", "900")) and "WAS: Total: 412\nNOW: Total: 900" in H.mind.asked[0][0])
     check("what he was told once is not told again", lambda: change(old.replace("412", "900")).startswith("Nothing changed"))
+    at_ = lambda url: S.key(types.SimpleNamespace(url=url, title="Gmail", at=dict(window_id=1))); box_, mail_ = "https://mail.google.com/mail/u/0/#inbox", "https://mail.google.com/mail/u/0/#inbox/FMfcgzQx"
+    S.keep(at_(box_), old); S.keep(at_(mail_), "Ada writes that the lamps are on their way"); S.keep("http://x/b", "somewhere else")
+    def back(): S.now = page_(old, at_(box_)); H.spoken.clear(); H.mind.asked.clear(); S.serve(dict(do="page", about="change", ask="what changed"), types.SimpleNamespace(blind=False)); return H.words()
+    check("a mail he opened in between is not what the inbox was before", lambda: back().startswith("Nothing changed here since I last saw it") and not H.mind.asked)
+    check("a place on the page is the same page", lambda: at_("https://x.example/a#pricing") == at_("https://x.example/a") != at_("https://x.example/a#/pricing") and at_(box_) != at_(box_.replace("inbox", "sent")) and at_(box_) == at_(box_ + "?compose=new"))
     def secret(title): S.now = page_("Balance 12", "http://x/p"); S.now.title = title; H.spoken.clear(); S.serve(dict(do="page", about="change", ask="what changed"), types.SimpleNamespace(blind=False)); return "I keep nothing" in H.words() and "http://x/p" not in S.places
     check("private windows and password managers are not remembered, not even when he asks", lambda: all(map(secret, ("Bank - Google Chrome (Incognito)", "Banco - Google Chrome (Incógnito)", "Bank - [InPrivate] - Microsoft Edge", "Vault - Bitwarden"))) and not secret("Bank - Google Chrome"))
     [S.keep(f"http://x/{i}", "t") for i in range(60)]; check("only the last places are kept", lambda: len(S.places) == reader.PLACES)
