@@ -236,7 +236,7 @@ object Gate {
 
     /** [known] includes earlier non-secret screen text and any other facts given to the brain. */
     fun address(url: String, spoken: String, known: String = ""): String? =
-        if (asks(url, spoken, known)) "Open “$url” and pass its contents to the site?" else null
+        if (asks(url, spoken, known)) "Open “$url” and give the site everything in this address?" else null
 
     private fun seen(s: Screen, except: Row? = null): String = buildString {
         appendLine(s.title)
@@ -856,7 +856,14 @@ object Gate {
             val uncertain = step.act in setOf("swipe", "point") ||
                 row != null && !row.kind.holdsText && (unknown(row) || proceeds.containsMatchIn(plain(title(row)))) &&
                 risk(step, s) != null
-            if (hit || uncertain) return "You asked me not to ${same.firstOrNull { it.startsWith(verb) } ?: verb} it."
+            if (hit || uncertain) {
+                val action = same.firstOrNull { it.startsWith(verb) } ?: verb
+                return when (action) {
+                    "reply", "call" -> "You asked me not to $action."
+                    "text", "message" -> "You asked me not to send a $action."
+                    else -> "You asked me not to $action it."
+                }
+            }
         }
         return null
     }

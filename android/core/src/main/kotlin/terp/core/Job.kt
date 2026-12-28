@@ -2,13 +2,15 @@ package terp.core
 
 enum class Status { DONE, ANSWER, ASK, FAIL, DECLINED, STOPPED, UNPROVEN, ERROR }
 
-/** How a request ended. [say] is for the bubble, [aloud] for the voice (the same if nothing else is given, "" for silence). [undo]: it can be taken back. [localOnly] prevents speech, history and reuse as conversation. */
-data class Outcome(val status: Status, val say: String, val aloud: String = say, val steps: List<String> = emptyList(), val undo: Boolean = false, val ms: Long = 0, val usedModel: Boolean = false, val localOnly: Boolean = false)
+/** [localOnly] prevents ordinary speech, history and reuse as conversation. */
+data class Outcome(val status: Status, val say: String, val aloud: String = say, val steps: List<String> = emptyList(), val undo: Boolean = false, val ms: Long = 0, val usedModel: Boolean = false, val localOnly: Boolean = false,
+    /** The same before it was translated: for telling one ending from another, never to be shown. */ val english: String = say)
 
 /** What happens while a request is carried out, for whoever draws it. */
 sealed interface Event {
     data object Thinking : Event
-    data class Did(val what: String, val ok: Boolean = true, val ms: Long = 0) : Event
+    /** [act]: the name of the step, for those who must not repeat [what]. */
+    data class Did(val what: String, val ok: Boolean = true, val ms: Long = 0, val act: String = "") : Event
     /** Waiting for the user's yes to this. */
     data class Hold(val question: String, val at: Box? = null) : Event
     data object Released : Event

@@ -32,6 +32,43 @@ class PilotPromisesTest {
     private fun pilot(phone: FakePhone, plan: Brain? = null, yes: Boolean = true) =
         Pilot(phone, phone, { plan }, { null }, { holds += it.question; yes })
 
+    @Test fun `typing stops if the selection moves within the same field`() = runBlocking {
+        val phone = FakePhone(listOf(field.copy(value = "Tom and Mia"))).apply { focus = 2; selection = "Tom" }
+        val planner = Planner("""{"do":"type","text":"Priya"}""", fail)
+        planner.meanwhile = { phone.selection = "Mia" }
+        pilot(phone, planner).run("Change the selected name")
+        assertTrue("Tom" in planner.asked.first())
+        assertTrue(phone.did.isEmpty())
+    }
+
+    @Test fun `a screen that becomes private while being read is never photographed`() = runBlocking {
+        val phone = FakePhone().apply {
+            photo = byteArrayOf(1)
+            onRead = { closed = "Private." }
+        }
+        assertEquals(Status.FAIL, pilot(phone).run("take a screenshot").status)
+        assertTrue(phone.reads > 0)
+        assertEquals(0, phone.pictures)
+    }
+
+    @Test fun `a picture taken across a window change is neither saved nor sent to the planner`() = runBlocking {
+        val phone = object : FakePhone(listOf(next)) {
+            override suspend fun picture(keep: Boolean): ByteArray? {
+                key++
+                return super.picture(keep)
+            }
+        }.apply { photo = byteArrayOf(1) }
+        assertEquals(Status.FAIL, pilot(phone).run("take a screenshot").status)
+        assertEquals(1, phone.pictures)
+        assertTrue(phone.served.isEmpty())
+
+        val planner = Planner("""{"do":"see"}""", fail)
+        pilot(phone, planner).run("Go on")
+        assertEquals(2, phone.pictures)
+        assertEquals(1, planner.asked.size)
+        assertTrue(planner.pictures.all { it == null })
+    }
+
     @Test fun `a locked place stays shut in any language, under a translated name and for a model`() = runBlocking {
         for ((goal, label) in listOf("Open Secure Folder" to "Secure Folder", "Öffne Sicherer Ordner" to "Sicherer Ordner",
             "Abre Carpeta segura" to "Carpeta segura", "Ouvre Dossier sécurisé" to "Dossier sécurisé")) {

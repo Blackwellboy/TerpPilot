@@ -73,6 +73,7 @@ What reads and touches a real phone, and shows you the question, is the app's pa
 | `Prompts.kt`, `Steps.kt` | What the model is told, and reading its steps while it is still writing |
 | `Brain.kt`, `Job.kt` | What a model has to be able to do. How a request can end, and what happens on the way |
 | `Vaults.kt` | Password managers and locked folders |
+| `Line.kt` | Every sentence for you has a name and spaces for details, so the app can translate it and leave an app's name alone |
 | `Words.kt`, `Text.kt`, `Trouble.kt` | Finding a button or an app by its name, small helpers, and errors in plain words |
 
 ## Run the checks
@@ -88,7 +89,7 @@ It looks for private words, builds `core` and runs its tests. The first run down
 
 ## What comes next
 
-1. Telling it something while it works, such as "wait" or "no, the other one".
+1. The rest of `core/`, a part at a time: questions that say what a yes would do, "wait" and "no, the other one" while it works, private apps and history, connecting a model, more answers without one, and the conversation itself.
 2. The app itself, once it has proved itself on a real phone.
 
 Google Play doesn't allow an app that plans and acts by itself through Accessibility. So it will be an APK to download here.

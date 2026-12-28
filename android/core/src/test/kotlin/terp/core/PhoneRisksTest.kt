@@ -141,6 +141,8 @@ class PhoneRisksTest {
         val boxes = "482913".mapIndexed { i, c -> Row(i + 2, Kind.FIELD, "Digit ${i + 1}", c.toString()) }.toTypedArray()
         val text = listed(Row(1, Kind.TEXT, "Your verification code"), *boxes)
         assertEquals(text, 6, Regex("hidden code").findAll(text).count())
+        val four = listed(Row(1, Kind.TEXT, "Your verification code"), *boxes.take(4).toTypedArray())
+        assertEquals(four, 4, Regex("hidden code").findAll(four).count())
         for (c in listOf("4", "8", "2", "9", "1", "3")) assertFalse(text, Regex("""["= ]$c"""").containsMatchIn(text.replace(Regex("Digit \\d"), "Digit")))
         val sizes = listed(Row(1, Kind.TEXT, "How many of each?"), *boxes)
         assertFalse(sizes, "hidden" in sizes)

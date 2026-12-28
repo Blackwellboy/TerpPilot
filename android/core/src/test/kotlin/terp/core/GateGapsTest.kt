@@ -30,6 +30,7 @@ class GateGapsTest {
         val phone = FakePhone(listOf(Row(1, Kind.FIELD, "Search")))
         val step = Step("do" to "set", "id" to 1, "value" to "show me where the old green bridge stood")
         assertNotNull(Gate.risk(step, phone, spoken = "search"))
+        assertNotNull(Gate.risk(step, phone, spoken = "search show"))
         assertNull(Gate.risk(step, phone, spoken = "search where the old green bridge stood"))
     }
 

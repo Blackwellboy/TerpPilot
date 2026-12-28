@@ -74,8 +74,13 @@ object Words {
         return if (want == "spot if i") "spotify" else compactJoined(want)
     }
 
+    private val samsung = Regex("^com\\.sec\\.")
+    /** The words in a package, its maker first. Samsung writes itself in two ways. */
     private fun packSegments(pack: String) =
-        pack.lowercase().split('.').filter { it.length >= 3 && it !in genericSegments }
+        pack.lowercase().replace(samsung, "com.samsung.").split('.').filter { it.length >= 3 && it !in genericSegments }
+
+    /** Who made it, as far as its package says so. */
+    fun maker(app: AppInfo) = packSegments(app.pack).firstOrNull()?.takeIf { it.length >= 4 }
 
     private fun resolve(matches: List<AppInfo>): List<AppInfo> {
         if (matches.size <= 1) return matches
@@ -129,7 +134,7 @@ object Words {
     fun app(name: String, apps: List<AppInfo>): AppInfo? = apps(name, apps).singleOrNull()
 
     /** Password managers and locked spaces stay with the user to open. */
-    fun vault(name: String, apps: List<AppInfo> = emptyList()): String? {
+    fun vaultLine(name: String, apps: List<AppInfo> = emptyList()): Line? {
         val raw = name.trim()
         if (raw.isEmpty()) return null
         val hits = apps(raw, apps)
@@ -139,14 +144,19 @@ object Words {
         val covered = hits.any { Vaults.app(it.pack, it.name) || lockedSpace.containsMatchIn(joined(it.name)) } ||
             Vaults.app(pack, label) || lockedSpace.containsMatchIn(joined(label))
         if (!covered) return null
-        val display = if (hit == null && '.' in raw && ' ' !in raw) "that app" else label
-        return "Open $display yourself. I stay out of passwords and private spaces."
+        return if (hit == null && '.' in raw && ' ' !in raw) Line(Line.Key.OPEN_THAT_APP_YOURSELF)
+        else Line(Line.Key.OPEN_VAULT_YOURSELF, label)
     }
 
+    /** Password managers and locked spaces stay with the user to open. */
+    fun vault(name: String, apps: List<AppInfo> = emptyList()): String? = vaultLine(name, apps)?.toString()
+
     /** The icon of such an app on the home screen, perhaps with "2 notifications" behind the name. "Forgot password?" is only a button. */
-    fun vaultIcon(label: String, apps: List<AppInfo>): String? = apps.firstOrNull { app ->
-        (joined(label) == joined(app.name) || label.startsWith(app.name + ",")) && vault(app.pack, apps) != null
-    }?.let { vault(it.pack, apps) }
+    fun vaultIconLine(label: String, apps: List<AppInfo>): Line? = apps.firstOrNull { app ->
+        (joined(label) == joined(app.name) || label.startsWith(app.name + ",")) && vaultLine(app.pack, apps) != null
+    }?.let { vaultLine(it.pack, apps) }
+
+    fun vaultIcon(label: String, apps: List<AppInfo>): String? = vaultIconLine(label, apps)?.toString()
 
     /** Installed voice or audio recorder apps, excluding screen, call or video recorders. */
     fun recorder(apps: List<AppInfo>): List<AppInfo> {
@@ -160,20 +170,17 @@ object Words {
         return emptyList()
     }
 
-    /** Plain question when two or more apps match and no phone default breaks the tie. */
-    fun clarify(matches: List<AppInfo>): String? {
+    /** Plain question when two or more apps match and no phone default breaks the tie. It only offers names that lead to exactly that one of all [apps]. */
+    fun clarifyLine(matches: List<AppInfo>, apps: List<AppInfo> = matches): Line? {
         if (matches.size < 2) return null
-        val distinct = matches.map { it.name }.distinct()
-        if (distinct.size == matches.size) {
-            val options = distinct.dropLast(1).joinToString(", ") + " or " + distinct.last()
-            return "Which one should I open: $options?"
+        val named = matches.mapNotNull { app ->
+            listOfNotNull(app.name, maker(app)?.let { "${it.capital} ${app.name}" }).firstOrNull { apps(it, apps) == listOf(app) }
         }
-        val owners = matches.map { packSegments(it.pack).firstOrNull()?.takeIf { seg -> seg.length >= 4 } }
-        if (owners.all { it != null } && owners.distinct().size == matches.size) {
-            val named = matches.zip(owners).map { (app, owner) -> "${owner!!.capital} ${app.name}" }
-            val options = named.dropLast(1).joinToString(", ") + " or " + named.last()
-            return "Which ${matches.first().name} should I open: $options?"
-        }
-        return "There is more than one ${matches.first().name} app on this phone. Which one should I open?"
+        if (named.size < matches.size) return Line(Line.Key.CLARIFY_MULTIPLE_APPS, matches.first().name)
+        val options = Line(Line.Key.OR_PAIR, named.dropLast(1).joinToString(", "), named.last())
+        return if (named == matches.map { it.name }) Line(Line.Key.CLARIFY_APP, options) else Line(Line.Key.CLARIFY_SAME_APP, matches.first().name, options)
     }
+
+    /** Plain question when two or more apps match and no phone default breaks the tie. */
+    fun clarify(matches: List<AppInfo>): String? = clarifyLine(matches)?.toString()
 }

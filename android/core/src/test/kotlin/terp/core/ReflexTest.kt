@@ -48,7 +48,7 @@ class ReflexTest(private val phrase: String, private val expected: Any?) {
             override fun key(key: PhoneKey) = error("Unexpected key")
             override fun tap(x: Int, y: Int, long: Boolean) = error("Unexpected tap")
             override fun swipe(fromX: Int, fromY: Int, toX: Int, toY: Int, ms: Long) = error("Unexpected swipe")
-            override suspend fun picture() = error("Unexpected picture")
+            override suspend fun picture(keep: Boolean) = error("Unexpected picture")
         }
 
         @JvmStatic @Parameterized.Parameters(name = "{index} {0}")

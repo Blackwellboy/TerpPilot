@@ -7,6 +7,20 @@ import org.junit.Test
 class TongueTest {
     private val draft = Row(9, Kind.AREA, "", "See you at 6")
 
+    @Test fun `a serious word from the phone counts even in a known language`() {
+        val english = Tongue(grave = listOf("Dispatch"))
+        assertTrue(asks("Dispatch", tongue = english))
+        assertFalse(asks("Dispatch times", tongue = english))
+        assertTrue(asks("Ara", tongue = Tongue(listOf("tr"), grave = listOf("Ara"))))
+    }
+
+    @Test fun `a possible number or short reply is not a page in the share sheet`() {
+        val pack = "com.android.intentresolver"
+        assertFalse(asks("Contacts (123)", pack = pack))
+        assertTrue(asks("Contacts (1234)", pack = pack))
+        assertTrue(asks("Go back", pack = pack))
+    }
+
     private class Phone(rows: List<Row>, app: String, pack: String, override val tongue: Tongue) : Screen by FakePhone(rows, app, pack) {
         override var title = ""
         override var dialog: List<String>? = null

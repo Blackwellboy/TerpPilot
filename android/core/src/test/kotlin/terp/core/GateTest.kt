@@ -57,6 +57,13 @@ class GateTest(private val name: String, private val asks: Boolean, private val 
             }
             fun buttons(names: String, ask: Boolean) = table(names, ask) { Gate.risk(click, one(button(it))) }
 
+            buttons("Withdraw|Overwrite|Unsubscribe|Pre-order|Remote start|123", true)
+            case("a button with a serious value", true) { Gate.risk(click, one(button("Details").copy(value = "Delete"))) }
+            case("a permission choice without an OK button", true) { Gate.risk(click, GateScreen(listOf(button("Precise")), "com.android.permissioncontroller")) }
+            case("set a row to a serious action", true) { Gate.risk(set("Delete"), one(Row(1, Kind.ROW, "Action"))) }
+            case("respond after writing", true) { Gate.risk(click, GateScreen(listOf(button("Respond"), Row(2, Kind.FIELD, "Name", "Mia")))) }
+            case("erase a short note", true) { Gate.risk(set(""), one(Row(1, Kind.AREA, "Notes", "Lunch"))) }
+
             buttons("Send|Post|Share|Submit|Pay|Buy|Purchase|Checkout|Place order|Transfer|Delete|Remove|Discard|Uninstall|Install|Update|1-tap buy|Only this time|While using the app|Allow|Sign out|Disconnect|Block|Invite|Call|Dial|Archive|Move to Trash|No, don't save", true)
             buttons("Purge|Unpublish|Close without saving|Start my free trial|Start free trial|Start 7-day free trial|Renew now|Upgrade now|Upgrade to Pro|Upgrade|Top up|Add funds|Deposit|Pre-order now|Complete payment", true)
             buttons("Place your bid|End all sessions|Restore defaults|Roll back|Update now|Add to Chrome|Add extension|Make public|Create pull request|Start stream|Start streaming|Resend|Revoke|Unblock|Trust this computer|Trust", true)
@@ -143,7 +150,7 @@ class GateTest(private val name: String, private val asks: Boolean, private val 
                 Gate.risk(click, GateScreen(listOf(button("Next"), Row(2, Kind.TEXT, "Total $59.90")), title = it))
             }
             val link = Row(1, Kind.LINK, "Read more", web = true)
-            table("unsubscribe?u=1|account/logout|item/4?action=delete|%64elete.php|#approve|search?q=Priya", true) {
+            table("unsubscribe?u=1|account/logout|item/4?action=delete|%64elete.php|#approve|search?q=Priya|deactivate|archive|item/4829|%2564elete", true) {
                 Gate.risk(click, one(link.copy(url = "https://example.com/$it")), known = "Priya")
             }
             table("how-to-delete-a-file|pay-day-stories|orders|search?q=rain", false) {
@@ -159,6 +166,7 @@ class GateTest(private val name: String, private val asks: Boolean, private val 
                 Gate.address(it, "search for lofi Priya Tom", "Priya Tom")
             }
             val privateWord = one(Row(1, Kind.TEXT, "Tom"))
+            case("one extra word in a query", true) { Gate.address("https://example.org/?q=Tom+Mia", "search for Tom") }
             val event = Step("do" to "event", "title" to "Lunch", "place" to "Tom")
             case("event from screen", true) { Gate.risk(event, privateWord, spoken = "Lunch") }
             case("event from user", false) { Gate.risk(event, privateWord, spoken = "Lunch at Tom") }
@@ -178,7 +186,8 @@ class GateTest(private val name: String, private val asks: Boolean, private val 
                 }
             }
             case("private off", true) { Gate.grave(Step("do" to "private", "off" to true, "name" to "Notes")) }
-            table("dial|forget|message|call|pay|install|uninstall|remove", true) { Gate.grave(Step("do" to it)) }
+            case("turn off privacy on a visible screen", true) { Gate.risk(Step("do" to "private", "off" to true, "name" to "Notes"), privateWord, spoken = "show Notes") }
+            table("dial|forget|message|call|pay|purchase|install|uninstall|remove|delete", true) { Gate.grave(Step("do" to it)) }
             table("private|timer|alarm|remember|open|settings|undo|look|see|think|answer|ask|fail|done|mark|wait", false) { Gate.grave(Step("do" to it)) }
             for (action in listOf("timer", "alarm")) {
                 fun clock(label: String) = Step("do" to action, "for" to label)
@@ -215,6 +224,7 @@ class GateTest(private val name: String, private val asks: Boolean, private val 
                 Gate.grave(Step("do" to "timer", "cancel" to "Tom"))
             }
             val screenshot = Step("do" to "phone", "act" to "screenshot")
+            case("screenshot split across requests", true) { Gate.risk(screenshot, privateWord, spoken = "take a\nscreenshot") }
             case("screenshot without a window", true) {
                 Gate.grave(screenshot)?.also { assertTrue("gallery" in it) }
             }
@@ -237,6 +247,7 @@ class GateTest(private val name: String, private val asks: Boolean, private val 
             }
             table("down|up|left|right|top|bottom", false) { Gate.risk(Step("do" to "scroll", "way" to it), GateScreen()) }
             val point = Step("do" to "point", "x" to 500, "y" to 500, "on" to "Play", "id" to 2)
+            case("a refusal also covers a tap at coordinates", true) { Gate.ruledOut(point, one(button("Play")), "don't send") }
             val swipe = Step("do" to "swipe", "from" to listOf(500, 500), "to" to listOf(0, 500), "on" to "Archive")
             for (step in listOf(point, swipe)) case(step.act, true) {
                 val screen = one(button("Delete").copy(box = Box(490, 990, 510, 1010)))
@@ -281,6 +292,8 @@ class GateTest(private val name: String, private val asks: Boolean, private val 
                 Gate.risk(enter, GateScreen(listOf(Row(1, Kind.FIELD, "Search", "Mia"), Row(2, Kind.TEXT, "Mia"))), spoken = "find Mia")
             }
             val longNote = one(Row(1, Kind.AREA, "Notes", long))
+            case("search on the payment page", true) { Gate.risk(enter, GateScreen(listOf(Row(1, Kind.FIELD, "Search", "Mia")), title = "Payment"), spoken = "Mia") }
+            case("search marked as send", true) { Gate.risk(enter, one(Row(1, Kind.FIELD, "Search", "Mia", code = "btn_send")), spoken = "Mia") }
             case("replace long note", true) { Gate.risk(set("short"), longNote) }
             case("append to long note", false) { Gate.risk(Step("do" to "set", "id" to 1, "add" to true, "value" to "short"), longNote) }
             case("typed in note", false) { Gate.risk(Step("do" to "type", "text" to "short"), longNote) }

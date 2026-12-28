@@ -272,7 +272,7 @@ class PilotDestinationTest {
         for (goal in listOf(draft, dial)) {
             val result = pilot(phone).run(goal)
             assertEquals(Status.DECLINED, result.status)
-            assertTrue(result.say.contains("declined to open"))
+            assertTrue(result.say.contains("did not open"))
             assertTrue(result.steps.isEmpty())
         }
         assertEquals(Status.FAIL, pilot(phone).run("$dial, but don’t call.").status)

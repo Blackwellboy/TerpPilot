@@ -113,7 +113,7 @@ class StepsTest {
         assertEquals("Opened the dialler", told("dial", "number" to "123"))
         assertEquals("Opened Messages", told("message", "text" to "secret"))
         assertEquals("Held the pencil", told("point", "on" to "the pencil", "how" to "hold"))
-        assertEquals("Cancelled the timer", told("timer", "cancel" to "tea"))
+        assertEquals("Opened the timers in Clock", told("timer", "cancel" to "tea"))
         assertEquals("Set the brightness to 30%", told("phone", "act" to "brightness", "to" to 30))
         val actions = "click hold set type key scroll mark wait point swipe phone timer alarm remember forget routine private undo open go navigate event message dial settings look see done answer think ask fail"
         for (action in actions.split(" ")) {

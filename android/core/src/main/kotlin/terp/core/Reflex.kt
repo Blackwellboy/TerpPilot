@@ -1,16 +1,27 @@
 package terp.core
 
 import java.time.LocalTime
-import java.time.format.DateTimeFormatter
 
 /** Short commands that need no model. */
 sealed interface Move {
     /** Steps like a brain would write them. They go through the same gate. [said]: what to tell afterwards, or "" for what the steps tell themselves. */
-    data class Do(val steps: List<Step>, val said: String = "") : Move
+    data class Do(val steps: List<Step>, val said: String = "") : Move {
+        internal var line: Line? = null
+            private set
+        internal constructor(steps: List<Step>, line: Line) : this(steps, line.toString()) { this.line = line }
+    }
     /** An answer that is known right away: the time, the battery, a sum. */
-    data class Tell(val words: String) : Move
+    data class Tell(val words: String) : Move {
+        internal var line: Line? = null
+            private set
+        internal constructor(line: Line, english: String = line.toString()) : this(english) { this.line = line }
+    }
     /** Something that stays with the user, or cannot be matched safely. */
-    data class Refuse(val words: String) : Move
+    data class Refuse(val words: String) : Move {
+        internal var line: Line? = null
+            private set
+        internal constructor(line: Line) : this(line.toString()) { this.line = line }
+    }
     /** Several have that name: show numbers. */
     data class Which(val rows: List<Row>) : Move
     data object Numbers : Move
@@ -207,8 +218,8 @@ object Reflexes {
         val quote = search.indexOfAny(charArrayOf('"', '“', '‘', '\''))
         val request = if (quote > 0) search.take(quote).replace(Regex(" {2,}"), " ") + search.drop(quote) else search
         ReflexApps.read(literal, request)?.let { return Move.Do(listOf(it)) }
-        if (ReflexApps.unknownPlayer(literal)) return Move.Tell("I could not match that music app.")
-        if (time.matches(s)) return Move.Tell("It is ${LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))}.")
+        if (ReflexApps.unknownPlayer(literal)) return Move.Tell(Line(Line.Key.UNKNOWN_MUSIC_APP))
+        if (time.matches(s)) return Move.Tell(Line(Line.Key.TIME_IS, Line.Time(LocalTime.now())))
         level.matchEntire(s)?.let {
             val name = if (it.groupValues[1].endsWith("brightness")) "brightness" else "volume"
             val n = when (val value = it.groupValues[2]) {
@@ -217,11 +228,13 @@ object Reflexes {
                 else -> spokenInt(value)?.takeIf { it in 0..100 }
             }
             if (n != null && name == "volume" && Gate.volumeChoice(screen, it.groupValues[1].removePrefix("the ").removePrefix("my ")))
-                return Move.Tell("Which volume do you mean? Say phone volume for the whole phone.")
+                return Move.Tell(Line(Line.Key.CLARIFY_VOLUME))
             if (n != null) return move("phone", "act" to name, "to" to n)
         }
         ReflexTimes.read(s)?.let { return Move.Do(listOf(it)) }
-        sumAnswer(s)?.let { return Move.Tell(it) }
+        sumAnswer(s)?.let {
+            return if (it.startsWith("About ")) Move.Tell(Line(Line.Key.ABOUT_NUMBER, it.removePrefix("About "))) else Move.Tell(it)
+        }
         ReflexLanguages.read(s, apps)?.let { return it }
         ReflexPlaces.search(request)?.let { return move("go", "url" to it) }
         press.matchEntire(s)?.let {
@@ -243,16 +256,16 @@ object Reflexes {
         if (recordVoice.matches(s)) {
             if (apps.isEmpty()) return null
             val recorders = Words.recorder(apps)
-            if (recorders.isEmpty()) return Move.Refuse("I could not find a voice recorder on this phone.")
+            if (recorders.isEmpty()) return Move.Refuse(Line(Line.Key.NO_VOICE_RECORDER))
             val app = recorders.singleOrNull() ?: return null
             return Move.Do(listOf(Step("do" to "open", "app" to openTarget(app.name, app, apps))),
-                "${app.name} is open. I did not start recording.")
+                Line(Line.Key.APP_OPEN_NOT_RECORDING, app.name))
         }
         showVault.matchEntire(s)?.let {
             val bare = it.groupValues[2]
             if (bare.length <= 70 && !unclear.containsMatchIn(bare)) {
                 val bareRaw = text.takeLast(bare.length).let { raw -> if (bare.endsWith(" app")) raw.dropLast(4) else raw }
-                Words.vault(bareRaw, apps)?.let { why -> return Move.Refuse(why) }
+                Words.vaultLine(bareRaw, apps)?.let { why -> return Move.Refuse(why) }
             }
         }
         val match = launch.matchEntire(s) ?: return null
@@ -268,18 +281,18 @@ object Reflexes {
         if (hits.isNotEmpty()) {
             val app = hits.singleOrNull()
             if (app != null) {
-                Words.vault(app.pack, apps)?.let { return Move.Refuse(it) }
+                Words.vaultLine(app.pack, apps)?.let { return Move.Refuse(it) }
                 return move("open", "app" to openTarget(spoken, app, apps))
             }
-            if (hits.any { Words.vault(it.pack, apps) != null }) {
-                return Move.Refuse(Words.vault(spoken, apps) ?: "Open that app yourself. I stay out of passwords and private spaces.")
+            if (hits.any { Words.vaultLine(it.pack, apps) != null }) {
+                return Move.Refuse(Words.vaultLine(spoken, apps) ?: Line(Line.Key.OPEN_THAT_APP_YOURSELF))
             }
             return null
         }
         val bareLower = bare.removeSuffix(" app")
         if (!unclear.containsMatchIn(bareLower)) {
             val rawName = text.takeLast(bare.length).let { raw -> if (bare.endsWith(" app")) raw.dropLast(4) else raw }
-            Words.vault(rawName, apps)?.let { return Move.Refuse(it) }
+            Words.vaultLine(rawName, apps)?.let { return Move.Refuse(it) }
         }
         return null
     }
@@ -294,43 +307,59 @@ object Reflexes {
         return simpleApp.matches(s) || name.endsWith(" app") || s.startsWith("launch ")
     }
 
+    private val theOne = Regex("^(?:the )?(.+?)(?: (?:one|app))?$", RegexOption.IGNORE_CASE)
+
     /** Save this question until the user replies. Discard it on Stop, cancellation or a new task. */
-    class AppChoice internal constructor(
-        val question: String,
-        offered: List<AppInfo>,
-        private val recorder: Boolean
-    ) {
+    class AppChoice internal constructor(internal val line: Line, offered: List<AppInfo>, private val recorder: Boolean) {
+        val question: String get() = line.toString()
         private val options = offered.toList()
 
-        /** Resolve only this answer. On null, ask again rather than reusing it as a fresh command.
-         * The returned step still goes through the normal gate. */
+        /** The returned step still goes through the normal gate. */
         fun answer(reply: String, current: List<AppInfo>): Move.Do? {
-            if (reply.length > 320 || questionMark.containsMatchIn(reply) || ".." in reply || '…' in reply) return null
-            if (reply.trim().firstOrNull() in listOf('"', '“', '‘', '\'')) return null
-            val text = plain(reply)
-            val s = text.lowercase()
-            if (s.isEmpty() || unclear.containsMatchIn(s) || s in setOf("stop", "cancel", "no", "neither")) return null
-            val name = launchMatches(text, s, options)?.first ?: text
-            val chosen = Words.app(name, options) ?: return null
-            val live = Words.app(name, current) ?: return null
-            if (chosen.pack.isBlank() || chosen.pack != live.pack || chosen.name != live.name) return null
-            if (Words.app(chosen.pack, current) != live || Words.vault(chosen.pack, current) != null) return null
-            val message = if (recorder) "${live.name} is open. I did not start recording." else ""
-            return Move.Do(listOf(Step("do" to "open", "app" to live.pack)), message)
+            val app = named(reply, options, current) ?: return null
+            val steps = listOf(Step("do" to "open", "app" to app.pack))
+            return if (recorder) Move.Do(steps, Line(Line.Key.APP_OPEN_NOT_RECORDING, app.name)) else Move.Do(steps)
         }
+    }
+
+    /** Resolve only this answer: one of the names in the question, or only its maker. Anything else is a request of its own. */
+    private fun named(reply: String, options: List<AppInfo>, current: List<AppInfo>): AppInfo? {
+        if (reply.length > 320 || questionMark.containsMatchIn(reply) || ".." in reply || '…' in reply) return null
+        if (reply.trim().firstOrNull() in listOf('"', '“', '‘', '\'')) return null
+        val text = plain(reply)
+        val s = text.lowercase()
+        if (s.isEmpty() || unclear.containsMatchIn(s) || s in setOf("stop", "cancel", "no", "neither")) return null
+        val said = launchMatches(text, s, options)?.first ?: text
+        val short = theOne.matchEntire(said)?.groupValues?.get(1) ?: said
+        val name = listOf(said, short).firstOrNull { Words.app(it, options) != null }
+        val app = (if (name != null) Words.app(name, options) else options.filter { Words.maker(it).equals(short, true) }.singleOrNull()) ?: return null
+        // By now another app can have that name, or be the only one left with it.
+        val live = Words.app(name ?: app.pack, current) ?: return null
+        if (app.pack.isBlank() || app.pack != live.pack || app.name != live.name) return null
+        return live.takeIf { Words.app(app.pack, current) == live && Words.vaultLine(app.pack, current) == null }
+    }
+
+    /** The installed apps that tie on [said] without a default. */
+    fun tied(said: String, apps: List<AppInfo>): List<AppInfo> {
+        if (apps.isEmpty() || said.length > 320 || ".." in said || '…' in said) return emptyList()
+        val text = plain(said)
+        val s = text.lowercase()
+        val hits = if (recordVoice.matches(s)) Words.recorder(apps) else launchMatches(text, s, apps)?.second.orEmpty()
+        return hits.takeIf { it.size > 1 }.orEmpty()
     }
 
     /** Question when two or more installed apps tie on [said] without a default. */
     fun appChoice(said: String, apps: List<AppInfo>): AppChoice? {
-        if (apps.isEmpty() || said.length > 320 || ".." in said || '…' in said) return null
-        val text = plain(said)
-        val s = text.lowercase()
-        val recorder = recordVoice.matches(s)
-        val hits = if (recorder) Words.recorder(apps) else launchMatches(text, s, apps)?.second ?: return null
-        return AppChoice(Words.clarify(hits) ?: return null, hits, recorder)
+        val tied = tied(said, apps)
+        return AppChoice(Words.clarifyLine(tied, apps) ?: return null, tied, recordVoice.matches(plain(said).lowercase()))
     }
 
+    fun clarifyAppLine(said: String, apps: List<AppInfo>): Line? = appChoice(said, apps)?.line
+
     fun clarifyApp(said: String, apps: List<AppInfo>): String? = appChoice(said, apps)?.question
+
+    /** The answer to a question about the apps in [tied]. */
+    fun chosen(said: String, tied: List<AppInfo>, apps: List<AppInfo>): Move? = named(said, tied, apps)?.let { move("open", "app" to it.pack) }
 
     fun hasJoin(said: String): Boolean =
         said.length <= 320 && ".." !in said && '…' !in said && separator.containsMatchIn(said.flat)
@@ -341,12 +370,14 @@ object Reflexes {
             "the one(?: i (?:meant|want))?(?: in (?:my )?(?:contacts|messages|photos|files|calendar))?)"
     )
 
-    fun clarification(said: String): String? {
+    fun clarificationLine(said: String): Line? {
         val text = plain(said).lowercase()
-        if (pointing.matches(text)) return "Which one? Tell me its name or ask me to show numbers."
-        if (ReflexDates.impossible(text)) return "That date does not exist. Which date did you mean?"
+        if (pointing.matches(text)) return Line(Line.Key.CLARIFY_WHICH_ONE)
+        if (ReflexDates.impossible(text)) return Line(Line.Key.CLARIFY_BAD_DATE)
         return null
     }
+
+    fun clarification(said: String): String? = clarificationLine(said)?.toString()
 
     private fun standalone(part: String, apps: List<AppInfo>): Boolean {
         val text = plain(part)

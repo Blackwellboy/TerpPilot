@@ -206,6 +206,26 @@ class PilotTest {
         assertEquals("5 20", sums.say)
     }
 
+    @Test fun `the history says what came of a command to the phone`() = runBlocking {
+        for ((goal, reply) in listOf("turn the volume up" to "Media volume is 100%.", "pause the music" to "No media is playing.", "make the screen brighter" to "Brightness is 100%.")) {
+            events.clear()
+            form.onServe = { reply }
+            val result = pilot().run(goal)
+            assertEquals(Status.DONE, result.status)
+            assertEquals(listOf(reply), result.steps)
+            assertEquals(reply, events.filterIsInstance<Event.Did>().single().what)
+        }
+        form.onServe = { "Battery is at 58%." }
+        assertEquals("a look is what was asked", listOf("Checked the battery"), pilot().run("check my battery").steps)
+        // The model still learns which command was given, so that it does not give it again.
+        form.onServe = { "Media volume is 100%." }
+        val model = Prepared("""{"do":"phone","act":"louder"}{"do":"click","id":99}""", failed)
+        val result = pilot(model).run("Turn the volume up and choose the second entry in Notes")
+        assertEquals(listOf("Media volume is 100%."), result.steps)
+        val second = model.asked[1]
+        assertTrue(second, "do not repeat " + "Turned the volume up".json in second && "Results " + "Media volume is 100%.".json in second)
+    }
+
     @Test fun `the whole chain must be understood before the first action`() = runBlocking {
         for (goal in listOf("go home and don't open Clock", "go back, mute and open Notes if installed",
                 "turn on the torch then read my email")) {
@@ -399,6 +419,13 @@ class PilotTest {
         assertEquals("screenshot", form.served.single().string("act"))
     }
 
+    @Test fun `a screenshot works while pictures for a model are off and never reaches one`() = runBlocking {
+        form.kept = byteArrayOf(7)
+        assertEquals(Status.DONE, pilot().run("take a screenshot").status)
+        assertEquals("screenshot", form.served.single().string("act"))
+        assertNull(runBlocking { form.picture() })
+    }
+
     @Test fun `unknown phone actions and bad steps stop the rest of the reply`() = runBlocking {
         for (bad in listOf("""{"do":"phone","act":"unknown"}""", """{"do":"call"}""", """{"do":null}""",
             """{"do":"go","url":"file:///tmp"}""", """{"do":"set","id":1,"value":null}""")) {
@@ -536,7 +563,7 @@ class PilotTest {
             val result = pilot(Prepared(write + press), phone).run("Prepare it")
             assertEquals(Status.DECLINED, result.status)
             assertTrue(result.say.contains("filled in"))
-            assertTrue(result.say.contains("declined to " + button.lowercase()))
+            assertTrue(result.say.contains("did not " + button.lowercase()))
             assertEquals(value, phone.row(1)?.value)
             assertFalse(phone.did.any { it.startsWith("press") })
             val untouched = pilot(Prepared(press), phone).run("Proceed")
