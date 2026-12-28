@@ -42,6 +42,10 @@ def session(privacy):
     s.data, s.logs, s.file, s.hush, s.head, s.terppilot, s.jobs, s.pushed = HOME / "data", HOME / "data/calls", None, False, None, None, None, []
     s.push = lambda **m: s.pushed.append(m); s.forget(); s.state, s.pending, s.active, s.goals, s.outcome, s.last = "idle", None, None, 0, None, None
     s.renew = lambda: s.pushed.append(dict(t="renewed"))
+    # Forget refreshes clients asynchronously. A failed model start can
+    # write a new diagnostic to the just-cleared call log in this fixture.
+    s.warm_thinker = lambda: None
+    s.speaking = False
     s.memory = Fake(told=lambda step: "Noted")
     s.notes, s.timers, s.answer_ = pc.Notes(s.data / "memory.md"), pc.Timers(s.data / "timers.json", lambda *a: None), True
     s.terppilot = Fake(past=undo.Past(), window=None, spoken=""); s.outside = Fake(now=None, brain=None, known={})

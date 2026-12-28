@@ -266,8 +266,19 @@ def always():
 def captions_too():
     """Captions write down all this PC plays, so they are not for a server either, whatever they need a model for."""
     import captions; A = serve(text="open the calculator"); far = nearby.Hears(dict(address=A.at), Whisper); table = dict(use="server", address=A.at, device="cpu")
-    c = object.__new__(captions.Captions); c.host = types.SimpleNamespace(s=types.SimpleNamespace(ears=types.SimpleNamespace(model=far, failed=False))); was, parts.now = parts.now, lambda: dict(ears=dict(table), brain=dict(use="local"))
-    try: lent, want = c.here(); c.hears = "en"; check("captions with a speech server as his ears: the model on this PC writes them", isinstance(lent, Whisper) and c.model(False) is lent and want["use"] == "auto" and want["device"] == "cpu", (lent, want)); check("and the server hears none of it", not A.got, len(A.got))
+    host = types.SimpleNamespace(data=FILE.parent, s=types.SimpleNamespace(ears=types.SimpleNamespace(model=far, failed=False)))
+    c = captions.Captions(host)
+    was, parts.now = parts.now, lambda: dict(ears=dict(table), brain=dict(use="local"))
+    try:
+        c.on, c.hears = True, "en"
+        lent, want = c.here()
+        check("captions with a speech server as his ears: the model on this PC writes them", isinstance(lent, Whisper) and c.model(False) is lent and want["use"] == "auto" and want["device"] == "cpu", (lent, want))
+        c.on = False
+        stopped = False
+        try: c.model(False)
+        except captions.Trouble as e: stopped = "reading has ended" in str(e)
+        check("a stopped caption reading cannot borrow the model", stopped)
+        check("and the server hears none of it", not A.got, len(A.got))
     finally: parts.now = was; far.close(); gone(A)
 
 

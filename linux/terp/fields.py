@@ -26,27 +26,68 @@ CHANGED = "the fields or their contents changed, so I left the rest alone"
 
 
 _NUMBER_EDIT = re.compile(
-    r"(?:please )?(?:set|change|adjust|update|put|make|turn) (?:the |my )?(.{1,120}?) (?:(?:to|at) )?[+-]?\d+(?:[.,]\d+)?(?: ?%| percent)?[.!]?"
+    r"(?:please )?(?:set|change|adjust|update|put|make|turn) (?:the |my )?(.{1,120}?) (?:(?:to|at) )?([+-]?\d+(?:[.,]\d+)?)(?: ?%| percent)?[.!]?"
     r"(?:,? (?:but )?(?:do not|don['’]t) change (?:the )?(.{1,120}))?", re.I)
 
 
-def number_field(goal: str) -> tuple[str, str] | None:
+def number_field(goal: str) -> tuple[str, str, str] | None:
     """One direct numeric edit. Keep qualifiers, digits, accents and units in the name."""
     if len(goal) > 320 or "\n" in goal:
         return None
     line = flat(goal)
+    # A list of assignments has its own per-field value checks. Its last
+    # number is not the requested value for the entire form.
+    if "=" in line and _request(line):
+        return None
     if re.match(r"(?:the |my )?volume\b", line, re.I):
         line = "set " + line
-    if put := re.fullmatch(r"(?:please )?put [+-]?\d+(?:[.,]\d+)?%? (?:in|into) (?:the )?(.{1,120}?)(?: field)?[.!]?", line, re.I):
-        return put[1], ""
+    if put := re.fullmatch(r"(?:please )?put ([+-]?\d+(?:[.,]\d+)?)%? (?:in|into) (?:the )?(.{1,120}?)(?: field)?[.!]?", line, re.I):
+        return put[2], "", put[1].replace(",", ".")
     match = _NUMBER_EDIT.fullmatch(line)
-    return (match[1], (match[2] or "").rstrip(".!")) if match else None
+    # A numeric suffix can be part of text ("set title to Volume 40")
+    # or of a phone number in a second clause ("the phone is +49 555").
+    if match and re.search(r"\bto |[,;] [^,;]+\bis \+?\d[\d -]*$", match[1], re.I):
+        return None
+    return (match[1], (match[3] or "").rstrip(".!"), match[2].replace(",", ".")) if match else None
 
 
-def matches_number(s: Screen, chosen: Row | None, request: tuple[str, str], reply: str) -> bool:
+def numeric_edits(goal: str) -> list[tuple[str, str]]:
+    """Keep each amount with its own field in an explicit list of edits."""
+    if len(goal) > 320 or "\n" in goal or "=" in goal:
+        return []
+    parts = re.split(r" and (?:then )?", flat(goal), flags=re.I)
+    if len(parts) < 2:
+        return []
+    edits = []
+    for part in parts:
+        if edits and not re.match(r"(?:set|change|adjust|update|make) ", part, re.I):
+            part = "set " + part
+        match = re.fullmatch(r"(?:please )?(?:set|change|adjust|update|make) (?:the |my )?(.+?) to ([+-]?\d+(?:[.,]\d+)?)(?: ?%| percent)?[.!]?", part, re.I)
+        if not match or " to " in match[1].lower():
+            return []
+        edits.append((match[1], match[2].replace(",", ".")))
+    return edits
+
+
+def matches_edits(s: Screen, chosen: Row | None, edits: list[tuple[str, str]], value: str) -> bool:
+    targets = {}
+    for name, amount in edits:
+        hits = _number_matches(s, (name, ""), "")
+        if len(hits) != 1 or hits[0] in targets:
+            return False
+        targets[hits[0]] = amount
+    return chosen is not None and targets.get(chosen.id) == value.strip().removesuffix("%").strip().replace(",", ".")
+
+
+def matches_number(s: Screen, chosen: Row | None, request: tuple[str, str, str], reply: str, value: str) -> bool:
     """A clarification narrows the original field. Neither a value nor a row index names it."""
-    if not chosen or s.partial:
-        return False
+    return (chosen is not None and value.strip().removesuffix("%").strip().replace(",", ".") == request[2]
+            and _number_matches(s, request[:2], reply) == [chosen.id])
+
+
+def _number_matches(s: Screen, request: tuple[str, str], reply: str) -> list[int]:
+    if s.partial:
+        return []
 
     def words(text):
         return " " + unicodedata.normalize("NFC", flat(text).casefold()) + " "
@@ -60,7 +101,7 @@ def matches_number(s: Screen, chosen: Row | None, request: tuple[str, str], repl
             label = words(row.label or row.hint)
             if wanted in label and (not answer or answer in label) and not (excluded and words(excluded) in label):
                 matches.append(row.id)
-    return matches == [chosen.id]
+    return matches
 
 
 def _request(line: str) -> re.Match | None:
