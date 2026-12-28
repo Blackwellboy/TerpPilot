@@ -181,5 +181,100 @@ def real_run():
         x = r.l.run(first, None, 8, desktop, [], head=lambda known: told.pop(0) if len(told) > 1 else told[0]); check(f"{way}: one card, and it is gone", x and x["status"] == "done" and len(r.asked) == 1 and r.m.notes.all() == ["I own a boat"], (x, r.asked, r.l.order))
 
 
-asking(); forgetting(); whole_way(); learned(); panel(); round_two(); long_notes(); real_run()
+def short_and_numbers():
+    """Single-letter labels like plan A and dotted version numbers stay apart in both recall and forget."""
+    notes = ["My plan A is Berlin", "My plan B is Rome", "My plan is to buy a car", "My plan A is called Harbor", "My plan B is called Beacon", "My plan is called Lighthouse",
+             "My project v2.0 is due Monday", "My project v2.0.1 is due Friday", "My project v2 is archived", "My project v2.0 is called Orion", "My project v2.0.1 is called Vega", "My project v2.0 one year ago",
+             "My room 2 is blue", "My room 20 is red", "My room 2.1 is green", "My taxes for 2026 cost 500 dollars", "My taxes for 2025 cost 400 dollars"]
+    r = Room("short_num", *notes)
+    for said, want in (
+        ("What do you know about my plan A?", ["My plan A is Berlin", "My plan A is called Harbor"]),
+        ("What do you know about my plan B?", ["My plan B is Rome", "My plan B is called Beacon"]),
+        ("What have I told you about plan A?", ["My plan A is Berlin", "My plan A is called Harbor"]),
+        ("What is my plan A called?", ["My plan A is called Harbor"]),
+        ("What is my plan called?", ["My plan is called Lighthouse"]),
+        ("What do you know about my project v2.0?", ["My project v2.0 is due Monday", "My project v2.0 is called Orion", "My project v2.0 one year ago"]),
+        ("What do you know about my project v2.0.1?", ["My project v2.0.1 is due Friday", "My project v2.0.1 is called Vega"]),
+        ("What do you know about my project v2?", ["My project v2 is archived"]),
+        ("What is my project v2.0 called?", ["My project v2.0 is called Orion"]),
+        ("What do you know about my room 2?", ["My room 2 is blue"]),
+        ("What do you know about my room two?", ["My room 2 is blue"]),
+        ("What do you know about my 2026 taxes?", ["My taxes for 2026 cost 500 dollars"]),
+    ):
+        s = r.quick(said) or {}
+        check(f"exact topic: {said}", s.get("do") == "recall" and s.get("notes") == want, s)
+    r.yes = False
+    r.says("Forget everything about my plan A")
+    check("forget plan A shows only plan A notes", r.asked[-1][2] == ["My plan A is Berlin", "My plan A is called Harbor"], r.asked[-1])
+    r.says("Forget everything about my project v2.0")
+    check("forget project v2.0 shows only v2.0 notes", r.asked[-1][2] == ["My project v2.0 is due Monday", "My project v2.0 is called Orion", "My project v2.0 one year ago"], r.asked[-1])
+    # only the other one is stored: it is not the one he names, so it must not go, and least of all without a card
+    for note, *words_of_his in (("My plan B is Rome", "Forget what you know about my plan A", "Forget the note about my plan A", "Forget what I told you about my plan A"),
+                                ("My project v2.0.1 is due Friday", "Forget what you know about my project v2.0", "Forget the note about my project v2.0"),
+                                ("My room 20 is red", "Forget what you know about my room 2", "Forget the note about my room two")):
+        for text in words_of_his:
+            r = Room("other_label", note); r.says(text)
+            check(f"{text}: {note} stays, and nothing is asked", r.m.notes.all() == [note] and not r.asked, (r.m.notes.all(), r.asked))
+    for note, text in (("My plan A is Berlin", "Forget the note about my plan A"), ("My project v2.0 is due Monday", "Forget the note about my project v2.0"), ("My room 2 is blue", "Forget the note about my room two")):
+        r = Room("same_label", note, "I like jazz"); r.says(text)
+        check(f"{text}: that one goes", r.m.notes.all() == ["I like jazz"], (r.m.notes.all(), r.asked))
+    # two notes fit. The "a" of "a car" is no letter that tells them apart
+    for text, *notes in (("Forget the note about buying a car", "I am thinking of buying a car", "I am buying the car from Sam"), ("Forget the note about planning a trip", "We are planning a trip to Rome", "Mia is planning the trip with us")):
+        r = Room("two_fit", *notes); step = r.quick(text); r.says(text)
+        check(f"{text}: two fit, so the brain asks which", step is None and r.m.notes.all() == notes and not r.asked, (step, r.m.notes.all(), r.asked))
+
+
+def nearby_labels():
+    for i, (topic, target, neighbor) in enumerate((
+        ("my plan A", "My plan A is Berlin", "My plan B is to plan a trip"),
+        ("my plan B", "My plan B is Rome", "My plan A has a B side"),
+        ("my plan A", "My plan A is Berlin", "My plan A-1 is Rome"),
+        ("my plan A", "My plan A is Berlin", "My plan A+ is Rome"),
+        ("my project C", "My project C is green", "My project C++ is blue"),
+        ("my project C#", "My project C# is green", "My project C is blue"),
+        ("my project C++", "My project C++ is green", "My project C is blue"),
+        ("my version 2.0", "My version 2.0 is green", "My version 2.0.1 is blue"),
+        ("my version 2.0.1", "My version 2.0.1 is blue", "My version 2.0 is green"),
+    )):
+        r = Room(f"labels{i}", neighbor, target, yes=False)
+        step = r.quick("What do you know about " + topic + "?") or {}
+        check("recall only the named label " + topic, step.get("notes") == [target], step)
+        many = "Forget everything about " + topic
+        r.says(many)
+        check("card only for " + topic, len(r.asked) == 1 and r.asked[0][2] == [target] and r.m.notes.all() == [neighbor, target], r.asked)
+        r.yes = True
+        r.says(many)
+        check("confirmed only " + topic, pc.Notes(r.m.notes.path).all() == [neighbor], r.m.notes.all())
+        r.asked.clear()
+        single = "Forget the note about " + topic
+        r.says(single)
+        check("repeat leaves the neighbor of " + topic, pc.Notes(r.m.notes.path).all() == [neighbor] and not r.asked, r.asked)
+        r = Room(f"exact{i}", target, "I like jazz")
+        r.says(single)
+        check("single isolated label " + topic, pc.Notes(r.m.notes.path).all() == ["I like jazz"], r.m.notes.all())
+
+    r = Room("opposite", "I am not allergic to nuts")
+    r.says("Forget the note about allergic to nuts")
+    check("a partial predicate is not its opposite", r.m.notes.all() == ["I am not allergic to nuts"] and not r.asked)
+    r.says("Forget the note about nuts")
+    check("a narrower topic can still identify the note", not r.m.notes.all())
+
+    for i, (label, neighbor) in enumerate((("plan A", "plan A+"), ("plan A+", "plan A"), ("project C#", "project C"), ("project C", "project C#"))):
+        wanted = f"My {label} is called Raven"
+        wrong = f"My {neighbor} is called Alpha"
+        r = Room(f"called{i}", wrong, wanted)
+        reply = r.quick(f"What is my {label} called?") or {}
+        check(f"answer the named {label}", reply.get("notes") == [wanted], reply)
+
+    for i, (wanted, wrong) in enumerate((("I use C", "I use C++"), ("I use C#", "I use C"), ("I code in C", "I code in C++"),
+                                          ("My plan A is Berlin", "My plan B is Berlin"), ("My version 2.0 is blue", "My version 2.0.1 is blue"))):
+        r = Room(f"wrong{i}", wrong)
+        r.says("Forget the note that " + wanted)
+        check(f"leave a different note than {wanted}", pc.Notes(r.m.notes.path).all() == [wrong] and not r.asked)
+        r = Room(f"right{i}", wanted)
+        r.says("Forget the note that " + wanted)
+        check(f"forget exact {wanted}", not pc.Notes(r.m.notes.path).all())
+
+
+asking(); forgetting(); whole_way(); learned(); panel(); round_two(); long_notes(); real_run(); short_and_numbers(); nearby_labels()
 print(f"{good}/{good + bad}"); sys.exit(bool(bad))

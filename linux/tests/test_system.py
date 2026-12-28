@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -15,6 +16,7 @@ pytest.importorskip("gi")
 from terp.core import Failed, Halt, Rect, Row, Trouble, Unsure      # noqa: E402
 from terp.services import files, looks, sound      # noqa: E402
 from terp.services.commands import Commands     # noqa: E402
+from terp.services.players import HEAD, Player, Players      # noqa: E402
 from terp.services.sound import fits        # noqa: E402
 from terp.services.system import System, named      # noqa: E402
 
@@ -230,6 +232,29 @@ def test_which_player(pc, bus):
     assert not [p for p in pc.players.all() if p.state == "Playing"]
 
 
+def test_the_player_with_just_this_name(monkeypatch):
+    def open_(*all):
+        monkeypatch.setattr(players, "all", lambda: [Player(HEAD + entry, app, entry, state, "", "", "", {}, pid) for pid, (app, entry, state) in enumerate(all, 1)])
+    players, front = Players(None), SimpleNamespace(pid=2, bundle="")
+    who = lambda act, app, screen=None: [p.app for p in players.choose(act, app, screen)]
+    for one, two in (("Music", "YouTube Music"), ("Ripple Audio", "Ripple Video"), ("Skylark", "Skylark Studio")):
+        a, b = (one, one.lower().replace(" ", "-")), (two, two.lower().replace(" ", "-"))
+        open_((*a, "Paused"), (*b, "Playing"))
+        assert who("play", one, front) == who("play", one.lower()) == who("next", one, front) == [one] and who("pause", one) == []
+        assert who("play", two) == who("pause", two) == who("pause", "") == [two]
+        open_((*b, "Playing"), (*a, "Playing"))
+        assert who("pause", one) == who("next", one) == [one] and who("pause", "") == [two, one]
+    open_(("VLC media player", "vlc", "Playing"), ("VLC media player", "vlc", "Playing"), ("Spotify", "spotify", "Playing"))
+    assert who("pause", "vlc") == who("pause", "VLC media player") == ["VLC media player"] * 2 and who("pause", "media player") == ["VLC media player"] * 2
+
+
+def test_the_sound_of_just_this_app(monkeypatch):
+    speaker = sound.Sound()
+    speaker._back = SimpleNamespace(streams=lambda: [SimpleNamespace(app=app, binary=binary, pid=0) for app, binary in (("YouTube Music", "youtube-music"), ("Music", "gnome-music"), ("Firefox", "firefox-bin"))])
+    of = lambda app: [s.app for s in speaker.streams(app)]
+    assert of("music") == ["Music"] and of("YouTube Music") == of("youtube") == ["YouTube Music"] and of("firefox") == ["Firefox"] and len(of("")) == 3 and of("Spotify") == []
+
+
 def test_player_that_does_not_do_it(pc, bus):
     player(bus, "one", "One", "Paused", "one")
     with pytest.raises(Trouble, match="nothing after this"):
@@ -373,6 +398,29 @@ def test_theme_twins():
     all = ["Mint-Y-Aqua", "Mint-Y-Dark-Aqua", "Mint-Y-Dark", "Mint-Y", "Yaru", "Yaru-dark", "Yaru-blue", "Yaru-blue-dark", "Adwaita", "Adwaita-dark", "Arc", "Arc-Dark", "Arc-Darker", "BreezeDark", "BreezeLight", "Greybird"]
     assert [looks.twin(n, True, all) for n in ("Mint-Y-Aqua", "Mint-Y", "Yaru-blue", "Arc", "BreezeLight", "Greybird")] == ["Mint-Y-Dark-Aqua", "Mint-Y-Dark", "Yaru-blue-dark", "Arc-Dark", "BreezeDark", ""]
     assert looks.twin("Mint-Y-Dark-Aqua", False, all) == "Mint-Y-Aqua" and looks.twin("Yaru", False, all) == "Yaru"
+
+
+def test_a_theme_with_night_in_its_name():
+    all = ["Tokyonight-Light", "Tokyonight-Dark", "Midnight-Light", "Midnight-Dark", "Blackbird-Light", "Blackbird-Dark", "Moonlight", "Moonlight-Dark", "Greybird"]
+    for light, dark in (("Tokyonight-Light", "Tokyonight-Dark"), ("Midnight-Light", "Midnight-Dark"), ("Blackbird-Light", "Blackbird-Dark"), ("Moonlight", "Moonlight-Dark")):
+        assert looks.twin(light, True, all) == looks.twin(dark, True, all) == dark and looks.twin(dark, False, all) == looks.twin(light, False, all) == light
+    assert looks.twin("Tokyo Night Light", True, ["Tokyo Night Light", "Tokyo Night"]) == "Tokyo Night"
+    assert looks.twin("Blackbird", True, ["Blackbird", "Greybird"]) == "Blackbird" and looks.twin("Blackbird", False, ["Blackbird", "Greybird"]) == ""        # dark, though it does not say so
+
+
+def test_explicit_theme_twins_keep_the_family():
+    for light, dark, others in [
+        ("Blackbird-Light", "Blackbird-Dark", ["Blackbird"]),
+        ("Cloud-Light", "Cloud-Dark", ["Cloud"]),
+        ("Moonlight", "Moonlight-Dark", ["Moon", "Moon-Dark"]),
+        ("Midnight_LIGHT", "Midnight_DARK", ["Midnight"]),
+    ]:
+        choices = [light, dark, *others]
+        assert looks.twin(light, True, choices) == dark
+        assert looks.twin(dark, False, choices[::-1]) == light
+    assert not looks.twin("Moonlight", True, ["Moon-Dark"])
+    assert not looks.twin("Moon-Dark", False, ["Moonlight"])
+    assert looks.twin("Blackbird-Lightning", True, []) == "Blackbird-Lightning"
 
 
 def test_dark_and_quiet(pc):

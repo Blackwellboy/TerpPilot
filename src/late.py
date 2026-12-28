@@ -249,7 +249,7 @@ class Line:
     """His requests that wait for their turn. s: the session. What other programs want has a line of its own, and his requests come before it."""
 
     def __init__(self, s):
-        self.s, self.apart, self.shown, self.near, self.told = s, [], [], [], (-99.0, [])       # apart: what waits until he has dictated; shown: what the bar has; near: how it was at the last look; told: when he was told, and what
+        self.s, self.apart, self.shown, self.near, self.told, self.offered = s, [], [], [], (-99.0, []), []       # apart: what waits until he has dictated; shown: what the bar has; near: how it was at the last look; told: when he was told, and what; offered: which ones he was asked about by name
 
     def rows(self, late=True):
         """What waits, as (his words, the thing itself), the next one first. What he is being asked about because it is late comes before the rest."""
@@ -318,7 +318,7 @@ class Line:
         rows, now = self.rows(), time.monotonic()
         asks = [r for r in rows if isinstance(r[1], dict)]          # "the last one" is one of those he is being asked about, if there are any
         if m.re is WAITS:
-            self.told = (now, rows) if rows else (-99.0, [])          # of nothing there is no first and no last: what comes in line after this is meant
+            self.told, self.offered = (now, rows) if rows else (-99.0, []), []          # of nothing there is no first and no last: what comes in line after this is meant
             if len(rows) < 2:
                 return f"One thing is waiting: {cut(rows[0][0])}." if rows else "Nothing is waiting.", False
             some = [f"{n}, {cut(t, 60)}" for n, (t, _) in enumerate(rows[:5], 1)]
@@ -335,7 +335,7 @@ class Line:
             if not skip or open_ and not fresh:
                 return None
             if not g["all"].startswith("both"):
-                return self.act(rows, skip)
+                return self.act(self.offered if fresh and self.offered and g["all"] != "everything" else rows, skip)
             if len(some) == 2:
                 return self.act(some, skip)
             hit = []
@@ -355,7 +355,9 @@ class Line:
             if not hit or skip and not (g["one"] or len(want) > 1 or fresh):
                 return None
         if len(hit) != 1:
-            self.told = now, hit or rows
+            # Repeating "that one" must not widen a choice between named jobs.
+            self.offered = (hit or (fresh and self.offered) or rows)[:5]
+            self.told = now, self.offered
             return "Which one? " + ". ".join(f"{n}, {cut(t, 60)}" for n, (t, _) in enumerate(self.told[1][:5], 1)) + ".", False
         return self.act(hit, skip)
 
@@ -372,7 +374,7 @@ class Line:
         return f"I'm still on it: {cut(goal, 60)}. " + (f"Last step: {cut(did, 60)}." if did else "Still working out how."), False
 
     def act(self, rows, skip):
-        self.told = (-99.0, [])                 # the numbers have changed
+        self.told, self.offered = (-99.0, []), []                 # the numbers have changed
         if not skip:
             text, x = rows[0]
             return f"Okay, this comes next: {cut(text)}." if not isinstance(x, dict) and self.first(x) else f"That one waits for your yes: {cut(text)}." if isinstance(x, dict) else f"That one is not waiting any more: {cut(text)}.", False

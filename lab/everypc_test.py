@@ -3,7 +3,7 @@
     python lab/everypc_test.py          stand-ins for the hardware, files only in a folder of its own. Opens nothing, changes nothing on this PC
 """
 from here import LAB, ROOT, SCRATCH
-import contextlib, errno, os, shutil, stat, sys, tempfile, threading, time, zipfile
+import contextlib, errno, os, queue, shutil, stat, sys, tempfile, threading, time, zipfile
 from pathlib import Path
 from types import SimpleNamespace as Fake
 from unittest.mock import patch
@@ -69,10 +69,41 @@ def bright(panel, to, **more):
     with instead((win32com.client, "GetObject", ask), (pc, "screens", lambda: [])): return s.do_brightness(dict(to=to), None)
 p = Panel(); check("a laptop's own screen gets the brightness he says", lambda: bright(p, "70") is None and p.now == 70)
 check("  and tells how bright it is", lambda: bright(p, "") == "Your screens are at 70 percent.")
+p0 = Panel(); check("  zero is a brightness and no question", lambda: bright(p0, 0) is None and p0.now == 0)
 p2 = Panel(40, range(0, 101, 10)); check("  one with only eleven steps takes the nearest, and that counts as done", lambda: bright(p2, "57") is None and p2.now == 60)
 check("no such screen: he hears why, as before", lambda: "DDC/CI" in said(lambda: bright(None, "50")) and "laptop" in said(lambda: bright(None, "50")))
 s = mine(); looks = iter([[(50, 100, lambda v: None)]]); s.lamps = lambda: next(looks, [])
 check("a screen that does not answer afterwards has not taken it", lambda: "did not take" in said(lambda: s.do_brightness(dict(to="80"), None)))
+
+# ---- the size and speed of a screen, and one that is not there -----------------
+class Shows:
+    """What Windows lists for the screens, and which of them was set."""
+    HOW = system.Display.HOW
+    def __init__(s, now, *speeds): s.now, s.every, s.which = (3840, 2160, now), {(3840, 2160, x) for x in (now, *speeds)} | {(1280, 720, 60)}, set()
+    def name(s, h): return h
+    def modes(s, h): return s.now, s.every
+    def set(s, h, m, keep=True): s.now = m; s.which.add(h); return True
+at = lambda x, wide=3840, high=2160: Fake(left=x, top=0, right=x + wide, bottom=high)
+ONE, TWO = [(1, at(0), at(0), True)], [(1, at(0), at(0), True), (2, at(3840), at(3840), False)]
+def display(d, to, screens=ONE, window=None, **more):
+    """The screens that were set, or what it said instead."""
+    with instead((pc, "screens", lambda: screens), (pc, "screen_of", lambda id: 2)):
+        try: return mine(display=d).do_display(dict(to=to, **more), window) or d.which
+        except pc.Trouble as e: return str(e)
+def speed(to, *offered, now=120): d = Shows(now, *offered); r = display(d, to); return d.now[2] if d.which else r
+for name in ("second", "other", "left", 2, "over there", "my other ultrawide", "my second portrait display", "second ultrawide monitor", "monitor 7", 7, "the 7th", "the seventh screen", "the left vertical one"): check(f"one screen left, and he means the {name}: that one stays as it is", lambda: display(Shows(60, 144), "144 hz", screen=name) == "there is only one screen")
+for name in ("main", "this", "first", 1, "my monitor", "ultrawide", "", "my 4k monitor", "my 27 inch monitor", "the 144 hz display", "my main ultrawide", "the big one", "Dell U2720Q", "both screens"): check(f"  but {name!r} can be the only one", lambda: display(Shows(60, 144), "144 hz", screen=name) == {1})
+check("  and with two of them the second is the second", lambda: display(Shows(60, 144), "144 hz", TWO, screen="second") == {2} and display(Shows(60, 144), "144 hz", TWO) == {1})
+check("no screen at all, or the window's has just gone: he hears that", lambda: "connected" in display(Shows(60, 144), "144 hz", []) and "connected" in display(Shows(60, 144), "144 hz", window=Fake(at=dict(window_id=5))))
+check("59.94 Hz is not 94", lambda: [speed(x, 59, 60, 94) for x in ("59.94 hz", "59,94 Hz", "59.94hertz", "4k at 59.94 hz")] == [59] * 4 and speed("59.94 hz", 60, 94) == 60)
+check("  nor is 60.00 what it was before", lambda: [speed(x, 60) for x in ("60.00 hz", "4k 60.0 hz", "60 hz")] == [60] * 3 and speed("120.00 hz", 60) == "It is like that already.")
+check("  143.98 is 144 where that is listed, else 143", lambda: speed("143.98 hz", 98, 143, 144) == 144 and speed("143.98 hz", 98, 143) == 143 and speed("119.88 hz", 88, 119) == 119 and speed("23.976 hz", 23, 24, 76) == 23)
+check("  and none near it is still none", lambda: "60 and 120 hertz" in speed("75.5 hz", 60) and speed("1280 x 720,60hz") == 60)
+for absent in ("another monitor", "monitor seven", "screen number ten", "the eleventh screen", "screen 0", 0):
+    check(f"  {absent!r} cannot select the only screen", lambda: display(Shows(60, 144), "144 hz", screen=absent) == "there is only one screen")
+check("  zero is not a request to switch screens", lambda: "do not know which screen" in display(Shows(60, 144), "144 hz", TWO, screen=0))
+check("  a fractional rate never selects just the digits after the point", lambda: all(speed(x, 94) == "at that size this screen can do 94 and 120 hertz" for x in ("9.94 Hz", "1000.94 Hz", "5,94 Hz")))
+check("  the full rate can also be offered", lambda: speed("1000.94 Hz", 94, 1000) == 1000)
 
 # ---- sleep ---------------------------------------------------------------------
 def sleeps(s3=0, s1=0, connected=0, tells=1):
@@ -1088,6 +1119,34 @@ def incomplete_vault():
     return True
 check("a short folder list or a skipped cloud subtree cannot prove a vault result", incomplete_vault)
 
+def moved_away(reuse=False):
+    """He moves a folder, and then takes it away, in a place with more in it than the first look round gets to."""
+    d, waits, told = HOME / ("reuse" if reuse else "many"), threading.Semaphore(0), queue.Queue()
+    for n in ("A", "B/Archive", "C"): (d / n).mkdir(parents=True)
+    for n in range(30): (d / "A" / f"note{n}.txt").write_text("x")
+    (d / "B/Archive/trellis.txt").write_text("x")
+    def changes(*a): waits.release(); return told.get()
+    with instead((win32file, "CreateFile", lambda *a: 0), (win32file, "ReadDirectoryChangesW", changes), (tidy, "index", lambda *a: [])):
+        f = system.Files(dict(documents=[d]), wait=0, used=HOME / "recent", limit=20); f.ready[str(d)].wait(5); waits.acquire(timeout=5)
+        look = lambda: [os.path.relpath(p, d) for p, *_ in f.find("trellis")[0]]
+        got = [look()]
+        for a, b, says in ((d / "B/Archive", d / "C/Archive", [(2, r"B\Archive"), (1, r"C\Archive")]), (d / "C/Archive", HOME / "taken away", [(2, r"C\Archive")])):
+            os.rename(a, b)
+            if reuse:
+                a.mkdir()
+                (a / "tamarind.txt").write_text("y")
+                says.append((1, r"B\Archive"))
+            told.put(says); waits.acquire(timeout=5); got += [look(), look()]
+            if reuse:
+                got.append([os.path.relpath(p, d) for p, *_ in f.find("tamarind")[0]])
+                break
+        f.close(); told.put([]); return got
+moved = moved_away()
+check("behind the limit of the first look round, a file in a folder that was moved is found once", lambda: moved[:3] == [[r"B\Archive\trellis.txt"], *[[r"C\Archive\trellis.txt"]] * 2] or print(moved))
+check("  and not any more when the folder is gone", lambda: moved[3:] == [[], []] or print(moved))
+reused = moved_away(reuse=True)
+check("  reusing the old folder name before searching does not reuse its contents", lambda: reused == moved[:3] + [[r"B\Archive\tamarind.txt"]] or print(reused))
+
 def refresh_vault():
     """Saving a file elsewhere must not strand a working vault search."""
     files = object.__new__(system.Files)
@@ -1550,5 +1609,18 @@ check("single-file and batch rename refuse Windows device names", rename_reserve
 check("folder rename strips trailing dots to match Windows and undo", rename_folder_dot)
 check("rename confirmation catches short, prefix and dotted-folder differences", rename_asks)
 check("a name from an earlier request is not the one he says now", rename_asks_after_earlier_talk)
+def zips_what_he_marked():
+    """He opened the folder a minute ago, marked a file and says "zip these": the marked one goes in, not the whole folder."""
+    import media, words
+    d = Path(tempfile.mkdtemp(dir=HOME)); [(d / n).write_text(n) for n in ("a.txt", "b.txt", "private.txt")]
+    def zipped(order, *before):
+        talk, m = [*before, "user: " + order], media.Media.__new__(media.Media); m.lock, m.kept, m.keep, made = threading.RLock(), dict(made=[]), lambda: None, []
+        m.host = Host(); m.host.order, m.host.said = words.order(order, talk), order + " " + " ".join(t for t in talk if t.startswith("user:"))
+        m.marked = lambda window: ([d / "a.txt"], d); m.job = lambda name, work: made.extend(work(Fake(check=lambda: None, note=lambda *a: None))[1])
+        m.do_zip({}, None)
+        with zipfile.ZipFile(made[0]) as z: got = len(z.namelist())
+        made[0].unlink(); return got
+    return zipped("zip these") == 1 and zipped("zip this folder") == 3 and zipped("zip these", "user: open the downloads folder", "assistant: Done.") == 1
+check("the marked files are zipped, not the folder he spoke of before", zips_what_he_marked)
 
 print(f"{sum(good)}/{len(good)}"); shutil.rmtree(HOME, True); sys.stdout.flush(); os._exit(0 if all(good) else 1)

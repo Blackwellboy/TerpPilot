@@ -38,9 +38,60 @@ UNLEARN = {"all": re.compile(rf"{AWAY} (?:everything|all|what|whatever) (?:that 
            "ways": re.compile(rf"{AWAY} (?:all )?(?:of )?(?:the|your) (?:quick ways(?: {YOU}(?:learned|know|remember))?|(?:ways|shortcuts) {YOU}(?:learned|learnt)(?: to do things)?){STAY}")}
 
 
+TENS = "|".join(k for k, v in words.DIGITS.items() if len(v) == 2 and v[1] == "0" and v != "10")
+ONES = "|".join(k for k, v in words.DIGITS.items() if len(v) == 1 and v != "0")
+NUM_PAIR = re.compile(rf"(?<!\d )(?<!\d)\b({TENS})[\s-]+({ONES})\b(?! ?\d)")
+NUM_WORD = re.compile(r"(?<!\d )(?<!\d)\b(" + "|".join(words.DIGITS) + r")\b(?! ?\d)")
+
+
 def same(word):
     """A word of his the way about() has it, or nothing if it says nothing."""
     return next(iter(words.about(word)), "")
+
+
+def digits(text):
+    """Number words as digits, keeping dots so version 2.0 stays apart from 2.0.1."""
+    text = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text.casefold().replace("’", "'"))
+    text = NUM_PAIR.sub(lambda m: str(int(words.DIGITS[m[1]]) + int(words.DIGITS[m[2]])), text)
+    return NUM_WORD.sub(lambda m: words.DIGITS[m[1]], text)
+
+
+def tags(text):
+    """Single letters paired with their subject, even when about() drops them."""
+    raw = [w.removesuffix("'s") for w in words.clean(text)]
+    out = []
+    for i, w in enumerate(raw):
+        if len(w) != 1 or not w.isalpha():
+            continue
+        if i and (same(raw[i - 1]) or raw[i - 1] == "in" and w not in ("a", "i")):
+            out.append((raw[i - 1], w))
+        elif i and raw[i - 1] in ("my", "our") and i + 1 < len(raw) and same(raw[i + 1]):
+            out.append((w, raw[i + 1]))
+    return out
+
+
+def label_rules(topic, raw):
+    """Bind the letter to the same subject, not a later 'plan a trip' in a note about plan B."""
+    out = []
+    for a, b in tags(topic):
+        rule = re.compile(rf"\b{re.escape(a)}[\s_-]+([\w+#-]+)")
+        # plain() drops signs and expands C++ into words. Keep the actual
+        # spelling of a signed label from this utterance when available.
+        hit = rule.search(raw.casefold())
+        if hit and re.fullmatch(rf"{re.escape(b)}(?:[+#]+|-\d+)", hit[1]):
+            b = hit[1]
+        out.append((rule, b))
+    return out
+
+
+def matches_labels(rules, note):
+    return all((hit := rule.search(note)) and hit[1] == label for rule, label in rules)
+
+
+def labelled(topic, note, raw=""):
+    """Do the letter and the number of what he named stand in this note as well?"""
+    n, t = digits(OWN.sub("", topic)), note.casefold().replace("’", "'")
+    return matches_labels(label_rules(topic, raw), t) and (not re.search(r"\d", n) or words.same_numbers(n, digits(t)))
 
 
 def mine(topic):
@@ -49,16 +100,19 @@ def mine(topic):
     return bare, bare != topic or bool(OWN.match(bare))
 
 
-def clear(m, topic, his):
+def clear(m, topic, his, raw=""):
     """The notes that are about this and nothing else, oldest first. His: "my dog", so a note that only has the word is not enough: "I like hot dogs"."""
     from memory import FACT as SAYS, topic as called            # here, because it needs this file
     notes, asked = m.notes.all(), CALLED.fullmatch(topic)
-    possible = lambda w, t: w in t or w.isdigit() or w.endswith("y") and w[:-1] + "ie" in t          # about() makes "allergies" into "allergy"
+    possible = lambda w, t: w in t or w.isdigit() or "++" in t and w in words.pluses(t) or w.endswith("y") and w[:-1] + "ie" in t
     if asked:
-        who = {same(x) for x in (asked[1] or asked[2]).split()} - {""}
+        sub = asked[1] or asked[2]
+        who, sub_tags, num_sub = {same(x) for x in sub.split()} - {""}, tags(sub), digits(sub)
+        has_num = bool(re.search(r"\d", num_sub))
         notes = [n for n in notes if all(possible(w, n.casefold()) for w in who)]          # most are about something else, and topic() is slow
-        named = lambda n: called(n) and called(n)[0] == 0 and {same(x) for x in called(n)[1].split()} - {""} == who
-        return [n for n in notes if who and named(n)]
+        named = lambda n: (c := called(n)) and c[0] == 0 and {same(x) for x in c[1].split()} - {""} == who and tags(c[1]) == sub_tags and (not has_num or words.same_numbers(num_sub, digits(c[1])))
+        rules = label_rules(sub, raw)
+        return [n for n in notes if who and matches_labels(rules, n.casefold()) and named(n)]
     if topic in ("my name", "our name"):
         return [n for n in notes if called(n) and called(n)[0] == 1 and re.search(r"\b(?i:name is|call me|called) [A-Z][\w'-]*(?:[ .]{1,2}[A-Z][\w'-]*)*\.?$", n)]
     if m_ := re.fullmatch(r"(?:where )?(?:i (live|work)|my (work|job))", topic):
@@ -70,23 +124,27 @@ def clear(m, topic, his):
     want, order = words.about(topic), [x for x in map(same, topic.split()) if x]
     if not want or not order:
         return []
+    marked, num_topic = label_rules(topic, raw), digits(OWN.sub("", topic))
+    has_num = bool(re.search(r"\d", num_topic))
+    fits = lambda n, t: want <= words.about(n) and matches_labels(marked, t) and (not has_num or words.same_numbers(num_topic, digits(t)))
     low = [(n, n.casefold().replace("’", "'")) for n in notes]
     low = [(n, t) for n, t in low if all(possible(w, t) for w in want)]          # most notes are about something else, and that is seen quickly
+    head = next((x for x in order if not x.isdigit()), order[0])
     if not his:
-        no = re.compile(rf"\b(?:\w+n't|not|never) {re.escape(order[0])}")          # "my mouse doesn't work" says nothing about work
-        return [n for n, t in low if want <= words.about(n) and not no.search(t)]
-    thing = re.sub("y$", "(?:y|ie)", re.escape(order[0])) + r"(?:'s|s'|s|es)?"
+        no = re.compile(rf"\b(?:\w+n't|not|never) {re.escape(head)}")          # "my mouse doesn't work" says nothing about work
+        return [n for n, t in low if fits(n, t) and not no.search(t)]
+    thing = re.sub("y$", "(?:y|ie)", re.escape(head)) + r"(?:'s|s'|s|es)?"
     whose = re.compile(rf"\b{THE} (?:([\w-]+) )?{thing}(?![\w'])|^the {thing}(?![\w'])|\b(?:i|we|i've|user|he|she) (?:have|has|had|got|own|owns|drive|drives) (?:got )?(?:an? |two |three )?(?:([\w-]+) )?{thing}(?![\w'])")
-    sure = [n for n, t in low if want <= words.about(n) and any(not SAYS.search(x[1] or "") for x in whose.finditer(t))]
-    if len(want) > 1:
+    sure = [n for n, t in low if fits(n, t) and any(not SAYS.search(x[1] or "") for x in whose.finditer(t))]
+    if len(want) + len(marked) > 1:
         return sure
-    names = {w for n in sure if (c := called(n)) and c[0] == 0 and want == words.about(c[1]) and (w := re.sub(r"^.*?(?:name is|called|named) ", "", n, flags=re.I).strip(" .").casefold()) and len(w.split()) < 4}
+    names = {w for n in sure if (c := called(n)) and c[0] == 0 and want == words.about(c[1]) and not tags(c[1]) and (w := re.sub(r"^.*?(?:name is|called|named) ", "", n, flags=re.I).strip(" .").casefold()) and len(w.split()) < 4}
     # "Rex is allergic to chicken" is about the dog as well, once a note says that this is his name. But not "My boss is called Rex"
     more = [n for n in notes if n not in sure and any(re.match(rf"{re.escape(w)}(?:'s| (?:is|was|has|had|can|can't|likes|loves|hates|needs|wants|prefers|eats|goes|lives|works|plays|never|always|doesn't|isn't))\b", n.casefold().replace("’", "'")) for w in names)]
     return [n for n in notes if n in sure or n in more]
 
 
-def quick(m, text):
+def quick(m, text, raw=""):
     """The step for his words, or nothing. "more": such a sentence may go on, so the ears wait for it."""
     if LEARNED.fullmatch(text):
         return dict(do="recall", look="learned", more=True)
@@ -101,7 +159,7 @@ def quick(m, text):
         return dict(do="recall") if ask else None
     if topic == "us" or VAGUE.search(topic) or len(topic.split()) > 6 or words.has_order(topic) or not his and (topic.startswith("the ") if drop else ask.re is not TOLD):
         return None
-    hits = clear(m, topic, bool(OWN.match(topic)))
+    hits = clear(m, topic, bool(OWN.match(topic)), raw)
     if not hits or CALLED.fullmatch(topic) and len(hits) > 1:         # two names for one dog: the brain sorts it out
         return None
     return dict(do="forget" if drop else "recall", look="topic", note=topic, notes=hits, more=True)
