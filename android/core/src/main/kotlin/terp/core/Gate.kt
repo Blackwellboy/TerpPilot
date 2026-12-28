@@ -601,7 +601,7 @@ object Gate {
 
     private val globalVolume = setOf("volume", "sound", "phone volume", "system volume", "media volume", "device volume")
 
-    private fun numberName(spoken: String): String? {
+    internal fun numberName(spoken: String): String? {
         if (spoken.length > 320 || '\n' in spoken) return null
         val text = fieldName(spoken)
         putNumber.matchEntire(text)?.let { return it.groupValues[1] }
@@ -623,6 +623,41 @@ object Gate {
             it.enabled && !it.secret && (it.kind.holdsText || it.kind == Kind.SLIDER) && matchesField(it, name)
         }?.id != r.id
     }
+
+    // A yes/no approval cannot identify a field. Check the current request separately
+    // from earlier turns, which may contain other (now cancelled) instructions.
+    internal fun needsField(step: Step, s: Screen, goal: String, recent: List<String>, stopped: Boolean): Boolean {
+        val phone = step.act == "phone" && step.string("act") == "volume"
+        val target = when {
+            phone -> null
+            step.act == "set" -> s.row(step.id)
+            step.act == "type" -> s.focused()
+            else -> return false
+        }
+        val name = numberName(goal)
+        if (name != null) return if (phone) name !in globalVolume || volumeChoice(s, name)
+            else numberConflict(s, target, goal)
+
+        val reply = fieldName(goal).trimEnd('.', '!')
+        val value = if (phone) step.int("to")?.toString() else step.string(if (step.act == "type") "text" else "value")
+        val numeric = value?.trim()?.removeSuffix("%")?.trimEnd() ?: return false
+        if (!level.matches(numeric)) return false
+        val named = s.rows.filter {
+            it.enabled && !it.secret && (it.kind.holdsText || it.kind == Kind.SLIDER) && matchesField(it, reply)
+        }
+        val prior = recent.indexOfLast { it.startsWith("user:") && numberName(it.substringAfter(':').trim()) != null }
+        val answering = prior >= 0 && prior == recent.size - 2 && recent.last().startsWith("terp:") &&
+            recent.last().trimEnd().endsWith('?')
+        if (!answering && named.isEmpty() && reply !in globalVolume) return false
+        if (stopped || !answering || s.partial) return true
+        val original = recent[prior].substringAfter(':').trim()
+        val topic = numberName(original) ?: return true
+        if (level.findAll(original).singleOrNull()?.value != numeric) return true
+        if (phone) return topic !in globalVolume || reply !in globalVolume || volumeChoice(s, reply)
+        return target == null || named.singleOrNull { matchesField(it, topic) }?.id != target.id
+    }
+
+    private val level = Regex("""[+-]?\d+(?:[.,]\d+)?""")
 
     private fun forbiddenChange(step: Step, s: Screen, goal: String): Boolean {
         if (goal.length > 320 || '\n' in goal) return false
@@ -727,11 +762,19 @@ object Gate {
         setOf("save"), setOf("update"), setOf("change"), setOf("archive")
     )
 
+    private val draftRequest = Regex("""^(?:please )?(?:draft\b|(?:write|create|prepare|make) (?:me )?(?:a )?draft\b)""")
+    private val sendDraft = Regex("""\b(?:and|then) (?:send|post|publish|submit)(?: it| the draft)?[.!]?$""")
     /** Keep an explicit refusal even if a plan changes how it tries to get there. */
     fun ruledOut(step: Step, s: Screen, goal: String): String? {
         if (forbiddenChange(step, s, goal)) return "You asked me not to change that setting."
-        val refusals = hold.findAll(plain(goal)).map { it.groupValues[1] }.toList()
+        val request = plain(goal)
+        val refusals = hold.findAll(request).map { it.groupValues[1] }.toMutableList()
+        // Composing a draft permits editing and opening a draft, never an implicit send.
+        if (step.act in setOf("click", "hold", "key", "point", "swipe") &&
+            draftRequest.containsMatchIn(request) && !sendDraft.containsMatchIn(request)) refusals += "send"
         if (refusals.isEmpty()) return null
+        // Only the exact, fully quoted draft can contain a refusal as its text. Sending it is a separate action.
+        if (step.act == "message" && Reflexes.read(goal, null, emptyList()) == Move.Do(listOf(step))) return null
         val enter = step.act == "key" && PhoneKey.of(step.string("keys").orEmpty()) == PhoneKey.ENTER
         val row = when {
             enter -> s.focused()
