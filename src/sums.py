@@ -347,7 +347,7 @@ def listed(t, joined):
     m = re.fullmatch(rf"{ASK}(?:the )?(average|mean|sum|product|difference) (?:of|between) ({N}(?:(?: ,)?(?: and)? {N})+)", t)
     if not m:
         return None
-    if joined or re.search(r", 0\d\d(?!\d)|\d minus ", m[2]):       # "1,000,2,000": the thousands came apart. "The average of 10 minus 4" is no list
+    if joined or re.search(r"\d minus ", m[2]):       # "the average of 10 minus 4" is no list
         raise Off
     ns = [num(x) for x in re.findall(r"(?:-|minus |negative )?[\d.]+", m[2])]
     what = m[1]

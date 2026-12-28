@@ -117,7 +117,9 @@ ITEMS = [(re.compile(r"//(?:www\.|m\.)?youtube\.com"), re.compile(r"youtube\.com
 TAKEN = re.compile(r"(?:[,;.!?\u2026\u2013\u2014]|\s-)[\s.\"\u201d]*(?:(?:uh|um|uhm|er|oh|ah|and|but|or|well|okay|ok|hmm)\b[\s,.]*)*(?:(?:no|nope|nah)\b(?! (?:rush|hurry|worries|problem))|wait\b|actually\b|i mean\b(?! it\b)|i meant\b|sorry\b|scratch that\b|never ?mind\b|not\b|"
                    r"(?:mejor no|olv[ií]dalo|d[eé]jalo)\W*$|forget (?:it|that|about)\b|don['\u2019]?t\b(?! worry)|do not\b|make (?:that|it) (?:an? )?\w+\W*$|or rather\b|rather\b|instead\b|"
                    r"just kidding\b|kidding\b|on second thoughts?\b|(?:hang|hold) on\b|w?oops\b|cancel (?:that|it|the)\b|stop\W*$|(?:leave|keep) (?:it|that|this|the|them)\b)|"
-                   r"\b(?:no,? wait|wait,? no|oh,? wait\b|(?:just|i'm|only) kidding\W*$|on second thoughts?\b|or rather\b|scratch that|i mean(?! it\b)|i meant|actually,? (?:no|don['\u2019]?t|not)|no (?:in|on|for) \w+\W*$|(?<!for )(?<!search )never ?mind\W*$)", re.I)
+                   r"\b(?:no,? wait|wait,? no|oh,? wait\b|(?:just|i'm|only) kidding\W*$|on second thoughts?\b|or rather\b|scratch that|i mean(?! it\b)|i meant|actually,?\s+(?:no|don['\u2019]?t|not)\b|"
+                   r"actually,?\s+(?:cancel (?:it|that)|stop (?:it|that|searching|the search))(?:,? please)?\W*$|"
+                   r"(?<!\bthat )(?<!\bwhich )(?<!\bwho )(?<!\bfor )actually,?\s+(?:do not\b|stop(?:,? please)?\W*$)|no (?:in|on|for) \w+\W*$|(?<!for )(?<!search )never ?mind\W*$)", re.I)
 # "Open Netflix and turn the volume to 40 when I say movie night", "... every night at eleven": what stands at the end is about all of it, so none of it is for now
 LATER_SUFFIX = r"later(?:\s+(?:today|tonight|this\s+(?:morning|afternoon|evening)))?(?:,?\s+(?:please|thanks|thank\s+you))?\W*$"
 ALL_LATER = re.compile(rf"\b(?:{LATER_SUFFIX}|(?:whenever|each time|every ?time) i\b|(?:when|if|once|as soon as) i(?:'m)? (?:say|get|come|leave|start|finish|wake|press|hit|type|call|go|sit|am|done|back|home|ready)\b|(?:every|each) (?:single )?(?:other )?(?:day|night|morning|evening|afternoon|week|weekday|weekend|hour|(?:mon|tues|wednes|thurs|fri|satur|sun)day)s?\b|(?:and )?call (?:that|this|it|all that) (?!off\b|in\b|back\b|up\b)\w+)", re.I)
@@ -1417,7 +1419,7 @@ PRIVATE = re.compile(rf"(?:(?:all|through|across|in|inside|on|of) )*(?:{_SPOT}|f
 
 # The same in the five other languages, where the words after "search for" stay as he said them. One of these is enough, and the brain looks at the rest
 THEIRS = re.compile(r"(?i)\b(?:mein(?:e[mnrs]?)?|unser(?:e[mnrs]?)?|datei(?:en)?|ordner|"
-                    r"(?:(?:e ?)?mails?|nachricht(?:en)?) (?:von|vom|an|mit)|im (?:postfach|posteingang|chat|chatverlauf|verlauf|kalender)|in den (?:downloads|dokumenten|(?:e ?)?mails|nachrichten|chats|notizen)|auf der festplatte|"
+                    r"(?:(?:e ?)?mails?|nachricht(?:en)?) (?:von|vom|an|mit)|im (?:postfach|posteingang|chat|chatverlauf|verlauf|kalender)|in den (?:downloads|dokumenten|(?:e ?)?mails|nachrichten|chats|notizen|kontakten)|auf (?:der festplatte|dem (?:computer|pc|rechner|laptop|desktop))|(?:in|auf) (?:whatsapp|telegram|outlook|gmail|teams|onedrive|dropbox)|"
                     r"mis?|nuestr[oa]s?|archivos?|carpetas?|mon|ma|mes|nos|notre|fichiers?|dossiers?|meus?|minhas?|noss[oa]s?|arquivos?|ficheiros?|pastas?|"
                     r"mi[oae]|miei|nostr[oaie]|file|cartell[ae]|en los contactos)\b")
 
@@ -1450,6 +1452,8 @@ def search_name(text, choosing):
 
 def local_search(text):
     """A local source stays local when the planner takes over from the shortcut."""
+    if tongue.code != "en" and tongue.known(tongue.code).local_search(text):
+        return True
     masked, exact = held(text)
     said = plain(masked)
     m = HUNT.fullmatch(said)
@@ -1457,6 +1461,8 @@ def local_search(text):
         return False
     topic = next(g for g in (m[2], m[4], m[6], m[9]) if g) if m else said
     scope = topic.replace(HELD + " ", "") if exact else topic
+    if tongue.code != "en" and THEIRS.search(scope):
+        return True
     if _MAIL_LOOKUP.match(said) or _TAB_SCOPE.search(masked) or _PERSONAL_SOURCE.search(scope):
         return True
     if _APP_LESSON.fullmatch(topic) or _MEDIA_TITLE.fullmatch(topic):
