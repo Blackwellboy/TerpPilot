@@ -164,6 +164,12 @@ def right():
     s.say("right click Budget", w); w.files.remove("Budget.xlsx"); st, text = s.say("rename", w); check("the file is gone: nothing is chosen", st == "fail" and "not there any more" in text and w.did[-1][-1] == "Mail", (text, w.did)); w.files.append("Budget 2.xlsx"); w.files.append("Budget 3.xlsx"); w.read()
     st, text = s.say("right click budget", w); check("two that fit: he is told", st == "fail" and "Budget 2.xlsx, Budget 3.xlsx" in text, text)
     w.on = {"Letter.docx"}; w.read(); check("right click that", s.say("right click that", w)[1].startswith("The menu of Letter.docx")); w.on = {"Photos"}; w.read(); s.say("read the list", w); w.on = {"Letter.docx"}; w.read(); s.m.mine = False; s.m.noted("click 2", dict(steps=[dict(do="click")])); check("an old list does not say what that is", s.say("right click that", w)[1].startswith("The menu of Letter.docx")); w.on = set(); w.read(); s.m.now = None; check("that is nothing when nothing is selected", not s.m.quick("right click that", w))
+    RIGHT.update({"Re&move": None, "S&end copy": None})
+    for t, name in {"choose remove": "Remove", "remove": "Remove", "choose send copy": "Send copy"}.items():
+        for yes in (False, True):
+            s.yes[0] = yes; s.say("right click Letter", w); n = len(w.did); st, text = s.say(t, w); check(f"its letter is underlined inside the word: {t} asks with the whole name, and {'a yes does it' if yes else 'a no leaves it'}", len(s.asked) == 1 and name in s.asked[0] and "Letter.docx" in s.asked[0] and w.did[n:] == [("menu", "Letter.docx", name)] * yes, (st, text, s.asked, w.did[n:]))
+    for t in ("choose move", "choose end", "choose end copy"): s.say("right click Letter", w); n = len(w.did); st, text = s.say(t, w); check(f"and the rest of such a word does not reach it: {t}", st == "to the brain" and not s.asked and len(w.did) == n, (st, text, s.asked))
+    del RIGHT["Re&move"], RIGHT["S&end copy"]; s.m.now = None
     was, menuing.runs = menuing.runs, lambda *a: True; n = len(w.did); st, text = s.say("right click Letter", w); menuing.runs = was; check("never in a terminal", st == "fail" and "terminal" in text and len(w.did) == n, text)
 
 
@@ -210,6 +216,16 @@ def page():
 def small():
     check("names", [menuing.said(menuing.tidy(x)) for x in ("Save &as...", "Cu&t\tCtrl+X", "Pin (Ctrl+Shift+P)", "A && B", "Open\u2026")] == ["Save as", "Cut", "Pin", "A & B", "Open"])
     check("which fits", (menuing.fits("save", ["Save as", "Save"]), menuing.fits("save", ["Save as", "Save all"]), menuing.fits("window", ["New window", "New"]), menuing.fits("ave", ["Save"]), menuing.fits("", ["Save"])) == ([1], [0, 1], [0], [], []))
+    # The mark of the underlined letter stands inside a word. Some programs leave such marks out, and there "&" belongs to the name, as on a page
+    native_, page_ = ["Sa&ve\tCtrl+S", "Save &As...", "Pr&int...", "&Print Preview", "S&end", "&Go to end", "Re&move", "Mo&ve to folder", "R&&D"], ["R&D", "Q&A notes"]
+    def hit(names, text, kind="popup"):
+        m = menuing.Menuing(Fake(terppilot=None)); m.now = menuing.Offer(Desk().read(), kind, names); s = m.in_menu(reflex.plain(text), m.now)
+        try: return s and names[m.entry(s, m.now)]
+        except Trouble: return "several"
+    for text, want in {"choose print": 2, "print": 2, "choose print preview": 3, "choose save": 0, "save": 0, "save as": 1, "choose send": 4, "choose remove": 6, "choose move": 7, "choose end": 5, "choose R&D": 8}.items(): check(f"an underlined letter inside a word: {text}", hit(native_, text) == native_[want], hit(native_, text))
+    check("and two that begin alike are still two", hit(["Pr&int page", "Print pre&view"], "choose print") == "several" and hit(["Pr&int page", "Print pre&view"], "print") is None)
+    for kind in ("menu", "popup", "page", "browser"): check(f"a name with & in it: {kind}", hit(page_, "choose R&D", kind) == "R&D", hit(page_, "choose R&D", kind))
+    check("on a page nothing is taken out of a name", hit(["Q&A notes"], "choose QA", "page") is None and hit(["Q&A notes"], "choose q&a", "page") == "Q&A notes")
     check("nothing in the planner's standing instructions", menuing.Menuing.PROMPT == "")
     up, kinds, shut = [501], {501: "#32768"}, []            # one that he opened with a key
     was = knobs.tops, native.kind, knobs.send, knobs.entries, knobs.ticked, menuing.Menuing.escape

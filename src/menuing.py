@@ -87,6 +87,11 @@ def fits(want, names):
     return []
 
 
+def heard(want, now):
+    """The names of what was read out, as he can say them. In a menu "&" marks the underlined letter, and "Pr&int" is print. Some programs leave the marks out, and there it is a part of the name, "R&D", as it is on a page."""
+    return [tidy(n) if getattr(now, "kind", "") in ("menu", "popup") and bare(said(n)) != bare(want) else n for n in now.names]
+
+
 def listed(names, most=SOME):
     return ", ".join(names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")
 
@@ -157,7 +162,8 @@ class Menuing:
             return do("more") if now.told < len(now.names) else None
         if SHUT.fullmatch(t):
             return do("close")
-        if (hits := fits(t, now.names)) and bare(said(now.names[hits[0]])) == bare(t) and t not in LEAVE:       # "save as", and nothing else
+        names = heard(t, now)
+        if (hits := fits(t, names)) and bare(said(names[hits[0]])) == bare(t) and t not in LEAVE:       # "save as", and nothing else
             return do("choose", name=t)
         if ELSEWHERE.fullmatch(t) and (STEP.fullmatch(t) or NTH_ONE.fullmatch(t)):
             return None
@@ -167,7 +173,7 @@ class Menuing:
             return do("step", way=self.way(m))
         if OPEN.fullmatch(t):
             return do("choose") if now.at is not None else None
-        if (m := CHOOSE.fullmatch(t)) and (hits := fits(m["what"], now.names)) and (m["loose"] or bare(said(now.names[hits[0]])) == bare(m["what"])):       # "open notes" can be the app, unless an entry is called just that
+        if (m := CHOOSE.fullmatch(t)) and (hits := fits(m["what"], names := heard(m["what"], now))) and (m["loose"] or bare(said(names[hits[0]])) == bare(m["what"])):       # "open notes" can be the app, unless an entry is called just that
             return do("choose", name=m["what"], more=True)
         return None
 
@@ -507,7 +513,7 @@ class Menuing:
     def entry(self, step, now):
         """Which of the names he means."""
         if step.get("name"):
-            hits = fits(step["name"], now.names)
+            hits = fits(step["name"], heard(step["name"], now))
             if len(hits) != 1:
                 raise Trouble(f"More than one fits: {listed([said(tidy(now.names[i])) for i in hits], 5)}. Say the whole name" if hits else f"{step['name'][:60]} is not in it")
             return hits[0]
