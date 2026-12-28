@@ -91,8 +91,8 @@ def display(d, to, screens=ONE, window=None, **more):
         try: return mine(display=d).do_display(dict(to=to, **more), window) or d.which
         except pc.Trouble as e: return str(e)
 def speed(to, *offered, now=120): d = Shows(now, *offered); r = display(d, to); return d.now[2] if d.which else r
-for name in ("second", "other", "left", 2): check(f"one screen left, and he means the {name}: that one stays as it is", lambda: display(Shows(60, 144), "144 hz", screen=name) == "there is only one screen")
-for name in ("main", "this", "first", 1, "my monitor", "ultrawide", ""): check(f"  but {name!r} can be the only one", lambda: display(Shows(60, 144), "144 hz", screen=name) == {1})
+for name in ("second", "other", "left", 2, "over there", "my other ultrawide", "my second portrait display", "second ultrawide monitor", "monitor 7", 7, "the 7th", "the seventh screen", "the left vertical one"): check(f"one screen left, and he means the {name}: that one stays as it is", lambda: display(Shows(60, 144), "144 hz", screen=name) == "there is only one screen")
+for name in ("main", "this", "first", 1, "my monitor", "ultrawide", "", "my 4k monitor", "my 27 inch monitor", "the 144 hz display", "my main ultrawide", "the big one", "Dell U2720Q", "both screens"): check(f"  but {name!r} can be the only one", lambda: display(Shows(60, 144), "144 hz", screen=name) == {1})
 check("  and with two of them the second is the second", lambda: display(Shows(60, 144), "144 hz", TWO, screen="second") == {2} and display(Shows(60, 144), "144 hz", TWO) == {1})
 check("no screen at all, or the window's has just gone: he hears that", lambda: "connected" in display(Shows(60, 144), "144 hz", []) and "connected" in display(Shows(60, 144), "144 hz", window=Fake(at=dict(window_id=5))))
 check("59.94 Hz is not 94", lambda: [speed(x, 59, 60, 94) for x in ("59.94 hz", "59,94 Hz", "59.94hertz", "4k at 59.94 hz")] == [59] * 4 and speed("59.94 hz", 60, 94) == 60)

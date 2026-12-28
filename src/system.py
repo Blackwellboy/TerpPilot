@@ -3659,7 +3659,7 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         s = next((x for x in at if (x[0] == pc.screen_of(window.at["window_id"]) if window else x[3])), None)
         if not s:
             raise Trouble("Windows cannot do that with the screens that are connected")
-        if step.get("screen") and (len(at) > 1 or monitors.word(step["screen"]) not in (None, *monitors.SHAPE.values())):       # with one left, "the second" is not there. "My monitor" and "my ultrawide" can be that one
+        if step.get("screen") and (len(at) > 1 or monitors.another(step["screen"])):         # with one left, "the second" is not there
             s = pc.pick_screen(at, s[0], step["screen"])
         name = d.name(s[0])                     # its handle can change with its size
         now, every = d.modes(name)
