@@ -211,6 +211,61 @@ The biggest step so far. It understands what you point at, speaks five more lang
 - Without Cua Driver, the part that clicks and types, TerpPilot did not start at all. Now it talks, and says what is missing when a window is needed.
 - The guides were checked against the program sentence by sentence, above all what leaves your PC and what needs your yes. A page plays four recorded test runs again, one of them a mistake: [docs/demo](docs/demo/index.html).
 
+### More Windows fixes
+
+- **More personal searches stay out of web search.** TerpPilot recognizes requests to look in your own notes or mail in fifteen more languages. If it cannot tell where to look, it asks. Your configured planning model can still receive the request.
+- **A cancelled timer is confirmed once.** While you talk with it, "Cancel the pasta timer", "five more minutes" and "stop watching" were answered twice with the same sentence.
+- **"In 2 hours" and "the 3 things" are not a time of day.** In Japanese, a reminder in two hours was set for two o'clock. In Spanish, "remind me of the 3 things I have to buy" was set for three. Now the model reads such a sentence.
+- **A birthday in 85 is in 1985.** In a date field, "3/14/85" became 2085. Two digits from 50 to 99 now mean the 1900s. If the field hides the century, Pilot leaves it alone.
+- **A page about memory usage keeps its whole title.** Two tabs called "Python - Memory usage - Profiling guide" and "Python - Memory usage - Benchmark report" were both read as "Python", so "go to the tab with the benchmark report" could miss it.
+- **Plan A is not plan B in what TerpPilot remembers.** Asking about one, or having it forgotten, took the other along. The same goes for version 2.0 and 2.0.1.
+- **What you planned keeps its time when the clocks change.** Asked for the day before the clocks go forward, "open my calendar every day at 2:30, even when you are closed" was shown as 3:30, and Windows was told to start TerpPilot for it at 3:28 on all the days after, too. And in the hour that comes twice in autumn, "every day at 1:30" begins with the 1:30 that is still ahead, not on the next day.
+- **Your latest Claude chats are in the list.** With many closed chats in the Claude app, the newest could be missing and old ones stood in their place.
+- **An address that only looks like the one you named is noticed with a 3 or a 5 in it, too.** "Open the Netflix link in this mail" could go to n3tflix.com without a question. It already asked for a 0 in place of an o and a 1 in place of an l.
+- **A search on Google no longer replaces your mail, your document or your call.** "Google the best pizza in Miami" went into the same tab when Gmail, Google Docs or Google Meet was in front. Now each of Google's sites gets a tab of its own, and so do YouTube Studio and YouTube Music.
+- **"What changed since I last looked" keeps your inbox and a mail apart.** After you had opened a mail in Gmail, every mail in the inbox could be told as new.
+- **"Tomorrow at 12 noon" is tomorrow.** At the end of a reminder only "noon" was understood, so it rang at the next noon. A date in short or in numbers, such as "on Feb 29 at 6:30 PM" or "on 2/29", was lost the same way: now your AI model reads it. "06:30 PM" is set without the model.
+
+- **Saving a text no longer costs you the others.** If another program held the file with your saved texts for a moment, or was just writing in it, only the new one could be left in it. Now the file stays as it is, and you are told to try again.
+- **You are told when your routines, plans or reminders are missing.** If their file was damaged, or another program held it while TerpPilot started, they just didn't run. Now the bar says so at the start, and which file was kept.
+- **After the PC slept, the microphone stays off.** If the connection had dropped just before, the call could still come back by itself after waking up. It also doesn't call back any more once the two minutes for that are over.
+- **"Close the YouTube tabs in all Edge windows" leaves Chrome alone.** The tabs of both browsers were counted, listed and closed.
+- **One damaged backup no longer hides the others.** With a time in its file that does not exist, "What backups do I have?" and "Stop all my backups" ended with an error. Now that one stops and you are told, and the others are listed.
+- **"Open the C# thread" opens that one in T3 Code.** The sign got lost, so it went to a thread called "C", or did nothing.
+- **"The latest Claude chat" is the latest one.** If you had just written to an older chat, your message for the latest one went to that older chat instead. "What is the newest Claude chat working on?" now tells you about that chat only.
+- **The screen you name, the speed you say, and brightness zero.** If you ask for 144 Hz on the second monitor while it is unplugged, TerpPilot tells you there is only one screen. It changed the main one before. "59.94 Hz" is no longer read as 94, and "brightness to zero" sets it instead of telling you how bright it is.
+- **A drawing comes on the screen you name now.** After a diagram on the left screen, "do that again on the right screen" could draw it on the left again. The same happened when you named the screen a moment later, while it was already working.
+- **Logos and cut-out shapes in a drawing come out whole.** Many were torn into triangles of colour, such as the Discord, WhatsApp and Docker logos, and some icons were only half filled.
+- **The graph of the square root of x minus 4 is no longer empty.** A curve is drawn wherever it has values. And a very small factor, written as `1e-3*x`, no longer turns it upside down.
+- **A picture that was a little too big is made to fit.** Ask for 200 KB with a picture just above that, and it could say "small enough already" and make nothing. A picture with a dot in front of its name, such as •logo.png, is found when it is open. And the biggest files it names are yours, also with hundreds of bigger ones of a game on the disk.
+- **"Send the weekly report tomorrow" no longer starts it at once, for "morrow".** That happened with a routine you had shown it, such as "send the weekly report to Sam". A skill called formatting is no longer taken for one called matting, and a new name for one routine no longer changes what another one runs.
+- **"Ready for the plane" is only said when your model is there.** `doctor.py --offline` said so too when your model server runs but has no model at all. Now it names the model that is missing.
+- **"What did the T3 Code Patch thread say?" reads you the answer of T3 Code Patch.** If you had another thread called just Patch, you got that one's answer. If two threads fit the name equally well, you are asked.
+- **A file in a folder you moved is found once.** With more than 40,000 files and folders in your Documents, for example, TerpPilot could go on naming its old place as well, and a file you had taken away was still "found".
+- **Counting out loud keeps a range and a decimal mark.** "Cocoa 6-7" went into the list as 67, ".75" as 75, and "1,4" as 14, even in a list with decimal commas. And with numbers on the screen, "drag thirty two to seven" took number 30.
+- **Copying a table takes its first row along.** With short headings in capitals, such as ID and QT, the first row was left out without a word and all others moved up by one. And a choice of rows that names none no longer copies all of them.
+- **"Skip them all" means the ones it just asked about.** Asked which of three drafts to skip, you said "Skip them all", and the recipe that waited beside them was gone too. "Skip everything" still clears the whole line.
+- **Answers from your documents look at every number and every proof.** A paper that says 2.5 metres counted as proof for 25, and one that says -18 as proof for 18. And if an answer rested on two quotes, one right one was enough. Now both have to stand there, or you hear that it is not certain. Try this: "What does my lease say about the rent?"
+- **Two versions of a document are told apart to their last page.** If they began alike, TerpPilot took one of them, perhaps the older one. Now it asks which one, and if both have the same name, it says in which folder each is. The page is also right when it ends inside a table in Word, and of a very long file it says that it read only the first part. Try this: "Sum up Program.docx."
+- **"Find the phrase no refunds available on this page" finds only that.** It went to "Refunds available", because little words such as "no" were left out, and the order did not matter. If the words are not there like that, it says so. Try this: "Find the words opening hours on this page."
+- **What you asked for a minute ago is no order for what you ask now.** After "cancel the pasta timer", a page that you only wanted read could have another timer cancelled without a question. The same went for notes, lists, file names and what an agent may delete. What you add while it works, such as "and delete it", counts now, and "but don't delete it" doesn't.
+- **A list that goes on after a stop is counted right.** When several rows in a row do not go into a form, TerpPilot stops there. If it went on later, it counted the rows it had not begun twice: all six were in, and it said that two were missing and that it had stopped. Now it says that all six are done. The same goes for a list of buttons or boxes to tick.
+- **Sums with large, negative and very exact numbers.** "What is the sum of 1,000, 2,000 and 3,000?" gave 5,001, half of minus 3 dollars gave $-2.50, and 1.00001 minus 1 was read back as "1 minus 1".
+- **More right answers for sums, dates and times.** "10 divided by 1/2" gave 5, "the difference of 10 minus 3" gave 13, "90 days after March 3" could be a year late, and on New Year's Eve it was always "1 day until New Year". "Convert a US gallon to liters", "What weekday is Christmas?" and "How long is it from a quarter to noon to 1 pm?" need no model any more.
+
+### Linux fixes
+
+- **Linux: your "stop" is no longer taken for its own voice.** It often reads "Start." first and then "Stop." It did stop, but counted each one as a false alarm, and after three only "stop" could interrupt it until you hung up.
+- **Stopping a ringing alarm leaves tomorrow's alarm alone.** Say “stop the alarm” while it rings. When you correct a timer, TerpPilot checks that the original is still there before replacing it.
+- **“Volume up ten” adds ten.** The same goes for brightness. Asking for zero more leaves the level alone.
+- **Reminders keep their dates.** If TerpPilot can't place a day like “Feb 3”, the shortcut passes the request to the model instead of setting it for today.
+- **A repeating reminder can't end by itself yet.** Requests like “every day at nine for ten days” now leave the shortcut for the model, which knows about that limit.
+- **Routine names stay unique.** Saving a new routine or changing a name in the editor warns you if another routine already has that name.
+- **Forgetting “I use C++” leaves “I use C” alone.** Signs, accents and numbers help distinguish similar notes.
+- **“Play Music” picks Music over YouTube Music.** A named pause targets that player, even when another one is playing.
+- **Dark mode recognizes light themes with “night” in the name**, including Tokyonight-Light.
+- **Tap-to-talk waits through more pauses.** When “Can you find a” comes through as “Can you find uh”, TerpPilot leaves time for the rest of the question.
+
 ### Known gaps
 
 - Once in forty runs of its tests, a spoken correction in a web page did not go through: the words from before stayed in the box, nothing wrong was typed. The reason is not known yet.
@@ -234,6 +289,9 @@ The biggest step so far. It understands what you point at, speaks five more lang
 - The phone page was tried in a browser made to look like a phone, not yet on a real iPhone or Android phone, and nobody has spoken into one. Windows may ask once whether Python may be reached from your network: without a yes there, the phone cannot find the PC.
 
 ### Thanks
+
+- [giBiLatoR](https://github.com/giBiLatoR) for the additional Windows and Linux fixes, including saved files, named screens, document answers, chat selection, reminders and calculations.
+- [robby-seventeen](https://github.com/robby-seventeen) for testing pauses on a ThinkPad and improving how Linux waits for the rest of a question and handles speech while answering.
 
 - [giBiLatoR](https://github.com/giBiLatoR) for Firefox, which is worked like Chrome now, for keys that arrive once and as they were meant, also while you hold ctrl or shift for something else, for lists that stay as you wrote them in chats and editors, for messages to an AI that count as sent once they stand there, for going back at once in other apps, in every language of Windows, for the threads of T3 Code, and for measuring ten small local models and publishing the bad results as well.
 

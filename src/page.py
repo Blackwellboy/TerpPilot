@@ -510,7 +510,7 @@ def labels(window_id, most=700, inside=False):
 
 
 SIZE = r"\d[\d.,]*\s?[KMGT][Bo]"
-DOING = re.compile(r" [-\u2013] (?:(?:High m|M)emory usage(?: - .*)?|Audio (?:playing|muted)|(?:Camera|Microphone|Camera and microphone|Screen|Tab|Desktop)[\w ]* (?:recording|sharing|shared)|Inactive tab|" + SIZE + " freed up|"
+DOING = re.compile(r" [-\u2013] (?:(?:High m|M)emory usage - " + SIZE + r"|Audio (?:playing|muted)|(?:Camera|Microphone|Camera and microphone|Screen|Tab|Desktop)[\w ]* (?:recording|sharing|shared)|Inactive tab|" + SIZE + " freed up|"
                    r"Pinned|Permission requested.*|Part of (?:unnamed )?(?:group|tab group).*|(?:Bluetooth|USB|HID|Serial) \w+ connected|Video playing in picture-in-picture mode|Picture-in-picture\w*)$")
 # The same in the other languages this program speaks, as Chromium's own translations put it (chrome/app/resources/generated_resources_*.xtb, read on 25 December 2026). Some take a colon, and spaces that do not break
 SOUND = "audio playing|audiowiedergabe|reproducción de audio|lecture audio|riproduzione audio in corso|reprodução de áudio|áudio em reprodução"
