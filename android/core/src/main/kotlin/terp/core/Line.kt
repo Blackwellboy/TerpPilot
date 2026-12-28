@@ -389,7 +389,42 @@ data class Line(val key: Template, val args: List<Any> = emptyList()) {
 
         // Brains and servers
         BRAIN_BAD_ADDRESS("Enter the full server address starting with https:// or http://."),
-        BRAIN_HTTPS_OUTSIDE("Use https for a server outside your own network.");
+        BRAIN_HTTPS_OUTSIDE("Use https for a server outside your own network."),
+        BRAIN_HTTPS_KEY("Use https to send a key to another machine."),
+        BRAIN_SERVER_MOVED("The server moved, so enter its new address in Settings."),
+        BRAIN_WEB_PAGE("The server sent a web page. Check the API address in Settings."),
+        BRAIN_CHECK_MODEL_ADDRESS("Check the model server address in Settings."),
+        BRAIN_LOAD_MODEL("Load a model on the server and try again."),
+        BRAIN_CHECK_KEY("Check the key in Settings and try again."),
+        BRAIN_REDIRECTED("The server redirected the request. Check the address in Settings."),
+        BRAIN_ENTER_NEW_ADDRESS("Enter the new server address in Settings."),
+        BRAIN_TOO_MANY_REDIRECTS("The server keeps moving the request, so check its address in Settings."),
+        BRAIN_SSL("Check the server’s secure connection and try again."),
+        BRAIN_TIMEOUT("The server took too long, so try again in a moment."),
+        BRAIN_UNKNOWN_HOST("Check your network connection and the server name."),
+        BRAIN_SOCKET("Check your network connection and make sure the server is running."),
+        BRAIN_MODEL_LANGUAGE("Check that the server supports this model."),
+        BRAIN_UNREACHABLE("Check that the server is running and this phone can reach it."),
+        BRAIN_REPLY_TOO_LONG("The reply was too long, so try a shorter request."),
+        BRAIN_CREDIT("Check the credit on your account before trying again."),
+        BRAIN_OUT_OF_MEMORY("The server ran out of memory, so choose a smaller model."),
+        BRAIN_FAILED_LOADING("Check that the server can load this model."),
+        BRAIN_STILL_LOADING("The model is still loading, so try again in a moment."),
+        BRAIN_OUT_OF_ROOM("The model ran out of room, so try a shorter request."),
+        BRAIN_CHECK_ADDRESS("Check the server address in Settings."),
+        BRAIN_CHOOSE_AVAILABLE("Choose an available model in Settings."),
+        BRAIN_BUSY("The server is busy, so try again in a moment."),
+        BRAIN_CANNOT_HANDLE("Check that the selected model can handle this request."),
+        BRAIN_SERVER_PROBLEM("The server had a problem, so try again in a moment."),
+        BRAIN_CHOOSE_MODEL("Choose a model in Settings and try again."),
+        BRAIN_SLOW_START("The model took too long to start. Try again or choose a faster model."),
+        BRAIN_INTERRUPTED("The reply was cut off. Check your connection and try again."),
+        BRAIN_STREAMING("Check that the server supports streaming replies."),
+        BRAIN_STOPPED_EARLY("The model stopped early, so try a different request."),
+        BRAIN_NO_ANSWER("The model gave no answer, so try asking another way."),
+        BRAIN_REFUSED("The model turned that down, so try asking another way."),
+        BRAIN_THOUGHTS_SEPARATE("Choose a model that keeps its thoughts separate from its answer."),
+        BRAIN_UNFINISHED("The model did not finish its answer, so try again.");
 
         val resource: String get() = "core_" + name.lowercase(Locale.ROOT)
     }

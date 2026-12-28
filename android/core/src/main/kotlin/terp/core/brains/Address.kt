@@ -2,7 +2,9 @@ package terp.core.brains
 
 import terp.core.Down
 import terp.core.Line
+import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.Proxy
 import java.net.URI
 
 private val bad = Line(Line.Key.BRAIN_BAD_ADDRESS)
@@ -53,3 +55,38 @@ internal val URI.local: Boolean
         return name == "localhost" || name.endsWith(".local") || name.endsWith(".ts.net") ||
             name.literal()?.local == true
     }
+
+internal fun URI.open(hasKey: Boolean): HttpURLConnection {
+    val plain = scheme.equals("http", true)
+    val target = if (!plain) toURL() else {
+        val literal = if (host.equals("localhost", true)) InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
+            else host.literal()
+        if (hasKey && literal?.isLoopbackAddress != true) {
+            throw Down(Line(Line.Key.BRAIN_HTTPS_KEY))
+        }
+        // Pin the checked address so a second lookup cannot take the request elsewhere.
+        val ip = literal ?: InetAddress.getAllByName(host).firstOrNull { it.local } ?: throw Down(outside)
+        if (!ip.local) throw Down(outside)
+        val number = if (ip.address.size == 16) "[${ip.hostAddress}]" else ip.hostAddress
+        val service = if (port == -1) "" else ":$port"
+        URI("http://$number$service$rawPath").toURL()
+    }
+    val connection = if (plain) target.openConnection(Proxy.NO_PROXY) else target.openConnection()
+    return (connection as HttpURLConnection).apply {
+        instanceFollowRedirects = false
+        useCaches = false
+        connectTimeout = 8_000
+        readTimeout = 90_000
+        setRequestProperty("Connection", "close")
+        // Android would name the model of the phone and its version here.
+        setRequestProperty("User-Agent", "TerpPilot")
+    }
+}
+
+internal fun URI.redirect(location: String?): URI {
+    val moved = Down(Line(Line.Key.BRAIN_SERVER_MOVED))
+    if (location.isNullOrBlank()) throw moved
+    val next = try { checked(resolve(location).toString()) } catch (_: IllegalArgumentException) { throw moved }
+    if (!scheme.equals(next.scheme, true) || !host.equals(next.host, true) || port != next.port) throw moved
+    return next
+}

@@ -75,6 +75,12 @@ You can mark an app or a site as private. If the list can't be read, every app s
 
 The core can keep notes, named routines and the results of past requests on the phone. History is kept for 30 days unless you choose otherwise, and choosing zero clears it. If an entry has a password or a sign-in code in it that the core recognises, the whole entry is left out.
 
+## Choosing a model
+
+For longer requests you can use your own server, or a provider such as OpenAI, OpenRouter, Google Gemini or Anthropic. The model gets your request and what is on the screen, so choose one you trust.
+
+An address without encryption only works in your own network, and a key only goes over an encrypted connection or to a server on the phone itself. A redirect to a different server is refused.
+
 ## The files
 
 | File in `core/src/main/kotlin/terp/core/` | |
@@ -96,6 +102,7 @@ The core can keep notes, named routines and the results of past requests on the 
 | `Later.kt`, `Asks.kt` | What you say while it works, and requests that only ask something |
 | `Describe.kt` | The screen as a list for the model, and what counts as proof |
 | `Prompts.kt`, `Steps.kt` | What the model is told, and reading its steps while it is still writing |
+| `brains/` | Connecting to a model, listing models, and reading a reply as it arrives |
 | `Brain.kt`, `Job.kt` | What a model has to be able to do. How a request can end, and what happens on the way |
 | `Vaults.kt`, `Closed.kt` | Password managers and locked folders, your private list, and which words mean a secret |
 | `Notes.kt`, `Store.kt` | Notes, routines and history |
@@ -116,7 +123,7 @@ It looks for private words, builds `core` and runs its tests. The first run down
 
 ## What comes next
 
-1. The rest of `core/`, a part at a time: connecting a model, more answers without one, and the conversation itself.
+1. The rest of `core/`, a part at a time: more answers without one, and the conversation itself.
 2. The app itself, once it has proved itself on a real phone.
 
 Google Play doesn't allow an app that plans and acts by itself through Accessibility. So it will be an APK to download here.
