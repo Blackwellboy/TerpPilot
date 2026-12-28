@@ -1627,6 +1627,33 @@ def named_answers():
         a.close()
 
 
+def full_named_answers():
+    """"The T3 Code Patch thread" can be called just that. The answer he hears is from the thread that opens with the same words."""
+    from unittest.mock import patch
+    both = ("Patch", "T3 Code Patch")
+    for app, titles, claude, name, want, heard in (
+            ("t3", both, (), "the T3 Code Patch thread", "T3 Code Patch", both), ("t3", both[::-1], (), "the T3 Code Patch thread", "T3 Code Patch", both),
+            ("t3", both, (), "the Patch thread in T3 Code", "Patch", both), ("t3", both[:1], (), "the T3 Code Patch thread", "Patch", both),
+            ("t3", both, (), "the T3 Code Patch thread", None, both[:1]),                                               # only the other one has answered
+            ("codex", ("Migration", "Codex migration"), (), "the Codex migration thread", "Codex migration", ("Migration", "Codex migration")),
+            ("t3", ("Blue Moon", "The Blue Moon"), (), "the Blue Moon thread in T3 Code", None, ("Blue Moon", "The Blue Moon")),        # both are called that: he is asked
+            ("t3", ("Blue Moon",), (), "the Blue Moon thread in T3 Code", "Blue Moon", ("Blue Moon",)),
+            ("t3", both[:1], both[1:], "the T3 Code Patch thread", None, both), ("t3", both[:1], both[:1], "the T3 Code Patch thread", "Patch", both)):
+        rows = lambda key, names: App(key, [(f"{key}{i}", title, IDLE, 5, "") for i, title in enumerate(names)])
+        with patch.object(agents.parts, "stays", return_value=True):
+            a = Agents(Host(), Hub({app: rows(app, titles), "claude": rows("claude", claude)}))
+        try:
+            a.look()
+            for r in [r for x in a.known for r in x["rows"] if r["title"] in heard]:
+                a.arrived(r, f"Reply of {r['title']} in {r['app']}.", "It is done.")
+            for ask in ("what did {} say", "has {} answered yet"):
+                step = a.quick(ask.format(name.lower()))
+                assert (a.serve(step) if step else None) == (want and f"{want} says: Reply of {want} in {app}."), (ask, name, titles, claude, step)
+            assert not want or a.find(name, newest=True)["title"] == want, name
+        finally:
+            a.close()
+
+
 def planned_reads():
     """A planner may shorten a request after a cache miss. Never read another chat."""
     from unittest.mock import patch
@@ -2168,7 +2195,7 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["project"]:
         project_sessions()
     else:
-        groups = {"sessions": (first_words, long_work, two_helpers, offline, queue_recovery, queue_writes, cancelled_drafts, waiting_chat, delivery_privacy, codex_waiting, project_sessions, named_answers, planned_reads, chief),
+        groups = {"sessions": (first_words, long_work, two_helpers, offline, queue_recovery, queue_writes, cancelled_drafts, waiting_chat, delivery_privacy, codex_waiting, project_sessions, named_answers, full_named_answers, planned_reads, chief),
                   "on_it": (on_it,)}
         for group in sys.argv[1:] or groups:
             if group not in groups:

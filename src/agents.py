@@ -3404,16 +3404,22 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
             known = {k[1]: a["conv"] for k, a in answers}
             known.update((x["conv"]["id"], x["conv"]) for x in waits)
             known.update((r["id"], r) for group in self.known if group["app"] == app for r in group["rows"])
+            # "The T3 Code Patch thread" is the one that is called just that, not "Patch". A chat in another app can have that name too.
+            others = [r for group in self.known if group["app"] != app for r in group["rows"] if re.search(rf"\b(?:{CALLED[app]})\b", r["title"].lower())]
+            whole = self.in_title(" ".join(spelled(name, True)), [app], [*known.values(), *others])
+            if any(r["app"] != app for r in whole):
+                return [], []
             matches, exact = [], []
-            for row in known.values():
+            for row in whole or known.values():
                 have = spelled(row["title"], True)
                 if have == need:
                     exact.append(row)
                 elif Counter(need) <= Counter(have) and title_numbers(need, have):
                     matches.append(row)
-            if len(exact or matches) != 1:
+            fits = exact + matches if whole else exact or matches       # "Login page" and "The Login page" are both called that
+            if len(fits) != 1:
                 return [], []
-            chosen = (exact or matches)[0]
+            chosen = fits[0]
             def same(x):
                 return self.digest_identity(x["conv"]) == self.digest_identity(chosen) and not self.veiled(x["conv"])
             return [(k, a) for k, a in answers if same(a)], [x for x in waits if same(x)]

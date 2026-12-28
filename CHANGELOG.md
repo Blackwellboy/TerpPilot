@@ -61,6 +61,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 - **You can ask politely for a note in a vault.** "Can you" or "please" in front of the request made it fail, and so did a dot in the name of the note, such as v2.0.
 - **Renaming a file checks every word of the new name.** If the new name differs from what you said by a single letter, such as plan b instead of plan a, it asks first. Names that Windows can't use, such as con, are refused before anything is touched.
 - **You hear the answer of the chat you named.** Ask what the login thread in Codex said while only another Codex chat had answered, and you got that other answer. Now another chat's answer is not taken for it.
+- **"What did the T3 Code Patch thread say?" reads you the answer of T3 Code Patch.** If you had another thread called just Patch, you got that one's answer. If two threads fit the name equally well, you are asked.
 - **Sorting a table stops at a date or number that is only text.** Excel and Calc put such a cell at the end without a word. Now nothing is moved, and TerpPilot names the first cell that is in the way.
 - **The check before you send reads more dates.** With a wrong weekday, "Tuesday 24/7/2026" passed, because 24/7 was taken for "around the clock". So did a day that does not exist, such as Friday, February 29, 2025.
 - **"I attached the invoice for last month" without a file is noticed before you send.** The word "last" was taken to mean that you had sent it with an earlier mail.
