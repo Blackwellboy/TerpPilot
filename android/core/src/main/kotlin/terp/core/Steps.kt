@@ -212,6 +212,14 @@ internal fun pageLine(page: String): Line? = when (page) {
     "storage" -> Line(Line.Key.PAGE_STORAGE)
     "security" -> Line(Line.Key.PAGE_SECURITY)
     "default apps" -> Line(Line.Key.PAGE_DEFAULT_APPS)
+    "about phone" -> Line(Line.Key.PAGE_ABOUT)
+    "date and time" -> Line(Line.Key.PAGE_DATE)
+    "language" -> Line(Line.Key.PAGE_LANGUAGE)
+    "keyboard" -> Line(Line.Key.PAGE_KEYBOARD)
+    "privacy" -> Line(Line.Key.PAGE_PRIVACY)
+    "network" -> Line(Line.Key.PAGE_NETWORK)
+    "data usage" -> Line(Line.Key.PAGE_DATA)
+    "accounts" -> Line(Line.Key.PAGE_ACCOUNTS)
     else -> null
 }
 
@@ -275,7 +283,11 @@ fun Step.toldLine(name: String? = null): Line {
             else -> Line(Line.Key.STEP_USED_PHONE)
         }
         "timer" -> if (string("cancel") != null) Line(Line.Key.STEP_TIMER_CANCELLED) else Line(Line.Key.STEP_TIMER_SET)
-        "alarm" -> field("time").let { if (it.isEmpty()) Line(Line.Key.STEP_ALARM_LATER) else Line(Line.Key.STEP_ALARM_SET, it) }
+        "alarm" -> field("time").let {
+            val time = try { java.time.LocalTime.parse(it) } catch (_: java.time.format.DateTimeParseException) { null }
+            if (it.isEmpty()) Line(Line.Key.STEP_ALARM_LATER)
+            else Line(Line.Key.STEP_ALARM_SET, days.orEmpty().takeIf { days -> days.isNotEmpty() && time != null }?.let { days -> Line.Weekly(time!!, days) } ?: it)
+        }
         "remember" -> Line(Line.Key.STEP_REMEMBERED)
         "forget" -> Line(Line.Key.STEP_FORGOT)
         "routine" -> field("name").let { if (it.isEmpty()) Line(Line.Key.STEP_ROUTINE_SAVED_UNNAMED) else Line(Line.Key.STEP_ROUTINE_SAVED, it) }

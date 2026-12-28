@@ -1,5 +1,6 @@
 package terp.core
 
+import java.time.DayOfWeek
 import java.util.Locale
 
 internal object ReflexTimes {
@@ -11,6 +12,36 @@ internal object ReflexTimes {
     private val cancel = Regex("(?:cancel|stop) (?:the |my )?([a-z]+(?: [a-z]+)?) timer")
     private val alarm = Regex("(?:${BEGIN}alarm(?: clock)? (?:for |at )?|wake me (?:up )?(?:at |by )?)(.+?)$LABEL")
     private val unclear = Regex("""\b(?:an?|the|my|all|timers?|alarms?|seconds?|minutes?|hours?|secs?|mins?|hrs?|at|in|for|to|from|on|then|or|and|but|not|don't|never|if|when|after|before|every|tomorrow|today|tonight|later|instead|please|now)\b""")
+
+    private val relative = Regex("wake me (?:up )?in (.+)")
+    private val weekend = Regex("(?:${BEGIN}alarm for|wake me(?: up)?) next weekend")
+    private val reminder = Regex("remind me tomorrow at (.+)")
+    private val removeAlarm = Regex("(?:cancel|delete|turn off) (?:the |my )?(.+) alarm")
+    private val timedMute = Regex("mute(?: it)? for (.+)")
+
+    fun guidance(text: String): Move? {
+        if (weekend.matches(text)) return Move.Tell(Line(Line.Key.WEEKEND_ALARM))
+        if (text == "turn that off again" || text == "switch that off") return Move.Tell(Line(Line.Key.SWITCH_OFF_WHAT))
+        if (text == "torch") return Move.Tell(Line(Line.Key.TORCH_WHICH))
+        timedMute.matchEntire(text)?.let {
+            if (seconds(it.groupValues[1]) != null) return Move.Refuse(Line(Line.Key.NO_TIMED_MUTE))
+        }
+        reminder.matchEntire(text)?.let {
+            if (validTime(it.groupValues[1])) return Move.Refuse(Line(Line.Key.NO_REMINDER_TOMORROW))
+        }
+        removeAlarm.matchEntire(text)?.let {
+            if (validTime(it.groupValues[1])) return Move.Refuse(Line(Line.Key.CANCEL_ALARM_YOURSELF))
+        }
+        return null
+    }
+
+    private fun validTime(s: String) = clock(s) != null || spokenInt(s.removeSuffix(" o'clock")) in 1..12
+
+    // Only for whole requests. A duration must keep running across midnight and clock changes.
+    fun wakeTimer(text: String): Step? {
+        val duration = relative.matchEntire(text)?.groupValues?.get(1) ?: return null
+        return Step("do" to "timer", "seconds" to (seconds(duration) ?: return null), "for" to "")
+    }
 
     // An alarm step only carries a time and a label. A weekday cannot be
     // represented by putting it in the label and ringing at the next 7:00.
@@ -27,14 +58,32 @@ internal object ReflexTimes {
 
     private val forRecurrence = Regex(""" for (?:the |my )?(?:hourly|nightly|biweekly|fortnightly|quarterly|annually|biannually|recurring|repeating|everyday)$""")
 
-    fun read(text: String): Step? {
+    private const val DAY = "(?:mon|tues|wednes|thurs|fri|satur|sun)day"
+    // "On Monday" is one day, which no alarm can have. "On Mondays" and "every Monday" repeat.
+    private val weekly = Regex(" (?:(?:every|each) (day|weekday|workday|weekend|$DAY(?:(?:, | and |, and )$DAY)*)" +
+        "|(?:on )?(daily|weekdays|workdays|weekends|${DAY}s(?:(?:, | and |, and )${DAY}s)*)" +
+        "|(?:from )?(monday (?:to|through|till|until) friday))(?= |$)")
+
+    private fun days(words: String): Set<DayOfWeek> = when {
+        words == "day" || words == "daily" -> DayOfWeek.entries.toSet()
+        words.startsWith("week") && "end" in words -> setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY)
+        words.startsWith("week") || words.startsWith("work") || " friday" in words && "and" !in words && ',' !in words -> DayOfWeek.entries.take(5).toSet()
+        else -> DayOfWeek.entries.filter { it.name.lowercase() in words }.toSet()
+    }
+
+    fun read(said: String): Step? {
+        val alarmed = "alarm" in said || said.startsWith("wake me ")
+        val repeat = if (alarmed) weekly.findAll(said).singleOrNull() else null
+        val text = if (repeat == null) said else said.removeRange(repeat.range)
         // “For this evening” can be a schedule. “Named evening” is a label.
         if (forTimeOfDayLabel.containsMatchIn(text) || forRecurrence.containsMatchIn(text)) return null
-        if ("alarm" in text || text.startsWith("wake me ")) {
+        if (alarmed) {
             val m = alarm.matchEntire(text) ?: return null
             val label = m.groupValues[2]
             if (unclear.containsMatchIn(label) || schedule.containsMatchIn(label)) return null
-            return Step("do" to "alarm", "time" to (clock(m.groupValues[1]) ?: return null), "for" to label)
+            val time = clock(m.groupValues[1]) ?: return null
+            if (repeat == null) return Step("do" to "alarm", "time" to time, "for" to label)
+            return Step("do" to "alarm", "time" to time, "for" to label, "days" to days(repeat.groupValues.drop(1).first(String::isNotEmpty)).map { it.name.take(3).lowercase() })
         }
         if ("timer" !in text) return null
         cancel.matchEntire(text)?.let {
@@ -71,6 +120,7 @@ internal object ReflexTimes {
         }.flat.replace(dash, " ").replace("half an hour", "half hour")
             .replace("half a minute", "half minute").replace("a half hour", "half hour")
             .replace("a quarter of an hour", "quarter hour").replace("a quarter hour", "quarter hour")
+            .replace("three quarters of an hour", "45 minutes")
         var total = 0.0
         var previous = Int.MAX_VALUE
         while (rest.isNotEmpty()) {

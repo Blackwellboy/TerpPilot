@@ -34,7 +34,7 @@ private val subtract = Regex("subtract (.+) from (.+)")
 private val multiply = Regex("multiply (.+) by (.+)")
 private val divide = Regex("divide (.+) by (.+)")
 
-private fun amount(s: String): BigDecimal? {
+internal fun amount(s: String): BigDecimal? {
     val n = if (s.startsWith("-")) s.drop(1) else s.removePrefix("negative ")
     val value = if (decimal.matches(n)) n.toBigDecimal() else spokenInt(n)?.toBigDecimal() ?: return null
     return if (s != n) value.negate() else value
@@ -44,6 +44,7 @@ private fun amount(s: String): BigDecimal? {
 internal fun sumAnswer(s: String): String? {
     if (s.length > 160) return null
     val words = s.replaceFirst(question, "")
+    if (words.isEmpty()) return null
     val (first, sign, second) = when {
         words.startsWith("add ") -> {
             val m = addition.matchEntire(words) ?: return null

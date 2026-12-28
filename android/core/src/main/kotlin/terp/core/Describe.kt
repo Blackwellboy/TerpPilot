@@ -7,6 +7,8 @@ internal data class Seen(
     val key: Int, val pack: String, val app: String, val title: String, val url: String,
     val rows: List<Row>, val focus: Int?, val selection: String?, val dialog: List<String>?,
     val partial: Boolean, val width: Int, val height: Int,
+    /** Notifications of private apps, taken out before anything else sees them. */
+    val hidden: Int = 0,
 ) {
     fun row(id: Int?) = rows.firstOrNull { it.id == id }
     fun samePage(other: Seen?) = other != null && key == other.key && pack == other.pack &&
@@ -132,6 +134,7 @@ internal object Describe {
             s.dialog?.let { append("\nDialog ").append(it.joinToString(" ").cut(600).json) }
             s.selection?.let { append("\nSelected text ").append(it.cut((room / 6).coerceAtLeast(1)).json) }
             if (s.partial) append("\nOnly part of the screen could be read.")
+            if (s.hidden > 0) append("\nNotifications left out because they belong to private apps or don't say which app they are from: ${s.hidden}. Say so. Never guess what is in them.")
         }
         val omitted = "\n(Some controls are not listed.)"
         if (header.length + omitted.length > room) return Listing("(Screen omitted)".take(room.coerceAtLeast(0)), masked = true)

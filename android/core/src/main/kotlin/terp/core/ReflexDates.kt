@@ -1,7 +1,13 @@
 package terp.core
 
+import java.time.LocalDate
 import java.time.Month
+import java.time.MonthDay
 import java.time.Year
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+import java.time.temporal.IsoFields
+import java.util.Locale
 
 /** Leave leap day alone without a year. Do not silently roll a bad date into the next month. */
 internal object ReflexDates {
@@ -11,6 +17,7 @@ internal object ReflexDates {
     private val date = Regex("""\b(?:($day) (?:of )?($month)|($month) (?:the )?($day))(?:(?:, ?| (?:of |in )?)(\d{4}))?\b""")
     private val iso = Regex("""\b(\d{4})-(\d\d)-(\d\d)\b""")
     private val suffix = Regex("""(?<=\d)(?:st|nd|rd|th)$""")
+    private val numericDay = Regex("""\d{1,2}(?:st|nd|rd|th)?""")
     private val units = "first second third fourth fifth sixth seventh eighth ninth".split(" ")
 
     private fun number(text: String): Int {
@@ -18,8 +25,71 @@ internal object ReflexDates {
         val words = text.replace('-', ' ')
         val last = words.substringAfterLast(' ')
         val unit = units.indexOf(last) + 1
-        if (unit > 0) return (if (words.startsWith("twenty")) 20 else 30) + unit
+        if (unit > 0) return when (words.substringBeforeLast(' ', "")) {
+            "twenty" -> 20 + unit
+            "thirty" -> 30 + unit
+            else -> 0
+        }
         return spokenInt(words.replace(suffix, "")) ?: 0
+    }
+
+    private val ordinal = ("first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth " +
+        "sixteenth seventeenth eighteenth nineteenth twentieth").split(' ')
+    private val named = Regex("""(?:the )?(?:(.+?) (?:of )?($month)|($month) (?:the )?(.+?))(?:,? (\d{4}))?""")
+    private val holiday = Regex("""(easter(?: sunday)?|christmas(?: day)?|new year's day)(?: (\d{4}))?""")
+    private val weekday = Regex("what (?:day(?: of the week)?|weekday) (?:is (.+)|does (.+) fall on)")
+    private val countdown = Regex("(?:how many )?days (?:until|till|to) (.+)")
+    private val week = Regex("what week(?: number)? is it|what(?:'s| is) the week number|what week are we in")
+    private val current = Regex("what(?:'s| is) (?:the date(?: today| tomorrow)?|today's date)|what day is it(?: today)?|what day is (?:today|tomorrow)")
+    private val format = DateTimeFormatter.ofPattern("EEEE, d MMMM uuuu", Locale.ENGLISH)
+
+    fun read(s: String, today: LocalDate = LocalDate.now()): String? {
+        if (week.matches(s)) return "ISO week ${today[IsoFields.WEEK_OF_WEEK_BASED_YEAR]} of ${today[IsoFields.WEEK_BASED_YEAR]}."
+        if (current.matches(s)) return format.format(if (s.endsWith("tomorrow")) today.plusDays(1) else today)
+        val count = countdown.matchEntire(s)
+        val target = count?.groupValues?.get(1) ?: weekday.matchEntire(s)?.let { it.groupValues[1] + it.groupValues[2] } ?: return null
+        val special = holiday.matchEntire(target)
+        val date = if (special != null) {
+            val (name, year) = special.destructured
+            occurrence(today, year) { y ->
+                when {
+                    name.startsWith("easter") -> easter(y)
+                    name.startsWith("christmas") -> LocalDate.of(y, 12, 25)
+                    else -> LocalDate.of(y, 1, 1)
+                }
+            }
+        } else {
+            val (d, m, otherMonth, otherDay, year) = named.matchEntire(target)?.destructured ?: return null
+            val month = months.getValue(m + otherMonth)
+            val word = d + otherDay
+            if (word.first().isDigit() && !numericDay.matches(word)) return null
+            val n = ordinal.indexOf(word).takeIf { it >= 0 }?.plus(1) ?: number(word)
+            if (n !in 1..month.maxLength()) return null
+            val md = MonthDay.of(month, n)
+            occurrence(today, year) { y -> if (md.isValidYear(y)) md.atYear(y) else null }
+        } ?: return null
+        val name = (if (target.startsWith("easter")) "Western Easter, " else "") + format.format(date)
+        if (count == null) return name
+        val days = ChronoUnit.DAYS.between(today, date)
+        if (days < 0) return null
+        return "$days " + (if (days == 1L) "day" else "days") + " until $name."
+    }
+
+    private fun occurrence(today: LocalDate, year: String, date: (Int) -> LocalDate?): LocalDate? {
+        if (year.isNotEmpty()) return year.toInt().takeIf { it >= 1583 }?.let(date)
+        for (y in today.year..today.year + 8) date(y)?.takeUnless { it.isBefore(today) }?.let { return it }
+        return null
+    }
+
+    // Gregorian Easter (Meeus/Jones/Butcher).
+    private fun easter(y: Int): LocalDate {
+        val a = y % 19
+        val b = y / 100
+        val c = y % 100
+        val h = (19 * a + b - b / 4 - (b - (b + 8) / 25 + 1) / 3 + 15) % 30
+        val l = (32 + 2 * (b % 4) + 2 * (c / 4) - h - c % 4) % 7
+        val n = h + l - 7 * ((a + 11 * h + 22 * l) / 451) + 114
+        return LocalDate.of(y, n / 31, n % 31 + 1)
     }
 
     fun impossible(text: String): Boolean {

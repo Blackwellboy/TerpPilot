@@ -111,12 +111,12 @@ object Words {
     }
 
     // Keep every match here. Only the initial request may use the current default to break a tie.
-    private fun labels(key: String, apps: List<AppInfo>): List<AppInfo> {
-        val exact = apps.filter { compact(it.name) == key }
+    private fun labels(key: String, apps: List<AppInfo>, label: (AppInfo) -> String): List<AppInfo> {
+        val exact = apps.filter { compact(label(it)) == key }
         if (exact.isNotEmpty()) return exact
         // A unique one-word prefix ("Samsung Notes" -> "Notes", "My Files" -> "Files").
         return apps.filter {
-            val words = clean(it.name)
+            val words = clean(label(it))
             words.size >= 2 && compact(words.drop(1)) == key
         }
     }
@@ -124,7 +124,9 @@ object Words {
     /** A maker, package, or default selected from a tie must survive a later change of default. */
     internal fun launchName(spoken: String, selected: AppInfo, apps: List<AppInfo>): String {
         if (selected.pack.isBlank()) return selected.name
-        if (spoken.trim() == selected.pack || labels(compact(spoken), apps).singleOrNull() != selected) return selected.pack
+        val key = compact(spoken)
+        val named = labels(key, apps) { it.name }.ifEmpty { labels(key, apps.filter { it.other.isNotEmpty() }) { it.other } }
+        if (spoken.trim() == selected.pack || named.singleOrNull() != selected) return selected.pack
         return if (app(selected.name, apps) == selected) selected.name else selected.pack
     }
 
@@ -140,7 +142,12 @@ object Words {
         val byPack = apps.filter { it.pack == pack }
         // A package bound to a previous choice may have disappeared. Never retry it as speech.
         if (byPack.isNotEmpty() || packageName.matches(pack) && !siteName(pack, apps)) return byPack
-        val labels = labels(compact(name), apps)
+        // What stands on the phone counts first.
+        return named(name, apps) { it.name }.ifEmpty { named(name, apps.filter { it.other.isNotEmpty() }) { it.other } }
+    }
+
+    private fun named(name: String, apps: List<AppInfo>, label: (AppInfo) -> String): List<AppInfo> {
+        val labels = labels(compact(name), apps, label)
         if (labels.isNotEmpty()) return resolve(labels)
         // A spoken maker prefix ("Google Calculator", "Samsung Messages") matched against package segments.
         val parts = clean(name)
@@ -148,7 +155,7 @@ object Words {
             val maker = parts.first()
             if (maker.length >= 3 && maker !in genericSegments) {
                 val tail = compact(parts.drop(1))
-                val byMaker = apps.filter { compact(it.name) == tail && maker in packSegments(it.pack) }
+                val byMaker = apps.filter { compact(label(it)) == tail && maker in packSegments(it.pack) }
                 if (byMaker.isNotEmpty()) return resolve(byMaker)
             }
         }
@@ -166,7 +173,7 @@ object Words {
         val hit = hits.singleOrNull()
         val label = hit?.name ?: raw
         val pack = hit?.pack ?: if ('.' in raw && ' ' !in raw) raw else ""
-        val covered = hits.any { Vaults.app(it.pack, it.name) || lockedSpace.containsMatchIn(joined(it.name)) } ||
+        val covered = hits.any { app -> listOf(app.name, app.other).any { Vaults.app(app.pack, it) || lockedSpace.containsMatchIn(joined(it)) } } ||
             Vaults.app(pack, label) || lockedSpace.containsMatchIn(joined(label))
         if (!covered) return null
         return if (hit == null && '.' in raw && ' ' !in raw) Line(Line.Key.OPEN_THAT_APP_YOURSELF)

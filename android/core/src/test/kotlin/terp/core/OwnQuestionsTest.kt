@@ -126,6 +126,18 @@ class OwnQuestionsTest {
         }
     }
 
+    @Test fun theTorchOnOrOff() = runBlocking {
+        val on = listOf("on", "تشغيل", "tændt", "an", "encendida", "allumée", "चालू", "dinyalakan", "accesa", "オン", "켜 줘", "på", "aan", "włączona", "ligada", "включить", "açık", "увімкнути", "bật", "打开")
+        val off = listOf("off", "إطفاء", "slukket", "aus", "apagada", "éteinte", "बंद", "dimatikan", "spenta", "オフ", "꺼 줘", "av", "uit", "wyłączona", "desligada", "выключить", "kapalı", "вимкнути", "tắt", "关闭")
+        for ((words, act) in listOf(on to "flashlight on", off to "flashlight off")) for (word in words) {
+            val talk = Talk(which)
+            assertEquals(Status.ASK, talk.say("torch").status)
+            assertEquals(word, Status.DONE, talk.say(word).status)
+            assertEquals(word, listOf(act), talk.phone.served.map { it.string("act") })
+        }
+        Talk(which).let { it.say("on"); assertEquals(emptyList<Step>(), it.phone.served) }
+    }
+
     @Test fun goOnAsItIsQuoted() {
         for (said in listOf("go on", "تابع", "fortsæt", "weiter", "sigue", "continuez", "जारी रखें", "lanjutkan", "vai avanti", "続けて", "계속해 주세요", "fortsett",
             "ga verder", "kontynuuj", "pode continuar", "продолжайте", "fortsätt", "devam edin", "продовжуйте", "tiếp tục", "继续")) assertEquals(said, Later.Kind.GO_ON, Later.kind(said))

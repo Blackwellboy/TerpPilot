@@ -135,7 +135,8 @@ interface Screen {
     val text: String get() = rows.joinToString("\n") { it.label + "\n" + it.value }
 }
 
-data class AppInfo(val name: String, val pack: String, val preferred: Boolean = false)
+/** [name]: as it stands on the phone. [other]: the same in the language of TerpPilot, if that is another one. */
+data class AppInfo(val name: String, val pack: String, val preferred: Boolean = false, val other: String = "")
 
 /** Everything beyond the window in front. */
 interface Phone {

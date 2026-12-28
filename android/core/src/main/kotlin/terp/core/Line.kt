@@ -32,6 +32,26 @@ data class Line(val key: Template, val args: List<Any> = emptyList()) {
         override fun toString(): String = value.format(DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT))
     }
 
+    /** How long a timer runs: "1 hour, 5 minutes". */
+    data class Length(val seconds: Int) : Argument {
+        /** Hours, minutes and seconds, without those that are 0. */
+        val parts: List<Pair<Int, String>> get() = listOf(seconds / 3600 to "hour", seconds / 60 % 60 to "minute", seconds % 60 to "second").filter { it.first > 0 }
+        override fun toString(): String = parts.joinToString(", ") { (n, unit) -> "$n $unit" + if (n == 1) "" else "s" }
+    }
+
+    data class Day(val value: java.time.DayOfWeek) : Argument {
+        override fun toString(): String = value.getDisplayName(java.time.format.TextStyle.FULL, Locale.ENGLISH)
+    }
+
+    /** An alarm that repeats: "07:10 (Mon, Fri)". */
+    data class Weekly(val time: LocalTime, val days: Set<java.time.DayOfWeek>) : Argument {
+        override fun toString(): String = "${Time(time)} (${Days(days)})"
+    }
+
+    data class Days(val value: Set<java.time.DayOfWeek>) : Argument {
+        override fun toString(): String = value.sorted().joinToString(", ") { it.getDisplayName(java.time.format.TextStyle.SHORT, Locale.ENGLISH) }
+    }
+
     interface Template {
         val name: String
         val english: String
@@ -176,6 +196,14 @@ data class Line(val key: Template, val args: List<Any> = emptyList()) {
         PAGE_STORAGE("storage"),
         PAGE_SECURITY("security"),
         PAGE_DEFAULT_APPS("default apps"),
+        PAGE_ABOUT("about phone"),
+        PAGE_DATE("date and time"),
+        PAGE_LANGUAGE("language"),
+        PAGE_KEYBOARD("keyboard"),
+        PAGE_PRIVACY("privacy"),
+        PAGE_NETWORK("network"),
+        PAGE_DATA("data usage"),
+        PAGE_ACCOUNTS("accounts"),
 
         // Steps (progress and history)
         STEP_TRIED("Tried, not confirmed: %1\$s", "s"),
@@ -424,7 +452,28 @@ data class Line(val key: Template, val args: List<Any> = emptyList()) {
         BRAIN_NO_ANSWER("The model gave no answer, so try asking another way."),
         BRAIN_REFUSED("The model turned that down, so try asking another way."),
         BRAIN_THOUGHTS_SEPARATE("Choose a model that keeps its thoughts separate from its answer."),
-        BRAIN_UNFINISHED("The model did not finish its answer, so try again.");
+        BRAIN_UNFINISHED("The model did not finish its answer, so try again."),
+
+        // Notifications, clocks elsewhere, and what a short request cannot do
+        SHADE_FAILED("I could not read the notifications."),
+        SHADE_EMPTY("I see no notifications I can read."),
+        SHADE_NO_MESSAGES("I see no matching messages."),
+        SHADE_PREVIEW("%1\$s on %2\$s. %3\$s", "sss"),
+        SHADE_TITLE("%1\$s on %2\$s.", "ss"),
+        SHADE_HIDDEN("One notification with hidden text."),
+        SHADE_CODE("One hidden code."),
+        SHADE_PRIVATE("%1\$d from private apps.", "d", "%1\$d from a private app."),
+        SHADE_MORE("And %1\$d more.", "d", "And %1\$d more."),
+        TIME_IN("It is %1\$s in %2\$s.", "ss"),
+        TIME_IN_DAY("It is %1\$s in %2\$s, %3\$s.", "sss"),
+        WHICH_CITY("Which city or region do you mean?"),
+        CUP_BOTH("%1\$s for a metric cup. %2\$s for a US cup.", "ss"),
+        WEEKEND_ALARM("Saturday or Sunday? Choose the day and time in Clock. I can set the time, but not the day."),
+        SWITCH_OFF_WHAT("What would you like me to switch off?"),
+        TORCH_WHICH("Do you want the torch on or off?"),
+        NO_TIMED_MUTE("I can mute or unmute the sound, but I cannot unmute it automatically."),
+        NO_REMINDER_TOMORROW("I cannot schedule a reminder for tomorrow. I can set a timer, or an alarm for a time of day."),
+        CANCEL_ALARM_YOURSELF("Please cancel that alarm in Clock. I cannot safely choose an alarm to cancel.");
 
         val resource: String get() = "core_" + name.lowercase(Locale.ROOT)
     }

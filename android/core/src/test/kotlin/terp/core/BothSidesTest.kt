@@ -11,11 +11,30 @@ class BothSidesTest {
     private val click = Step("do" to "click", "id" to 1)
     private fun only(move: Move?) = (move as Move.Do).steps.single()
 
+    @Test fun `a name in the phone's other language is bound like any other`() {
+        val here = AppInfo("Rechner", "org.alpha.calc", other = "Calculator")
+        val there = AppInfo("Rechner", "org.beta.calc", other = "Calculator")
+        val single = only(Reflexes.read("open Calculator", null, listOf(here))).string("app")!!
+        assertEquals(here, Words.app(single, listOf(here)))
+        val picked = only(Reflexes.read("open Alpha Calculator", null, listOf(here, there))).string("app")!!
+        assertEquals(here.pack, picked)
+        assertNull(Words.app(picked, listOf(there)))
+        val choice = Reflexes.appChoice("open Calculator", listOf(here, there))!!
+        assertEquals(here.pack, choice.answer("the Alpha one", listOf(there, here))?.steps?.single()?.string("app"))
+        assertNull(choice.answer("Alpha", listOf(there)))
+    }
+
     @Test fun `an app can be named after its site, but a lost package is never looked up as a name`() {
         val booking = AppInfo("Booking.com", "com.booking")
         assertEquals(booking, Words.app("booking.com", listOf(booking)))
         assertEquals("open", only(Reflexes.read("switch to Booking.com", null, listOf(booking))).act)
         for (name in listOf("com.booking", "com booking", "Com.Booking")) assertNull(name, Words.app("com.booking", listOf(AppInfo(name, "org.example.other"))))
+    }
+
+    @Test fun `a repeating alarm keeps its days and no time of day becomes its name`() {
+        assertEquals(listOf("mon", "tue", "wed", "thu", "fri"), only(Reflexes.read("set an alarm for 7 am on weekdays", null, emptyList())).strings("days"))
+        for (words in listOf("set an alarm for 7 am every day for the morning", "set an alarm for 7 am for this evening every day", "set an alarm for 7 am every day for nightly"))
+            assertNull(words, Reflexes.read(words, null, emptyList()))
     }
 
     @Test fun `a choice is told by its name, and a recorder does not claim to record`() = runBlocking {

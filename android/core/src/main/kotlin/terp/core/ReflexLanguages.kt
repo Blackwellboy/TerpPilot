@@ -13,6 +13,7 @@ internal object ReflexLanguages {
             "que horas são(?: agora)?|que horas sao|que hora é|" +
             "che (?:ora è|ore sono)(?: adesso)?|dimmi l'ora"
     )
+    private val timeIn = Regex("(?:${time.pattern}) (?:in|en|à|em|a) (.+)")
     // These commands have always given just the time to the planner.
     private fun now(): Move.Tell {
         val time = Line.Time(LocalTime.now())
@@ -151,6 +152,7 @@ internal object ReflexLanguages {
     private fun original(s: String, apps: List<AppInfo>): Move? {
         if (stop.matches(s)) return Move.Stop
         if (time.matches(s)) return now()
+        timeIn.matchEntire(s)?.let { return ReflexWorldTime.local(it.groupValues[1]) }
         fixed.firstOrNull { it.first.matches(s) }?.let { return it.second }
         ReflexAmounts.read(s)?.let { return it }
         if (apps.isEmpty()) return null

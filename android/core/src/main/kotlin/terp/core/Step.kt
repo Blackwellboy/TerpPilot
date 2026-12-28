@@ -30,6 +30,13 @@ class Step(val raw: JsonObject) {
         else -> emptyList()
     }
 
+    /** On which days it repeats: none if it says nothing about them, null if something there is no day. */
+    val days: Set<java.time.DayOfWeek>? get() {
+        val all = raw["days"] ?: return emptySet()
+        val found = strings("days").mapNotNull { name -> java.time.DayOfWeek.entries.find { name.trim().length > 2 && it.name.startsWith(name.trim().uppercase().take(3)) } }
+        return found.toSet().takeIf { found.size == (all as? JsonArray)?.size }
+    }
+
     override fun toString() = raw.toString()
     override fun equals(other: Any?) = other is Step && other.raw == raw
     override fun hashCode() = raw.hashCode()

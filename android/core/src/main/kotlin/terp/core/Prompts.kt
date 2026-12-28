@@ -26,7 +26,7 @@ object Prompts {
         {"do":"swipe","from":[500,800],"to":[500,200],"on":"the map"}
         {"do":"phone","act":"volume","to":30} also brightness with to, louder, quieter, mute, unmute, play, pause, next, previous, flashlight on, flashlight off, brighter, darker, do not disturb on, do not disturb off, screenshot, lock, battery.
         {"do":"timer","minutes":10} or seconds. {"do":"timer","cancel":"pasta"}
-        {"do":"alarm","time":"07:30"} rings once at the next 07:30. No other dates.
+        {"do":"alarm","time":"07:30"} rings once at the next 07:30. "days":["mon","fri"] repeats it every week. No other dates.
         Add "for":"pasta" to a timer or alarm only if the user gave it that name.
         {"do":"remember","note":"..."} or {"do":"forget","note":"..."}
         {"do":"routine","name":"leaving home","goals":["open Maps","play music"]}
@@ -43,7 +43,8 @@ object Prompts {
         {"do":"event","title":"Dentist","start":"2026-12-30T15:00","end":"2026-12-30T16:00","place":"..."} opens a form.
         {"do":"message","to":"name or number","text":"..."} drafts only. To send, look and use Send. Never claim sent on a draft.
         {"do":"dial","number":"..."} opens the dialler only.
-        {"do":"settings","page":"wifi"} also bluetooth, battery, display, sound, apps, location, accessibility, notifications, storage or "" for all.
+        {"do":"settings","page":"wifi"} also bluetooth, battery, display, sound, apps, location, accessibility, notifications, storage,
+        about phone, date and time, language, keyboard, privacy, network, data usage, accounts or "" for all.
 
         Otherwise finish every reply with exactly one ending.
         {"do":"look"} read the updated screen.

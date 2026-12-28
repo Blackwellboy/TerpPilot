@@ -67,7 +67,19 @@ internal object Answers {
     fun phoneLevel(said: String) = ((volume(said) { Reflexes.read(it, null, emptyList()) } as? Move.Do)?.steps?.singleOrNull())?.int("to")
     private val sounds = setOf("volume", "louder", "quieter", "mute", "unmute")
 
+    private val on = list("on|turn it on|switch it on|an|einschalten|anmachen|mach sie an|encendida|encender|enciéndela|allumée|allumer|allume-la|" +
+        "ligada|ligar|liga|ligue|accesa|accendi|accendila|accendere|aan|zet hem aan|włączona|włącz|włącz ją|włączyć|på|tændt|tænd|slå til|slå på|sätt på|skru på|" +
+        "açık|aç|включить|включи|включите|увімкнути|увімкни|увімкніть|オン|オンにして|つけて|켜|켜줘|켜 줘|켜 주세요|打开|打開|开|開|تشغيل|تشغيله|شغله|شغّله|" +
+        "चालू|चालू करो|चालू करें|चालू करनी है|dinyalakan|nyalakan|hidupkan|bật|bật lên").toSet()
+    private val off = list("off|turn it off|switch it off|aus|ausschalten|ausmachen|mach sie aus|apagada|apagar|apágala|éteinte|éteindre|éteins-la|" +
+        "desligada|desligar|desliga|desligue|spenta|spegni|spegnila|spegnere|uit|zet hem uit|wyłączona|wyłącz|wyłącz ją|wyłączyć|av|slukket|sluk|slå fra|slå av|stäng av|skru av|" +
+        "kapalı|kapat|выключить|выключи|выключите|вимкнути|вимкни|вимкніть|オフ|オフにして|消して|꺼|꺼줘|꺼 줘|꺼 주세요|关闭|關閉|关|關|إطفاء|إطفاءه|إطفاؤه|أطفئه|" +
+        "बंद|बंद करो|बंद करें|बंद करनी है|dimatikan|matikan|tắt|tắt đi").toSet()
     private val courtesy = Regex("[ ,،、.!。！।]+$")
+
+    /** "Do you want the torch on or off?" */
+    fun switched(said: String): Boolean? = plain(said).replace(courtesy, "").let { if (it in on) true else if (it in off) false else null }
+
     private const val NUMBER = "nummer|número|numéro|numero|numer|номер|nomor|số|رقم|الرقم|नंबर|numara|번호|番号|编号|編號"
     private val around = Regex("^(?:$ARTICLE(?:$NUMBER) ?|第)|(?: ?(?:번|番|号|號|个|個)| (?:$NUMBER))$")
     private val counts = listOf(ReflexNumbers.german, ReflexNumbers.spanish, ReflexNumbers.french, ReflexNumbers.portuguese, ReflexNumbers.italian)

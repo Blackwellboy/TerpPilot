@@ -30,8 +30,12 @@ Short requests need no model and no waiting. Rules read them, on the phone itsel
 | --- | --- |
 | Get around | "go back", "go home", "show my recent apps", "scroll to the top" |
 | Sound, screen, light | "volume to 30 percent", "dim the screen", "turn on the flashlight", "put my phone on vibrate" |
-| Timers and alarms | "set a ten minute timer for pasta", "wake me at 7:30 am" |
+| Timers and alarms | "set a ten minute timer for pasta", "wake me at 7:30 am", "set an alarm for 7 am on weekdays" |
 | Quick answers | "what time is it", "what's 17 times 23", "how much battery do I have left" |
+| Other places and dates | "what time is it in Tokyo?", "how many days until 3 May?" |
+| Measures and bills | "one cup in millilitres", "split a hundred between four" |
+| The phone itself | "when is my next alarm?", "is Bluetooth on?", "how much time is left on my timer?" |
+| Notifications | "read my notifications", "any new messages?" |
 | Open something | "open Maps", "open Bluetooth settings", "open example dot org" |
 | Search and music | "search YouTube for jazz", "directions to Central Station", "play jazz on Spotify", "next song" |
 | What is on the screen | "press Save", "turn on weekly reminders", "put Mia in the name box", "show numbers" |
@@ -42,6 +46,8 @@ Short requests need no model and no waiting. Rules read them, on the phone itsel
 **It asks for the same yes.** The rules only write down a step, such as "press the button with number 12". That goes through `Gate.kt` like a step from a model, so "press Send" still asks. Before an email draft or a new contact opens, you'll see the details and be asked too.
 
 **English knows the most.** The other 20 languages have the everyday ones: back, home, scrolling, volume, timers, alarms, the time, sums and opening an app.
+
+**Reading notifications needs no model either.** On an unlocked phone it opens the panel, reads up to five recent previews and goes back. It skips private apps, hides codes it recognises, and never presses Reply or Clear. The answer is for the phone alone, including any speech.
 
 ## Before you say yes
 
@@ -94,6 +100,8 @@ An address without encryption only works in your own network, and a key only goe
 | `Screen.kt`, `Step.kt` | What a screen and a step look like. The app fills them in |
 | `Reflex.kt` | Short requests. Start here for those |
 | `ReflexTimes.kt`, `ReflexDates.kt`, `ReflexSums.kt` | Timers and alarms, dates that don't exist, sums |
+| `ReflexWorldTime.kt`, `ReflexMeasures.kt` | Clocks elsewhere, conversions and splitting a bill |
+| `Shade.kt` | Reading the previews of notifications on the phone |
 | `ReflexApps.kt`, `ReflexPlaces.kt`, `ReflexForms.kt` | Music, camera, mail and contacts. Addresses and searches. Drafts, boxes and switches |
 | `ReflexLanguages.kt`, `ReflexAmounts.kt`, `ReflexNumbers.kt` | The same in German, Spanish, French, Portuguese and Italian |
 | `ReflexWords.kt`, `ReflexWordsTable.kt` | And in 15 more languages |
@@ -123,7 +131,7 @@ It looks for private words, builds `core` and runs its tests. The first run down
 
 ## What comes next
 
-1. The rest of `core/`, a part at a time: more answers without one, and the conversation itself.
+1. The rest of `core/`, a part at a time: the conversation itself.
 2. The app itself, once it has proved itself on a real phone.
 
 Google Play doesn't allow an app that plans and acts by itself through Accessibility. So it will be an APK to download here.

@@ -554,7 +554,7 @@ class GalaxyRequestsTest {
             assertEquals(phrase, Move.Do(listOf(Step("do" to "settings", "page" to page))),
                 Reflexes.read(phrase, null, emptyList()))
         }
-        for (trap in listOf("open Device care", "open battery settings", "turn on power saving",
+        for (trap in listOf("open Device care", "turn on power saving",
             "open Security and privacy settings and turn off Auto Blocker")) {
             assertNull(trap, Reflexes.read(trap, null, emptyList()))
         }

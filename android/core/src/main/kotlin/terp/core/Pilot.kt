@@ -20,6 +20,7 @@ class Pilot(
     private val emit: (Event) -> Unit = {},
     private val now: () -> Long = System::currentTimeMillis,
     private val says: (Line) -> String = Line::toString,
+    private val closed: Closed? = null,
 ) {
     private val running = AtomicReference<Job?>()
     // Talk is supplied by the caller and can be replayed. A cancelled question
@@ -87,7 +88,7 @@ class Pilot(
     private fun finishRun(request: Request, outcome: Outcome): Outcome {
         val done = request.later.end(outcome, says)
         request.later.leftover?.let { tail ->
-            if (done.localOnly) return done.copy(english = (outcome.english + " " + tail).trim())
+            if (done.localOnly) return done.copy(english = (outcome.english + " " + tail).trim(), speakHere = false)
             englishSay = (englishSay + " " + tail.toString()).trim()
         }
         return done
@@ -119,7 +120,7 @@ class Pilot(
         if (metadataOnly) return@runInterruptible Window(s, null)
         s.readAll()
         checkPrivacy(s)
-        Window(s, Seen.read(s, phone.width, phone.height))
+        Window(s, Seen.read(s, phone.width, phone.height).let { if (closed == null) it else Shade.veiled(it, closed, phone::apps) })
     }
 
     private inner class Request(val goal: String, talk: List<String>) {
@@ -277,6 +278,7 @@ class Pilot(
             return when (last.key) {
                 Line.Key.CLARIFY_VOLUME -> if (!Answers.phoneVolume(goal)) null
                     else Gate.numberAmount(last.goal)?.takeIf { it in 0..100 }?.let { phone("volume", "to" to it) }
+                Line.Key.TORCH_WHICH -> Answers.switched(goal)?.let { phone(if (it) "flashlight on" else "flashlight off") }
                 // Only the name of a control. "No" and "Back" stay what they are, "none" is no name, and "open Maps" opens Maps, whatever a page calls its buttons.
                 Line.Key.CLARIFY_WHICH_ONE -> if (shows.containsMatchIn(last.goal) || Trust.answer(goal) != null || noName.matches(goal.trim()) ||
                     Reflexes.read(goal, null, runInterruptible { phone.apps() }) != null) null
@@ -312,6 +314,10 @@ class Pilot(
                     move.line?.let { addResult(it) }
                     return localResult()
                 }
+            }
+            Shade.answer(goal, phone, closed, says)?.let {
+                englishSay = ""
+                return it.copy(ms = now() - began)
             }
             Reflexes.clarificationLine(goal)?.let { return finish(Status.ASK, it) }
             val item = findItem.matchEntire(request) ?: chooseItem.matchEntire(request)
@@ -375,6 +381,7 @@ class Pilot(
                     move.line?.takeIf { it.key in questions }?.let { return finish(Status.ASK, it) }
                     addReply(Services.Reply(move.words, move.line))
                 }
+                is Move.State -> addReply(services.reply(Step("do" to "state", "kind" to move.name), look().screen))
                 Move.Numbers, is Move.Which -> {
                     val page = shown ?: look().seen ?: throw Trouble(Line(Line.Key.CANNOT_READ_SCREEN))
                     val rows = if (move is Move.Which) move.rows else page.rows.filter {
@@ -717,7 +724,7 @@ class Pilot(
             val new = w.seen ?: return false
             if (old == null || row == null || step.act in gestures) return false
             agreed?.let { return it.asked?.deed !in priced && Countdown.goesOn(old, new, ms) && question(step, w) == it }
-            return old.samePage(new) && !new.partial && old.focus == new.focus && old.selection == new.selection &&
+            return old.samePage(new) && !new.partial && old.focus == new.focus && old.selection == new.selection && old.hidden == new.hidden &&
                 new.row(row.id)?.let { Countdown.same(row, it, ms) } == true && besideTheSame(old, new, row, ms) && question(step, w) == null
         }
 
@@ -879,7 +886,7 @@ class Pilot(
                     "open" -> if (phone.open(step.need("app")).pack in files) usedFiles = true
                     "go" -> {
                         val url = step.need("url")
-                        if (!usedModel && ReflexApps.searchApp(url) != null) addReply(services.reply(step, s))
+                        if (!usedModel && !step.bool("address") && ReflexApps.searchApp(url) != null) addReply(services.reply(step, s))
                         else phone.go(url)
                     }
                     "mark" -> emit(Event.Mark(row!!.box, row.name.cut(60)))
@@ -1097,7 +1104,7 @@ class Pilot(
             known.add(page.known())
             val listing = Describe.list(page, later.request, model.room)
             ids = listing.ids
-            if (wantPhoto && model.sees && !listing.masked && page.rows.none { it.secret } && !page.partial) {
+            if (wantPhoto && model.sees && !listing.masked && page.rows.none { it.secret } && !page.partial && page.hidden == 0) {
                 picture = w.screen?.picture()?.copyOf()
                 if (picture != null && page != look().seen) throw Trouble(changedLine)
             }
@@ -1361,7 +1368,7 @@ class Pilot(
                 val goals = raw["goals"] as? JsonArray ?: invalid()
                 if (goals.isEmpty() || goals.size != strings("goals").size || strings("goals").any { it.isBlank() }) invalid()
             }
-            "alarm" -> need("time")
+            "alarm" -> { need("time"); days ?: invalid() }
             "timer" -> if ("cancel" !in raw && int("seconds") == null && double("minutes") == null) invalid()
             "key" -> PhoneKey.of(need("keys")) ?: invalid()
             "set" -> need("value", true)
@@ -1439,7 +1446,7 @@ class Pilot(
             val word = positionRequest.matchEntire(goal.flat.removeSuffix("."))?.groupValues?.get(1) ?: return null
             return (positions.indexOfFirst { it.matches(word.lowercase()) } + 1).takeIf { it > 0 }
         }
-        val questions = setOf(Line.Key.CLARIFY_VOLUME)
+        val questions = setOf(Line.Key.CLARIFY_VOLUME, Line.Key.TORCH_WHICH, Line.Key.WHICH_CITY, Line.Key.SWITCH_OFF_WHAT)
         val shows = Regex("""\b(?:show|find)\b""", RegexOption.IGNORE_CASE)
         /** Answers to "Which one?" that name nothing, although a button can be called so. */
         val noName = Regex("""(?:ok|okay|none|none of (?:them|those|these)|nothing|neither|any|anything|never ?mind|both|all(?: of (?:them|those|these))?|either)[.!]?""", RegexOption.IGNORE_CASE)

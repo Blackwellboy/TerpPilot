@@ -24,6 +24,7 @@ sealed interface Move {
     }
     /** Several have that name: show numbers. */
     data class Which(val rows: List<Row>) : Move
+    enum class State : Move { NEXT_ALARM, BLUETOOTH, TIMER_LEFT }
     data object Numbers : Move
     data object Undo : Move
     data object Stop : Move
@@ -77,10 +78,13 @@ object Reflexes {
         "lock (?:my|the|this) (?:phone|screen|device)" to phone("lock"),
         "(?:(?:turn|switch) (?:on $QUIET|$QUIET on)|enable $QUIET)(?: right now)?" to phone("do not disturb on"),
         "(?:(?:turn|switch) (?:off $QUIET|$QUIET off)|disable $QUIET)(?: right now)?" to phone("do not disturb off"),
-        "(?:(?:check|show(?: me)?|tell me) )?(?:$BATTERY(?: (?:level|percentage|status|left|remaining|charge))?|(?:my |the )?remaining battery)" to phone("battery"),
+        "(?:(?:check|show(?: me)?|tell me) )?(?:$BATTERY(?: (?:level|percent|percentage|status|left|remaining|charge))?|(?:my |the )?remaining battery)" to phone("battery"),
         "what(?:'s| is) $BATTERY(?: (?:level|percentage|status|charge))?(?: at)?|what percent(?:age)? is $BATTERY(?: at)?" to phone("battery"),
         "how much (?:battery|charge) (?:is (?:there )?(?:left|remaining)|(?:do i have|have i got|does my phone have)(?: left| remaining)?)|how much battery" to phone("battery"),
         "tell me how much (?:battery|charge) i have(?: left| remaining)?" to phone("battery"),
+        "(?:when|what(?: time)?)(?:'s| is) (?:my |the )?next alarm" to Move.State.NEXT_ALARM,
+        "is (?:my )?bluetooth (?:on|off|enabled|disabled)" to Move.State.BLUETOOTH,
+        "how (?:long|much time) (?:is )?(?:left|remaining) on (?:my|the|this) timer" to Move.State.TIMER_LEFT,
         "(?:scroll |go )?(?:all the way |back )?(?:up )?to (?:the )?(?:very )?top(?: of (?:the|this) (?:page|list|screen))?|(?:scroll|go) all the way up" to scroll("top"),
         "(?:scroll |go )?(?:all the way )?(?:down )?to (?:the )?(?:very )?bottom(?: of (?:the|this) (?:page|list|screen))?|(?:scroll|go) all the way down" to scroll("bottom"),
         "scroll$BIT|(?:scroll|page|go)(?: back)? down$BIT|scroll$BIT down" to scroll("down"),
@@ -89,6 +93,8 @@ object Reflexes {
         "scroll right$BIT" to scroll("right"),
         "(?:(?:turn|put|bump) (?:$VOLUME|it) up|(?:turn|pump|bump) up $VOLUME|(?:raise|increase) $VOLUME|volume up|(?:make (?:it|$VOLUME) $LITTLE)?louder)$CHANGE" to phone("louder"),
         "(?:(?:turn|put|bring) (?:$VOLUME|it) down|(?:turn|bring) down $VOLUME|(?:lower|reduce|decrease) $VOLUME|volume down|(?:make (?:it|$VOLUME) $LITTLE)?(?:quieter|softer))$CHANGE" to phone("quieter"),
+        "a (?:bit|little(?: bit)?) louder" to phone("louder"),
+        "a (?:bit|little(?: bit)?) (?:quieter|softer)" to phone("quieter"),
         "mute(?: (?:it|$VOLUME|the phone))?" to phone("mute"),
         "unmute(?: (?:it|$VOLUME|the phone))?" to phone("unmute"),
         "(?:put|set|switch) $RINGER_TARGET (?:on|to) vibrate(?: mode)?|switch to vibrate(?: mode)?|(?:(?:turn|switch) on |enable )?vibrate mode" to phone("vibrate"),
@@ -98,6 +104,8 @@ object Reflexes {
         "(?:turn $LIGHT down|(?:turn|bring) down $LIGHT|(?:lower|decrease|reduce) $LIGHT|brightness down|(?:make (?:it|$DISPLAY) $LITTLE)?(?:darker|dimmer)|(?:darken|dim) $DISPLAY)$CHANGE" to phone("darker"),
         "(?:(?:turn|switch|put) )?$TORCH on|(?:turn|switch|put) on $TORCH|enable $TORCH" to phone("flashlight on"),
         "(?:(?:turn|switch|shut) )?$TORCH off|(?:turn|switch|shut) off $TORCH|disable $TORCH" to phone("flashlight off"),
+        "(?:turn|switch) (?:$TORCH on|on $TORCH) again" to phone("flashlight on"),
+        "(?:turn|switch) (?:$TORCH off|off $TORCH) again" to phone("flashlight off"),
         "(?:play|resume|unpause)$MUSIC|start (?:the )?music" to phone("play"),
         "pause$MUSIC|stop (?:the |my )?(?:music|song|track|playback)" to phone("pause"),
         "(?:next|skip)(?: (?:to the |this |the )?(?:next )?(?:song|track))|skip(?: this| this one)?" to phone("next"),
@@ -113,7 +121,7 @@ object Reflexes {
     )
     private val level = Regex("(?:(?:set|turn|put|change) )?($VOLUME|$LIGHT) (?:(?:(?:up|down|back) )?(?:to|at) )?([a-z0-9 -]+?)(?: ?%| per ?cent)?")
     private val settings = Regex("$SHOW (?:the |my )?(.+?)(?: settings| in settings)")
-    private val directPage = Regex("$SHOW (?:the |my )?(battery saver|power saving(?: mode)?|sounds? (?:and|&) vibration|default apps)")
+    private val directPage = Regex("$SHOW (?:the |my )?(battery saver|power saving(?: mode)?|sounds? (?:and|&) vibration|default apps|about (?:(?:this |my )?phone|(?:this |my )?device))")
     private val where = Regex("where (?:do|can) i change (?:the |my )?(.+?)\\? (?:take me there|show me)")
     private fun settingsTopic(s: String) = (settings.matchEntire(s) ?: directPage.matchEntire(s) ?: where.matchEntire(s))?.groupValues?.get(1)
     private fun settingsPage(raw: String): String? {
@@ -125,8 +133,13 @@ object Reflexes {
             "sound", "sound and vibration", "sound & vibration", "sounds and vibration", "sounds & vibration" -> "sound"
             "security", "security and privacy" -> "security"
             "default apps" -> "default apps"
+            "about phone", "about this phone", "about my phone", "about device", "about this device", "about my device" -> "about phone"
+            "date", "time", "date and time", "date & time" -> "date and time"
+            "language", "languages" -> "language"
+            "network", "network and internet", "network & internet", "internet" -> "network"
+            "account", "accounts" -> "accounts"
             "notification", "notifications" -> "notifications"
-            "bluetooth", "display", "apps", "location", "accessibility", "storage" -> topic
+            "battery", "bluetooth", "display", "apps", "location", "accessibility", "storage", "keyboard", "privacy", "data usage" -> topic
             else -> null
         }
     }
@@ -220,6 +233,10 @@ object Reflexes {
         ReflexApps.read(literal, request)?.let { return Move.Do(listOf(it)) }
         if (ReflexApps.unknownPlayer(literal)) return Move.Tell(Line(Line.Key.UNKNOWN_MUSIC_APP))
         if (time.matches(s)) return Move.Tell(Line(Line.Key.TIME_IS, Line.Time(LocalTime.now())))
+        ReflexWorldTime.read(s)?.let { return it }
+        ReflexDates.read(s)?.let { return Move.Tell(it) }
+        ReflexTimes.guidance(s)?.let { return it }
+        ReflexMeasures.read(s)?.let { return it }
         level.matchEntire(s)?.let {
             val name = if (it.groupValues[1].endsWith("brightness")) "brightness" else "volume"
             val n = when (val value = it.groupValues[2]) {
@@ -231,7 +248,7 @@ object Reflexes {
                 return Move.Tell(Line(Line.Key.CLARIFY_VOLUME))
             if (n != null) return move("phone", "act" to name, "to" to n)
         }
-        ReflexTimes.read(s)?.let { return Move.Do(listOf(it)) }
+        (ReflexTimes.wakeTimer(s) ?: ReflexTimes.read(s))?.let { return Move.Do(listOf(it)) }
         sumAnswer(s)?.let {
             return if (it.startsWith("About ")) Move.Tell(Line(Line.Key.ABOUT_NUMBER, it.removePrefix("About "))) else Move.Tell(it)
         }
@@ -275,7 +292,10 @@ object Reflexes {
         // Keep explicit web addresses and ordinary "open" or "go to" requests intact.
         val byPackage = s.startsWith("launch ") && packageId.matches(raw)
         if (!byPackage && !s.startsWith("switch") && !s.startsWith("start") && apps.none { it.pack == raw }) {
-            ReflexPlaces.site(raw)?.let { return move("go", "url" to it) }
+            ReflexPlaces.site(raw)?.let {
+                if (ReflexApps.searchApp(it) != null) return move("go", "url" to it, "address" to true)
+                return move("go", "url" to it)
+            }
         }
         val (spoken, hits) = launchMatches(text, s, apps) ?: return null
         if (hits.isNotEmpty()) {

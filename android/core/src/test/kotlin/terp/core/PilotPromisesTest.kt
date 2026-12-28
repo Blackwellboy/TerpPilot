@@ -172,6 +172,20 @@ class PilotPromisesTest {
         }
     }
 
+    @Test fun `an alarm repeats only on days that are days`() = runBlocking {
+        val phone = FakePhone(listOf(next)).apply { onServe = { "Alarm set." } }
+        fun alarm(days: String) = """{"do":"alarm","time":"07:10","days":$days}"""
+        for (wrong in listOf("[\"weekday\"]", "[\"mon\",\"x\"]", "\"mon\"", "[1]", "[\"mo\"]")) {
+            pilot(phone, Planner(alarm(wrong), fail)).run("Wake me on some days")
+            assertTrue(wrong, phone.served.isEmpty())
+        }
+        val result = pilot(phone, Planner(alarm("[\"mon\",\"Friday\"]") + "\n" + done)).run("Wake me on some days")
+        assertEquals("Alarm set.", result.say)
+        assertEquals(setOf(java.time.DayOfWeek.MONDAY, java.time.DayOfWeek.FRIDAY), phone.served.single().days)
+        assertEquals("Set an alarm for 07:10 (Mon, Fri)", phone.served.single().toldLine(null).toString())
+        assertEquals(emptySet<java.time.DayOfWeek>(), Step("do" to "alarm", "time" to "07:10").days)
+    }
+
     @Test fun `typing stops if the selection moves within the same field`() = runBlocking {
         val phone = FakePhone(listOf(field.copy(value = "Tom and Mia"))).apply { focus = 2; selection = "Tom" }
         val planner = Planner("""{"do":"type","text":"Priya"}""", fail)
