@@ -5,6 +5,9 @@
 before = ["najprv", "najskôr", "predtým"]
 name = "Slovenčina"
 english = "Slovak"
+local_sources = ["v mojej pošte", "v mojich e-mailoch", "v mojich emailoch", "v mojich mailoch",
+                 "môj e-mail", "môj email", "môj mail", "moje e-maily", "moje emaily", "moje maily",
+                 "v mojich poznámkach", "moje poznámky", "moju poznámku"]
 windows = 0x1B
 opens = ["môžeš mi", "môžete mi", "mohol by si", "mohla by si", "mohli by ste", "vieš mi", "viete mi", "vedel by si", "vedela by si", "vedeli by ste", "mi"]
 please = ["prosím", "prosím ťa", "prosím vás", "prosím pekne", "poprosím", "poprosím ťa", "poprosím vás", "láskavo", "hej", "terp", "dobre", "ok", "okej", "okay", "teraz", "ďakujem", "ďakujem pekne", "vďaka", "môžeš", "môžete", "mohol by si", "mohla by si", "mohli by ste", "vieš mi", "viete mi", "vedel by si", "vedela by si", "vedeli by ste", "chcem", "skús", "skúste", "mi"]

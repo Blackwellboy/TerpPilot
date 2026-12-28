@@ -235,6 +235,12 @@ class Words:
         # Keep personal sources separate from ambiguity, negation and other
         # reasons to decline a shortcut. The planner needs this distinction too.
         self.local_sources = re.compile(rf"(?:^| )(?:{either(d.get('local_sources', []))})(?: |$)")
+        verbs = d.get("local_verbs")
+        self.local_verbs = re.compile(rf"(?:^| )(?:{either(verbs)})(?: |$)") if verbs else None
+        # Only a complete how-to about a known source. Never allow extra query words.
+        self.search_lessons = {plain(lesson.replace("{source}", source))
+                               for lesson in d.get("search_lessons", []) if "{source}" in lesson
+                               for source in d.get("local_sources", [])}
         self.local_exact = {plain(x) for x in d.get("local_exact", [])}
         self.local_endings = re.compile(rf"(?:^| )(?:{either(d.get('local_endings', []))})$")
         self.phone_calls = re.compile(rf"(?:^| )(?:{either(d.get('phone_calls', []))})$")
@@ -375,10 +381,19 @@ class Words:
     def local_query(self, query):
         return query in self.local_exact or bool(self.local_sources.search(query))
 
+    def source_lookup(self, said):
+        # A request like “sök i min inkorg efter …” cannot match {site}, which
+        # is intentionally restricted to known engines. Check the full request.
+        return bool(self.local_verbs and self.local_verbs.search(said) and self.local_sources.search(said))
+
     def local_search(self, text):
         """Retain the source even when there is no English shortcut translation."""
         said = self.bare(plain(self.shorter(self.uncalled(text) or text)))
         if self.phone_calls.search(said):
+            return True
+        if self.search_lessons and plain(text) in self.search_lessons:
+            return False
+        if self.source_lookup(said):
             return True
         if self.local_endings.search(said) and self.local_sources.search(said):
             return True
@@ -442,7 +457,7 @@ class Words:
                     return None                 # he wants an answer or a thing of his, not a page of results, or no search at all
                 elif english == "search for {words}" and self.here.match(got):
                     return None                 # "busca en este sitio": the web is not where he wants it
-                elif hunts and (self.local_query(got) or self.phone_calls.search(said)):
+                elif hunts and (self.local_query(got) or self.phone_calls.search(said) or self.source_lookup(said)):
                     return None
                 elif hunts and (self.unsought.match(got) or self.refers.match(got) and len(got.split()) < 2 or self.points.match(got) and len(got.split()) < 4 or self.no.match(got) and len(got.split()) < 2):
                     return None                 # "cerca di aprire Discord" is "try to", and "cherche ça sur Google" is for who knows what "ça" is
