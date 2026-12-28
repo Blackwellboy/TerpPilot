@@ -189,7 +189,7 @@ def texts():
 
 
 def file():
-    kept.path = HOME / "file.toml"; odd = {"a b c": 'He said "yes" \\ no\n\n\ttab """ and \'\'\'\nend\\', "caf\u00e9 \u00fc": "\u4f60\u597d \U0001f600\x07", "key.with.dots": "x = [1]\n# not a remark", "one line": 'C:\\new\\table "q"'}
+    kept.path = HOME / "file.toml"; kept.look(); odd = {"a b c": 'He said "yes" \\ no\n\n\ttab """ and \'\'\'\nend\\', "caf\u00e9 \u00fc": "\u4f60\u597d \U0001f600\x07", "key.with.dots": "x = [1]\n# not a remark", "one line": 'C:\\new\\table "q"'}
     kept.write(programs={"slack": "casual", "news.example.com": "chat", "chat": "plain"}, texts=odd); again = styles.Kept(kept.path).look(); check("everything comes back from the file", (again.texts, again.programs, again.wrong), (odd, {"slack": "casual", "news.example.com": "chat", "chat": "plain"}, ""))
     check("all chats one way, one of them another", [kept.style(Page(x)) for x in ("Discord.exe", "Slack.exe")], ["plain", "casual"])
     check("a site he named", kept.style(Page("chrome.exe", "https://www.news.example.com/x")), "chat")
@@ -200,7 +200,7 @@ def file():
     check("and nothing he wrote there is written over", ("Mend that first" in told, kept.path.read_text("utf-8").startswith("oops")), (True, True))
     kept.path.write_text('[programs]\nslack = "loud"\ndiscord = "casual"\n[texts]\nx = 5\n"my mail" = "a"\n', "utf-8"); kept.look(); check("one line he cannot mean costs him only that line", (kept.programs, kept.texts, "slack" in kept.wrong), ({"discord": "casual"}, {"my mail": "a"}, True))
     kept.path.write_text('[programs]\nnews.example.com = "chat"\nslack = ["casual"]\ndiscord = "casual"\n', "utf-8"); kept.look(); check("a site without its quotes, and a list, cost only their own lines", (kept.programs, "news" in kept.wrong), ({"discord": "casual"}, True))
-    kept.path.unlink(); kept.write(texts={"my mail": "a"}); held = open(kept.path)
+    kept.path.unlink(); kept.look(); kept.write(texts={"my mail": "a"}); held = open(kept.path)
     try: kept.write(texts={}); told = ""
     except pc.Trouble as e: told = str(e)
     held.close(); check("another program holds the file: said, and nothing is lost", ("cannot be written" in told, kept.look().texts, [p.name for p in kept.path.parent.glob("file.toml.*")]), (True, {"my mail": "a"}, []))
@@ -212,7 +212,25 @@ def file():
         except pc.Trouble as e: told = str(e)
         check(f"not read {name}, because another program held it: said, and no saved text is lost", ("another program" in told, kept.path.read_text("utf-8")), (True, whole))
         late.write(texts={**late.look().texts, "my phone": "555"}); check("  the next time it is written, with the others", (late.programs, list(late.texts)), ({"slack": "casual"}, ["my mail", "my address", "my phone"]))
-    kept.write(texts={f"text number {i}": "x" for i in range(styles.MOST)}); check("a full list is found from the first to the last", (kept.filled("Insert text number 0.", {}), kept.filled(f"Insert text number {styles.MOST - 1}.", {})), ("x", "x"))
+    stat, blue = Path.stat, '"by hand" = "blue"\n'
+    def denied(p, **more):
+        if p == kept.path: raise PermissionError(13, "Access is denied")
+        return stat(p, **more)
+    def editor(empties):        # one that has the file open for a moment before it writes in it. Many empty it first
+        with open(kept.path, "w" if empties else "a", encoding="utf-8") as f: there.set(); time.sleep(.3); f.write(whole * empties + blue)
+    for name in "Windows does not even say that it is there", "he writes in it himself just then", "an editor is about to add to it", "an editor has emptied it and is about to write":
+        kept.path.write_text(whole, "utf-8"); late = styles.Kept(kept.path); at, there = threading.Thread(target=editor, args=["emptied" in name]), threading.Event()
+        if "say" in name: Path.stat = denied
+        try: texts = {**late.look().texts, "my phone": "555"}
+        finally: Path.stat = stat
+        if "himself" in name: kept.path.write_text(whole + blue, "utf-8")
+        if "editor" in name: at.start(); there.wait()
+        try: late.write(texts=texts); told = "written"
+        except pc.Trouble as e: told = str(e)
+        if "editor" in name: at.join()
+        check(f"{name}: said, and what is in the file stays", ("Try it again" in told, kept.path.read_text("utf-8"), [p.name for p in kept.path.parent.glob("file.toml.*")]), (True, whole + blue * ("say" not in name), []))
+        late.write(texts={**late.look().texts, "my phone": "555"}); check("  the next time it is written, with the others", (late.programs, list(late.texts)), ({"slack": "casual"}, ["my mail", "my address", *["by hand"] * ("say" not in name), "my phone"]))
+    kept.look(); kept.write(texts={f"text number {i}": "x" for i in range(styles.MOST)}); check("a full list is found from the first to the last", (kept.filled("Insert text number 0.", {}), kept.filled(f"Insert text number {styles.MOST - 1}.", {})), ("x", "x"))
     kept.path.unlink(); check("the file is gone: so is what was in it", (kept.look().texts, kept.programs, kept.wrong), ({}, {}, ""))
 
 

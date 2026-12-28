@@ -50,7 +50,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 
 ### Fixed
 
-- **Saving a text no longer costs you the others.** If another program held the file with your saved texts for a moment, only the new one could be left in it. Now the file stays as it is, and you are told to try again.
+- **Saving a text no longer costs you the others.** If another program held the file with your saved texts for a moment, or was just writing in it, only the new one could be left in it. Now the file stays as it is, and you are told to try again.
 - **One question about what happened while TerpPilot was closed.** Let a watched file finish and a planned request come due while it is closed. On opening it again, the last file's follow-up could come in a separate question.
 - **A search helper that starts late shuts down too.** Start offline, reconnect and quit just as the connection comes back. The helper could stay running after you quit.
 - **Long strings of commands are read faster.** Try saying "Turn it up and turn it up and turn it up" with more steps after it.

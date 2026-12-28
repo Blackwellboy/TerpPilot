@@ -7,6 +7,8 @@ no full stop he did not ask for. "Insert my address" puts in the text he saved u
   shape()    what he said, as it is written in that kind of place. Rules only: no word is added, and none is lost. Boxes of a form are in formboxes.py
   Styles     what he can say and click about it
 """
+import _winapi
+import contextlib
 import re
 import threading
 from pathlib import Path
@@ -279,16 +281,23 @@ class Kept:
         self.programs, self.texts, self.wrong, self.rule, self.writing = {}, {}, "", None, dict.fromkeys(WRITING, True)
         self.behind = False                     # the file is another one by now, and could not be read when it was last looked at
 
+    def there(self):
+        """Which file is there: when it was written, and how long it is. None: there is none."""
+        try:
+            s = self.path and self.path.stat()
+            return s and (s.st_mtime_ns, s.st_size)
+        except FileNotFoundError:
+            return None
+
     def look(self):
         """As it is now. A slip in the file costs him nothing: what was good before it still counts, and he is told where it is."""
         try:
-            s = self.path and self.path.stat()
-            stamp = s and (s.st_mtime_ns, s.st_size)
-        except OSError:
-            stamp = None
+            stamp = self.there()
+        except OSError:                         # Windows lets nobody near it right now. That is not the same as none
+            stamp = 0
         with self.lock:
-            self.behind = False
-            if stamp == self.stamp:
+            self.behind = stamp == 0
+            if self.behind or stamp == self.stamp:
                 return self
             try:
                 d = tomllib.loads(self.path.read_text("utf-8-sig")) if stamp else {}
@@ -310,16 +319,25 @@ class Kept:
 
     def write(self, programs=None, texts=None, writing=None):
         with self.lock:
-            behind = self.behind                # what is to be written was put together from what was known until then
+            behind, known = self.behind, self.stamp         # what is to be written was put together from what was known until then
             if self.look().behind or behind:    # and without the texts in the file, those would be gone from it
                 raise Trouble("another program holds dictation.toml, so I could not read what is in it and left it as it is. Try it again in a moment")
             if self.wrong:                      # writing it anew would throw away what he wrote there
                 raise Trouble(f"{self.wrong}. Mend that first")
+            changed = Trouble("dictation.toml was changed at this very moment, so I left it as it is. Try it again")
+            if self.stamp != known:             # an editor has just saved it, or is about to: it empties the file first
+                raise changed
+
+            def unchanged():                    # asked again each time while it waits for another program
+                with contextlib.suppress(FileNotFoundError):
+                    _winapi.CloseHandle(_winapi.CreateFile(str(self.path), 0x80000000, 1 | 4, 0, 3, 0, 0))         # refused as long as somebody may still write in it
+                if self.there() != known:
+                    raise changed
             programs, texts = self.programs if programs is None else programs, self.texts if texts is None else texts
             writing = self.writing if writing is None else writing
             text = (HEAD + "\n[programs]\n" + "".join(f"{quoted(n)} = {quoted(v)}\n" for n, v in programs.items()) + "\n[writing]\n" + "".join(f"{n} = {str(v).lower()}\n" for n, v in writing.items()) + "\n[texts]\n" + "".join(f"{quoted(n)} = {quoted(v)}\n" for n, v in texts.items()))
             try:
-                pc.keep(self.path, text)
+                pc.keep(self.path, text, before_replace=unchanged)
             except Trouble:                     # what he wanted saved does not stay behind in a half-finished file either
                 self.path.with_name(self.path.name + ".new").unlink(missing_ok=True)
                 raise
