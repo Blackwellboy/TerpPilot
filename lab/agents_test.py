@@ -1725,6 +1725,35 @@ def full_named_answers():
             a.close()
 
 
+    # Only the older chat has a reply. A question about the newest one
+    # must not silently fall back to it, even if a plan says only "Claude".
+    app = App("claude", [("old", "First", IDLE, 600, ""), ("new", "Second", IDLE, 5, "")])
+    host = Host(yes=True)
+    with patch.object(agents.parts, "stays", return_value=True):
+        a = Agents(host, Hub({"claude": app}))
+    try:
+        a.look()
+        old, new = app.list()
+        a.arrived(old, "Old answer.", "It is done.")
+        a.last["claude"] = old, time.time()
+        question = "what did the latest claude chat say"
+        assert a.quick(question) is None
+        assert a.read_target(question, "Claude", None)["id"] == "new"
+        a.arrived(new, "New answer.", "It is done.")
+        assert a.serve(a.quick(question)) == "Second says: New answer."
+        a.last["claude"] = old, time.time()
+        host.order = host.said = "Tell the latest Claude chat to check the build"
+        fails(lambda: a.serve(dict(do="agent", act="send", to="Claude", text="check the build")))
+        assert not app.sent and not host.asked
+        for rows in ((old, new), (new, old)):
+            app.list = lambda limit=20: [dict(r, updated=old["updated"]) for r in rows]
+            fails(lambda: a.find("the latest Claude chat", reach=True))
+            a.look()
+            assert a.quick(question) is None
+    finally:
+        a.close()
+
+
 def planned_reads():
     """A planner may shorten a request after a cache miss. Never read another chat."""
     from unittest.mock import patch

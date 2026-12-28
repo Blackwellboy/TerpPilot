@@ -119,6 +119,7 @@ class Count:
 
     def read(self, path, node, room):
         found, total, folders = rows(path, room) or (), 0, []
+        protected = None
         for name, n, id, folder in found:
             if folder:
                 folders.append(name)
@@ -129,6 +130,12 @@ class Count:
                 self.ids.add(id)
             total += n
             if n >= BIG and self.his(big := os.path.join(path, name)):
+                # Check once per folder before it can crowd out personal files.
+                # A file directly on a drive can still be his.
+                if protected is None:
+                    protected = os.path.dirname(path) != path and tidy.windows_own(path)
+                if protected:
+                    continue
                 with self.lock:
                     heapq.heappush(self.big, (n, big))
                     len(self.big) > 300 and heapq.heappop(self.big)

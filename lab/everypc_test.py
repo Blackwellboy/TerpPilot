@@ -99,6 +99,11 @@ check("59.94 Hz is not 94", lambda: [speed(x, 59, 60, 94) for x in ("59.94 hz", 
 check("  nor is 60.00 what it was before", lambda: [speed(x, 60) for x in ("60.00 hz", "4k 60.0 hz", "60 hz")] == [60] * 3 and speed("120.00 hz", 60) == "It is like that already.")
 check("  143.98 is 144 where that is listed, else 143", lambda: speed("143.98 hz", 98, 143, 144) == 144 and speed("143.98 hz", 98, 143) == 143 and speed("119.88 hz", 88, 119) == 119 and speed("23.976 hz", 23, 24, 76) == 23)
 check("  and none near it is still none", lambda: "60 and 120 hertz" in speed("75.5 hz", 60) and speed("1280 x 720,60hz") == 60)
+for absent in ("another monitor", "monitor seven", "screen number ten", "the eleventh screen", "screen 0", 0):
+    check(f"  {absent!r} cannot select the only screen", lambda: display(Shows(60, 144), "144 hz", screen=absent) == "there is only one screen")
+check("  zero is not a request to switch screens", lambda: "do not know which screen" in display(Shows(60, 144), "144 hz", TWO, screen=0))
+check("  a fractional rate never selects just the digits after the point", lambda: all(speed(x, 94) == "at that size this screen can do 94 and 120 hertz" for x in ("9.94 Hz", "1000.94 Hz", "5,94 Hz")))
+check("  the full rate can also be offered", lambda: speed("1000.94 Hz", 94, 1000) == 1000)
 
 # ---- sleep ---------------------------------------------------------------------
 def sleeps(s3=0, s1=0, connected=0, tells=1):
@@ -1114,9 +1119,9 @@ def incomplete_vault():
     return True
 check("a short folder list or a skipped cloud subtree cannot prove a vault result", incomplete_vault)
 
-def moved_away():
+def moved_away(reuse=False):
     """He moves a folder, and then takes it away, in a place with more in it than the first look round gets to."""
-    d, waits, told = HOME / "many", threading.Semaphore(0), queue.Queue()
+    d, waits, told = HOME / ("reuse" if reuse else "many"), threading.Semaphore(0), queue.Queue()
     for n in ("A", "B/Archive", "C"): (d / n).mkdir(parents=True)
     for n in range(30): (d / "A" / f"note{n}.txt").write_text("x")
     (d / "B/Archive/trellis.txt").write_text("x")
@@ -1126,11 +1131,21 @@ def moved_away():
         look = lambda: [os.path.relpath(p, d) for p, *_ in f.find("trellis")[0]]
         got = [look()]
         for a, b, says in ((d / "B/Archive", d / "C/Archive", [(2, r"B\Archive"), (1, r"C\Archive")]), (d / "C/Archive", HOME / "taken away", [(2, r"C\Archive")])):
-            os.rename(a, b); told.put(says); waits.acquire(timeout=5); got += [look(), look()]
+            os.rename(a, b)
+            if reuse:
+                a.mkdir()
+                (a / "tamarind.txt").write_text("y")
+                says.append((1, r"B\Archive"))
+            told.put(says); waits.acquire(timeout=5); got += [look(), look()]
+            if reuse:
+                got.append([os.path.relpath(p, d) for p, *_ in f.find("tamarind")[0]])
+                break
         f.close(); told.put([]); return got
 moved = moved_away()
 check("behind the limit of the first look round, a file in a folder that was moved is found once", lambda: moved[:3] == [[r"B\Archive\trellis.txt"], *[[r"C\Archive\trellis.txt"]] * 2] or print(moved))
 check("  and not any more when the folder is gone", lambda: moved[3:] == [[], []] or print(moved))
+reused = moved_away(reuse=True)
+check("  reusing the old folder name before searching does not reuse its contents", lambda: reused == moved[:3] + [[r"B\Archive\tamarind.txt"]] or print(reused))
 
 def refresh_vault():
     """Saving a file elsewhere must not strand a working vault search."""

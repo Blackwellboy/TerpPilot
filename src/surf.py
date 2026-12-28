@@ -53,19 +53,21 @@ def rank(row, want):
 
 def goes_on(a, b):
     """Is b, the next piece of the page, in the same sentence as a? Then it stands right behind it, or on the next line."""
-    (_, top, right, end), (left, first, side, last), name = a["at"], b["at"], b["label"]
+    (start, top, right, end), (left, first, side, last), name = a["at"], b["at"], b["label"]
     line = min(end - top, last - first, 40)
+    if first < end - 3 and start - side >= line:
+        return False                            # a different column to the left on the same line
     if first >= end - 3 and last - first < 1.5 * line and right + 1.3 * (side - left) * len(name.split()[0]) / len(name) < side:
         return False                            # there was room for its first word behind a, so it begins a line of its own: "No" above "Refunds available"
     return left - right < line and max(first - end, top - last) < .75 * line
 
 
-def phrase(rows, want):
+def phrase(rows, want, tokens):
     """The pieces in which these very words begin, in this order, when a link or a bold word cuts the sentence. rows: all of the page, from its top to its end."""
     pieces, out, want = [], [], want.split()
     for r in rows:                              # a link and the words in it are one piece
-        if (said := said_in(r)) and not (pieces and pages.inside(r["at"], pieces[-1][0]["at"]) and said in " ".join(pieces[-1][1])):
-            pieces.append((r, said.split()))
+        if (said := tokens(r)) and not (pieces and pages.inside(r["at"], pieces[-1][0]["at"]) and " ".join(said) in " ".join(pieces[-1][1])):
+            pieces.append((r, said))
     for n, (r, said) in enumerate(pieces):
         if f" {' '.join(want)} " in f" {' '.join(said)} ":
             out.append(r)
@@ -75,7 +77,10 @@ def phrase(rows, want):
                 continue
             left, last = want[had:], r
             for x, more in pieces[n + 1:n + len(want)]:
-                if not goes_on(last, x) or more[:len(left)] != left[:len(more)]:
+                tail = more[:len(left)]
+                if len(tail) == len(left) and left[-1].isalpha() and left[-1] not in NOT and tail[-1] == left[-1] + "s":
+                    tail[-1] = left[-1]
+                if not goes_on(last, x) or tail != left[:len(more)]:
                     break
                 left, last = left[len(more):], x
                 if not left:
@@ -109,21 +114,40 @@ def places(page, text, exact=False):
         return [r for n, r in enumerate(out) if not any(m != n and pages.inside(r["at"], out[m]["at"]) and (out[m]["at"] != r["at"] or m < n) for m in range(max(0, n - 6), min(len(out), n + 7)))]
     want = " ".join(words.clean(text))
     first, last = (LETTER if exact or x in NOT else r"\d" for x in (want.split(" ")[0], want.split(" ")[-1]))
+    # Keep each decimal together when looking for a whole number. An explicitly
+    # spoken decimal has already been split into adjacent numbers by clean().
+    whole_number = re.search(r"\b\d+\b", want) and not re.search(r"\d \d", want)
+
+    def tokens(row):
+        if not whole_number:
+            return words.clean(row["label"])
+        parts = re.split(r"(\d+(?:[.,]\d+)+)", row["label"])
+        return [word for i, part in enumerate(parts) for word in ([part] if i % 2 else words.clean(part))]
+
     for what in dict.fromkeys((text, want) if exact else (text, want, want.removesuffix("s"))):
         hits = ask(what) if len(what) > 1 else []
-        if " " in want:                         # "available refunds" is not in "unavailable refunds", "gate 5" not in "Gate 50" and "no lessons" not in "Piano lessons"
-            same = re.compile(rf"(?:(?<!{first})|(?!{first})){re.escape(what.casefold())}(?:(?<=[^\W\d])s)?(?:(?<!{last})|(?!{last}))")
+        if " " in want or want in NOT:                         # "available refunds" is not in "unavailable refunds", "gate 5" not in "Gate 50" and "no lessons" not in "Piano lessons"
+            plural = "" if want.split()[-1] in NOT else r"(?:(?<=[^\W\d])s)?"
+            same = re.compile(rf"(?:(?<!{first})|(?!{first})){re.escape(what.casefold())}{plural}(?:(?<!{last})|(?!{last}))")
+            if whole_number:
+                same = re.compile(r"(?<!\d[.,])" + same.pattern + r"(?![.,]\d)")
             hits = [r for r in hits if same.search(r["label"].casefold())]
         if hits:
+            if exact and " " in want:
+                # A complete label wins, but "next one" can also be split by a link.
+                # Only read the whole page if a word also occurs outside those hits.
+                boxes = {r["at"] for r in hits}
+                if any(r["at"] not in boxes for r in ask(max(want.split(), key=len))):
+                    hits.extend(r for r in phrase(rows(a.kinds), want, tokens) if r["at"] not in boxes)
             for n, r in enumerate(hits):        # what is a heading has to be asked one by one
                 r["heading"] = n < 80 and "level=" in (r["el"].CurrentAriaProperties or "")
             return sorted(hits, key=lambda r: rank(r, want))
     # the words may stand partly inside a link: then several pieces beside each other hold them
     each = [x for x in want.split() if len(x) > 2 or x.isdecimal()]
     if exact or NOT.intersection(want.split()):         # "no refunds available" is not "Refunds available"
-        return phrase(rows(a.kinds), want) if " " in want and all(ask(x) for x in each) else []
+        return phrase(rows(a.kinds), want, tokens) if " " in want and all(ask(x) for x in each) else []
     if len(each) > 1:
-        piles = [[r for r in ask(x) if not x.isdecimal() or x in said_in(r).split()] for x in each]        # 5 is not in 15
+        piles = [[r for r in ask(x) if not x.isdecimal() or x in tokens(r)] for x in each]        # 5 is not in 15
         if all(piles):
             near = lambda r, pile: any(abs(o["at"][1] - r["at"][1]) < 60 for o in pile)
             return [r for r in piles[0] if all(near(r, pile) for pile in piles[1:])]

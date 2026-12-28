@@ -2200,6 +2200,12 @@ def what_he_took_back_before_takes_nothing_else():       # "cancel the pasta tim
     timer, note = ["user: cancel the pasta timer", "assistant: Okay, I cancelled the pasta timer."], ["user: forget my old address", "assistant: Okay."]
     return (asks(drop, "read me this page", *timer) and asks(gone, "read me this page", *note) and asks(gone, "read me this page", "user: am I allergic to penicillin?", "assistant: Yes.")
             and not asks(drop, "cancel the timer for mom") and not asks(drop, "the one for mom", "user: cancel the timer", "assistant: Which one?") and not asks(gone, "forget that", "user: am I allergic to penicillin?", "assistant: Yes.")
+            and asks(drop, "do not cancel anything", *timer) and asks(drop, "and read the call mom timer", *timer)
+            and asks(dict(do="timer", cancel="tea 142"), "cancel tea 42", *timer)
+            and asks(gone, "never forget that I am allergic to penicillin", *note)
+            and asks(gone, "am I allergic to penicillin?", *note)
+            and asks(dict(do="forget", note="My cat is called Rex"), "Actually my dog is called Max now", *note)
+            and not asks(dict(do="forget", note="My dog is called Rex"), "Actually my dog is called Max now", *note)
             and not asks(gone, "forget that I am allergic to penicillin") and not asks(drop, "and the call to mom", *timer))
 def list_edits_ask_while_sharing():
     import veil

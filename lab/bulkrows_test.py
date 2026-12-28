@@ -94,6 +94,19 @@ def ticking():
     check("the first three, and two of them could not be pressed yet: at the second try it is three, and it says so", [k for k, v in form.now.items() if v] == names[:3] and "Done, all 3" in b, (form.now, a, b))
 
 
+def separate_columns():
+    head = ["Name", "From", "To"]
+    r = Room(Form(*head))
+    r.form.stuck = 1
+    a = r.go([head, ["June", "Denver", ""], ["Max", "Austin", ""]])
+    b = r.go([head, ["June", "", "Denver"]])
+    check("the same city in To does not clear the failed From row", "1 of 2 done" in a and "2 of 3 done" in b and "Not done: June" in b, (a, b))
+    c = r.go([head, ["June", "Denver", ""]])
+    d = r.go([["Name", "To", "From"], ["June", "", "Denver"]])
+    check("both rows go in once, even when retried with reordered columns",
+          c.startswith("Done, all 3") and d.startswith("Done, all 3") and r.form.saved == [("Max", "Austin", ""), ("June", "", "Denver"), ("June", "Denver", "")], (c, d, r.form.saved))
+
+
 def gave_up():
     """One went in, the next ones did not, and it stopped there. Those it had not begun are counted once, also when another try takes them on."""
     P = lambda *some: [["Name"]] + [[f"P{n}"] for n in some]; STOP = "I stopped there"
@@ -334,5 +347,5 @@ def tick_guard():
 
 
 if __name__ == "__main__":
-    for part in (again, ticking, gave_up, two_lists, writes, slow, reloads, reloads_again, tables, ticks, tick_guard): print("--", part.__name__); part()
+    for part in (again, ticking, gave_up, separate_columns, two_lists, writes, slow, reloads, reloads_again, tables, ticks, tick_guard): print("--", part.__name__); part()
     print(f"{good}/{good + bad}"); sys.exit(bool(bad))

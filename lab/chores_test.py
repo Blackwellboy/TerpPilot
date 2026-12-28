@@ -159,6 +159,12 @@ try:
     clear(); photos = lambda name: win(name + " - Photos", "photos.exe"); picture("Pictures/•logo.jpg"); fresh(); r = do("convert this to png", photos("•logo.jpg")); check("the one that is open has a dot in front of its name", "•logo.png" in r, r)
     picture("Pictures/logo.jpg"); fresh(); r = [do("convert this to png", photos(x)) for x in ("•logo.jpg", "logo.jpg")]; check("beside one without the dot: each is the one in the title", "•logo" in r[0] and "•" not in r[1], r)
     (P / "•logo.jpg").unlink(); fresh(); r = do("convert this to png", win("• logo.jpg - Paint", "mspaint.exe")); check("the dot of a program that says it is not saved is no part of the name", "logo (2).png" in r, r)
+    was = tree()
+    for missing in ("•logo.jpg", "• logo.jpg"):
+        check("a missing literal never selects its namesake: " + missing, refuses(lambda: do("convert it", None, act="png", file=missing), "no picture called") and tree() == was)
+        check("a Photos title is the name: " + missing, refuses(lambda: do("convert this to png", photos(missing)), "no picture called") and tree() == was)
+    picture("Pictures/•logo.jpg.png"); fresh()
+    check("an explicit ending does not match the stem of another picture", refuses(lambda: C.files(dict(file="•logo.jpg"), None), "no picture called"))
     clear(); picture("Pictures/tiny.jpg"); r = do("make this picture smaller", mark("tiny.jpg")); check("one that is small already is left alone, and he hears that", "small enough already" in r and len(tree()) == 1, r)
     glass = Image.effect_noise((1500, 1200), 60).convert("RGBA"); glass.putalpha(Image.linear_gradient("L").resize((1500, 1200))); glass.save(P / "logo.png"); r = do("make this smaller", mark("logo.png")); im = seen(F.found[0]); check("what can be seen through stays that", im.format == "PNG" and im.mode == "RGBA" and Path(F.found[0]).stat().st_size < 1e6, (r, im.mode))
     clear(); dots = noise.resize((1600, 1200)); lots = [f"IMG_{i}.jpg" for i in range(12)]; [dots.save(P / n, quality=95) for n in lots]; (P / "fake.jpg").write_bytes(b"not a picture" * 40_000); (P / "cut.jpg").write_bytes((P / "IMG_3.jpg").read_bytes()[:400_000]); (P / "note.txt").write_text("x"); was = tree()

@@ -247,6 +247,19 @@ h, d = pen([(0, 0, *FHD), (1920, 0, *FHD)]); d.serve(dict(do="draw", shapes=BOAR
 check("a change stays where the diagram is, whatever he named before", d.place(dict(change="simpler"), win(), d.batch)["name"] == "D1"); h.goal = h.order = "Make it simpler on the left screen"; check("  but not when he names one now", d.place(dict(change="simpler"), win(), d.batch)["name"] == "D0")
 h.goal = h.order = "Make it simpler on this screen"; check("  and this screen is the one his window is on", d.place(dict(change="simpler"), win(), d.batch)["name"] == "D0"); h.goal = h.order = "Make it simpler"
 check("  also when the planner says here or this, and without any it stays", [d.place(dict(change="simpler", **more), win(), d.batch)["name"] for more in (dict(screen="here"), dict(screen="this"), {}, dict(screen="right"))] == ["D0", "D0", "D1", "D1"])
+check("the most recent drawing may name a display", lands(LEFT, "Draw a diagram on the right display", "again") == "right")
+check("an amended destination supersedes the original", lands(LEFT, RIGHT, "again on the left screen", more="actually on the right monitor") == "right" and lands(RIGHT, LEFT, "again on the right screen", more="instead on the left monitor", at=(2100, 100, 2900, 700)) == "left")
+check("a negative is no new destination", lands(LEFT, "again on the right screen", more="not on the left screen") == "right")
+h, d = pen([(0, 0, *FHD), (1920, 0, *FHD)])
+h.order, h.goal = LEFT, LEFT + ", actually on the right screen"
+check("a planner still pointing left is stale", d.place(dict(screen="left"), win())["name"] == "D1")
+h.goal = LEFT + ", actually on the third screen"
+check("a correction to a missing screen never falls back to the old choice", "only 2" in str(says(d.serve, dict(do="draw", shapes=BOARD, screen="left"), win())) and not h.boxes())
+h, d = pen([(0, 0, *FHD)])
+h.goal = h.order = "Draw a diagram on the second screen"
+check("the only screen cannot substitute for a missing second screen", "only 1" in str(says(d.serve, dict(do="draw", shapes=BOARD), win())) and not h.boxes())
+h.goal = h.order = "Draw a diagram on the main screen"
+check("a single main screen remains available", d.place({}, win())["name"] == "D0")
 
 three = LAYOUTS["three in a row, main in the middle"][0]
 

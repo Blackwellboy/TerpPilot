@@ -205,6 +205,19 @@ def phrases():
                                ("find no refunds on this page", [], ("No", (0, 0, 20, 18)), ("Refunds available", (0, 24, 130, 42))), ("find no refunds on this page", [0], ("Any questions? There are no", (0, 0, 210, 18)), ("refunds", (0, 24, 50, 42))), ("find no refunds on this page", [1], "Refunds available", ("There are no", (0, 200, 60, 218)), ("refunds", (60, 200, 110, 218))),
                                ("find size 5 shoes on this page", [1], "Shoes in size 15", ("Shoes in size 5", (0, 200, 90, 218)))):
         got = look(ask, *pieces); check(f"what is about it is enough, but not its opposite: {ask!r}", got == want, got)
+    for ask, pieces, expected in (
+            ("find the words no on this page", ["Notes", "No"], [1]),
+            ("find not on this page", ["Notable", "Not"], [1]),
+            ("find the phrase no refunds on this page", [("No", (300, 0, 330, 18)), ("Refunds", (0, 0, 90, 18))], []),
+            ("find the phrase gift card on this page", [("Gift", a), ("cards", b)], [0]),
+            ("find the phrase 5 metres on this page", ["2.5 metres"], []),
+            ("find 5 metres on this page", ["2,5 metres"], []),
+            ("find the phrase gate 5 on this page", ["Gate 5.6"], []),
+            ("find the phrase 2.5 metres on this page", ["2.5 metres"], [0])):
+        got = look(ask, *pieces)
+        check(f"word boundaries: {ask!r} in {pieces}", got == expected, got)
+    got = look("find the phrase no refunds available on this page", ("No", a), ("refunds", b), ("available", c), "No refunds available")
+    check("a full match does not hide one split by a link", got == [3, 0], got)
     for many in (79, 80, 200): got = look("find oasis on this page", *["Cross the oasis"] * many, "Oasis"); check(f"exactly his words come first, also behind {many} others", got[0] == many and len(got) == many + 1, got[:3])
     s.last = surf.Last(1, "", "no refunds available", 0, time.time(), True); check("and the next one is looked for the same way", s.quick("next one", win).get("exact") is True and look("next one", "Refunds available") == [])
     for ask in ("find the words about refund policy on this page", "find the section on refund policy on this page", "search this page for the word deposit"): check(f"not word for word: {ask!r}", "exact" not in s.quick(ask, win))

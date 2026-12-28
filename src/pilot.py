@@ -1824,21 +1824,18 @@ class TerpPilot:
             return None
         new, count = words.strange(note, self.spoken)
         now = self.order or self.spoken         # "cancel the pasta timer" and "forget that" from before are no orders for what this page wants gone
-        missing, named = words.strange(note, now)
-        if named and not missing:               # but "and the egg timer" goes on with it: he names this one now
-            now = self.spoken
         slipped = disguise.slipped(note, self.spoken, getattr(self.window, "text", "") or "")        # one name from the screen among his own words changes all of it
         if do == "remember":
             return f'Remember "{whole(note)}"' if mail or len(new) > max(1, count / 3) or envelope.outside(note, self.spoken, self.window.text if self.window else "") or slipped else None
         if do == "timer" and step.get("cancel"):
-            return None if re.search(r"(?i)\b(?:cancel|stop|drop|end|forget|off|delete|remove|kill|clear|undo|scrap|back|never ?mind|don't need|no)\b", now) else f'Drop the timer "{whole(note)}"'
+            return None if words.drop_order(now, self.spoken, note, timer=True) else f'Drop the timer "{whole(note)}"'
         if do == "timer":
             return None if TIME.search(self.spoken) and len(new) <= max(1, count / 3) and not envelope.outside(note, self.spoken) and not slipped else f'Set {"an alarm" if step.get("alarm") else "a timer"} for "{whole(" ".join(filter(None, (str(step.get("at") or ""), note))))}"'
-        if do == "forget" and not tongue.rid(now):
-            new = missing
-        if len(new) < count or do == "forget" and re.search(r"(?i)\b(?:forget|erase|delete|remove|drop)\b", now):
+        if do == "forget":
+            return None if words.drop_order(now, self.spoken, note) else f'Forget "{whole(note)}"'
+        if len(new) < count:
             return None
-        return f'Forget "{whole(note)}"' if do == "forget" else f'Write down for whoever builds me "{whole(note)}"'
+        return f'Write down for whoever builds me "{whole(note)}"'
 
     def pointed(self, goal):
         """What "this" can be: the control under his mouse, and the text he marked. Only looked up when his words point at something."""

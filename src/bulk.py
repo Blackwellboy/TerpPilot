@@ -343,6 +343,8 @@ More: certain ids, a second button after each, columns by hand, rows he did hims
     @staticmethod
     def same(a, b, strict):
         """Do these say the same? How long ago something was does not count, and a number standing alone only where it matters."""
+        if isinstance(a, set) or isinstance(b, set):        # form rows match by field and value, without stripping numbers or timestamps
+            return a == b
         cut = lambda parts: [x for x in (AGO.sub("", " ".join(p.split())).strip() for p in parts) if x and (strict or not COUNT.fullmatch(x))]
         return cut(a) == cut(b)
 
@@ -912,13 +914,19 @@ More: certain ids, a second button after each, columns by hand, rows he did hims
             raise Trouble("say with then which button saves the form")
         where, rows = self.match(step, rows, fields)
         where = [(fields[i], col) for i, col in where]
-        items = [dict(parts=tuple(x for x in cells if x) or ("(empty)",), cells=cells, row=dict(label=then[0]), key={(r["label"], x) for (r, _), x in zip(where, cells) if x})
+        labels = frozenset(r["label"] for r, _ in where)
+        layout = labels if len(labels) == len(where) and all(labels) else None
+        items = [dict(layout=layout, parts=tuple(x for x in cells if x) or ("(empty)",), cells=cells, row=dict(label=then[0]), key={(r["label"], x) for (r, _), x in zip(where, cells) if x})
                  for cells in ([r[c] if c < len(r) else "" for _, c in where] for r in rows)]
         skip = step.get("skip") or []
         out = [self.meant(x, items) for x in (skip if isinstance(skip, list) else [skip])]
         items, sent = [x for x in items if not any(x is o for o in out)], list(self.sent)
         for what in ("key", "parts"):       # already in, before something went wrong: each of those once, because a list can have the same row twice
             for was in list(sent):
+                # Identical displayed words can mean different rows when an empty cell moves.
+                # Keep the text fallback only when the fields cannot be compared reliably.
+                if what == "parts" and layout and layout == was["layout"]:
+                    continue
                 if hit := next((x for x in items if x[what] == was[what]), None):
                     items, sent = [x for x in items if x is not hit], [x for x in sent if x is not was]
         self.booked(items, where, then)     # before the empty cells get what the form shows
@@ -931,7 +939,7 @@ More: certain ids, a second button after each, columns by hand, rows he did hims
         beyond = self.beyond_it + "."
         self.notes += [beyond] * (bool(self.beyond_it) and beyond not in self.notes)
         self.total += len(items)
-        self.tried += [x["parts"] for x in items]
+        self.tried += [x["key"] for x in items]
         self.where, self.wrong = self.place(), 0
         for at in range(0, len(items), CARD):
             group = items[at:at + CARD]
@@ -943,7 +951,7 @@ More: certain ids, a second button after each, columns by hand, rows he did hims
                     why = self.own_choice(x, where, chose, stood) or self.enter(x, where, then)
                 except pilot.Stop as e:
                     why = str(e)[:100]
-                if self.ended(self.called(x, 30), why, 3, x["parts"] if len(self.pressed) == before else None):
+                if self.ended(self.called(x, 30), why, 3, x["key"] if len(self.pressed) == before else None):
                     return
         L.draft = None
 

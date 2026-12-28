@@ -234,6 +234,73 @@ def file():
     kept.path.unlink(); check("the file is gone: so is what was in it", (kept.look().texts, kept.programs, kept.wrong), ({}, {}, ""))
 
 
+def snippet_edits():
+    """An older list cannot replace a newer one, even after a Windows sharing retry."""
+    from unittest.mock import patch
+    path = HOME / "edits.toml"
+    first = b'[programs]\nslack="casual"\n[writing]\nsigns=false\n[texts]\nmail="OLD"\nother="fan"\n'
+    current = first.replace(b'"fan"', b'"sun"')
+    for how in ("same stamp", "retry", "refreshed list", "replace", "delete"):
+        path.write_bytes(first)
+        local = styles.Kept(path).look()
+        service, notes = object.__new__(styles.Styles), []
+        service.host = Fake(push=lambda **d: notes.append(d), addons={"system": Fake(selected=lambda w: "new note")})
+        edited = first.replace(b"OLD", b"edited") if how in ("replace", "delete") else current + b'extra="new"\n' * (how == "refreshed list")
+
+        def editor():
+            before = path.stat()
+            path.write_bytes(edited)
+            if len(edited) == len(first):
+                os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+                check("same timestamp for " + how, path.stat().st_mtime_ns, before.st_mtime_ns)
+
+        def save():
+            service.clicked(dict(do="save", name="phone", text="555"))
+            return notes[-1]["wrong"]
+
+        with patch.object(styles, "kept", local), patch.object(undo, "note"):
+            if how == "same stamp":
+                editor()
+                refused = save()
+            elif how == "retry":
+                replace = Path.replace
+                with path.open("rb") as held:
+                    def interleave(p, to):
+                        try:
+                            return replace(p, to)
+                        except PermissionError:
+                            if to != path or held.closed:
+                                raise
+                            held.close()
+                            editor()
+                            raise
+                    with patch.object(Path, "replace", interleave):
+                        refused = save()
+            elif how == "refreshed list":
+                change = service.change
+                def refresh(*args, **kwargs):
+                    editor()
+                    local.look()               # another reader while the first edit was being prepared
+                    return change(*args, **kwargs)
+                with patch.object(service, "change", refresh):
+                    refused = save()
+            else:
+                service.host.approve = lambda *a: editor() or True
+                try:
+                    if how == "delete":
+                        service.drop(dict(name="mail"))
+                    else:
+                        service.keep(dict(name="mail"), object())
+                    refused = ""
+                except pc.Trouble as e:
+                    refused = str(e)
+            check("no lost edit on " + how, (bool(refused), path.read_bytes(), path.with_name(path.name + ".new").exists()), (True, edited, False))
+            again = save()
+            after = styles.Kept(path).look()
+            check("fresh save preserves all entries on " + how, (again, after.texts, after.programs, after.writing["signs"]),
+                  ("", styles.tomllib.loads(edited.decode())["texts"] | {"phone": "555"}, {"slack": "casual"}, False))
+
+
 def host(page=None, said="", yes=True):
     asked, pushed = [], []
     past = undo.Past() if hasattr(undo, "Past") else None
@@ -454,7 +521,7 @@ def main():
     if "before" in sys.argv: table(True)
     elif "desk" in sys.argv: desk()
     elif "panel" in sys.argv: panel()
-    else: table(); rules(); places(); talk(); mails(); texts(); file(); spoken(); switches()
+    else: table(); rules(); places(); talk(); mails(); texts(); file(); snippet_edits(); spoken(); switches()
     shutil.rmtree(HOME, ignore_errors=True)
     print(f"{n - len(bad)} of {n}" + ("" if not bad else "   FAILED")); sys.stdout.flush(); os._exit(bool(bad))
 

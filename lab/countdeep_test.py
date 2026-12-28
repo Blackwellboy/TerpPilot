@@ -296,6 +296,20 @@ def tables():
         got = a.plan({"from": "t1", "cols": {"Item": "Item", "Sum": "Quantity"}}, d); check(f"column letters are still seen, and the names in the first row are no values: {heads}", s.lettered and got == {(1, 0): "Pen", (1, 1): "7"}, got)
     s = table("t1", ["Item", "Sum"], [["Pen", "7"], ["Ink", "9"]]); a.tables = dict(t1=s); d = table("t2", ["Item", "Quantity"], [["Pen", ""], ["Ink", ""]]); go = lambda **k: a.plan({"from": "t1", "cols": {"Sum": "Quantity"}, **k}, d)
     check("an empty choice of rows is not all of them", refuses("names no row", lambda: go(only=[])) and refuses("names no row", lambda: go(only=[], by={"Item": "Item"})) and list(go(only=None).values()) == list(go().values()) == ["7", "9"] and list(go(only=[2]).values()) == ["9"])
+    check("a row number cannot be split into digits or rounded down", all(refuses("row numbers", lambda: go(only=x)) for x in ("12", [1.9], [True], {"1": 2})) and list(go(only=["2"]).values()) == ["9"])
+    s = table("t1", ["Item", "Sum"], [["Item", "35"], ["Pen", "2,50"]])
+    d = table("t2", ["Item", ""], [["Pen", ""], ["Ink", ""]], sheet=True)
+    a.tables = dict(t1=s)
+    match = lambda **k: a.plan({"from": "t1", "cols": {"Sum": "B"}, "by": {"Item": "Item"}, **k}, d)
+    check("a value equal to a sheet heading does not match the header row", match() == {(1, 1): "2,50"} and refuses("no row has", lambda: match(only=[1])))
+    for heads in (["A", "ID"], ["ID", "IE"], ["A", "B"]):
+        for apart in (False, True):
+            s = table("t1", heads, [["Pen", "2,50"], ["Ink", "9"]], apart=apart)
+            s.sheet = False
+            d = table("t2", ["Item", "Quantity"], [["", ""]] * 2)
+            a.tables = dict(t1=s)
+            got = a.plan({"from": "t1", "cols": dict(zip(heads, d.heads))}, d)
+            check(f"an ordinary table keeps the first value even under {heads}, apart={apart}", got == {(1, 0): "Pen", (1, 1): "2,50", (2, 0): "Ink", (2, 1): "9"}, got)
 
 
 if __name__ == "__main__":

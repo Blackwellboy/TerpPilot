@@ -69,6 +69,10 @@ DOES = re.compile(r"(?:go|open|close|click|play|search|scroll|switch|show|tell|r
 
 APPS = dict(chrome="chrome.exe", edge="msedge.exe")
 
+
+def browsers(text):
+    return {APPS[x] for x in re.findall(r"\b(?:chrome|edge)\b", text.casefold())}
+
 # ---- what a tab says ------------------------------------------------------------
 CALL = re.compile(r"(?i) [-\u2013] (?:camera|microphone|camera and microphone|screen|tab|desktop|window)[\w ]* (?:recording|sharing|shared)\b|^Meet [-\u2013] \S")
 PINNED = re.compile(r" [-\u2013] Pinned\b")
@@ -363,12 +367,13 @@ class Tabkeeper:
         step = asked(reflex.plain(said))
         if step and step["act"] == "open again" and self.mine():
             return dict(do="undo", what="tab")  # the last one closed here: that way back also looks whether he closed one himself since
-        if step and step["act"] != "open again" and (named := {APPS[x] for x in re.findall(r"\b(?:chrome|edge)\b", low)}):
+        if step and step["act"] != "open again" and (named := browsers(low)):
             app, front = named.pop(), str(window.app).casefold()
             if named or app != front and step["act"] == "close" and "where" not in step:
                 return None                     # tabs of a browser that is not in front
-            if app != front or "where" in step:
-                step.update(where="all", app=app)
+            step["app"] = app
+            if app != front:
+                step["where"] = "all"
         return None if step and step.get("all") else step
 
     def mine(self):
@@ -385,6 +390,21 @@ class Tabkeeper:
             return self.fresh(window, target)
         if window is None or not hasattr(window, "tap"):
             raise Trouble("there is no browser in front")
+        if act in ("close", "count", "list"):
+            # A planner step can lose the browser or arrive with a different window.
+            goal = getattr(self.host.terppilot, "goal", "") or ""
+            named, app = browsers(goal), step.get("app")
+            if len(named) > 1 or named and app and str(app) not in named:
+                raise Trouble("I cannot tell which browser to use.")
+            if named:
+                app = named.pop()
+                step = dict(step, app=app)
+                if act == "close" and step.get("where") == "all" and not WIDE.search(reflex.plain(goal)):
+                    raise Trouble("I cannot tell which windows to use.")
+            if app and str(window.app).casefold() != app:
+                which = self.which(step)
+                if step.get("where") != "all" or act == "close" and (isinstance(which, str) or which and isinstance(which[0], int)):
+                    raise Trouble("That is not the browser you named.")
         if act in ("count", "list"):
             return self.tell(step, window, act == "list")
         if act == "open again":
@@ -494,7 +514,7 @@ class Tabkeeper:
             raise Trouble("say which tabs; to close all of them, close the window")
         if shut := gaming.closed(page.at["window_id"]):
             raise Trouble(shut)
-        if not self.tabs(page) and pc.covers(page.at["window_id"]):
+        if (not step.get("app") or str(page.app).casefold() == step["app"]) and not self.tabs(page) and pc.covers(page.at["window_id"]):
             page.leave_full()                   # a full screen video hides them
         if isinstance(which, str) or isinstance(which[0], int):
             pages_ = [page]

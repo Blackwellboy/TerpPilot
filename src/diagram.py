@@ -595,7 +595,8 @@ class Pens:
                 strokes += lines
         size_ = lambda r: abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(r, r[1:] + r[:1])) / 2) if len(r) > 3 and math.dist(r[0], r[-1]) < 1.2 * k else 0
         for line in sorted(strokes, key=lambda r: -size_(r)):
-            self.line(line, stroke=(tone, shade), fill=inner if size_(line) > 9 * k * k else None, sw=max(1.6, 1.65 * k), rough=0, **more)
+            fill = inner if size_(line) > 9 * k * k else None
+            self.line(line, stroke=(tone, shade), fill=fill, closed=bool(fill), sw=max(1.6, 1.65 * k), rough=0, **more)
 
     def own(self):
         """What follows is one thing: picked up as one on the board."""
@@ -1029,7 +1030,8 @@ class Pens:
             self.add(**n.head.at(n.x, n.y))
         say, marks = lambda v: next((f"{v / m:.4g}{u}" for m, u in ((1e12, "T"), (1e9, "B"), (1e6, "M")) if m <= abs(v) < 1e15), f"{v:.10g}" if abs(v) < 1e4 else f"{v:,.0f}" if abs(v) < 1e6 else f"{v:.0e}"), []
         for a, b in ((x0, x1), (y0, y1)):                               # round numbers, at most eight of them however large they are
-            ten = 10.0 ** math.floor(math.log10((b - a) / 7))
+            interval = (b - a) / 7 or b - a                         # a subnormal span may be too small even to divide
+            ten = 10.0 ** math.floor(math.log10(interval)) or math.ulp(0.)
             step = next(s * ten for s in (1, 2, 5, 10, 20) if (b - a) / (s * ten) <= 7)
             marks.append([k * step for k in range(math.ceil(a / step - 1e-9), math.floor(b / step + 1e-9) + 1)])
         side = max([wide(say(v), 15) for v in marks[1]], default=0) + 14 if x0 >= 0 else 0              # with nothing left of zero the numbers stand beside the curves
@@ -1072,7 +1074,7 @@ class Pens:
                     parts += [[]] if parts[-1] else []
                 else:
                     parts[-1].append(put(a, b))
-            drawn.append((k, [q for part in parts for q in part]))
+            drawn.append((k, [q for part in parts if len(part) > 1 for q in part]))
             for part in (p for p in parts if len(p) > 1):
                 self.stage += .1
                 if "fill" in k.flags:

@@ -1269,16 +1269,22 @@ class Session:
         while again and gone():
             if not self.ringing:
                 return silent.on or self.push(t="ended", why="I do not call back now. Press Talk to go on", kept=True)
-            if time.monotonic() > end:
-                self.ringing = False
-                return self.push(t="ended", why="The connection did not come back. Press Talk to go on", kept=True)
-            there = not native.locked() and line.reaches(*parts.VOICE[1:])          # takes up to four seconds, and the PC can go to sleep in it
-            was, last = last, time.monotonic()
-            if last - was > 12:                 # it did, and watch_idle may notice only after this
-                self.ringing = False
-            if there and self.ringing and last <= end:
-                self.ringing = False
-                return gone() and self.push(t="again", back=True)
+            # The network check can take four seconds. Do not hold the call
+            # lock during it, or let an old result cancel a later retry.
+            there = time.monotonic() <= end and native.locked() is False and line.reaches(*parts.VOICE[1:])
+            with self.door:
+                if not gone():
+                    return
+                unlocked = there and native.locked() is False
+                was, last = last, time.monotonic()
+                if last > end:
+                    self.ringing = False
+                    return self.push(t="ended", why="The connection did not come back. Press Talk to go on", kept=True)
+                if last - was > 12:             # it slept, and watch_idle may notice only after this
+                    self.ringing = False
+                if unlocked and self.ringing:
+                    self.ringing = False
+                    return self.push(t="again", back=True)
             time.sleep(1)
 
     def follow_window(self, pid):

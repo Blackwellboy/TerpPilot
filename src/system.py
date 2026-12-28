@@ -824,6 +824,8 @@ class Files:
                     # or renamed indexed folder needs the same rescan as overflow.
                     if path is None or (action in (2, 4) and path in self.dirs):
                         self.dirty.add(root + "\\*")
+                        if path:                # a different tree can already have the same name by the next lookup
+                            self.dirty.add(path + "\\**")
                     if path:                    # after a removal too: that rescan ends at the limit, and the folder can lie behind it
                         self.dirty.add(os.path.dirname(path))
         except pywintypes.error:
@@ -915,7 +917,14 @@ class Files:
                 t.start()
                 self.rounds = [x for x in self.rounds if x.is_alive()] + [t]
         self.waited(.3)                         # enough for a small folder, and for the top of a large one. Who finds nothing waits longer, see find()
+        # Discard removed subtrees before scanning their parents, in either notification order.
+        pending = []
         for d in [self.dirty.pop() for _ in range(len(self.dirty))]:
+            if d.endswith("\\**"):
+                self.forget(d[:-3])
+            else:
+                pending.append(d)
+        for d in pending:
             root = next((r for r in self.roots if under(d, r)), None)
             if d.endswith("\\*"):
                 self.walk(d[:-2], d[:-2])
@@ -3659,17 +3668,17 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         s = next((x for x in at if (x[0] == pc.screen_of(window.at["window_id"]) if window else x[3])), None)
         if not s:
             raise Trouble("Windows cannot do that with the screens that are connected")
-        if step.get("screen") and (len(at) > 1 or monitors.another(step["screen"])):         # with one left, "the second" is not there
-            s = pc.pick_screen(at, s[0], step["screen"])
+        if step.get("screen") not in (None, "") and (len(at) > 1 or monitors.another(step["screen"])):         # with one left, "the second" is not there
+            s = pc.pick_screen(at, s[0], str(step["screen"]))      # numeric 0 must not turn into "over"
         name = d.name(s[0])                     # its handle can change with its size
         now, every = d.modes(name)
         if not to:
             return f"That screen shows {now[0]} by {now[1]} at {now[2]} hertz."
         m = re.match(r"(\d{3,5}) ?(?:x|by|×) ?(\d{3,5})", to)
-        speed = re.search(r"\b(\d{2,3}(?:[.,]\d+)?) ?(?:hz|hertz)\b", to[m.end() if m else 0:])
+        speed = re.search(r"\b(\d+(?:[.,]\d+)?) ?(?:hz|hertz)\b", to[m.end() if m else 0:])
         wide = {"720p": (1280, 720), "1080p": (1920, 1080), "1440p": (2560, 1440), "2k": (2560, 1440), "4k": (3840, 2160)}.get(to.split()[0]) or m and (int(m[1]), int(m[2]))
         speed = speed and float(speed[1].replace(",", "."))
-        if not wide and not speed:
+        if (speed is not None and speed < 2) or (not wide and speed is None):        # Windows reserves 0 and 1 for the default
             raise Trouble(f"I cannot set a screen to {step.get('to')!r}")
         same = [m for m in every if m[:2] == (wide or now[:2])]
         if not same:

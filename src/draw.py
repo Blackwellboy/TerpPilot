@@ -839,9 +839,9 @@ More: big text, arrows and shapes anywhere, charts, math, colours, change the di
                 self.host.push(t="draw", op="add", screen=j, seq=0, still=True, groups=[self.wire(m) for m in some])
             self.drawn_at = time.time()
 
-    def named(self, name, now):
+    def named(self, name, now, *, placing=False):
         """The monitor he calls that."""
-        if len(self.map) < 2:
+        if len(self.map) < 2 and (not placing or monitors.word(name) in ("other", "next", "previous", "over")):
             raise pc.Trouble("there is only one screen")
         try:
             return self.map[monitors.which([(s["x"], s["y"], s["x"] + s["w"], s["y"] + s["h"]) for s in self.map], next((s["id"] for s in self.map if s.get("main")), 0), now["id"], name)]
@@ -858,17 +858,31 @@ More: big text, arrows and shapes anywhere, charts, math, colours, change the di
         at = self.screen(window)
         with self.lock:
             up = next((self.map[m["screen"]] for m in self.made if m["batch"] == batch), None)
-        name = step.get("screen") or self.goes(step) or self.wished(not up)
+        name = self.wished(not up, step.get("screen") or self.goes(step))
         if up and (monitors.word(name) == "here" if name else re.search("(?i)" + THIS_ONE, getattr(self.host, "goal", "") or getattr(self.host, "said", ""))):
             return at                           # "make it simpler on this screen": where his window is, not where the diagram is
-        return self.named(name, up or at) if name and len(self.map) > 1 else up or at
+        return self.named(name, up or at, placing=True) if name else up or at
 
-    def wished(self, back):
+    def wished(self, back, planned=None):
         """The screen he names for it in this request. back: else the one in what "do that again" points back to, see words.order: the last request for a drawing that names one comes before any other."""
         first, *before = (getattr(self.host, "order", "") or getattr(self.host, "said", "")).split(" user: ")
         whole = getattr(self.host, "goal", "") or first         # also what he added when a step had run
+        # A new destination at the end of an amended request supersedes even a
+        # stale planner choice. Do not mistake "not on..." for a correction.
+        more = whole.removeprefix(first).lstrip(" ,.:;!?")
+        changes = re.split(r"(?i)\b(?:actually|instead|no|I mean)[, ]+(?=on(?:to)? )", whole)
+        if len(changes) > 1:
+            more = changes[-1]
+        if re.match(r"(?i)on(?:to)? ", more):
+            if re.match("(?i)" + THIS_ONE, more):
+                return "here"
+            if name := monitors.said(more):
+                return name
+        if planned:
+            return planned
         before = before[::-1] if back and not HERE.search(whole) else []
-        return next(filter(None, map(monitors.said, (whole, first, *filter(self.WHEN.search, before), *before))), None)
+        drawings = (line for line in before if self.WHEN.search(re.sub(r"(?i)\bdisplay\b", "screen", line)))
+        return next(filter(None, map(monitors.said, (whole, first, *drawings, *before))), None)
 
     def over(self, rects):
         """The monitor that has the middle of this, or nothing."""

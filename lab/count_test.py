@@ -179,6 +179,22 @@ def rules():
     got = [wrote("Cocoa " + x) for x in ("twenty-one", "1-1/2", "6 7", "one hundred and thirty-two")]; check("a dash inside one number is none between two", got == [("21", []), ("1.5", []), ("67", []), ("132", [])], got)
     got = [wrote(x)[1] for x in ("Cocoa 6-7, no rice flour", "I counted 6-7 cocoa", "6-7 cocoa")]; check("nor with something else beside it", [x[:1] for x in got] == [[[6, 7]]] * 3, got)
     got = [wrote("Shelf 2-4, twelve", typed=x, names=("Shelf 2-4", "Shelf 5-6", "Tape")) for x in (True, False)]; check("a dash in a name stays in the name", got == [("12", [])] * 2, got)
+    for term, want in (("6–.75", [6, .75]), ("1-0.5", [1, .5]), ("6 - 0.25", [6, .25]), ("1,000-2,000", [1000, 2000]), ("-5 to -2", [-5, -2]), ("1, -4", [1, -4])):
+        got = wrote("Cocoa " + term); check(f"a decimal endpoint is no mixed fraction: {term}", got == ("", [want]), got)
+    for term in ("-5", "−13", "-.75", "-1,5", "-1,250", "−1,234"):
+        got = wrote("Cocoa " + term, "8,25"); check(f"never drop a minus sign: {term}", not got[0] and got[1] and all(n < 0 for n in got[1][0]), got)
+    got = [wrote("Cocoa " + x) for x in ("+5", "2-1/4", "2½", "1,250")]; check("plus, mixed fractions and grouping still count", got == [("5", []), ("2.25", []), ("2.5", []), ("1250", [])], got)
+    c, s = counting([["Cocoa", "", ""], ["Tape", "8,25", ""]]); c.take("Cocoa -1,5", time.perf_counter(), True); tell(c, "done", "-1,5")
+    again = c.asking and not col(c); tell(c, "1,5"); check("a repeated minus is never a positive answer", again and col(c) == {"Cocoa": "1,5"} and not c.on, (again, col(c), s.voice.said)); c.stop()
+    for term in ("minus five", "negative 5"):
+        c, s = counting([["Cocoa", "", ""], ["Tape", "8,25", ""]])
+        tell(c, "Cocoa " + term, "done", "yes")
+        check("confirming the name cannot turn a spoken negative positive: " + term, c.asking and c.asking.value == [-5] and not col(c), s.voice.said)
+        tell(c, "six")
+        check("a new unambiguous answer still counts", col(c) == {"Cocoa": "6"}, col(c))
+        c.stop()
+    got = wrote("Film negative, five", names=("Film negative", "Tape", "Rice"))
+    check("negative can also be part of a name", got == ("5", []), got)
     got = [wrote("Cocoa " + x, had) for had, x in (("8.25", ".75"), ("8.25", "$.75"), ("8", ".5"), ("8,25", ".75"), ("8,25", ",75"))]; check("a point with nothing in front of it", got == [("0.75", []), ("0.75", []), ("0.5", []), ("0,75", []), ("0,75", [])], got)
     got = [wrote("Cocoa " + x, "8,25", typed) for x in ("1,4", "6,6", "6,7", "12,5", "0,250") for typed in (True, False)]; check("a decimal comma in a list that has them", got == [(x, []) for x in ("1,4", "6,6", "6,7", "12,5", "0,25") for _ in "ab"], got)
     got = [wrote("Cocoa " + x, had) for had in ("8.25", "8") for x in ("1,4", "6,6", "0,250", "6,7")]; check("where the list has none he is asked", got == [("", [x]) for _ in "ab" for x in ([1.4, 14], [6.6, 66], [.25, 250], [6.7, 67])], got)

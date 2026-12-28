@@ -325,6 +325,21 @@ def plain():
     for how, line in (("in one line", f"{true} {right}"), ("with a full stop", f"{true} and {right}."), ("each on its own line", f"{true}\n{right}"), ("each with a full stop, on its own line", f"{true}.\n{right}."), ("with an and on the next line", f"{true}\nand {right}")):
         check(f"both are right, {how}: said at once, with both places", lambda: H.ask(ask, f"{line}\nGuests pay seven dollars. One cat is fine.") == 'Guests pay seven dollars. One cat is fine. That is in Lease 2024, page 3; and in Club rules, under "Guests".' and H.spoken[0] == "Guests pay seven dollars." or print(H.spoken))
 
+    # A distinct revision can sit behind a long run of copies, or beyond the part that was read.
+    book = papers.Papers.__new__(papers.Papers); book.host = F(system=F())
+    revisions = [f"Draft{i}/Rates.docx" for i in range(10)]
+    def revise(paths, changed=None, cut=False):
+        book.look_round = lambda *a: {p: papers.File(100, 20-i, 0, 100, papers.LONG if cut else "") for i, p in enumerate(paths)}
+        book.shelf = F(of=lambda p: [papers.Bit(9, p, "page 9", "Guests pay eight dollars" if p == changed else "Guests pay seven dollars")])
+        return book.one("Rates.docx", None, 1)
+    check("a tenth version is not discarded as another copy", lambda: revise(revisions, revisions[-1]) == [revisions[0], revisions[-1]])
+    check("matching partial texts do not prove that the files are copies", lambda: revise(revisions[:2], cut=True) == revisions[:2] and revise(revisions[:2]) == revisions[0])
+    places = [(papers.Bit(1, "Old/Lease.docx", "page 9", "Guests pay seven dollars"), "page 9"), (papers.Bit(3, "New/Lease.docx", "page 9", "Guests pay eight dollars"), "page 9")]
+    check("both versions on the same page are credited", lambda: papers.Papers.where(places) == "That is in Lease (Old), page 9; and in Lease (New), page 9." and papers.Papers.where(places[:1]) == "That is in Lease, page 9.")
+    check("a spaced minus cannot be left out", lambda: not holds("18 degrees in storage", "It stays at \u2212 18 degrees in storage") and holds("-18 degrees in storage", "It stays at \u2212 18 degrees in storage"))
+    check("a percentage cannot be cut after the digits", lambda: not holds("The charge is 40", "The charge is 40%") and holds("The charge is 40%", "The charge is 40%"))
+    check("a second source is checked before speech", lambda: H.ask(ask, f"{true}\nSource {false}\nGuests pay nine dollars. One cat is fine.").startswith("I am not certain") and len(H.spoken) == 1)
+
     # ---- one file, unopened
     H.said = "put the rent from my lease into the form"; check("the text of a file for the planner", lambda: (lambda t: t.startswith("Lease 2024.pdf, all of it:\n[page 1]") and "1,480 dollars" in t and "[page 3]" in t)(H.papers.serve(dict(do="papers", file="lease"), None)) and not H.asked)
     H.said = "what is the weather like"; check("a file he said nothing about: only with his yes", lambda: refuses(lambda: H.papers.serve(dict(do="papers", file="Loan.odt"), None), "said no") and H.asked == ["Read Loan.odt"])

@@ -36,6 +36,18 @@ SUMS = {
     "average of 4,8 and 12": "The average of 4, 8 and 12 is 8.", "what is the sum of 001.25, 002.50 and 003.75": "The sum of 1.25, 2.5 and 3.75 is 7.5.", "What is 1.00001 minus 1?": "1.00001 minus 1 is 0.00001.", "what's the difference between 1.00001 and 1": "The difference of 1.00001 and 1 is 0.00001.", "what's 3.14159 times 2": "3.14159 times 2 is about 6.28.", "square root of 2.00001": "The square root of 2.00001 is about 1.41.",
     "What is the difference of 10 minus 3?": "10 minus 3 is 7.", "what's the difference between ten minus three": "10 minus 3 is 7.", "average of 5, minus 3 and 4": "The average of 5, minus 3 and 4 is 2.", "what's the difference between 5 and minus 5": "The difference of 5 and minus 5 is 10.",
     "What's 10 divided by 1/2?": "That's 20.", "what's 1/2 divided by 1/4.": "That's 2.", "6 divided by 3/4": "That's 8.", "what's 3/4 divided by 2": "3 divided by 4 divided by 2 is 0.375.", "what's 5 times 1/2": "5 times 1 divided by 2 is 2.5.", "100/10/2*3": "100 divided by 10 divided by 2 times 3 is 15."}
+SUMS.update({
+    "zero point 0000000000001 times 10000000000000": "0.0000000000001 times 10,000,000,000,000 is 1.",
+    "what's the sum of minus 1,234.50, 5,678.90 and 1": "The sum of minus 1,234.5, 5,678.9 and 1 is 4,445.4.",
+    "sum of 1.5,2.5 and 3.5": "The sum of 1.5, 2.5 and 3.5 is 7.5.",
+    "sum of 1,2,3,4 and 5": "The sum of 1, 2, 3, 4 and 5 is 15.",
+    "sum of 1.000,50 and 2.000,50": None, "average of 1 200, 2 400 and 3 600": None,
+    "sum of 1\u202f250,50 and 2\u202f500,50": None, "sum of 1.000.000 and 2": None,
+    "sum of 1,25 and 2,75": None, "average of 1,5 and 2,5": None,
+    "what is 10 divided by - 1/2": None, "10 divided by 1 / 2": None, "10 divided by minus 1 / 2": None,
+    "what is 10 divided by one/2": None, "what is 10 divided by 1/two": None, "what is 2 to the power of 1 / 2": None,
+    "what is 100 / 10 / 2 * 3": "100 divided by 10 divided by 2 times 3 is 15.",
+    "10 divided by (-1/2)": "That's minus 20.", "10 divided by 1/0": "You can't divide by zero."})
 PERCENT = {
     "15 percent of 80": "15 percent of 80 is 12.", "What's 15% of 84?": "15 percent of 84 is 12.6.", "whats 15 percent of 84": "15 percent of 84 is 12.6.", "fifteen percent of eighty": "15 percent of 80 is 12.", "what's seven and a half percent of 200": "7.5 percent of 200 is 15.",
     "what's 80 plus 20 percent": "80 plus 20 percent is 96.", "80 minus 20%": "80 minus 20 percent is 64.", "80 + 20%": "80 plus 20 percent is 96.", "what's 20 percent off 80": "20 percent off 80 is 64.", "what's 50 increased by 10 percent": "50 plus 10 percent is 55.",

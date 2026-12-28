@@ -366,7 +366,7 @@ class Chores:
                 want = in_order(e.path for e in os.scandir(folder) if is_picture(e.name) and e.is_file())
                 self.many(want, f"in {folder.name}")
         elif x != "all" and (name := self.shown(window)):
-            want = [self.called(name, s)]
+            want = [self.called(name, s, paint=(getattr(window, "app", "") or "").casefold() == "mspaint.exe")]
         if not want and found and (x == "all" or time.time() - s.fresh < 600):
             want = found
             self.many([p for p in want if is_picture(p)], "I found")
@@ -386,14 +386,19 @@ class Chores:
             raise No("you said no")
 
     @staticmethod
-    def called(name, s):
+    def called(name, s, *, paint=False):
         if re.match(r"[a-z]:[\\/]", name, re.I):
             return name
         if not s:
             raise Trouble("mark it in its folder; the part that finds files by name is switched off")
         hits = [p for p, *_ in s.files.find(os.path.splitext(name)[0], "picture")[0]]
-        for low in (name.casefold(), name.casefold().strip(" •")):         # a dot in front can be part of the name, or say in a title that it is not saved
-            exact = [p for p in hits if os.path.basename(p).casefold() == low] or [p for p in hits if os.path.splitext(os.path.basename(p))[0].casefold() == low]
+        # Only a Paint title can supply this unsaved marker. Never change a literal filename.
+        names = (name, name[2:]) if paint and name.startswith("• ") else (name,)
+        for candidate in names:
+            low = candidate.casefold()
+            exact = [p for p in hits if os.path.basename(p).casefold() == low]
+            if not exact and not is_picture(candidate):
+                exact = [p for p in hits if os.path.splitext(os.path.basename(p))[0].casefold() == low]
             if exact:
                 break
         if len(exact) != 1:

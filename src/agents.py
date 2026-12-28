@@ -938,15 +938,15 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         if not choices or time.time() - choices[0] >= 120:
             return []
         title, _, place = text.rpartition(" in ")
-        if title and (named := [r for r in self.in_title(title, [], choices[1]) if spelled(r.get("place") or "") == spelled(place)]):
+        if title and (named := [r for r in self.in_title(title, [], choices[1]) if spelled(r.get("place") or "", True) == spelled(place, True)]):
             return named
-        said = " ".join(spelled(text))
-        return [r for r in choices[1] if (p := " ".join(spelled(r.get("place") or "")))
+        said = " ".join(spelled(text, True))
+        return [r for r in choices[1] if (p := " ".join(spelled(r.get("place") or "", True)))
                 and said in (p, f"the one in {p}", f"the {p} one")]
 
     def names_project(self, name, rows):
         title, _, place = name.rpartition(" in ")
-        return title and any(spelled(r.get("place") or "") == spelled(place) for r in self.in_title(title, [], rows))
+        return title and any(spelled(r.get("place") or "", True) == spelled(place, True) for r in self.in_title(title, [], rows))
 
     def in_project(self, text, rows, choices, *, named_read=False):
         """Use the whole title first. Only then try the words after 'in' as a project."""
@@ -972,13 +972,13 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
             return whole, name
         if answer:
             title, place = answer[0]["title"], answer[0]["place"]
-        fits = [r for r in called if spelled(r.get("place") or "") == spelled(place)]
+        fits = [r for r in called if spelled(r.get("place") or "", True) == spelled(place, True)]
         if named_read and not choices and not fits and place.endswith(" thread"):
             # "Read the Login in Weather thread" after ruling out a literal
             # title and an exact project. Never reinterpret a named app.
             short = place.removesuffix(" thread")
             if not re.fullmatch(AN_APP, short):
-                fits = [r for r in called if spelled(r.get("place") or "") == spelled(short)]
+                fits = [r for r in called if spelled(r.get("place") or "", True) == spelled(short, True)]
         if answer and (len(answer) != 1 or len(fits) != 1 or self.digest_identity(answer[0]) != self.digest_identity(fits[0])):
             fits = []
         if len(fits) != 1:
@@ -1184,6 +1184,8 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         if reach and not LATEST.search(text):   # a closed Claude session cannot be written to, so an open one is what he means
             fits = [r for r in fits if r["status"] != "closed"] or fits
         fits.sort(key=lambda r: -when(r.get("updated")))
+        if LATEST.search(text) and not self.latest_is_clear(fits):
+            raise pc.Trouble("I can't tell which chat is newest. Which one do you mean?")
         if route and any(r["app"] == "t3" for r in fits):
             if len(fits) > 1:
                 raise self.unclear(fits, apps)
@@ -1535,6 +1537,14 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         """What he said, without the names of the apps."""
         return " ".join(re.sub(rf"(?: (?:in|on|of|from))?(?: the| my)? (?:{'|'.join(CALLED.values())})\b", "", " " + text.replace("'", "")).split())
 
+    @staticmethod
+    def latest_is_clear(rows):
+        """The list is newest first. Its order alone cannot settle an unknown time or a tie."""
+        if len(rows) < 2:
+            return True
+        return (all(when(r.get("updated")) > 0 for r in rows)
+                and when(rows[0]["updated"]) > when(rows[1]["updated"]))
+
     def placed(self, text, pull, got, named=(), window=None, first=False, reads=False):
         """The thread that he names by where it is or how it stands, or nothing. pull: the pull request that he names it by. named: the apps that he said with it. first: of several the newest will do. reads: he only asks about it."""
         said = self.without(text)
@@ -1607,6 +1617,8 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
             rows = [r for r in rows if r is not now and r["id"] != here]
         if not rows:
             raise pc.Trouble(f"none of {'the others' if another else 'them'} {({NEEDS_YOU: 'is waiting for you', DONE: 'finished in the last hour', WORKING: 'is working'})[state]}")
+        if LATEST.search(said) and not self.latest_is_clear(rows):
+            raise pc.Trouble("I can't tell which chat is newest. Which one do you mean?")
         if len(rows) > 1 and not first and not re.search(r"\b(?:last|latest|newest)\b", said):
             raise self.unclear(rows, ["t3"] if "t3" in named else list(named))
         return rows[0]
@@ -1727,6 +1739,12 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         turn = self.turn
         if not conv:
             to = " ".join(map(str, step["to"])) if isinstance(step.get("to"), list) else str(step.get("to") or "")
+            # A planner may strip a sign or add one. Only use the original, explicit thread address.
+            order = getattr(self.host, "order", None) or agentlog.wish(self.host)
+            if SIGNED.search(order) or SIGNED.search(to):
+                move = GO.fullmatch(" ".join(spelled(order, True)))
+                if move and re.search(rf"\b{THREAD}\b", move["to"]) and not TERN.search(move["to"]):
+                    to = move["to"]
             if TERN.search(to) and self.digest_target(to.lower())[1] != "t3":
                 return self.bring_up(self.find(to, window=window, first=True), step)
             other = next((a for a, how in CALLED.items() if a != "t3" and re.search(rf"\b(?:{how})\b", to.lower())), None)
@@ -2333,6 +2351,13 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         address = re.fullmatch(PUT.pattern, order, re.I) or re.search(TELL.pattern, order, re.I)
         if address:
             dest = address["to"].strip()
+            # A planner may reduce "the latest Claude chat" to "Claude", or
+            # drop the sign from a project name. Check the original addressee.
+            if (act in ("send", "ask") and len(names) == 1 and (LATEST.search(dest.lower()) or SIGNED.search(dest))
+                    and dest.casefold() != str(names[0]).strip().casefold()):
+                intended = self.find(dest, reach=True, window=window)
+                if len(found) != 1 or self.lives(intended) != self.lives(next(iter(found.values()))):
+                    raise pc.Trouble("I couldn't verify the chat you named. Nothing was sent.")
             if (re.search(rf"(?:^| (?:in|on) )(?:{CALLED['omp']})$|^(?:the )?(?:{CALLED['omp']})\b", dest, re.I)
                     and not TERN.search(dest) and not re.search(r"\b(?:and|or)\b", dest, re.I)
                     and (any(c["app"] != "omp" for c in found.values()) or any(e.app != "omp" for e in shut.values()))):
@@ -3282,6 +3307,8 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
             name = None
         if not name or name in ("it", "they", "he", "she"):
             return self.find(proposed, newest=True, window=window)
+        if self.latest_app(name):
+            return self.find(name, newest=True, window=window, complete=True)
         app, title = spoken_title(name)
         if not title:
             return self.find(APPS[app] if app and app != "t3" else name, newest=True, window=window)
@@ -3524,11 +3551,35 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         a["heard"], self.latest = True, a
         return (f"{short(a['conv']['title'])} says: " if step.get("again") else "") + self.part(a, 300 if step.get("again") else 600)
 
+    def latest_app(self, name):
+        """An app and a request for the latest chat, with no title or state."""
+        if LATEST.search(name) and all(w in FILLER for w in spelled(self.without(name))):
+            apps = [a for a, how in CALLED.items() if re.search(rf"\b(?:{how})\b", name)]
+            if len(apps) == 1:
+                return apps[0]
+        return None
+
     def about(self, name):
         """The answers and waits that a name in his words can mean, without asking any app."""
         name = name.lower()
         if agentlog.T3_CHAT.search(name):
             return [], []
+        # A single old reply is not evidence that its chat was the most active.
+        # Use only a complete, recent inventory. This shortcut does no I/O.
+        if app := self.latest_app(name):
+            groups = [a for a in self.session_cache() if a["app"] == app]
+            if (len(groups) != 1 or not groups[0]["ok"] or groups[0].get("partial")
+                    or time.time() - self.fresh > 30):
+                return [], []
+            rows = sorted(groups[0]["rows"], key=lambda r: -when(r.get("updated")))
+            if not rows or not self.latest_is_clear(rows):
+                return [], []
+            chosen = rows[0]
+            def same(item):
+                return self.digest_identity(item["conv"]) == self.digest_identity(chosen) and not self.veiled(item["conv"])
+            answers = [(k, a) for k, a in list(self.answers.items()) if same(a)
+                       and time.time() - a["at"] < (FRESH if a["heard"] else KEEP)]
+            return answers, [x for x in list(self.open.values()) if x["what"] == "answer" and same(x)]
         app, subject = spoken_title(name)
         if app and subject and not agentlog.destination(name)[1]:
             # A thread without a reply can still be the one he named. Include

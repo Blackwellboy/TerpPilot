@@ -92,6 +92,15 @@ filled = lambda name: sum(q["k"] == "line" and bool(q.get("fill")) for q in make
 check("the round parts of an icon are filled alike", (filled("chart-network"), filled("fast-forward")) == (3, 2), (filled("chart-network"), filled("fast-forward")))
 
 
+def painted(name):
+    elements = diagram.excalidraw(make(f"icon {name} blue: Thing"), "d", True)
+    return sum(bool(q["area"]) for e in elements if e["type"] == "line" for q in sheet.strokes(e, 0, 0, 1))
+
+
+check("the fills reach the overlay, while open arrows stay open",
+      (painted("chart-network"), painted("fast-forward"), painted("repeat")) == (3, 2, 0))
+
+
 def bars_of(data, **more):
     """A chart of scene.py as the box around it, and its words with where they stand."""
     g = scene.Scene(dict(screen=(0, 0, 1920, 1080)), 1.0, board=True).place([dict(k="chart", type="bar", data=data, **more)])[0]

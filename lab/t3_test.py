@@ -1050,6 +1050,26 @@ def sharp():
         for t, title in zip(W.threads, titles): t["title"] = title
         a, h, g, *_ = made(at="d4"); got = says(lambda: a.find("the C# thread in lamp shop in T3 Code", window=g, first=True)["id"]); check(f"the C# thread in a project, among {titles[0]} and {titles[1]}", got == want if want else "could not find" in got, got)
     check("and the C thread in that project is C", a.find("the C thread in lamp shop in T3 Code", window=g, first=True)["id"] == "a1")
+    for name in ("C#", "C++"):
+        W.threads[1]["title"] = name
+        for place in ("", " in lamp shop"):
+            a, h, g, _, shown = made(f"Open the {name} thread{place}", at="d4")
+            got = says(lambda: a.serve(dict(act="go", to=f"the C thread{place} in T3 Code"), g))
+            check(f"A planner lost the sign in {name}{place}", shown == ["b2"] and got is None, (shown, got))
+    project = W.projects[0]
+    old_project = project["title"]
+    try:
+        W.threads[0]["title"] = "Login"
+        for requested, available in (("C#", "C"), ("C++", "C#"), ("C", "C++"), ("C#", "C#")):
+            project["title"] = available
+            target = f"the Login thread in {requested}"
+            a, h, g, *_ = made(f"Tell {target} to run the tests", yes=True, at="d4")
+            n = len(W.calls)
+            got = says(lambda: a.serve(dict(act="send", to=target + " in T3 Code", text="Run the tests"), g))
+            sent = [args[2] for args, _ in W.calls[n:] if args[:2] == ["thread", "send"]]
+            check(f"Project {requested} with only {available} available", sent == (["a1"] if requested == available else []), (sent, got))
+    finally:
+        project["title"] = old_project
     for t, title in zip(W.threads, was): t["title"] = title
 
 

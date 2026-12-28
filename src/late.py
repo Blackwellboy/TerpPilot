@@ -355,7 +355,9 @@ class Line:
             if not hit or skip and not (g["one"] or len(want) > 1 or fresh):
                 return None
         if len(hit) != 1:
-            self.told, self.offered = (now, hit or rows), hit
+            # Repeating "that one" must not widen a choice between named jobs.
+            self.offered = (hit or (fresh and self.offered) or rows)[:5]
+            self.told = now, self.offered
             return "Which one? " + ". ".join(f"{n}, {cut(t, 60)}" for n, (t, _) in enumerate(self.told[1][:5], 1)) + ".", False
         return self.act(hit, skip)
 

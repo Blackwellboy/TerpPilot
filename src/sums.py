@@ -88,7 +88,7 @@ def digits(w):
             out.append(w[i])
             i += 1
         else:
-            out.append(plain(n))
+            out.append(given(n).replace(",", ""))           # keep every place before doing the sum
             i = k
     return out, joined
 
@@ -120,6 +120,12 @@ def words_of(text):
         return None                                 # a letter or a sign that means nothing here
     if any(re.search(r",\d{3}(?!\d)", x) and not WORD.fullmatch(x) for x in re.findall(r"\d[\d,]*\d", text)):
         return None                                 # "1,250,2,500": which commas are inside a number?
+    if re.search(r"\b(?:average|mean|sum|product|difference) (?:of|between) ", text):
+        # Spaces or dots grouping thousands, or repeated decimal commas. Keep ordinary lists like "4,8 and 12".
+        if re.search(r"\d \d{3}(?!\d)|\d\.\d+\.\d|\d\.\d{3},\d+(?![\d.])", text):
+            return None
+        if len(re.findall(r"(?<![\d.,])\d+,\d{1,2}(?!\d|,\d|\.\d)", text)) > 1:
+            return None
     return text
 
 
@@ -409,6 +415,8 @@ def summed(t, joined):
         return None
     rest = re.sub(r"(?<=\d) (?:equal|equals|equal to|make|come to|is)$", "", rest)
     spoken = bool(re.search(r"[a-z]", rest))
+    if re.search(r"\b(?:divided by|power of) (?:- |minus |negative )?[\d.]+ / ", rest):
+        return None                                 # "divided by one/2" or "minus 1 / 2": grouping still unclear after normalization
     for rule, sign in SIGNS:
         rest = rule.sub(sign, rest)
     tokens = rest.split()

@@ -204,6 +204,19 @@ def line_():
     check("everything is still everything", left("skip the draft one", "skip everything") == ("Okay, I skip all 4.", []) == left("skip them all") == left("what's waiting?", "skip them all"), left("what's waiting?", "skip them all"))
     check("and asked which one without a choice of his own, all are meant", left("what's waiting?", "skip that one", "skip them all") == ("Okay, I skip all 4.", []), left("what's waiting?", "skip that one", "skip them all"))
     check("one of the three is named after all", left("skip the draft one", "skip the third one")[1] == list(drafts[:3]), left("skip the draft one", "skip the third one"))
+    got = left("skip the draft one", "skip that one", "skip them all")
+    check("asking which one again keeps the choice between drafts", got == ("Okay, I skip all 3.", ["open recipe"]), got)
+    while not jobs.empty(): jobs.get()
+    [put(x) for x in drafts]
+    line.asked("what's waiting?"); line.asked("skip that one"); put("open a new recipe"); line.asked("skip them all")
+    check("an arrival after the question was not offered", [t for t, _ in line.rows()] == ["open a new recipe"])
+    while not jobs.empty(): jobs.get()
+    put("open recipe")
+    for n in range(1, 7): put(f"open draft {n}")
+    question = line.asked("skip the draft one")[0]
+    put("open draft 1")
+    reply = line.asked("skip them all")[0]
+    check("only the five named drafts, not the sixth or a new arrival", "draft 5" in question and "draft 6" not in question and reply == "Okay, I skip all 5." and [t for t, _ in line.rows()] == ["open recipe", "open draft 6", "open draft 1"], (question, reply))
     while not jobs.empty(): jobs.get()
     s, h = real("line"); q = lambda: [t for t, _ in s.line.rows()]; said = lambda text: (seen.clear(), s.in_line(text, time.perf_counter()), texts("saying"))[1:]
     check("nothing waits", said("What's waiting?") == (True, "Nothing is waiting.") and not s.in_line("skip that one") and not s.in_line("do the last one first")); how(steps=[dict(do="answer", say="Fine.")])

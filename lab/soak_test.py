@@ -249,6 +249,14 @@ def call():
     r = falls(lambda *a: nap(False)); check("  also when only the look after that finds it", not r[0] and "do not call back" in r[1], r)
     r = falls(lambda *a: True, lambda: nap(True)); check("  and when it slept before the first look, while the call was put away", not r[0] and "do not call back" in r[1], r)
     app.BACK = .5; r = falls(lambda *a: time.sleep(1) or True); check("it is found when the two minutes are over: too late", not r[0] and "did not come back" in r[1], r)
+    def locks(*a):
+        LOCKED[0] = True
+        return True
+    try:
+        r = falls(locks)
+        check("the PC locks while the line is checked: it does not call back", not r[0], r)
+    finally:
+        LOCKED[0] = False
     r = falls(lambda *a: True, lambda: time.sleep(1)); check("  they begin when the call drops, and not once it is put away", not r[0] and "did not come back" in r[1], r); line.reaches, app.BACK, app.time = looks, back, time
     s.start("v=0", None); s.opened -= 60; box = []; threading.Thread(target=lambda: box.append(s.approve("Post", "Hello")), daemon=True).start(); until(lambda: s.pending); s.on_voice("said", dict(text="Post: Hello. Should I?", final=True)); check("the question was heard", s.pending["put"])
     s.dropped("x", s.call); s.start("v=0", None); s.settled("yes", time.perf_counter()); time.sleep(.3); check("a yes in the next call, before the question was asked there, is no yes", not box and s.pending, box)

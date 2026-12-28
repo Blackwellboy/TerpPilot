@@ -304,6 +304,31 @@ def way():
         s, *all_ = both("edge"); r = s.say(said); check(f"left to the planner while Edge is in front: {said}", r == "to the planner" and sum(len(b.tabs_) for b in all_) == 6, r)
     s = Session(Browser(("Jade", "1", "on"), app="msedge.exe")); r = s.say("list my Chrome tabs"); check("no window of that browser is open", r == "No Chrome window is open.", r)
     r = s.say("close the YouTube tabs in all Chrome windows"); check("  and nothing is closed then", isinstance(r, tk.Trouble) and "no window of that browser" in str(r), repr(r))
+    # A plan can omit or contradict the browser. No card or click goes to the other one.
+    for goal, step in (
+        ("close all Edge tabs except this one", dict(which="others")),
+        ("close the YouTube tabs in all Edge windows", dict(which="YouTube", where="all", app="chrome.exe")),
+        ("close the YouTube tabs in all Edge windows", dict(which=[30], where="all", app="msedge.exe")),
+        ("close the YouTube tabs in Chrome", dict(which="YouTube", where="all")),
+    ):
+        s, edge, more, chrome = both("chrome")
+        s.L.goal = goal
+        try:
+            s.K.serve(dict(do="tabs", act="close", **step), chrome)
+        except tk.Trouble:
+            pass
+        check(f"refuse a mismatched plan: {goal} {step}", not s.asked and not any(b.did for b in (edge, more, chrome)), s.asked)
+    s, edge, _, chrome = both("edge")
+    s.L.goal = "close the YouTube tabs in all Chrome windows"
+    r = s.K.serve(dict(do="tabs", act="close", which="YouTube", where="all"), edge)
+    check("restore the browser when the planner left it out", r == "Closed it: Iris - YouTube." and not edge.did and len(chrome.closed) == 1, r)
+    s, edge, _, chrome = both("edge")
+    step = s.K.quick("close the YouTube tabs in this Edge window", edge)
+    try:
+        s.K.serve(step, chrome)
+    except tk.Trouble:
+        pass
+    check("a quick step does not follow a change of browser", not chrome.did and not s.asked, chrome.did)
     # he goes somewhere else in the middle of it
     b = Browser(*[(f"{x} - YouTube", x) for x in "ABCD"], ("Notes", "n", "on")); s = Session(b); real = b.tap; b.tap = lambda x, y: (real(x, y), len(b.tabs_) == 4 and b.show(12)); r = s.say("close the youtube tabs"); check("a tab he goes to while the others close stays", b.names == ["C - YouTube", "Notes"] and "C - YouTube, you are looking at it now" in r, (r, b.names))
     b = Browser(("Doc", "https://d.test/a", "on"), ("Doc", "https://d.test/b"), ("Doc", "https://d.test/c")); s = Session(b); click, n = b.click, []; b.click = lambda r: (click(r), n.append(1), len(n) == 2 and b.show(10)); r = s.say("close duplicate tabs"); check("he goes to another tab while their addresses are read: it is not taken for that one's", len(b.tabs_) == 3, (r, s.asked))

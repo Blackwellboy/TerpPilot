@@ -41,7 +41,7 @@ VAGUE = STOPS | set("my our mine his her me us we i am be been being if or not n
 JOINED = str.maketrans({"\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi", "\ufb04": "ffl", "\u00a0": " ", "\u00ad": None, "\u200b": None, "\ufeff": None, "\ufff9": None, "\ufffa": None, "\ufffb": None, "\x07": " | "})
 QUOTE = r"\[?(\d+)\]?\s*[:.,-]?\s*[\"\u201c\u201e](.+?)[\"\u201c\u201d]"
 PROOF = re.compile(QUOTE + r"(?=(?:[\s.,;&]|and\b)*(?:\[?\d+\]?\s*[:.,-]?\s*[\"\u201c\u201e]|$))")       # words that are copied can have such marks in them too
-ANOTHER = re.compile(r"\n[^\w\"\u201c\u201e]{0,20}?(?:(?i:and|passage)\b[^\w\"\u201c\u201e]{0,20}?){0,2}(?=\[?\d+\]?\s*[:.,-]?\s*[\"\u201c\u201e])")          # the next proof, on a line of its own
+ANOTHER = re.compile(r"\n[^\w\"\u201c\u201e]{0,20}?(?:(?i:and|passage|source|proof|page)\b[^\w\"\u201c\u201e]{0,20}?){0,2}(?=\[?\d+\]?\s*[:.,-]?\s*[\"\u201c\u201e])")          # the next proof, on a line of its own
 CASH = "$%\u00a2-\u00a5\u0e3f\u20a0-\u20cf"          # what a number counts belongs to it as well: 40 dollars are not 40 pounds
 # What stands between two digits belongs to the number, and so does a minus. A gap between two numbers stays a gap. All other marks make no difference
 MARKS = re.compile(rf"(?P<keep>(?<=\d)[^\w\s]+(?=\d)|(?<![\w-])-(?=[{CASH}]?\.?\d)|(?<![\w.])\.(?=\d))|(?P<gap>(?<=\d)[\W_]+?(?=[-.{CASH}]*\d))|(?P<cash>[{CASH}])|[\W_]")
@@ -71,6 +71,7 @@ root = lambda word: word[:-1] if len(word) > 4 and word.endswith("s") else word 
 def flat(text):
     """Only its letters and numbers, so that a line break or a comma makes no difference. But 2.5 is not 25, -18 is not 18, and 40 dollars are not 40 pounds."""
     text = re.sub(r"(?<=\d-)\s+(?=\d)", "", text.casefold().translate(DASHES))         # 2024-2025 with a line break in it
+    text = re.sub(rf"(?<![\w-])-\s+(?=[{CASH}]?\.?\d)", "-", text)                 # a spaced minus is still a minus
     return MARKS.sub(lambda m: m["keep"] or m["cash"] or (" " + re.sub(rf"[^{CASH}]", "", m["gap"]) if m["gap"] else ""), text)
 
 
@@ -78,7 +79,7 @@ def stands(said, text):
     """Are these words in it? Both are flat. A number at their end has to be all of it: "5 metres" does not stand in "2.5 metres"."""
     cut, last = rf"(?:\d|[^\w {CASH}])", said[-1:]            # cut: here the number goes on, also behind such a sign. A sign between two numbers is written like " $" in a flat text
     said = re.escape(said[:-1]) + (" ?" if re.match(f"[{CASH}]", last) else "") + re.escape(last)
-    return re.search(rf"(?:(?=[^\W\d])|(?<!{cut})(?<!{cut}[{CASH}])){said}(?:(?<=[^\W\d])|(?<= [{CASH}])|(?![{CASH}]?{cut}))", text)
+    return re.search(rf"(?:(?=[^\W\d])|(?<!{cut})(?<!{cut}[{CASH}])){said}(?:(?<=[^\W\d])|(?<= [{CASH}])|(?!%|[{CASH}]?{cut}))", text)
 
 
 class Unread(Exception):
@@ -830,19 +831,23 @@ class Papers(Reader):
             same = list(dict.fromkeys(b.path for b in self.shelf.search(want, 20) if b.path in files))[:1]
         if not same:
             raise Trouble(f"I found no document like {name!r}")
-        return self.single(same)
+        return self.single(same, files)
 
-    def single(self, paths):
+    def single(self, paths, files):
         """One of them if the others are only copies of it, else all."""
         text, alike, out = lambda p, most=None: "\n".join(b.text for b in self.shelf.of(p)[:most]), {}, []
         # flat() leaves out all marks, but 40 dollars are not 40 pounds, 2.5 is not 25 and -18 not 18
         signs = lambda text: re.findall(r"[$%\u00a2-\u00a5\u0e3f\u20a0-\u20cf]|(?<=\d)[.,:/](?=\d)|(?<![\w-])-(?=[$\u00a2-\u00a5\u20a0-\u20cf]?\.?\d)", re.sub("[\u2013\u2212]", "-", text))
         copy = lambda a, b: a == b or flat(a) == flat(b) and signs(a) == signs(b)
         for p in paths[:9]:
+            if files[p].note == LONG:         # a matching prefix cannot prove that the unread endings agree
+                out.append(p)
+                continue
             others = alike.setdefault(begin := flat(text(p, 6)), [])         # only those that begin alike are compared to their end
             if not begin or not any(copy(text(p), text(x)) for x in others):
                 out.append(p)
                 others.append(p)
+        out.extend(paths[9:])                # only compare nine, but never discard an unchecked revision
         self.offer(out)
         return out[0] if len(out) == 1 else out
 
@@ -903,7 +908,7 @@ class Papers(Reader):
         if only:
             files = {only: every[only]}
         elif SUM.search(ask) and (his := self.named(files, want)):
-            path = self.single(his)
+            path = self.single(his, files)
             return self.tell(self.several(path)) if isinstance(path, list) else self.about_one(path, ask, turn)
         mind, real = self.host.brain("read"), None
         picks, none = [], ("I did not find that in your documents." if len(files) > 1 else "I did not find that in it.")
@@ -945,7 +950,12 @@ class Papers(Reader):
 
     @staticmethod
     def where(proof):
-        said = list(dict.fromkeys(" ".join(re.sub(r"[_\s]+", " ", stem(b.path)).split()) + (f", {place}" if place else "") for b, place in proof))
+        names = {b.path: " ".join(re.sub(r"[_\s]+", " ", stem(b.path)).split()) for b, _ in proof}
+        counts = collections.Counter(names.values())
+        def label(path):
+            name = names[path]
+            return f"{name} ({os.path.basename(os.path.dirname(path))})" if counts[name] > 1 else name
+        said = list(dict.fromkeys(label(b.path) + (f", {place}" if place else "") for b, place in proof))
         return f"That is in {'; and in '.join(said[:3])}" + (f"; and in {len(said) - 3} more places." if len(said) > 3 else ".")
 
     # ---- asking the model -----------------------------------------------------------------
