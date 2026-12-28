@@ -39,7 +39,7 @@ def piece(name, begin, end):
 
 def rules():
     """install.cmd asks before it starts the installer."""
-    line = re.search(r'^"%ps%" -NoProfile -Command "(.*)"$', text("install.cmd"), re.M)[1]
+    line = re.search(r'^"%SystemRoot%\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe" -NoProfile -Command "(.*)"$', text("install.cmd"), re.M)[1]
     stand = """function Get-ExecutionPolicy { param($Scope) if ($Scope -eq $env:WHO) { $env:RULE } else { 'Undefined' } }
 function Get-Content { param($LiteralPath, $Stream) if ($env:MARK -and $LiteralPath -eq 'the script' -and $Stream -eq 'Zone.Identifier') { '[ZoneTransfer]', "ZoneId=$env:MARK" } }
 """

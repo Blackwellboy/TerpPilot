@@ -757,4 +757,16 @@ import Testing
         }
         #expect(progress.verified == distinct && progress.last == distinct)
     }
+
+    @Test func aDisabledNumberedFieldCannotCompleteTheFill() throws {
+        let s = Fake([Row(id: 1, kind: .field, label: "Row 1"),
+                      Row(id: 2, kind: .field, label: "Row 2")])
+        s.rows[0].value = "Done"
+        s.rows[1].value = "Done"
+        s.rows[1].enabled = false
+        let fill = try #require(PlanProgress.NumberedFill("Fill each of the 2 rows with Done"))
+        var progress = PlanProgress()
+        progress.observeFill(fill, on: s)
+        #expect(progress.missingField(fill, on: s) != nil)
+    }
 }

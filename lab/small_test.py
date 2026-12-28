@@ -222,7 +222,34 @@ def looked(goal, *steps, talk=(), now={}, window=None):
 click, put = lambda i, **k: dict(do="click", id=i, **k), lambda i, v, **k: dict(do="set", id=i, value=v, **k)
 
 
+def first_save():
+    for role in ("Button", "SplitButton", "MenuItem"):
+        for want, has in (("Save", "Save As…"), ("Save As", "Save"), ("Save", "Save All"), ("Save All", "Save"), ("Save", "Don't save"), ("Save", "Sav"), ("Save As", "Save As..")):
+            for step in (click(0), click(0, name=has)):
+                got = looked("Click " + want, step, window=SimpleWin((role, has, None)))
+                check(f"{role} {want} never substitutes {has} from {step}", str(got[0]).startswith("stop: "), got)
+        for want, has in (("Save", "S&ave\tCtrl+S"), ("Save All", "Save &All"), ("Save As", "Save &As…\tCtrl+Shift+S")):
+            got = looked(f'Press the "{want}" button.', click(0, name=want), window=SimpleWin((role, has, None)))
+            check(f"the real caption for {want} on a {role}", got == [click(0, name=want)], got)
+    win = SimpleWin((B, "Save As…", None), (B, "Save As…", None))
+    win.rows[0]["help"], win.rows[1]["help"] = "Invoices", "Contracts"
+    got = looked("Click Save As", click(0, name="Save As"), window=win)
+    check("an unqualified first click cannot distinguish duplicate Save As buttons", str(got[0]).startswith("ask: "), got)
+    got = looked("Click Save As under Contracts", click(1, name="Save As"), window=win)
+    check("the requested section can distinguish the same caption", got == [click(1, name="Save As")], got)
+    got = looked("Click Save As", click(1, name="Save As"), window=win, talk=("user: In the Contracts panel.",))
+    check("a section can come from earlier context", got == [click(1, name="Save As")], got)
+    win.rows[0]["enabled"] = False
+    got = looked("Click Save As", click(1), window=win)
+    check("a disabled duplicate is not another choice", got == [click(1)], got)
+    got = looked("Click Save As", click(0, name="Save As"), window=SimpleWin((B, "Save", None), (B, "Save As…", None)))
+    check("one matching caption still corrects the wrong number", got == [click(1, name="Save As")], got)
+    got = looked("Click Save As", click(0), window=SimpleWin(("MenuItem", "File", None)))
+    check("it can still open File", got == [click(0)], got)
+
+
 def second():
+    first_save()
     maya = {9: dict(value="Desk lamp"), 10: dict(value="2")}
     got = looked("Change Theo's order to nine.", click(2), put(10, "nine")); check("two orders fit: he is asked which", got[1] == "ask: Which one: Theo Lindqvist - Monitor arm x1 [Normal], or Theo Lindqvist - Cable tray x4 [Normal]?", got)
     got = looked("Delete Theo's order.", click(4), click(7)); check("and nothing is deleted on a guess", got[1].startswith("ask: "), got)

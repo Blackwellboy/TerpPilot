@@ -437,6 +437,30 @@ def test_writing(monkeypatch):
         s.key_press("ctrl+s")
 
 
+@pytest.mark.parametrize("nested", [False, True])
+def test_button_description_follows_action(monkeypatch, nested):
+    action = Thing(62 if nested else 43, "Details", about="Delete note A", acts=["click"])
+    w = window(Thing(43, "Details", kids=[action]) if nested else action)
+    Bus(monkeypatch, w, version="4.22" if nested else "3.24")
+    s = S.AtspiScreen(w.acc)
+    before = rows(s)["Details"]
+    action.about = "Delete note B"
+    after = rows(s)["Details"]
+    assert before.id == after.id and before.node == after.node == action.acc
+    assert (before.hint, after.hint) == ("Delete note A", "Delete note B")
+    assert not before.value and not after.value and not action.pressed
+
+
+@pytest.mark.parametrize("description, expected", [
+    ("Delete note B", "Notes · Delete note B"), ("Notes", "Notes"), ("Details", "Notes"),
+    ("PIN 1234", "Notes"), ("••••", "Notes"), ("", "Notes")])
+def test_inner_button_description_retains_public_context(monkeypatch, description, expected):
+    inner = Thing(62, "Details", about=description)
+    w = window(Thing(43, "Details", about="Notes", kids=[inner]))
+    Bus(monkeypatch, w, version="4.22")
+    assert rows(S.AtspiScreen(w.acc))["Details"].hint == expected
+
+
 @pytest.mark.parametrize("outer, inner", [(S.HAS_POPUP, 0), (0, S.HAS_POPUP)])
 def test_gtk4_menu_button(monkeypatch, outer, inner):
     """Only the button inside says that it has a menu, since GTK 4.22. Before, the one around it did."""

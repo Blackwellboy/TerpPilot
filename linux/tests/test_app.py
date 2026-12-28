@@ -29,7 +29,7 @@ class Pilot:
 
     halted = property(lambda s: s._halted.is_set())
 
-    def run(self, goal, *, quick=False, armed=False, more=False, picture=None, talk=(), guest=False, direct=True, typing=None, final_correction=False):
+    def run(self, goal, *, quick=False, armed=False, more=False, picture=None, talk=(), guest=False, direct=True, typing=None, final_correction=False, from_voice=False):
         self.ran.append(goal)
         self.guests.append(guest)
         self.quick.append(quick)
@@ -49,6 +49,29 @@ class Pilot:
     def drop_side(self): pass
     def look_again(self): pass
     def keep(self, back): pass
+
+
+@pytest.mark.parametrize("status", ["declined", "stopped", "done"])
+def test_guest_goal_enters_history_only_after_admission(status):
+    from terp.app import Next
+
+    def enter(p):
+        if status == "stopped":
+            raise Halt()
+        if status == "declined":
+            return Outcome("declined", "No", aloud=False)
+
+    pilot, saved, ended = Pilot(), [], []
+    goal = "Search for a private contract"
+    pilot.does[goal] = Outcome("done", "Done", aloud=False)
+    a = Assistant(SimpleNamespace(settings={}, pilot=pilot, voice=None, services=None, wait_pilot=lambda _: pilot,
+                                  desktop=SimpleNamespace(current=lambda: None), later=lambda f, *args: f(*args),
+                                  remember=lambda text, *_: saved.append(text)))
+    a._do = lambda f, *args: f(*args)
+    a.job = Next(goal, source="visitor", enter=enter, done=ended.append)
+    a._work(a.job, False, False, (), None)
+    assert [o.status for o in ended] == [status]
+    assert saved == pilot.ran == ([goal] if status == "done" else [])
 
 
 class Voice:
@@ -1096,11 +1119,10 @@ def test_reply_deadline_uses_first_speech_window(monkeypatch, lead, rest, joined
     now = 115.
     a._tick()
     a._captured(rest, False, onset)
-    if onset < 112.:
-        assert not sent
+    assert not sent
     now += 1
     a._captured(rest, True, onset)
-    expected = (joined, False, lead == "Type") if onset < 112. else (rest, rest == "Open Files", False)
+    expected = (joined, False, lead == "Type") if onset < 112. else (rest, False, False)
     assert sent == [expected] and not a.begun
 
 
@@ -1459,17 +1481,132 @@ def test_copy_or_stop_instead_of_searching(search_call, order):
     assert not brain.asked and not terp.d.did
 
 
-def test_quick_open_consumes_the_pending_search(terp):
-    terp.pilot.does["Open Files"] = Outcome("done", "Opened")
-    call(terp)
-    say(terp, "Are you able to find")
-    assert until(lambda: terp.begun)
-    terp.half("Open Files")
-    assert until(lambda: terp.pilot.quick == [True]) and idle(terp)
-    say(terp, "Open Files")
-    say(terp, "GPU")
-    assert until(lambda: len(terp.pilot.ran) == 2) and idle(terp)
-    assert terp.pilot.ran == ["Open Files", "GPU"]
+@pytest.mark.parametrize("verb", ["Open", "Click"])
+def test_revised_voice_target_runs_only_on_the_final(verb):
+    from types import SimpleNamespace
+    from fake import FakeBrain, FakeServices
+    from terp.pilot import Pilot as RealPilot
+    from terp.voice.talk import Talk
+
+    names = ("cat", "calculus", "calculator")
+    screen = FakeScreen([row(i, "button", name) for i, name in enumerate(names, 1)])
+    screen.on_press = lambda s, r: s.swap(r.id, selected=True)
+    desk, brain = FakeDesktop(screen, apps=names), FakeBrain()
+    pilot = RealPilot(desk, FakeServices(), lambda: brain, lambda web: brain)
+    a = Assistant(SimpleNamespace(settings={}, voice=Voice(), services=None, pilot=pilot, desktop=desk,
+                                  wait_pilot=lambda _: pilot, routine=lambda _: None, shut=lambda _: False,
+                                  later=lambda *args: None, remember=lambda *args: None))
+    a.phase, a.open = "listening", True
+    a._do = lambda fn, *args: fn(*args)
+    voice = SimpleNamespace(tongue=SimpleNamespace(waiting=False), held=False, stop_at=0, wary=False,
+                            settings={}, _own=lambda: "", tell={"captured": a.captured},
+                            _send=lambda kind, *args: getattr(a, kind)(*args), _over=lambda: None)
+    onset = time.monotonic()
+    effects = []
+    for name, final in [("cat", False), ("calculus", False), ("calculator", False), ("calculator", True)]:
+        Talk._heard(voice, f"{verb} {name}", final, onset)
+        # Give even the fastest decoy a chance to finish before the next revision.
+        assert until(lambda: not a.job and not a.trial)
+        effects.append(desk.did + screen.did)
+    expected = "open calculator" if verb == "Open" else "press calculator"
+    assert effects == [[], [], [], [expected]]
+    assert not brain.asked
+
+
+@pytest.fixture
+def spoken_labels():
+    from types import SimpleNamespace
+    from fake import FakeBrain, FakeServices
+    from terp.pilot import Pilot as RealPilot
+
+    screen = FakeScreen([row(1, "button", "Kim Also"), row(2, "button", "Notifications")])
+    screen.on_press = lambda s, r: s.swap(r.id, selected=True)
+    desk, brain = FakeDesktop(screen), FakeBrain()
+    pilot = RealPilot(desk, FakeServices(), lambda: brain, lambda web: brain)
+    a = Assistant(SimpleNamespace(settings={}, voice=Voice(), services=None, pilot=pilot, desktop=desk,
+                                  wait_pilot=lambda _: pilot, routine=lambda _: None, shut=lambda _: False,
+                                  later=lambda *args: None, remember=lambda *args: None))
+    a.phase, a.open = "listening", True
+    a._do = lambda fn, *args: fn(*args)
+    outcomes = []
+    a.on_event(lambda kind, data: outcomes.append(data["outcome"]) if kind == "rest" else None)
+
+    def submit(text, typed=False):
+        count = len(outcomes)
+        if typed:
+            a.said(text)
+        else:
+            a.captured(text, True, time.monotonic())
+        assert until(lambda: len(outcomes) == count + 1)
+        return outcomes[-1]
+
+    return screen, brain, submit
+
+
+def test_a_spoken_multiword_label_needs_a_click_order(spoken_labels):
+    screen, brain, submit = spoken_labels
+    for _ in range(2):
+        result = submit("Kim Also.")
+        assert not screen.did and not brain.asked
+        assert result.status == "ask" and "click" in result.say.lower()
+    assert submit("Click Kim Also.").status == "done"
+    assert screen.pressed == [1] and not brain.asked
+
+
+def test_typed_label_and_short_voice_control_still_work(spoken_labels):
+    screen, brain, submit = spoken_labels
+    assert submit("Kim Also.", typed=True).status == "done"
+    assert submit("Notifications.").status == "done"
+    assert screen.pressed == [1, 2] and not brain.asked
+
+
+def test_spoken_label_can_answer_an_existing_question(spoken_labels):
+    screen, brain, submit = spoken_labels
+    brain.answers = [dict(do="ask", say="Which Kim?"), dict(do="answer", say="Three seats.")]
+    assert submit("How many seats did Kim book?").status == "ask"
+    assert submit("Kim Also.").say == "Three seats."
+    assert len(brain.asked) == 2 and "Which Kim?" in brain.asked[-1] and not screen.did
+
+
+def test_numbered_voice_choice_can_still_press_a_multiword_label(spoken_labels):
+    screen, brain, submit = spoken_labels
+    assert submit("Show numbers").status == "ask"
+    assert submit("The first one.").status == "done"
+    assert screen.pressed == [1] and not brain.asked
+
+
+def test_only_a_final_open_consumes_the_pending_search(paused_call):
+    a, clock, sent = paused_call
+    a.captured("Are you able to find", True, 99.)
+    assert a.begun
+    clock.now += 1
+    a.captured("Open Files", False, clock.now)
+    assert a.partial == "Open Files" and a.begun and not sent
+    a.captured("Open Files", True, clock.now)
+    assert not a.begun and sent == ["Open Files"]
+    clock.now += 1
+    a.captured("GPU", True, clock.now)
+    assert sent == ["Open Files", "GPU"]
+
+
+@pytest.mark.parametrize("command", ["Scroll down", "Go back", "Next tab"])
+def test_fixed_navigation_still_runs_on_the_preview_once(paused_call, command):
+    a, clock, sent = paused_call
+    a.captured(command, False, clock.now)
+    assert sent == [command]
+    a.captured(command + ".", True, clock.now)
+    assert sent == [command]
+
+
+def test_stop_cancels_a_target_preview_before_the_final(paused_call):
+    a, clock, sent = paused_call
+    a.parts.pilot.rolling = True
+    a.captured("Click Cat", False, 99.)
+    assert a.partial == "Click Cat" and not sent
+    a.captured("Stop.", False, 99.)
+    assert "discard" in a.parts.voice.did and not a.partial
+    a.captured("Click Calculator", True, 99.)
+    assert not sent
 
 
 def test_two_pauses_before_the_app_name(terp):

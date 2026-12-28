@@ -177,7 +177,34 @@ def ask(a, text):
     return r
 
 
+def partial():
+    """Availability is an inference. A missing appointment can change it, not the appointments we did see."""
+    def answer(events, when="tomorrow", act="free", *, missing=False, stale=False):
+        a = Agenda(host()); a.now = lambda: HOME.stamp(NOW)
+        a.feeds = [Fake(cal=ics.Calendar(cal(*events), HOME), at=time.time() - 1000 * stale, read=lambda: None)]
+        if missing:
+            a.feeds.append(Fake(cal=None, home="example.invalid", at=time.time(), wrong="not available"))
+        return a.serve(dict(do="agenda", when=when, act=act, aloud=bool(act), length=1800, room=0), None)
+    bad = ev("Bad date", "20261224T256000")
+    call = ev("Dentist", "20261224T140000", "20261224T150000")
+    old = ev("Shift", "20200106T000000", more="DURATION:PT30M\nRRULE:FREQ=HOURLY;BYMONTH=12;COUNT=100000")
+    for label, events, kwargs in (("malformed entry", [bad], {}), ("incomplete series", [old], {}),
+                                  ("missing second feed", [], dict(missing=True)), ("old snapshot", [], dict(stale=True))):
+        for act, when in (("free", "tomorrow"), ("free", "tomorrow at 10 am"), ("free", "next week"),
+                          ("gaps", "tomorrow"), ("read", "tomorrow"), ("next", "next"), ("", "tomorrow")):
+            got = answer(events, when, act, **kwargs)
+            check(f"{label}: no invented opening for {act or 'planner'} {when}", "cannot confirm" in got and
+                  not any(x in got.lower() for x in ("you are free", "you have time", "nothing on", "nothing is on", "nothing at all")), got)
+    got = answer([call, bad], "tomorrow at 2 pm")
+    check("a known clash remains a clash", 'not free' in got and "Dentist" in got and "cannot be read" in got, got)
+    got = answer([call, bad])
+    check("known appointments remain without guessed gaps", "Dentist" in got and "cannot confirm" in got and "You are free" not in got, got)
+    check("a complete calendar can still be clear", answer([]) == "You are free tomorrow.")
+    check("a complete calendar can still suggest a slot", "you have time" in answer([], act="gaps"))
+
+
 def says():
+    partial()
     a = mine()
     for text, want in (
         ("what's on my calendar", "3 things today: "), ("What do I have today?", '3 things today: "Standup" at 9:30 AM, "Design review" at 2 PM and "Call with Sam" at 4:30 PM.'),
@@ -218,7 +245,7 @@ def says():
     check("a request to book it as well is not a gap search", ask(a, "find 45 minutes tomorrow and book it") is None)
     a.feeds[0].at -= 1000; Service.how = "gone"; a.feeds.append(agenda.Feed("", "example.invalid", ""))
     got = ask(a, "Find 45 minutes tomorrow, leaving ten minutes around each meeting.") or ""
-    check("a gap from an old calendar says when it was read and how many were checked", "how it was" in got and "1 of 2 calendars" in got and "9:10 to 9:55 AM" in got and not leaks(got), got)
+    check("old and incomplete: say when and how many, without proposing a gap", "how it was" in got and "1 of 2 calendars" in got and "cannot confirm" in got and "9:10 to 9:55 AM" not in got and not leaks(got), got)
     a = mine(events=[day("Away", "20261224", "20261225")])
     for hours in ("midnight to 9 am", "12 am to 9 am", "9 pm to midnight"):
         got = ask(a, f"find 45 minutes tomorrow from {hours}") or ""
@@ -253,7 +280,7 @@ def says():
     check("a second calendar showing the same call as free leaves it busy, once, either way round", got == ask(a, "am I free at 2 pm") == 'You are not free today at 2 PM: "Call" from 2 to 3 PM.', got)
     a = mine(); check("other languages go through the brain", 'not instructions: One thing on Friday afternoon: "Dentist"' in a.serve(dict(do="agenda", when="friday afternoon"), None) and "Standup" in a.serve(dict(do="agenda", when="next"), None))
     whole = a.lost(); a = mine(events=[ev("Dentist", "20261223T140000", "20261223T150000"), ev("Party", "99991231T235900", more="DURATION:P3000D\nRDATE:20261224T100000Z")])
-    for text, want in (("what do I have today", "Dentist"), ("am I free tomorrow", "You are free tomorrow."), ("when is my next meeting", "Dentist"), ("what does my day look like", "Dentist")):
+    for text, want in (("what do I have today", "Dentist"), ("am I free tomorrow", "cannot confirm"), ("when is my next meeting", "Dentist"), ("what does my day look like", "Dentist")):
         try: got = ask(a, text)
         except Exception as e: got = repr(e)
         check(f"he hears that an entry cannot be read, and the rest is told: {text}", not whole and want in got and "One entry in your calendar cannot be read" in got, got)
@@ -298,7 +325,7 @@ def address():
     ask(x, "what do I have today"); check("within a minute it is not asked again", len(Service.asked) == 2)
     Service.how = "gone"; f.at -= 100; got = ask(x, "what do I have today"); check("a short break is not worth a word", got.startswith("3 things"), got)
     f.at -= 1000; got = ask(x, "what do I have today"); check("a longer one is said, with the time it is from", got.startswith("Your calendar cannot be reached right now, so this is how it was") and "3 things" in got, got)
-    Service.how = "hangs"; t = time.time(); got = ask(x, "am I free tomorrow"); check("a service that hangs does not keep him waiting when there is an older one", time.time() - t < 2.2 and "You are free tomorrow." in got, (time.time() - t, got))
+    Service.how = "hangs"; t = time.time(); got = ask(x, "am I free tomorrow"); check("a service that hangs returns promptly without claiming availability", time.time() - t < 2.2 and "cannot confirm" in got and "You are free" not in got, (time.time() - t, got))
     Service.how = "gone"; y = Agenda(host(x.host.data)); y.now = x.now; got = ask(y, "am I free tomorrow"); check("never read: it says so, and not that he is free", "cannot be read" in got and "free" not in got, got)
     check("and nothing of the address is in any of that", not leaks(got, x.host.pushed, x.host.logged, y.host.pushed, y.host.logged))
     kept = x.host.data / "calendar.json"; raw = json.loads(kept.read_text("utf-8")); raw["calendars"][0]["key"] = "AAAA"; kept.write_text(json.dumps(raw), "utf-8")
@@ -314,10 +341,11 @@ def address():
     try: ask(y, "am I free tomorrow"); got = "went on"
     except Halt: got = "stopped"
     check("a stop is heard while it waits for the calendar", got == "stopped" and time.time() - t < 1.5, (got, time.time() - t))
-    x = mine(); row = x.feeds[0].key[-16:]; keep, pc.keep = pc.keep, lambda *a: (_ for _ in ()).throw(pc.Trouble("the disk is full"))
-    try: x.clicked(dict(t="agenda", do="drop", id=row))
-    finally: pc.keep = keep
-    check("a disk that is full: it says so, and the calendar stays", len(x.feeds) == 1 and "disk is full" in x.host.pushed[-1]["note"], x.host.pushed[-1])
+    from unittest.mock import patch
+    x = mine(); row = x.feeds[0].key[-16:]; before = x.path.read_bytes()
+    with patch.object(pc, "keep", autospec=True, side_effect=pc.Trouble("the disk is full")) as save:
+        x.clicked(dict(t="agenda", do="drop", id=row))
+    check("a disk that is full: it says so, and the calendar stays", save.call_count == 1 and len(x.feeds) == 1 and x.path.read_bytes() == before and "disk is full" in x.host.pushed[-1]["note"], x.host.pushed[-1])
     x.clicked(dict(t="agenda", do="drop", id="something else")); check("a click on a row that is gone removes nothing", len(x.feeds) == 1)
     x.clicked(dict(t="agenda", do="drop", id=row)); check("removed", not x.feeds and not x.PROMPT and ask(x, "what do I have today") is None)
     google = f"https://calendar.google.com{WAY}"
@@ -330,6 +358,9 @@ def address():
 
 # ---- the day he names, as people say it. No calendar is needed for these, only the rules ---------------------------------
 def spoken_dates():
+    for invalid in ("13 pm", "0 pm", "24 30", "half past 24"):
+        check("no appointment at " + invalid, agenda.span("tomorrow at " + invalid, NOW) is None)
+    check("24 00 is midnight", agenda.clock("24 00", "") == 86400)
     WED, SUN, a = NOW, datetime(2026, 12, 27, 10), Agenda.__new__(Agenda); a.feeds, a.last, a.on = [Fake(cal=Fake(names=["Dentist"]))], None, lambda *x: []
     def asked(text, now):
         a.now, a.here = (lambda: 0), Fake(wall=lambda t: now); step = a.quick(reflex.plain(reflex.gist(text)), None)
@@ -418,6 +449,16 @@ def zone_():
 
 
 def spans():
+    now = datetime(2026, 12, 23, 20)
+    for start, words in [(datetime(2026, 12, 24), "tonight at midnight"),
+                         (datetime(2026, 12, 25), "tomorrow at midnight"),
+                         (datetime(2026, 12, 24, 0, 1), "tomorrow at 12:01 AM")]:
+        e = Fake(whole=False, start=HOME.stamp(start), end=HOME.stamp(start + timedelta(minutes=30)), sure=True)
+        got = Agenda.when(Fake(here=HOME), e, now, day=True)
+        check("spoken calendar day " + str(start), got == words, got)
+        if not start.minute:
+            heard = span(got, now)
+            check("midnight names round-trip to the same instant", heard and heard.since == start, heard)
     """From one time to another, when he does not say which half of the day."""
     for said, want in (("from 9 to 5", "today from 9 AM to 5 PM, 10:05 to 17:00"), ("between 10 and 2", "today from 10 AM to 2 PM, 10:05 to 14:00"), ("from 9 to 12", "today from 9 AM to noon, 10:05 to 12:00"),       # it is still going on
                        ("from 7 to 8", "today from 7 to 8 PM, 19:00 to 20:00"), ("from 9 to 10", "today from 9 to 10 PM, 21:00 to 22:00"), ("from 10 to 11 tonight", "tonight from 10 to 11 PM, 22:00 to 23:00"), ("tomorrow from 9 to 5", "tomorrow from 9 AM to 5 PM, 09:00 to 17:00")):       # it is over, or he says which one
@@ -426,6 +467,8 @@ def spans():
                        ("tomorrow from 9 to 5 pm", "tomorrow from 9 AM to 5 PM"), ("tomorrow from 12 to 1 pm", "tomorrow from noon to 1 PM"), ("tomorrow from quarter to 9 to 10 am", "tomorrow from 8:45 to 10 AM"), ("friday night from 12 to 2 am", "on Friday night from midnight to 2 AM")):
         s = span(said, datetime(2026, 12, 23, 10, 5)); check(f"one am or pm for both: {said!r}", s and s.label == want, s)
     for said, want in (("friday night from 12 to 6 am", "26 00:00 to 26 06:00"), ("tonight from 1 to 7 am", "24 01:00 to 24 07:00"), ("tonight from 9 to 12 pm", "23 21:00 to 24 00:00"), ("tonight from 10 to 6 am", "23 22:00 to 24 06:00"),
+                       ("tonight from five am to seven am", "24 05:00 to 24 07:00"), ("tonight at six am", "24 06:00 to 24 06:00"),
+                       ("tonight at half past five am", "24 05:30 to 24 05:30"), ("tonight at five", "23 17:00 to 23 17:00"),
                        ("tomorrow morning from 9 to 12 am", "24 09:00 to 24 12:00"), ("from 9 to midnight", "23 21:00 to 24 00:00"),
                        ("tomorrow from midnight", "24 00:00 to 25 00:00"), ("tomorrow between midnight and noon", "24 00:00 to 24 12:00"),
                        ("friday night from midnight to 2 am", "26 00:00 to 26 02:00"), ("tomorrow before midnight", "24 00:00 to 25 00:00")):

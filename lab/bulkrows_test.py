@@ -111,6 +111,18 @@ def two_lists():
 
 
 def writes():
+    # A reactive form may change a previously checked field when Save lights up.
+    form = Form("Name", "City")
+    room = Room(form)
+    buttons = room.bulk.buttons
+    def changed(label):
+        if form.now["Name"] == "Ada":
+            form.now["Name"] = "Other"
+        return buttons(label)
+    room.bulk.buttons = changed
+    result = room.go([["Name", "City"], ["Ada", "Miami"], ["Eve", "Boston"]])
+    check("no save after a reviewed field changes while waiting for the button",
+          form.saved == [("Eve", "Boston")] and "Ada" in result and "1 of 2" in result, (result, form.saved))
     phone = lambda label, x: f"({x[:3]}) {x[3:6]}-{x[6:]}" if label == "Phone" and len(x) == 10 else x
     r = Room(Form("Name", "Phone", write=phone)); a = r.go([["Name", "Phone"], ["Ada", "5551234567"], ["Bo", "5559876543"]])
     check("a form that puts brackets and dashes into a phone number has taken it", r.form.saved == [("Ada", "(555) 123-4567"), ("Bo", "(555) 987-6543")] and "all 2" in a, (r.form.saved, a))

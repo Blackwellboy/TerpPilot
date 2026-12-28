@@ -86,7 +86,7 @@ class Busy(Trouble):
 KEEPS = {}                      # small file -> its lock: two that write the same one at once share its .new, and one takes it away from under the other. Each has its own: a lesson saved on a drive that has to wake up must not hold up an alarm, which is written down before it rings
 
 
-def keep(path, text):
+def keep(path, text, *, before_replace=None):
     """Writes a small file as a whole or not at all: the old one stays until the new one is complete."""
     with KEEPS.setdefault(os.path.normcase(path), threading.Lock()):
         new = path.with_name(path.name + ".new")
@@ -96,10 +96,16 @@ def keep(path, text):
                 f.write(text)
                 f.flush()
                 os.fsync(f.fileno())                # on the disk, and not only on its way there: else a power cut leaves the new name with nothing in it
-            return patient(lambda: new.replace(path))       # a virus scanner or an editor is looking at it
-        except OSError as e:
+            def commit():
+                if before_replace:
+                    before_replace()            # check again on each Windows sharing retry
+                return new.replace(path)
+            return patient(commit)
+        except (OSError, Trouble) as e:
             with contextlib.suppress(OSError):
-                new.unlink()                        # half of it, or all of it under a name that nobody looks for
+                new.unlink()                     # discard only the temporary copy
+            if isinstance(e, Trouble):
+                raise
             raise Busy("the disk is full" if e.errno == 28 or getattr(e, "winerror", 0) in (39, 112) else barred(e, path) or f"{path.name} cannot be written")
 
 
@@ -449,15 +455,22 @@ class Notes:
 
     def __init__(self, path):
         self.path, self.new = Path(path), {}        # new: what was noted since the start, and when, for "forget the last ten minutes"
+        self.first_read = True
 
     def lines(self, sure=False):
         """The file as it is. sure: it is about to be written over, so "it cannot be read just now" must not look like "there is nothing in it"."""
         try:
-            raw = bytes_of(self.path, 10 if sure else 1) or b""
+            tries = 10 if sure or self.first_read else 1
+            self.first_read = False             # retry at startup, but do not stall every background lookup
+            raw = bytes_of(self.path, tries) or b""
         except Trouble:
             if sure:
                 raise
             return []
+        return self.decode(raw)
+
+    @staticmethod
+    def decode(raw):
         try:                                    # he may write in it himself: with any editor, and without the dash
             return raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig").splitlines()         # the first is what PowerShell's > and an old Notepad's "Unicode" write
         except UnicodeDecodeError:
@@ -484,11 +497,14 @@ class Notes:
             out.append(n)
         return [notes[n] for n in sorted(out)]
 
-    def save(self, notes, bare=False):
+    def save(self, notes, bare=False, *, expected=None):
         """bare: only these, and nothing else that he wrote in the file."""
         import privacy                          # here, because it needs this file
-        lines = self.lines(True)
+        before = bytes_of(self.path)
+        lines = self.decode(before or b"")
         old = [x for x in map(self.note, lines) if x]
+        if expected is not None and expected != old:
+            raise Trouble("the notes changed in the meantime, so I left them alone")
         fresh = [n for n in notes if n not in old]
         if any(map(privacy.secret, fresh)):
             raise Trouble("that looks like a password, a key or a card number, and I never keep those")
@@ -499,8 +515,15 @@ class Notes:
             elif left and (left[0] == x or left[0] not in old):
                 n = left.pop(0)
                 out.append(line if n == x else f"- {n}")
-        keep(self.path, "".join(f"{x}\n" for x in out + [f"- {n}" for n in left]))
+        self.replace("".join(f"{x}\n" for x in out + [f"- {n}" for n in left]), before)
         self.new = {**{n: at for n, at in self.new.items() if n in notes}, **dict.fromkeys(fresh, time.time())}
+
+    def replace(self, text, before):
+        """Check the original again on each sharing retry, including a whole-file undo."""
+        def unchanged():
+            if bytes_of(self.path) != before:
+                raise Trouble("the notes changed in the meantime, so I left them alone")
+        keep(self.path, text, before_replace=unchanged)
 
     def add(self, note):
         note = re.sub(r"\s+", " ", str(note)).strip()[:400]
@@ -509,7 +532,7 @@ class Notes:
         old = self.all(True)
         new = note.casefold() not in [n.casefold() for n in old]
         if new:
-            self.save(old + [note])
+            self.save(old + [note], expected=old)
         return note if new else None
 
     def drop(self, note):
@@ -518,7 +541,7 @@ class Notes:
         left = [n for n in old if n.casefold() != str(note).strip().casefold()]
         if len(left) == len(old):
             raise Trouble(f"there is no note {str(note)[:80]!r}")
-        self.save(left)
+        self.save(left, expected=old)
         return next(n for n in old if n not in left)
 
 
@@ -552,6 +575,15 @@ def lasting(seconds):
 # What a timer is called by that has no name, also in the other languages he can speak, and "the 10 minute timer".
 ANY_TIMER = set("timer timers reminder reminders alarm alarms the my a to that this it one last next only first all der die den mein el la mi le mon o meu il mio wecker erinnerung alarma temporizador recordatorio réveil minuteur rappel despertador lembrete sveglia promemoria".split())
 A_LENGTH = re.compile(r"(?<![^\W\d])(?:secs?|seconds?|sekunden?|segundos?|secondes?|second[io]|mins?|minut\w*|hours?|hrs?|stunden?|horas?|heures?|or[ae])\b", re.I)
+
+
+def check_reminders(order, rows):
+    """A planner may name an ordinary timer, or the last one left may be a timer.
+    Check the actual selection before asking or removing any of it."""
+    text = " ".join(words.clean(str(order or "").partition(" user: ")[0]))
+    if re.search(r"(?:^|\b(?:delete|cancel|drop|stop|remove|end|turn off) )(?:(?:all(?: of)?|every) )?(?:(?:the|my) )?reminders?(?: please)?$", text):
+        if any(not (t.get("kind") == "reminder" or not t.get("kind") and t["what"].startswith("to ")) for t in rows):
+            raise Trouble("That is not a reminder. I left it alone.")
 
 
 class Timers:
@@ -589,6 +621,7 @@ class Timers:
             self.unread = True
         except (ValueError, RecursionError):
             self.unread = not aside(self.path)
+        self._saved = tuple(self.list)         # a timer that only runs in memory can be cancelled even while writes fail
         self.poke, self.alarm, self.waker = k.CreateEventW(None, False, False, None), Alarm(), Alarm(True) if bell else None
         self.thread = threading.Thread(target=self.watch, daemon=True, name="timers")
         if not waits:                           # else whoever waits for answers starts it
@@ -600,6 +633,7 @@ class Timers:
         if self.unread:
             raise Trouble(f"{self.path.name} could not be read when I started")
         keep(self.path, json.dumps([dict(t, listed=self.listed[n]) if (n := self.name(t)) in self.listed else t for t in self.list] + self.paused + self.ringing, ensure_ascii=False))
+        self._saved = tuple(self.list)
 
     def save(self):
         """Gives what he should know, if anything: a timer runs and rings whether or not it can be written down."""
@@ -624,19 +658,23 @@ class Timers:
         with self.lock:
             if old is not None and old not in self.all:
                 return None
-            was, rest = (self.list, self.paused), [t for t in self.all if t != old]
+            rest = [t for t in self.all if t != old]
             if new:
                 new, = self.apart([new], rest)
-            rows = rest + ([new] if new else [])
-            self.list, self.paused = [t for t in rows if "left" not in t], [t for t in rows if "left" in t]
-            try:
-                self.write()
-            except Trouble as e:
-                self.list, self.paused = was
-                raise Trouble(f"{e}, so I changed nothing")
+            self._commit(rest + ([new] if new else []))
         k.SetEvent(self.poke)
         self.changed()
         return new or old
+
+    def _commit(self, rows):
+        """While locked, persist a single edit or a whole selection together."""
+        was = self.list, self.paused
+        self.list, self.paused = [t for t in rows if "left" not in t], [t for t in rows if "left" in t]
+        try:
+            self.write()
+        except Trouble as e:
+            self.list, self.paused = was
+            raise Trouble(f"{e}, so I changed nothing")
 
     def taken(self, old, new, wait=1.5):
         """Read back from Windows' own list: the old moment is gone from it, and the new one is there. True as well where there is no such list."""
@@ -723,12 +761,28 @@ class Timers:
 
     def drop(self, t):
         """This very one, whatever it is called. False if it has rung already."""
-        same = lambda x: x == t or (when.often(t) or t.get("on")) and dict(x, at=0) == dict(t, at=0)         # one that comes back has another moment by now, and so has one that moved to another time zone
+        return bool(self.drop_many([t]))
+
+    def drop_many(self, rows):
+        """Only one save for the entire selection. Return the rows actually removed for undo."""
+        def same(x, t):
+            # A recurring timer may already have moved on, or the time zone may have changed.
+            return x == t or (when.often(t) or t.get("on")) and dict(x, at=0) == dict(t, at=0)
         with self.lock:
-            had = any(same(x) for x in self.list)
-            if had:
-                self.put([x for x in self.list if not same(x)])
-        return had or t in self.paused and bool(self.swap(t, None))
+            gone = []
+            for t in rows:
+                current = t if t in self.all else next((x for x in self.list if same(x, t)), None)
+                if current is not None and current not in gone:
+                    gone.append(current)
+            if not gone:
+                return []
+            if not any("left" in t or any(same(x, t) for x in self._saved) for t in gone):
+                self.put([x for x in self.list if x not in gone])
+                return gone
+            self._commit([x for x in self.all if x not in gone])
+        k.SetEvent(self.poke)
+        self.changed()
+        return gone
 
     def set_for(self, name):
         """Those that were set for so long: "the 10 minute timer", "the 10 minute pasta timer"."""
@@ -736,19 +790,26 @@ class Timers:
         label = " ".join(x for x in more if x not in ANY_TIMER)
         return [t for t in self.all if seconds and t.get("long") == seconds and when.matches_name(t, label)]
 
-    def cancel(self, what, sure=None):
+    def cancel(self, what, sure=None, *, order=""):
         """sure: asks him first, for one that comes back, and for the only one left when he named another."""
         with self.lock:
             rows = self.all
             text = str(what).casefold().strip()
             partial = [t for t in rows if text in t["what"].casefold() and words.same_numbers(text, t["what"])]
-            hit = [t for t in rows if text == t["what"].casefold() and text not in ANY_TIMER] or [t for t in partial if re.search(rf"(?<!\w){re.escape(text)}", t["what"].casefold())] or [t for t in rows if when.called(t, " ".join(words.clean(text)))]
+            if (number := when.timer_number(rows, text)):
+                hit = [t for t in rows if not t.get("kind") and t["what"] == number]
+                if len(hit) != 1:
+                    raise Trouble("I could not tell which timer you mean")
+            else:
+                hit = [t for t in rows if text == t["what"].casefold() and text not in ANY_TIMER] or [t for t in partial if re.search(rf"(?<!\w){re.escape(text)}", t["what"].casefold())] or [t for t in rows if when.called(t, " ".join(words.clean(text)))]
             named = set() if hit else set(words.clean(text)) - ANY_TIMER
             hit = hit or partial or (rows if len(rows) == 1 and ("alarm" not in text or rows[0].get("kind") == "alarm") else [])
             if len(hit) != 1 and len(long := [t for t in self.set_for(text) if t.get("kind") != "alarm" or "timer" not in text]) == 1:
                 hit, named = long, set()
             if len(hit) != 1:
                 raise Trouble("I could not tell which timer you mean" if rows else "no timer is running")
+        check_reminders(order, hit)
+        check_reminders(what, hit)
         label = hit[0]["what"]
         other = named and (not named & set(words.clean(label)) or not words.same_numbers(" ".join(words.numbers(text)), " ".join(words.numbers(label)))) and not (label in ("Timer", "Reminder") and A_LENGTH.search(text))
         if (when.often(hit[0]) or other) and (sure is None or not sure(hit[0])):

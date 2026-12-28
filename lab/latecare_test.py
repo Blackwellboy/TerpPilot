@@ -57,7 +57,39 @@ def words_():
             head, card, ask = late.told(some, rows, now); check(f"the voice's own question is known again ({len(rows)}, {rows[0]['why']})", words.puts(ask, ask) and "mp4" not in ask and (not some or "mp4" in card), ask)
 
 
+def skip_at_dispatch():
+    """A skip that wins just as a batch leaves the list must still count."""
+    for automatic in (False, True):
+        for before in (True, False):
+            host = Host("skip-at-dispatch")
+            pending = late.Late(host)
+            pending.gone = threading.Event()
+            names = ["open my calendar", "open the news"] if automatic else ["send the report", "post the picture"]
+            pending.rows = [dict(ask=x, at=clock.time() - 600, why="asleep", harmless=automatic) for x in names]
+            last, done = pending.rows[-1], pending.done
+            skipped, dispatched, ready = [], [], threading.Event()
+
+            def race(rows):
+                if not before:
+                    result = done(rows)
+                worker = threading.Thread(target=lambda: skipped.append(pending.drop(last)), daemon=True)
+                worker.start()
+                worker.join(2)
+                return done(rows) if before else result
+
+            def capture(rows):
+                dispatched.extend(r["ask"] for r in rows)
+                ready.set()
+
+            pending.done, pending.go, pending.say = race, capture, host.say
+            pending.put(pending.rows[:], [], host.wanted)
+            check(f"skip {'before' if before else 'after'} dispatch ({'automatic' if automatic else 'yes'})",
+                  ready.wait(2) and skipped == [before] and dispatched == (names[:1] if before else names)
+                  and not pending.rows and len(host.asked) == int(not automatic), (skipped, dispatched))
+
+
 def night():
+    skip_at_dispatch()
     clock.to(2026, 12, 23, 22, 0); every = dict(at="09:00", days=list(range(7)))
     host, h = plan("night", ("send the report to Sam", at(2026, 12, 24, 3), {}), ("back up my photos", at(2026, 12, 24, 4), {}), ("post the good morning", at(2026, 12, 24, 9), every), ("check the build", at(2026, 12, 24, 1), dict(every=60)), ("open my calendar", at(2026, 12, 24, 5), {}))
     rests(host, .2); sleeps(h, 2026, 12, 24, 11, 30); until(lambda: len(host.did) == 5); rests(host)

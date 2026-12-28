@@ -243,6 +243,40 @@ def held_settings():
         check("  a change does not take the others away", (now["record"], now["skip"]) == (False, "Bank") and now["name"] == ("Kim" if tries == 1 else "Robin") and (tries == 1 or any("until I am closed" in str(t) for t in told)), (now, told))
 
 
+    # A readable file can still be locked against renaming. The recovery
+    # destination can be held too. A later settings edit must preserve both.
+    for source in (True, False):
+        data = bare("damaged_settings").data
+        original, backup = data / "settings.json", data / "settings.unreadable.json"
+        damaged = b'{"name":"Birch"'
+        original.write_bytes(damaged)
+        if not source:
+            backup.write_bytes(b"earlier")
+        with (original if source else backup).open("rb"):
+            server = app.Server(port=soak.free(), logs=data / "calls")
+        check("failed recovery keeps the damaged file", server.held and original.read_bytes() == damaged and
+              "restart" in server.lost, server.lost)
+        messages = []
+        server.push = lambda **event: messages.append(event.get("text", ""))
+        server.set(name="Cedar")
+        check("unlocking does not enable a save over unrecovered settings",
+              original.read_bytes() == damaged and any("until I am closed" in str(t) for t in messages) and
+              (source or backup.read_bytes() == b"earlier"), messages)
+        if source:
+            fresh = app.Server(port=soak.free(), logs=data / "calls")
+            check("next startup preserves the damaged settings beside the new defaults",
+                  not fresh.held and backup.is_file() and backup.read_bytes() == damaged and
+                  json.loads(original.read_bytes()) == {"keep": 0})
+        else:
+            fresh = app.Server(port=soak.free(), logs=data / "calls")
+            check("a second damaged file never replaces the first recovery copy",
+                  fresh.held and original.read_bytes() == damaged and backup.read_bytes() == b"earlier")
+            backup.rename(data / "saved.json")
+            fresh = app.Server(port=soak.free(), logs=data / "calls")
+            check("moving the old copy makes room to recover next time",
+                  not fresh.held and backup.read_bytes() == damaged and (data / "saved.json").read_bytes() == b"earlier")
+
+
 def half_emoji():
     """The title of a window or of a chat, cut off by its program in the middle of an emoji. That half cannot be written as UTF-8."""
     import agents, habits
@@ -273,6 +307,29 @@ def held_layouts():
         finally: back()
         if not isinstance(x, system.System): check("the part starts", False, x); continue
         x.kept["done"].append(["a", "b"]); x.save(); now = json.loads((h.data / "system.json").read_text("utf-8")); check(f"his layouts are held {name} at the start: a file that is moved then does not wipe them", "work" in now["layouts"] and len(now["done"]) == (tries == 1), now)
+        if tries > 1:
+            x.keep_layout = lambda *args: "Saved new"    # must be refused before collecting windows
+            try: x.do_layout(dict(to="save", name="new"), None); refused = False
+            except pc.Trouble as e: refused = "could not be read" in str(e)
+            check("no promise to save a layout until restart", refused and not x.kept["layouts"] and (h.data / "system.json").read_text("utf-8") == text)
+
+    def restart():
+        return system.System(h, clip=Fake(), sound=Fake(), power=Fake(), where=dict(desktop=[]), display=Fake())
+    x = restart()
+    check("restart after a held file recovers the original", "work" in x.kept["layouts"])
+    from unittest.mock import patch
+    for rows in (None, [["b.exe", "B", [0, 0, 8, 8]]]):
+        old = json.loads(text)["layouts"]
+        with patch.object(pc, "keep", side_effect=pc.Busy("held")):
+            try:
+                if rows is None: x.do_layout(dict(to="forget", name="work"), None)
+                else: x.change_layout("work", rows)
+                failed = False
+            except pc.Busy: failed = True
+        x.kept["done"].append(["b", "c"]); x.save()
+        check("a failed change stays undone after a later file move", failed and x.kept["layouts"] == restart().kept["layouts"] == old)
+    x.do_layout(dict(to="forget", name="work"), None)
+    check("forget works on retry", not restart().kept["layouts"])
 
 
 def held_calendar():

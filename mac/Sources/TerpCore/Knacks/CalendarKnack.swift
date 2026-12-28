@@ -34,7 +34,7 @@ struct CalendarKnack: Knack {
     let acts: Set<String> = ["calendar", "event"]
     let guide = """
     {"do":"calendar","when":"friday afternoon"}  what is on in their calendar. "when" is "today", "next week", "january 5 at 3 pm", or "next" for the next meeting. {"do":"calendar","find":"dentist"} tells when that is
-    {"do":"event","title":"Dentist","start":"2026-12-28T15:00","minutes":60,"where":""}  a new entry in their calendar, in local time. Only with a date alone it is for the whole day. It invites nobody, and entries cannot be changed or deleted. If the day or the hour is missing, ask
+    {"do":"event","title":"Dentist","start":"2026-03-05T15:00","minutes":60,"where":""}  a new entry in their calendar, in local time. Only with a date alone it is for the whole day. It invites nobody, and entries cannot be changed or deleted. If the day or the hour is missing, ask
     """
 
     // MARK: what they can say

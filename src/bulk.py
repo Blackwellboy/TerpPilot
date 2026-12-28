@@ -596,7 +596,7 @@ More: certain ids, a second button after each, columns by hand, rows he did hims
                     raise pilot.Stop("the page changed just then")
         return None
 
-    def tap(self, row):
+    def tap(self, row, before_press=None):
         """The press itself, the only one in this file."""
         L, w = self.terppilot, self.window
         if self.web:
@@ -606,12 +606,17 @@ More: certain ids, a second button after each, columns by hand, rows he did hims
             wide, high = (row["at"][2] - row["at"][0]) // 2, (row["at"][3] - row["at"][1]) // 2
             L.touch(dict(at=(spot[0] - wide, spot[1] - high, spot[0] + wide, spot[1] + high)))
             L.check()
+            if before_press:
+                before_press(self.whole(), spot)
             w.tap(*spot)
         else:
-            row = self.now(row)
+            rows = self.whole()
+            row = self.now(row, rows)
             if row is None:
                 raise pilot.Stop(GONE)
             L.check()
+            if before_press:
+                before_press(rows, None)
             r = self.host.hands.call("click", **w.at, element_token=f"{w.snapshot}:{row['id']}")
             if not r["ok"]:
                 raise Trouble(r["text"][:200])
@@ -1059,12 +1064,29 @@ More: certain ids, a second button after each, columns by hand, rows he did hims
                 L.check()
             self.gate(item, hits[0])
             before = self.bring(hits[0]) if self.web else before
-            if not n:
+            def before_press(rows, spot):
+                # A reactive form can change a field while Save becomes available
+                # or during the highlight. Do not record a press we never attempted.
+                nonlocal press
+                if self.place() != self.where:
+                    raise Trouble("another page is showing now, so I stopped")
+                # A demonstrated Enter is a key, not a button in the control tree.
+                # Filler verifies its actual input after focusing it.
+                if hits[0]["role"] != "Key":
+                    button = self.now(hits[0], rows)
+                    if (not button or button["role"] != hits[0]["role"] or flat(button["label"]) != flat(label)
+                            or button.get("enabled") is False or spot is not None and self.window.point(button) != spot):
+                        raise pilot.Stop("the save button changed before I pressed it")
+                for field, value in cells:
+                    current = self.now(field, rows)
+                    if not current or current["role"] != field["role"] or current["label"] != field["label"] or not self.holds(current, value):
+                        raise pilot.Stop("the form changed before I could save it")
+                L.check()
                 self.pressed.append((item["parts"], label))
                 self.sent.append(item)
                 self.half = self.called(item, 30)
                 press = self.book.start(item["mark"]) if self.book else None         # on the disk before the press: after a crash this is all that is left of it
-            self.tap(hits[0])
+            self.tap(hits[0], before_press if not n else None)
             if not n:
                 why = self.saved(here, item, before)
                 if why:

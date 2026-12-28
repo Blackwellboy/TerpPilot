@@ -71,7 +71,228 @@ def omp_permissions():
               events == expected and job.state == "running" and outcome is (Typed if yes else PermissionError), events)
 
 
+def entry_log():
+    """A request refused at the door must never put its contents into the activity log."""
+    data = HOME / "entry"
+    path = data / "agents.jsonl"
+    caller = Fake(name="Practice", key="practice", where="practice", lasting=False)
+    ask = dict(verb="task", goal="Search my notes for Canary Lease", who="Private Label")
+    server = Fake(port=PORT, settings={"agents": False}, data=data)
+    request = Fake(host=f"127.0.0.1:{PORT}", headers={})
+    check("agents disabled: no log", asyncio.run(app.Server.agent(server, request)).status == 403 and not path.exists())
+    server.settings["agents"] = True
+    check("missing authorization: no log", asyncio.run(app.Server.agent(server, request)).status == 401 and not path.exists())
+    o = outside.Outside.__new__(outside.Outside)
+    o.lock, o.known = threading.Condition(), {n: outside.Job(caller, "task", ask) for n in range(outside.EACH)}
+    check("a full queue writes nothing", o.ask(ask, caller)["status"] == "busy" and not path.exists())
+    o.forget()
+    own = Fake(past=None, roll=None, clear=None, services=None)
+    o.s = Fake(data=data, terppilot=own, desktop=Fake(more=None), hands=None, host=None, job=(0,), answered=0,
+               approve=lambda *_: False, log=lambda *a, **k: None)
+    for attempt in range(2):
+        job = outside.Job(caller, "task", ask)
+        o.visit(job)
+        text = path.read_text("utf-8")
+        row = json.loads(text.splitlines()[-1])
+        check("a refusal keeps the caller and result, not the request or claimed label",
+              job.result["status"] == row["status"] == "declined" and row["who"] == job.who and row["verb"] == "task"
+              and "Canary Lease" not in text and "Private Label" not in text
+              and not job.ask and not job.text, row)
+
+
+def client_boundaries():
+    """One caller, two independent channels. No real planner, screen or service."""
+    from unittest.mock import patch
+    data = HOME / "channels"
+    path = data / "agents.jsonl"
+    caller = Fake(name="Practice", key="practice", where="practice", lasting=False)
+    left, right = "session-" + "x" * 40 + "A", "session-" + "x" * 40 + "B"
+
+    def door():
+        o = outside.Outside.__new__(outside.Outside)
+        o.lock, o.known, o.line, o.now = threading.Condition(), {}, [], None
+        o.cancelled, o.planner_owner = {}, None
+        o.seen, o.brain, o.goals, o.here, o.nos = {}, None, 0, {caller.key}, {}
+        own = Fake(past=None, roll=None, clear=None, services=None, approve=None, emit=None, guest=None)
+        o.s = Fake(data=data, terppilot=own, desktop=Fake(more=None, current=lambda: None), hands=None,
+                   job=(0,), answered=0, active=None, pending=None, log=lambda *a, **k: None,
+                   host=Fake(addons={}, prompt=lambda *a: ""), push=lambda **k: None, offers=lambda *a: {})
+        return o
+
+    def call(o, client, verb, **more):
+        return o.ask(dict(client=client, verb=verb, wait=0, **more), caller)
+
+    with patch.object(outside.native, "locked", return_value=False) as locked:
+        o = door()
+        key = call(o, left, "task", goal="Channel A", call="a")["job"]
+        first = o.known[key]
+        check("client IDs cannot alias by sharing a long prefix",
+              call(o, right, "check", job=key)["status"] == "fail")
+        call(o, right, "stop", call="a")
+        check("a different client cannot end a job", not first.halted)
+        check("the right client can still poll", call(o, left, "check", job=key)["status"] == "in line")
+        call(o, left, "stop", call="a")
+        check("the right client can stop by invocation", first.halted and first.done.is_set())
+
+        o = door()
+        key = call(o, left, "task", goal="Target", call="one")["job"]
+        sibling = call(o, left, "task", goal="Sibling", call=key)["job"]
+        call(o, left, "stop", job=key, call=key)
+        check("a job selector cannot also match somebody's call tag",
+              o.known[key].halted and not o.known[sibling].halted)
+        call(o, left, "stop", job="")
+        check("an empty selector is not a request to stop everything", not o.known[sibling].halted)
+        call(o, left, "stop")
+        check("deliberate whole-client stop still works", o.known[sibling].halted)
+
+        o = door()
+        tag = "0123456789ab"
+        call(o, left, "stop", call=tag)
+        delayed = call(o, left, "task", goal="Late request", call=tag)
+        check("a targeted Stop can beat the initial request to the server",
+              delayed["status"] == "stopped" and not o.known and not o.line)
+        check("an early Stop applies only to its own channel",
+              call(o, right, "task", goal="Other client", call=tag)["status"] == "in line")
+        with patch.object(outside.time, "monotonic", return_value=time.monotonic() + 120):
+            check("old call tags eventually expire",
+                  call(o, left, "task", goal="Fresh request", call=tag)["status"] == "in line")
+        check("a malformed client ID cannot stand for a bare caller",
+              all(call(o, bad, "stop")["status"] == "fail" for bad in (True, "", " ", "a" * 257)))
+
+        for same, lent, worker in ((True, False, True), (False, False, True), (True, True, True), (True, False, False)):
+            o, replies = door(), []
+            o.now = outside.Job(caller, "task", dict(goal="Test card", client=left))
+            o.known[o.now.id] = o.now
+            o.s.terppilot.guest = o
+            pending = o.s.pending = dict(who=o.now.who if same else "Other", job=worker, lent=lent)
+            o.s.answer = lambda *args: replies.append(args)
+            call(o, left, "stop", job=o.now.id)
+            check("only the active job's own approval is dismissed",
+                  replies == ([(False, "stopped", pending)] if same and worker and not lent else []), replies)
+
+        for status in ("declined", "stopped"):
+            o = door()
+            o.turns, o.s.epoch, o.s.approve = {}, 0, lambda *_: False
+            o.free = lambda *_: True
+            def handoff(row):
+                o.s.job = row
+                o.visit(row[-1])
+            def refuse(job, guest):
+                assert not o.approve(job, "Submit " + job.text, "")
+                return dict(status=status, say="Left alone.")
+            o.s.jobs, o.task = Fake(put=handoff), refuse
+            key = call(o, left, "task", goal="Send the Cedar offer", who="Cedar Alias")["job"]
+            with patch.object(outside.sent, "BOOK") as book, patch.object(outside, "itertools", Fake(count=lambda n: [n])):
+                o.feed()
+            check("the refused guest task is absent from the last request summary",
+                  book.over.call_args.args[:3] == (outside.privacy.GONE, status, ""), book.over.call_args)
+            job = o.known[key]
+            entry = json.loads(path.read_text("utf-8").splitlines()[-1])
+            check("a trusted caller's refused task keeps only its audit receipt, even on Stop",
+                  entry["status"] == status and entry["who"] == caller.name and entry["verb"] == "task"
+                  and not entry["asked"] and not entry["says"] and call(o, left, "check", job=key)["status"] == status
+                  and "Cedar" not in repr((o.s.job[1], job.ask, job.text, job.ran, job.news, job.wants)), entry)
+
+        o = door()
+        marker = "SEARCH-CANARY-6841"
+        locked.return_value = True
+        for verb, fields in (("task", dict(goal=marker)), ("look", dict(find=marker))):
+            reply = call(o, left, verb, **fields)
+            check(f"locked {verb} cannot enter the queue", reply["status"] == "fail" and not o.line)
+        locked.return_value = False
+        o = door()
+        key = call(o, left, "task", goal=marker)["job"]
+        locked.return_value = True
+        check("lock does not strand status", call(o, left, "check", job=key)["status"] == "in line")
+        call(o, left, "stop")
+        check("lock does not strand Stop", o.known[key].halted)
+        with patch.object(outside.sent, "BOOK") as receipts:
+            ran = []
+            o.task = lambda job, g: ran.append(job.text) or dict(status="done", say="ok")
+            o.visit(o.known[key])
+            check("a queued Stop cannot reach a planner", not ran)
+            job = outside.Job(caller, "task", dict(goal=marker, who=marker))
+            o.visit(job)
+            check("a lock after queuing prevents work, history and logging the goal",
+                  not ran and not receipts.begin.called and job.result["status"] == "fail"
+                  and (not path.exists() or marker not in path.read_text("utf-8")))
+            locked.return_value = False
+            o.here.clear()
+            def allow(*args):
+                locked.return_value = True
+                return True
+            o.s.approve = allow
+            job = outside.Job(caller, "task", dict(goal=marker, who=marker))
+            with patch.object(outside, "key", return_value=True):
+                o.visit(job)
+            check("locking during approval grants no trust or history",
+                  not o.here and not ran and not receipts.begin.called and job.result["status"] == "fail"
+                  and (not path.exists() or marker not in path.read_text("utf-8")))
+            locked.return_value = False
+            o.here.add(caller.key)
+            job = outside.Job(caller, "task", dict(goal="Permitted goal"))
+            o.visit(job)
+            check("an admitted request still runs and is recorded",
+                  ran[-1:] == ["Permitted goal"] and receipts.begin.called
+                  and json.loads(path.read_text("utf-8").splitlines()[-1])["asked"] == "Permitted goal")
+
+    o = door()
+    previous = []
+    def make(*a, **kw):
+        return Fake(history=[], gone=lambda: False, kill=lambda: None)
+    def answer(goal, *a):
+        previous.append(g.brain.history[:])
+        g.brain.history.append(goal)
+        return dict(status="answer", say="ok")
+    g = Fake(run=answer, steps=[], window=None)
+    with patch.object(outside.spare, "setup", return_value={"brain": {"use": "local"}}), \
+         patch.object(outside.brains, "make", make):
+        for client, goal in (("a", "Alpha"), ("a", "Follow-up"), ("b", "Beta"), ("a", "Return")):
+            o.task(outside.Job(caller, "task", dict(client=client, goal=goal)), g)
+    check("a planner can remember its own follow-up but no other client's work",
+          previous == [[], ["Alpha"], [], []], previous)
+
+
+def client_stops():
+    """Only a bare stop may cancel all of this caller's work."""
+    from contextlib import redirect_stderr, redirect_stdout
+    from io import StringIO
+    from unittest.mock import patch
+
+    def run(*args):
+        requests = []
+        def ask(verb, who, **body):
+            requests.append((verb, body))
+            if verb != "stop":
+                raise KeyboardInterrupt
+            return dict(status="done")
+        with patch.object(sys, "argv", ["terppilot.py", *args]), patch.object(terppilot, "ask", ask), \
+                redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            try:
+                terppilot.main()
+            except SystemExit as e:
+                return e.code, requests
+
+    job = "aabbccdd"
+    target = ("stop", dict(job=job, call=job))
+    check("stop --job keeps its exact target for current and older receivers", run("stop", "--job", job) == (0, [target]))
+    code, sent = run("check", "--job", job)
+    check("interrupting a resumed wait stops the original job", code == 0 and len(sent) == 2
+          and sent[0][0] == "check" and sent[0][1].get("job") == job and sent[1] == target, sent)
+    code, sent = run("task", "synthetic")
+    check("interrupting an initial request stops only its call", code == 0 and len(sent) == 2
+          and sent[0][0] == "task" and sent[0][1].get("call") and sent[1] == ("stop", dict(call=sent[0][1]["call"])), sent)
+    check("bare stop still ends this caller's work", run("stop") == (0, [("stop", {})]))
+    check("a mistaken stop target cannot become stop-all", all(run("stop", *args) == (2, [])
+          for args in [(job,), ("--job", ""), ("--job", "not-a-job"), ("--job", "aabbccddeeff")]))
+
+
 def rules():
+    from unittest.mock import patch
+    client_stops()
+    with patch.object(outside.native, "locked", return_value=False):
+        entry_log()
+    client_boundaries()
     omp_permissions()
     check("nobody can call itself TerpPilot or the user", [outside.name(x) for x in ("TerpPilot", "the user", "", "Codex", "<b>Codex</b>\n")] == ["Another program"] * 3 + ["Codex", "b Codex b"], outside.name("<b>Codex</b>\n"))
     o = outside.Outside.__new__(outside.Outside); o.s = Fake(host=Fake(owner=lambda do: Fake(OPEN={"drag"}) if do in ("drag", "sketch") else None))
@@ -110,7 +331,7 @@ def rules():
     check("steps from a pipe keep their umlauts", b"Z\\xfcrich" in r.stdout, r.stdout + r.stderr[-300:])
     halves()
     o.s = Fake(data=HOME, log=lambda *a, **k: None); job = Fake(who="Codex", ask=dict(who="x"), verb="task", text="write to Ada \ud83d")
-    try: o.note(job, dict(status="done"), 5); told = (HOME / "agents.jsonl").read_text("utf-8"); (HOME / "agents.jsonl").unlink()
+    try: o.note(job, dict(status="done"), 5, admitted=True); told = (HOME / "agents.jsonl").read_text("utf-8"); (HOME / "agents.jsonl").unlink()
     except Exception as e: told = repr(e)
     check("a goal with half an emoji is written down like any other", '"asked": "write to Ada ?"' in told, told)
 

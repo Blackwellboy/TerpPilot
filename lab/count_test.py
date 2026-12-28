@@ -71,6 +71,28 @@ def col(c): return {r[0]: r[-1] for r in c.list.rows if r[-1]}
 
 
 def rules():
+    # A sort between reading and writing a row can leave the target cell just as empty.
+    for change in ("none", "name", "variant", "value"):
+        values = {(1, 0): "Apple", (1, 1): "Red", (1, 2): ""}
+        writes = []
+        def write(w, want, was, kept):
+            writes.append(want)
+            return want
+        sheet = object.__new__(count.Online)
+        sheet.cols, sheet.typed, sheet.key = (0, 1, 2), {}, "stock"
+        sheet.window = Fake(at={"window_id": 1})
+        sheet.sheet = Fake(wide=3, text=lambda r, c: values[r, c])
+        sheet.real = sheet.home = Fake(kept={}, here=lambda *a: None, wrote=None, write=write,
+                                       walk=lambda w, cells: {at: values[at] for at in cells})
+        sheet.now(1)
+        if change != "none":
+            values[1, {"name": 0, "variant": 1, "value": 2}[change]] = {"name": "Pear", "variant": "Green", "value": "19"}[change]
+        try:
+            sheet.write(1, 2, "8")
+        except count.Trouble:
+            pass
+        check("Google count checks the name, variant and destination again: " + change,
+              writes == ([{(1, 2): "8"}] if change == "none" else []), writes)
     R = count.Rows([(i, r[0], []) for i, r in enumerate(stock())]); get = lambda t: [(" ".join(x.name), x.value) for x in count.heard_as(t, R)]
     for text, want in (("Blue mugs, fourteen.", [("blue mugs", 14)]), ("Tea towels, 6, no, 16.", [("tea towels", 16)]), ("Fourteen blue mugs, six tea towels", [("blue mugs", 14), ("tea towels", 6)]), ("Screws 5 mm, 40", [("screws 5 mm", 40)]),
                        ("I counted six large bowls", [("large bowls", 6)]), ("a hundred and five", [("", 105)]), ("two dozen", [("", 24)]), ("1,200", [("", 1200)]), ("one four", [("", 14)]), ("napkins, for.", [("napkins", 4)]), ("napkins 14, 6", [("napkins", [14, 6])]), ("Napkins none", [("napkins", 0)])):

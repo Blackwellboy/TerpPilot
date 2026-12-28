@@ -100,10 +100,24 @@ def why(e):
 
 
 def like(a, b):
-    """Is b the copy of a? An older kind of drive keeps the time in steps of two seconds, and is an hour off when the clocks change. Others keep whole seconds."""
+    """Could b be the copy of a? An older kind of drive keeps the time in steps of two seconds, and is an hour off when the clocks change. Others keep whole seconds."""
     apart = abs(a.st_mtime - b.st_mtime)
     rounded = b.st_mtime % 2 == 0 and (apart <= 2 or abs(apart - 3600) <= 2) or b.st_mtime_ns % 10_000_000 == 0 and apart < .01 or b.st_mtime_ns % 1_000_000_000 == 0 and 0 <= a.st_mtime - b.st_mtime < 1        # FAT, exFAT, and some drives in the network
     return a.st_size == b.st_size and (a.st_mtime_ns == b.st_mtime_ns or rounded)
+
+
+def same_copy(src, dst, a, b):
+    """Even an exact timestamp can survive an edit. Verify before counting a match."""
+    if not like(a, b):
+        return False
+    if a.st_file_attributes & 0x401000:
+        return False
+    result = compare(src, dst, lambda: None)
+    if result == "match":
+        return True
+    if result in ("different", "newer on the backup and different"):
+        return False
+    raise OSError(0, result)
 
 
 def newer(a, b):
@@ -278,12 +292,12 @@ def swept(part):
 
 
 def copy(src, dst, base, name, part):
-    """One file: whole or not at all. What stood there before goes to the earlier versions. False when another backup has brought it there meanwhile."""
+    """One file: whole or not at all. What stood there before goes to the earlier versions. False if already copied, None if a newer destination won the race."""
     part = long(os.path.join(base, part))
     with swept(part):
         for _ in range(2):
             before = os.stat(long(src))
-            if (there := look(dst)) and like(before, there):
+            if (there := look(dst)) and same_copy(src, dst, before, there):
                 return False
             if os.path.lexists(part):
                 os.chmod(part, stat.S_IWRITE)
@@ -295,10 +309,10 @@ def copy(src, dst, base, name, part):
         else:
             raise OSError(0, "it was being written to")
         with alone(base):                           # two backups with a folder in common can run at the same hour: the second must not put the first one's new copy over the version before
-            if (there := look(dst)) and (like(after, there) or newer(after, there)):
+            if (there := look(dst)) and (newer(after, there) or same_copy(src, dst, after, there)):
                 os.chmod(part, stat.S_IWRITE)
                 os.remove(part)
-                return False
+                return None if newer(after, there) else False
             kept = keep(base, name) if there is not None else None
             folders(base, name, lambda up: keep(base, up))
             try:
@@ -322,10 +336,11 @@ def run(plan, tell=lambda **more: None):
             dst = os.path.join(base, name, rel)
             try:
                 there = look(dst)
+                same = there and same_copy(os.path.join(top, rel), dst, s, there)
             except OSError as e:
                 left.append((os.path.join(top, rel), why(e)))
                 continue
-            if there and like(s, there):
+            if same:
                 r["same"] += 1
             elif there and newer(s, there):         # he worked on the copy: that one stays. Or an older file has taken the name here, and only he can tell
                 r["newer"] += 1
@@ -348,7 +363,11 @@ def run(plan, tell=lambda **more: None):
     said = time.time()
     for src, dst, name, size, had in todo:
         try:
-            if copy(src, dst, base, name, part(plan)):
+            copied = copy(src, dst, base, name, part(plan))
+            if copied is None:
+                r["newer"] += 1
+                stayed.append(src)
+            elif copied:
                 r["changed" if had else "new"] += 1
                 r["bytes"] += size
             else:

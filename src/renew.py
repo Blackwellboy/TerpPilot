@@ -139,6 +139,12 @@ def compare(root, new, old):
     """What has to happen to the files: (for swap.py, those that he changed and the new version too, those that only he changed).
     new: the files of the new version. old: how each was released, for the version that is here now."""
     p, his, kept = dict(files=[], gone=[], fresh=[], before={}, bytes={}), [], []
+    # ZIP names preserve case. Only borrow an earlier spelling if it identifies
+    # this very file on disk and neither release has competing spellings.
+    previous = {}
+    for name in old:
+        previous.setdefault(name.casefold(), []).append(name)
+    low = Counter(name.casefold() for name in new)
     for f in sorted(new):
         at = root / f
         data = at.read_bytes() if at.exists() else None
@@ -147,15 +153,20 @@ def compare(root, new, old):
             p["fresh"].append(f)
         elif now == (to := same(new[f])):
             continue
-        elif now != old.get(f):                 # he changed it, or has something of his own under that name
-            if old.get(f) == to:                # and the new version did not: his stays
-                kept.append(f)
-                continue
-            his.append(f)
+        else:
+            prior = old.get(f)
+            if prior is None and low[f.casefold()] == 1:
+                names = previous.get(f.casefold(), ())
+                if len(names) == 1 and (root / names[0]).is_file() and at.samefile(root / names[0]):
+                    prior = old[names[0]]
+            if now != prior:                   # he changed it, or has something of his own under that name
+                if prior == to:                # and the new version did not: his stays
+                    kept.append(f)
+                    continue
+                his.append(f)
         p["files"].append(f)
         p["before"][f] = now
         p["bytes"][f] = hashlib.sha256(data).hexdigest() if data is not None else None
-    low = {f.casefold() for f in new}
     for f in sorted(old):
         if f.casefold() not in low and (root / f).is_file() and same(data := (root / f).read_bytes()) == old[f]:
             p["gone"].append(f)

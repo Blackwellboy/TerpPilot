@@ -698,6 +698,7 @@ class Box:
     stood, trail, inner, sealed = "", "", False, False          # what stood before the cursor, the space behind his words, is it the middle of a sentence, is the box only to be read
     vague = None                    # the window that did not show what was typed as it was typed. Nobody waits for that a second time
     dots = False                    # does the program turn "..." into one letter
+    displaced = False               # after a new selection, keep the rest for the clipboard
     barred = False                  # it is the address bar
     left = staticmethod(lambda: False)          # in Firefox: has he gone to another tab since?
 
@@ -1074,7 +1075,8 @@ class Box:
             had, end = now, time.perf_counter() + 2
             while (now := joins.fold(self.before(48))) == had and time.perf_counter() < end:
                 time.sleep(.01)
-            if now == had or now.endswith(joins.fold(was[:-size])[-40:]):
+            prefix = joins.fold(was[:-size])[-40:]
+            if now == had or (now.endswith(prefix) if prefix else not now):
                 return
             if now[-20:] not in [joins.fold(was[:-k])[-20:] for k in range(1, size)]:       # nobody knows what this is: caught_up() finds out
                 return
@@ -1103,11 +1105,15 @@ class Box:
         last = (c.c_uint * 2)(8)
         return bool(native.u.GetLastInputInfo(last)) and c.c_int(last[1] - self.wrote).value <= 0
 
-    def at_end(self, text):
+    def at_end(self, text, *, revising=False):
         """A single cursor just after our text, with the user's words still on the left."""
         try:
             pattern, cursor = self.selection()
-            if cursor.CompareEndpoints(0, cursor, 1):
+            marked = cursor.CompareEndpoints(0, cursor, 1)
+            if revising and (marked or self.caret and not self.stands(self.caret, cursor)):
+                self.displaced = True
+                return None
+            if marked:
                 return None
             want = self.original_prefix + visible(text if self.many else text.replace("\n", " "))
             if plain(self.preceding(pattern, cursor, max(1, len(want)))) == plain(want):
@@ -1133,7 +1139,10 @@ class Box:
     def marked(self, part, old):
         try:
             _, now = self.selection()
-            return reading(now) == old and self.stands(part, now)
+            same = reading(now) == old and self.stands(part, now)
+            if not same and self.page and part is self.caret and not old:
+                self.displaced = True
+            return same
         except Exception:
             return False
 
@@ -1167,6 +1176,35 @@ class Box:
             return self.still_marked(self.caret, "") and bool(self.at_end(""))
         return True
 
+    def select_ending(self, cursor, part, old):
+        """Request the change once. A late selection is no longer a collapsed
+        cursor, so restarting the edit would reject our own selection."""
+        from comtypes import COMError
+        check = self.guard()
+
+        def selected():
+            check()
+            try:
+                pattern, now = self.selection()
+            except COMError:
+                return False                    # the page is still updating its selection
+            if not now.CompareEndpoints(0, now, 1) and self.stands(cursor, now):
+                return False                    # still at the original caret
+            if reading(now) != old or not self.stands(part, now):
+                raise NoBox(STAYS)
+            if self.stand is not None and place(self.upto(now, 0, pattern) + old) != self.stand:
+                raise NoBox(STAYS)
+            return True
+
+        check()
+        # A request can outlive the wait. Never issue it again on the final settle.
+        self.displaced = True
+        part.Select()
+        if not undo.until(selected, 1.5, .01) or not self.still_marked(part, old):
+            raise NoBox(STAYS)
+        check()
+        self.displaced = False
+
     def revise(self, text, same):
         """On a page, overwrite the exact range the editor shows us. Never count backspaces.
         A second look is essential: selection is asynchronous and focus can move in the meantime."""
@@ -1174,8 +1212,8 @@ class Box:
         if self.typed or self.caret:
             for more in (2, 1, 0):              # the page may draw itself again in the middle of this, for a new font for example. Then all of it is looked at once more
                 try:
-                    cursor = self.at_end(self.typed)
-                    if not cursor or not self.caret or not self.stands(self.caret, cursor):
+                    cursor = self.at_end(self.typed, revising=True)
+                    if not cursor or not self.caret:
                         raise NoBox(STAYS)
                     self.caret = cursor
                     if back:
@@ -1183,14 +1221,14 @@ class Box:
                         if not found or not self.still_marked(cursor, ""):
                             raise NoBox(STAYS)
                         part, old = found
-                        if not self.select(part, old):
-                            raise NoBox(STAYS)
                         same = len(self.typed) - len(old)
                     break
                 except NoBox:
-                    if not more or not self.here(self.session):
+                    if self.displaced or not more or not self.here(self.session):
                         raise
                     time.sleep(.05)
+            if back:
+                self.select_ending(cursor, part, old)
         if not back and self.initial and not self.still_marked(*self.initial):
             raise NoBox(STAYS)
         if not back and self.caret and not self.still_marked(self.caret, ""):
@@ -1304,7 +1342,7 @@ class Box:
         """How many places an edit box counts for this text."""
         return len(text.replace("\n", ("\r" if self.rich else "\r\n") if self.many else " ").encode("utf-16-le")) // 2
 
-    def swap(self, old, new, following=False):
+    def swap(self, old, new, following=False, target=None):
         """Only replace the verified selection. Return a short write in UTF-16 units."""
         spot, length = self.cursor(), self.ask(0xE)
         if spot is None:
@@ -1336,6 +1374,8 @@ class Box:
             extra = self.typed[i:keep]
         if self.password():
             raise Private("Not into a password box")
+        if target and not self.still_marked(*target):
+            raise NoBox(STAYS)
         if not self.here(self.session) or self.cursor() != (start, end):
             raise NoBox(STAYS)
         new = extra + new
@@ -1343,6 +1383,8 @@ class Box:
         check_rewrite(self)
         if self.ask(0xC2, 1, c.addressof(text)) is None:
             raise NoBox(SLOW)
+        if not following or not self.typed:
+            self.replaced_at = start        # the caret may move before undo is recorded
         now, longer, size = self.cursor(), self.ask(0xE), self.size(new)
         if following:
             self.offset = (at + size,) * 2
@@ -1885,12 +1927,14 @@ class Dictation:
                 self.raw = text
                 self.settle()
 
-    def settle(self):
+    def settle(self, line=""):
         """The last sentences stay as they are now."""
         if self.refused:
             self.raw, self.cur, self.sofar = "", [], ""
             return
         listed, was = tongue.code == "en" and (self.dashed or bool(DASHED.search(self.old[-200:] + " " + self.raw))), self.all(self.raw)
+        if line:
+            was = was.rstrip(" ,") + line
         self.text, self.old, self.waits = was, was, "" if self.raw else self.waits
         self.dashed = listed and was.rsplit("\n", 1)[-1].startswith("- ")         # they say "dash" for each item
         self.raw, self.cur, self.sofar = "", [], ""
@@ -1929,6 +1973,12 @@ class Dictation:
             self.tell(CARD)                             # meant for the card, and not typed. It is no answer either: that has its buttons
         elif self.speller.take(text):
             pass
+        elif tongue.code in ("es", "de", "fr", "pt", "it") and (line := tongue.breaks(text)) in ("\n", "\n\n"):
+            # A short pause after "una" can split "una nueva línea de metro".
+            # Once a break stands alone, don't let the next breath turn it back into prose.
+            if self.raw and tongue.known(tongue.code).before_line.search(self.raw.rstrip()):
+                return False
+            self.settle(line)
         elif (words.DONE.match(ends) or STOP.match(ends)) and not self.key:     # with the key, letting go is the end, and "Done." an answer to somebody
             self.finish()
         elif "n" not in back and back.get("what", "text") == "text":
@@ -1992,6 +2042,8 @@ class Dictation:
             return self.tell(newest(text) or "Listening", "Let go to change it" if self.key and self.order(text) else None)
         try:
             box = self.box
+            if box and box.displaced:
+                raise NoBox(STAYS)
             if why := self.held():
                 self.kept = text
                 raise NoBox(why)
