@@ -66,6 +66,8 @@ SMALL = set("about after again all also and any are ask back because been but ca
             "into its just know let like make message more need not now off one our out over please right say send should some still tell than that "
             "the their them then there these they this those too use want was way were what when where which while who why will with would you your "
             "yourself terp".split())
+_CHATS = r"(?:chats|threads|sessions|conversations|agents|ones)\b"
+LATEST = re.compile(rf"\b(?:latest|newest)\b(?: of\b|(?: (?!{_CHATS})\w+){{0,3}}? (?:chat|thread|session|conversation|agent|one)\b|(?!.*\b{_CHATS}))")         # one of them, also "the newest of my Claude chats". "My newest Claude chats" are several
 STATUS = re.compile(r"(?:(?:hey|so|okay|ok|and) )?(?:what (?:are|re) (?:all )?(?:of )?my (?:ai )?agents (?:doing|working on|up to)(?: right now| now)?|"
                     r"how (?:are|re) my agents(?: doing| going)?|check (?:on|up on) (?:all )?my agents|(?:what(?:s| is) the )?status of my agents|"
                     r"(?:do|does) any(?:one)?(?: of)? my agents need me|(?:which|what) agents? (?:are|is|needs?) (?:done|finished|working|running|waiting|me)|"
@@ -950,7 +952,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         else:
             mine = apps[0] != "tern" and self.last.get(apps[0])       # the one he has just been talking to through us
             now = mine and time.time() - mine[1] < 1800 and next((r for r in rows if r["id"] == mine[0]["id"]), None)
-            if now:                             # as it is now: it may have been closed or opened since
+            if now and not LATEST.search(text): # as it is now: it may have been closed or opened since
                 return now
             fits = rows
         if whole_name:
@@ -965,7 +967,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
                 raise pc.Trouble("I could not verify the signs in the thread name. Which thread do you mean?")
         if fits and other:
             raise self.unclear([fits[0], other[0]])
-        if reach:                               # a closed Claude session cannot be written to, so an open one is what he means
+        if reach and not LATEST.search(text):   # a closed Claude session cannot be written to, so an open one is what he means
             fits = [r for r in fits if r["status"] != "closed"] or fits
         fits.sort(key=lambda r: -when(r.get("updated")))
         if route and any(r["app"] == "t3" for r in fits):
@@ -3088,7 +3090,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
     def works(self, step):
         """"What is Claude working on": by name, with what each one was asked last."""
         app, name, warnings = step["app"], step["name"], []
-        if [w for w in spelled(re.sub(rf"\b(?:{CALLED[app]})\b", " ", name)) if w not in FILLER]:
+        if LATEST.search(name.lower()) or [w for w in spelled(re.sub(rf"\b(?:{CALLED[app]})\b", " ", name)) if w not in FILLER]:
             try:
                 r = self.find(name, newest=True, only=[app], complete=True)
             except pc.Trouble:

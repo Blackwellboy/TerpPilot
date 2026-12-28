@@ -756,6 +756,17 @@ def offline():
     print("not here:", fails(lambda: a.find("the video edit one in Grok Bot"), "cannot send messages to grok bot"))
     a.hub.apps["grok"] = kept
     fails(lambda: a.find("the banana one"), "banana")
+    a.last["claude"] = a.find("Video captions in Claude"), time.time()                  # he wrote to an older one a moment ago
+    assert who("Claude") == "c4" and who("the latest Claude chat") == a.find("the newest Claude chat", reach=True)["id"] == "c1"
+    for one in ("the newest of my Claude chats", "the latest one of my Claude sessions", "the newest Claude chat of all my agents", "the latest Claude Code session"): assert agents.LATEST.search(one.lower()), one
+    for several in ("my newest Claude chats", "the latest Claude sessions", "the newest ones in Claude", "the newest two of my Claude chats", "the newest Claude chats about a thread", "the last Claude chat"): assert not agents.LATEST.search(several.lower()), several
+    assert who("the newest of my Claude chats") == a.find("the latest one of my Claude sessions", reach=True)["id"] == "c1"
+    r = a.serve(a.quick("what is the newest claude chat working on")); assert "Roblox economy" in r and "Video edit" not in r, r
+    r = a.serve(a.quick("what is the newest of my claude chats doing")); assert "Roblox economy" in r and "Video edit" not in r, r
+    for q in ("what is claude working on", "what are the newest claude chats working on", "what are my newest claude chats working on"): r = a.serve(a.quick(q)); assert "Roblox economy" in r and "Video edit" in r, r
+    apps["claude"].rows.append(("c6", "New idea", IDLE, 1, "closed")); assert a.find("the latest Claude chat", reach=True)["id"] == "c6"        # it waits for that one, and writes to no other
+    r = a.serve(a.quick("what is the latest claude chat doing")); assert "New idea" in r and "Roblox" not in r, r
+    apps["claude"].rows.pop(); a.last.clear()
     real = apps["claude"].list; apps["claude"].list = lambda limit=20: [dict(r, title={"c1": "Invoice 142", "c3": "Release 2.10 notes"}.get(r["id"], r["title"])) for r in real(limit)]        # nearly the same number is another one
     fails(lambda: a.find("the invoice 42 chat in Claude"), "invoice 42"); fails(lambda: a.find("the invoice 1420 chat"), "invoice 1420"); assert (who("the invoice 142 chat"), who("the invoyce 142 chat"), who("the release 2.10 one")) == ("c1", "c1", "c3")
     for other in ("2.1", "2.2", "2.11", "10.2", "10.10"): fails(lambda: a.find(f"the release {other} chat in Claude"), "release")
