@@ -85,16 +85,16 @@ class Shows:
     def set(s, h, m, keep=True): s.now = m; s.which.add(h); return True
 at = lambda x, wide=3840, high=2160: Fake(left=x, top=0, right=x + wide, bottom=high)
 ONE, TWO = [(1, at(0), at(0), True)], [(1, at(0), at(0), True), (2, at(3840), at(3840), False)]
-def shown(d, to, screens=ONE, window=None, **more):
+def display(d, to, screens=ONE, window=None, **more):
     """The screens that were set, or what it said instead."""
     with instead((pc, "screens", lambda: screens), (pc, "screen_of", lambda id: 2)):
         try: return mine(display=d).do_display(dict(to=to, **more), window) or d.which
         except pc.Trouble as e: return str(e)
-def speed(to, *offered, now=120): d = Shows(now, *offered); r = shown(d, to); return d.now[2] if d.which else r
-for name in ("second", "other", "left", 2): check(f"one screen left, and he means the {name}: that one stays as it is", lambda: shown(Shows(60, 144), "144 hz", screen=name) == "there is only one screen")
-for name in ("main", "this", "first", 1, "my monitor", "ultrawide", ""): check(f"  but {name!r} can be the only one", lambda: shown(Shows(60, 144), "144 hz", screen=name) == {1})
-check("  and with two of them the second is the second", lambda: shown(Shows(60, 144), "144 hz", TWO, screen="second") == {2} and shown(Shows(60, 144), "144 hz", TWO) == {1})
-check("no screen at all, or the window's has just gone: he hears that", lambda: "connected" in shown(Shows(60, 144), "144 hz", []) and "connected" in shown(Shows(60, 144), "144 hz", window=Fake(at=dict(window_id=5))))
+def speed(to, *offered, now=120): d = Shows(now, *offered); r = display(d, to); return d.now[2] if d.which else r
+for name in ("second", "other", "left", 2): check(f"one screen left, and he means the {name}: that one stays as it is", lambda: display(Shows(60, 144), "144 hz", screen=name) == "there is only one screen")
+for name in ("main", "this", "first", 1, "my monitor", "ultrawide", ""): check(f"  but {name!r} can be the only one", lambda: display(Shows(60, 144), "144 hz", screen=name) == {1})
+check("  and with two of them the second is the second", lambda: display(Shows(60, 144), "144 hz", TWO, screen="second") == {2} and display(Shows(60, 144), "144 hz", TWO) == {1})
+check("no screen at all, or the window's has just gone: he hears that", lambda: "connected" in display(Shows(60, 144), "144 hz", []) and "connected" in display(Shows(60, 144), "144 hz", window=Fake(at=dict(window_id=5))))
 check("59.94 Hz is not 94", lambda: [speed(x, 59, 60, 94) for x in ("59.94 hz", "59,94 Hz", "59.94hertz", "4k at 59.94 hz")] == [59] * 4 and speed("59.94 hz", 60, 94) == 60)
 check("  nor is 60.00 what it was before", lambda: [speed(x, 60) for x in ("60.00 hz", "4k 60.0 hz", "60 hz")] == [60] * 3 and speed("120.00 hz", 60) == "It is like that already.")
 check("  143.98 is 144 where that is listed, else 143", lambda: speed("143.98 hz", 98, 143, 144) == 144 and speed("143.98 hz", 98, 143) == 143 and speed("119.88 hz", 88, 119) == 119 and speed("23.976 hz", 23, 24, 76) == 23)
