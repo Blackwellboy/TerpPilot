@@ -211,6 +211,7 @@ def by_hand():
     check("  run by update.cmd or start.cmd, which start it themselves: not asked here as well, and still told what to say", code == 0 and "Start it now?" not in said and "start " not in called and "Ctrl+Alt+L and say: Open YouTube" in said, said + called)
     # doctor.py, once for each look: what it says and how it ends
     looks = """import pathlib, sys
+assert sys.argv[1:] == ["--patience", "720"], sys.argv
 seen = pathlib.Path(__file__).with_name("looks")
 n = seen.stat().st_size if seen.exists() else 0
 seen.write_text("x" * (n + 1))
