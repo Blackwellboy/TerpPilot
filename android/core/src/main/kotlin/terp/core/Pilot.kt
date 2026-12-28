@@ -29,8 +29,8 @@ class Pilot(
     // stays cancelled until a new numeric request actually opens a question.
     private val stops = AtomicLong()
     private var numberQuestionEpoch = 0L
-    private data class Choice(val screen: Seen, val rows: List<Row>, val until: Long)
-    private data class Which(val question: Reflexes.AppChoice, val until: Long)
+    private data class Choice(val screen: Seen, val rows: List<Row>, val until: Long, val epoch: Long)
+    private data class Which(val question: Reflexes.AppChoice, val until: Long, val epoch: Long)
     private data class Edit(val screen: Seen, val after: Row, val reverse: Step)
     private data class Question(val prompt: Gate.Prompt, val asked: Asked? = null, val action: Event.Hold.Action = prompt.action)
     private enum class FilledForm { DIALLER, DRAFT }
@@ -292,7 +292,7 @@ class Pilot(
         suspend fun local(): Outcome? {
             val asking = unanswered
             unanswered = null
-            val offered = choice
+            val offered = choice?.takeIf { it.epoch == stops.get() }
             choice = null
             emit(Event.Unmark)
             if (offered != null) {
@@ -306,7 +306,7 @@ class Pilot(
                     return localResult()
                 }
             }
-            val asked = which
+            val asked = which?.takeIf { it.epoch == stops.get() }
             which = null
             if (asked != null && now() < asked.until) {
                 val installed = runInterruptible { phone.apps() }
@@ -367,7 +367,7 @@ class Pilot(
                 Reflexes.read(part, null, installed)?.let { return@map it }
                 Reflexes.appChoice(part, installed)?.let {
                     // The rest of a longer request would be lost.
-                    if (parts.size == 1) which = Which(it, now() + 60000)
+                    if (parts.size == 1) which = Which(it, now() + 60000, epoch)
                     return finish(Status.ASK, it.line)
                 }
                 if (Reflexes.launchOnly(part)) throw Trouble(Line(Line.Key.NO_MATCHING_APP))
@@ -391,7 +391,7 @@ class Pilot(
                     }
                     if (page.partial || rows.isEmpty()) throw Trouble(Line(Line.Key.NO_CONTROLS_TO_NUMBER))
                     // Whoever goes by ear needs longer than the eye, also for a few.
-                    choice = Choice(page, rows, now() + 60000)
+                    choice = Choice(page, rows, now() + 60000, epoch)
                     emit(Event.Numbers(rows.map { it.box }))
                     val which = Line(Line.Key.WHICH_NUMBER)
                     if (!byEar()) return finish(Status.ASK, which)
@@ -661,6 +661,8 @@ class Pilot(
 
         fun actionOf(prompt: Gate.Prompt, asked: Asked?): Event.Hold.Action {
             if (asked?.yes == false) return Event.Hold.Action.NONE
+            // A transfer can use a button labelled Send. Show what the user is approving.
+            if (prompt.action == Event.Hold.Action.SEND && asked?.deed == Asked.Deed.PAY) return Event.Hold.Action.PAY
             if (prompt.action != Event.Hold.Action.PRESS || asked == null) return prompt.action
             return when (asked.deed) {
                 Asked.Deed.SEND, Asked.Deed.POST -> Event.Hold.Action.SEND
@@ -871,6 +873,26 @@ class Pilot(
                     row = page?.row(if (atCursor) page.focus else row?.id)
                 }
             }
+            // The phone can change foreground while the last accessibility read
+            // is running. A new wrapper needs the same complete approved view.
+            if (agreed != null && screenAction) {
+                val active = runInterruptible { if (phone.locked) null else phone.current() }
+                    ?: throw Blocked(changedLine)
+                if (active !== w.screen) {
+                    val approvedPage = w.seen ?: throw Blocked(changedLine)
+                    if (active.key != approvedPage.key || active.pack != approvedPage.pack) throw Blocked(changedLine)
+                    val latest = try { look() } catch (_: Trouble) { throw Blocked(changedLine) }
+                    if (latest.seen != approvedPage || phone.locked) throw Blocked(changedLine)
+                    // The replacement read can itself outlive its window. Compare
+                    // stable ownership without chasing another wrapper through readAll.
+                    val sameWindow = runInterruptible {
+                        val front = phone.current()
+                        front != null && front.key == approvedPage.key && front.pack == approvedPage.pack && !phone.locked
+                    }
+                    if (!sameWindow) throw Blocked(changedLine)
+                    w = latest
+                }
+            }
             val s = w.screen
             val target = row?.let { s?.row(it.id) ?: throw Trouble(changedLine) }
             val stepLine = when (step.act) {
@@ -883,6 +905,9 @@ class Pilot(
             var came = Services.Reply(stepLine)
             var replied = false
             val started = now()
+            // The highlight and its final screen read can receive new words too.
+            // Replan or resume through authorization before committing this step.
+            if (!restoring && heed()) return act(step, false, latePress)
             currentCoroutineContext().ensureActive()
             val write = row != null && (row.kind.holdsText && step.act in setOf("type", "set") ||
                 row.kind == Kind.CHECKBOX && row.selected != null && step.act in setOf("click", "set"))

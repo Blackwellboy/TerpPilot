@@ -81,7 +81,7 @@ internal class Conversation(
                     try {
                         call(address, path, secret, body.toString().encodeToByteArray(), anthropic) { input, check ->
                             reply(input, anthropic, check) { piece ->
-                                if (piece.isNotBlank()) timer.cancel()
+                                if (piece.hasAnswerText()) timer.cancel()
                                 onText(piece)
                             }
                         }

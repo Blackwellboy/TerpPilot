@@ -347,7 +347,9 @@ class Session(
         val entry = History.Entry(at, goal, result.status, text, result.steps, if (result.usedModel) choice.model else "")
         val saved = try { history.add(entry); true } catch (_: Trouble) { false }
         synchronized(this) {
-            if (work === running && result.status != Status.STOPPED && history.canKeep(entry) && !containsSecret(english)) {
+            // Keep diagnostics in local history without resending failed requests to the model.
+            if (work === running && result.status != Status.STOPPED && result.status != Status.ERROR &&
+                history.canKeep(entry) && !containsSecret(english)) {
                 val since = passed()
                 recent.add(Talk(at, since, "user: " + goal.cut(400)))
                 recent.add(Talk(at, since, "assistant: " + english.cut(400)))

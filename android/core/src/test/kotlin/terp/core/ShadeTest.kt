@@ -1,5 +1,8 @@
 package terp.core
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -36,6 +39,7 @@ class ShadeTest {
 
     @Test fun `only a direct request opens the shade`() = runBlocking {
         for (other in listOf("Open notifications", "Don't read my notifications", "Remind me to read my notifications",
+            "What did you say?", "What did I write?", "What did you just say?", "What did we send?",
             "Read my notifications and reply", "Write Priya a message", "Clear notifications", "Any news?")) {
             assertNull(other, Shade.answer(other, phone, closed))
         }
@@ -271,6 +275,30 @@ class ShadeTest {
         assertEquals(Status.FAIL, request().status)
         assertTrue(panel.did.isEmpty())
         assertEquals(4, panel.reads)
+    }
+
+    @Test fun `stop during opening only backs out of a freshly verified blank shade`() = runBlocking {
+        for (keepShade in listOf(true, false)) {
+            phone.front = phone
+            panel.title = ""
+            panel.rows = if (keepShade) listOf(Row(1, Kind.OTHER, "", code = "notification_stack_scroller"))
+                else listOf(Row(1, Kind.BUTTON, "Allow"))
+            val presses = panel.did.size
+            val task = launch {
+                val job = currentCoroutineContext().job
+                phone.onKey = {
+                    if (it == PhoneKey.NOTIFICATIONS) {
+                        front = panel
+                        job.cancel()
+                    }
+                }
+                Shade.answer("Read my notifications", phone, closed)
+            }
+            task.join()
+            assertTrue(task.isCancelled)
+            assertEquals(if (keepShade) listOf("key back") else emptyList<String>(), panel.did.drop(presses))
+            assertSame(if (keepShade) phone else panel, phone.front)
+        }
     }
 
     @Test fun `the Android 11 shade may have neither title nor timestamps`() {

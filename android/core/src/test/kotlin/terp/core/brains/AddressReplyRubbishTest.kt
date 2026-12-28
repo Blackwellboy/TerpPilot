@@ -23,6 +23,19 @@ class AddressReplyRubbishTest {
     private fun anthropicLine(piece: String): String =
         """data: {"type":"content_block_delta","delta":{"type":"text_delta","text":${piece.json}}}""" + "\n\n"
 
+    @Test fun `formatting alone is not an answer but formatting inside text is kept`() {
+        val marks = " \u200B\u200F\uFEFF\n"
+        assertFalse(marks.hasAnswerText())
+        for (claude in listOf(false, true)) {
+            fun part(text: String) = if (claude) anthropicLine(text) else openAiLine(text)
+            val end = if (claude) """data: {"type":"message_stop"}""" + "\n" else "data: [DONE]\n"
+            assertThrows(Down::class.java) { stream(part(marks) + end, claude) }
+            assertThrows(Down::class.java) { stream(part("half"), claude) }
+            val answer = "Hello\u200F"
+            assertEquals(marks + answer, stream(part(marks) + part(answer) + end, claude).first)
+        }
+    }
+
     @Test fun `thousands of generated SSE streams never hang or leak hidden thoughts`() {
         val rng = Random(9141)
         val fragments = listOf(

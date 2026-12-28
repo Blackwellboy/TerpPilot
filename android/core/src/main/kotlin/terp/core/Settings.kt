@@ -77,7 +77,10 @@ class Settings(private val store: Store) {
         if (before == null) store.read("history")
         val old = before?.historyDays ?: days
         // Prune before increasing the limit as well. Old entries must not reappear.
-        if (days != old || days == 0 || before == null) history.prune(minOf(days, old))
+        if (days != old || days == 0 || before == null) {
+            // A failed read cannot establish that all entries past the old limit have gone.
+            history.prune(minOf(days, old), strict = days > old)
+        }
         val saved = with(value) {
             buildJsonObject {
                 put("brain", brain.name)

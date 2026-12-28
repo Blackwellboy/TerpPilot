@@ -8,6 +8,11 @@ import java.io.IOException
 
 private val interrupted = Line(Line.Key.BRAIN_INTERRUPTED)
 
+// Formatting can belong to real text. A stream containing only formatting has not answered yet.
+internal fun CharSequence.hasAnswerText(): Boolean = any {
+    !it.isWhitespace() && !it.isISOControl() && it.category != CharCategory.FORMAT
+}
+
 internal fun reply(
     input: BufferedReader,
     anthropic: Boolean,
@@ -67,7 +72,7 @@ internal fun reply(
         }
     }
     give(visible.end())
-    if (answer.isBlank()) throw Down(Line(Line.Key.BRAIN_NO_ANSWER))
+    if (!answer.hasAnswerText()) throw Down(Line(Line.Key.BRAIN_NO_ANSWER))
     return answer.toString()
 }
 

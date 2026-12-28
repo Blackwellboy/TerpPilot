@@ -109,6 +109,21 @@ class PilotLaterTest {
         assertTrue("Planned before that but not done \"Pressed Send\"" in brain.asked[1])
     }
 
+    @Test fun `a new instruction on the read after highlight stops the old press`() = runBlocking {
+        var highlighted = false
+        var amended = false
+        phone.onRead = {
+            if (highlighted && !amended) amended = pilot.hear("not Tom, Mia")
+        }
+        val brain = Scripted(says(click(4) + failed), says(click(5) + failed))
+        pilot = Pilot(phone, phone, { brain }, { null }, { true }, { event ->
+            if (event is Event.Touch && !event.amber) highlighted = true
+        })
+        run("Choose Tom")
+        assertTrue(amended)
+        assertEquals(listOf("press Mia Wood"), phone.did)
+    }
+
     @Test fun `a yes for the old plan is dropped when words come before the press`() = runBlocking {
         var asked = 0
         val brain = Scripted(says(set(1, "Five") + click(3) + failed), says(click(3) + failed))
@@ -116,6 +131,36 @@ class PilotLaterTest {
         assertEquals(Status.DECLINED, run("Tell Mia").status)
         assertEquals(2, asked)
         assertEquals(listOf("set Message"), phone.did)
+    }
+
+    @Test fun `a correction at the final highlight retires the approved Send`() = runBlocking {
+        val brain = Scripted(says(click(3) + failed), says(failed))
+        var corrected = false
+        pilot = Pilot(phone, phone, { brain }, { null }, { true }, { event ->
+            events += event
+            if (event is Event.Touch && !event.amber && !corrected) {
+                corrected = pilot.hear("No, the other one")
+            }
+        })
+        run("Tell Mia")
+        assertTrue(corrected)
+        assertEquals(1, holds.size)
+        assertTrue(phone.did.isEmpty())
+        assertEquals(2, brain.asked.size)
+    }
+
+    @Test fun `a pause during the last read times out without pressing`() = runBlocking {
+        var finalRead = false
+        var heard = false
+        phone.onRead = { if (finalRead && !heard) heard = pilot.hear("wait") }
+        pilot = Pilot(phone, phone, { Scripted(says(click(4) + failed)) }, { null }, { true }, { event ->
+            if (event is Event.Touch && !event.amber) finalRead = true
+        })
+        pilot.pauseMs = 80
+        val result = run("Choose Tom")
+        assertTrue(heard)
+        assertEquals(Status.DECLINED, result.status)
+        assertTrue(phone.did.isEmpty())
     }
 
     @Test fun `words between the yes and the press also drop the yes`() = runBlocking {

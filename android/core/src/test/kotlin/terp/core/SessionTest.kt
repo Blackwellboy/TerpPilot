@@ -54,9 +54,13 @@ class SessionTest {
         override val name = "Prepared"
         override val room = 9000
         val requests = mutableListOf<String>()
+        var sse: String? = null
         var send: suspend () -> String = { """{"do":"answer","say":"A clear day."}""" }
         override suspend fun ask(text: String, picture: ByteArray?, onText: (String) -> Unit): String {
             requests.add(text)
+            sse?.let { data ->
+                return terp.core.brains.reply(java.io.BufferedReader(java.io.StringReader(data)), false, {}, onText)
+            }
             return send().also(onText)
         }
         override fun fresh() {}
@@ -89,6 +93,59 @@ class SessionTest {
     private suspend fun Session.listen(card: String? = view.value.question): Listening {
         talk(card)
         return sound.listening.receive()
+    }
+
+    @Test fun formattingOnlyStreamWithHistory() = failedStream(7, interrupted = false)
+    @Test fun formattingOnlyStreamWithoutHistory() = failedStream(0, interrupted = false)
+    @Test fun interruptedStreamWithHistory() = failedStream(7, interrupted = true)
+    @Test fun interruptedStreamWithoutHistory() = failedStream(0, interrupted = true)
+
+    private fun failedStream(days: Int, interrupted: Boolean) = checkSession {
+        settings.all = settings.all.copy(historyDays = days)
+        fun event(piece: String) =
+            """data: {"choices":[{"delta":{"content":${piece.json}}}]}""" + "\n\n"
+        val end = "data: [DONE]\n\n"
+        val first = "What is the forecast?"
+        val failed = "What about the canyon?"
+        val next = "And tomorrow?"
+        brain.sse = event("""{"do":"answer","say":"A clear day."}""") + end
+        say(first)
+        assertEquals(Status.ANSWER, done().status)
+
+        time += 1000
+        brain.sse = if (interrupted) {
+            event("{\"do\":\"answer\",\"say\":\"unfinished ridge")
+        } else {
+            event("\u200B\u200F\uFEFF") + end
+        }
+        say(failed)
+        val error = done()
+        assertEquals(Status.ERROR, error.status)
+        val reason = if (interrupted) Line.Key.BRAIN_INTERRUPTED else Line.Key.BRAIN_NO_ANSWER
+        assertEquals(Line(reason).toString(), error.english)
+
+        time += 1000
+        brain.sse = event("""{"do":"answer","say":"Light rain."}""") + end
+        say(next)
+        assertEquals(Status.ANSWER, done().status)
+        assertEquals(3, brain.requests.size)
+        val prompt = brain.requests.last()
+        assertTrue(next in prompt)
+        assertFalse(failed in prompt)
+        assertFalse("unfinished ridge" in prompt)
+        assertEquals(listOf("user: $first", "assistant: A clear day.").joinToString { it.json },
+            prompt.lineSequence().single { it.startsWith("Recent talk ") }.removePrefix("Recent talk "))
+
+        // Turning off saved history still allows the healthy turn in this live conversation.
+        if (days == 0) {
+            assertNull(store.read("history"))
+            assertTrue(history.all.isEmpty())
+        } else {
+            val saved = History(store) { time }.all
+            assertEquals(listOf(next, failed, first), saved.map { it.said })
+            assertEquals(listOf(Status.ANSWER, Status.ERROR, Status.ANSWER), saved.map { it.status })
+            assertEquals(error.say, saved[1].told)
+        }
     }
 
     @Test fun `the result has a time even without history`() = checkSession {
@@ -719,6 +776,38 @@ class SessionTest {
         say("undo")
         assertEquals(Status.FAIL, done().status)
         assertEquals(1, phone.served.count { it.act == "undo" })
+    }
+
+    @Test fun `stop drops an app question even without numbers and a fresh question still works`() = checkSession {
+        phone.installed = listOf(AppInfo("Calculator", "com.google.android.calculator"), AppInfo("Calculator", "com.sec.android.app.popupcalculator"))
+        say("open Calculator")
+        assertEquals(Status.ASK, done().status)
+        stop()
+        say("Google")
+        done()
+        assertTrue(phone.did.isEmpty())
+        say("open Calculator")
+        assertEquals(Status.ASK, done().status)
+        say("Google")
+        assertEquals(Status.DONE, done().status)
+        assertEquals(listOf("open com.google.android.calculator"), phone.did)
+    }
+
+    @Test fun `a provider error stays in history but not in the next prompt`() = checkSession {
+        val healthy = brain.send
+        say("What is the forecast?")
+        assertEquals(Status.ANSWER, done().status)
+        time += 1000
+        brain.send = { throw Down(Line(Line.Key.BRAIN_TIMEOUT)) }
+        say("What about the canyon?")
+        assertEquals(Status.ERROR, done().status)
+        assertTrue(history.all.any { it.status == Status.ERROR && "canyon" in it.said })
+        time += 1000
+        brain.send = healthy
+        say("And tomorrow?")
+        assertEquals(Status.ANSWER, done().status)
+        assertTrue("What is the forecast?" in brain.requests.last())
+        assertFalse("canyon" in brain.requests.last())
     }
 
     @Test fun `stop also drops the last numbered choices`() = checkSession {

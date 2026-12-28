@@ -36,8 +36,37 @@ class AskedPilotTest {
         assertEquals(Status.DONE, run("press send", null, yes).status)
         val hold = holds.single()
         assertEquals(Asked(Deed.SEND, "Send", App("Chats", "example.notes"), to = listOf(Who("Priya")), body = "See you at 5."), hold.asked)
+        assertEquals(Event.Hold.Action.SEND, hold.action)
+        assertEquals(listOf("press Send"), phone.did)
         assertTrue(hold.question, hold.question.startsWith("Press “Send” in Chats?"))
         assertFalse(hold.again)
+    }
+
+    @Test fun `a bank transfer labelled Send offers Pay while a chat still offers Send`() {
+        assertEquals(Status.DECLINED, run("press send").status)
+        assertEquals(Event.Hold.Action.SEND, holds.single().action)
+        holds.clear()
+        phone.app = "Bank"
+        phone.pack = "example.bank"
+        phone.title = phone.app
+        val amount = Row(4, Kind.FIELD, "Amount", "20,00 €", box = Box(40, 300, 880, 400))
+        phone.rows = listOf(to.copy(label = "To: Mia Wood"), amount, message.copy(value = "Tea"), send)
+        assertEquals(Status.DECLINED, run("press send").status)
+        val card = holds.single()
+        val facts = requireNotNull(card.asked)
+        assertEquals(Deed.PAY, facts.deed)
+        assertEquals("20 EUR", facts.total.toString())
+        assertEquals(Event.Hold.Action.PAY, card.action)
+        assertTrue(phone.did.isEmpty())
+    }
+
+    @Test fun `an incomplete transfer has no approval action`() {
+        phone.rows = listOf(to, Row(4, Kind.FIELD, "Amount", ""), message, send)
+        run("press send")
+        assertEquals(Deed.PAY, holds.single().asked!!.deed)
+        assertFalse(holds.single().asked!!.yes)
+        assertEquals(Event.Hold.Action.NONE, holds.single().action)
+        assertTrue(phone.did.isEmpty())
     }
 
     @Test fun `if the app puts in somebody else after the yes, nothing is pressed and the new name is asked about`() {

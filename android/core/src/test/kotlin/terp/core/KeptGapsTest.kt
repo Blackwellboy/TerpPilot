@@ -24,6 +24,32 @@ class KeptGapsTest {
         assertEquals(server.addressKey(), server.copy(address = "https://example.org/Mia/").addressKey())
     }
 
+    @Test fun `do not extend retention while the history cannot be read`() {
+        val backing = MemoryStore()
+        var busy = false
+        val files = object : Store by backing {
+            override fun read(name: String): String? {
+                if (busy && name == "history") throw Trouble("Busy")
+                return backing.read(name)
+            }
+        }
+        val log = History(files) { now }
+        log.days = 1
+        log.add(entry)
+        now += day
+        val today = entry.copy(at = now, said = "Open Calendar")
+        val saved = backing.read("history")
+        busy = true
+        assertThrows(Trouble::class.java) { log.days = 7 }
+        assertEquals(1, log.days)
+        assertEquals(saved, backing.read("history"))
+        busy = false
+        log.days = 7
+        log.add(today)
+        assertEquals(7, log.days)
+        assertEquals(listOf(today), History(files) { now }.read())
+    }
+
     @Test fun `increasing retention cannot bring expired entries back`() {
         history.days = 1
         history.add(entry)

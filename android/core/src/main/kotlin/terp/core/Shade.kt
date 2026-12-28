@@ -6,7 +6,9 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 
 /** One explicit request. No notification access, history, planner or network voice. */
@@ -42,6 +44,8 @@ object Shade {
         val words = Normalizer.normalize(goal.flat.lowercase(), Normalizer.Form.NFC).replace('’', '\'')
             .trimEnd('.', '!', '?', '。', '？', '！', '؟', '।').trimEnd().removePrefix("¿").replace(polite, "")
         val from = sender.matchEntire(words)?.groupValues?.get(1)
+        // “What did you say?” is about this conversation, not a sender called “you”.
+        if (from != null && from.removeSuffix(" just") in setOf("i", "we", "you", "he", "she", "they", "it")) return null
         val kind = general.matchEntire(words)?.groupValues?.get(1)
         val all = kind == "notifications" || notifications.matches(words) || words in missed
         if (from == null && kind == null && !all && !messages.matches(words)) return null
@@ -108,26 +112,29 @@ object Shade {
             if (!verified) return null
             summary(shade.rows, phone.apps(), closed, from, all)
         } finally {
-            // Never send Back to a different window, even if reading was interrupted.
-            if (!phone.locked) {
-                val now = phone.current()
-                if (verified && title.isBlank()) {
-                    // Another System UI panel can reuse both the window id and the empty title.
-                    verified = if (now == null || !same(now) || now.closed != null || phone.locked) false else {
-                        runInterruptible { now.readAll() }
-                        !phone.locked && same(now) && now.closed == null && !now.partial && now.hasShadeControls()
-                    }
+            // A blank System UI title is not proof of the shade, especially after Stop.
+            suspend fun restore(checkBlank: Boolean) {
+                if (phone.locked) return
+                val now = phone.current() ?: return
+                if (!same(now) || now.closed != null) return
+                if (title.isBlank() && (verified || checkBlank)) {
+                    runInterruptible { now.readAll() }
+                    verified = !phone.locked && same(now) && now.closed == null && !now.partial && now.hasShadeControls()
                 }
-                if (verified && now != null && now.allowed(PhoneKey.BACK, goal) &&
-                    !phone.locked && same(shade) && same(now)) {
-                    try {
-                        now.key(PhoneKey.BACK)
-                    } catch (_: Unsure) {
-                        // Verify the result below.
-                    }
-                    restored = true
+                if (!verified || !now.allowed(PhoneKey.BACK, goal) || phone.locked || !same(shade) || !same(now)) return
+                val front = phone.current() ?: return
+                if (!same(front) || front.closed != null || phone.locked) return
+                try {
+                    now.key(PhoneKey.BACK)
+                } catch (_: Unsure) {
+                    // Verify the result below.
                 }
+                restored = true
             }
+            if (title.isBlank() && !currentCoroutineContext().isActive) {
+                // The user stopped while this request was opening the shade. Recheck only for cleanup.
+                withContext(NonCancellable) { withTimeoutOrNull(1200) { restore(checkBlank = true) } }
+            } else restore(checkBlank = false)
         }
         if (restored) repeat(15) {
             if (phone.locked) return null
