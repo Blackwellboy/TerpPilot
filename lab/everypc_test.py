@@ -3,7 +3,7 @@
     python lab/everypc_test.py          stand-ins for the hardware, files only in a folder of its own. Opens nothing, changes nothing on this PC
 """
 from here import LAB, ROOT, SCRATCH
-import contextlib, errno, os, shutil, stat, sys, tempfile, threading, time, zipfile
+import contextlib, errno, os, queue, shutil, stat, sys, tempfile, threading, time, zipfile
 from pathlib import Path
 from types import SimpleNamespace as Fake
 from unittest.mock import patch
@@ -1087,6 +1087,24 @@ def incomplete_vault():
         scan.assert_not_called()
     return True
 check("a short folder list or a skipped cloud subtree cannot prove a vault result", incomplete_vault)
+
+def moved_away():
+    """He moves a folder, and then takes it away, in a place with more in it than the first look round gets to."""
+    d, waits, told = HOME / "many", threading.Semaphore(0), queue.Queue()
+    for n in ("A", "B/Archive", "C"): (d / n).mkdir(parents=True)
+    for n in range(30): (d / "A" / f"note{n}.txt").write_text("x")
+    (d / "B/Archive/trellis.txt").write_text("x")
+    def changes(*a): waits.release(); return told.get()
+    with instead((win32file, "CreateFile", lambda *a: 0), (win32file, "ReadDirectoryChangesW", changes), (tidy, "index", lambda *a: [])):
+        f = system.Files(dict(documents=[d]), wait=0, used=HOME / "recent", limit=20); f.ready[str(d)].wait(5); waits.acquire(timeout=5)
+        look = lambda: [os.path.relpath(p, d) for p, *_ in f.find("trellis")[0]]
+        got = [look()]
+        for a, b, says in ((d / "B/Archive", d / "C/Archive", [(2, r"B\Archive"), (1, r"C\Archive")]), (d / "C/Archive", HOME / "taken away", [(2, r"C\Archive")])):
+            os.rename(a, b); told.put(says); waits.acquire(timeout=5); got += [look(), look()]
+        f.close(); told.put([]); return got
+moved = moved_away()
+check("behind the limit of the first look round, a file in a folder that was moved is found once", lambda: moved[:3] == [[r"B\Archive\trellis.txt"], *[[r"C\Archive\trellis.txt"]] * 2] or print(moved))
+check("  and not any more when the folder is gone", lambda: moved[3:] == [[], []] or print(moved))
 
 def refresh_vault():
     """Saving a file elsewhere must not strand a working vault search."""

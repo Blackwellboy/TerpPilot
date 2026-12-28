@@ -824,7 +824,7 @@ class Files:
                     # or renamed indexed folder needs the same rescan as overflow.
                     if path is None or (action in (2, 4) and path in self.dirs):
                         self.dirty.add(root + "\\*")
-                    else:
+                    if path:                    # after a removal too: that rescan ends at the limit, and the folder can lie behind it
                         self.dirty.add(os.path.dirname(path))
         except pywintypes.error:
             self.halt or self.blind.setdefault(root, 0)
