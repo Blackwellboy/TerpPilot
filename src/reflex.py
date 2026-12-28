@@ -163,7 +163,7 @@ BROWSERS = {"chrome.exe", "msedge.exe", "brave.exe", "vivaldi.exe", "opera.exe",
 NOISE = {"unread", "new", "items", "item"}
 COUNT = re.compile(r"\d+[kmb]?")
 PRESSABLE = {"Button", "Hyperlink", "TabItem", "MenuItem", "RadioButton", "SplitButton", "ListItem"}
-SITES = {"twitter": r"(?:/|on) X$", "x": r"(?:/|on) X$", "youtube": r"YouTube(?: Music)?$", "gmail": r"Gmail$",
+SITES = {"twitter": r"(?:/|on) X$", "x": r"(?:/|on) X$", "youtube": r"YouTube$", "gmail": r"Gmail$",
          "hacker news": r"Hacker News$", "claude": r"\bClaude$", "twitch": r"\bTwitch$", "netflix": r"\bNetflix$"}
 
 HOMES = {"twitter": "https://x.com/home", "x": "https://x.com/home", "youtube": "https://www.youtube.com/", "gmail": "https://mail.google.com/", "reddit": "https://www.reddit.com/",
@@ -1089,6 +1089,8 @@ def tab_for(want, tabs, recent={}, sure=False):
     rule = SITES.get(want)
     fits = (lambda t: re.search(rule, bare(t["label"]))) if rule else (lambda t: len(want) > 2 and not set(want.split()) <= words.COMMON and re.search(rf"^{re.escape(want)}\b|\b{re.escape(want)}$", " ".join(words.clean(bare(t["label"])))))
     address = lambda t: " " not in t["label"] and "." in t["label"] and re.search(rf"\b{re.escape(want.replace(' ', ''))}\b", t["label"].casefold())   # still loading
+    if want == "youtube":
+        address = lambda t: re.fullmatch(r"(?i)(?:https?://)?(?:www\.)?youtube\.com(?:/\S*)?", t["label"])
     hits = [t for t in tabs if fits(t) or address(t)]
     showing = [t for t in hits if t["selected"]]
     if rule and len(hits) > 1 and not showing and not sure:
@@ -1419,7 +1421,7 @@ PRIVATE = re.compile(rf"(?:(?:all|through|across|in|inside|on|of) )*(?:{_SPOT}|f
 
 # The same in the five other languages, where the words after "search for" stay as he said them. One of these is enough, and the brain looks at the rest
 THEIRS = re.compile(r"(?i)\b(?:mein(?:e[mnrs]?)?|unser(?:e[mnrs]?)?|datei(?:en)?|ordner|"
-                    r"(?:(?:e ?)?mails?|nachricht(?:en)?) (?:von|vom|an|mit)|im (?:postfach|posteingang|chat|chatverlauf|verlauf|kalender)|in den (?:downloads|dokumenten|(?:e ?)?mails|nachrichten|chats|notizen)|auf der festplatte|"
+                    r"(?:(?:e ?)?mails?|nachricht(?:en)?) (?:von|vom|an|mit)|im (?:postfach|posteingang|chat|chatverlauf|verlauf|kalender)|in den (?:downloads|dokumenten|(?:e ?)?mails|nachrichten|chats|notizen|kontakten)|auf (?:der festplatte|dem (?:computer|pc|rechner|laptop|desktop))|(?:in|auf) (?:whatsapp|telegram|outlook|gmail|teams|onedrive|dropbox)|"
                     r"mis?|nuestr[oa]s?|archivos?|carpetas?|mon|ma|mes|nos|notre|fichiers?|dossiers?|meus?|minhas?|noss[oa]s?|arquivos?|ficheiros?|pastas?|"
                     r"mi[oae]|miei|nostr[oaie]|file|cartell[ae]|en los contactos)\b")
 
@@ -1452,6 +1454,8 @@ def search_name(text, choosing):
 
 def local_search(text):
     """A local source stays local when the planner takes over from the shortcut."""
+    if tongue.code != "en" and tongue.known(tongue.code).local_search(text):
+        return True
     masked, exact = held(text)
     said = plain(masked)
     m = HUNT.fullmatch(said)
@@ -1459,6 +1463,8 @@ def local_search(text):
         return False
     topic = next(g for g in (m[2], m[4], m[6], m[9]) if g) if m else said
     scope = topic.replace(HELD + " ", "") if exact else topic
+    if tongue.code != "en" and THEIRS.search(scope):
+        return True
     if _MAIL_LOOKUP.match(said) or _TAB_SCOPE.search(masked) or _PERSONAL_SOURCE.search(scope):
         return True
     if _APP_LESSON.fullmatch(topic) or _MEDIA_TITLE.fullmatch(topic):

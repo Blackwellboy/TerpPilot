@@ -1007,7 +1007,7 @@ class Window:
                 name = str(r.get("name", ""))
                 rows.append(line(f"“{name[:1].upper() + name[1:]}”", ", then ".join(str(g) for g in r.get("goals") or []), hbox(round_("pencil", f"Change {name}", lambda r=r: self._edit(r)), button("Run", lambda n=name: self.host.do("run", text=n), name=f"Run {name}"))))
             return [block(*rows)]
-        self._later("routines", hold, make)
+        self._later("routine_edits", hold, make)
         return b
 
     def _edit(self, r):
@@ -1048,11 +1048,16 @@ class Window:
             else:
                 d.close()
                 self.draw(True)
-        save.connect("clicked", lambda *_: (save.set_sensitive(False), self.host.do("routine_save", done, name=name.get_text().strip(), goals=[e.get_text().strip() for e, _ in boxes if e.get_text().strip()], old=str(r["name"]) if r else "")))
+        def save_edit(*_):
+            save.set_sensitive(False)
+            self.host.do("routine_save", done, name=name.get_text().strip(),
+                         goals=[e.get_text().strip() for e, _ in boxes if e.get_text().strip()],
+                         old=str(r["name"]) if r else "", original=r)
+        save.connect("clicked", save_edit)
         gap = look.Gtk.Box()
         foot = hbox(gap, button("Cancel", d.close), save, grow=gap)
         if r:
-            foot.pack_start(button("Delete routine", lambda: self.host.do("routine_remove", done, name=str(r["name"]))), False, False, 0)
+            foot.pack_start(button("Delete routine", lambda: self.host.do("routine_remove", done, name=str(r["name"]), original=r)), False, False, 0)
             foot.reorder_child(foot.get_children()[-1], 0)
         for w in (vbox(label("When I say", "about"), name, space=7), vbox(label("Do this, in order", "about"), steps, hbox(add), space=7), say, foot):
             d.box.pack_start(w, False, False, 0)

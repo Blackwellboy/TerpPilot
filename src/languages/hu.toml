@@ -2,6 +2,9 @@
 # Hyphens count as spaces, so "YouTube-ot" is "youtube ot" and "Discordot" is one word: the endings stand behind the holes in both ways.
 
 [hu]
+local_sources = ["a leveleimben", "az e-mailjeimben", "a beérkező üzeneteimben", "a postafiókomban", "a jegyzeteimben", "a saját e-mailjeim között", "a saját postafiókomban", "a saját leveleim között"]
+local_verbs = ["keress", "keresd", "keressen", "rákeresnél", "nézd meg"]
+search_lessons = ["guglizd ki hogyan kereshetek {source}", "keress rá a neten hogyan keressek {source}"]
 before = ["előbb", "először", "előtte"]
 name = "Magyar"
 english = "Hungarian"
@@ -660,6 +663,8 @@ blank = "hiányzó szó"
 "Your plan's live voice is used up for now, so this call uses this PC's own voice." = "A csomagod élő hangja egyelőre elfogyott, ezért ez a hívás a gép saját hangját használja."
 
 [hu.wants]
+yes_send = ["(küldd|küldje|küldheted|elküldheted)"]
+yes_delete = ["törölheted"]
 routine = ["(ha|amikor|mikor) azt mondom", "(valahányszor|akárhányszor)", "minden alkalommal (amikor|ha)", "(rutin|rutint|rutinok|rutinom|rutinomat|rutinként|rutinba)", "(mód|módot|módba|módként)", "(makró|makrót|makrók)", "(gyorsparancs|gyorsparancsot|parancs néven|rövidítés)", "nevezd (el|ezt)", "(mentsd|mentse) (el|ezt)", "elmenteni", "(jegyezd|jegyezze) meg", "(tanuld|tanulja) meg", "(megtanítom|megtanítalak|megtaníthatom|tanítalak)", "(add|adja|adj|vedd|tedd) (hozzá|bele)", "hozzáadni", "(vedd|vegye|hagyd|töröld|húzd) ki", "(töröld|törölje|törölni)", "(távolítsd|távolítsa) el", "(felejtsd|felejtse) el", "(módosítsd|módosítsa|szerkeszd|szerkessze|változtasd meg)", "hozz létre", "létrehozni", "(helyette|ahelyett)"]
 watch = ["(szólj|szóljál|szóljon|szólnál)", "(jelezz|jelezzél|jelezzen|jeleznél)", "(értesíts|értesítsen|értesítenél|értesítést)", "(mondd|mondja) (meg|el)", "(megmondanád|megmondod)", "(figyelmeztess|figyelmeztessen|emlékeztess|emlékeztessen|emlékeztetnél|riassz)", "(ébressz|ébresszen|kelts|hívj|hívjál) [fel|föl]", "(tudasd|közöld) velem", "minden [új ](üzenet|üzenetet|üzenetnél|levél|levelet|levélnél|e mail|e mailt|e mailnél|email|sms)", "(figyeld|figyelje|figyelni|figyelést|figyelj rá|kísérd figyelemmel)", "(tartsd|tartsa) szemmel", "(ha|amikor|mikor|amint|mihelyt)", "(várj|várjon|várd meg|várni) (amíg|míg|ameddig|hogy)", "mondj valamit", "(hagyd|hagyja) abba", "(állítsd|állítsa) le", "(felejtsd|felejtse) el", "(szüntesd|szüntesse) meg"]
 told = ["(mondd|mondja) (meg|el)", "(megmondanád|megmondod)", "(tudasd|közöld) velem", "mondj valamit"]

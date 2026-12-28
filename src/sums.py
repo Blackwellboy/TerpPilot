@@ -30,8 +30,8 @@ FRONT = re.compile(r"^(?:(?:hey|hi|ok|okay|alright|so|and|um|uh|well|now|please|
                    r"i (?:want|need) to know(?= (?:what|how|when)))\b,? ?)+")
 BACK = re.compile(r"(?:,? (?:please|thanks|thank you|for me|real quick|quickly|terp ?pilot|terp))+$")
 ASIDE = re.compile(r"\.\.|\u2026|[-\u2013\u2014,:/*+(=]\s*$|[\"\u201c\u201d]|[.?!;]\s+\S|\d\s*:\s*\d+\s*:")        # not over yet, somebody else's words, or more than one sentence
-WORD = re.compile(r"\d{1,3}(?:,\d{3})+(?![\d,])(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+|[a-z]+(?:'[a-z]+)?|\*\*|[-+*/^%()$\u20ac\u00a3,=]")
-LIKELY = re.compile(r"\d|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand|million|dozen|half|third|quarter|double|twice|how (?:many|long|much time)|today|tomorrow|yesterday|time|week|date|day|month|year|when|an? \w+ in)\b")
+WORD = re.compile(r"\d{1,3}(?:,\d{3})+(?!,?\d)(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+|[a-z]+(?:'[a-z]+)?|\*\*|[-+*/^%()$\u20ac\u00a3,=]")
+LIKELY = re.compile(r"\d|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand|million|dozen|half|third|quarter|double|twice|how (?:many|long|much time)|today|tomorrow|yesterday|time|week|date|day|weekday|month|year|when|convert an?|an? (?:\w+ ){1,3}in)\b")
 
 
 def digits(w):
@@ -88,7 +88,7 @@ def digits(w):
             out.append(w[i])
             i += 1
         else:
-            out.append(plain(n))
+            out.append(given(n).replace(",", ""))           # keep every place before doing the sum
             i = k
     return out, joined
 
@@ -107,6 +107,9 @@ def words_of(text):
     for a, b in ((r"\b([ap])\.m\b\.?", r"\1m"), (r"(\d)([ap]m)\b", r"\1 \2"), (r"\bfl\.? oz\b\.?", "floz"), (r"\bsq\.? ", "square "), (r"\bkm/h\b", "kmh"), (r"\bm/s\b", "mps"), (r"\u00b0", " degrees "), (r"\u00d7", " * "), (r"\u00f7", " / "),
                  (r"\bo'clock\b", "oclock"), (r"\b(\d{1,2})'(\d{1,2})(?:''|\")?(?= )", r"\1 feet \2 inches"), (r"\bper cent\b", "percent"), (r"(\d)-(?=[a-z])", r"\1 "), (r"(?<=[a-z])-(?=[a-z])", " ")):
         text = re.sub(a, b, text)
+    text = re.sub(r"\bdivided by (\d+/\d+)(?![\d/]|\.\d)", r"divided by (\1)", text)          # "10 divided by 1/2" is 20
+    if re.search(r"(?:/|\^|\*\*|power of|divided by) +(?:-|minus |negative )?[\d.,]+/\d", text):
+        return None                                 # "10 / 5/2", "2 to the power of 1/2": the fraction may belong together
     if ASIDE.search(text.rstrip("= ?") if re.search(r"\d\)? ?= ?\??$", text) else text):
         return None
     text = re.sub(r"[ ?!.=]+$", "", text)
@@ -115,6 +118,14 @@ def words_of(text):
         return None
     if re.sub(WORD, "", re.sub(r"(?<=\d):(?=[0-5]\d\b)", " ", text)).strip():
         return None                                 # a letter or a sign that means nothing here
+    if any(re.search(r",\d{3}(?!\d)", x) and not WORD.fullmatch(x) for x in re.findall(r"\d[\d,]*\d", text)):
+        return None                                 # "1,250,2,500": which commas are inside a number?
+    if re.search(r"\b(?:average|mean|sum|product|difference) (?:of|between) ", text):
+        # Spaces or dots grouping thousands, or repeated decimal commas. Keep ordinary lists like "4,8 and 12".
+        if re.search(r"\d \d{3}(?!\d)|\d\.\d+\.\d|\d\.\d{3},\d+(?![\d.])", text):
+            return None
+        if len(re.findall(r"(?<![\d.,])\d+,\d{1,2}(?!\d|,\d|\.\d)", text)) > 1:
+            return None
     return text
 
 
@@ -122,9 +133,7 @@ def said(text):
     """What the rules below are compared with, and whether an "and" was inside a number."""
     if not LIKELY.search(text.casefold()) or (t := words_of(text)) is None:
         return None
-    iso = re.search(r"\b((?:19|20)\d\d)-(\d\d)-(\d\d)\b", t)
-    if iso and 0 < int(iso[2]) < 13:
-        t = t.replace(iso[0], f"{when.MONTHS[int(iso[2]) - 1]} {int(iso[3])} {iso[1]}")
+    t = re.sub(r"\b((?:19|20)\d\d)-(0[1-9]|1[0-2])-(\d\d)\b", lambda m: f"{when.MONTHS[int(m[2]) - 1]} {int(m[3])} {m[1]}", t)
     t = re.sub(r"(?<=\d):(?=\d\d\b)", " ", t)
     t = re.sub(r"(\d)(st|nd|rd|th)\b", r"\1 th", t)
     w = WORD.findall(t)
@@ -137,7 +146,7 @@ def said(text):
             i += n or 1
         w = out
     t = " ".join(w)
-    t = re.sub(r"\b(?:a|an|1) hour and a half\b", "1.5 hours", re.sub(r"\bhalf an hour\b", "30 minutes", t))
+    t = re.sub(r"\b(?:a|an|1|one) hour and a half\b", "1.5 hours", re.sub(r"\bhalf an hour\b", "30 minutes", t))
     parts = [digits(p.split()) for p in t.split(" , ")]
     return " , ".join(" ".join(p[0]) for p in parts), any(p[1] for p in parts)
 
@@ -157,6 +166,13 @@ def told(n, places=2):
     whole, rest = divmod(abs(value), 1)
     tail = plain(rest)[1:] if rest else ""
     return ("minus " if value < 0 else "") + f"{int(whole):,}" + tail, not exact
+
+
+def given(n):
+    """A number of his own with all its places. "1 minus 1 is 0.00001" is another sum than his."""
+    whole, rest = divmod(abs(n), 1)
+    places = next(k for k in range(LONG) if (rest * 10 ** k) % 1 == 0)
+    return "minus " * (n < 0) + f"{int(whole):,}" + (f".{int(rest * 10 ** places):0{places}}" if places else "")
 
 
 def round_half(n):
@@ -264,7 +280,7 @@ def worked(tokens, spoken):
 
 def shown(tokens):
     """The sum as it was understood, so that he hears a wrong number."""
-    text = " ".join(SAYS.get(x) or told(num(x))[0] for x in tokens)
+    text = " ".join(SAYS.get(x) or given(num(x)) for x in tokens)
     return re.sub(r"to the power of 3(?= |$)", "cubed", re.sub(r"to the power of 2(?= |$)", "squared", text))
 
 
@@ -289,26 +305,26 @@ COINS = {"$": "$", "\u20ac": "\u20ac", "\u00a3": "\u00a3", "d": "$", "b": "$", "
 
 def cash(coin, n):
     cents = round_half(n * 100)
-    whole, rest = divmod(cents, 100)
-    return "about " * (n * 100 != cents) + f"{coin}{whole:,}" + (f".{rest:02}" if rest else "")
+    whole, rest = divmod(abs(cents), 100)
+    return "about " * (n * 100 != cents) + "minus " * (cents < 0) + f"{coin}{whole:,}" + (f".{rest:02}" if rest else "")
 
 
 def shares(t, coin):
     """Percent and parts of something. coin: the numbers without "%" are money."""
     say = (lambda n: cash(coin, n)) if coin else about
-    put = lambda n: say(n).removeprefix("about ")
+    put = lambda n: cash(coin, n) if coin and (n * 100).denominator == 1 else "minus " * (n < 0) + coin + given(abs(n))
     if m := re.fullmatch(rf"{ASK}({N}) {P} (?:of|times) ({N}){MADE}", t):
         a, b = num(m[1]), num(m[2])
-        return f"{told(a)[0]} percent of {put(b)} is {say(a * b / 100)}."
+        return f"{given(a)} percent of {put(b)} is {say(a * b / 100)}."
     if m := re.fullmatch(rf"{ASK}({N}) (\+|plus|-|minus) ({N}) {P}{MADE}", t) or re.fullmatch(rf"{ASK}({N}) (increased|decreased|reduced) by ({N}) {P}", t):
         a, p, up = num(m[1]), num(m[3]), m[2] in ("+", "plus", "increased")
-        return f"{put(a)} {'plus' if up else 'minus'} {told(p)[0]} percent is {say(a * (100 + p * (1 if up else -1)) / 100)}."
+        return f"{put(a)} {'plus' if up else 'minus'} {given(p)} percent is {say(a * (100 + p * (1 if up else -1)) / 100)}."
     if m := re.fullmatch(rf"{ASK}({N}) {P} off(?: of)? ({N})", t):
         p, a = num(m[1]), num(m[2])
-        return f"{told(p)[0]} percent off {put(a)} is {say(a * (100 - p) / 100)}."
+        return f"{given(p)} percent off {put(a)} is {say(a * (100 - p) / 100)}."
     if m := re.fullmatch(rf"{ASK}(?:a |an |the )?({N}) {P} tip (?:on|for|of) ({N})", t):
         p, a = num(m[1]), num(m[2])
-        return f"A {told(p)[0]} percent tip on {put(a)} is {say(a * p / 100)}, so {say(a + a * p / 100)} in all."
+        return f"A {given(p)} percent tip on {put(a)} is {say(a * p / 100)}, so {say(a + a * p / 100)} in all."
     if m := (re.fullmatch(rf"{ASK}(?:what|which) (?:{P}|percentage) of (?P<of>{N}) is (?P<n>{N})", t) or re.fullmatch(rf"(?P<n>{N}) is what (?:{P}|percentage) of (?P<of>{N})", t)
              or re.fullmatch(rf"what (?:{P}|percentage) is (?P<n>{N}) (?:out )?of (?P<of>{N})", t)):
         n, of = num(m["n"]), num(m["of"])
@@ -337,14 +353,14 @@ def listed(t, joined):
     m = re.fullmatch(rf"{ASK}(?:the )?(average|mean|sum|product|difference) (?:of|between) ({N}(?:(?: ,)?(?: and)? {N})+)", t)
     if not m:
         return None
-    if joined:
+    if joined or re.search(r"\d minus ", m[2]):       # "the average of 10 minus 4" is no list
         raise Off
     ns = [num(x) for x in re.findall(r"(?:-|minus |negative )?[\d.]+", m[2])]
     what = m[1]
     if what in ("product", "difference") and len(ns) != 2 or len(ns) > 30:
         raise Off
     n = abs(ns[0] - ns[1]) if what == "difference" else do(ns[0], "*", ns[1]) if what == "product" else sum(ns) / (len(ns) if what in ("average", "mean") else 1)
-    names = [told(x)[0] for x in ns]
+    names = [given(x) for x in ns]
     return f"The {what} of {', '.join(names[:-1])} and {names[-1]} is {about(n)}."
 
 
@@ -353,7 +369,7 @@ def summed(t, joined):
     coin = ""
     if re.search(r"[$\u20ac\u00a3]|\b(?:dollars?|bucks|euros?)\b", t):
         found = [COINS[(m[1] or m[4])[0]] for m in MONEY.finditer(t)]
-        first = re.match(ASK + MONEY.pattern, t)              # "100 divided by 3 dollars" is no money
+        first = re.match(f"{ASK}(?:{MONEY.pattern})", t)              # "100 divided by 3 dollars" is no money
         t = MONEY.sub(lambda m: m[2] or m[3], t)
         if len(set(found)) != 1 or re.search(r"[$\u20ac\u00a3]|\b(?:dollars?|bucks|euros?)\b", t):
             return None
@@ -371,13 +387,14 @@ def summed(t, joined):
         if n < 0 or sign == "/" and not first:
             return None
         return cash(coin, n) + "."
+    t = re.sub(rf"^({ASK})(?:the )?difference (?:of|between) (?={N} (?:minus|-) [\d.]+$)", r"\1", t)          # "the difference of 10 minus 3"
     if got := shares(t, "") or listed(t, joined):
         return got
     if m := re.fullmatch(rf"{ASK}(?:the )?(?:(square|cube) )root of ({N})", t):
         n, k = num(m[2]), 2 if m[1] == "square" else 3
         if n < 0:
             raise Off
-        return f"The {m[1]} root of {told(n)[0]} is {about(root(n, k))}."
+        return f"The {m[1]} root of {given(n)} is {about(root(n, k))}."
     if m := re.fullmatch(rf"{ASK}(?:the )?remainder (?:of|when) (\d+) (?:/|divided by|is divided by) (\d+)", t) or re.fullmatch(rf"{ASK}(\d+) (?:mod|modulo) (\d+)", t):
         a, b = int(num(m[1])), int(num(m[2]))
         return f"{a:,} divided by {b:,} leaves {a % b:,}." if b else "You can't divide by zero."
@@ -398,6 +415,8 @@ def summed(t, joined):
         return None
     rest = re.sub(r"(?<=\d) (?:equal|equals|equal to|make|come to|is)$", "", rest)
     spoken = bool(re.search(r"[a-z]", rest))
+    if re.search(r"\b(?:divided by|power of) (?:- |minus |negative )?[\d.]+ / ", rest):
+        return None                                 # "divided by one/2" or "minus 1 / 2": grouping still unclear after normalization
     for rule, sign in SIGNS:
         rest = rule.sub(sign, rest)
     tokens = rest.split()
@@ -454,7 +473,7 @@ TOO = r"(?:in|into|to|as)"
 AMOUNT = rf"(?:(?P<n>{N}|an?|1) )?(?P<of>{A_UNIT})(?:(?: and)? (?P<n2>\d+(?:\.\d+)?)(?: (?P<of2>inches|inch|in|ounces|ounce|oz|minutes|minute|seconds|second))?)?"
 INTO = re.compile(rf"(?:(?:what is|what's|whats|convert|how much is|how much are|how long is|how far is) )?{AMOUNT} (?:converted )?{TOO} (?P<to>{A_UNIT})")
 MANY = re.compile(rf"how many (?P<to>{A_UNIT}) (?:(?:is|are|are in|are there in|is in|in|make|make up|equal) {AMOUNT}|(?:does|do) {AMOUNT.replace('P<', 'P<x')} (?:have|make|equal|contain))")
-DEGREES = re.compile(rf"(?:(?:what is|what's|whats|convert|how (?:hot|cold|warm|much) is) )?(?P<n>{N}) (?P<of>{either(HEAT)}|degrees) {TOO} (?P<to>{either(HEAT)})")
+DEGREES = re.compile(rf"(?:(?:what is|what's|whats|convert|how (?:hot|cold|warm|much) is) )?(?P<n>(?:- )?{N}) (?P<of>{either(HEAT)}|degrees) {TOO} (?P<to>{either(HEAT)})")
 IN_MONTH = re.compile(rf"how many days (?:are |are there |does )?(?:in )?(?P<mon>{either(MONTHS)})(?: have)?(?: (?P<y>(?:19|20)\d\d))?")
 
 
@@ -478,7 +497,7 @@ def an(name):
 
 def called(n, key, first=False):
     _, _, one, many = UNITS[key]
-    return an(one) if first and n == 1 else f"{told(n)[0]} {one if abs(n) == 1 else many}"
+    return an(one) if first and n == 1 else f"{given(n)} {one if abs(n) == 1 else many}"
 
 
 def spread(seconds, key):
@@ -503,9 +522,9 @@ def converted(t, land):
         if c < F("-273.15"):
             return None
         out = c if to == "C" else c * 9 / 5 + 32 if to == "F" else c + F("273.15")
-        shape = lambda n, k: ("minus " if n < 0 else "") + told(abs(n), 1)[0] + (" kelvin" if k == "K" else f" degrees {HOT[k]}")
+        shape = lambda text, k: text + (" kelvin" if k == "K" else f" degrees {HOT[k]}")
         exact = (out * 100).denominator == 1
-        return f"{shape(n, of)} is {'' if exact else 'about '}{shape(out if exact else F(round_half(out * 10), 10), to)}.".capitalize().replace("celsius", "Celsius").replace("fahrenheit", "Fahrenheit")
+        return f"{shape(given(n), of)} is {'' if exact else 'about '}{shape(told(out if exact else F(round_half(out * 10), 10))[0], to)}.".capitalize().replace("celsius", "Celsius").replace("fahrenheit", "Fahrenheit")
     if m := IN_MONTH.fullmatch(t):
         k = MONTHS[m["mon"]]
         if k == 2 and not m["y"]:
@@ -523,7 +542,7 @@ def converted(t, land):
         if "n" not in d and (many == "in" and d["of"] != "foot" or d["of"] not in (one, one.casefold(), *WET)) and not (many == "many" and d["of"] in ("ton",)):
             return None                             # "miles in km" without a number
         n = F(1) if d.get("n") in (None, "a", "an") else num(d["n"])
-        if n < 0 or a == b:
+        if n < 0 or a == b and "n2" not in d:       # "2 pounds 8 ounces to pounds" is a question
             return None
         total, start = n * much, called(n, a, True)
         if "n2" in d:                               # "5 feet 11", "2 pounds 3 ounces"
@@ -536,7 +555,7 @@ def converted(t, land):
                 return "A year has 52 weeks and 1 day, or 2 days in a leap year." if b == "week" else f"A year has {called(F(365 * 86400) / UNITS[b][1], b)}, and {told(F(366 * 86400) / UNITS[b][1])[0]} in a leap year."
             return None                             # a month in days, cups in grams: that depends
         value = total / UNITS[b][1]
-        if kind == "time" and value.denominator > 1 and value > 1 and (mixed := spread(total, b)) if b in ("week", "day", "hour", "minute") else None:
+        if kind == "time" and a != b and value.denominator > 1 and value > 1 and (mixed := spread(total, b)) if b in ("week", "day", "hour", "minute") else None:
             return f"{start} is {mixed}."
         if value >= MOST or value and value < F(1, 10 ** 6):
             return None
@@ -557,8 +576,9 @@ YEAR = r"(?:(?:19|20)\d\d|(?:19|20) \d\d)"
 FEASTS = {"christmas": (12, 25), "christmas day": (12, 25), "christmas eve": (12, 24), "new year's eve": (12, 31), "new years eve": (12, 31), "new year's day": (1, 1), "new years day": (1, 1), "new year's": (1, 1), "new year": (1, 1), "new years": (1, 1),
           "halloween": (10, 31), "valentine's day": (2, 14), "valentines day": (2, 14), "valentine's": (2, 14), "saint patrick's day": (3, 17), "st patrick's day": (3, 17)}
 MOVING = {"easter": 0, "easter sunday": 0, "good friday": -2, "easter monday": 1, "thanksgiving": None, "black friday": None}
+EAST = ("-GR", "-CY", "-BG", "-RO", "-MD", "-RS", "-ME", "-MK", "-RU", "-BY", "-UA", "-GE")            # Easter is mostly on another Sunday there
 FEAST = rf"(?:{either({*FEASTS, *MOVING})})"
-DATE = rf"(?:(?P<mon>{either(MONTHS)}) (?:the )?(?P<d>\d\d?)(?: th)?|(?:the )?(?P<d2>\d\d?)(?: th)?(?: of)? (?P<mon2>{either(MONTHS)})|(?P<feast>{FEAST}))(?: (?:in |of )?(?P<y>{YEAR}|this year|next year|last year))?"
+DATE = rf"(?:(?P<mon>{either(MONTHS)}) (?:the )?(?P<d>\d\d?)(?: th)?|(?:the )?(?P<d2>\d\d?)(?: th)?(?: of)? (?P<mon2>{either(MONTHS)})|(?P<feast>{FEAST}))(?:(?: ,(?= (?:19|20)))? (?:in |of )?(?P<y>{YEAR}|this year|next year|last year))?"
 SPAN = r"(?P<n>\d+|an?|a couple of) (?P<unit>days?|weeks?|months?|years?)"
 DAYS = [(name, re.compile(rule)) for name, rule in (
     ("until", rf"how (?:many (?P<in>days|weeks)|long|much time)(?: (?:is it|is there|are there|are left|left|do i have|do we have|is left))?(?: from (?:now|today))? (?:until|till|til|to|before) {DATE}"),
@@ -593,6 +613,8 @@ def feast(name, y, land):
     if name in FEASTS:
         return dt.date(y, *FEASTS[name])
     if MOVING[name] is not None:
+        if land in EAST:
+            raise Off
         return easter(y) + dt.timedelta(MOVING[name])
     if name == "thanksgiving" and land != US:
         raise Off                                   # Canada has another one
@@ -640,7 +662,8 @@ def days(t, now, land):
     if name == "until":
         day, _ = date_of(d, today, land)
         n = (day - today).days
-        return None if n < 0 else f"{called_(day)} is today." if not n else f"{count(n)} until {dated(day, today) if not d['feast'] else called_(day)}."
+        left = lasts(dt.datetime.combine(day, dt.time()).timestamp() - now.timestamp()) if n == 1 and not d["in"] else count(n)          # "how long until New Year", on its eve: hours
+        return None if n < 0 else f"{called_(day)} is today." if not n else f"{left} until {dated(day, today) if not d['feast'] else called_(day)}."
     if name in ("since", "ago"):
         day, _ = date_of(d, today, land, True)
         n = (today - day).days
@@ -689,7 +712,8 @@ def days(t, now, land):
         n = (1 if d["n"][0] == "a" else int(d["n"])) * (7 if d["unit"][0] == "w" else 1)
         if n > 40000:
             return None
-        return f"That is {dated(date_of(d, today, land)[0] + dt.timedelta(n if d['way'] == 'after' else -n), today)}."
+        past = d["way"] == "after" and date_of(d, today, land, True)[0] + dt.timedelta(n) >= today           # in April, 90 days after March 3 is this June
+        return f"That is {dated(date_of(d, today, land, past)[0] + dt.timedelta(n if d['way'] == 'after' else -n), today)}."
     if name == "near":
         near = d.get("near") or d.get("near2") or "today"
         day = today + dt.timedelta({"today": 0, "tomorrow": 1, "yesterday": -1}.get(near, 2))
@@ -711,7 +735,7 @@ def days(t, now, land):
 
 # ---- the clock -------------------------------------------------------------------------
 LEFT = re.compile(r"how (?:long|much (?:time|longer)|many (?P<in>minutes|hours))(?: (?:is it|is there|are there|is left|are left|left|do i have|do we have))? (?:until|till|til|to|before) (?P<at>.+)")
-RANGE = re.compile(r"how (?:long|much time|many (?P<in>minutes|hours))(?: (?:is it|is there|are there|is|are))? (?:from|between) (?P<a>.+?) (?:to|until|till|and) (?P<b>.+)")
+RANGE = re.compile(r"how (?:long|much time|many (?P<in>minutes|hours))(?: (?:is it|is there|are there|is|are))? (?P<way>from|between) (?P<two>.+)")
 LATER = re.compile(r"(?:what time|what's the time|what is the time)(?: (?:is it|will it be|it will be|will be))? (?:in )?(?P<n>\d+(?:\.\d+)?|an?) (?P<unit>minutes?|mins?|hours?)(?: and (?P<n2>\d+) minutes?)?(?P<from> from now)?")
 EARLIER = re.compile(r"what time was it (?P<n>\d+(?:\.\d+)?|an?) (?P<unit>minutes?|mins?|hours?) ago")
 NOW = re.compile(r"what time is it(?: now| right now)?|(?:what's|what is) the (?:current )?time(?: now| right now)?|what's the time")
@@ -719,7 +743,7 @@ NOW = re.compile(r"what time is it(?: now| right now)?|(?:what's|what is) the (?
 
 def hands(text):
     """A time of day he named: (hour, minute, is it clear which half of the day). A bare "5" could be anything."""
-    m = when.TIME.fullmatch(text.replace("oclock", "o'clock"))
+    m = when.TIME.fullmatch(re.sub(r"(?<=\d) oh? (?=[1-9]\b)", " 0", text.replace("oclock", "o'clock")))          # "12 oh 5 pm"
     if not m or m["at"] or m["both"] or not (m["m"] or m["noon"] or m["oc"] or m["off"] or m["part"] or m["h2"]) or m["part"] not in (None, "am", "pm"):
         return None
     got = when.of_time(m)
@@ -762,8 +786,12 @@ def clocks(t, now):
             return None                         # 2:30 in the night the clocks go forward: there is none
         return f"{lasts(at - stamp, m['in'])} until {when.clock(at, False)}.".capitalize().replace(" am.", " AM.").replace(" pm.", " PM.")
     if m := RANGE.fullmatch(t):
-        a, b = hands(m["a"]), hands(m["b"])
-        if not a or not b or a[2] != b[2] or not a[2] and (a[0] * 60 + a[1]) >= (b[0] * 60 + b[1]):
+        cuts = re.finditer(r" (?:to|until|till) " if m["way"] == "from" else " (?:and|to|until|till) ", m["two"])
+        ways = [(a, b) for x in cuts if (a := hands(m["two"][:x.start()])) and (b := hands(m["two"][x.end():]))]            # "a quarter to noon to 1 pm": which "to" is it?
+        if len(ways) != 1:
+            return None
+        a, b = ways[0]
+        if a == b or a[2] != b[2] or not a[2] and (a[0] * 60 + a[1]) >= (b[0] * 60 + b[1]):
             return None                             # "from 11:30 to 2:15": which halves of the day?
         return f"{lasts(60 * (((b[0] - a[0]) * 60 + b[1] - a[1]) % 1440), m['in'])}.".capitalize()
     return None
