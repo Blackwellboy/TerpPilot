@@ -427,11 +427,48 @@ NUMBERS = {x for w in words.DIGITS for x in stems(w)}
 SAVE_CLICK = re.compile(r"""(?:please\s+)?(?:click|press|choose|select|tap)(?:\s+on)?\s+(?:the\s+)?["“']?(save(?:\s+(?:as|all))?)(?:\.\.\.|…)?["”']?(?:\s+(?:button|menu item))?[.!]?""", re.I)
 
 
+FIELD_QUESTION = "Which field should I change?"
+NUMERIC_EDIT = re.compile(r"(?i)(?:please )?(?:set|change|update|make) (?:the |my )?([\w -]+?) to ([-+]?\d+(?:[.,]\d+)?|[a-z -]+?)(?:%| percent)?(?:,? please)?[.!?]?")
+
+
+def numeric_target(goal):
+    """Only a direct field edit, not a description of a row or a multi-step job."""
+    from reflex import number
+    asked = NUMERIC_EDIT.fullmatch(" ".join(goal.split()))
+    if asked and (re.search(r"\d", asked[2]) or number(flat(asked[2])) is not None):
+        return flat(asked[1])
+    return ""
+
+
+def numeric_reply(talk):
+    """Only our immediately preceding field question can turn a bare label into an edit."""
+    return (len(talk) >= 2 and talk[-1].startswith("assistant: " + FIELD_QUESTION)
+            and talk[-2].startswith("user: ") and bool(numeric_target(talk[-2][6:])))
+
+
+def numeric_field(goal, reply, row, rows, selected):
+    """A model's choice of id cannot settle which of several named fields the user meant."""
+    wanted = numeric_target(goal)
+    if not wanted and reply:
+        wanted = re.sub(r"^(?:the |my )", "", flat(goal))
+    if not wanted:
+        return
+    fields = [r for r in rows.values() if r.get("role") in FIELDS and r.get("label")]
+    exact = [r for r in fields if flat(r["label"]) == wanted]
+    matches = exact or [r for r in fields if flat(r["label"]).endswith(" " + wanted)]
+    if len(matches) == 1 and matches[0] is row:
+        return
+    if not matches and not reply and selected and (f" {wanted} " in f" {flat(selected)} " or re.search(r"\b(?:row|of|in|on|from|for)\b", wanted)):
+        return  # "Set the monitor arm to 3" after picking that order. Row identity is checked separately.
+    raise Which(FIELD_QUESTION + " Please give its full name.")
+
+
 class Guard:
     """Second looks for one job. goal() and talk hold the user's own words, stop is what to raise so that the model hears about it."""
 
     def __init__(self, goal, talk=(), stop=ValueError, note=lambda text: None, check=lambda: None, window=None, ran=(), switches=None):
         self.goal, self.talk, self.stop, self.note = goal, [t for t in talk if not t.startswith("assistant:")], stop, note
+        self.field_reply = numeric_reply(talk)
         self.text = bool(TEXT.search(next((t for t in reversed(talk) if t.startswith("assistant:")), "")))       # his words may be the text that was asked for
         self.told, self.nudges = set(), 0       # what the model was told already; how often it was told something
         self.first, self.row = None, ""         # the controls at the start; the row that was clicked last
@@ -474,6 +511,8 @@ class Guard:
             self.cell = "" if do in ("set", "type") else self.cell      # written into, and that alone can sort it anew
         if self.twins and do in ("click", "set", "menu", "key", "type"):        # the row is only selected so far, nothing is changed yet
             raise Which(f"Which one: {', or '.join(self.twins[:3])}?")
+        if app and (do in ("set", "type") or do == "pc" and step.get("act") == "volume" or do == "click" and row and row["role"] in ("CheckBox", "RadioButton")):
+            numeric_field(self.goal(), self.field_reply, row, rows, self.row)
         if do == "set" and row:
             return self.value(step, row, window, app)
         if do == "menu" and app:

@@ -1628,6 +1628,10 @@ def find(text, page, look=None, desktop=None):
     if film and (to := moves(said)):
         return Reflex("pc", dict(to, act="seek"), "back to the start" if to.get("to") == 0 else f"went to {to['to'] // 60}:{to['to'] % 60:02}" if "to" in to else f"{'back' if to['by'] < 0 else 'ahead'} {abs(to['by']):g} seconds")
     if level := loudness(said):
+        if page is not None and not web and "to" in level and not level.get("of") and "volume" in said.split():
+            from small import FIELDS, flat
+            if any(r.get("role") in FIELDS and flat(r.get("label")).split()[-1:] == ["volume"] for r in look()):
+                return None  # let the planner resolve the form instead of changing the PC
         return Reflex("pc", level, f"volume {level['to']}" if "to" in level else f"{level['by']} {level['act']}")
     if page is not None and (FILL.fullmatch(said) and not SIGNED.search(text) or TICK.fullmatch(said)) and (hit := field(said, look(), getattr(page, "options", None) or {})):
         return Reflex("field", hit, f"{hit[0]['label']} is {dict([(True, 'on'), (False, 'off')]).get(hit[1], hit[1])}")
