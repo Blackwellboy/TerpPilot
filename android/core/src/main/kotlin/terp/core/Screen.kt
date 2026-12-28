@@ -21,6 +21,13 @@ data class Box(val left: Int, val top: Int, val right: Int, val bottom: Int) {
     companion object { val NONE = Box(0, 0, 0, 0) }
 }
 
+/** What a brain writes to put a switch on or off. */
+fun switchedOn(value: String): Boolean? = when (value.trim().lowercase()) {
+    "on", "true", "yes", "1", "checked" -> true
+    "off", "false", "no", "0", "unchecked" -> false
+    else -> null
+}
+
 /** One control on the screen, as the brain sees it. */
 data class Row(
     val id: Int,
@@ -96,6 +103,7 @@ interface Screen {
     val dialog: List<String>? get() = null
     /** Why nobody may look here, if the user or this program keeps it private. [rows] is empty then. */
     val closed: String? get() = null
+    fun closedLine(reason: String): Line? = Closed.lineOf(reason)
     /** What the user has marked, or nothing. */
     val selection: String? get() = null
     /** What the approval rules know about the phone's languages. */
@@ -121,12 +129,14 @@ interface Screen {
     /** All of the text in it. A row holds only the beginning of a long one. */
     fun whole(row: Row): String = row.value
     fun row(id: Int?): Row? = id?.let { i -> rows.firstOrNull { it.id == i } }
-    /** A picture of it as PNG or JPEG, or nothing: the user has not allowed it, or the app does not let anybody take one. */
-    suspend fun picture(): ByteArray? = null
+    /** A picture of it as PNG or JPEG, or nothing: the user has not allowed it, or the app does not let anybody take one.
+     *  [keep]: a screenshot for their own gallery. No model gets it, so it needs no leave to send pictures. */
+    suspend fun picture(keep: Boolean = false): ByteArray? = null
     val text: String get() = rows.joinToString("\n") { it.label + "\n" + it.value }
 }
 
-data class AppInfo(val name: String, val pack: String, val preferred: Boolean = false)
+/** [name]: as it stands on the phone. [other]: the same in the language of TerpPilot, if that is another one. */
+data class AppInfo(val name: String, val pack: String, val preferred: Boolean = false, val other: String = "")
 
 /** Everything beyond the window in front. */
 interface Phone {
@@ -149,6 +159,14 @@ interface Phone {
  */
 interface Services {
     suspend fun serve(step: Step, screen: Screen?): String
+
+    data class Reply(val english: String, val line: Line? = null) {
+        constructor(line: Line) : this(line.toString(), line)
+        fun shown(says: (Line) -> String) = line?.let(says) ?: english
+    }
+
+    suspend fun reply(step: Step, screen: Screen?): Reply = Reply(serve(step, screen))
+
     /** Facts for the brain: the time, timers, notes, routines. Short. */
     fun facts(): String = ""
 }

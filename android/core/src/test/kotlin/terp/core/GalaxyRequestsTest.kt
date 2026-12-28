@@ -240,6 +240,11 @@ class GalaxyRequestsTest {
     }
 
     @Test fun `vault and Secure Folder opens stay with the user even from a planner`() = runBlocking {
+        val closed = Closed(MemoryStore())
+        assertNotNull(closed.cover("Samsung Pass", "com.samsung.android.samsungpass", ""))
+        assertNotNull(closed.cover("Secure Folder", "com.samsung.knox.securefolder", ""))
+        assertNotNull(closed.cover("Private Space", "com.android.privatespace", ""))
+
         val apps = stockGalaxyApps() + listOf(
             AppInfo("1Password", "com.agilebits.onepassword"),
             AppInfo("Bitwarden", "com.x8bit.bitwarden"),
@@ -314,6 +319,9 @@ class GalaxyRequestsTest {
         assertEquals("com.google.android.calendar", Words.app("Google Calendar", dual)?.pack)
         assertEquals("com.samsung.android.app.contacts", Words.app("Samsung Contacts", dual)?.pack)
         assertEquals("com.google.android.contacts", Words.app("Google Contacts", dual)?.pack)
+        assertEquals("com.sec.android.app.popupcalculator", Words.app("Samsung Calculator", dual)?.pack)
+        assertEquals("com.sec.android.app.clockpackage", Words.app("Samsung Clock", dual)?.pack)
+        assertEquals("com.sec.android.gallery3d", Words.app("Samsung Gallery", dual)?.pack)
         // Opening a maker-qualified colliding app preserves disambiguation for Phone.open.
         val calcPhone = galaxyPhone(dual)
         val calcOutcome = Pilot(calcPhone, calcPhone, { null }, { null }, { false }).run("open Google Calculator")
@@ -546,7 +554,7 @@ class GalaxyRequestsTest {
             assertEquals(phrase, Move.Do(listOf(Step("do" to "settings", "page" to page))),
                 Reflexes.read(phrase, null, emptyList()))
         }
-        for (trap in listOf("open Device care", "open battery settings", "turn on power saving",
+        for (trap in listOf("open Device care", "turn on power saving",
             "open Security and privacy settings and turn off Auto Blocker")) {
             assertNull(trap, Reflexes.read(trap, null, emptyList()))
         }
@@ -714,5 +722,76 @@ class GalaxyRequestsTest {
         assertTrue(missing.say, "voice recorder" in missing.say)
         // Screen recording must never match voice recording.
         assertNull(Reflexes.read("start a screen recording with mic audio", null, stockGalaxyApps()))
+    }
+
+    /** The names in a question like "Which Clock should I open: Samsung Clock or Google Clock?" */
+    private fun offered(line: Line?) = when (line?.key) {
+        Line.Key.CLARIFY_APP, Line.Key.CLARIFY_SAME_APP -> (line.args.last() as Line).args.flatMap { it.toString().split(", ") }
+        else -> emptyList()
+    }
+
+    @Test fun `every app it offers opens when somebody says it`() = runBlocking {
+        val makers = listOf("com.sec.android.app", "com.samsung.android", "com.google.android.apps", "com.example", "org.fossify")
+        val names = listOf("Calculator", "Clock", "My Files", "Voice Recorder", "Weather", "Calendar")
+        val sets = makers.flatMap { a -> makers.flatMap { b -> makers.map { setOf(a, b, it) } } }.toSet().filter { it.size > 1 }
+        var opened = 0
+        for (name in names) for (set in sets) {
+            val apps = stockGalaxyApps().filter { it.name != name } + set.map { AppInfo(name, "$it.${name.lowercase().replace(" ", "")}") }
+            val options = offered(Reflexes.clarifyAppLine("open $name", apps))
+            // One maker with two of them: there is no name that tells them apart.
+            if (set.containsAll(makers.take(2))) { assertEquals("$set", emptyList<String>(), options); continue }
+            assertEquals("$name of $set", set.size, options.size)
+            val packs = options.map { option ->
+                for (words in listOf("Launch $option", "open the $option app")) {
+                    val phone = galaxyPhone(apps)
+                    assertEquals("$words of $set", Status.DONE, Pilot(phone, phone, { null }, { null }, { false }).run(words).status)
+                }
+                opened++
+                Words.app(option, apps)!!.pack
+            }
+            assertEquals("$name of $set", set.size, packs.distinct().size)
+        }
+        assertTrue("$opened", opened > 50)
+        assertEquals(listOf("Samsung Calculator", "Google Calculator"), offered(Reflexes.clarifyAppLine("open Calculator", dualGalaxyApps())))
+    }
+
+    @Test fun `the question which app is answered by its name or its maker, once and for a minute`() = runBlocking {
+        var time = 0L
+        suspend fun ask(then: String, wait: Long = 0, first: String = "open Calculator"): Pair<Status, List<String>> {
+            val phone = galaxyPhone(dualGalaxyApps())
+            val pilot = Pilot(phone, phone, { null }, { null }, { false }, now = { time })
+            assertEquals(Status.ASK, pilot.run(first).status)
+            assertEquals(emptyList<String>(), phone.did)
+            time += wait
+            val said = pilot.run(then)
+            return said.status to phone.did.map { it.lowercase() }
+        }
+        for (words in listOf("Samsung Calculator", "Samsung Calculator.", "the Samsung one", "samsung", "the Samsung app please"))
+            assertEquals(words, Status.DONE to listOf("open com.sec.android.app.popupcalculator"), ask(words))
+        assertEquals(Status.DONE to listOf("open com.google.android.calculator"), ask("Google"))
+        assertEquals("a request of its own", Status.DONE to listOf("open settings"), ask("open Settings"))
+        for (words in listOf("Calculator", "no", "Settings", "the red one", "Fossify Calculator"))
+            assertEquals(words, emptyList<String>(), ask(words).second)
+        assertEquals("too late", emptyList<String>(), ask("Samsung Calculator", 60000).second)
+        assertEquals("the rest of the request would be lost", emptyList<String>(), ask("Samsung Calculator", first = "open Calculator and go home").second)
+        // The name alone opens nothing without the question before it.
+        val phone = galaxyPhone(dualGalaxyApps())
+        val pilot = Pilot(phone, phone, { null }, { null }, { false }, now = { time })
+        assertEquals(Status.ASK, pilot.run("open Calculator").status)
+        pilot.run("go home")
+        phone.did.clear()
+        pilot.run("Samsung Calculator")
+        assertEquals(emptyList<String>(), phone.did)
+    }
+
+    @Test fun `it offers no name that leads to another app`() {
+        val two = listOf(AppInfo("Notes", "com.sec.android.notes"), AppInfo("Notes", "com.example.notes"))
+        assertEquals(listOf("Samsung Notes", "Example Notes"), offered(Reflexes.clarifyAppLine("open Notes", two)))
+        // A third app has that very name.
+        assertEquals(Line.Key.CLARIFY_MULTIPLE_APPS, Reflexes.clarifyAppLine("open Notes", two + AppInfo("Samsung Notes", "com.other.notes"))?.key)
+        // Written differently and still said the same.
+        assertEquals(listOf("Samsung Notes", "Example notes"), offered(Reflexes.clarifyAppLine("open Notes", listOf(two[0], two[1].copy(name = "notes")))))
+        // "sec" is Samsung only at the start of a package.
+        assertNull(Words.app("Samsung Filings", listOf(AppInfo("Filings", "gov.sec.filings"))))
     }
 }

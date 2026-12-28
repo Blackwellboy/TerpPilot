@@ -48,7 +48,7 @@ class ReflexTest(private val phrase: String, private val expected: Any?) {
             override fun key(key: PhoneKey) = error("Unexpected key")
             override fun tap(x: Int, y: Int, long: Boolean) = error("Unexpected tap")
             override fun swipe(fromX: Int, fromY: Int, toX: Int, toY: Int, ms: Long) = error("Unexpected swipe")
-            override suspend fun picture() = error("Unexpected picture")
+            override suspend fun picture(keep: Boolean) = error("Unexpected picture")
         }
 
         @JvmStatic @Parameterized.Parameters(name = "{index} {0}")
@@ -193,10 +193,10 @@ class ReflexTest(private val phrase: String, private val expected: Any?) {
                 "what is the volume", "set volume to 101%", "turn volume to -2", "turn volume to about fifty", "turn the volume up tomorrow", "change brightness by 20%",
                 "brightness halfway between 20 and 80", "brightness -1", "flashlight", "turn it on", "turn on the flashlight when I get home", "is the torch on?",
                 "play some music by Mia", "play a game", "pause for ten minutes", "skip the ad", "next week", "stop when you're done", "undo all changes since yesterday",
-                "cancel a payment", "tell me the time in Tokyo", "how much battery will I have tomorrow", "what time is sunset?", "take a screenshot and share it",
+                "cancel a payment", "tell me the time in Tokyo next week", "how much battery will I have tomorrow", "what time is sunset?", "take a screenshot and share it",
                 "timer for 0 seconds", "timer for five", "timer for 25 hours", "timer for -1 minutes", "timer for one second then stop", "timer for 3 minutes and 4 minutes",
                 "set a timer for 2 minutes and", "set a timer for 3 minutes and tell Tom", "set a timer for 5 minutes tomorrow", "start a timer for tomorrow", "set a timer every minute",
-                "alarm for 25:00", "wake me up at 07:70", "set alarm for seven", "alarm for 13 pm", "alarm at 10 pm every day", "wake me tomorrow at noon", "cancel all timers",
+                "alarm for 25:00", "wake me up at 07:70", "set alarm for seven", "alarm for 13 pm", "alarm at 10 pm every other day", "wake me tomorrow at noon", "cancel all timers",
                 "what is 12 plus", "two plus three times four", "2 / 0", "add 5 to the total", "5% of this", "what's the square root of two", "3 plus 2 and send it",
                 "open javascript:alert(1)", "go to https://example.com@other.org", "go to example.com then press enter", "go to dot com", "go to example dot com later",
                 "search for cats and tell me what you find", "search for my messages", "search for the", "search for this", "search for maps on an unknown app",

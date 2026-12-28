@@ -14,7 +14,7 @@ class PilotTest {
     private val edited = """{"do":"done","expect":[{"id":1,"value":"Hello Mia"}],"say":"Ready."}"""
     private val failed = """{"do":"fail","say":"I could not do that."}"""
     private val goal = "Send Mia a greeting"
-    private val form = FakePhone(listOf(message, send, next, Row(4, Kind.TEXT, "To: Mia"))).apply {
+    private val form = FakePhone(listOf(message, send, next, Row(4, Kind.TEXT, "To: Mia"), Row(8, Kind.TEXT, "Attached: Card.pdf"))).apply {
         onPress = { r ->
             if (r == send) {
                 replace(message)
@@ -29,6 +29,7 @@ class PilotTest {
         override val name = "Prepared"
         override val room = 9000
         override val sees = true
+        override var near = false
         val asked = mutableListOf<String>()
         val images = mutableListOf<ByteArray?>()
         var write: suspend ((String) -> Unit) -> String = { output ->
@@ -45,6 +46,28 @@ class PilotTest {
     private fun pilot(plan: Brain? = null, phone: FakePhone = form, thought: Brain? = null,
                       approve: suspend (Event.Hold) -> Boolean = { false }) =
         Pilot(phone, phone, { plan }, { thought }, approve, { events += it })
+
+    @Test fun `a caption is a field edit and sending it still asks`() = runBlocking {
+        val phone = FakePhone(listOf(message.copy(label = "Caption"), send))
+        val model = Prepared(field + press + saved)
+        assertTrue(Asks.only("Describe this photo"))
+        val result = pilot(model, phone).run("Describe this photo in the caption field")
+        assertEquals(Status.DECLINED, result.status)
+        assertEquals(1, holds.size)
+        assertTrue("set Caption" in phone.did)
+        assertFalse("press Send" in phone.did)
+    }
+
+    @Test fun `a repair still sees the app and rows and what the user ruled out`() = runBlocking {
+        val model = Prepared("""{"do":"click","id":99}""", failed).apply { near = true }
+        val goal = "Choose the second entry in Notes but do not send"
+        val phone = FakePhone(listOf(Row(1, Kind.ROW, "Mia"), Row(2, Kind.ROW, "Priya")))
+        pilot(model, phone).run(goal)
+        assertEquals(2, model.asked.size)
+        for (question in model.asked) {
+            assertTrue(question, goal in question && "Priya" in question && "Mia" in question)
+        }
+    }
 
     @Test fun `a full step runs while the next one is still being written`() = runBlocking {
         val wrote = CompletableDeferred<Unit>()
@@ -81,18 +104,23 @@ class PilotTest {
     }
 
     @Test fun `a yes is dropped for changes anywhere in the approved context`() = runBlocking {
-        val changes = listOf<FakePhone.() -> Unit>(
-            { replace(message.copy(value = "different")) }, { replace(send.copy(label = "Send twice")) },
-            { replace(row(4)!!.copy(label = "To: Priya")) }, { rows += Row(6, Kind.TEXT, "Total $80") },
-            { key++ }, { url = "https://example.org" }, { dialog = listOf("Ready?") },
+        val others = listOf<FakePhone.() -> Unit>(
+            { replace(send.copy(label = "Send twice")) }, { rows += Row(6, Kind.TEXT, "Total $80") },
+            { key++ }, { url = "https://example.org" }, { app = "Mail" }, { pack = "example.mail" },
             { selection = "changed" }, { partial = true }, { focus = 3 }, { width++ }, { closed = "Private." }
         )
-        for (change in changes) {
+        // The same button would send something else now, so there is a new question. The old yes is as dead as before.
+        val facts = listOf<FakePhone.() -> Unit>(
+            { replace(message.copy(value = "different")) }, { replace(row(4)!!.copy(label = "To: Priya")) }, { dialog = listOf("Ready?") }, { title = "Park plans" }
+        )
+        for (change in others + facts) {
             val phone = FakePhone(form.rows)
             val model = Prepared(press + saved, press)
-            pilot(model, phone) { phone.change(); true }.run(goal)
+            val before = holds.size
+            pilot(model, phone) { if (holds.size == before + 1) { phone.change(); true } else false }.run(goal)
             assertTrue(phone.did.isEmpty())
             assertEquals(1, model.asked.size)
+            assertEquals(if (change in facts) 2 else 1, holds.size - before)
         }
     }
 
@@ -204,6 +232,26 @@ class PilotTest {
         val sums = pilot().run("add two and three and then calculate four times five")
         assertEquals(Status.ANSWER, sums.status)
         assertEquals("5 20", sums.say)
+    }
+
+    @Test fun `the history says what came of a command to the phone`() = runBlocking {
+        for ((goal, reply) in listOf("turn the volume up" to "Media volume is 100%.", "pause the music" to "No media is playing.", "make the screen brighter" to "Brightness is 100%.")) {
+            events.clear()
+            form.onServe = { reply }
+            val result = pilot().run(goal)
+            assertEquals(Status.DONE, result.status)
+            assertEquals(listOf(reply), result.steps)
+            assertEquals(reply, events.filterIsInstance<Event.Did>().single().what)
+        }
+        form.onServe = { "Battery is at 58%." }
+        assertEquals("a look is what was asked", listOf("Checked the battery"), pilot().run("check my battery").steps)
+        // The model still learns which command was given, so that it does not give it again.
+        form.onServe = { "Media volume is 100%." }
+        val model = Prepared("""{"do":"phone","act":"louder"}{"do":"click","id":99}""", failed)
+        val result = pilot(model).run("Turn the volume up and choose the second entry in Notes")
+        assertEquals(listOf("Media volume is 100%."), result.steps)
+        val second = model.asked[1]
+        assertTrue(second, "do not repeat " + "Turned the volume up".json in second && "Results " + "Media volume is 100%.".json in second)
     }
 
     @Test fun `the whole chain must be understood before the first action`() = runBlocking {
@@ -399,6 +447,13 @@ class PilotTest {
         assertEquals("screenshot", form.served.single().string("act"))
     }
 
+    @Test fun `a screenshot works while pictures for a model are off and never reaches one`() = runBlocking {
+        form.kept = byteArrayOf(7)
+        assertEquals(Status.DONE, pilot().run("take a screenshot").status)
+        assertEquals("screenshot", form.served.single().string("act"))
+        assertNull(runBlocking { form.picture() })
+    }
+
     @Test fun `unknown phone actions and bad steps stop the rest of the reply`() = runBlocking {
         for (bad in listOf("""{"do":"phone","act":"unknown"}""", """{"do":"call"}""", """{"do":null}""",
             """{"do":"go","url":"file:///tmp"}""", """{"do":"set","id":1,"value":null}""")) {
@@ -435,7 +490,7 @@ class PilotTest {
 
     @Test fun `a file's source folder is not the requested destination`() = runBlocking {
         for (goal in listOf("Send Priya Report.pdf from my Downloads", "Could you send Priya Report.pdf from my Downloads, please?")) {
-            val phone = FakePhone(listOf(Row(1, Kind.BUTTON, "Send")), "Files", "com.android.documentsui")
+            val phone = FakePhone(listOf(Row(1, Kind.BUTTON, "Send"), Row(2, Kind.TEXT, "To: Priya"), Row(3, Kind.TEXT, "Report.pdf")), "Files", "com.android.documentsui")
             phone.onPress = { pack = "example.mail"; rows = listOf(Row(7, Kind.TEXT, "Message sent")) }
             val plan = Prepared("""{"do":"click","id":1}{"do":"done","expect":[{"shows":"Message sent"}]}""")
             val previous = holds.size
@@ -536,7 +591,7 @@ class PilotTest {
             val result = pilot(Prepared(write + press), phone).run("Prepare it")
             assertEquals(Status.DECLINED, result.status)
             assertTrue(result.say.contains("filled in"))
-            assertTrue(result.say.contains("declined to " + button.lowercase()))
+            assertTrue(result.say.contains("did not " + button.lowercase()))
             assertEquals(value, phone.row(1)?.value)
             assertFalse(phone.did.any { it.startsWith("press") })
             val untouched = pilot(Prepared(press), phone).run("Proceed")

@@ -87,6 +87,11 @@ class DescribeTest {
 
     @Test fun `a dialog or an error matters and a clean result does not`() {
         assertEquals("Are you sure?", Describe.complaint(before, before.copy(dialog = listOf("Are you sure?"))))
+        // Another day in an open calendar is no message. A line that says what is wrong is one.
+        val calendar = before.copy(dialog = listOf("2027", "Tue, Jan 5", "5", "22", "OK"))
+        assertNull(Describe.complaint(calendar, calendar.copy(dialog = listOf("2027", "Fri, Jan 22", "5", "22", "OK"))))
+        assertEquals("Please choose a later day", Describe.complaint(calendar, calendar.copy(dialog = calendar.dialog!! + "Please choose a later day")))
+        assertEquals("Are you sure?", Describe.complaint(calendar, calendar.copy(key = calendar.key + 1, dialog = listOf("Are you sure?"))))
         fun status(line: String) = Describe.complaint(before, before.copy(rows = listOf(Row(4, Kind.TEXT, line))))
         assertEquals("Required field", status("Required field"))
         assertNull(status("No errors"))

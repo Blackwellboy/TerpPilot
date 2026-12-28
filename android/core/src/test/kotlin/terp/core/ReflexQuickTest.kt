@@ -1,0 +1,395 @@
+package terp.core
+
+import java.time.LocalDate
+import java.time.ZonedDateTime
+import org.junit.Assert.*
+import org.junit.Test
+
+class ReflexQuickTest {
+    private val requests = """
+        Tokyo|What time is it in Tokyo?
+        Tokyo|tell me the time in Tokyo
+        Tokyo|tell me what time it is in Tokyo
+        Paris|what's the local time in Paris
+        UTC|give me the time in UTC
+        Sydney|current time in Sydney
+        London|time now in London
+        Brisbane|time in Brisbane please
+        New York|Hey, what's the time in New York?
+        Los Angeles|what time is it in Los Angeles right now
+        Dubai|Dubai time
+        Singapore|time in Singapore now
+        Berlin|what time is it in Berlin?
+        India|what time is it in India
+        Japan|what's the time in Japan
+        Germany|time in Germany
+        Seoul|Could you tell me the time in Seoul?
+        Bangkok|time in Bangkok
+        Mumbai|time in Mumbai
+        Auckland|what time is it in Auckland
+        city|time in Australia
+        city|what time is it in Canada?
+        city|do you know what time it is in Spain?
+        city|what's the time in the US
+        city|time in Georgia
+        city|what time is it in Springfield
+        local|what time is it
+        local|current time please
+        local|Okay, tell me the time.
+        local|what's the local time
+
+        March|what day is the 24th of March
+        March|what day is March twenty fourth
+        March|what day of the week is 24 March 2027
+        May|what day is May third
+        July|what day does July 4th fall on
+        January|what day is January 1st 2028?
+        February|what day of the week is 29 February 2028
+        December|what weekday is December 25
+        June|what day is the first of June
+        August|what day is August twenty-first
+        Easter|how many days until Easter
+        Easter|days to Easter Sunday
+        Easter|how many days till Easter 2028
+        May|how many days until 3 May
+        May|days until May 3rd
+        May|how many days to the third of May
+        December|days till Christmas
+        January|how many days until New Year's Day
+        June|days until 30 June
+        October|how many days until October 31st?
+        week|what week is it
+        week|what week number is it
+        week|what's the week number
+        week|what week are we in
+        date|what's the date today
+        date|what day is it today
+        date|what's today's date
+        date|what day is tomorrow
+        date|what is the date
+        date|what's the date tomorrow
+
+        12|15 % of 80
+        12|what's fifteen percent of eighty?
+        25|ten per cent of two hundred and fifty
+        9|calculate 30% of 30
+        391|17 × 23
+        About 112.65 km|70 miles in kilometres
+        About 1.61 km|one mile in km
+        About 6.21 mi|10 km to miles
+        5 mi|convert 8.04672 kilometres to miles
+        100 cm|a metre in centimetres
+        30.48 cm|1 foot in cm
+        2.54 cm|one inch in centimetres
+        12 in|one foot in inches
+        About 1.83 m|six feet in meters
+        356 °F|180 °C in Fahrenheit
+        32 °F|zero degrees Celsius in Fahrenheit
+        0 °C|what is 32 Fahrenheit in Celsius
+        100 °C|212 F to C
+        -40 °F|minus forty celsius to fahrenheit
+        500 g|half a kilo in grams
+        About 2.2 lb|one kilogram in pounds
+        About 4.54 kg|ten pounds in kg
+        500 ml|half a litre in ml
+        1.5 l|1500 ml to litres
+        93.75 ml for a metric cup. About 88.72 ml for a US cup.|half of 3/4 cup in ml
+        250 ml for a metric cup. About 236.59 ml for a US cup.|one cup in millilitres
+        30.8 each|split 84 by 3 with 10 % tip
+        25 each|split a hundred between four
+        11 each|split thirty by three with ten percent tip
+        About 33.33 each|split 100 three ways
+
+        2700|wake me in 45 minutes
+        2700|wake me up in forty five minutes
+        1800|wake me up in half an hour
+        5400|wake me in an hour and a half
+        1200|please wake me up in twenty minutes
+        900|wake me in a quarter of an hour
+        5400|timer for an hour and a half
+        5400|start a ninety minute timer
+        90|timer for a minute and a half
+        90|timer 1m30s
+        1800|set a timer for half an hour
+        300|start a five minute timer
+        600|set a timer for ten minutes
+        120|two minute timer please
+        2700|timer for three quarters of an hour
+        900|timer for a quarter hour
+        07:00|wake me at seven am
+        07:30|wake me at half past seven in the morning
+        18:00|alarm for 6 pm
+        07:15|set an alarm for 07:15
+        day|set an alarm for next weekend
+        day|wake me up next weekend
+        day|alarm for next weekend
+        remind|remind me tomorrow at 9
+        remind|remind me tomorrow at nine am
+        cancel|cancel my 7 o'clock alarm
+        cancel|cancel my seven am alarm
+        cancel|delete my 07:30 alarm
+        left|how long is left
+        left|how much time is left on my timer
+
+        off|turn that off again
+        off|switch that off
+        louder|a bit louder
+        louder|a little louder please
+        quieter|a bit quieter
+        quieter|a little bit softer
+        louder|volume up
+        quieter|turn it down a bit
+        louder|make it a little louder
+        mute|mute the music
+        unmute|unmute
+        timed|mute for an hour
+        timed|mute for thirty minutes
+        torch|torch
+        flashlight on|turn on the torch
+        flashlight off|torch off
+        flashlight off|turn the flashlight off again
+        flashlight on|switch the torch on again
+        battery|battery?
+        battery|what's my battery at
+        battery|how much charge do I have left
+        battery|check my battery level please
+        battery|battery percent
+        battery|how much battery is left?
+        next|what's my next alarm
+        next|when is my next alarm?
+        next|what time is my next alarm
+        bluetooth|is Bluetooth on?
+        bluetooth|is my bluetooth off
+        bluetooth|is bluetooth enabled
+    """.trimIndent().lines().filter(String::isNotEmpty)
+
+    @Test fun `phone state stays local and needs an unlocked phone`() = kotlinx.coroutines.runBlocking {
+        val phone = FakePhone().apply { onServe = { it.string("kind")!! } }
+        val pilot = Pilot(phone, phone, { error("No planner") }, { null }, { error("No action") })
+        for ((goal, kind) in listOf("when is my next alarm" to "NEXT_ALARM", "is Bluetooth on" to "BLUETOOTH", "how long is left on the timer" to "TIMER_LEFT")) {
+            val result = pilot.run(goal)
+            assertEquals(Status.ANSWER, result.status)
+            assertEquals(kind, result.say)
+            assertFalse(result.usedModel)
+        }
+        phone.locked = true
+        assertEquals(Status.FAIL, pilot.run("when is my next alarm").status)
+        assertEquals(3, phone.served.size)
+        assertTrue(phone.did.isEmpty())
+    }
+
+    @Test fun requests() {
+        assertEquals(150, requests.distinct().size)
+        for (row in requests) {
+            val phrase = row.substringAfter('|')
+            val expected = row.substringBefore('|')
+            assertNull(phrase, Reflexes.clarificationLine(phrase))
+            val move = Reflexes.read(phrase, null, emptyList())
+            val answer = (move as? Move.Tell)?.words.orEmpty()
+            val refusal = (move as? Move.Refuse)?.words.orEmpty()
+            val step = (move as? Move.Do)?.steps?.singleOrNull()
+            when (expected) {
+                "next" -> assertEquals(phrase, Move.State.NEXT_ALARM, move)
+                "bluetooth" -> assertEquals(phrase, Move.State.BLUETOOTH, move)
+                "left" -> assertEquals(phrase, Move.State.TIMER_LEFT.takeIf { "timer" in phrase }, move)
+                "city" -> assertTrue(phrase, answer.startsWith("Which city"))
+                "day" -> assertTrue(phrase, answer.startsWith("Saturday or Sunday?"))
+                "off" -> assertTrue(phrase, answer.contains("switch off?"))
+                "torch" -> assertTrue(phrase, answer.contains("on or off?"))
+                "timed" -> assertTrue(phrase, refusal.contains("cannot unmute"))
+                "cancel" -> assertTrue(phrase, refusal.contains("cancel that alarm in Clock"))
+                "remind" -> assertTrue(phrase, refusal.contains("cannot schedule a reminder"))
+                "local" -> assertTrue(phrase, answer.matches(Regex("""It is \d\d:\d\d\.""")))
+                "week" -> assertTrue(phrase, answer.startsWith("ISO week "))
+                "date" -> assertTrue(phrase, answer.matches(Regex("""\w+day, \d+ \w+ \d{4}""")))
+                "Easter" -> if (phrase.endsWith("2028") && LocalDate.now() > LocalDate.of(2028, 4, 16)) assertNull(phrase, move)
+                    else assertTrue(phrase, answer.contains("days until Western Easter") || answer.contains("1 day until Western Easter"))
+                "March", "May", "July", "January", "February", "December", "June", "August", "October" -> {
+                    assertTrue(phrase, answer.contains(" $expected "))
+                    assertEquals(phrase, "days " in phrase, " until " in answer)
+                }
+                "louder", "quieter", "mute", "unmute", "battery", "flashlight on", "flashlight off" ->
+                    assertEquals(phrase, Step("do" to "phone", "act" to expected), step)
+                else -> when {
+                    ':' in expected -> assertEquals(phrase, Step("do" to "alarm", "time" to expected, "for" to ""), step)
+                    phrase.contains("timer") || phrase.contains("wake me") -> assertEquals(phrase, Step("do" to "timer", "seconds" to expected.toInt(), "for" to ""), step)
+                    expected.first().isUpperCase() && !expected.startsWith("About ") -> assertTrue(phrase, answer.substringBeforeLast(", ").removeSuffix(".").endsWith(" in $expected"))
+                    else -> assertEquals(phrase, expected, answer)
+                }
+            }
+        }
+    }
+
+    @Test fun `alarms that repeat every week`() {
+        val week = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+        fun check(phrase: String, time: String, days: List<String>, label: String = "") = assertEquals(phrase,
+            Step("do" to "alarm", "time" to time, "for" to label, "days" to days), (Reflexes.read(phrase, null, emptyList()) as Move.Do).steps.single())
+        for (phrase in listOf("Set an alarm for 7:10 am on weekdays", "Set an alarm for 7 10 am on weekdays", "Set an alarm every weekday at 7:10", "Wake me up at 7:10 am every weekday",
+            "Wake me at 7:10 am Monday to Friday", "Set an alarm for 7:10 am from Monday through Friday")) check(phrase, "07:10", week.take(5))
+        for (phrase in listOf("Set an alarm for 8 am every day", "Set an alarm for 8 am daily", "Wake me every day at 8 am")) check(phrase, "08:00", week)
+        check("Set an alarm for 9 am on weekends", "09:00", week.drop(5))
+        check("Set an alarm for 6:30 am on Mondays and Thursdays", "06:30", listOf("mon", "thu"))
+        check("Set an alarm for 6:30 am every Monday, Wednesday and Friday for school", "06:30", listOf("mon", "wed", "fri"), "school")
+        // One day of its own is nothing that an alarm can have. That is not "every week".
+        for (phrase in listOf("Set an alarm for 7 am on Monday", "Set an alarm for 7 am next Monday", "Set an alarm for 7 am every other day", "Set an alarm for 7 am every day except Sunday",
+            "Set an alarm for 7 am on Mondays and Tuesday", "Set a timer for ten minutes every day", "Set an alarm for 7 am every first Monday"))
+            assertFalse(phrase, Reflexes.read(phrase, null, emptyList()) is Move.Do)
+    }
+
+    @Test fun calendarBoundaries() {
+        val today = LocalDate.of(2026, 12, 27)
+        assertEquals("Wednesday, 24 March 2027", ReflexDates.read("what day is the 24th of march", today))
+        assertEquals("127 days until Monday, 3 May 2027.", ReflexDates.read("days until may third", today))
+        assertEquals("91 days until Western Easter, Sunday, 28 March 2027.", ReflexDates.read("days until easter", today))
+        assertEquals("1 day until Western Easter, Sunday, 16 April 2028.", ReflexDates.read("days until easter", LocalDate.of(2028, 4, 15)))
+        assertEquals("ISO week 53 of 2020.", ReflexDates.read("what week is it", LocalDate.of(2021, 1, 1)))
+        assertEquals("Tuesday, 29 February 2028", ReflexDates.read("what day is february 29", today))
+        assertNull(ReflexDates.read("what day is february 29 2027", today))
+        assertNull(ReflexDates.read("days until 3 may 2025", today))
+        assertNull(ReflexDates.read("what day is may the very first", today))
+    }
+
+    @Test fun sameInstant() {
+        fun time(place: String, now: String) = ReflexWorldTime.read("time in $place", ZonedDateTime.parse(now))?.words
+        assertEquals("It is 04:00 in Tokyo, Friday.", time("tokyo", "2026-12-31T19:00Z"))
+        assertEquals("It is 20:00 in New York, Wednesday.", time("new york", "2026-07-02T00:00Z"))
+        assertEquals("It is 17:45 in Nepal.", time("nepal", "2026-07-02T12:00Z"))
+        assertEquals("It is 07:00 in New York.", time("new york", "2026-01-02T12:00Z"))
+        assertNull(time("unknown", "2026-01-02T12:00Z"))
+    }
+
+    @Test fun existingTimeQuestions() {
+        for (s in listOf("Wie spät ist es in Rom?", "¿Qué hora es en París?", "Quelle heure est-il à Rome ?", "Que horas são em Lisboa?", "Che ore sono a Roma?",
+            "Wie spät ist es in Tokio?", "¿Qué hora es en Tokio?", "Quelle heure est-il à Tokyo?", "Que horas são em Tóquio?", "Che ore sono a Tokyo?")) {
+            val move = Reflexes.read(s, null, emptyList()) as Move.Tell
+            assertTrue(s, move.line?.key in setOf(Line.Key.TIME_IN, Line.Key.TIME_IN_DAY))
+        }
+        assertNull(Reflexes.read("Wie spät ist es in Tokio und in Berlin?", null, emptyList()))
+        assertNull(Reflexes.read("¿Qué hora es en Tokio mañana?", null, emptyList()))
+        assertEquals(Move.Tell("0.00001 km"), Reflexes.read("1 cm to km", null, emptyList()))
+        assertEquals(Move.Tell("About 0.0022 lb"), Reflexes.read("1 g to lb", null, emptyList()))
+    }
+
+    @Test fun invalidOrIncomplete() {
+        for (s in listOf("split 10 by zero", "split 100 by -2", "split 40 by two with -10% tip", "1/0 cup in ml", "10 ml in grams", "70 miles in km then text Mia",
+            "wake me up in 0 minutes", "wake me in 25 hours", "wake me in five minutes and send it", "mute for 60 minutes and open maps", "calculate")) {
+            assertNull(s, Reflexes.read(s, null, emptyList()))
+            assertEquals(s, listOf(s), Reflexes.split(s))
+        }
+    }
+
+    @Test fun lookalikes() {
+        val phrases = """
+            half of my friends are in Tokyo
+            time in Tokyo flies
+            what time is it in Tokyo tomorrow
+            what time is it in Tokyo when it's noon here
+            what time is it in Tokyo and text Mia
+            time in London or Paris
+            time in Paris Texas tomorrow
+            time in India in the summer
+            time in Georgia and tell Tom
+            what time is sunset in Sydney
+            I need more time in New York
+            give me time in the meeting
+            tell me what time it is in the movie
+            is it time in Sydney yet
+            what's the time difference between Tokyo and London
+            time in the air
+            time in Tokyo minus two hours
+            what time is it in my photo
+            Singapore time is fine
+            time in Tokyo then set an alarm
+
+            what day is my appointment
+            what day is the 24th of March and text Mia
+            what day is 3 May if I fly tomorrow
+            what day is March third next year
+            days until Easter in Greece
+            how many days until Orthodox Easter
+            days until Christmas and then New Year
+            how many days until 3 May excluding weekends
+            how many days until school starts
+            how many days until May 3 or 4
+            how many days until 5/6
+            days until I get paid
+            what week is it for recycling
+            what week is it in the school year
+            what week are we in at work
+            what's the date on my milk
+            tell me today's date and call Tom
+            I know what day it is
+            what day is tomorrow in Tokyo
+            what day is the first of the month
+
+            15 % of 80 and text Mia
+            15 percent of my battery
+            15 percent off 80
+            what is 15% of 80 plus tax
+            70 miles in three hours
+            70 miles in kilometres per hour
+            70 miles in kilometres and text Mia
+            one mile in my shoes
+            convert 2 cups of flour to grams
+            how much is a cup in money
+            half of 3/4 cup in ml for two people
+            half a litre in grams
+            180 °C in Fahrenheit for a fan oven
+            180 degrees in a triangle
+            1 pound in dollars
+            20 dollars to euros
+            split 84 by 3 with 10 % tip and send it
+            split 84 between Tom and Mia
+            split 84 by 3 with no tip tomorrow
+            split 84 by 3 if Priya comes
+
+            wake me in 45 minutes and text Mia
+            wake me in twenty minutes unless I call
+            wake me in one hour tomorrow
+            don't wake me in 45 minutes
+            wake me in 5 minutes or 10
+            wake me in 10
+            wake me in an hour and play music
+            wake me in a hotel
+            wake me up in the morning
+            wake me up in 2 days
+            timer for an hour and a half and text Mia
+            timer for an hour and a half later
+            set an alarm for next weekend and text Mia
+            set an alarm for next weekend if it's sunny
+            cancel my seven am alarm and call Tom
+            cancel my alarm subscription
+            how long is left in the game
+            remind me tomorrow at 9 and text Mia
+            remind me tomorrow at nine to buy milk
+            my timer for ten minutes is broken
+
+            turn that off again when I leave
+            turn that off again and text Mia
+            a bit louder than yesterday
+            a little louder if you can hear me
+            a bit quieter in here
+            a little softer next time
+            mute for an hour and text Mia
+            mute for an hour every morning
+            mute for Tom
+            torch the paper
+            torch on the table
+            turn the torch off again and text Mia
+            switch on the torch next time
+            battery of tests
+            battery percentage over time
+            what's my next alarm called
+            when is my next alarm after Monday
+            is bluetooth on in the car
+            is bluetooth on and text Mia
+            is bluetooth enabled for this app
+        """.trimIndent().lines().filter(String::isNotEmpty)
+        assertEquals(100, phrases.distinct().size)
+        for (phrase in phrases) {
+            assertNull(phrase, Reflexes.read(phrase, null, emptyList()))
+            assertNull(phrase, Reflexes.clarificationLine(phrase))
+            assertEquals(phrase, listOf(phrase), Reflexes.split(phrase))
+        }
+    }
+}

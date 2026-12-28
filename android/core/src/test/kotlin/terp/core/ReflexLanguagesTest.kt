@@ -85,7 +85,7 @@ class ReflexLanguagesTest(private val phrase: String, private val expected: Any?
                 "Timer für 1.000 Sekunden", "Timer de 1,000 segundos", "1,000 + 2", "Réveil à 12h00 du soir",
                 "Despiértame a las doce de la mañana", "Svegliami alle dodici di sera", "Wecker um zwölf Uhr abends",
                 "Sube el volumen 10%", "Baisse le son 10%", "Aumenta o volume 10%", "Alza il volume 10%",
-                "Wie spät ist es in Rom?", "¿Qué hora es en París?", "Quelle heure est-il à Rome ?", "Que horas são em Lisboa?", "Che ore sono a Roma?",
+                "Wie spät ist es in Rom morgen?", "¿Qué hora es en París mañana?", "Quelle heure est-il à Rome demain ?", "Que horas são em Lisboa amanhã?", "Che ore sono a Roma domani?",
                 "drei mal zwei plus eins", "uno más dos más tres", "un divisé par zéro", "dois mais três depois", "due più",
                 "Öffne Notes", "Abre Notes", "Ouvre Notes", "Abra Notes", "Apri Notes",
                 "Öffne Maps und Mail", "Abre Maps y Mail", "Ouvre Maps et Mail", "Abra Maps e Mail", "Apri Maps e Mail",

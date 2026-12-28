@@ -21,6 +21,8 @@ open class FakePhone(
     var installed = listOf(AppInfo(app, pack))
     var front: Screen? = this
     var photo: ByteArray? = null
+    /** What a screenshot for the gallery gets while [photo] is not allowed. */
+    var kept: ByteArray? = null
     var details = ""
     var reads = 0
     var pictures = 0
@@ -73,7 +75,7 @@ open class FakePhone(
     override fun swipe(fromX: Int, fromY: Int, toX: Int, toY: Int, ms: Long) {
         did += "swipe $fromX $fromY $toX $toY"
     }
-    override suspend fun picture(): ByteArray? { pictures++; return photo }
+    override suspend fun picture(keep: Boolean): ByteArray? { pictures++; return if (keep) kept ?: photo else photo }
     override fun facts() = details
     override suspend fun serve(step: Step, screen: Screen?): String {
         served += step

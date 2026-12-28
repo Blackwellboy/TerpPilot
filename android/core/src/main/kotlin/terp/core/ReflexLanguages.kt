@@ -2,7 +2,6 @@ package terp.core
 
 import java.text.Normalizer
 import java.time.LocalTime
-import java.time.format.DateTimeFormatter
 
 /** Whole commands from src/languages.toml and the individual language files. */
 internal object ReflexLanguages {
@@ -14,7 +13,12 @@ internal object ReflexLanguages {
             "que horas são(?: agora)?|que horas sao|que hora é|" +
             "che (?:ora è|ore sono)(?: adesso)?|dimmi l'ora"
     )
-    private val clock = DateTimeFormatter.ofPattern("HH:mm")
+    private val timeIn = Regex("(?:${time.pattern}) (?:in|en|à|em|a) (.+)")
+    // These commands have always given just the time to the planner.
+    private fun now(): Move.Tell {
+        val time = Line.Time(LocalTime.now())
+        return Move.Tell(Line(Line.Key.TIME_IS, time), time.toString())
+    }
     private val stop = Regex(
         "stopp|halt(?: an)?|hör auf|aufhören|abbrechen|brich (?:das )?ab|lass (?:das|es)|vergiss es|stopp (?:das|alles|sofort)|" +
             "para|páralo|para todo|detente|detén(?: todo)?|alto|basta|cancela|cancélalo|cancela todo|cancelar|olvídalo|déjalo|parar|" +
@@ -81,6 +85,13 @@ internal object ReflexLanguages {
             "(?:défile|fais défiler) (?:vers la|à) droite", "(?:rola|role|desliza|deslize) (?:para a|pra) direita",
             "scorri (?:a|verso|verso la) destra"
         ),
+        Move.Numbers to listOf(
+            "zeige?(?: mir)? (?:die )?nummern(?: an)?|(?:die )?nummern (?:an)?zeigen|(?:die )?nummern einblenden",
+            "(?:muestra|muéstrame|enseña|pon|mostrar) (?:los )?números",
+            "(?:affiche|montre|afficher|montrer)(?:-moi)? les numéros",
+            "(?:mostra|mostre|mostrar|exibir|exiba) (?:os )?números",
+            "(?:mostra|mostrami|mostrare|metti) (?:i )?numeri"
+        ),
         phone("louder") to listOf(
             "(?:mach (?:das |es |die musik |den ton )?)?(?:etwas |ein bisschen )?lauter|lautstärke hoch",
             "(?:sube|subir|aumenta) (?:el )?(?:volumen|sonido)(?: un poco)?|más (?:alto|volumen|fuerte)",
@@ -127,9 +138,10 @@ internal object ReflexLanguages {
     fun read(text: String, apps: List<AppInfo>): Move? {
         val plain = Normalizer.normalize(text, Normalizer.Form.NFC).trimEnd()
         val phrase = plain.removeSuffix("。").removeSuffix("？").removeSuffix("！").removeSuffix("؟").removeSuffix("।").trimEnd()
+        Answers.volume(phrase) { read(it, emptyList()) }?.let { return it }
         var result = original(plain.replace(please, ""), apps)
         for (words in phoneWords) {
-            val move = words.read(phrase, apps) { Move.Tell(LocalTime.now().format(clock)) } ?: continue
+            val move = words.read(phrase, apps) { now() } ?: continue
             // Shared spellings can have different meanings, e.g. Spanish and Danish "tres".
             if (result != null && result != move) return null
             result = move
@@ -139,7 +151,8 @@ internal object ReflexLanguages {
 
     private fun original(s: String, apps: List<AppInfo>): Move? {
         if (stop.matches(s)) return Move.Stop
-        if (time.matches(s)) return Move.Tell(LocalTime.now().format(clock))
+        if (time.matches(s)) return now()
+        timeIn.matchEntire(s)?.let { return ReflexWorldTime.local(it.groupValues[1]) }
         fixed.firstOrNull { it.first.matches(s) }?.let { return it.second }
         ReflexAmounts.read(s)?.let { return it }
         if (apps.isEmpty()) return null

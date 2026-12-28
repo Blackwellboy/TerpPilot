@@ -60,7 +60,7 @@ class GalaxyTest {
         check("Archivio", files, "Sposta nel Cestino|Svuota", "Modifica", "it")
         check("내 파일", files, "휴지통으로 이동|비우기", "더보기", "ko")
         check("Player", "example.player", "Share", "Play|Start|Move up|Move down")
-        check("Files", "example.files", "Move here|Move to trash", "Move up|Copy")
+        check("Files", "example.files", "Move here|Move to trash|Move to recycle bin|Move to the recycle bin|Move to bin", "Move up|Copy|Open recycle bin")
         check("Home", "example.launcher", "Direct Dial", "Calendar")
         check("Routines", "example.routines", "Play", "Edit")
         check("Store", "example.appstore", "Continue", "Search")
@@ -101,5 +101,16 @@ class GalaxyTest {
             }
             assertNull(Gate.risk(Step("do" to "scroll", "way" to "down"), screen))
         }
+    }
+
+    @Test fun `the number pad for a new timer asks nothing, and the same keys elsewhere do`() {
+        fun asks(pack: String, label: String, dialog: List<String>? = null) = FakePhone(listOf(Row(1, Kind.BUTTON, label), Row(2, Kind.FIELD, "Timer", "7")), app = "Clock", pack = pack)
+            .apply { this.dialog = dialog }.let { Gate.risk(Step("do" to "click", "id" to 1), it) != null }
+        for (pack in listOf("com.google.android.deskclock", "com.sec.android.app.clockpackage")) {
+            for (key in listOf("7", "00", "0", "Backspace")) assertEquals("$pack $key", false, asks(pack, key))
+            assertEquals(true, asks(pack, "Delete"))
+            assertEquals(true, asks(pack, "7", listOf("Delete this timer?")))
+        }
+        assertEquals(true, asks("example.chat", "7"))
     }
 }

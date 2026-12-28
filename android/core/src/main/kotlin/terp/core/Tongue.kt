@@ -5,7 +5,8 @@ package terp.core
  * [Gate] knows what a button does in the languages of [known]. In any other it asks before a press it does not understand.
  */
 class Tongue(languages: List<String> = listOf("en"), refuses: Collection<String> = emptyList(),
-             safe: Collection<String> = emptyList(), grave: Collection<String> = emptyList()) {
+             safe: Collection<String> = emptyList(), grave: Collection<String> = emptyList(), leads: Collection<String> = emptyList(),
+             devices: Collection<String> = emptyList()) {
     /** "fi" for "fi-FI", the first choice first. */
     val languages = languages.map { it.trim().lowercase().substringBefore('-').substringBefore('_') }.filter { it.isNotEmpty() }
     /** An app may show any of the phone's languages, so one that is not known is enough. */
@@ -16,6 +17,10 @@ class Tongue(languages: List<String> = listOf("en"), refuses: Collection<String>
     val grave = folded(grave)
     val refuses = folded(refuses) - this.grave
     val safe = folded(safe) - this.grave
+    /** What the phone's settings call their own pages. */
+    val leads = folded(leads) - this.grave
+    /** Those of them that list devices nearby. A headset there can have any name. */
+    val devices = folded(devices)
     private val inside = if (this.grave.isEmpty()) null else
         Regex("""(?<![\p{L}\p{N}])(?:""" + this.grave.joinToString("|") { Regex.escape(it) } + """)(?![\p{L}\p{N}])""")
 
@@ -127,8 +132,8 @@ internal object Verbs {
         tongue.serious(folded) || tongue.languages.any { local[it]?.contains(folded) == true } || Orders.serious(name, tongue.languages)
 
     // “Next” in the languages that Gate knows. It counts where the page is about money or something that cannot be undone.
-    private val onward = any("fortfahren|fortsetzen|weiter|continuer|suivant|continuar|siguiente|seguinte|próximo|continua|avanti|doorgaan|verder|volgende|" +
-        "kontynuuj|dalej|fortsätt|nästa|fortsæt|næste|fortsett|neste|devam|devam et|ileri|sonraki|продолжить|далее|продовжити|далі|متابعة|التالي|" +
+    private val onward = any("fortfahren|fortsetzen|weiter|abschließen|continuer|suivant|terminer|finaliser|continuar|siguiente|finalizar|seguinte|próximo|continua|avanti|doorgaan|verder|volgende|" +
+        "kontynuuj|dalej|fortsätt|nästa|fortsæt|næste|fortsett|neste|devam|devam et|ileri|sonraki|tamamla|bitir|продолжить|далее|продовжити|далі|متابعة|التالي|إنهاء|" +
         "जारी रखें|आगे|आगे बढ़ें|lanjutkan|lanjut|berikutnya|tiếp tục|tiếp theo")
     private val onwardJoined = Regex("続行|続ける|次へ|계속|다음|继续|繼續|下一步")
     fun goesOn(name: String, folded: String) = onward.containsMatchIn(folded) || onwardJoined.containsMatchIn(name)
@@ -210,7 +215,7 @@ internal object Verbs {
     private val settle = Gate.plain("cài đặt")
     private val parts = Regex("""(?:open|show|view|see|hide|expand|collapse|go to) (.+)""")
     private val part = Regex("""(?:(?:the|all|more|less|full|your|new|older|earlier|other|\d{1,3})(?: |$))*(?:(?:notifications?|conversations?|messages?|threads?|images?|pictures?|""" +
-        """profiles?|pages?|apps?|lists?|panel|drawer|results?|replies|comments?|updates|settings|details|menu|navigation menu|keyboard|keypad|dial ?pad|options|history)(?: |$))*""")
+        """profiles?|pages?|apps?|lists?|contacts|recents|favou?rites|call log|call history|panel|drawer|results?|replies|comments?|updates|settings|details|menu|navigation menu|keyboard|keypad|dial ?pad|options|history)(?: |$))*""")
     // What Android and chat apps offer as a finished answer under a message.
     private val replies = Regex("""(?:no|nope|no thanks?|no thank you|not now|not yet|(?:maybe |see you )?later|stop|help|home|keep|skip|cancel(?:led)?|see (?:you|ya|u)\b.*|show me.*|go (?:home|back)\b.*|""" +
         """nein|non|nao|nee|nie|nej|nei|ei|hayir|hayır|нет|ні|いいえ|いや|아니요|아니오|아니|不|不是|不了|لا|नहीं|tidak|khong|ne|οχι|לא|ไม่|spater|plus tard|mas tarde|luego|depois|mais tarde|""" +

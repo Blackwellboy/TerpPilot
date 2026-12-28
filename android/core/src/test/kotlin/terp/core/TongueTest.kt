@@ -7,6 +7,20 @@ import org.junit.Test
 class TongueTest {
     private val draft = Row(9, Kind.AREA, "", "See you at 6")
 
+    @Test fun `a serious word from the phone counts even in a known language`() {
+        val english = Tongue(grave = listOf("Dispatch"))
+        assertTrue(asks("Dispatch", tongue = english))
+        assertFalse(asks("Dispatch times", tongue = english))
+        assertTrue(asks("Ara", tongue = Tongue(listOf("tr"), grave = listOf("Ara"))))
+    }
+
+    @Test fun `a possible number or short reply is not a page in the share sheet`() {
+        val pack = "com.android.intentresolver"
+        assertFalse(asks("Contacts (123)", pack = pack))
+        assertTrue(asks("Contacts (1234)", pack = pack))
+        assertTrue(asks("Go back", pack = pack))
+    }
+
     private class Phone(rows: List<Row>, app: String, pack: String, override val tongue: Tongue) : Screen by FakePhone(rows, app, pack) {
         override var title = ""
         override var dialog: List<String>? = null
@@ -130,6 +144,23 @@ class TongueTest {
         for (word in listOf("Lähetä", "Poista", "Send")) assertTrue(word, asks(word, tongue = odd))
     }
 
+    @Test fun `phone keys can repeat their labels but never disguise a call send or hold`() {
+        val pack = "com.google.android.dialer"
+        for ((label, code, kind) in listOf(
+            Triple("Open keypad", "fab", Kind.BUTTON), Triple("Recents", "recents_tab", Kind.TAB),
+            Triple("2, ABC, 2, ABC", "two", Kind.BUTTON), Triple("7 PQRS, 7, PQRS", "seven", Kind.BUTTON),
+            Triple("0 +, 0, +", "zero", Kind.BUTTON), Triple("1, 1", "one", Kind.BUTTON))) {
+            assertNull(label, question(label, kind, pack, code = code))
+            assertNotNull(label, question(label, kind, pack, code = code, act = "hold"))
+            for (danger in listOf("call_button", "send_button", "dialpad_fab")) assertNotNull(label, question(label, kind, pack, code = danger))
+        }
+        for (label in listOf("Back", "Cancel", "Decline")) assertNotNull(question(label, pack = pack, act = "hold"))
+        for (label in listOf("Call", "Send", "2, ABC, 2, Call", "2, ABC, 3, DEF", "2, ABC, 2, ABC, Mia"))
+            assertNotNull(label, question(label, pack = pack, code = "two"))
+        assertNotNull(question("2, ABC, 2, ABC", Kind.ROW, pack, code = "two"))
+        assertNotNull(question("2, ABC, 2, ABC", pack = pack, code = "three"))
+    }
+
     @Test fun `one tap in a phone or contacts app can call somebody`() {
         for (pack in listOf("com.google.android.dialer", "com.android.contacts", "com.google.android.contacts", "com.samsung.android.dialer",
             "com.samsung.android.app.contacts", "com.android.incallui", "com.android.server.telecom", "com.android.phone")) {
@@ -146,7 +177,7 @@ class TongueTest {
         fun card(name: String, spoken: String, pack: String = "com.google.android.contacts", kind: Kind = Kind.ROW, act: String = "click", dialog: List<String>? = null) =
             question(name, kind, pack, act = act, dialog = dialog, spoken = spoken) == null
         for ((name, spoken) in listOf("Priya Rao" to "Let me see Priya Rao’s contact card", "Priya Rao" to "open priya's contact", "Zoë Müller" to "Show me Zoe Muller",
-            "Tom Reed" to "Bring up Tom Reed’s phone number on his contact card", "Priya Rao" to "Call Priya"))
+            "Tom Reed" to "Bring up Tom Reed’s phone number on his contact card", "Tom Reed" to "look up toms number in my contacts", "Priya Rao" to "Call Priya"))
             for (pack in listOf("com.google.android.contacts", "com.samsung.android.app.contacts")) assertTrue("$pack $name: $spoken", card(name, spoken, pack))
         val said = "Let me see Priya Rao's card, mobile, home, voicemail 0412 345 678"
         for (pack in listOf("com.google.android.dialer", "com.samsung.android.dialer", "com.android.contacts", "com.android.phone", "com.truecaller"))
@@ -157,6 +188,38 @@ class TongueTest {
         assertFalse(card("Priya Rao", said, act = "hold"))
         assertFalse(card("Priya Rao", said, dialog = listOf("Choose a number")))
         assertFalse(card("Priya Rao", "open the first one"))
+    }
+
+    @Test fun `a page of the phone's settings opens without a question, under its own name only`() {
+        val german = Tongue(listOf("de"), leads = listOf("Android-Version", "Netzwerk & Internet"))
+        fun asks(row: Row, pack: String = "com.android.settings", dialog: List<String>? = null, act: String = "click") =
+            Gate.risk(Step("do" to act, "id" to 1), Phone(listOf(row), "Einstellungen", pack, german).apply { this.dialog = dialog }) != null
+        for (name in listOf("Android-Version", "Android-Version, 16", "Netzwerk & Internet, Mobil, WLAN")) assertFalse(name, asks(Row(1, Kind.ROW, name)))
+        for (row in listOf(Row(1, Kind.ROW, "Android-Versionen löschen"), Row(1, Kind.ROW, "Build-Nummer"), Row(1, Kind.ROW, "Android-Version", selected = false),
+            Row(1, Kind.CHECKBOX, "Android-Version", selected = false))) assertTrue(row.label, asks(row))
+        assertTrue(asks(Row(1, Kind.ROW, "Android-Version"), dialog = listOf("Zurücksetzen?")))
+        assertTrue(asks(Row(1, Kind.ROW, "Android-Version"), act = "hold"))
+        assertTrue(asks(Row(1, Kind.ROW, "Android-Version"), pack = "example.settings"))
+    }
+
+    @Test fun `editing somebody in the address book and saving it needs no yes`() {
+        val form = listOf(Row(2, Kind.FIELD, "Last name", "Stone"), Row(3, Kind.FIELD, "Phone (Mobile)", "5550100"))
+        val books = listOf("com.google.android.contacts", "com.samsung.android.app.contacts")
+        for (pack in books) {
+            for (name in listOf("Edit contact", "Create contact", "Kontakt bearbeiten")) assertFalse("$pack $name", asks(name, pack = pack))
+            for (kind in listOf(Kind.ROW, Kind.BUTTON)) for (name in listOf("Save", "Speichern", "Enregistrer", "保存"))
+                assertFalse("$pack $name", asks(name, kind, pack, rows = form))
+            // Without a box to write in, a row is a person, whatever it is called. And what can call still asks beside a form.
+            for (kind in listOf(Kind.ROW, Kind.BUTTON)) assertTrue(asks("Save", kind, pack))
+            assertTrue(asks("Save", Kind.ROW, pack, rows = listOf(Row(2, Kind.FIELD, "Search contacts", "sa"))))
+            assertTrue(asks("Edit contact", Kind.ROW, pack))
+            for (name in listOf("Priya", "Call", "Mobile", "Delete", "Next", "Done", "Save and call")) assertTrue("$pack $name", asks(name, pack = pack, rows = form))
+            assertTrue(asks("Save", pack = pack, act = "hold", rows = form))
+        }
+        for (pack in listOf("com.google.android.dialer", "com.android.contacts", "com.android.phone")) {
+            assertTrue(pack, asks("Edit contact", pack = pack))
+            assertTrue(pack, asks("Save", pack = pack, rows = form))
+        }
     }
 
     @Test fun `to attach something does not send it`() {
@@ -326,5 +389,32 @@ class TongueTest {
         assertTrue(asks("Clear", pack = "example.notes"))
         assertFalse(asks("clear", pack = "com.google.android.calculator"))
         assertFalse(asks("Clear", rows = listOf(Row(9, Kind.FIELD, "Search", "lofi"))))
+    }
+
+    @Test fun `a network, a device or somebody can be called like a button that declines`() {
+        val tongue = Tongue(listOf("en"), refuses = listOf("Cancel", "No"), leads = listOf("Connected devices", "Battery", "System"), devices = listOf("Connected devices"))
+        fun asks(name: String, title: String, kind: Kind = Kind.ROW, pack: String = "com.android.settings", dialog: List<String>? = null, vararg more: Row) =
+            Gate.risk(Step("do" to "click", "id" to 1), Phone(listOf(Row(1, kind, name)) + more, "Settings", pack, tongue).apply { this.title = title; this.dialog = dialog }, spoken = "what is in this list?") != null
+        for (name in listOf("Cancel", "No", "Later", "Back", "Close", "Help")) {
+            for (title in listOf("Internet", "Connected devices", "Sound")) {
+                assertTrue("$title $name", asks(name, title))
+                assertFalse("$title $name", asks(name, title, Kind.BUTTON))
+                assertFalse("$title $name", asks(name, title, dialog = listOf("Connect to HomeWifi?", name)))
+            }
+            for (pack in listOf("com.google.android.dialer", "com.google.android.contacts", "com.android.systemui")) assertTrue("$pack $name", asks(name, "", pack = pack))
+        }
+        // A headset named "Battery" on the page that lists devices, and a network beside the first page on a tablet.
+        for (name in listOf("Battery", "Battery, 80%", "System, Connected")) assertTrue(name, asks(name, "Connected devices"))
+        assertFalse(asks("Battery, 85%", "Settings"))
+        assertFalse(asks("Connected devices, Bluetooth, pairing", "Settings"))
+        assertTrue(asks("Battery, Open network", "Settings", more = arrayOf(Row(2, Kind.ROW, "Battery, 85%"))))
+    }
+
+    @Test fun `a network named like a page of the settings is no page`() {
+        val tongue = Tongue(listOf("en"), leads = listOf("Network & internet", "Battery", "Display", "System", "About phone", "Android version"))
+        fun asks(name: String, title: String) = Gate.risk(Step("do" to "click", "id" to 1), Phone(listOf(Row(1, Kind.ROW, name)), "Settings", "com.android.settings", tongue).apply { this.title = title }) != null
+        for (title in listOf("Internet", "Wi-Fi", "Saved networks", "Pair new device", "Users"))
+            for (name in listOf("Battery, Wifi signal full., Open network", "Display, Saved", "System")) assertTrue("$title $name", asks(name, title))
+        for ((title, name) in listOf("Settings" to "Battery, 85%", "" to "Display, Dark theme, font size", "About phone" to "Android version, 16")) assertFalse("$title $name", asks(name, title))
     }
 }

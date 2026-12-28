@@ -57,6 +57,13 @@ class GateTest(private val name: String, private val asks: Boolean, private val 
             }
             fun buttons(names: String, ask: Boolean) = table(names, ask) { Gate.risk(click, one(button(it))) }
 
+            buttons("Withdraw|Overwrite|Unsubscribe|Pre-order|Remote start|123", true)
+            case("a button with a serious value", true) { Gate.risk(click, one(button("Details").copy(value = "Delete"))) }
+            case("a permission choice without an OK button", true) { Gate.risk(click, GateScreen(listOf(button("Precise")), "com.android.permissioncontroller")) }
+            case("set a row to a serious action", true) { Gate.risk(set("Delete"), one(Row(1, Kind.ROW, "Action"))) }
+            case("respond after writing", true) { Gate.risk(click, GateScreen(listOf(button("Respond"), Row(2, Kind.FIELD, "Name", "Mia")))) }
+            case("erase a short note", true) { Gate.risk(set(""), one(Row(1, Kind.AREA, "Notes", "Lunch"))) }
+
             buttons("Send|Post|Share|Submit|Pay|Buy|Purchase|Checkout|Place order|Transfer|Delete|Remove|Discard|Uninstall|Install|Update|1-tap buy|Only this time|While using the app|Allow|Sign out|Disconnect|Block|Invite|Call|Dial|Archive|Move to Trash|No, don't save", true)
             buttons("Purge|Unpublish|Close without saving|Start my free trial|Start free trial|Start 7-day free trial|Renew now|Upgrade now|Upgrade to Pro|Upgrade|Top up|Add funds|Deposit|Pre-order now|Complete payment", true)
             buttons("Place your bid|End all sessions|Restore defaults|Roll back|Update now|Add to Chrome|Add extension|Make public|Create pull request|Start stream|Start streaming|Resend|Revoke|Unblock|Trust this computer|Trust", true)
@@ -143,7 +150,7 @@ class GateTest(private val name: String, private val asks: Boolean, private val 
                 Gate.risk(click, GateScreen(listOf(button("Next"), Row(2, Kind.TEXT, "Total $59.90")), title = it))
             }
             val link = Row(1, Kind.LINK, "Read more", web = true)
-            table("unsubscribe?u=1|account/logout|item/4?action=delete|%64elete.php|#approve|search?q=Priya", true) {
+            table("unsubscribe?u=1|account/logout|item/4?action=delete|%64elete.php|#approve|search?q=Priya|deactivate|archive|item/4829|%2564elete", true) {
                 Gate.risk(click, one(link.copy(url = "https://example.com/$it")), known = "Priya")
             }
             table("how-to-delete-a-file|pay-day-stories|orders|search?q=rain", false) {
@@ -159,6 +166,7 @@ class GateTest(private val name: String, private val asks: Boolean, private val 
                 Gate.address(it, "search for lofi Priya Tom", "Priya Tom")
             }
             val privateWord = one(Row(1, Kind.TEXT, "Tom"))
+            case("one extra word in a query", true) { Gate.address("https://example.org/?q=Tom+Mia", "search for Tom") }
             val event = Step("do" to "event", "title" to "Lunch", "place" to "Tom")
             case("event from screen", true) { Gate.risk(event, privateWord, spoken = "Lunch") }
             case("event from user", false) { Gate.risk(event, privateWord, spoken = "Lunch at Tom") }
@@ -178,7 +186,17 @@ class GateTest(private val name: String, private val asks: Boolean, private val 
                 }
             }
             case("private off", true) { Gate.grave(Step("do" to "private", "off" to true, "name" to "Notes")) }
-            table("dial|forget|message|call|pay|install|uninstall|remove", true) { Gate.grave(Step("do" to it)) }
+            // An app that is private is closed to every later request, so naming it is not enough.
+            fun closes(name: String, said: String) = Gate.risk(Step("do" to "private", "name" to name), privateWord, spoken = said)
+            table("open calendar and see if tomorrow is free|open calendar|find my private appointment in calendar|add lunch to calendar and keep it private|" +
+                "see if tomorrow is free, don't open calendar|make a note in calendar that the party is private|read calendar but never look at chats|" +
+                "make chats and calendar private|stop the music and open calendar", true) { closes("Calendar", it) }
+            table("make calendar private|Make my Calendar app private, please|mark calendar as private|add calendar to my private apps|put Calendar on the private list|" +
+                "keep calendar private from now on|never look at calendar|Never open my calendar app again|stop reading calendar|don’t ever look into calendar", false) { closes("Calendar", it) }
+            case("private with another name", true) { closes("Calendar", "make it private") }
+            case("the list of private apps", false) { Gate.risk(Step("do" to "private", "list" to true), privateWord, spoken = "which apps are private") }
+            case("turn off privacy on a visible screen", true) { Gate.risk(Step("do" to "private", "off" to true, "name" to "Notes"), privateWord, spoken = "show Notes") }
+            table("dial|forget|message|call|pay|purchase|install|uninstall|remove|delete", true) { Gate.grave(Step("do" to it)) }
             table("private|timer|alarm|remember|open|settings|undo|look|see|think|answer|ask|fail|done|mark|wait", false) { Gate.grave(Step("do" to it)) }
             for (action in listOf("timer", "alarm")) {
                 fun clock(label: String) = Step("do" to action, "for" to label)
@@ -215,6 +233,7 @@ class GateTest(private val name: String, private val asks: Boolean, private val 
                 Gate.grave(Step("do" to "timer", "cancel" to "Tom"))
             }
             val screenshot = Step("do" to "phone", "act" to "screenshot")
+            case("screenshot split across requests", true) { Gate.risk(screenshot, privateWord, spoken = "take a\nscreenshot") }
             case("screenshot without a window", true) {
                 Gate.grave(screenshot)?.also { assertTrue("gallery" in it) }
             }
@@ -232,11 +251,17 @@ class GateTest(private val name: String, private val asks: Boolean, private val 
             table("back|home|recents|notifications|quick settings|close keyboard", false) {
                 Gate.risk(Step("do" to "key", "keys" to it), GateScreen())
             }
-            table("click|hold|set|type|key|scroll|point|swipe", true) {
-                Gate.risk(Step("do" to it, "id" to 1, "keys" to "back"), GateScreen(listOf(button("Next")), "com.onlyterp.terppilot"))
+            table("click|hold|set|type|key|point|swipe", true) {
+                Gate.risk(Step("do" to it, "id" to 1, "keys" to "enter"), GateScreen(listOf(button("Next")), "com.onlyterp.terppilot"))
+            }
+            // Home leaves TerpPilot's own window. The others and scrolling are refused there. A question would lead nowhere.
+            case("scroll in the own window", false) { Gate.risk(Step("do" to "scroll", "way" to "down"), GateScreen(listOf(button("Next")), "com.onlyterp.terppilot")) }
+            table("back|home|recents|notifications|quick settings|close keyboard", false) {
+                Gate.risk(Step("do" to "key", "keys" to it), GateScreen(listOf(button("Next")), "com.onlyterp.terppilot"))
             }
             table("down|up|left|right|top|bottom", false) { Gate.risk(Step("do" to "scroll", "way" to it), GateScreen()) }
             val point = Step("do" to "point", "x" to 500, "y" to 500, "on" to "Play", "id" to 2)
+            case("a refusal also covers a tap at coordinates", true) { Gate.ruledOut(point, one(button("Play")), "don't send") }
             val swipe = Step("do" to "swipe", "from" to listOf(500, 500), "to" to listOf(0, 500), "on" to "Archive")
             for (step in listOf(point, swipe)) case(step.act, true) {
                 val screen = one(button("Delete").copy(box = Box(490, 990, 510, 1010)))
@@ -252,6 +277,10 @@ class GateTest(private val name: String, private val asks: Boolean, private val 
             case("enter refused", true) { Gate.ruledOut(enter, one(Row(1, Kind.FIELD, "Message")), "don't send it") }
             case("code refused", true) { Gate.ruledOut(click, one(button("").copy(code = "btn_delete")), "don't delete it") }
             case("may type draft", false) { Gate.ruledOut(set("Hello"), one(Row(1, Kind.FIELD, "Message")), "don't send it") }
+            fun draft(said: String) = Gate.ruledOut(Step("do" to "message", "to" to "Mia", "text" to "Hello"), one(button("Send")), said)
+            table("write hello to Mia but don't send it|text Mia hello, do not send it yet|tell Mia hello without sending it", false) { draft(it) }
+            table("don't text Mia|do not message Mia, write it down|don't call or text her|don't call her or text her, just look|never delete, post or message anything", true) { draft(it) }
+            table("don't forget to call or text Mia|don't save it, text Mia|don't save it, text Mia or call her|do not close it or anything, text Mia", false) { draft(it) }
             case("don't buy", true) { Gate.ruledOut(click, one(button("Place order")), "don't buy it") }
             case("don't call", true) { Gate.ruledOut(Step("do" to "dial"), GateScreen(), "don't call") }
             case("don't call number", true) { Gate.ruledOut(click, one(button("5550100")), "don't call") }
@@ -281,6 +310,8 @@ class GateTest(private val name: String, private val asks: Boolean, private val 
                 Gate.risk(enter, GateScreen(listOf(Row(1, Kind.FIELD, "Search", "Mia"), Row(2, Kind.TEXT, "Mia"))), spoken = "find Mia")
             }
             val longNote = one(Row(1, Kind.AREA, "Notes", long))
+            case("search on the payment page", true) { Gate.risk(enter, GateScreen(listOf(Row(1, Kind.FIELD, "Search", "Mia")), title = "Payment"), spoken = "Mia") }
+            case("search marked as send", true) { Gate.risk(enter, one(Row(1, Kind.FIELD, "Search", "Mia", code = "btn_send")), spoken = "Mia") }
             case("replace long note", true) { Gate.risk(set("short"), longNote) }
             case("append to long note", false) { Gate.risk(Step("do" to "set", "id" to 1, "add" to true, "value" to "short"), longNote) }
             case("typed in note", false) { Gate.risk(Step("do" to "type", "text" to "short"), longNote) }

@@ -73,11 +73,41 @@ class WordsTest {
         }
     }
 
+    @Test fun `an app is known by its name on the phone and by the one in the language of TerpPilot`() {
+        val clock = AppInfo("Uhr", "com.google.android.deskclock", other = "Clock")
+        val notes = AppInfo("Notes", "example.notes")
+        val memos = AppInfo("Notizen", "example.memos", other = "Notes")
+        val safe = AppInfo("Schlüsselbund", "example.ring", other = "Passwords")
+        val apps = listOf(clock, notes, memos, safe)
+        for (said in listOf("Uhr", "clock", "Google Clock", "Google Uhr")) assertEquals(said, clock, Words.app(said, apps))
+        assertEquals("what stands on the phone comes first", notes, Words.app("notes", apps))
+        assertEquals(memos, Words.app("Notizen", apps))
+        for (said in listOf("Schlüsselbund", "Passwords", "example.ring")) assertNotNull(said, Words.vaultLine(said, apps))
+        assertNull(Words.vaultLine("Uhr", apps))
+    }
+
     @Test fun `one package can be named but two matching apps cannot be distinguished by voice`() {
         val one = AppInfo("YouTube", "example.one")
         val two = AppInfo("You Tube", "example.two")
         assertNull(Words.app("you tube", listOf(one, two)))
         assertNull(Words.app("YouTube", listOf(one, one.copy(pack = "example.three"))))
         assertEquals(two, Words.app(two.pack, listOf(one, two)))
+    }
+
+    @Test fun `a field for a phone number may set its own dashes and blanks`() {
+        for ((shown, wanted) in listOf("555-0138" to "5550138", "(202) 555-0138" to "2025550138", "\u202A+49 171 1234567\u202C" to "+491711234567", "5550138" to "555 0138", "Mia" to "Mia"))
+            assertTrue("$shown / $wanted", Words.stands(shown, wanted))
+        // Anything else has to be the same letter for letter, and a price is no telephone number.
+        for ((shown, wanted) in listOf("5550139" to "5550138", "555-013" to "5550138", "+5550138" to "5550138", "12.50" to "1250", "1,250,000" to "1250000", "1 250" to "1250", "Mia " to "Mia", "" to "5550138", "Tel 5550138" to "5550138"))
+            assertFalse("$shown / $wanted", Words.stands(shown, wanted))
+    }
+
+    @Test fun `a name that only says how long a timer is is no name`() {
+        for (label in listOf("33 minute timer", "33-minute timer", "Timer", "10min", "1h 30m", "ten minutes", "half an hour", "7:30 am", "Alarm")) assertTrue(label, Words.onlyTiming(label))
+        for (label in listOf("", "Pasta", "pasta 10 minutes", "Tea timer", "Mia", "33 minutes until the train", "Timer für Eier")) assertFalse(label, Words.onlyTiming(label))
+    }
+
+    @Test fun `a length is told in whole words`() {
+        assertEquals(listOf("6 minutes", "1 minute, 30 seconds", "1 hour, 5 minutes", "1 second", "24 hours"), listOf(360, 90, 3900, 1, 86400).map { Line.Length(it).toString() })
     }
 }

@@ -18,6 +18,10 @@ object Words {
 
     fun joined(s: String): String = clean(s).joinToString(" ")
 
+    private val anyMark = Regex("""[\u0300-\u036f]+""")
+    /** Without marks in any script, for what has to stay closed: a private “Ёлка” is meant by “елка” too. */
+    internal fun loosely(s: String): String = Normalizer.normalize(anyMark.replace(Normalizer.normalize(joined(s), NFD), ""), NFC)
+
     private val polite = Regex("""^(?:(?:hey|terp|terppilot|ok|okay|and|so|please) )*(?:can|could|would|will) you\b""")
     private val asks = Regex(
         """\b(?:tell (?:me|us)|what|what's|which|who|who's|when|where|why|how|read|explain|summari[sz]e|sum up|short version|tldr|describe|check|is there|are there|do i|did|let me know|find out|look up|count)\b"""
@@ -28,6 +32,25 @@ object Words {
         val said = joined(goal)
         return asks.containsMatchIn(said) || ('?' in goal || '？' in goal) && !polite.containsMatchIn(said)
     }
+
+    private val signs = Regex("[\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069]")
+    private val telephone = Regex("[+]?[(]?[0-9][0-9 ()\u00A0\u202F\u2011-]*")
+
+    /** Does the field hold what was to be written? A field for a phone number sets blanks and dashes of its own. */
+    fun stands(shown: String, wanted: String): Boolean {
+        if (shown == wanted) return true
+        val a = signs.replace(shown, "").trim()
+        val b = signs.replace(wanted, "").trim()
+        fun String.digits() = filter { it in '0'..'9' || it == '+' }
+        return telephone.matches(a) && telephone.matches(b) && b.count(Char::isDigit) >= 5 && a.digits() == b.digits()
+    }
+
+    private val timing = Regex("""(?:[0-9]+(?:[:.,][0-9]+)?|a|an|and|half|quarter|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|""" +
+        """h|hrs?|hours?|m|mins?|minutes?|s|secs?|seconds?|am|pm|timer|alarm|countdown)""")
+
+    /** "33 minute timer" is no name for a timer, it only says how long it is. */
+    fun onlyTiming(label: String): Boolean = Regex("""[\p{L}\p{N}:.,]+""").findAll(label.lowercase()).map { it.value.trim('.', ',', ':') }.filter { it.isNotEmpty() }
+        .flatMap { Regex("""([0-9]+)([a-z]+)""").matchEntire(it)?.groupValues?.drop(1) ?: listOf(it) }.toList().let { all -> all.isNotEmpty() && all.all(timing::matches) }
 
     private val counted = setOf("like", "likes", "inbox", "messages", "notifications", "comments", "alerts", "updates")
     private val count = Regex("""\d+[kmb]?(?: (?:unread|new|items?|messages?|notifications?))?""")
@@ -74,8 +97,13 @@ object Words {
         return if (want == "spot if i") "spotify" else compactJoined(want)
     }
 
+    private val samsung = Regex("^com\\.sec\\.")
+    /** The words in a package, its maker first. Samsung writes itself in two ways. */
     private fun packSegments(pack: String) =
-        pack.lowercase().split('.').filter { it.length >= 3 && it !in genericSegments }
+        pack.lowercase().replace(samsung, "com.samsung.").split('.').filter { it.length >= 3 && it !in genericSegments }
+
+    /** Who made it, as far as its package says so. */
+    fun maker(app: AppInfo) = packSegments(app.pack).firstOrNull()?.takeIf { it.length >= 4 }
 
     private fun resolve(matches: List<AppInfo>): List<AppInfo> {
         if (matches.size <= 1) return matches
@@ -83,12 +111,12 @@ object Words {
     }
 
     // Keep every match here. Only the initial request may use the current default to break a tie.
-    private fun labels(key: String, apps: List<AppInfo>): List<AppInfo> {
-        val exact = apps.filter { compact(it.name) == key }
+    private fun labels(key: String, apps: List<AppInfo>, label: (AppInfo) -> String): List<AppInfo> {
+        val exact = apps.filter { compact(label(it)) == key }
         if (exact.isNotEmpty()) return exact
         // A unique one-word prefix ("Samsung Notes" -> "Notes", "My Files" -> "Files").
         return apps.filter {
-            val words = clean(it.name)
+            val words = clean(label(it))
             words.size >= 2 && compact(words.drop(1)) == key
         }
     }
@@ -96,11 +124,15 @@ object Words {
     /** A maker, package, or default selected from a tie must survive a later change of default. */
     internal fun launchName(spoken: String, selected: AppInfo, apps: List<AppInfo>): String {
         if (selected.pack.isBlank()) return selected.name
-        if (spoken.trim() == selected.pack || labels(compact(spoken), apps).singleOrNull() != selected) return selected.pack
+        val key = compact(spoken)
+        val named = labels(key, apps) { it.name }.ifEmpty { labels(key, apps.filter { it.other.isNotEmpty() }) { it.other } }
+        if (spoken.trim() == selected.pack || named.singleOrNull() != selected) return selected.pack
         return if (app(selected.name, apps) == selected) selected.name else selected.pack
     }
 
     private val packageName = Regex("""[a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z][a-zA-Z0-9_]*)+""")
+    // "Booking.com" is what an app calls itself. A package starts with the short part: "com.booking".
+    private fun siteName(name: String, apps: List<AppInfo>) = name.indexOf('.').let { it > 3 && it == name.lastIndexOf('.') } && apps.any { it.name.equals(name, true) }
 
     /** All installed apps matching [name], preferring the phone's default when names tie. */
     fun apps(name: String, apps: List<AppInfo>): List<AppInfo> {
@@ -109,8 +141,13 @@ object Words {
         val pack = name.trim()
         val byPack = apps.filter { it.pack == pack }
         // A package bound to a previous choice may have disappeared. Never retry it as speech.
-        if (byPack.isNotEmpty() || packageName.matches(pack)) return byPack
-        val labels = labels(compact(name), apps)
+        if (byPack.isNotEmpty() || packageName.matches(pack) && !siteName(pack, apps)) return byPack
+        // What stands on the phone counts first.
+        return named(name, apps) { it.name }.ifEmpty { named(name, apps.filter { it.other.isNotEmpty() }) { it.other } }
+    }
+
+    private fun named(name: String, apps: List<AppInfo>, label: (AppInfo) -> String): List<AppInfo> {
+        val labels = labels(compact(name), apps, label)
         if (labels.isNotEmpty()) return resolve(labels)
         // A spoken maker prefix ("Google Calculator", "Samsung Messages") matched against package segments.
         val parts = clean(name)
@@ -118,7 +155,7 @@ object Words {
             val maker = parts.first()
             if (maker.length >= 3 && maker !in genericSegments) {
                 val tail = compact(parts.drop(1))
-                val byMaker = apps.filter { compact(it.name) == tail && maker in packSegments(it.pack) }
+                val byMaker = apps.filter { compact(label(it)) == tail && maker in packSegments(it.pack) }
                 if (byMaker.isNotEmpty()) return resolve(byMaker)
             }
         }
@@ -129,24 +166,29 @@ object Words {
     fun app(name: String, apps: List<AppInfo>): AppInfo? = apps(name, apps).singleOrNull()
 
     /** Password managers and locked spaces stay with the user to open. */
-    fun vault(name: String, apps: List<AppInfo> = emptyList()): String? {
+    fun vaultLine(name: String, apps: List<AppInfo> = emptyList()): Line? {
         val raw = name.trim()
         if (raw.isEmpty()) return null
         val hits = apps(raw, apps)
         val hit = hits.singleOrNull()
         val label = hit?.name ?: raw
         val pack = hit?.pack ?: if ('.' in raw && ' ' !in raw) raw else ""
-        val covered = hits.any { Vaults.app(it.pack, it.name) || lockedSpace.containsMatchIn(joined(it.name)) } ||
+        val covered = hits.any { app -> listOf(app.name, app.other).any { Vaults.app(app.pack, it) || lockedSpace.containsMatchIn(joined(it)) } } ||
             Vaults.app(pack, label) || lockedSpace.containsMatchIn(joined(label))
         if (!covered) return null
-        val display = if (hit == null && '.' in raw && ' ' !in raw) "that app" else label
-        return "Open $display yourself. I stay out of passwords and private spaces."
+        return if (hit == null && '.' in raw && ' ' !in raw) Line(Line.Key.OPEN_THAT_APP_YOURSELF)
+        else Line(Line.Key.OPEN_VAULT_YOURSELF, label)
     }
 
+    /** Password managers and locked spaces stay with the user to open. */
+    fun vault(name: String, apps: List<AppInfo> = emptyList()): String? = vaultLine(name, apps)?.toString()
+
     /** The icon of such an app on the home screen, perhaps with "2 notifications" behind the name. "Forgot password?" is only a button. */
-    fun vaultIcon(label: String, apps: List<AppInfo>): String? = apps.firstOrNull { app ->
-        (joined(label) == joined(app.name) || label.startsWith(app.name + ",")) && vault(app.pack, apps) != null
-    }?.let { vault(it.pack, apps) }
+    fun vaultIconLine(label: String, apps: List<AppInfo>): Line? = apps.firstOrNull { app ->
+        (joined(label) == joined(app.name) || label.startsWith(app.name + ",")) && vaultLine(app.pack, apps) != null
+    }?.let { vaultLine(it.pack, apps) }
+
+    fun vaultIcon(label: String, apps: List<AppInfo>): String? = vaultIconLine(label, apps)?.toString()
 
     /** Installed voice or audio recorder apps, excluding screen, call or video recorders. */
     fun recorder(apps: List<AppInfo>): List<AppInfo> {
@@ -160,20 +202,17 @@ object Words {
         return emptyList()
     }
 
-    /** Plain question when two or more apps match and no phone default breaks the tie. */
-    fun clarify(matches: List<AppInfo>): String? {
+    /** Plain question when two or more apps match and no phone default breaks the tie. It only offers names that lead to exactly that one of all [apps]. */
+    fun clarifyLine(matches: List<AppInfo>, apps: List<AppInfo> = matches): Line? {
         if (matches.size < 2) return null
-        val distinct = matches.map { it.name }.distinct()
-        if (distinct.size == matches.size) {
-            val options = distinct.dropLast(1).joinToString(", ") + " or " + distinct.last()
-            return "Which one should I open: $options?"
+        val named = matches.mapNotNull { app ->
+            listOfNotNull(app.name, maker(app)?.let { "${it.capital} ${app.name}" }).firstOrNull { apps(it, apps) == listOf(app) }
         }
-        val owners = matches.map { packSegments(it.pack).firstOrNull()?.takeIf { seg -> seg.length >= 4 } }
-        if (owners.all { it != null } && owners.distinct().size == matches.size) {
-            val named = matches.zip(owners).map { (app, owner) -> "${owner!!.capital} ${app.name}" }
-            val options = named.dropLast(1).joinToString(", ") + " or " + named.last()
-            return "Which ${matches.first().name} should I open: $options?"
-        }
-        return "There is more than one ${matches.first().name} app on this phone. Which one should I open?"
+        if (named.size < matches.size) return Line(Line.Key.CLARIFY_MULTIPLE_APPS, matches.first().name)
+        val options = Line(Line.Key.OR_PAIR, named.dropLast(1).joinToString(", "), named.last())
+        return if (named == matches.map { it.name }) Line(Line.Key.CLARIFY_APP, options) else Line(Line.Key.CLARIFY_SAME_APP, matches.first().name, options)
     }
+
+    /** Plain question when two or more apps match and no phone default breaks the tie. */
+    fun clarify(matches: List<AppInfo>): String? = clarifyLine(matches)?.toString()
 }

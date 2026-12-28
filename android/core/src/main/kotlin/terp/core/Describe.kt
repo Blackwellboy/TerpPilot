@@ -7,6 +7,8 @@ internal data class Seen(
     val key: Int, val pack: String, val app: String, val title: String, val url: String,
     val rows: List<Row>, val focus: Int?, val selection: String?, val dialog: List<String>?,
     val partial: Boolean, val width: Int, val height: Int,
+    /** Notifications of private apps, taken out before anything else sees them. */
+    val hidden: Int = 0,
 ) {
     fun row(id: Int?) = rows.firstOrNull { it.id == id }
     fun samePage(other: Seen?) = other != null && key == other.key && pack == other.pack &&
@@ -132,6 +134,7 @@ internal object Describe {
             s.dialog?.let { append("\nDialog ").append(it.joinToString(" ").cut(600).json) }
             s.selection?.let { append("\nSelected text ").append(it.cut((room / 6).coerceAtLeast(1)).json) }
             if (s.partial) append("\nOnly part of the screen could be read.")
+            if (s.hidden > 0) append("\nNotifications left out because they belong to private apps or don't say which app they are from: ${s.hidden}. Say so. Never guess what is in them.")
         }
         val omitted = "\n(Some controls are not listed.)"
         if (header.length + omitted.length > room) return Listing("(Screen omitted)".take(room.coerceAtLeast(0)), masked = true)
@@ -188,6 +191,17 @@ internal object Describe {
         return fresh
     }
 
+    private val countdown = Regex("""\d{1,3}:\d{2}""")
+    private val amount = Regex("""\d+(?:[.,:]\d+)*""")
+    /** The page [now] is the one the brain [saw], except that a countdown or its bar has gone on since. What it said about it was true then. */
+    fun ticked(saw: Seen, now: Seen): Boolean {
+        fun same(a: String, b: String) = a == b || amount.replace(a, "0") == amount.replace(b, "0")
+        return saw.samePage(now) && saw.rows.size == now.rows.size && saw.rows.zip(now.rows).all { (a, b) ->
+            a.looks == b.looks || a.copy(label = "", value = "").looks == b.copy(label = "", value = "").looks && same(a.label, b.label) && same(a.value, b.value) &&
+                (a.kind == Kind.PROGRESS || listOf(a.label, a.value).any { countdown.containsMatchIn(it) })
+        }
+    }
+
     /** Keep substring matching for prose, but never accept part of a number or price. */
     private fun contains(line: String, needle: String): Boolean {
         fun continues(at: Int, direction: Int): Boolean {
@@ -223,13 +237,19 @@ internal object Describe {
     private val wrong = Regex("""(?i)\b(errors?|invalid|incorrect|wrong|fail(ed|ure)?|denied|expired|rejected|declined|unavailable|unable to|required|mandatory|missing|cannot|could not|couldn't|not (yet )?(sent|found|valid|saved)|try again|already (taken|exists|used)|please (enter|select|choose|fill|check|provide|correct|add|pick|complete)|fehler|ungültig|erforderlich|fehlgeschlagen|obligatori[oa]s?|inválid[oa]s?|erreurs?|invalides?|obligatoires?|échoué|errore|verplicht|ongeldig|obrigatóri[oa])\b""")
     private val fine = Regex("""(?i)\b(no|0|zero|without any) (errors?|problems?|failures?|issues?)\b""")
 
+    private fun complains(line: String) = wrong.containsMatchIn(fine.replace(line, " "))
+
     fun complaint(before: Seen, now: Seen): String? {
-        if (now.dialog != null && (now.dialog != before.dialog || before.key != now.key))
-            return veiled(now).let { it.dialog.orEmpty().joinToString(" ").ifBlank { it.title.ifBlank { "A dialog opened." } } }
+        if (now.dialog != null && before.dialog != null && before.key == now.key) {
+            // The same dialog, still open: choosing a day in a calendar changes it too. Only a new line that says what is wrong counts.
+            val said = now.dialog.indices.filter { now.dialog[it] !in before.dialog && complains(now.dialog[it]) }
+            return veiled(now).dialog?.let { lines -> said.mapNotNull(lines::getOrNull).joinToString(" ").ifBlank { null } }
+        }
+        if (now.dialog != null) return veiled(now).let { it.dialog.orEmpty().joinToString(" ").ifBlank { it.title.ifBlank { "A dialog opened." } } }
         if (!before.samePage(now)) return null
         val at = now.rows.indexOfFirst { r ->
             r.kind == Kind.TEXT && !r.secret && r.label.isNotBlank() && r.label.length <= 240 &&
-                wrong.containsMatchIn(fine.replace(r.label, " ")) && before.rows.none { it.label == r.label || it.value == r.label }
+                complains(r.label) && before.rows.none { it.label == r.label || it.value == r.label }
         }
         return if (at < 0) null else veiled(now).rows[at].label
     }

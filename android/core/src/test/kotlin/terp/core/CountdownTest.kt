@@ -1,0 +1,75 @@
+package terp.core
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class CountdownTest {
+    private fun rows(vararg texts: String) = texts.mapIndexed { i, text -> Row(i + 1, Kind.TEXT, text) }
+    private fun runs(a: Array<String>, b: Array<String>, between: Long = 1000, length: Int = 600, since: Long = 3000) =
+        Countdown.runs(Countdown.times(rows(*a)), Countdown.times(rows(*b)), between, length, since)
+
+    @Test fun `a timer that goes down is running`() {
+        assertTrue(runs(arrayOf("10m Timer", "9:57"), arrayOf("10m Timer", "9:56")))
+        assertTrue(runs(arrayOf("+1:00, Add 1 minute", "9:57, 9 minutes 57 seconds remaining"), arrayOf("+1:00, Add 1 minute", "9:56, 9 minutes 56 seconds remaining")))
+        assertTrue(runs(arrayOf("9 minutes 57 seconds"), arrayOf("9 minutes 56 seconds")))
+        assertTrue(runs(arrayOf("٩:٥٧"), arrayOf("٩:٥٦")))
+        assertTrue(runs(arrayOf("9 分 57 秒"), arrayOf("9 分 56 秒")))
+        assertTrue(runs(arrayOf("0:29"), arrayOf("0:28"), length = 30))
+        assertTrue(runs(arrayOf("1:59:58"), arrayOf("1:59:57"), length = 7200))
+    }
+
+    @Test fun `hours, minutes and seconds may stand in boxes of their own`() {
+        assertTrue(runs(arrayOf("Timer", "00", ":", "09", ":", "57", "Pause"), arrayOf("Timer", "00", ":", "09", ":", "56", "Pause")))
+        assertTrue(runs(arrayOf("00", "09", "57"), arrayOf("00", "09", "55"), between = 1600))
+    }
+
+    @Test fun `what stands still is not running`() {
+        assertFalse(runs(arrayOf("10:00", "Start"), arrayOf("10:00", "Start")))
+        assertFalse(runs(arrayOf("9:57", "Resume"), arrayOf("9:57", "Resume")))
+        assertFalse("a time of day never goes down", runs(arrayOf("9:57"), arrayOf("9:58")))
+        assertFalse(runs(arrayOf("9:57 PM"), arrayOf("9:56 PM")))
+    }
+
+    @Test fun `times that stand beside each other are none that goes down`() {
+        val keys = arrayOf("0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "00:10")
+        assertFalse(runs(keys, keys, length = 10, since = 1000))
+        val wheel = arrayOf("Minutes", "4 minutes", "5 minutes", "6 minutes", "Seconds", "29 seconds", "30 seconds", "31 seconds")
+        assertFalse(runs(wheel, wheel, length = 31, since = 1000))
+        assertFalse(runs(arrayOf("10:00", "9:58"), arrayOf("10:00", "9:58"), between = 2000))
+        assertTrue("one of two runs", runs(arrayOf("10:00", "9:58"), arrayOf("10:00", "9:57")))
+    }
+
+    @Test fun `another timer, or one that is too fast, is no proof`() {
+        assertFalse("it started long before", runs(arrayOf("4:12"), arrayOf("4:11")))
+        assertFalse("it is longer", runs(arrayOf("12:12"), arrayOf("12:11")))
+        assertFalse(runs(arrayOf("9:57"), arrayOf("9:50")))
+        assertFalse("too soon to tell", runs(arrayOf("9:57"), arrayOf("9:56"), between = 300))
+    }
+
+    @Test fun `a timer that ran before is not the new one`() {
+        val first = Countdown.times(rows("10m Timer", "5:03", "Pause")); val second = Countdown.times(rows("10m Timer", "5:02", "Pause"))
+        assertTrue(Countdown.near(first, 300))
+        val old = Countdown.others(first, second, at = 1000, betweenMs = 1000)
+        assertEquals(1, old.size)
+        assertTrue("too close to tell", old.single().like(300, now = 3000))
+        assertTrue(old.single().like(300, now = 6900))
+        assertFalse("apart after a while", old.single().like(300, now = 7200))
+        // Asked for at 7.2 s. The old one shows 4:56 then, the new one 5:00.
+        fun after(a: Array<String>, b: Array<String>) = Countdown.runs(Countdown.times(rows(*a)), Countdown.times(rows(*b)), 1000, 300, 2800, 9000, old)
+        assertFalse("only the old one is there", after(arrayOf("4:55"), arrayOf("4:54")))
+        assertTrue("both are there", after(arrayOf("4:55", "4:58"), arrayOf("4:54", "4:57")))
+    }
+
+    @Test fun `a length to choose from and a timer that stands still are no timers that ran before`() {
+        val page = Countdown.times(rows("Boil eggs", "10:00", "Tea", "5:00"))
+        assertTrue(Countdown.near(page, 600))
+        assertTrue(Countdown.others(page, page, 0, 1000).isEmpty())
+        assertFalse("far from it", Countdown.near(Countdown.times(rows("4:12", "12:12")), 600))
+        assertTrue(Countdown.others(Countdown.times(rows("9:57")), Countdown.times(rows("9:56")), 0, 300).isEmpty())
+    }
+
+    @Test fun `a password, a long number and a wrong time are no times`() {
+        assertEquals(emptySet<Int>(), Countdown.times(listOf(Row(1, Kind.FIELD, "Code", value = "9:57", secret = true))))
+        assertEquals(emptySet<Int>(), Countdown.times(rows("2026", "9:75", "1 2 3 4", "")))
+    }
+}
