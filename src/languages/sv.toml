@@ -1,6 +1,9 @@
 # Swedish. The comment at the top of ../languages.toml explains every list, and README.md beside this file what only some languages need.
 
 [sv]
+local_sources = ["i min mejl", "i mina mejl", "i min e-post", "i min inkorg", "i mina anteckningar", "i inkorgen"]
+local_verbs = ["sök", "söka", "leta", "hitta"]
+search_lessons = ["googla hur jag söker {source}", "googla hur man söker {source}"]
 ordinary = ["läsa", "låsa", "bästa"]
 before = ["först", "innan", "dessförinnan"]
 name = "Svenska"

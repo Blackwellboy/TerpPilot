@@ -2,6 +2,7 @@
 # That is why short words are missing on purpose: "ที" also ends "นาที", "ค่า" also ends "ตั้งค่า", "รอ" also stands in "กรอก" and "รอบ".
 
 [th]
+local_sources = ["ในอีเมลของฉัน", "ในโน้ตของฉัน", "ในบันทึกของฉัน", "ในกล่องจดหมายของฉัน"]
 before = ["ก่อน"]
 name = "ไทย"
 english = "Thai"

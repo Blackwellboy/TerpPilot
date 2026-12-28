@@ -7,6 +7,7 @@
 # speaks to the user in the plural, so nobody is a he or a she.
 
 [he]
+local_sources = ["במייל שלי", "בהערות שלי", "בדואר שלי", "בפתקים שלי"]
 before = ["קודם", "לפני כן"]
 name = "עברית"
 english = "Hebrew"
