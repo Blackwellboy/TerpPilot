@@ -2998,11 +2998,11 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         into, some = [os.path.basename(os.path.dirname(b)) for _, b in moves], lambda n: f"{n} file{'s' * (n != 1)}"
         what = [f"move {some(len(moves))} into folders"] * bool(moves) + [f"put {len(out)} in the Recycle Bin"] * bool(out)
         plan = [tidy.counted(into)] * bool(moves) + [f"Recycle Bin {len(out)}, {listed(dict.fromkeys(x for _, x in out))}: " + listed(os.path.basename(p) for p, _ in out)] * bool(out)
-        before = {p: tidy.file_mark(p) for p, _ in moves + out}
+        before = {p: tidy.file_mark(p) for p, _ in out} | {p: tidy.file_mark(p, far=True) for p, _ in moves}
         if not self.host.approve(f"Tidy {folder.name}: {listed(what)}", "\n".join(plan)):
             raise Declined("the user said no, so nothing was moved")
         def unchanged(a, b):
-            return before[a] is not None and not os.path.lexists(b) and before[a] == tidy.file_mark(a)
+            return before[a] is not None and not os.path.lexists(b) and before[a] == tidy.file_mark(a, far=True)
         end = time.perf_counter() + 3
         safe = [(p, why) for p, why in out if not self.halt and tidy.still_spare(p, why, before[p], end)]
         changed, out = len(out) - len(safe), safe

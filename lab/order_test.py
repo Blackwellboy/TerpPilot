@@ -75,4 +75,26 @@ def one_of_them():
     return got == ["Unpacked 1 file into single.", "One file has its old name back; 1 is gone", "One file has its old name back", "Connected. 1 scene", "Moving 1 file"]
 check("one file, one scene, one name: told as one", one_of_them)
 
+def only_in_the_cloud():
+    """OneDrive has "freed up space" on his desktop: those files are sorted like the others, and put back, without being fetched."""
+    import ctypes
+    folder = OUT / "Desktop"; far = [put("Desktop/IMG_20240712.jpg"), put("Desktop/plan.pdf")]; put("Desktop/here.txt"); real = os.scandir
+    s = system.System.__new__(system.System); s.home, s.kept, s.found, s.every, s.halt, s.host = None, dict(done=[]), [], [], False, Fake(said="tidy my desktop", approve=lambda *a: True)
+    s.files, s.save = Fake(dirty=set(), places=dict(desktop=[folder]), where=lambda name: [folder]), lambda: None
+    def cloud(p, how): ctypes.windll.kernel32.SetFileAttributesW(str(p), how)
+    for p in far: cloud(p, 0x1000)
+    os.scandir = lambda d: [Row(e) for e in real(d)] if Path(d) == folder else real(d)
+    try: said = s.do_tidy({"in": "desktop"}, None)
+    finally: os.scandir = real
+    if "stayed" in said: return print("     it said:", said)
+    sorted_ = sorted(str(p.relative_to(folder)) for p in folder.rglob("*.*")); back = s.do_put_back({}, None)
+    def later(change):              # what happens to one of them while the question stands there
+        p = put("Desktop/late.pdf", b"one"); cloud(p, 0x1000); os.utime(p, (OLD, OLD)); before = tidy.file_mark(p, far=True), tidy.file_mark(p, far=True); time.sleep(.02); change(p)
+        return before[0] and before[0] == before[1] != tidy.file_mark(p, far=True)
+    def swapped(p): p.unlink(); put("Desktop/late.pdf", b"two"); cloud(p, 0x1000)
+    def inside(p): put("Desktop/late.pdf", b"two"); cloud(p, 0x1000)               # the same file, size and date, and other words in it
+    if not (later(swapped) and later(inside) and later(lambda p: cloud(p, 0x80))): return print("     a change was not seen")
+    return "3 files sorted" in said and sorted_ == ["Documents\\here.txt", "Documents\\plan.pdf", "Pictures\\IMG_20240712.jpg"] and back == "Put back 3 files." and all(p.exists() for p in far) and not any(map(tidy.file_mark, far))
+check("files that are only in the cloud are sorted after his yes, and nothing of them goes to the bin", only_in_the_cloud)
+
 shutil.rmtree(OUT, True); print(f"{sum(good)}/{len(good)}"); sys.exit(not all(good))

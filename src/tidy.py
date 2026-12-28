@@ -344,12 +344,31 @@ def alike(a, b, end=float("inf")):
     return False
 
 
-def file_mark(path):
-    """Identify the file that was offered for cleanup, including a replacement at the same path."""
+def noted(path):
+    """When Windows last wrote down any change to this file, also one that kept its size and its date. Asking does not fetch a file from the cloud."""
+    k, times = c.WinDLL("kernel32"), (c.c_longlong * 5)()
+    k.CreateFileW.restype, k.CreateFileW.argtypes = P, [w.LPCWSTR, w.DWORD, w.DWORD, P, w.DWORD, w.DWORD, P]
+    h = k.CreateFileW(copies.long(os.path.abspath(path)), 0x80, 7, None, 3, 0x02200000, None)        # its attributes, and of a link the link itself
+    if h == P(-1).value:
+        return 0
+    try:
+        return times[3] if k.GetFileInformationByHandleEx(P(h), 0, c.byref(times), c.sizeof(times)) else 0
+    finally:
+        k.CloseHandle(P(h))
+
+
+def file_mark(path, far=False):
+    """Identify the file that was offered for cleanup, including a replacement at the same path.
+    far: also one that is only in the cloud. It moves without being fetched, and has to be untouched in every way since then. What goes into the bin has to be here, so that it can be read first."""
     try:
         s = os.stat(path, follow_symlinks=False)
-        if stat.S_ISREG(s.st_mode) and not getattr(s, "st_file_attributes", 0) & 0x401400:
-            return s.st_size, s.st_mtime_ns, s.st_dev, s.st_ino
+        kind = getattr(s, "st_file_attributes", 0)
+        if stat.S_ISREG(s.st_mode) and not kind & 0x400:
+            mark = s.st_size, s.st_mtime_ns, s.st_dev, s.st_ino
+            if not kind & 0x401000:
+                return mark
+            if far and (when := noted(path)):
+                return *mark, when
     except OSError:
         pass
 
