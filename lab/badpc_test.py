@@ -474,6 +474,42 @@ def record_edits():
               acts == expected and (change in ("", "cleared") or r["status"] == "unproven"), p.log)
 
 
+    # A previous record can leave its own dropdown choice in the editor.
+    for change in ("stable", "no options", "wrong value", "wrong name", "account", "old mismatch",
+                   "both selected", "wrong group", "prefix", "same method stale name", "same method both selected"):
+        p = pc = PC(16, restless=False)
+        listing = Control("List", "Orders")
+        first = Control("ListItem", "Amber, Ground, 8", inside=listing, selected=True)
+        other = Control("ListItem", "Blue, Air, 1", inside=listing, selected=False)
+        if change.startswith("same method"):
+            first.is_["label"] = "Amber, Air, 8"
+        name = Control("Edit", "Name", value="Amber")
+        method = Control("ComboBox", "Account" if change == "account" else "Method",
+                         value="Pickup" if change == "old mismatch" else "Ground",
+                         options=[] if change == "no options" else ["Air", "Ground", "Pickup"])
+        field = Control("Edit", "Units", value="8")
+        if change.startswith("same method"):
+            method.is_["value"] = "Air"
+        win = Win("Shipping", listing, first, other, name, method, field)
+        def load_row():
+            first.is_["selected"] = change.endswith("both selected")
+            other.is_["selected"] = True
+            name.is_["value"] = "Amber" if change in ("wrong name", "same method stale name") else "Blue"
+            method.is_["value"] = {"wrong value": "Pickup", "prefix": "Airline"}.get(change, "Air")
+            if change == "wrong group":
+                listing.is_["label"] = "Other orders"
+            field.is_["value"] = "1"
+        other.on = load_row
+        def select(m, text):
+            if m.turn > 1:
+                return [dict(do="fail", say="Stopped")]
+            return [click(m.id(other.label)), put(m.id("Units"), "3"), dict(do="look")]
+        job(p, "Change Blue to three units", p.open(win), select)
+        check("loaded another record: " + change,
+              [t[2] for t in p.log if t[1] in ("set_value", "click")] ==
+              [other.label] + (["Units"] if change in ("stable", "no options") else []), p.log)
+
+
 def save_edits():
     global pc
     for fault in ("", "reset", "error", "account", "selector", "footer", "radio", "owner", "client"):

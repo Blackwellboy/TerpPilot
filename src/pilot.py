@@ -1036,6 +1036,13 @@ def selected_record(window, previous, index, meant):
     if owner is None or panel is None:
         return False
     section = context()
+    def selection():
+        return [i for i, r in window.rows.items() if r["role"] == "ListItem" and r.get("selected")
+                and r.get("parent_index") == item.get("parent_index")]
+    prior = selection()
+    old = window.rows[prior[0]] if len(prior) == 1 else {}
+    names = {i: (identity(r), r.get("value")) for i, r in window.rows.items()
+             if i > picked and r["role"] == "Edit" and r.get("value") and not r.get("is_password")}
     selectors = {i: (identity(r), r.get("value"), r.get("options") or getattr(window, "options", {}).get(i) or ())
                  for i, r in window.rows.items() if r["role"] == "ComboBox" and r.get("value")}
     # The first record can populate an empty editor that had a default
@@ -1044,15 +1051,46 @@ def selected_record(window, previous, index, meant):
               and not r.get("value") and not r.get("is_password")}
     window.read()
     current = window.rows.get(picked) or {}
+    if selection() != [picked] or len(prior) > 1:
+        return False
+    # A selected row can change before the detail form finishes loading.
+    # If a field identified the previous row, require its new identity
+    # even when both records have the same dropdown value.
+    if old and prior != [picked]:
+        for j, (original_field, before) in names.items():
+            if before == (old.get("label") or "").partition(",")[0].strip():
+                fresh = window.rows.get(j) or {}
+                if (identity(fresh) != original_field
+                        or fresh.get("value") != item["label"].partition(",")[0].strip()):
+                    return False
+
+    def displays(record, name, choice):
+        # A second record can replace the first record's dropdown value.
+        # Both summaries must independently identify the corresponding pair.
+        parts = [s.strip() for s in (record.get("label") or "").split(",")]
+        return bool(name and choice and parts[:2] == [name, choice])
+
     def same_selector(i, key, value, options):
         row = window.rows.get(i) or {}
         if identity(row) != key:
             return False
         if row.get("value") == value:
             return True
-        if (not options or value != options[0] or row.get("value") not in options
-                or (row.get("options") or getattr(window, "options", {}).get(i)) != options
-                or re.search(r"(?i)\b(account|profile|workspace|user|organization|tenant)\b", row.get("label") or "")):
+        if (re.search(r"(?i)\b(account|profile|workspace|user|organization|tenant)\b", row.get("label") or "")
+                or (row.get("options") or getattr(window, "options", {}).get(i) or ()) != options):
+            return False
+        if prior:
+            former = window.rows.get(prior[0]) or {}
+            if (not old or prior == [picked] or identity(former) != identity(old)
+                    or twins(window, former) != prior or options and row.get("value") not in options):
+                return False
+            for j, (original_field, before) in names.items():
+                fresh = window.rows.get(j) or {}
+                if (j < i and identity(fresh) == original_field and before != fresh.get("value")
+                        and displays(old, before, value) and displays(current, fresh.get("value"), row.get("value"))):
+                    return True
+            return False
+        if not options or value != options[0] or row.get("value") not in options:
             return False
         for j, original_field in blanks.items():
             if j < i and j in window.rows and identity(window.rows[j]) == original_field:
