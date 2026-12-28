@@ -520,7 +520,21 @@ class RoundNineWordsTest(private val name: String, private val wanted: Boolean, 
                 let's forget it
                 forget the whole thing
             """
+            table("stops the work", true, over) { Later.kind(it) == Later.Kind.STOP }
+            table("ends the open question", true, over) { Later.kind(it) == Later.Kind.STOP || Trust.answer(it) == false }
             table("is never a yes", false, "$over    yes, forget it\n                ok, forget about it then") { Trust.answer(it) == true }
+            table("does not stop", false, """
+                forget it, call Mia instead
+                forget the milk, add bread
+                forget my gate code
+                forget what I told you about Mia
+                don't forget it
+                don't forget the milk
+                don't forget to call Mia
+                I forgot it
+                Mia forgot it
+                write that I will never forget it
+            """) { Later.kind(it) == Later.Kind.STOP }
             table("keeps the note without a question", true, """
                 don't forget that Mia likes tulips
                 dont forget Mia likes tulips

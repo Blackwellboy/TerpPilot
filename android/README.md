@@ -63,6 +63,12 @@ For a press like "press Send", the question names the recipient, the app and the
 
 What reads and touches a real phone, and shows you the question, is the app's part. In the tests a pretend phone takes its place.
 
+## While it works
+
+Say "wait" to pause, "go on" to continue or "stop" to end the request. A correction such as "no, the other one" drops the steps still waiting. It can't undo a press that already happened, and nothing said this way counts as a yes.
+
+If your request only asks something about the screen, such as "What does this button do?", nothing is pressed or changed. "Read the whole page" also lets it scroll.
+
 ## The files
 
 | File in `core/src/main/kotlin/terp/core/` | |
@@ -80,6 +86,7 @@ What reads and touches a real phone, and shows you the question, is the app's pa
 | `ReflexLanguages.kt`, `ReflexAmounts.kt`, `ReflexNumbers.kt` | The same in German, Spanish, French, Portuguese and Italian |
 | `ReflexWords.kt`, `ReflexWordsTable.kt` | And in 15 more languages |
 | `Pilot.kt` | Works through a request. Start here for the longer ones |
+| `Later.kt`, `Asks.kt` | What you say while it works, and requests that only ask something |
 | `Describe.kt`, `Secrets.kt` | The screen as a list for the model, what counts as proof, and which words mean a secret |
 | `Prompts.kt`, `Steps.kt` | What the model is told, and reading its steps while it is still writing |
 | `Brain.kt`, `Job.kt` | What a model has to be able to do. How a request can end, and what happens on the way |
@@ -100,7 +107,7 @@ It looks for private words, builds `core` and runs its tests. The first run down
 
 ## What comes next
 
-1. The rest of `core/`, a part at a time: "wait" and "no, the other one" while it works, private apps and history, connecting a model, more answers without one, and the conversation itself.
+1. The rest of `core/`, a part at a time: private apps and history, connecting a model, more answers without one, and the conversation itself.
 2. The app itself, once it has proved itself on a real phone.
 
 Google Play doesn't allow an app that plans and acts by itself through Accessibility. So it will be an APK to download here.

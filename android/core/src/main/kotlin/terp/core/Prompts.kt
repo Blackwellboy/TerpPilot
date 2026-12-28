@@ -10,6 +10,7 @@ object Prompts {
         Never guess a choice from position or focus. If the requested app cannot be found, use fail and stay where you are.
         Work in the app in front unless the goal needs another. If a screen is private do not try to see or use it.
         After a page change or a list reorders, look again before using another id. Never repeat a step just because proof is missing.
+        If the goal only asks what the screen says or means, touch nothing and answer.
         Write only the steps needed. The phone asks before consequential actions. Respect "don't send" and similar limits.
         {"do":"click","id":5}
         {"do":"hold","id":5}

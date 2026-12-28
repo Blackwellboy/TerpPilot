@@ -6,6 +6,8 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ChannelResult
+import kotlinx.coroutines.selects.select
 import kotlinx.serialization.json.*
 
 /** One spoken or typed request. Only this code can act, ask for approval or verify a result. */
@@ -35,9 +37,23 @@ class Pilot(
     private var edits = mutableListOf<Edit>()
     private var serviceUndo = false
     internal var silenceMs = 90_000L
+    internal var pauseMs = 180_000L
+    @Volatile private var later: Later? = null
     /** The untranslated English result of the last run, so conversation memory for models stays English. */
     @Volatile internal var englishSay: String = ""
         private set
+
+    /** What the user says or types while a request runs. It can stop, hold or change what comes next, but never approve anything.
+     * false: it was not taken, so tell them. Safe from any thread. */
+    fun hear(words: String): Boolean {
+        if (running.get() == null) return false
+        if (Later.kind(words) != Later.Kind.STOP) return later?.add(words) == true
+        halt()
+        return true
+    }
+
+    /** What the user added to the last request in words of their own. */
+    val added: List<String> get() = later?.added.orEmpty()
 
     /** [talk] is oldest first. Cancelling this job never cancels the caller's session. */
     suspend fun run(goal: String, talk: List<String> = emptyList()): Outcome = supervisorScope {
@@ -54,14 +70,24 @@ class Pilot(
             englishSay = line.toString()
             return@supervisorScope Outcome(Status.FAIL, says(line), english = line.toString())
         }
+        later = request.later
         try {
-            job.await()
+            finishRun(request, job.await())
         } catch (e: CancellationException) {
             ensureActive()
-            request.finish(Status.STOPPED, "", "", "")
+            finishRun(request, request.finish(Status.STOPPED, "", "", ""))
         } finally {
             running.compareAndSet(job, null)
         }
+    }
+
+    private fun finishRun(request: Request, outcome: Outcome): Outcome {
+        val done = request.later.end(outcome, says)
+        request.later.leftover?.let { tail ->
+            if (done.localOnly) return done.copy(english = (outcome.english + " " + tail).trim())
+            englishSay = (englishSay + " " + tail.toString()).trim()
+        }
+        return done
     }
 
     fun halt() {
@@ -95,7 +121,8 @@ class Pilot(
 
     private inner class Request(val goal: String, talk: List<String>) {
         val recent = talk.takeLast(8).filterNot(::containsSecret).map { it.cut(400) }
-        val spoken = (recent.filter { it.startsWith("user:") }.map { it.removePrefix("user:") } + goal).joinToString("\n")
+        val later = Later(goal)
+        fun spoken(step: Step) = later.spoken(recent.filter { it.startsWith("user:") }.map { it.removePrefix("user:") }, step)
         val known = linkedSetOf<String>().apply { addAll(recent) }
         /** What the phone was asked to do, for the brain. The lines say what came of it. */
         val performed = mutableListOf<String>()
@@ -121,6 +148,8 @@ class Pilot(
         var before: Seen? = null
         var complaint: String? = null
         var lastPress: Pair<Step, Seen>? = null
+        /** All a brain may do if the user only asks. Null for any other request. */
+        val allowed get() = Asks.steps(later.all)
         var repairs = 0
         var failedProof = false
         /** The screen changed while a question waited, so a second one was asked. What the brain says about it at the end can be out of date. */
@@ -131,13 +160,15 @@ class Pilot(
         val folder = folderRequest.matchEntire(request)?.groupValues?.get(1)?.let(::folderName)
         var filledForm: FilledForm? = null
         var declinedForm: Line? = null
+        var held = ""
+        var turns = 0
         /** The question behind the yes that was given last, until the next step. */
         var agreed: Question? = null
         private val epoch = stops.get()
 
         fun finish(status: Status, say: String, aloud: String = say, english: String = say): Outcome {
             if (status == Status.STOPPED) stops.incrementAndGet()
-            if (status == Status.ASK && Gate.numberName(goal) != null) numberQuestionEpoch = epoch
+            if (status == Status.ASK && later.all.any { Gate.numberName(it) != null }) numberQuestionEpoch = epoch
             englishSay = english
             return Outcome(status, say, aloud, shownLines.toList(), reversible, now() - began, usedModel, english = english)
         }
@@ -150,7 +181,8 @@ class Pilot(
         suspend fun start(): Outcome = try {
             if (goal.isBlank()) finish(Status.ASK, Line(Line.Key.WHAT_TO_DO))
             else {
-                val outcome = local() ?: plan()
+                var outcome = settle { local() ?: plan() }
+                while (outcome == null) outcome = settle { plan() }
                 if (usedFiles && outcome.status == Status.DONE) checkFiles()
                 outcome
             }
@@ -184,6 +216,36 @@ class Pilot(
             val done = if (englishLines.isEmpty()) null else Line(Line.Key.DECLINED_STOPPED)
             val shown = listOfNotNull(done?.let(says), line?.let(says) ?: text).joinToString(" ")
             return finish(Status.ERROR, shown, english = listOfNotNull(done, line ?: text).joinToString(" "))
+        }
+
+        /** Nothing if the user has said something since that this work does not know. Then it is planned again, with what was done. */
+        suspend fun settle(work: suspend () -> Outcome): Outcome? {
+            try {
+                val outcome = work()
+                // Without a brain nobody can use the words. What was done still counts.
+                if (outcome.localOnly || outcome.status == Status.UNPROVEN || later.close() ||
+                    !usedModel && withTimeoutOrNull(silenceMs) { brain() } == null) return outcome
+            } catch (_: Later.Heard) {
+                if (!usedModel && later.skipped()) throw Declined("")
+            }
+            return null
+        }
+
+        /** Wait here if the user said so. Never go on with a plan that does not know their last words. true: the step has to start again. */
+        suspend fun heed(): Boolean {
+            val waited = later.paused
+            if (waited) {
+                emit(Event.Said(says(Line(Line.Key.WAITING_GO_ON))))
+                if (!later.rest(pauseMs)) {
+                    declinedForm = Line(if (englishLines.isEmpty()) Line.Key.WAITED_STOPPED else Line.Key.WAITED_STOPPED_EARLIER)
+                    throw Declined("")
+                }
+            }
+            if (!waited && !later.fresh) return false
+            approved = false
+            // The screen may be another one after a wait, so a plan is made again.
+            if (usedModel || later.fresh) throw Later.Heard()
+            return true
         }
 
         suspend fun local(): Outcome? {
@@ -281,10 +343,13 @@ class Pilot(
                     emit(Event.Numbers(rows.map { it.box }))
                     return finish(Status.ASK, Line(Line.Key.WHICH_NUMBER))
                 }
-                is Move.Do -> {
+                is Move.Do -> try {
                     for (step in move.steps) act(step)
                     val moveLine = move.line
                     if (moveLine != null) addResult(moveLine) else if (move.said.isNotBlank()) addRawResult(move.said)
+                } catch (e: Later.Heard) {
+                    if (!later.skipped()) throw e
+                    addResult(Line(Line.Key.SKIPPED))
                 }
             }
             return localResult()
@@ -440,7 +505,12 @@ class Pilot(
             // A polite wrapper can add a proof requirement, never trigger a local press.
             val words = request.trimEnd('.', '!', '?', ',', ' ').replace(folderCourtesy, "")
             val destination = folderRequest.matchEntire(words) ?: folderView.matchEntire(words) ?: return null
-            return folderName(destination.groupValues[1])
+            val first = folderName(destination.groupValues[1]) ?: return null
+            // "No, Downloads": the last folder they named counts.
+            return later.all.drop(1).asReversed().firstNotNullOfOrNull { said ->
+                val spoken = " " + Words.joined(said) + " "
+                folders.filterValues { names -> names.any { " " + Words.joined(it) + " " in spoken } }.keys.singleOrNull()
+            } ?: first
         }
 
         suspend fun checkFiles() {
@@ -473,7 +543,7 @@ class Pilot(
             try {
                 emit(hold)
                 currentCoroutineContext().ensureActive()
-                if (!ask(hold)) throw Declined(canonical)
+                if (!later.answer { ask(hold) }) throw Declined(canonical)
             } finally { emit(Event.Released) }
             currentCoroutineContext().ensureActive()
         }
@@ -506,14 +576,14 @@ class Pilot(
             val context = known.joinToString("\n")
             if (s == null) {
                 if (usedModel) throw Trouble(Line(Line.Key.OPEN_READABLE_SCREEN))
-                if (step.act == "go") return@runInterruptible Gate.addressPrompt(step.need("url"), spoken, context)?.let { Question(it) }
+                if (step.act == "go") return@runInterruptible Gate.addressPrompt(step.need("url"), spoken(step), context)?.let { Question(it) }
                 return@runInterruptible (Gate.gravePrompt(step) ?: ReflexApps.questionPrompt(step))?.let { Question(it) }
             }
             fun risk(action: Step): Gate.Prompt? {
-                Gate.ruledOutLine(action, s, goal)?.let { throw Blocked(it) }
-                if (Gate.needsField(action, s, goal, recent, numberQuestionEpoch != stops.get())) throw NeedField(
+                Gate.ruledOutLine(action, s, later.request)?.let { throw Blocked(it) }
+                if (Gate.needsField(action, s, goal, recent, numberQuestionEpoch != stops.get(), later.added)) throw NeedField(
                     Line(if (Gate.numberName(goal)?.let { Gate.volumeChoice(s, it) } == true) Line.Key.CLARIFY_VOLUME else Line.Key.NEED_FIELD))
-                return Gate.riskPrompt(action, s, typed, spoken, context, written)
+                return Gate.riskPrompt(action, s, typed, spoken(action), context, written)
             }
             val raw = risk(step) ?: ReflexApps.questionPrompt(step)
             val page = w.seen
@@ -644,6 +714,11 @@ class Pilot(
         suspend fun act(step: Step, restoring: Boolean = false, latePress: ((Seen) -> Boolean)? = null) {
             currentCoroutineContext().ensureActive()
             if (usedModel || step.act != "app") validate(step)
+            if (!restoring) {
+                held = step.told(shown?.row(step.id)?.label)
+                heed()
+            }
+            if (usedModel && allowed?.contains(step.act) == false) throw Trouble(Asks.REFUSED_LINE)
             if (step.act == "undo" && !restoring) {
                 undo()
                 return
@@ -720,6 +795,7 @@ class Pilot(
                 row = page?.row(if (atCursor) page.focus else row?.id)
                 box = row?.box
             }
+            if (!restoring && heed()) return act(step, false, latePress)
             if (box != null && step.act != "mark") {
                 val since = now()
                 emit(Event.Touch(box))
@@ -812,6 +888,7 @@ class Pilot(
             performed.add(stepLine.toString())
             englishLines.add(came.english)
             shownLines.add(came.shown(says))
+            held = ""
             emit(Event.Did(came.shown(says), true, now() - started, step.act))
             if (privateList) throw LocalReply(Status.ANSWER, privateText.shown(says), privateText.english)
             val directPress = !usedModel && !approved && !restoring && step.act == "click" && !write
@@ -825,7 +902,8 @@ class Pilot(
                 val after = try { look().seen } catch (_: Trouble) { throw Unsure(uncertainLine) }
                 if (write && !restoring) recordEdit(step, row, page, after)
                 else if (step.act != "scroll") typed = null
-                complaint = after?.let { Describe.complaint(page, it) }
+                // Someone who only asks may scroll an article about something that failed.
+                complaint = after?.takeIf { !usedModel || allowed == null }?.let { Describe.complaint(page, it) }
                 complaint?.let {
                     // A named press can end at a picker. Never infer a selection, or continue a plan.
                     if (directPress && after != null && openedDialog(page, after)) {
@@ -897,6 +975,11 @@ class Pilot(
 
         fun prompt() = buildString {
             append("Goal ").append(goal.json)
+            val more = later.all.drop(1)
+            if (more.isNotEmpty()) {
+                append("\nThe user said this while you worked. It is part of the goal and the newest counts most ").append(more.joinToString { it.json })
+                if (held.isNotEmpty()) append("\nPlanned before that but not done ").append(held.json)
+            }
             if (recent.isNotEmpty()) append("\nRecent talk ").append(recent.joinToString { it.json })
             val facts = services.facts()
             known.add(facts)
@@ -912,7 +995,7 @@ class Pilot(
             ids = emptySet()
             val page = w.seen ?: return "No readable screen. Do not try to see a private screen."
             known.add(page.known())
-            val listing = Describe.list(page, goal, model.room)
+            val listing = Describe.list(page, later.request, model.room)
             ids = listing.ids
             if (wantPhoto && model.sees && !listing.masked && page.rows.none { it.secret } && !page.partial) {
                 picture = w.screen?.picture()?.copyOf()
@@ -937,11 +1020,13 @@ class Pilot(
             var previous = ""
             var see = false
             repeat(12) { turn ->
+                if (turns++ >= later.turns) return unproven()
                 if (turn > 0) emit(Event.Thinking)
                 val text = view(planner, see)
                 val update = if (planner.near && turn > 0) Describe.changes(previous, text) ?: text else text
                 previous = text
-                val question = runInterruptible { prompt() } + problem + "\n" + update
+                later.read()
+                val question = runInterruptible { prompt() } + allowed?.let(Asks::rule).orEmpty() + problem + "\n" + update
                 problem = ""
                 see = false
                 try {
@@ -953,12 +1038,13 @@ class Pilot(
                         "ask" -> return finish(Status.ASK, end.need("say"))
                         "fail" -> return if (end.say.isBlank()) finish(Status.FAIL, Line(Line.Key.COULD_NOT_DO)) else finish(Status.FAIL, end.say)
                         "answer", "think" -> {
-                            if (failedProof || before != null && (!Words.wantsWords(goal) || complaint != null || lastPress != null))
+                            if (failedProof || before != null && (allowed == null && !Words.wantsWords(goal) || complaint != null || lastPress != null))
                                 throw Trouble(Line(Line.Key.CHECK_WITH_DONE))
                             if (end.act == "think") return think(end.need("needs"))
                             return finish(Status.ANSWER, end.need("say"))
                         }
                         "done" -> {
+                            if (allowed != null) throw Trouble(Asks.REFUSED_LINE)
                             if (!proof(end)) {
                                 failedProof = true
                                 throw Trouble(Line(Line.Key.CHECKS_NO_RESULT))
@@ -990,6 +1076,7 @@ class Pilot(
         }
 
         fun unproven(): Outcome {
+            if (allowed != null) return finish(Status.FAIL, Asks.NO_ANSWER_LINE)
             val c = complaint
             return if (c == null) finish(Status.UNPROVEN, uncertainLine)
                 else finish(Status.UNPROVEN, Line(Line.Key.UNCERTAIN_SCREEN_SAYS, complaintArg(c, 200)))
@@ -1007,7 +1094,7 @@ class Pilot(
                     if (englishLines.size >= 60) throw Unsure(Line(Line.Key.TOO_MANY_STEPS))
                 }
             }
-            stream(planner, question, picture) { chunk ->
+            stream(planner, question, picture, later.bell) { chunk ->
                 if (ending == null) {
                     reader.add(chunk)
                     drain()
@@ -1015,6 +1102,7 @@ class Pilot(
             }
             reader.end()
             drain()
+            if (later.fresh) throw Later.Heard()
             return ending ?: throw Trouble(Line(Line.Key.FINISH_ONE_ENDING))
         }
 
@@ -1048,7 +1136,7 @@ class Pilot(
             val screen = if (needs == "nothing") "" else "\n" + view(model, needs == "picture")
             val answer = StringBuilder()
             var start = 0
-            stream(model, runInterruptible { prompt() } + screen, picture.takeUnless { needs == "nothing" }) { chunk ->
+            stream(model, runInterruptible { prompt() } + screen, picture.takeUnless { needs == "nothing" }, later.bell) { chunk ->
                 answer.append(chunk)
                 while (true) {
                     val stop = sentence.find(answer, start)?.range?.last ?: break
@@ -1063,7 +1151,7 @@ class Pilot(
     }
 
     /** Consume on the pilot's coroutine. A slow approval never holds up reading the reply. */
-    private suspend fun stream(model: Brain, text: String, image: ByteArray?, consume: suspend (String) -> Unit) =
+    private suspend fun stream(model: Brain, text: String, image: ByteArray?, bell: Job, consume: suspend (String) -> Unit) =
         coroutineScope {
             val pieces = Channel<String>(Channel.UNLIMITED)
             val writer = launch {
@@ -1084,7 +1172,12 @@ class Pilot(
             }
             try {
                 while (true) {
-                    val next = withTimeoutOrNull(silenceMs) { pieces.receiveCatching() } ?: throw Down(silentLine)
+                    val next = withTimeoutOrNull(silenceMs) {
+                        select<ChannelResult<String>> {
+                            bell.onJoin { throw Later.Heard() }
+                            pieces.onReceiveCatching { it }
+                        }
+                    } ?: throw Down(silentLine)
                     next.exceptionOrNull()?.let { throw it }
                     consume(next.getOrNull() ?: break)
                 }

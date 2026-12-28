@@ -46,7 +46,7 @@ data class Line(val key: Template, val args: List<Any> = emptyList()) {
         SOMETHING_WENT_WRONG("Something went wrong. Please check the phone."),
         STOPPED("Stopped."),
 
-        // Pilot
+        // Pilot, Later and Asks
         BUSY("I am still working on the last request."),
         NO_SIGN_IN_PAGE("I cannot read a page with sign-in details."),
         UNLOCK_FIRST("Unlock the phone first."),
@@ -56,6 +56,9 @@ data class Line(val key: Template, val args: List<Any> = emptyList()) {
         UNPROVEN_CHECK("%1\$s Please check the screen.", "s"),
         COULD_NOT_DO("I could not do that."),
         LOST_CONNECTION("I lost the connection. Please try again."),
+        WAITING_GO_ON("I am waiting. Say “go on” when you are ready."),
+        WAITED_STOPPED("I waited a while and stopped there."),
+        WAITED_STOPPED_EARLIER("I waited a while and stopped there. What I did before that stays."),
         NUMBER_NOT_SHOWN("I did not show that number."),
         NUMBERS_CHANGED("Those numbers no longer match the screen."),
         UNCLEAR_LIST("I could not tell which list you meant."),
@@ -63,6 +66,7 @@ data class Line(val key: Template, val args: List<Any> = emptyList()) {
         CANNOT_READ_SCREEN("I cannot read this screen."),
         NO_CONTROLS_TO_NUMBER("I could not find controls to number here."),
         WHICH_NUMBER("Which number?"),
+        SKIPPED("I skipped that."),
         LIST_KEPT_CHANGING("The list kept changing."),
         UNCLEAR_ITEM("I could not tell which item you meant."),
         ITEM_ALREADY_SELECTED("That item is already selected."),
@@ -118,6 +122,9 @@ data class Line(val key: Template, val args: List<Any> = emptyList()) {
         UNCERTAIN("I could not confirm that it worked."),
         UNCERTAIN_SCREEN_SAYS("I could not confirm that it worked. The screen says “%1\$s”.", "s"),
         BRAIN_SILENT("The brain stopped answering. Please try again."),
+        ASKS_REFUSED("This goal only asks, so nothing was pressed or changed. Answer from the screen or use fail."),
+        ASKS_NO_ANSWER("I could not answer that from this screen. I did not press anything."),
+        DID_NOT_GET_TO("I did not get to %1\$s.", "s"),
         QUOTED("“%1\$s”", "s"),
         AND_PAIR("%1\$s and %2\$s", "ss"),
         OR_PAIR("%1\$s or %2\$s", "ss"),

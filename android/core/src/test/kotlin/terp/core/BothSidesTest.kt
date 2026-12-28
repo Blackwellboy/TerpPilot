@@ -1,6 +1,8 @@
 package terp.core
 
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -64,6 +66,27 @@ class BothSidesTest {
         override fun fresh() {}
     }
 
+    /** Runs [goal]. The user says [words] before the first step, and then the brain writes [plan]. */
+    private suspend fun corrected(phone: FakePhone, goal: String, words: String, plan: String, holds: MutableList<Event.Hold> = mutableListOf()): Outcome {
+        lateinit var pilot: Pilot
+        val brain = Replies({ assertTrue(words, pilot.hear(words)); awaitCancellation() }, { plan })
+        pilot = Pilot(phone, phone, { brain }, { null }, { holds += it; true })
+        return withTimeout(5000) { pilot.run(goal) }
+    }
+
+    @Test fun `a number or a field that is corrected on the way counts, and nothing else does`() = runBlocking {
+        val goal = "Please set Music volume to 40"
+        for ((words, id, value, fine) in listOf(
+            listOf("no, 30", 1, 30, true), listOf("no, make that thirty", 1, 30, true), listOf("sorry, the Voice volume.", 2, 40, true),
+            listOf("and set the Voice volume to 25", 2, 25, true), listOf("no, 30", 2, 30, false), listOf("no, 30", 1, 35, false),
+            listOf("quickly please", 1, 40, true), listOf("quickly please", 2, 40, false), listOf("no, a volume of 30", 2, 30, false))) {
+            val phone = FakePhone(levels)
+            val result = corrected(phone, goal, words as String, set(id as Int, value as Int) + done(id, value))
+            assertEquals("$words $id $value", if (fine as Boolean) Status.DONE else Status.ASK, result.status)
+            assertEquals("$words $id $value", if (fine) 1 else 0, phone.did.size)
+        }
+    }
+
     @Test fun `the answer to a question about a number is known in the session's own words`() = runBlocking {
         suspend fun ask(goal: String, question: String, id: Int): Status {
             val phone = FakePhone(levels)
@@ -77,6 +100,14 @@ class BothSidesTest {
         assertEquals(Status.DONE, ask("Voice volume 40", own, 2))
         assertEquals(Status.ASK, ask("Voice volume 40", own, 1))
         assertEquals(Status.ASK, ask("Voice volume 30", own, 2))
+    }
+
+    @Test fun `not to change something counts when it is said on the way as well`() = runBlocking {
+        val phone = FakePhone(levels)
+        assertEquals(Status.FAIL, corrected(phone, "Adjust the levels", "don't change Voice volume", set(2, 40) + done(2, 40)).status)
+        assertTrue(phone.did.isEmpty())
+        val line = Gate.ruledOutLine(Step("do" to "set", "id" to 1, "value" to "40"), phone, "Set Voice volume to 40, don't change Music volume . quickly please")
+        assertEquals(Line(Line.Key.RULED_OUT_CHANGE), line)
     }
 
     @Test fun `a draft can be begun, and nothing about sending gets easier`() {
@@ -103,6 +134,20 @@ class BothSidesTest {
         }
         assertEquals("refused", press("Open Mia's contact but don't send a message", "Message"))
         assertEquals("refused", press("Draft a message to Mia but don't text her", "Text"))
+    }
+
+    @Test fun `a draft is only sent when the user says so, also on the way, and then it still asks`() = runBlocking {
+        val send = """{"do":"click","id":2}{"do":"done","expect":[{"shows":"Sent"}],"say":"Sent."}"""
+        for ((words, asked) in listOf("send it" to 1, "okay, send it now" to 1, "a bit shorter" to 0, "don't send it" to 0)) {
+            val phone = FakePhone(listOf(Row(1, Kind.AREA, "Message", "Hello"), Row(2, Kind.BUTTON, "Send"), Row(3, Kind.TEXT, "To: Mia")))
+            phone.onPress = { rows += Row(5, Kind.TEXT, "Sent") }
+            val holds = mutableListOf<Event.Hold>()
+            corrected(phone, "Draft a greeting to Mia", words, send, holds)
+            assertEquals(words, asked, holds.size)
+            assertEquals(words, asked, phone.did.count { it == "press Send" })
+        }
+        val tab = FakePhone(listOf(Row(1, Kind.TAB, "Messages")))
+        assertNull(Gate.ruledOut(click, tab, "Draft a greeting to Mia"))
     }
 
     @Test fun `a page that never stands still can be used, but only what was checked is touched`() = runBlocking {

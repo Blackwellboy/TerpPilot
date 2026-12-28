@@ -1052,11 +1052,21 @@ object Gate {
     }
 
     private val level = Regex("""[+-]?\d+(?:[.,]\d+)?""")
+    private val sentenceEnd = Regex("""[,.;:!?]+(?= |$)""")
     private fun bare(value: String?) = value?.trim()?.removeSuffix("%")?.trimEnd()?.replace(',', '.')
 
+    /** The numbers that are said there, also in words: "no, make that seven". */
+    private fun amounts(text: String): Set<String?> {
+        val parts = text.trim().split(" ")
+        return level.findAll(text).map { bare(it.value) }.toSet() + parts.indices.flatMap { i ->
+            (1..minOf(4, parts.size - i)).mapNotNull { n -> spokenInt(parts.subList(i, i + n).joinToString(" "))?.toString() }
+        }
+    }
+
     /** A yes or no cannot say which field is meant, so that is asked for in words.
-     * [recent] is earlier talk, which can hold other, cancelled requests. */
-    internal fun needsField(step: Step, s: Screen, goal: String, recent: List<String>, stopped: Boolean): Boolean {
+     * [recent] is earlier talk, which can hold other, cancelled requests. [added]: what the user said while [goal] ran.
+     * The field and the amount both have to come from the two of them. */
+    internal fun needsField(step: Step, s: Screen, goal: String, recent: List<String>, stopped: Boolean, added: List<String> = emptyList()): Boolean {
         val phone = step.act == "phone" && step.string("act") == "volume"
         val target = when {
             phone -> null
@@ -1065,10 +1075,15 @@ object Gate {
             else -> return false
         }
         val value = if (phone) step.int("to")?.toString() else step.string(if (step.act == "type") "text" else "value")
-        if (target != null && !appends(step, target) && telephone(s, target, value, goal)) return false
+        if (target != null && added.isEmpty() && !appends(step, target) && telephone(s, target, value, goal)) return false
+        val more = " " + sentenceEnd.replace(fieldName(added.joinToString(" . ")), " ").flat + " "
+        fun inMore(text: String) = text.isNotBlank() && " $text " in more
+        val amounts = amounts(more)
+        fun amount(edit: NumberEdit) = bare(value).let { it == bare(edit.amount) || it in amounts }
+        fun named(row: Row) = fieldName(row.label.ifBlank { row.hint }).let { inMore(it) && editor(s, it)?.id == row.id }
         if (goal.length <= 320 && '\n' !in goal) {
             val text = fieldName(goal)
-            paired(text)?.let { clauses ->
+            if (added.isEmpty()) paired(text)?.let { clauses ->
                 if (phone || s.partial || target == null) return true
                 val requested = clauses.associate { (editor(s, it.name) ?: return true).id to it.amount }
                 return requested.size != clauses.size || bare(requested[target.id]) != bare(value) || appends(step, target)
@@ -1077,19 +1092,19 @@ object Gate {
             literalLevel.matchEntire(text)?.let { literal ->
                 val name = literal.groups[1]?.value
                 val row = if (name == null) s.focused() else editor(s, name)
-                return phone || s.partial || target == null || row?.id != target.id ||
-                    !target.kind.holdsText || fieldName(value.orEmpty()) != literal.groupValues[2]
+                return phone || s.partial || target == null || row?.id != target.id && !named(target) ||
+                    !target.kind.holdsText || fieldName(value.orEmpty()).let { it != literal.groupValues[2] && !inMore(it) }
             }
         }
-        val edits = listOfNotNull(singleNumber(goal))
+        val edits = (listOf(goal) + added).flatMap { said -> said.takeIf { it.length <= 320 && '\n' !in it }?.let { paired(fieldName(it)) } ?: listOfNotNull(singleNumber(said)) }
             // Our own question asks for the name and the value, and "Music volume 40" is both.
             .ifEmpty { listOfNotNull(if (recent.lastOrNull()?.let { it.endsWith(Line.Key.NEED_FIELD.english) || it.endsWith(Line.Key.CLARIFY_VOLUME.english) } == true) singleNumber("set $goal") else null)
                 .filter { it.name in globalVolume || editors(s, it.name).isNotEmpty() } }
         // Compare with this request, even when the planner recalls an earlier value for the same field.
         if (edits.isNotEmpty()) return edits.none { edit ->
-            if (bare(value) != bare(edit.amount)) false
-            else if (phone) edit.name in globalVolume && !volumeChoice(s, edit.name)
-            else target != null && !s.partial && editor(s, edit.name)?.id == target.id && !appends(step, target)
+            if (!amount(edit)) false
+            else if (phone) (listOf(edit.name) + globalVolume.filter(::inMore)).any { it in globalVolume && !volumeChoice(s, it) }
+            else target != null && !s.partial && (editor(s, edit.name)?.id == target.id || named(target)) && !appends(step, target)
         }
 
         val reply = fieldName(goal).trimEnd('.', '!')

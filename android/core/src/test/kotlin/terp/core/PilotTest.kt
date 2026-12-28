@@ -46,6 +46,17 @@ class PilotTest {
                       approve: suspend (Event.Hold) -> Boolean = { false }) =
         Pilot(phone, phone, { plan }, { thought }, approve, { events += it })
 
+    @Test fun `a caption is a field edit and sending it still asks`() = runBlocking {
+        val phone = FakePhone(listOf(message.copy(label = "Caption"), send))
+        val model = Prepared(field + press + saved)
+        assertTrue(Asks.only("Describe this photo"))
+        val result = pilot(model, phone).run("Describe this photo in the caption field")
+        assertEquals(Status.DECLINED, result.status)
+        assertEquals(1, holds.size)
+        assertTrue("set Caption" in phone.did)
+        assertFalse("press Send" in phone.did)
+    }
+
     @Test fun `a full step runs while the next one is still being written`() = runBlocking {
         val wrote = CompletableDeferred<Unit>()
         val model = Prepared().apply {
