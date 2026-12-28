@@ -918,12 +918,21 @@ def radio_change(rows, pressed):
     # another field ends the run. Never predict changes beyond it.
     selected = []
     reached = False
+    option = None
     for i, r in rows.items():
+        # A radio can expose its own caption as one or more child rows.
+        # A sibling caption can start a new group, even under the same parent.
+        if (option is not None and r["role"] == "Text" and r.get("parent_index") == option
+                and not any(r.get(k) for k in ("actions", "url", "value", "hint", "is_password"))):
+            continue
         if r["role"] != "RadioButton" or r.get("parent_index") != radio.get("parent_index"):
             if reached:
                 break
             selected.clear()
-        elif r.get("selected") is True:
+            option = None
+            continue
+        option = i
+        if r.get("selected") is True:
             selected.append(i)
         reached |= i == pressed
     changed = {pressed: True}
@@ -974,7 +983,8 @@ def checkbox_form(window, index, *, planned=None, pressed=None, previous=None):
         # named option from the immediately preceding step. A set can
         # leave the original value in the snapshot without setting old.
         choice = (r["role"] == "ComboBox" and previous and previous.get("do") == "set"
-                  and previous.get("id") == i and previous.get("value") in (r.get("options") or ()))
+                  and previous.get("id") == i
+                  and previous.get("value") in (r.get("options") or getattr(window, "options", {}).get(i) or ()))
         if planned and (r["role"] in ("Edit", "DataItem") or choice) and not r.get("is_password"):
             filled = planned.get((window.at["window_id"], i))
             if (filled and filled[0] == "set" and filled[2] and filled[2] == r.get("label")
@@ -987,6 +997,54 @@ def checkbox_form(window, index, *, planned=None, pressed=None, previous=None):
             item["parent_index"] = positions[parent]
         form.append(item)
     return window.title, positions[index], form
+
+
+def after_choice(window, index, previous, filled):
+    """A dropdown can put dependent fields back to their defaults. Read that
+    transition before restoring a radio choice, never during a highlight."""
+    rows = window.rows
+    choice = previous.get("id")
+    field = rows.get(choice) or {}
+    value = previous.get("value")
+    if (field.get("role") != "ComboBox" or field.get("value") == value
+            or value not in getattr(window, "options", {}).get(choice, ())
+            or not field.get("label") or twins(window, field) != [choice]
+            or filled.get((window.at["window_id"], choice)) != ("set", value, field["label"])):
+        return True  # no dropdown transition to account for
+    target = horizon.target(window)
+    expected = checkbox_form(window, index, planned=filled, previous=previous)
+    if not expected:
+        return False
+    window.read()
+    current = checkbox_form(window, index)
+    if (not current or target != horizon.target(window) or current[:2] != expected[:2]
+            or list(window.rows) != list(rows) or len(current[2]) != len(expected[2])
+            or window.rows[choice].get("value") != value):
+        return False
+    if current == expected:
+        return True
+    # The old selection must be the very one we are restoring. Only its
+    # own group, cleared checks and native number controls may have reset.
+    undo = radio_change(window.rows, index)
+    if rows[index].get("selected") is not True or len(undo) != 2:
+        return False
+    for i, old, new in zip(list(rows)[-len(current[2]):], expected[2], current[2]):
+        if i in undo:
+            if dict(new, selected=undo[i]) != old:
+                return False
+            continue
+        if old == new:
+            continue
+        if (old.get("is_password") or not old.get("label") or old.get("enabled") is False
+                or (window.at["window_id"], i) in filled):
+            return False
+        if old["role"] == "CheckBox" and old.get("selected") is True and dict(old, selected=False) == new:
+            continue
+        if (old["role"] in ("Edit", "Spinner") and dict(old, value=new.get("value")) == new
+                and knobs.number_edit(window, window.rows[i])):
+            continue
+        return False
+    return True
 
 
 def twins(window, row):
@@ -4322,6 +4380,11 @@ class TerpPilot:
                             meant = row["role"], row.get("label")
                         # A directional set can refresh an old view inside ticked().
                         # Do not let that refresh silently select a different form.
+                        if (step["do"] in ("click", "set") and meant and meant[0] == "RadioButton"
+                                and isinstance(self.window, Window) and self.steps and self.steps[-1]["do"] == "set"
+                                and (self.window.rows.get(step.get("id")) or {}).get("selected") is True
+                                and not after_choice(self.window, step["id"], self.steps[-1], self.filled)):
+                            return finish("unproven", "The form changed after the dropdown selection.")
                         prior_form = None
                         if (step["do"] == "set" and meant and meant[0] in ("CheckBox", "RadioButton")
                                 and isinstance(self.window, Window) and self.window.old
@@ -4332,11 +4395,16 @@ class TerpPilot:
                                                        pressed=last.get("id") if last.get("do") == "click" else None, previous=last)
                             if not prior_form:
                                 return finish("unproven", "I couldn't identify one control on the current form.")
-                        if not (step := small.ticked(step, self.window, meant)):
+                        step = small.ticked(step, self.window, meant)
+                        if prior_form:
+                            # An already-selected option only counts on the same form.
+                            matches = [i for i, r in self.window.rows.items() if (r["role"], r.get("label")) == meant]
+                            if (prior_target != horizon.target(self.window) or len(matches) != 1
+                                    or step and step.get("id") != matches[0]
+                                    or checkbox_form(self.window, matches[0]) != prior_form):
+                                return finish("unproven", "The form changed before I could choose that option.")
+                        if not step:
                             continue            # it is on, or off, already
-                        if prior_form and (prior_target != horizon.target(self.window)
-                                           or checkbox_form(self.window, step.get("id")) != prior_form):
-                            return finish("unproven", "The form changed before I could choose that option.")
                         if why := self.form.before(step, self.window, meant, self.keeps(step, self.window, meant)):
                             raise Stop(why)
                         if why := self.heed.before(step, self.window, meant, self.form, self.goal, prompt):        # once in a job, so it costs neither a turn nor a repair

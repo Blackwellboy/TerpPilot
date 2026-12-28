@@ -331,6 +331,17 @@ def checkbox_identity():
               and pilot.radio_change(rows, 4) == {3: False, 4: True})
         rows[1]["selected"] = True
         check(f"pressing an active option changes nothing under {parent}", not pilot.radio_change(rows, 1))
+        rows[1]["selected"] = False
+        caption = dict(role="Text", label="3 days", parent_index=0)
+        options = {0: rows[0], 5: caption, 6: dict(caption, label="Free"), 1: rows[1]}
+        check(f"the option's own labels stay in the group under {parent}",
+              pilot.radio_change(options, 1) == {0: False, 1: True})
+        rows[0]["selected"], rows[1]["selected"] = False, True
+        check(f"the same labels when switching back under {parent}",
+              pilot.radio_change(options, 0) == {0: True, 1: False})
+        for divider in (dict(parent_index=parent), dict(parent_index=8), dict(actions=["press"]), dict(url="https://example.invalid")):
+            check(f"a separate or interactive label ends the group under {parent}: {divider}",
+                  pilot.radio_change({**options, 5: dict(caption, **divider)}, 0) == {0: True})
     w = pilot.Window(None, 1, 1)
     w.title = "Settings"
     def form(*labels, hint="Home", duplicate=False):
@@ -361,6 +372,13 @@ def checkbox_identity():
     check("only the last named dropdown edit may land", expected == pilot.checkbox_form(w, 1) != stale)
     w.rows[0]["value"] = "Music"
     check("another dropdown value blocks the click", expected != pilot.checkbox_form(w, 1))
+    w.options = {0: w.rows[0].pop("options")}  # native choices are stored alongside the rows
+    expected = pilot.checkbox_form(w, 1, planned=written, previous=put(0, "Art"))
+    w.rows[0]["value"] = "Art"
+    check("the last native choice can arrive before the press", expected == pilot.checkbox_form(w, 1))
+    w.rows[0]["value"] = "Math"
+    check("a different native choice cannot arrive in its place", expected != pilot.checkbox_form(w, 1))
+    w.options = {}
     w.rows[0] = dict(role="DataItem", label="Hours Row 3", value="4.0")
     expected = pilot.checkbox_form(w, 1, planned={(1, 0): ("set", "7.5", "Hours Row 3")})
     w.rows[0]["value"] = "7.5"
@@ -370,6 +388,38 @@ def checkbox_identity():
     w.rows[0]["value"] = "7.5"
     w.rows[2]["selected"] = True
     check("an unrelated tick changes the form", expected != pilot.checkbox_form(w, 1))
+
+    def reset(*, number=True, moved=False, **changes):
+        w = pilot.Window(None, 1, 1)
+        w.title, w.options = "Dispatch", {0: ["Bike", "Truck"]}
+        w.rows = {0: dict(role="ComboBox", label="Transport", value="Bike"),
+                  1: dict(role="Text", label="Warehouse A"),
+                  2: dict(role="Edit", label="Boxes", value="4"),
+                  3: dict(role="RadioButton", label="Ground", selected=False),
+                  4: dict(role="RadioButton", label="Air", selected=True),
+                  5: dict(role="CheckBox", label="Insure", selected=True),
+                  6: dict(role="Edit", label="Recipient", value="Kay")}
+        def read():
+            w.rows = {i: dict(r) for i, r in w.rows.items()}
+            w.rows[0]["value"], w.rows[2]["value"] = "Truck", "1"
+            w.rows[3]["selected"], w.rows[4]["selected"], w.rows[5]["selected"] = True, False, False
+            for key, value in changes.items():
+                w.rows[int(key)].update(value)
+            if moved:
+                w.at = dict(w.at, pid=99)
+        w.read = read
+        was = knobs.number_edit
+        knobs.number_edit = lambda window, row: number and row is w.rows[2]
+        try:
+            return pilot.after_choice(w, 4, put(0, "Truck"), {(1, 0): ("set", "Truck", "Transport")})
+        finally:
+            knobs.number_edit = was
+    check("restore a prior radio after the chosen dropdown reset its fields", reset())
+    check("ordinary numeric text is not a number picker", not reset(number=False))
+    check("a replacement window cannot inherit that reset", not reset(moved=True))
+    for key, drift in enumerate([dict(value="Boat"), dict(label="Warehouse B"), dict(label="Amount"),
+                                 dict(selected=False), dict(label="Sea"), dict(enabled=False), dict(value="Lee")]):
+        check(f"unrelated change to field {key} blocks restoration", not reset(**{str(key): drift}))
 
 
 if __name__ == "__main__":
