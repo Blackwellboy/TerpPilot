@@ -154,7 +154,9 @@ def test_does(text, want):
 @pytest.mark.parametrize("text,want", [
     ("volume up 10", dict(act="louder", by=10)), ("turn the volume up ten percent", dict(act="louder", by=10)), ("volume down 20", dict(act="quieter", by=20)), ("turn the volume down by 40", dict(act="quieter", by=40)), ("turn my laptop's volume down five points", dict(act="quieter", by=5)),
     ("brightness up 20", dict(act="brighter", by=20)), ("turn the screen brightness down by ten percent", dict(act="darker", by=10)), ("volume up to 10", dict(act="volume", to=10)), ("turn the volume down to 20 percent", dict(act="volume", to=20)), ("volume 10", dict(act="volume", to=10)),
-    ("volume up max", dict(act="volume", to=100)), ("brightness down to 20", dict(act="brightness", to=20)), ("volume down half", dict(act="volume", to=50)), ("volume up seventy", None), ("turn the volume down at 10", None), ("brightness up 60", None)])
+    ("volume up max", dict(act="volume", to=100)), ("brightness down to 20", dict(act="brightness", to=20)), ("volume down half", dict(act="volume", to=50)), ("volume up seventy", None), ("turn the volume down at 10", None), ("brightness up 60", None),
+    ("turn it up at eight", None), ("turn the music down at nine", None), ("turn the volume down at twenty one", None), ("turn the brightness up at twenty two", None), ("turn it down at 8 percent", dict(act="volume", to=8)), ("turn it down at thirty", dict(act="volume", to=30)), ("turn the volume up at fifty", dict(act="volume", to=50)),
+    ("turn it down to eight", dict(act="volume", to=8)), ("set the volume at eight", dict(act="volume", to=8))])
 def test_so_much_louder_is_not_that_loud(text, want):
     assert do(text) == (want and [dict(do="pc", **want)])
 
