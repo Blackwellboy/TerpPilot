@@ -582,7 +582,8 @@ More: a folder, several or found files, move a download.'''
         pressed = any(x.get("do") in ("click", "point", "key", "menu", "go") for x in getattr(self.host.terppilot, "steps", None) or ())       # for this request, and that can have started it
         older = step.get("now") or not pressed          # can one be meant that was there before? Else it waits longer: some sites need ten seconds to make the file
         # What came since this request began is the one. An older one only counts at once if he spoke of a download that is there; else the click before this may still be starting it.
-        name = None if coming else last(began - (600 if step.get("now") and not pressed else time.perf_counter() - getattr(self.host.terppilot, "began", time.perf_counter())))
+        asked = began - (time.perf_counter() - getattr(self.host.terppilot, "began", time.perf_counter()))
+        name = None if coming else last(began - 600 if step.get("now") and not pressed else asked)
         while not name:
             waited, coming = time.time() - began, running()
             if self.halt:
@@ -599,7 +600,7 @@ More: a folder, several or found files, move a download.'''
                 if waited > 240:
                     raise Trouble("it is still downloading after four minutes")
             else:
-                name = max((n for n, t in now.items() if not half(n) and t[1] and had.get(n) != t), key=lambda n: now[n][0], default=None) or older and waited > 3 and last(began - 600)
+                name = max((n for n, t in now.items() if not half(n) and t[1] and had.get(n) != t), key=lambda n: now[n][0], default=None) or last(asked) or older and waited > 3 and last(began - 600)       # asked: it was finished already, and only something else was still on its way
                 if not name and waited > (3 if older else self.SLOW):
                     raise Trouble("nothing is downloading, and nothing arrived in the last ten minutes" if older else "no file has come since that press, and none is on its way. What lies in the downloads folder is older")
             if not name:
