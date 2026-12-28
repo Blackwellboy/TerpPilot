@@ -46,6 +46,18 @@ check("years keep their distance", 1.6 < (at["1900"] - at["1800"]) / (at["1950"]
 f = diagram.formula("x^2 - 2x")
 check("formulas are worked out", f and f(3) == 3 and diagram.formula("sin(x)")(0) == 0)
 check("also the way they are written by hand", diagram.formula("x sin(x)")(0) == 0 and abs(diagram.formula("log10(x)")(1000) - 3) < 1e-9)
+for text, x, want in (("1e-3*x", 2, .002), ("2E-2x", 5, .1), ("1.5e3x", 2, 3000), ("2e^x", 0, 2), ("2e*x", 1, 5.43656), ("2 e - 3", 0, 2.43656)):
+    f = diagram.formula(text)
+    check(f"numbers with an exponent, and e by itself: {text}", f and f(x) is not None and abs(f(x) - want) < 1e-4, f and f(x))
+def curves(expr, head):
+    """The curves of a graph as (first, last) point, and whether its name stands beside it."""
+    p = make(f"graph {head}: Example", f"  fn blue: {expr} | The curve")
+    return [(q["points"][0], q["points"][-1]) for q in p.parts if q["k"] == "line" and q["stroke"] == ("blue", 4)], "The curve" in words(p)
+for expr, head in (("sqrt(x-4)", "4 8"), ("sqrt(x-4)", "0 10"), ("log(x-10)", "11 20"), ("sqrt(x-2020)", "2020 2030"), ("1e-3x", "0 2")):
+    got, named = curves(expr, head)
+    check(f"{expr} from {head.replace(' ', ' to ')} is drawn, and goes up", len(got) == 1 and got[0][1][1] < got[0][0][1] and named, (got, named))
+for expr, head in (("sqrt(x-9)", "0 4"), ("sqrt(x-5)", "0 5"), ("hello", "0 4"), ("sin", "0 4")):
+    check(f"{expr} from {head.replace(' ', ' to ')} has no curve, and no name without one", curves(expr, head) == ([], False), curves(expr, head))
 p = make("graph 0 40: Savings | years | dollars", "  fn lime: 10000000000*1.07^x | 7 % a year")
 check("a graph of very large numbers is drawn, and they can be read", "100B" in words(p) and "7 % a year" in words(p), words(p))
 p = make("chart line: Speed", "  1.2.3 5", "  1.3.0 7", "  2.0.0 9")
