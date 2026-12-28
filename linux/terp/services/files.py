@@ -76,31 +76,35 @@ def search(words: list[str], folder: bool, home: Path, seconds: float = 2, stopp
 def ranked(paths: list[str], words: list[str]) -> tuple[list[str], int]:
     """What is called exactly that comes first, then the newest: "harbor" is Harbor, not a newer harbor_old. And how many are called exactly that."""
     want = " ".join(words)
-    def same(p: str) -> bool:
+    loose = re.sub(r"\ba (?=.)", "", want)          # "notes for a trip" may be Notes for trip, if nothing has the "a" as well. Plan A is not Plan
+    def same(p: str) -> int:
         n = os.path.basename(p)
-        return want in (" ".join(split(n)), " ".join(split(os.path.splitext(n)[0])))
+        full, stem = (" ".join(split(x)) for x in (n, os.path.splitext(n)[0]))
+        if stem in (want, loose) and stem != full and os.path.isdir(p):
+            stem = full                             # only a file has an ending: the folder Dock.v2 is not called Dock
+        return 2 if want in (full, stem) else int(loose == stem)
     def at(p: str) -> float:
         try:
             return os.stat(p).st_mtime
         except OSError:
             return 0
     all = sorted(((same(p), at(p), p) for p in paths), reverse=True)
-    return [p for _, _, p in all[:8]], sum(s for s, _, _ in all)
+    return [p for _, _, p in all[:8]], sum(0 < s == all[0][0] for s, _, _ in all)
 
 
 def find(said: str, kind: str, show: Callable[[str, bool], bool], home: Path | None = None, stopped: Callable[[], bool] = lambda: False) -> str:
     """show(path, inside): shows it in the file manager, or goes into the folder. False if it could not."""
     home = home or Path.home()
-    words = [w for w in split(said) if w not in ("the", "my", "file", "files", "a")]
+    words = [w for w in split(re.sub(r"^\s*a\s", "", said, flags=re.I)) if w not in ("the", "my", "file", "files")]
     folder = kind == "folder" or len(words) > 1 and words[-1] in ("folder", "folders")      # "the harbor folder" is a folder called Harbor
     if folder and len(words) > 1:
         words = [w for w in words if w not in ("folder", "folders")]
-    words = words[:6]
-    if not words:
+    sought = [w for w in words if w != "a"][:6]         # an "a" only tells which of them it is
+    if not sought:
         raise Trouble("say which words are in the name")
-    hits = search(words, folder, home, stopped=stopped)
+    hits = search(sought, folder, home, stopped=stopped)
     if not hits:
-        return f"No {'folder' if folder else 'file'} in the home folder has {' and '.join(words)} in its name."
+        return f"No {'folder' if folder else 'file'} in the home folder has {' and '.join(sought)} in its name."
     best, exact = ranked(hits[:5000], words)
     goes = folder and (exact == 1 or len(hits) == 1)            # going into a folder changes nothing. A file is only shown
     shown = show(best[0], goes)

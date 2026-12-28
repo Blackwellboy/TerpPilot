@@ -507,6 +507,31 @@ def test_find(pc, monkeypatch):
         pc.find({"words": "the file"})
 
 
+def test_find_what_is_called_exactly_that(pc):
+    home, shown = Path.home(), []
+    for i, p in enumerate(("Dock", "Plan A", "Plan B", "Notes for trip", "Notes for trip old", "Plan", "Dock.v2", "Plan A.pdf", "Plan.pdf", "Team.d", "Team.old")):      # the newest last
+        (home / p).write_text("x") if p.endswith(".pdf") else (home / p).mkdir()
+        os.utime(home / p, (100 + i, 100 + i))
+    pc.show = lambda p, inside=False: shown.append((os.path.basename(p), inside)) or True
+    find = lambda words, kind="": (pc.find({"words": words, "kind": kind}), shown.pop())
+    for said, kind in (("Plan A", "folder"), ("the Plan A folder", ""), ("a Plan A folder", "")):
+        assert find(said, kind)[1] == ("Plan A", True)                              # not Plan
+    assert find("a plan folder")[1] == ("Plan", True)                               # "a" in front is only an article
+    said, got = find("Plan A.pdf")
+    assert got == ("Plan A.pdf", False) and "The first has exactly that name" in said
+    assert find("notes for a trip", "folder")[1] == ("Notes for trip", True)        # as it is said, not as it is written
+    (home / "Plan A.pdf").unlink()
+    said, got = find("Plan A.pdf")
+    assert got == ("Plan.pdf", False) and "exactly" not in said
+    assert find("Dock", "folder")[1] == ("Dock", True) and find("Dock v2", "folder")[1] == ("Dock.v2", True)       # only a file has an ending
+    assert "exactly" not in find("team")[0] and find("the team folder")[1] == ("Team.old", False)
+    (home / "Notes for a trip").mkdir()
+    assert find("notes for a trip", "folder")[1] == ("Notes for a trip", True)
+    for nothing in ("a file", "file a"):
+        with pytest.raises(Trouble):
+            pc.find({"words": nothing})
+
+
 TRASH = """
 import sys
 sys.path.insert(0, {here!r})
