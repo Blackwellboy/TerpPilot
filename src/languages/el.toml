@@ -683,6 +683,7 @@ blank = "κενό"
 [el.cards]
 "Send to Hermes in T3 Code" = "Αποστολή στο Hermes στο T3 Code"
 "Send to Hermes Agent" = "Αποστολή στο Hermes Agent"
+"Send to T3 Code" = "Αποστολή στο T3 Code"
 "Start a Hermes thread in T3 Code" = "Έναρξη νήματος με το Hermes στο T3 Code"
 "Start a chat in Hermes Agent" = "Έναρξη συνομιλίας στο Hermes Agent"
 "Stop Hermes in {}" = "Διακοπή του Hermes στο {}"
