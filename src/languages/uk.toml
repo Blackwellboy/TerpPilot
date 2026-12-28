@@ -824,6 +824,7 @@ blank = "пропуск"
 [uk.cards]
 "Send to Hermes in T3 Code" = "Надіслати агенту Hermes у T3 Code"
 "Send to Hermes Agent" = "Надіслати в Hermes Agent"
+"Send to T3 Code" = "Надіслати в T3 Code"
 "Start a Hermes thread in T3 Code" = "Почати гілку обговорення з Hermes у T3 Code"
 "Start a chat in Hermes Agent" = "Почати чат у Hermes Agent"
 "Stop Hermes in {}" = "Зупинити Hermes у {}"
