@@ -2591,12 +2591,12 @@ def a_message_with_other_words_than_his_is_shown_first():      # "send the repor
                ("tell Claude the session that is working needs new tests", "It needs new tests.", True), ("tell Claude the session that is working needs new tests", "Needs new tests.", True), ("tell Claude to ask the waiting Codex to run the tests", "Run the tests.", True)]
     wrong += [(said, text) for said, text, asks in states if bool(agents.added(text, said, True, "Login", now=said)) != asks]
     if wrong: print(wrong); return False
-    for app in ("t3", "claude", "codex"):       # and the same all the way to the chat
+    for app in ("claude", "codex", "t3"):       # and the same all the way to the chat. T3 Code is stricter still: there it asks as soon as one sign is different, so only what must be shown is tried
         chat = Desk(app, [("m", "Menu", IDLE, 10, "")])
         with patch.object(agents.parts, "stays", return_value=True):
             a, h, _ = desk(apps={app: chat})
         try:
-            for said, text in turns[:2] + lost[4:6] + goes[:6]:
+            for said, text in turns[:2] + lost[4:6] + goes[:6] * (app != "t3"):
                 h.order = "tell the menu thread to " + said; h.said = f"{h.order} user: tell the menu thread to {text} user: {h.order}"; h.asked.clear(); chat.sent.clear()
                 try: a.serve(dict(act="send", to="Menu", text=text)); shown = False
                 except pc.Declined: shown = True
