@@ -4634,11 +4634,19 @@ class TerpPilot:
                         meant = knew or (self.saw[1].get(step.get("id")) if self.saw[0] == self.window.at["window_id"] else None)
                         if meant is None and (row := self.window.rows.get(step.get("id"))):       # before anything is read anew, which can move the numbers
                             meant = row["role"], row.get("label")
-                        if (step["do"] == "set" and meant and meant[0] == "Edit"
+                        loaded = False
+                        if (meant and (step["do"] == "set" and meant[0] in ("Edit", "Spinner", "ComboBox")
+                                       or step["do"] in ("set", "click") and meant[0] in ("CheckBox", "RadioButton"))
                                 and isinstance(self.window, Window) and not hasattr(self.window, "tap") and self.window.old
                                 and self.steps and self.steps[-1]["do"] == "click"
-                                and not selected_record(self.window, self.steps[-1], step.get("id"), meant)):
-                            return finish("unproven", "I couldn't confirm the selected record before editing.")
+                                and (self.window.rows.get(self.steps[-1].get("id")) or {}).get("role") == "ListItem"):
+                            original_field = self.window.rows.get(step.get("id")) or {}
+                            if not selected_record(self.window, self.steps[-1], step.get("id"), meant):
+                                return finish("unproven", "I couldn't confirm the selected record before editing.")
+                            loaded = not self.window.old
+                            if (loaded and step["do"] == "click" and meant[0] == "CheckBox"
+                                    and small.lit(original_field) != small.lit(self.window.rows[step["id"]])):
+                                return finish("unproven", "The checkbox changed as the record loaded.")
                         if (step["do"] == "set" and meant and meant[0] in ("Edit", "Spinner")
                                 and isinstance(self.window, Window) and not hasattr(self.window, "tap")
                                 and self.steps and self.steps[-1]["do"] == "set"
@@ -4687,11 +4695,12 @@ class TerpPilot:
                         # Bind the box before that read, not to whatever account
                         # or toggle state happens to be there afterwards.
                         before_box = None
-                        if (step["do"] == "click" and meant and meant[0] == "CheckBox"
-                                and isinstance(self.window, Window) and not hasattr(self.window, "tap") and self.form.chose
+                        if ((loaded and meant[0] in ("CheckBox", "RadioButton", "ComboBox")
+                             or step["do"] == "click" and meant and meant[0] == "CheckBox" and self.form.chose)
+                                and isinstance(self.window, Window) and not hasattr(self.window, "tap")
                                 and not (self.window.rows.get(step.get("id")) or {}).get("seen")):
                             last = self.steps[-1] if self.steps and self.window.old else {}
-                            before_box = checkbox_form(self.window, step.get("id"), planned=self.filled,
+                            before_box = checkbox_form(self.window, step.get("id"), planned=None if loaded else self.filled,
                                                        pressed=last.get("id") if last.get("do") == "click" else None)
                             before_target = horizon.target(self.window)
                             if not before_box:

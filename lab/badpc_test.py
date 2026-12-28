@@ -553,6 +553,46 @@ def save_edits():
               and (not fault or result["status"] == "unproven"), pc.log)
 
 
+def record_options():
+    global pc
+    for role in ("CheckBox", "RadioButton", "ComboBox"):
+        for operation in (("set",) if role == "ComboBox" else ("set", "click")):
+            for fault in ("normal", "heading", "wrong", "both", "field", "stale", "newtab"):
+                p = pc = PC(16, restless=False)
+                heading = Control("Text", "Warehouse")
+                listing = Control("List", "Orders")
+                first = Control("ListItem", "Amber, Ground, 8", inside=listing, selected=True)
+                other = Control("ListItem", "Blue, Air, 1", inside=listing, selected=False)
+                name = Control("Edit", "Name", value="Amber")
+                method = Control("ComboBox", "Shipping", value="Ground", options=["Ground", "Air"])
+                flag = Control(role, "Email receipt", selected=False)
+                if role == "ComboBox":
+                    flag.is_.update(value="off", options=["off", "on"])
+                win = Win("Shipments", heading, listing, first, other, name, method, flag)
+                def load():
+                    first.is_["selected"] = fault in ("both", "wrong")
+                    other.is_["selected"] = fault != "wrong"
+                    name.is_["value"] = "Amber" if fault == "stale" else "Blue"
+                    method.is_["value"] = "Air"
+                    if fault == "heading":
+                        heading.is_["label"] = "Downtown"
+                    if fault == "field":
+                        flag.is_["label"] = "Express"
+                    if fault == "newtab":
+                        win.rows.append(Control("TabItem", "Another customer", selected=True))
+                other.on = load
+                flag.on = lambda: flag.is_.update(selected=True)
+                def plan(m, text):
+                    if m.turn > 1:
+                        return [dict(do="fail", say="Stop")]
+                    at = m.id("Email receipt")
+                    return [click(m.id(other.label)), put(at, "on") if operation == "set" else click(at), dict(do="look")]
+                job(p, "For Blue, turn Email receipt on", p.open(win), plan)
+                calls = [t[2] for t in p.log if t[1] in ("click", "set_value")]
+                check(f"load order then {operation} {role}: {fault}",
+                      calls == [other.label] + (["Email receipt"] if fault == "normal" else []), p.log)
+
+
 def repeat_choice():
     global pc
     for start in (True, False):
@@ -722,6 +762,7 @@ if __name__ == "__main__":
     choices_then_press()
     save_edits()
     record_edits()
+    record_options()
     repeat_choice()
     mirrored_checks()
     restore_quantity()
