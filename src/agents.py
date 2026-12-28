@@ -1595,11 +1595,17 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
     def addressed(self, conv, text, window=None):
         """Did he say himself which thread of T3 Code this is for, right where a message gets its address: "tell the login thread to ..."? Its name counts, if it fits no other one, and "this thread" for the one that is open.
         Everything else he sees first. "The other one" and "the one that is waiting" can be another thread a moment later, and a name further on belongs to the message."""
-        said = f"{getattr(self.host, 'order', None) or self.host.said or ''}".lower().replace("\u2019", "'")
+        order = f"{getattr(self.host, 'order', None) or self.host.said or ''}".strip()
+        said = order.lower().replace("\u2019", "'")
+        if len(said) != len(order):
+            return False
         if noes(said) > noes(text):             # "do not deploy", and it wrote "Deploy"
             return False
         t3 = re.search(rf"\b(?:{CALLED['t3']})\b", said)
-        said = re.sub(rf"\b(?:{CALLED['t3']})\b", "|", re.sub(rf",?(?:^| )(?:in|on|of|from) (?:the |my )?(?:{CALLED['t3']})\b,?", " ", said)).strip()
+        # Mask the app for address matching only. Keep offsets into the original
+        # order so a mention of T3 inside the message cannot disappear.
+        said = re.sub(rf",?(?:^| )(?:in|on|of|from) (?:the |my )?(?:{CALLED['t3']})\b,?", lambda m: " " * len(m[0]), said)
+        said = re.sub(rf"\b(?:{CALLED['t3']})\b", lambda m: "|" * len(m[0]), said)
         try:                                    # every one there is, or a second one of that name goes unnoticed: also private ones, and those of the other apps if he did not say which app
             rows = self.hub["t3"].list(limit=100_000) + ([] if t3 else [r for a in self.known if a["app"] != "t3" for r in a["rows"]])
         except ConnectError:
@@ -1621,12 +1627,28 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
 
         def both(name):                         # "the login and the pricing thread": two that he named, or else one that is called something with an and in it
             return his(name) or not fits(name) and all(THIS.fullmatch(x.strip()) or len(fits(x)) == 1 for x in name.split(" and ")) and any(map(his, name.split(" and ")))
+        def same(body):
+            # Even a two-word substitution can grant permission. Preview it.
+            body = body.strip()
+            if (body[:1], body[-1:]) in (('"', '"'), ("“", "”"), ("'", "'")):
+                body = body[1:-1]
+            return bool(body) and text in (body, body[:1].upper() + body[1:])
+
+        start = 0
         for part in re.split(r"[.;!?](?=\s|$)", re.split(r"[:\"\u201c]", said)[0]):
             m = TELL.search(part)               # only the first in a sentence: "tell the login thread to ask the pricing one"
             if m and FIRST.fullmatch(front := part[:m.start()].lstrip()) and not NOT_NOW.search(front) and not any(re.search(rf"\b(?:{how})\b", front) for how in CALLED.values()) and both(m["to"]):
-                return True
-        m = PUT.fullmatch(said)
-        return bool(m) and spelled(m["what"]) == spelled(text) and his(m["to"])
+                tail = said[start + m.end():].lstrip()
+                body = order[len(order) - len(tail):]
+                # An indirect question can be put directly, with the same
+                # subject and verb: "what it costs" -> "What does it cost?"
+                if m[0].startswith("ask ") and (q := re.fullmatch(r"(what|where|when|why|how) ([\w ]+) ([a-z]+)s\??", body)):
+                    if text == f"{q[1].capitalize()} does {q[2]} {q[3]}?":
+                        return True
+                return same(body) or same(re.sub(r"^(?:(?:to|that(?: it should)?)\s+|[:,]\s*)", "", body, flags=re.I))
+            start += len(part) + 1
+        m = PUT.fullmatch(said.rstrip(), len(said) - len(said.lstrip()))
+        return bool(m) and same(order[m.start("what"):m.end("what")]) and his(m["to"])
 
     def pull_target(self, row, n, name, only, turn):
         """Bind the actual link and its source, or a title alone when no link exists."""
@@ -2288,6 +2310,10 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
             with agentlog.asking() as asks[k]:
                 if c["app"] == "hermes" or c.get("by") == "hermes" or c.get("_named_project"):
                     self.allow(text, c["title"], c["app"], True, his[k], thread=c)
+                elif c["app"] == "t3" and tongue.code != "en":
+                    # A thread named without its project still needs the localized
+                    # heading and literal rows when a preview is required.
+                    self.allow(text, c["title"], c["app"], bool(quoted), his[k], thread=c)
                 else:
                     title = f'{c["title"]} ({c["extra"]})' if c["app"] == "omp" else c["title"]
                     self.allow(text, title, c["app"], bool(quoted), his[k], among=[x["title"] for x in found.values()])
@@ -2803,7 +2829,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
             if app == "t3" and thread.get("place"):
                 where = f"{title} in {thread['place']}" if tongue.code == "en" else f"{title} ({thread['place']})"
             if app == "t3" and thread.get("by") != "hermes":
-                return self.host.approve("Send to T3 Code", many=[where, *rows], **options)
+                return self.host.approve("Send to T3 Code", many=[where, *rows], literal_lines=True, **options)
             lines = [part for part in (where, thread.get("extra"), *rows) if part]
             return self.host.approve("Send to Hermes in T3 Code" if app == "t3" else "Send to Hermes Agent",
                                      many=lines, literal_lines=True, **options)
@@ -2812,7 +2838,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         if app == "hermes" and workspace:
             return self.host.approve("Start a chat in Hermes Agent", many=[
                 str(workspace), tongue.about("Hermes can use its own tools in this folder."), *rows], literal_lines=True, **options)
-        if app not in ("omp", "tern"):            # each launch approval includes its full project folder
+        if app not in ("omp", "tern", "t3"):      # keep full project paths and literal T3 titles
             title = title[:60].replace('"', "'")
         place = title if re.search(rf"(?:^|\bin )(?:{CALLED[app]})$", title.lower()) else f"{title} in {APPS[app]}"     # "Codex", "the billing one in Codex"
         if len(rows) > 1 and len(text) < 30_000:
