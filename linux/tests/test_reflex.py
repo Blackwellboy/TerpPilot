@@ -143,7 +143,7 @@ VIDEO = [("skip ahead 30 seconds", "film 30"), ("go back a minute", "film -60"),
 TIMERS = [("Set a timer for 8 seconds for the pasta.", "timer 8 pasta"), ("Set a ten minute timer.", "timer 600"), ("set a 10-minute timer for the chicken", "timer 600 chicken"), ("start a pasta timer for ten minutes", "timer 600 pasta"), ("timer for half an hour", "timer 1800"), ("set a timer for an hour and a half", "timer 5400"),
           ("set a timer for 1 minute and 30 seconds", "timer 90"), ("remind me in ten minutes to call Mom", "timer 600 to call Mom"), ("remind me to check the oven in 5 minutes", "timer 300 to check the oven"), ("Can you set a timer for a minute?", "timer 60"), ("5 minute timer", "timer 300"), ("set a timer for two and a half hours", "timer 9000"),
           ("remind me in an hour about the laundry", "timer 3600 laundry"), ("remind me in an hour and a half to stretch", "timer 5400 to stretch"), ("set a timer for five no wait ten minutes", "timer 600"), ("cancel the timer", "timer timer"), ("cancel the pasta timer", "timer pasta"), ("stop my alarm", "timer alarm"),
-          ("cancel my 7 am alarm", "timer 7 am alarm"), ("cancel my 7am alarm", "timer 7am alarm"), ("cancel my alarm for 1", "timer 1 o'clock alarm"), ("turn off the alarm for 7:30", "timer 7:30 alarm"), ("cancel the ten minute timer", "timer ten minute timer"), ("cancel my morning alarm", "timer morning alarm"), ("cancel the last timer", "timer timer"), ("cancel all alarms", "timer all alarms"), ("how long is left on the timer?", "timer True"), ("snooze", "timer 10"), ("snooze for five minutes", "timer 5"), ("in twenty minutes remind me to take the pizza out", "timer 1200 to take the pizza out")]
+          ("cancel my 7 am alarm", "timer 7 am alarm"), ("cancel my 7am alarm", "timer 7am alarm"), ("cancel my alarm for 1", "timer 1 alarm"), ("cancel the one reminder", "timer one reminder"), ("turn off the alarm for 7:30", "timer 7:30 alarm"), ("cancel the ten minute timer", "timer ten minute timer"), ("cancel my morning alarm", "timer morning alarm"), ("cancel the last timer", "timer timer"), ("cancel all alarms", "timer all alarms"), ("how long is left on the timer?", "timer True"), ("snooze", "timer 10"), ("snooze for five minutes", "timer 5"), ("in twenty minutes remind me to take the pizza out", "timer 1200 to take the pizza out")]
 
 
 @pytest.mark.parametrize("text,want", [*SOUND, *SYSTEM, *WINDOWS, *APPS_, *PRESS, *SCROLL])
@@ -553,6 +553,7 @@ set an alarm
 cancel the meeting
 cancel my flight
 turn off tomorrow's alarm
+cancel alarm at 7 am
 cancel the alarm for tomorrow
 cancel the next alarm
 stop the timer in ten minutes

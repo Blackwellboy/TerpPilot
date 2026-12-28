@@ -122,6 +122,7 @@ GO = r"(?:(?:set|make|create|add|give me|start|put on) )?(?:up )?(?:(?:me )?(?:a
 CALLED = r"(?:to|about|that|for|called|named|labeled)"
 ALARMS = [re.compile(x) for x in (r"(?:wake|get) me(?: up)? (?P<rest>.+)", rf"{GO}(?:(?P<b>[a-z]+) )?alarm(?: clock)? (?P<rest>.+)", rf"{GO}(?P<when>.+?) alarm(?: clock)?(?: (?P<a>{CALLED} .+))?",
                                   r"(?P<when>.+) (?:wake|get) me(?: up)?(?: (?P<a>(?:to|for) .+))?")]
+NO_NAME = frozenset("cancel delete remove stop end kill clear drop disable dismiss silence mute skip forget unset move change edit pause snooze check".split())
 REMINDERS = [re.compile(x) for x in (r"remind me (?P<rest>.+)", rf"{GO}reminder(?: for me)? (?P<rest>.+)", r"(?P<when>.+?) remind me (?P<a>(?:to|about|that) .+)")]
 IN_SPAN = re.compile(rf"(?:in|for) (?P<span>{SPANS})(?: from now)?")
 VAGUE = re.compile(r"\b(?:this|these|those|every|each|next|weekly|monthly|yearly)\b|\b(?:to|about) (?:that|it)\b")       # the brain sees what is meant and can write it down
@@ -268,6 +269,8 @@ def asked(said, now=None, full=False):
         if not (m := rule.fullmatch(said)):
             continue
         d = m.groupdict()
+        if d.get("b") in NO_NAME:
+            return None                         # "cancel alarm at 7": one that is there, and no new one called "cancel"
         if alarm and "rest" in d and (span := IN_SPAN.fullmatch(d["rest"])) and (long := seconds(span["span"])):
             return dict(seconds=round(long), alarm=True) if 60 <= long <= 86400 else None        # "wake me in twenty minutes"
         got, name = split(d["rest"], alarm) if "rest" in d else (read(d["when"]), named(d["a"]))

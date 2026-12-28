@@ -416,6 +416,8 @@ class Timers:
 
     def cancel(self, which: Any) -> str:
         all_, want = self.all(), "" if which is True else named(which)
+        want = re.sub(r"^(?:last|that|this|it) (?=(?:timer|alarm|reminder)$)", "", want)              # "the last reminder" is no alarm
+        want = re.sub(r"^(1|one)(?= (?:timer|alarm|reminder)$)", r"\1 o'clock", want)                # "the alarm for one" is no "that one"
         want = re.sub(r"(?<=\S) (?:timer|alarm|reminder)$", "", want)
         if quiet := self._silence(which, want, all_):
             return quiet
@@ -465,7 +467,14 @@ class Timers:
 
     def _called(self, which: Any, want: str, those: list[dict]) -> list[dict]:
         """By its name, by its time, or by a part of its name."""
-        return [t for t in those if t["what"] and named(t["what"]) == want] or self._timed(which, want, those) or [t for t in those if set(want.split()) <= set(named(t["what"]).split())]
+        by_time = want[:1].isdigit() or want in when.PARTS or when.TIME.match(want) or when.seconds(want)           # "my 7 am alarm" is no reminder about the 7 am call
+        return [t for t in those if t["what"] and named(t["what"]) == want] or self._timed(which, want, those) or [t for t in (self._alike(which, those) if by_time else those) if set(want.split()) <= set(named(t["what"]).split())]
+
+    @staticmethod
+    def _alike(which: Any, those: list[dict]) -> list[dict]:
+        """Without another kind than the one that was said."""
+        kind = re.search(r"^(?:timer|alarm|reminder)\b|\b(?:timer|alarm|reminder)$", named(which))
+        return [t for t in those if (kind[0] == "alarm") == (t["kind"] == "alarm")] if kind else those
 
     @staticmethod
     def _is(t: dict, kind: str) -> bool:
@@ -477,8 +486,7 @@ class Timers:
 
     def _timed(self, which: Any, want: str, all_: list[dict]) -> list[dict]:
         """ "My 7 am alarm", "the morning alarm", "the ten minute timer": by when it rings, or by how long it was set for."""
-        if kind := re.search(r"^(?:timer|alarm|reminder)\b|\b(?:timer|alarm|reminder)$", named(which)):      # "my 7 am alarm" is no reminder at seven
-            all_ = [t for t in all_ if (kind[0] == "alarm") == (t["kind"] == "alarm")]
+        all_ = self._alike(which, all_)         # "my 7 am alarm" is no reminder at seven
         want = re.sub(r"^(?:timer|alarm|reminder) (?=at )", "", want)          # a brain may write it like that
         if want in when.PARTS:
             return [t for t in all_ if self.local(t["at"]).hour in when.PARTS[want]]

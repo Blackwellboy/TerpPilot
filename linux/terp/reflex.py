@@ -837,7 +837,7 @@ def _timer(said: str, text: str, now: dt.datetime, full: bool) -> dict | None:
         if _BY_DAY.fullmatch(name) and name not in when.PARTS:
             return None                         # "tomorrow's alarm": nobody calls one that, and the brain sees which it is
         if name in when.PARTS or name and (when.TIME.match(re.sub(r"(?<=\d)(?=[ap]m\b)", " ", name)) or when.seconds(name)):         # "my 7 am alarm", or "7am", is no reminder at seven
-            return dict(do="timer", cancel=f"{spell(name)} " + "o'clock " * (m[3] in ("1", "one")) + m[2])           # "the alarm for one" is no "that one"
+            return dict(do="timer", cancel=f"{spell(name)} {m[2]}")
         return dict(do="timer", cancel=spell(name) if name and name != "last" else m[2])
     if got := when.clock(said):
         return dict(do="timer", seconds=got[0], **({"for": spell(got[1])} if got[1] else {}))
