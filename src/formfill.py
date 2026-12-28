@@ -19,10 +19,12 @@ import access
 import count
 import gaming
 import handover
+import horizon
 import page
 import plain
 import privacy
 import reflex
+import small
 import speech
 import tongue
 import words
@@ -164,6 +166,14 @@ class Form:
         rows = self.whole()
         self.texts = [r for r in (self.window.body if self.page else rows) if r["role"] == "Text" and r.get("label") and place(r)]
         self.all = self.fields(rows)
+        # A replacement list can reuse every id, even that of its first tick box.
+        # Snapshot names rather than rows: the page can update them in place.
+        if any(f.kind == "tick" for f in self.all):
+            layout = tuple((f.kind, f.name) for f in self.all)
+            target = horizon.target(self.window)
+            for n, f in enumerate(self.all):
+                if f.kind == "tick":
+                    f.context = target, layout, n, f.row.get("label"), f.row.get("hint"), f.row.get("automation_id")
         return self
 
     def whole(self):
@@ -282,16 +292,17 @@ class Form:
         return f.must or any(asked(r, REQUIRED) is True for r in f.rows[:1])
 
     def ticked(self, f):
-        """Is the box ticked? None: partly, as the box over a list is when only some of the list are. Only a page tells that from an empty one."""
-        on = f.row.get("selected")
-        return None if on is None and self.page else bool(on)
+        """None means partly ticked. A missing reading is no evidence either way."""
+        if "selected" not in f.row or f.row.get("seen") and f.row["selected"] is None:
+            return "unknown"
+        return small.lit(f.row)
 
     def value(self, f):
         """What stands in it, for him to hear. Never of a box that is his."""
         if f.his:
             return ""
         if f.kind == "tick":
-            return {True: "ticked", False: "not ticked", None: "partly ticked"}[self.ticked(f)]
+            return {True: "ticked", False: "not ticked", None: "partly ticked", "unknown": "state unknown"}[self.ticked(f)]
         if f.kind == "choice":
             return next((words.shown(r.get("label")) for r in f.rows if r.get("selected")), "")
         now = self.window.value_of(f.row) if self.page and f.row.get("el") is not None else f.row.get("value")
@@ -714,7 +725,18 @@ def put(host, form, f, value, ask=None):
     ask: called first when he is going to be asked about it."""
     if f.his:
         raise Trouble("that one is yours to fill in")
+    context = getattr(f, "context", None)
+
+    def check_box(box):
+        if context is not None:
+            if getattr(box, "context", None) != context or box.his:
+                raise Trouble("the form changed, so look at it again")
+            if form.ticked(box) == "unknown":
+                raise Trouble("I cannot tell whether that box is ticked")
+        return box
+
     f, L = form.bring(f), host.terppilot
+    check_box(f)
     if f.his:                                   # it was drawn anew on the way there
         raise Trouble("that one is yours to fill in")
     before = flat(form.value(f))
@@ -729,7 +751,7 @@ def put(host, form, f, value, ask=None):
     L.act(step, form.window)
     says = lambda g: flat(form.value(g))
     if f.kind == "tick":
-        want = lambda g: form.ticked(g) is value
+        want = lambda g: form.ticked(check_box(g)) is value
     elif f.kind == "choice":
         want = lambda g: says(g) == flat(value)
     else:                                       # the page may write it in its own way
@@ -737,11 +759,11 @@ def put(host, form, f, value, ask=None):
     now = form.later(f.key, want, 1.2 if f.kind in ("tick", "choice") else .4)
     if now is None and alone and len(anew := alike()) == 1:         # the page drew it anew, and there is only one of that name
         now = form.later(anew[0].key, want)
-    if partly and now and form.ticked(now) is (not value):         # the first press went the other way, so one more
+    if now and (partly and form.ticked(now) is (not value) or not partly and f.kind == "tick" and form.ticked(now) is None):         # the first press went the other way or into partly ticked, so one more
         if now.key != f.key and not (others and rest(now) == others):       # a box of that name among other fields can be of the next list
             raise Trouble("the form changed when that went in, so look at it again")
-        f = form.bring(now)
-        if form.ticked(f) is (not value):
+        f = check_box(form.bring(now))
+        if form.ticked(f) is (not value if partly else None):
             L.act(step_for(form, f, value), form.window)
         now = form.later(f.key, want, 1.2) or next((g for g in alike() if alone and len(alike()) == 1), None)
     if now is None:
@@ -946,6 +968,8 @@ class Walk:
         except (Trouble, Stop) as e:
             return self.end(f"I cannot read the form any more: {plain.why(e).rstrip('.')}. Nothing was sent.")
         if f := self.form.find(self.now.key):
+            if self.now.kind == "tick" and getattr(f, "context", None) != self.now.context:
+                return self.end("The form changed, so I stopped. I did not send it.")
             return f
         now = str(getattr(self.form.window, "url", "") or "").split("#")[0]
         if not self.form.all or now != url and not keys & {f.key for f in self.form.all}:
