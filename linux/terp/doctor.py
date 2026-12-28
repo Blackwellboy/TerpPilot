@@ -514,6 +514,14 @@ def listed() -> list[list[str]]:
 
 
 def there(probe: str) -> bool:
+    if probe == "py:cairo":
+        try:
+            import cairo  # noqa: F401
+            import gi
+            gi.require_foreign("cairo", "Context")
+            return True
+        except (AttributeError, ImportError, OSError, RuntimeError, TypeError, ValueError):
+            return False
     kind, _, what = probe.partition(":")
     if kind == "cmd":
         return any(shutil.which(x) for x in what.split(","))

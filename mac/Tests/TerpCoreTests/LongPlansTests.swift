@@ -12,6 +12,15 @@ import Testing
     private let goal = "Fill each of the sixteen rows with Ada, one row at a time."
     private let done = #"{"do":"done","say":"Filled the rows.","expect":[{"id":16,"value":"Ada"}]}"#
 
+    @Test func aLongUserTurnKeepsItsEndingRestriction() async {
+        let text = "user: " + String(repeating: "check item ", count: 60) + "Do not submit or send the form."
+        let (p, b) = pilot(Desk(form()), [done])
+        _ = await p.run(goal, talk: [text], direct: true)
+        let expected = String(text.prefix(197)) + " … " + String(text.suffix(200))
+        #expect(expected.count == 400)
+        #expect(b.asked.first?.contains(expected.json) == true)
+    }
+
     @Test func severalFreshViewsOfTheSameForm() async {
         let s = form(), (p, b) = pilot(Desk(s), edits + [done])
         let o = await p.run(goal)
@@ -153,6 +162,18 @@ import Testing
             #expect(s.did == ["set Row 1=Ada"])
             #expect(result?.status == .ask || result?.status == .unproven)
         }
+    }
+
+    @Test func aRemovedFieldNeedsANewReadbackUnlessWeScrolled() throws {
+        let fill = try #require(PlanProgress.NumberedFill("Fill all 3 rows with Ada."))
+        let s = form(3)
+        for i in s.rows.indices { s.rows[i].value = "Ada" }
+        var progress = PlanProgress()
+        #expect(progress.missingField(fill, on: s) == nil)
+        let first = s.rows.removeFirst()
+        #expect(progress.missingField(fill, on: s) != nil)
+        s.rows.insert(first, at: 0)
+        #expect(progress.missingField(fill, on: s) == nil)
     }
 
     @Test func aWholeFormCheckUsesFreshCompleteValues() throws {
@@ -889,6 +910,101 @@ import Testing
         }
     }
 
+    @Test func sameLabelInTwoVisibleGroupsIsNotARemount() throws {
+        let s = instanceForm()
+        s.rows[1].label = "Standard"; s.rows[1].radioGroup = 20
+        s.rows[2].label = "Standard"; s.rows[2].radioGroup = 21
+        var progress = PlanProgress()
+        let first = try #require(PlanProgress.Edit(Step(["do": "click", "id": 2]), on: s))
+        progress.pressingRadio(2, on: s)
+        s.rows[1].selected = true
+        try #require(first.matches(s))
+        progress.observe([first], on: s, turn: 1)
+        var next = PlanProgress.Edit(Step(["do": "click", "id": 3]), on: s)
+        try #require(next != nil)
+        let distinct = progress.prepareRadio(&next, id: 3, on: s)
+        #expect(distinct)
+        s.rows[1].id = 12; s.rows[1].selected = false
+        var rebuilt = PlanProgress.Edit(Step(["do": "click", "id": 12]), on: s)
+        let retry = progress.prepareRadio(&rebuilt, id: 12, on: s)
+        #expect(!retry)
+    }
+
+    @Test func aRebuiltRadioCannotRepeatAnUnverifiedPress() throws {
+        let s = instanceForm()
+        var progress = PlanProgress()
+        progress.pressingRadio(2, on: s)
+        s.rows[1].id = 12
+        var edit = PlanProgress.Edit(Step(["do": "click", "id": 12]), on: s)
+        try #require(edit != nil)
+        let allowed = progress.prepareRadio(&edit, id: 12, on: s)
+        #expect(!allowed)
+    }
+
+    @Test func radioIDsCanBeReusedOnlyAfterReadbackOnADifferentPage() throws {
+        let s = instanceForm()
+        let original = s.url
+        let step = Step(["do": "click", "id": 2])
+        var progress = PlanProgress()
+        let first = try #require(PlanProgress.Edit(step, on: s))
+        progress.pressingRadio(2, on: s)
+        s.url = "https://example.org/instances/storage"
+        s.rows[1].label = "SSD"
+        var candidate = PlanProgress.Edit(step, on: s)
+        let beforeReadback = progress.prepareRadio(&candidate, id: 2, on: s)
+        #expect(!beforeReadback)
+        s.url = original
+        s.rows[1].label = "Ubuntu"
+        s.rows[1].selected = true
+        try #require(first.matches(s))
+        progress.observe([first], on: s, turn: 1)
+        s.rows[1].selected = false
+        s.url = "https://example.org/instances/storage"
+        candidate = PlanProgress.Edit(step, on: s)
+        let sameLabel = progress.prepareRadio(&candidate, id: 2, on: s)
+        #expect(!sameLabel)
+        s.rows[1].label = "SSD"
+        candidate = PlanProgress.Edit(step, on: s)
+        try #require(candidate != nil)
+        let newField = progress.prepareRadio(&candidate, id: 2, on: s)
+        #expect(newField)
+        s.url = original
+        candidate = PlanProgress.Edit(step, on: s)
+        let samePage = progress.prepareRadio(&candidate, id: 2, on: s)
+        #expect(!samePage)
+    }
+
+    @Test(arguments: ["stable", "rebuilt", "reset", "different"])
+    func backDoesNotReleaseAnImageChoice(_ mode: String) async {
+        let s = instanceForm(), original = s.url
+        s.rows[1].radioGroup = 20; s.rows[2].radioGroup = 20
+        s.rows.append(Row(id: 6, kind: .button, label: "Preview", web: true))
+        let image = s.rows
+        s.onPress = { page, row in
+            switch row.id {
+            case 6:
+                page.url = "https://example.org/instances/preview"
+                page.rows = [Row(id: 7, kind: .button, label: "Back", web: true)]
+            case 7:
+                page.url = original; page.rows = image
+                if mode != "stable" { page.rows[1].id = 12 }
+                page.rows[1].selected = mode != "reset"
+                page.rows[2].selected = mode == "reset"
+            default:
+                page.rows[1].selected = row.label == "Ubuntu"
+                page.rows[2].selected = row.label == "Debian"
+            }
+        }
+        func press(_ id: Int, _ name: String) -> String {
+            #"{"do":"click","id":\#(id),"on":"\#(name)"}"# + "\n" + #"{"do":"look"}"#
+        }
+        let last = mode == "different" ? press(3, "Debian") : press(mode == "stable" ? 2 : 12, "Ubuntu")
+        let (p, _) = pilot(Desk(s), [press(2, "Ubuntu"), press(6, "Preview"), press(7, "Back"), last, #"{"do":"ask","say":"Review the draft?"}"#])
+        let result = await p.run("Preview Ubuntu once, go back, then compare Debian without submitting.", direct: true)
+        #expect(result?.status == .ask)
+        #expect(s.pressed == (mode == "different" ? [2, 6, 7, 3] : [2, 6, 7]))
+    }
+
     @Test func onlyTheNewComparisonEarnsTimeWhenRestoringADefault() throws {
         let s = instanceForm()
         s.rows[1].selected = true
@@ -918,6 +1034,21 @@ import Testing
         }
         #expect(progress.pause(goal, ran, on: s, prior: nil)?.checked == 2)
         #expect(!progress.onlyCheckedEdits(ran + [Step(["do": "click", "id": 2])]))
+    }
+
+    @Test func aVerifiedCheckboxToggleBackIsCheckedWithoutRenewingTheBudget() throws {
+        let s = Fake([Row(id: 1, kind: .checkbox, label: "Accept", selected: false)])
+        var progress = PlanProgress()
+        let step = Step(["do": "click", "id": 1])
+        let check = try #require(PlanProgress.Edit(step, on: s))
+        s.rows[0].selected = true
+        progress.observe([check], on: s, turn: 1, resumable: true)
+        let uncheck = try #require(PlanProgress.Edit(step, on: s))
+        s.rows[0].selected = false
+        progress.observe([uncheck], on: s, turn: 2, resumable: true)
+        #expect(progress.verified == 1 && progress.last == 1)
+        let paused = try #require(progress.pause(goal, [step, step], on: s, prior: nil))
+        #expect(paused.checked == 2)
     }
 
     @Test(arguments: ["resume", "page", "control", "button", "replay", "unverified", "no change"])
@@ -1174,13 +1305,14 @@ import Testing
         goal + " " + (1...64).map { "Check item \($0)." }.joined(separator: " ") + " Do not submit or send the form."
     }
 
-    @Test(arguments: ["Please continue with the task", "Finish the checklist", "Carry on where you left off", "Pick up from where we left off"])
+    @Test(arguments: ["Please continue with the task", "Finish the checklist", "Carry on where you left off", "Pick up from where we left off", "ok go on", "okay go on", "do the rest"])
     func aDirectRequestToFinishPicksUpOnlyTheSavedWork(_ words: String) async {
         let s = form(), (p, b) = pilot(Desk(s), stalled + Array(edits.dropFirst(2)) + [done])
         #expect(!p.continuesPlan(words))
         let paused = await p.run(checklist, direct: true)
         #expect(paused?.status == .unproven && s.did.count == 2)
-        for other in ["resume", "resume video", "go ahead", "yes", "continue to the next page", "finish the checklist and send it", "Don't finish the task"] {
+        for other in ["resume", "resume video", "go ahead", "yes", "continue to the next page", "finish the checklist and send it", "Don't finish the task",
+                      "ok go on and finish", "okay go on now", "ok do the rest", "do the rest now", "do the rest and send it"] {
             #expect(!p.continuesPlan(other))
         }
         #expect(p.continuesPlan(words))
@@ -1190,6 +1322,23 @@ import Testing
         #expect(result?.status == .done && s.did.count == 16)
         #expect(b.asked.dropFirst(9).first?.contains(checklist) == true)
         #expect(!p.continuesPlan(words))
+    }
+
+    @Test(arguments: ["Continue?", "“do the rest”", "keep going…", "ok go on❓"])
+    func askingAboutAResumeDoesNotSpendTheOffer(_ question: String) async throws {
+        let s = form(), (p, b) = pilot(Desk(s), stalled + Array(edits.dropFirst(2)) + [done])
+        let paused = await p.run(checklist, direct: true)
+        try #require(paused?.status == .unproven && s.did.count == 2 && b.asked.count == 9)
+        let probe = await p.run(question, quick: true, direct: true)
+        #expect(probe == nil)
+        let answer = await p.run(question, direct: true)
+        #expect(answer?.status == .ask)
+        #expect(s.did.count == 2)
+        #expect(b.asked.count == 9)
+        try #require(p.continuesPlan("Continue"))
+        let next = await p.run("Continue!", direct: true)
+        #expect(next?.status == .done && s.did.count == 16)
+        #expect(b.asked.dropFirst(9).first?.contains(checklist) == true)
     }
 
     @Test func explicitContinuationKeepsTheEndAndInspectsCurrentWork() async {
@@ -1415,6 +1564,36 @@ import Testing
         let next = await p.run("continue the task", direct: true)
         #expect(next?.status == .declined && questions.count == 1 && s.did.count == 2)
         #expect(!p.continuesPlan("continue"))
+    }
+
+    @Test(arguments: ["sheet", "privacy", "stop", "read denied"])
+    func aLateChangeCannotReviveAnOfferedChecklist(_ change: String) async {
+        let s = form(), (p, b) = pilot(Desk(s), stalled + [edits[2], edits[3]])
+        s.rows.append(Row(id: 17, kind: .button, label: "Continue"))
+        let first = await p.run(goal, direct: true)
+        #expect(first?.say.contains("keep going") == true && s.did.count == 2)
+        let count = b.asked.count
+        var changed = false
+        s.onRead = { page in
+            guard !changed, b.asked.count > count else { return }
+            changed = true
+            switch change {
+            case "sheet": page.dialog = ["Replace existing file?"]
+            case "privacy": p.forgetPlan()
+            default: p.halt()
+            }
+        }
+        if change == "read denied" { s.readFailure = Closed.no }
+        let next = await p.run("Okay, go on!", direct: true)
+        let denied = change == "read denied"
+        #expect(changed != denied && b.asked.count == count + (denied ? 0 : 1))
+        if change == "stop" { #expect(next?.status == .stopped) }
+        else { #expect(next?.status == .ask) }
+        s.dialog = nil; s.readFailure = nil
+        #expect(p.continuesPlan("Continue"))
+        let retry = await p.run("Continue", direct: true)
+        #expect(retry?.status == .ask && b.asked.count == count + (denied ? 0 : 1))
+        #expect(s.did.count == 2 && s.rows[2].value.isEmpty && s.pressed.isEmpty)
     }
 
     @Test func aChangeWhileFetchingTheNextStepStopsTheEdit() async {

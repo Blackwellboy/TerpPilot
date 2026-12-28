@@ -319,15 +319,37 @@ def forth(home, plan):
 def back(home, plan, why):
     """Files still in new/ never moved. Only reverse a move that we can account for."""
     root = home.parent
+
+    def check_original(path, name):
+        # A consumed backup proves nothing by itself. Only the original contents
+        # at the destination distinguish a completed restore from a lost copy.
+        if retired(root, path) is None:
+            raise Changed(f"the original for {name} is missing. Check .update/old/{name}")
+        if "bytes" in plan:
+            intact = hashlib.sha256(path.read_bytes()).hexdigest() == plan["bytes"][name]
+        else:
+            intact = "before" in plan and same(path.read_bytes()) == plan["before"][name]
+        if not intact:
+            raise Changed(f"I cannot verify the original for {name}. Check .update/old/{name}")
+
     if plan["state"] == "trying":
         # A late "up" after timeout must not commit a half-restored installation on the next start.
         mark(home, plan, state="switching")
     if plan["state"] != "ready":
         for f in plan["files"]:
             was, at, staged = home / "old" / f, root / f, home / "new" / f
-            if staged.exists() or f not in plan["fresh"] and not was.exists():
-                continue                        # never installed, or already restored
             expected = plan.get("installed", {}).get(f)
+            waiting = retired(root, staged)
+            if waiting is not None:
+                if expected is not None:
+                    unchanged(staged, expected)
+                    current = retired(root, at)
+                    if current is not None and os.path.samestat(waiting, current):
+                        raise Changed(f"{at.name} is still installed and also in .update/new")
+                continue                        # never installed, or already moved back
+            if f not in plan["fresh"] and retired(root, was) is None:
+                check_original(at, f)
+                continue                        # a previous recovery already restored this file
             if expected is None:
                 raise Changed(f"I cannot verify who last changed {at.name}")
             if f in plan["fresh"]:
@@ -335,7 +357,10 @@ def back(home, plan, why):
                     # Move back to its vacant staging slot. A repeated recovery sees it there.
                     patient(lambda: (unchanged(at, expected), os.rename(at, staged)), at)
             else:
-                put(was, at, lambda: unchanged(at, expected))
+                def restore():
+                    check_original(was, f)
+                    unchanged(at, expected)
+                put(was, at, restore)
         for f in plan["gone"]:
             was, at = home / "old" / f, root / f
             old, current = retired(root, was), retired(root, at)
@@ -411,7 +436,10 @@ def settle(home):
     with lock(home) as mine:
         plan = read(home)
         if not mine:
-            return bool(plan) and plan["state"] not in ("ready", "switching")         # trying: it is being started to see whether it comes up
+            if plan and plan["state"] == "trying":
+                # A second click must not take the trial's place and report success for it.
+                return os.environ.get("TERPPILOT_TRYING") == "1"
+            return bool(plan) and plan["state"] in ("done", "back")
         if not plan:
             if (home / "old").exists():
                 raise Changed("the update plan is damaged")

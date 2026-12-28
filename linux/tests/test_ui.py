@@ -18,6 +18,31 @@ from terp.ui import bar, look          # noqa: E402
 SCREEN = (0, 0, 1920, 1080)
 
 
+def test_sign_in_failure_is_shown_and_can_be_retried(monkeypatch):
+    from unittest.mock import Mock
+    from terp.ui import settings
+
+    button, status = Mock(), Mock()
+    monkeypatch.setattr(settings, "button", Mock(return_value=button))
+    monkeypatch.setattr(settings, "label", Mock(return_value=status))
+    monkeypatch.setattr(settings, "hbox", Mock())
+    window = settings.Window.__new__(settings.Window)
+    window.turn, window.host, window.draw = 1, Mock(), Mock()
+    window._sign_in(Mock(), "chatgpt")
+    event, click = button.connect.call_args.args
+    assert event == "clicked"
+    click()
+    action, done = window.host.do.call_args.args
+    assert action == "sign_in" and window.host.do.call_args.kwargs == {"brain": "chatgpt"}
+    done("Sign-in cancelled.")
+    status.set_text.assert_called_with("Sign-in cancelled.")
+    button.set_sensitive.assert_called_with(True)
+    window.draw.assert_not_called()
+    click()
+    window.host.do.call_args.args[1]("")
+    window.draw.assert_called_once_with(True)
+
+
 @pytest.mark.parametrize("at", [(100, 900, 200, 56), (1600, 40, 200, 56), (860, 1000, 200, 56), (900, 20, 120, 56)])
 def test_it_stays_where_it_was_dragged(at):
     s = bar.spot_of(at, SCREEN)
@@ -197,6 +222,40 @@ def test_talk_during_setup_keeps_the_current_step_until_done(tmp_path):
     """, tmp_path)
 
 
+def test_setup_reopens_at_last_unfinished_step_after_restart(tmp_path):
+    start = """
+        import os
+        from terp.services.store import Settings, Store
+        store = Store(os.environ["XDG_RUNTIME_DIR"])
+        ui.settings = Settings(store)
+        ui.on_setting = lambda k, v: ui.settings.set(**{k: v})
+        def saved():
+            e = threading.Event()
+            ui.call(e.set)
+            assert e.wait(5)
+            return Settings(store)
+        ui.first_start(); later()
+        w = ui._window
+    """
+    run(start + """
+        for _ in range(3):
+            ui._soon(w.next.clicked); later()
+        back = w.next.get_parent().get_children()[0]
+        ui._soon(back.clicked); later()
+        assert w.step == 2
+        ui._soon(w.win.close); later()
+        assert not saved().ready
+    """, tmp_path)
+    run(start + """
+        assert w.page == "welcome" and w.step == 2
+        ui._soon(w.next.clicked); later()
+        assert saved().setup_step == 3 and not ui.get("ready")
+        ui._soon(w.next.clicked); later()
+        settings = saved()
+        assert w.page == "home" and settings.ready and settings.setup_step == 0
+    """, tmp_path)
+
+
 def test_setup_for_typing_skips_the_talk_shortcut(tmp_path):
     run("""
         ui.settings["ears"] = "off"
@@ -229,6 +288,34 @@ def test_from_many_threads_and_all_pages(tmp_path):
         ui.refresh("history"); later()
         ui.clear(); time.sleep(1); later()
         assert not ui._overlay.panes and not ui._bar.win.get_visible()
+    """, tmp_path)
+
+
+def test_nothing_is_cut_off_in_half_a_screen(tmp_path):
+    """Hyprland and sway give a window the width that is left, whatever it asks for. More than that is outside."""
+    run("""
+        DATA.update(history=[dict(at=time.time(), goal="open the calculator", say="Done.", status="done", ms=5, used_model=False, steps=["a"])],
+                    routines=[dict(name="x", goals=["a", "b"])], notes=["n"], private=["Slack"], health=[dict(name="Mic", ok=False, needed=True, about="", fix="Plug one in")], brains=[dict(id="claude", signed=False)])
+        from terp.ui import look
+        def look_(wide, page):
+            box = []
+            def go():
+                w = ui._window
+                names = [b.get_child().get_children()[1].get_visible() for b in w.places.values()]
+                tips = [b.get_tooltip_text() for b in w.places.values()]
+                box.append((w.win.get_size()[0], w.scroll.get_child().get_child().get_preferred_width()[0], w.scroll.get_child().get_allocated_width(), names, tips, w.hint.get_visible()))
+            ui._soon(go); later()
+            return box[0]
+        ui.open_settings("home"); later(.1)
+        for wide in (900, 621, 480, 689, 690):
+            ui._soon(lambda: ui._window.win.resize(wide, 660)); later(.2)
+            for p in "home brain voice screen private history routines memory health about welcome".split():
+                ui.open_settings(p); later(.15)
+                got, needs, has, names, tips, hint = look_(wide, p)
+                assert got == wide and needs <= has, (wide, p, got, needs, has)
+                if p != "welcome":
+                    thin = wide < look.u(690)
+                    assert set(names) == {not thin} and hint is not thin and all(bool(t) == thin for t in tips), (wide, p, names, tips, hint)
     """, tmp_path)
 
 
@@ -379,3 +466,143 @@ def test_marks_below_the_panel_of_gnome(monkeypatch):
     panes = [(types.SimpleNamespace(off=(0, 0), queue_draw=lambda: None), types.SimpleNamespace(x=x, y=0, width=1600, height=1000)) for x in (0, 1600)]
     overlay.Overlay(None)._find(panes)
     assert [w.off for w, _ in panes] == [(0, 32), (0, 0)]
+
+
+def test_short_menu_and_large_text(tmp_path):
+    run("""
+        from terp.ui import look
+        from terp.ui.settings import PAGES
+        def scale():
+            look.Gdk.Screen.get_default().set_resolution(120)
+            look._style()
+        ui._soon(scale); later()
+        assert look.ZOOM == 1.25
+        ui.settings["brain"] = "server"
+        DATA.update(brains=[dict(id="server")], history=[
+            dict(at=time.time(), goal="sample %d" % i, say="Done", status="done", ms=4,
+                 used_model=False, steps=[]) for i in range(45)])
+        ui.open_settings("home"); later(.15)
+        w = ui._window
+        def check():
+            seen = []
+            def inspect():
+                h = w.scroll.get_hadjustment()
+                names = [w.places[k].get_accessible().get_name() for k, _, _ in filter(None, PAGES)]
+                seen.append((w.win.get_size()[0], h.get_upper(), h.get_page_size(), names))
+            ui._soon(inspect); later()
+            width, need, have, names = seen[0]
+            assert width == 621 and need <= have, (w.page, w.step, seen)
+            assert names == [title for _, title, _ in filter(None, PAGES)]
+        ui._soon(lambda: w.win.resize(621, 410)); later(.2)
+        for page in ("home", "brain", "history", "about"):
+            ui.open_settings(page); later(.2)
+            check()
+            if page == "history":
+                adj = w.scroll.get_vadjustment()
+                ui._soon(lambda: adj.set_value(adj.get_upper())); later(.15)
+                assert adj.get_value() > 1000
+                check()
+        menu = w.menu.get_vadjustment()
+        ui._soon(lambda: menu.set_value(menu.get_upper())); later(.1)
+        assert menu.get_value() > 0
+        ui.open_settings("welcome"); later(.2)
+        for step in range(4):
+            assert w.step == step
+            check()
+            if step < 3:
+                ui._soon(w.next.clicked); later(.2)
+        ui._soon(w.next.get_parent().get_children()[0].clicked); later(.2)
+        assert w.step == 2
+        check()
+        positions, on_next = [], []
+
+        def inspect_focus():
+            focused = w.win.get_focus()
+            on_next.append(focused == w.next)
+            _, y = focused.translate_coordinates(w.scroll, 0, 0)
+            positions.append((y, focused.get_allocated_height(), w.scroll.get_allocated_height()))
+
+        for _ in range(16):
+            ui._soon(lambda: w.win.child_focus(look.Gtk.DirectionType.TAB_FORWARD)); later(.1)
+            ui._soon(inspect_focus); later()
+            if on_next[-1]:
+                break
+        assert on_next[-1] and positions
+        assert all(y >= 0 and y + height <= room for y, height, room in positions), positions
+        ui._soon(w.next.activate); later(.4)
+        assert w.step == 3
+    """, tmp_path)
+
+
+def test_cleared_history_stays_empty_across_resize(tmp_path):
+    run("""
+        from terp.ui import look
+        ui.open_settings("home"); later(.15)
+        w = ui._window
+        old = []
+        read = ui.look
+        ui.look = lambda what, then: old.append(then) if what == "history" else read(what, then)
+        ui.open_settings("history"); later(.15)
+        assert len(old) == 1
+        ui.look = read
+        fresh = dict(at=time.time(), goal="fresh sample", say="done", status="done",
+                     ms=10, used_model=False, steps=[])
+        DATA["history"] = [fresh]
+        w._sure = lambda title, hint, name, yes: yes()
+        ui._soon(w._clear_history); later(.25)
+        assert any(action == "history_clear" for action, _ in went)
+        ui._soon(lambda: w.win.resize(480, 520)); later(.2)
+        ui._soon(lambda: old[0]([dict(fresh, goal="discarded sample")])); later(.15)
+        def children(widget):
+            yield widget
+            if isinstance(widget, look.Gtk.Container):
+                for child in widget.get_children():
+                    yield from children(child)
+        rows = []
+        def inspect():
+            rows.extend(c.get_text() for c in children(w.scroll) if isinstance(c, look.Gtk.Label))
+        ui._soon(inspect); later()
+        assert "fresh sample" in rows and "discarded sample" not in rows, rows
+        def filter_history():
+            next(c for c in children(w.scroll) if isinstance(c, look.Gtk.Entry)).set_text("w" * 256)
+        ui._soon(filter_history); later(.25)
+        adj = w.scroll.get_hadjustment()
+        assert adj.get_upper() <= adj.get_page_size()
+    """, tmp_path)
+
+
+def test_late_inventory_keeps_field_and_focus(tmp_path):
+    run('''
+        from terp.ui import look
+        pending, results = [], []
+        read = ui.look
+        ui.look = lambda what, then: pending.append(then) if what == "brains" else read(what, then)
+        ui.settings["brain"] = "server"
+        def children(widget):
+            yield widget
+            if isinstance(widget, look.Gtk.Container):
+                for child in widget.get_children():
+                    yield from children(child)
+        def find(name):
+            return next(c for c in children(ui._window.scroll) if isinstance(c, look.Gtk.Entry) and c.get_accessible().get_name() == name)
+        def exercise(provider):
+            win = ui._window.win
+            control = next(c for c in children(ui._window.scroll) if getattr(c, "provider", "") == "server") if provider else find("Address")
+            control.grab_focus()
+            if not provider:
+                control.set_text("draft.invalid")
+                control.set_position(3)
+            pending.pop()([dict(id="claude"), dict(id="server")])
+            def inspect():
+                current = win.get_focus()
+                if provider:
+                    results.append(getattr(current, "provider", None))
+                else:
+                    field = find("Address")
+                    results.append((current == field, field.get_text(), field.get_position()))
+            ui._soon(inspect)
+        for provider in (False, True):
+            ui.open_settings("brain"); later(.15)
+            ui._soon(exercise, provider); later(.2)
+        assert results == [(True, "draft.invalid", 3), "server"], results
+    ''', tmp_path)

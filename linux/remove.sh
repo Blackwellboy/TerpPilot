@@ -24,8 +24,23 @@ clear_yes() {                                   # only a clear yes
     [[ $said =~ ^[[:space:]]*[yY] ]]
 }
 ask() { ((yes)) || clear_yes "$1"; }
+discard() {
+    rm "$@" || { echo 'Removal did not finish. Check the error above and run ./remove.sh again.' >&2; exit 1; }
+}
 [[ -n ${HOME:-} && $data == /* && $config == /* && $cache == /* ]] || { echo 'There is no home folder for this user. Nothing was removed.' >&2; exit 1; }
 [[ -z ${SUDO_USER:-} || $EUID -ne 0 ]] || { echo "Run it without sudo: it is in your own user's folders." >&2; exit 1; }
+
+# A trailing slash or /. would make -L inspect the target instead of the link.
+while [[ $venv != / && ( $venv == */ || $venv == */. ) ]]; do venv=${venv%/*}; venv=${venv:-/}; done
+[[ $venv != / && ! -L $venv ]] || { echo 'The Python folder is a link or the filesystem root. Nothing was removed.' >&2; exit 1; }
+# A shared Python can have both pyvenv.cfg and our import path. Neither proves we made it.
+if [[ $venv != "$mine/venv" && -e $venv ]]; then
+    owner=$venv/.terppilot-owned
+    if [[ -L $venv || ! -f $owner || -L $owner ]] || ! grep -Fxq 'Created by TerpPilot' "$owner"; then
+        echo "Cannot verify that TerpPilot made $venv. Nothing was removed. Unset TERPPILOT_VENV to remove the default setup." >&2
+        exit 1
+    fi
+fi
 
 forget() {                                      # off GNOME's list of extensions
     local on; on=$(timeout 5 gsettings get org.gnome.shell enabled-extensions 2>/dev/null) || return 0
@@ -44,14 +59,14 @@ fi
 say 'Remove TerpPilot from this PC'
 if ! ask "Delete the icon in the menu, the command terppilot, and TerpPilot's own Python in $venv?"; then note 'Nothing was removed.'; exit 0; fi
 for f in "$data/applications/$id.desktop" "$config/autostart/$id.desktop"; do
-    if [[ -f $f && ! -L $f ]] && grep -Fxq 'X-TerpPilot=yes' "$f"; then rm -f "$f"; fi
+    if [[ -f $f && ! -L $f ]] && grep -Fxq 'X-TerpPilot=yes' "$f"; then discard -f "$f"; fi
 done
 icon=$data/icons/hicolor/scalable/apps/$id.svg
-if [[ -f $icon && ! -L $icon ]] && diff -q "$here/terp/ui/terppilot.svg" "$icon" >/dev/null; then rm -f "$icon"; fi
+if [[ -f $icon && ! -L $icon ]] && diff -q "$here/terp/ui/terppilot.svg" "$icon" >/dev/null; then discard -f "$icon"; fi
 link=$HOME/.local/bin/terppilot
-if [[ -L $link && $(readlink "$link") == "$here/terppilot" ]]; then rm -f "$link"; fi
-if [[ -f $venv/pyvenv.cfg ]]; then rm -rf "$venv"; fi
-rm -rf "$mine/installers"
+if [[ -L $link && $(readlink "$link") == "$here/terppilot" ]]; then discard -f "$link"; fi
+if [[ -f $venv/pyvenv.cfg ]]; then discard -rf -- "$venv"; fi
+discard -rf "$mine/installers"
 # services/timers.py makes one sign-in service per folder. A similar name alone proves nothing.
 units=$config/systemd/user
 for f in "$units"/terppilot-bell-*.service; do
@@ -70,8 +85,8 @@ for f in "$units"/terppilot-bell-*.service; do
     done < <(timeout 5 systemctl --user list-units --all --plain --no-legend --type=timer "$bell-*" 2>/dev/null)
     # Do not use systemctl disable: a same-named link could belong to another service.
     wants=$units/default.target.wants/$unit
-    if [[ -L $wants && $(readlink "$wants") == "$f" ]]; then rm -f "$wants"; fi
-    rm -f "$f"
+    if [[ -L $wants && $(readlink "$wants") == "$f" ]]; then discard -f "$wants"; fi
+    discard -f "$f"
 done
 ! command -v update-desktop-database >/dev/null || update-desktop-database -q "$data/applications" 2>/dev/null || true
 note 'done'
@@ -80,7 +95,7 @@ file=$config/environment.d/60-terppilot-accessibility.conf
 if [[ -f $file && ! -L $file ]] &&
     printf '%s\n' '# From TerpPilot, so that apps let their controls be read. remove.sh takes it away.' GNOME_ACCESSIBILITY=1 QT_ACCESSIBILITY=1 QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 | diff -q - "$file" >/dev/null &&
     ask "Delete $file? It made Chrome, Firefox and Qt apps let their controls be read. A screen reader of yours does not need it"; then
-    rm -f "$file"; note 'done. It counts from your next sign-in'
+    discard -f "$file"; note 'done. It counts from your next sign-in'
 fi
 
 kept=() lines=()
@@ -92,7 +107,7 @@ for line in ${lines[@]+"${lines[@]}"}; do
         extension)
             to=$data/gnome-shell/extensions/${w[1]}
             if [[ ${w[1]} =~ ^[A-Za-z0-9._-]+@?[A-Za-z0-9._-]*$ && -f $to/metadata.json ]] && ask "Delete the GNOME extension ${w[1]}?"; then
-                timeout 10 gnome-extensions disable "${w[1]}" 2>/dev/null; forget "${w[1]}"; rm -rf "$to"; note 'done. GNOME forgets it at the next sign-in'
+                timeout 10 gnome-extensions disable "${w[1]}" 2>/dev/null; forget "${w[1]}"; discard -rf "$to"; note 'done. GNOME forgets it at the next sign-in'
             elif [[ -e $to ]]; then kept+=("$line"); fi ;;
         gsettings)
             if ((yes)); then note 'Accessibility stays switched on, because a screen reader may need it. To switch it off: gsettings set org.gnome.desktop.interface toolkit-accessibility false'; kept+=("$line")
@@ -110,13 +125,13 @@ for line in ${lines[@]+"${lines[@]}"}; do
         *) kept+=("$line") ;;
     esac
 done
-if [[ -f $notes ]]; then if ((${#kept[@]})); then printf '%s\n' "${kept[@]}" >"$notes"; else rm -f "$notes"; fi; fi
+if [[ -f $notes ]]; then if ((${#kept[@]})); then printf '%s\n' "${kept[@]}" >"$notes" || exit 1; else discard -f "$notes"; fi; fi
 
 # What is yours
 yours=(); for d in "$mine" "$config/terppilot" "$cache/terppilot"; do [[ ! -d $d || -L $d ]] || yours+=("$d"); done
 if ((${#yours[@]})); then
     note "Your settings, notes, history and speech models are in: ${yours[*]}"
-    if ((yes && all)) || { ((!yes)) && clear_yes 'Delete all of that too? It cannot be brought back'; }; then rm -rf -- "${yours[@]}"; note 'done'
+    if ((yes && all)) || { ((!yes)) && clear_yes 'Delete all of that too? It cannot be brought back'; }; then discard -rf -- "${yours[@]}"; note 'done'
     else note 'They stay.'; fi
 fi
 say 'TerpPilot is off this PC'

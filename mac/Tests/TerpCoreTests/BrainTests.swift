@@ -113,6 +113,29 @@ import Testing
         #expect(!WebBrain.why(URLError(.timedOut), "model.example.ts.net", "m").contains("Tailscale"))
         #expect(WebBrain.read(#"data: {"choices":[{"delta":{"content":"insufficient_quota"}}]}"#, .openai) == .text("insufficient_quota"))
     }
+    @Test func magicDNSResolutionFailureKeepsTheHTTPSName() {
+        for code in [URLError.Code.cannotFindHost, .dnsLookupFailed] {
+            for host in ["model.example.ts.net", "Model.Example.TS.NET."] {
+                let tip = WebBrain.why(URLError(code), host, "m")
+                #expect(tip.contains("Tailscale") && tip.contains("MagicDNS"))
+                #expect(tip.contains(host) && tip.contains("HTTPS") && !tip.contains("IP address"))
+            }
+            let unrelated = WebBrain.why(URLError(code), "model.ts.net.example.org", "m")
+            #expect(!unrelated.contains("Tailscale"))
+        }
+    }
+
+    @Test func tailnetNamesWithAFinalDotKeepLocalTrustAndTailscaleHint() {
+        for host in ["model.example.ts.net", "model.example.TS.NET", "model.example.ts.net.", "Model.Example.TS.NET."] {
+            #expect(WebBrain.isHome("http://\(host):8000/v1"))
+            let tip = WebBrain.why(URLError(.appTransportSecurityRequiresSecureConnection), host, "m")
+            #expect(tip.contains("Tailscale Serve"))
+        }
+        for host in ["model.ts.net.example.org", "model.example.ts.net.example", "model.example.ts.net.."] {
+            #expect(!WebBrain.isHome("http://\(host):8000/v1"))
+            #expect(!WebBrain.why(URLError(.appTransportSecurityRequiresSecureConnection), host, "m").contains("Tailscale"))
+        }
+    }
     @Test func claudeStatusIsNotJustAnExitCode() async throws {
         let f = folder(), exe = f.appendingPathComponent("tool"); defer { try? FileManager.default.removeItem(at: f) }
         let login = Login(find: { exe }, check: ["status"], start: ["in"], drop: { [] }, interpret: { ClaudeBrain.status($0, $1) })

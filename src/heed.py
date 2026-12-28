@@ -13,6 +13,8 @@ import small
 import words
 
 ROWS = ("ListItem", "DataItem", "TreeItem")
+# Ignore leading punctuation but never borrow a name from the next cell.
+ROW_FIRST = re.compile(r"[^\w,;(|]*(\w+)")
 KEEPS = re.compile(r"(?i)\W*(?:cancel|close|dismiss|back|abbrechen)\b")           # these save nothing
 SAVES = re.compile(r"(?i)(?:(?:ctrl|strg)\+)?(?:enter|return|s)")
 # One of these, and the option he names need not be the one he means: "the day after Tuesday", "Monday does not suit her", "the same as Friday".
@@ -244,17 +246,28 @@ class Heed:
     @staticmethod
     def cell(label):
         """What a row is called: the first thing it says."""
-        return re.split(r"[,;(|]", label or "")[0].strip()
+        return re.split(r"[,;(|]", label or "", maxsplit=1)[0].strip()
 
     def wrong_row(self, window):
         """Another row goes by the name he said, and this one has not a word of his."""
         if not self.row or hasattr(window, "tap") or small.stems(flat(self.row)) & self.all or AROUND.search(self.said) or ABOUT.search(self.said) or small.PICKS.search(self.said):
             return ""
         gone, hits, there = {self.cell(x) for x in self.rows}, set(), set(self.said.split()) | set(re.findall(r"\w+", self.goal.casefold()))
-        for c in {self.cell(r.get("label")) for r in window.rows.values() if r["role"] in ROWS} - gone:
-            if not (first := re.match(r"\W*(\w+)", c)) or first[1].casefold() not in there:       # a list can have thousands
+        # Most names in a long list never occur in the request. Only split
+        # and remember candidates, and still count duplicate labels once.
+        for row in window.rows.values():
+            if row["role"] not in ROWS:
                 continue
+            label = row.get("label") or ""
+            if not (first := ROW_FIRST.match(label)) or first[1].casefold() not in there:
+                continue
+            c = self.cell(label)
+            if c in gone:
+                continue
+            gone.add(c)
             whole = within(flat(c), self.said) and not set(flat(c).split()) <= VAGUE | words.SMALL
             if whole or re.match(r"[A-Z]\w+( [A-Z]\w+)+$", c) and re.search(rf"\b{c.split()[0]}\b", self.goal):       # "Tom" is Tom Becker
                 hits.add(c)
+                if len(hits) > 1:
+                    return ""
         return f"the goal says {q(hits.pop())}, but the row {q(self.row)} is selected" if len(hits) == 1 else ""

@@ -257,7 +257,10 @@ def thinks(own, brain, path):
     """Without a [thinker] of its own, the same source as the brain does the hard thinking too, with its stronger model where one is known."""
     source = brain.get("maker") if brain["use"] == "api" else brain["use"]
     same = {k: v for k, v in brain.items() if (k != "model" or source not in MODELS) and (k, v) != ("effort", "none")}       # planning without thinking first is one thing, a hard question another
-    return mind({**same, **own}, 1, path)
+    out = mind({**same, **own}, 1, path)
+    if "sees" not in own and picture_route(out) != picture_route(brain):
+        out["sees"] = False                    # the planner's permission is for its own route only
+    return out
 
 
 def helps(m, path):
@@ -295,7 +298,7 @@ def mind(m, at, path):
         raise Wrong(f"{path.name}: say which model to use, as model = \"...\"")
     if is_key(m.get("key", "")):
         raise Wrong(f"{path.name}: that is a key itself. Put it in an environment variable, and only the variable's name here")
-    m.setdefault("sees", True)
+    m.setdefault("sees", not seller_route(m))
     m.setdefault("effort", "low" if use != "local" else "")
     return m
 
@@ -368,7 +371,7 @@ def at_home(m):
 def beside(host):
     """Is it this PC, or one in his own network, by its number or its name? No proxy is asked for such a one: a company's cannot reach it, and it is nobody's business there."""
     import ipaddress
-    host = (host or "").lower().rstrip(".")
+    host = provider_host(host)
     try:
         return not ipaddress.ip_address(host).is_global
     except ValueError:
@@ -378,7 +381,7 @@ def beside(host):
 def near(address):
     """Is this on this PC or in the home network? By a name without a dot or one that only a network of its own has, or by an address that the internet does not lead to."""
     try:
-        host = (urlsplit(address if "://" in address else "//" + address).hostname or "").rstrip(".")
+        host = provider_host(urlsplit(address if "://" in address else "//" + address).hostname)
     except ValueError:
         return False
     try:
@@ -429,10 +432,34 @@ def redirected(m):
 ROUTED, ROUTE = "TRUSTEDROUTER_API_KEY", "trustedrouter/verified"        # the one name at TrustedRouter that the settings offer: it picks a model for each question there, only at companies it has verified, and says no when none of them can take it
 
 
+def provider_host(host):
+    """Recognize the same DNS label with a root dot or keyboard variant."""
+    return re.sub(r"[\u3002\uff0e\uff61]", ".", host or "").rstrip(".").lower()
+
+
+SELLER_WARNING = 'By its own account MartLLM can pass what it gets on to sellers that it has not verified, unless "Verified providers only" is on for your key there.'
+
+
+def picture_route(m):
+    """Consent for a particular relay cannot follow a changed destination."""
+    if routed(m):
+        return m.get("address") or redirected(m)[1], m.get("key", "").upper(), ROUTE
+    return seller_route(m)
+
+
+def seller_route(m):
+    """Which manual marketplace selection would receive pictures, including a Windows redirect."""
+    if not m or m.get("use") != "api" or m.get("maker") != "openai":
+        return None
+    address = m.get("address") or redirected(m)[1]
+    if provider_host(urlsplit(address).hostname) == "api.martllm.com":
+        return address, m.get("key", "").upper(), m.get("extra", {}).get("model", m.get("model"))
+
+
 def theirs(m):
     """Does this go to TrustedRouter itself, by the setup or by Windows' variable?"""
     host = urlsplit(m.get("address") or redirected(m)[1]).hostname or ""          # a dot from a Chinese or Japanese keyboard leads there as well
-    return m.get("use") == "api" and m.get("maker") == "openai" and re.sub(r"[\u3002\uff0e\uff61]", ".", host).rstrip(".") == "api.trustedrouter.com"
+    return m.get("use") == "api" and m.get("maker") == "openai" and provider_host(host) == "api.trustedrouter.com"
 
 
 def routed(m):
@@ -445,7 +472,7 @@ def destination(host):
     return {"api.openai.com": "OpenAI", "openrouter.ai": "OpenRouter (openrouter.ai), and through it to whoever runs the model",
             "api.aimlapi.com": "AI/ML API (aimlapi.com), and through it to whoever runs the model",
             "api.trustedrouter.com": "TrustedRouter (trustedrouter.com), and through it to whoever runs the model",
-            "api.martllm.com": "MartLLM (martllm.com), and through it to an independent seller who may be able to read it"}.get(host, host)
+            "api.martllm.com": "MartLLM (martllm.com), and through it to an independent seller who may be able to read it"}.get(provider_host(host), host)
 
 
 def goes(m):
@@ -492,7 +519,7 @@ def leaves(setup=None):
         to.append(claude + ", for your background agents")
     sky = " If you ask for the weather, the town goes to Open-Meteo.com." if addons(["weather"], s) else ""
     if any(goes(s[r]).startswith("MartLLM ") for r in ("brain", "thinker", "helper", "spare") if s.get(r)):          # a sentence of its own: in the list it would hide who comes behind it. Not offered anywhere, but whoever types the address in has to know
-        sky += ' By its own account MartLLM can pass what it gets on to sellers that it has not verified, unless "Verified providers only" is on for your key there.'
+        sky += ' ' + SELLER_WARNING
     sky += " Once a day it asks GitHub for the newest version of TerpPilot, unless you turned that off, and nothing about you goes along." if addons(["renew"], s) and not stays(s) else ""           # see renew.py: with every part here it only looks when he asks
     other = s["addons"].get("extra", [])
     theirs = f" What somebody else's add-on sends is up to its author: {', '.join(other)}." if other else ""

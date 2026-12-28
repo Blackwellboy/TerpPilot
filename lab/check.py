@@ -21,7 +21,7 @@ CHROME = any(Path(os.environ.get(v) or "none", "Google/Chrome/Application/chrome
 # The slowest first. Several run at once, so each has to keep to files of its own under the temp folder it is given.
 TESTS = ["envelope_test.py", "soak_test.py forgets net brain limit without handless barred disk files sleep call lock ears over", "voice/rules.py talk1", "voice/rules.py talk2", "voice/rules.py paint", "injection_test.py", "doors_test.py", "choices_test.py", "asks_test.py", "ends_test.py", "privacy_test.py", "tongue_test.py", "longtalk_test.py", "ownlanguage_test.py", "aloud_test.py", "bench_test.py", "listen_test.py plain", "rest_test.py words", "sheet_test.py startup", "habits_test.py words heard routines schedules files", "meetings_test.py", "agents_test.py sessions", "agents_test.py on_it", "t3_test.py", "omp_test.py", "tern_test.py", "tk_dialog_test.py", "catchup_test.py", "pulls_test.py", "deeds_test.py", "head_test.py", "pauses_test.py", "parts_test.py", "first_test.py",
          "tunes_test.py plain", "diffs_test.py",
-         "instant_test.py", "narrate_test.py",
+         "instant_test.py", "planner_scope_test.py", "narrate_test.py", "prompt_test.py",
          "pulse_test.py plain",
          "interrupt_test.py", "warm_test.py", "told_test.py",
          "system_test.py clip", "fixit_test.py", "obs_test.py", "forget_test.py", "undo_test.py plain", "memory_test.py", "small_test.py", "outside_test.py rules", "waits_test.py", "rightplace_test.py", "workers_test.py gate", "pins_test.py", "tweaks_test.py", "kit_test.py", "agenda_test.py", "servers_test.py", "commands_test.py", "weather_test.py", "lists_test.py", "count_test.py", "alarms_test.py", "latecare_test.py", "space_test.py",
@@ -148,6 +148,12 @@ TESTS.append("users_dictate_test.py")
 TESTS.append("privately_test.py")
 TESTS.append("redpendeep_test.py")
 TESTS.append("configure_test.py")
+TESTS += [
+    "agenda_store_test.py", "call_startup_test.py", "captions_stop_test.py",
+    "decimal_test.py", "effort_test.py", "forget_retry_test.py",
+    "habitlocks_test.py", "memory_lock_test.py", "obs_restore_test.py",
+    "obs_window_test.py", "skill_forget_test.py",
+]
 PRIVATE = {"a path on somebody's PC": r"(?<![A-Za-z\\])[ABD-Zabd-z]:[\\/]{1,2}(?=\w)(?!folder)|(?i:[\\/]Users[\\/]+(?!Public\b|you\b|name\b)\w)|(?<![A-Za-z])/home/\w|/mnt/\w",
            "a key": r"sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}|AIza[\w-]{30,}|hf_[A-Za-z0-9]{20,}|eyJ[\w-]{15,}\.[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE",
            "somebody's e-mail address": r"[\w.+-]+@(?!example\.|x\.com|users\.noreply|onlyterp\.github\.io\b|[\w.-]+\.(?:example|test|invalid)\b)[\w-]+\.[a-z]{2,}"}
@@ -170,6 +176,7 @@ TESTS.append("handsfree_guide_test.py")
 TESTS.append("readalong_test.py")
 TESTS.append("glimpse_test.py")
 TESTS.append("openline_test.py")
+TESTS.append("provider_cancel_test.py")
 TESTS.append("handedon_test.py")
 TESTS.append("gaps_test.py")
 TESTS.append("opening_test.py")

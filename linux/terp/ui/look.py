@@ -80,8 +80,12 @@ def start() -> str:
         raise RuntimeError("there is no desktop to draw on: neither WAYLAND_DISPLAY nor DISPLAY is set")
     os.environ["GDK_BACKEND"] = "x11" if kind == "x11" else "wayland"
     os.environ.pop("GTK_THEME", None)                   # it would beat the style of the settings window
-    import cairo
-    import gi
+    try:
+        import cairo
+        import gi
+        gi.require_foreign("cairo", "Context")
+    except (AttributeError, ImportError, OSError, RuntimeError, TypeError, ValueError) as e:
+        raise RuntimeError("GTK needs the Cairo bridge to draw controls. Run terppilot doctor for the packages to install.") from e
     from gi.repository import GLib
     GLib.set_prgname(NAME)                              # before GTK, which starts as it is imported and names its windows after the program
     GLib.set_application_name("TerpPilot")

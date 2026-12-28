@@ -349,7 +349,7 @@ class Obs:
         self.host, self.on, self.lock, self.file, self.halt = host, None, threading.RLock(), Path(host.data) / "obs.key", False
         self.care, self.live, self.off = None, False, threading.Event()               # who looks after his stream while he is live
         self.locked = None                      # the port and password that OBS did not take: only his own request tries them again
-        self.before, self.mine, self.shut, self.seen = "", (), 0, (0, False)          # the scene before; the microphones it muted; when OBS did not let it in; when it looked whether OBS runs, and what it saw
+        self.before, self.mine, self.shut, self.seen = "", set(), 0, (0, False)          # the scene before; the microphones it muted; when OBS did not let it in; when it looked whether OBS runs, and what it saw
 
     # ---- the way in -------------------------------------------------------------
     def key(self):
@@ -381,6 +381,7 @@ class Obs:
                     raise Trouble("OBS is not open")
                 try:
                     self.on, self.shut, self.locked = Wire(*key, knock), 0, None
+                    self.on.connection = object()     # old OBS versions can only identify a sound by its name on this connection
                 except Locked:
                     self.locked = key
                     raise
@@ -503,43 +504,84 @@ class Obs:
     def inputs(w, kind=""):
         return [i["inputName"] for i in w.ask("GetInputList").get("inputs") or [] if str(i.get("inputKind")).startswith(kind)]
 
-    def mics(self, w):
+    def mics(self, w, inputs=None):
         """Everything that hears him: the ones in the audio settings and those he added as a source. Muting must not leave one open."""
         d = w.ask("GetSpecialInputs")
-        return list(dict.fromkeys([d[f"mic{n}"] for n in range(1, 5) if d.get(f"mic{n}")] + self.inputs(w, "wasapi_input_capture")))
+        if inputs is None:
+            inputs = w.ask("GetInputList").get("inputs") or []
+        sources = [i["inputName"] for i in inputs if str(i.get("inputKind")).startswith("wasapi_input_capture")]
+        return list(dict.fromkeys([d[f"mic{n}"] for n in range(1, 5) if d.get(f"mic{n}")] + sources))
 
     def muted(self, name):
         return self.wire().ask("GetInputMute", inputName=name)["inputMuted"]
 
     def do_mute(self, step, on=True):
-        w, name = self.wire(), str(step.get("name") or "")
-        mics, his = self.mics(w), not name or re.fullmatch(rf"{WHAT}{MIC}", flat(name))
+        name = str(step.get("name") or "")
+        his = not name or re.fullmatch(rf"{WHAT}{MIC}", flat(name))
+
+        def inventory(line):
+            items = line.ask("GetInputList").get("inputs") or []
+            ids = {i["inputName"]: i.get("inputUuid") for i in items}
+            mics = self.mics(line, items)
+            # Keep UUIDs across a reconnect to the same OBS, never a bare name.
+            keys = {n: ("inputUuid", ids[n], line.port) if ids.get(n) else ("inputName", n, line.connection) for n in (*ids, *mics)}
+            return mics, keys
+
+        w = self.wire()
+        mics, keys = inventory(w)
         if his and not mics:
             raise Trouble("OBS has no microphone")
-        names = mics if his else [find(name, self.inputs(w), "sound")]
-        change = [n for n in names if self.muted(n) != on]
-        if his and not on and len(change) > 1:      # only those it muted itself
-            change = [n for n in change if n in self.mine]
+        names = mics if his else [find(name, keys, "sound")]
+
+        def target(n):
+            field, value, _ = keys[n]
+            return {field: value}
+
+        def muted(line, n):
+            return line.ask("GetInputMute", **target(n))["inputMuted"]
+
+        was = {n: muted(w, n) for n in names}
+        change = [n for n in names if was[n] != on]
+        restoring = bool(self.mine)
+        self.mine.difference_update(keys[n] for n in names if not was[n])
+        if his and not on and change and (len(mics) > 1 or restoring):
+            change = [n for n in change if keys[n] in self.mine]
             if not change:
-                raise Trouble(f"more than one microphone is muted: {system.listed(names[:4])}. Say which one")
+                raise Trouble(f"Say which microphone to unmute: {system.listed(names[:4])}")
         what = step["name"] = "your microphone" if his else names[0]
         if not change:
             undo.note(self.host, "other", "", undo.gone("That was like this before you asked."))
             return f"{undo.big(what)} is {'muted' if on else 'on'} in OBS already."
         self.allowed("mute" if on else "mic on" if his else "unmute", f"{'Mute' if on else 'Unmute'} {what} in OBS", "" if his else what)
-        read = lambda: tuple(self.muted(n) for n in change)
 
-        def put(states):
+        def checked():
+            line = self.wire()
+            current, found = inventory(line)
+            if (his and set(current) != set(mics)) or any(found.get(n) != keys[n] for n in names):
+                raise Trouble("The sound inputs changed in OBS. Ask me again")
+            return line
+
+        def read():
+            line = checked()
+            return tuple(muted(line, n) for n in change)
+
+        def put(states, initial=False):
+            line = checked()
+            expected = was if initial else {n: not s for n, s in zip(change, states)}
+            if any(muted(line, n) != s for n, s in expected.items()):
+                raise Trouble("The mute settings changed in OBS. Ask me again")
             for n, s in zip(change, states):
-                self.wire().ask("SetInputMute", inputName=n, inputMuted=s)
-                if his:                         # one that he opened in OBS and has muted here again must not push the others off this list
-                    self.mine = tuple(x for x in self.mine if x != n) + (n,) * s
-        put([on] * len(change))
-        if not self.until(lambda: set(read()) == {on}, 2):
+                # Keep the confirmed prefix if OBS refuses a later order. An acknowledgement alone is not a change.
+                line.ask("SetInputMute", **target(n), inputMuted=s)
+                if not self.until(lambda: muted(line, n) == s, 2):
+                    raise Trouble(f"OBS did not {'mute' if s else 'unmute'} {n}")
+                if n in mics:
+                    (self.mine.add if s else self.mine.discard)(keys[n])
+        put([on] * len(change), initial=True)
+        line = checked()
+        if any(muted(line, n) != on for n in (names if on else change)):
             raise Trouble(f"OBS did not {'mute' if on else 'unmute'} {what}")
-        if his and not on:
-            self.mine = ()
-        undo.setting(self.host, "other", f"{what} in OBS", (not on,) * len(change), read, put)
+        undo.setting(self.host, "other", f"{what} in OBS", (not on,) * len(change), read, put, now=(on,) * len(change))
 
     def do_unmute(self, step):
         return self.do_mute(step, False)
@@ -629,7 +671,8 @@ class Obs:
                     return "The recording is paused. Say resume the recording to go on with it."
                 return "It is already recording." if on else "It is not recording."
             path = w.ask("StartRecord" if on else "StopRecord").get("outputPath")
-            if not self.until(lambda: state()["outputActive"] == on, 10):
+            after = self.until(lambda: (result := state())["outputActive"] == on and result, 10)
+            if not after:
                 raise Trouble("OBS did not " + to + " recording; look at its window, it may be asking something")
 
             def back():
@@ -637,6 +680,8 @@ class Obs:
                     raise undo.Gone("The recording is stopped already.")
                 self.record("stop")
             undo.note(self.host, "other", *(("Stopped the recording.", back) if on else ("I stopped the recording. It cannot go on where it was; say start recording for a new one.",)))
+            if on and after.get("outputPaused"):
+                return "The recording is paused. Say resume the recording to go on with it."
             if not on and path and Path(path).is_file():
                 self.found(Path(path))
                 return f"Stopped. The recording is {Path(path).name}, {system.size(Path(path).stat().st_size)}."

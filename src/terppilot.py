@@ -306,7 +306,8 @@ def mcp():
             return give(await anyio.to_thread.run_sync(lambda: follow(verb, name, tell, 50, client=me, call=call, remembers=True, **more), abandon_on_cancel=True))
         except anyio.get_cancelled_exc_class():
             with anyio.CancelScope(shield=True):        # the user stopped it there, so it stops here as well
-                await anyio.to_thread.run_sync(lambda: ask("stop", name, client=me, call=more.get("job") or call))
+                target = dict(job=more["job"], call=more["job"]) if more.get("job") else dict(call=call)
+                await anyio.to_thread.run_sync(lambda: ask("stop", name, client=me, **target))
             raise
 
     @server.tool(annotations=READS)
@@ -373,11 +374,15 @@ def main():
     p.add_argument("--gone", help="check: is this text gone")
     p.add_argument("--name", help="check: only the control with this name")
     p.add_argument("--seconds", type=float, default=0, help="check: how long to wait for it, 20 at most; alone, until anything changes")
-    p.add_argument("--job")
+    p.add_argument("--job", help="check or stop only the request with this job id")
     p.add_argument("--as", dest="who", default=os.environ.get("TERPPILOT_WHO") or "A script", help="what this calls itself; the user also sees which program it is")
     p.add_argument("--json", action="store_true", help="the whole answer as JSON")
     p.add_argument("--instance", nargs=2, metavar=("DATA", "PORT"), help=argparse.SUPPRESS)
     a = p.parse_intermixed_args()
+    if a.job is not None and (a.verb not in ("check", "stop") or not re.fullmatch(r"[0-9a-f]{8}", a.job)):
+        p.error("--job needs the eight-character job id from a running request, with check or stop")
+    if a.verb == "stop" and a.what:
+        p.error("use stop --job ID for one request, or stop by itself for all your requests")
     if a.instance:
         directory, base = a.instance
         data = Path(directory)
@@ -399,14 +404,16 @@ def main():
             p.error('act needs one step in words, such as: click "Save order", or the steps as a JSON list')
     if a.verb == "task":
         more["goal"] = said
+    # Older receivers only know call. A resumed check must stop the original job, not the poll.
+    target = dict(job=a.job, call=a.job) if a.job else {}
     if a.verb == "stop":
-        r = ask("stop", a.who)
+        r = ask("stop", a.who, **target)
     else:
         call = secrets.token_hex(6)
         try:                                # a person at a terminal waits; a yes may take a while
             r = follow(a.verb, a.who, lambda text: print(text, file=sys.stderr, flush=True), call=call, **more)
         except KeyboardInterrupt:
-            r = ask("stop", a.who, call=call)
+            r = ask("stop", a.who, **(target or dict(call=call)))
     shot = r.pop("picture", None)
     if shot and a.picture:
         Path(a.picture).write_bytes(base64.b64decode(shot))

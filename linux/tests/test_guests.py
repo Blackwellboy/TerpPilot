@@ -448,7 +448,10 @@ def test_closing_an_app_is_asked(pc, monkeypatch):
     pc.in_()
     gone = []
     monkeypatch.setattr(pc.d, "quit", gone.append, raising=False)
-    monkeypatch.setattr(pc.app.parts.pilot, "_match", lambda goal: [Step({"do": "quit", "app": "Order Desk"})])
+    def match(goal, *, from_voice=False):
+        assert goal == "quit order desk" and not from_voice
+        return [Step({"do": "quit", "app": "Order Desk"})]
+    monkeypatch.setattr(pc.app.parts.pilot, "_match", match)
     pc.yes = False
     assert pc.ask("do", text="quit order desk", wait=True)["outcome"]["status"] == "declined" and not gone and "Quit Order Desk" in pc.questions[-1]
     pc.yes = True

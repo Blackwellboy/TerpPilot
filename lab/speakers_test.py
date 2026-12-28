@@ -68,6 +68,17 @@ def follow(loud, mic, guard=None, start=100.0, late=lambda i: .04, still=(0, 0))
 
 
 def sound():
+    # A voice at the very end must count even between two steps of the sliding window.
+    from unittest.mock import patch
+    guard = Speakers()
+    guard.on, guard.sounding = True, 10
+    guard.mic.at = guard.loud.at = 500
+    guard.mic.power.fill(1)
+    guard.loud.power.fill(1)
+    guard.mic.power[401] = 2
+    with patch.object(speakers, "echo", side_effect=lambda m, l, sure: m.max() == 1) as compared:
+        check("check the last word too", not guard.same(215 * HOP / RATE, 400 * HOP / RATE))
+        check("the last comparison includes the final frame", compared.call_args.args[0][-1, 0] == 2)
     noise = lambda n, seed: np.random.default_rng(seed).normal(0, .0008, n).astype(np.float32); at = lambda s: 100.0 + s + .04
     video, his = babble(1, 12, 110), babble(2, 1.5, 190); quiet = np.zeros(len(video), np.float32); n = len(video)
     mic = browser(np.concatenate((quiet[:n - len(his)], his)) + noise(n, 3))

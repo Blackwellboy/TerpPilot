@@ -125,6 +125,25 @@ def others(form, rows, chose="", had=(), data=None):
 
 
 def test_choices():
+    from unittest.mock import patch
+    for changed in ("same", "replaced", "refused"):
+        events = []
+        w = types.SimpleNamespace(tap=lambda *a: None, key=events.append)
+        filler = rest.Filler(Plain(), w, None)
+        box = dict(role="Edit", id=1, label="City")
+        filler.whole = lambda: [dict(box, id=2 if changed == "replaced" else 1)]
+        filler.now = lambda desc, rows=None: box if rows is None else rows[0]
+        def verify(rows, point):
+            events.append("verify")
+            if changed == "refused":
+                raise pilot.Stop("a field changed")
+        with patch.object(rest.bulk.Bulk, "tap", lambda self, row: events.append("focus")):
+            try:
+                filler.tap(dict(role="Key", d=box), verify)
+            except pilot.Stop:
+                pass
+        expected = {"same": ["focus", "verify", "enter"], "replaced": ["focus"], "refused": ["focus", "verify"]}
+        ok("Enter checks the focused box and the row before saving: " + changed, events == expected[changed], events)
     """A row that says nothing for a choice, or that the form has already: it is never sent with the choice of another row, nor a second time."""
     rows = lambda *some: [[f"A{i}", city, how] for i, (city, how) in enumerate(zip(("Oslo", "Rome", "Lyon", "Bonn"), some), 1)]; both = [["A2", "Rome", "Low"], ["A4", "Bonn", "High"]]
     got = others(Form("", True), rows("", "Low", "", "High")); ok("the choice begins empty and then stays: a row without one is left out and named", got[0] == both and "Skipped A3: it has nothing for Priority" in got[2], got)
@@ -207,7 +226,11 @@ def test_words():
     ok("not saved yet, nothing typed, a password, several pages, ctrl+s: said, not guessed", all(isinstance(x, Trouble) for x in (shown(a), shown(save), shown(a, step("Password", "", do="yours"), save), shown(a, press("Next"), c, save), shown(a, step("", "", "", do="key", keys="ctrl+s")))))
     ok("what he types elsewhere is mentioned", "Search" in str(shown(step("Search", "x", hwnd=7), a, save)[6]))
 
-    line = lambda t: (r.quick(reflex.plain(t)) or {}).get("act")
+    line = lambda t: (r.quick(t) or {}).get("act")
+    r.plan = types.SimpleNamespace(items=[2, 3], above=[], at=time.time()); r.mine = True
+    ok("a question or quotation cannot restart rows", r.WHOLE and all(line(x) is None for x in ("Continue?", "“do the rest”", "keep going…", "ok go on❓")))
+    ok("clear requests still restart rows", all(line(x) == "go" for x in ("Continue.", "do the rest", "keep going!", "ok go on", "Can you continue?")))
+    r.plan, r.mine = None, False
     r.other = 0; ok("he says it beforehand", [line(x) for x in ("I'll do the first one, you do the rest", "Watch me do the first one", "let me do one and then you do the others", "watch me do this", "I'll do the first one", "I did the first one", "let me do the dishes")] == ["show"] * 3 + [None] * 4)
     ok("he never said it beforehand", line("Okay, now you do the rest.") == "go" and line("do the rest") is None and line("your turn") is None and line("go on") is None)
     r.other = time.time(); ok("after something the brain did, that is the brain's", line("you do the rest") is None); r.other = 0
