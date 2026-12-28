@@ -5,6 +5,18 @@ from fake import FakeScreen, FakeServices, row
 from test_pilot import DONE, SET, make
 
 
+@pytest.mark.parametrize("values,allowed", [(("40", "20"), True), (("20", "40"), False)])
+def test_paired_numeric_values_stay_with_their_fields(values, allowed):
+    s = FakeScreen([row(1, "field", "Music volume", "7"), row(2, "field", "Voice volume", "8")])
+    services = FakeServices()
+    p, _ = make(s, [SET(1, values[0]), SET(2, values[1]), DONE({"id": 2, "value": values[1]})],
+                words=True, services=services)
+    out = p.run("Set Music volume to 40 and Voice volume to 20")
+    assert not services.did
+    assert out.status == ("done" if allowed else "ask")
+    assert [r.value for r in s.rows] == (["40", "20"] if allowed else ["7", "8"])
+
+
 def test_volume_in_a_title_is_text():
     s = FakeScreen([row(1, "field", "Title", ""), row(2, "field", "Voice volume", "7")])
     p, _ = make(s, [SET(1, "Volume 40"), DONE({"id": 1, "value": "Volume 40"})], words=True)

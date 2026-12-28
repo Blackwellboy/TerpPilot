@@ -399,6 +399,7 @@ class Pilot:
         self._open_question = self._replying = False                # the last job ended with a question of ours, and this one may be the answer
         self._local_question = self._local_goal = False
         self._number_question = self._number_goal = None
+        self._numeric_edits = []
         self._number_epoch = 0
         self._number_reply = ""
         self._site_question = None
@@ -571,11 +572,12 @@ class Pilot:
         # Keep only the destination restriction across a clarification, never a permission.
         self._local_goal = self._replying and self._local_question
         self._number_goal = fields.number_field(goal) if self._direct else None
+        self._numeric_edits = fields.numeric_edits(goal) if self._direct else []
         self._number_epoch = epoch
         self._number_reply = ""
         # Stop drops references even while idle. Never renew the original edit
         # from a field name alone, even when a retry sees the old conversation.
-        if self._direct and not self._number_goal and self._number_question and (self._replying or self._number_question[1] != epoch):
+        if self._direct and not self._number_goal and not self._numeric_edits and self._number_question and (self._replying or self._number_question[1] != epoch):
             self._number_goal, self._number_epoch = self._number_question
             self._number_reply = goal
         current = chess_game.current_report(goal) if self._direct and not typing else None
@@ -1147,6 +1149,8 @@ class Pilot:
         """Don't take the system shortcut when the request could be about a visible field."""
         if step.act != "pc" or step.get("act") != "volume" or step.get("app") or step.get("to") is None:
             return ""
+        if self._numeric_edits:
+            return "ask"
         name = self._number_reply or (self._number_goal[0] if self._number_goal else "")
         if self._number_reply and self._number_epoch != self._open_epoch:
             return "cancelled"
@@ -1729,13 +1733,19 @@ class Pilot:
             target = batch.target(s, s.focused())
         # A reply can also start a new task. Only carry the restriction to a numeric write.
         number = self._number_goal if act in ("set", "type") else None
+        edits = self._numeric_edits if act in ("set", "type") else None
         if number and self._number_reply and not re.fullmatch(r"[+-]?\d+(?:[.,]\d+)?\s*%?", str(step[need]).strip()):
             number = None
-        if number:
+        def matches(box):
+            if edits:
+                return fields.matches_edits(s, box, edits, str(step[need]))
+            return fields.matches_number(s, box, number, self._number_reply)
+
+        if number or edits:
             if self._number_epoch != self._open_epoch:
                 raise FieldQuestion(REPEAT_NUMBER)
             number_box = s.focused() if act == "type" else row_of(s, step.id)
-            if not fields.matches_number(s, number_box, number, self._number_reply):
+            if not matches(number_box):
                 raise FieldQuestion
         if act in ("click", "set", "mark"):
             row = row_of(s, step.id)
@@ -1935,12 +1945,12 @@ class Pilot:
             if batch.target(s, current) != target or batch.read(s) != batch.current:
                 raise Unsure("The count or the control changed before I could press it")
             self._require_front(batch.window)
-        if number:
+        if number or edits:
             # Both the planner and the highlight may outlast the original row.
             if not self._reads(s) or not self._in_front(s, confirmed=True):
                 raise FieldQuestion
             current = s.focused() if act == "type" else row_of(s, step.id)
-            if current != number_box or not fields.matches_number(s, current, number, self._number_reply):
+            if current != number_box or not matches(current):
                 raise FieldQuestion
             if act == "set":
                 row = current
@@ -3365,7 +3375,7 @@ class Pilot:
                     continue
                 try:
                     a = step.act
-                    if self._number_goal and (route := self._volume_route(step)) in ("ask", "field", "cancelled"):
+                    if (self._number_goal or self._numeric_edits) and (route := self._volume_route(step)) in ("ask", "field", "cancelled"):
                         return self._finish("ask", REPEAT_NUMBER if route == "cancelled" else VOLUME_QUESTION)
                     if self._local_goal:
                         # A planner cannot turn a local lookup into a web query.
