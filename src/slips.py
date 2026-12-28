@@ -52,7 +52,7 @@ WHEN = [re.compile(x) for x in (
 BARE = re.compile(rf"{W}{GAP}(?P<d>\d{{1,2}})(?:st|nd|rd|th)\b(?= ?(?:[.,;:!?)\u2013-]|$|\n)| (?:at|from|to|until|till|and|or|if|is|for|with|we|i|in|works|would)\b)|"
                   rf"\b(?P<w2>{WHOLE}),? (?:den|dem|der) (?P<d2>\d{{1,2}})\.(?! ?\d)|"
                   rf"\b(?P<w3>{WHOLE}),? (?:dia |le )?(?P<d3>\d{{1,2}})(?= ?(?:[;!?)]|[.,](?!\d)|$|\n)| (?:a|as|a las|alle|dalle) \d)")
-NEVER = [re.compile(rf"(?<![\d.,:/-]){D}{OF}{M}{Y}"), re.compile(rf"\b(?:on|by|until|from|before|after) (?P<at>){M} {D}{Y}(?= ?(?:[.,;:!?)]|$|\n)| at\b)")]
+NEVER = [re.compile(rf"(?<![\d.,:/-]){D}{OF}{M}{Y}"), re.compile(rf"(?:\b(?:on|by|until|from|before|after) |{W}{GAP})(?P<at>){M} {D}{Y}(?= ?(?:[.,;:!?)]|$|\n)| at\b)")]
 NEXT = {0: "today heute aujourd'hui hoy hoje oggi", 1: "tomorrow morgen demain manana amanha domani"}
 RELATIVE = either(x for v in NEXT.values() for x in v.split())
 SOON = re.compile(rf"\b(?P<r>{RELATIVE})(?: ?\((?P<w1>{WHOLE})\)|, (?P<w2>{WHOLE})(?=,)| (?P<w3>{WHOLE})\b(?!'|-)(?= (?:at|um) |[.,!?)]|$|\n))|\b(?P<w4>{WHOLE}) \((?P<r2>{RELATIVE})\)")
@@ -244,7 +244,7 @@ def dates(letter, today):
                 ways = [(int(g["d"]), MONTH[g["m"]])]
             else:
                 x, z = int(g["a"]), int(g["b"])
-                if (x, z) in ((24, 7), (9, 5)) or g.get("s") == "." and not (g.get("e") or g["y"]):      # around the clock, nine to five; half past ten
+                if not g["y"] and ((x, z) in ((24, 7), (9, 5)) or g.get("s") == "." and not g.get("e")):      # around the clock, nine to five; half past ten
                     continue
                 ways = [(x, z), (z, x)] if g.get("s") == "/" else [(x, z)]
             seen.append((a, b))
@@ -253,6 +253,9 @@ def dates(letter, today):
             if year:
                 found = [datetime.date(year, mo, d) for d, mo in ways if d <= calendar.monthrange(year, mo)[1]]
                 real = found[0] if found and not any(x.weekday() == DAY[g["w"]] for x in found) else None
+                if not found and g.get("a") and len(g["y"]) == 4 and (g.get("s") != "." or x > 12):        # 04.24.2026 can have the month first
+                    at = min(m.start("y"), m.start("a")); quote = letter.cut(at, b)
+                    yield Slip("day", quote, at, say("The day {} does not exist.", quote), "?", 4)
             elif re.match(r" \d{3,4}\b", low[b:]):              # in the year 1307
                 continue
             else:                               # "in 2019 we met on Friday, 14 June"

@@ -34,6 +34,12 @@ def plain():
     for name, m in [*GOOD.items(), *TRICKY.items()]:
         check(f"no mistake: {name}", lambda: seen(found(m)) == [] or seen(found(m)), 50)
     check("20 and 20", lambda: len(BAD) == 20 == len(GOOD))
+    for date in ("9/5/2025", "24/7/26", "9.5.2025", "2026-07-24"):
+        check(f"with a year it is a date: {date}", lambda: [s.note.split()[-1] for s in found(mail("Tuesday " + date))] == ["Friday"] and not found(mail("Friday " + date)))
+    for date in ("February 29, 2025", "29 February 2025", "2026-02-29", "31/04/2026", "04/31/2026", "29.02.2025"):
+        check(f"an impossible date: {date}", lambda: [s.say for s in found(mail("Friday, " + date))] == [f"The day {date} does not exist."])
+    for text in ("Thursday, February 29, 2024", "Thursday, 2024-02-29", "Thursday, 29/02/2024", "Thursday, 02/29/2024", "We answer Monday 24/7 and Tuesday 9/5.", "Friday 13.30.00 and Friday 04.24.2026."):
+        check(f"nothing wrong with it: {text}", lambda: not found(mail(text)))
     told, sheet, whole = [], redpen.Sheet, redpen.whole
     h = types.SimpleNamespace(private=lambda: None, addons={}, say=lambda t, **k: told.append(t), log=lambda *a, **k: None, s=types.SimpleNamespace(active=None), brain=lambda k: types.SimpleNamespace(ask=lambda q: dict(final='{"none":true}')))
     box = sheet.__new__(sheet); box.hwnd, box.to, box.cc, box.subject = 1, None, None, None
