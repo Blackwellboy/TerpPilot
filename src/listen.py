@@ -1118,9 +1118,10 @@ More: jump in the video, read on or from a part.'''
             if this >= len(book.rows):
                 raise Trouble("the cursor is at the end, so there is nothing after it")
             return book, this, None
-        blank = letters < 0 or this >= len(book.rows)
-        book.at = book.last = last if way == "last sentence" or blank else this
-        spot = readalong.goto(book, way)
+        out = letters < 0 or this >= len(book.rows) or letters and this > last and this in book.starts          # in no sentence: on an empty line, or behind the last one of a paragraph and a space
+        book.at = book.last = last if way == "last sentence" or out else this
+        between = out and (letters < 1 or way.endswith("sentence")) and way.startswith(("next", "previous"))
+        spot = readalong.beside(book, way, this) if between else readalong.goto(book, way)
         if not spot:
             raise Trouble("there is nothing after the cursor" if way.startswith("next") else "there is nothing before the cursor")
         return book, *spot

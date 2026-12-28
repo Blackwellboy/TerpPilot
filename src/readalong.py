@@ -195,6 +195,12 @@ def sentence(book, n, letters):
     return end, end - 1
 
 
+def beside(book, way, at):
+    """The next or previous one from a place that is in none of them, such as an empty line: the one right below it or right above it. at: the first sentence below."""
+    at -= way.startswith("previous")
+    return (holds(book, at) if way.endswith("paragraph") else (at, at + 1)) if 0 <= at < len(book.rows) else None
+
+
 def left(book, end, rate, timed=True):
     """How much is still to come, in words. rate: words a second."""
     rows = book.rows[book.at:end]
