@@ -210,7 +210,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 - Without Cua Driver, the part that clicks and types, TerpPilot did not start at all. Now it talks, and says what is missing when a window is needed.
 - The guides were checked against the program sentence by sentence, above all what leaves your PC and what needs your yes. A page plays four recorded test runs again, one of them a mistake: [docs/demo](docs/demo/index.html).
 
-### More Windows fixes
+### Fixed on Windows
 
 - **More personal searches stay out of web search.** TerpPilot recognizes requests to look in your own notes or mail in fifteen more languages. If it cannot tell where to look, it asks. Your configured planning model can still receive the request.
 - **A cancelled timer is confirmed once.** While you talk with it, "Cancel the pasta timer", "five more minutes" and "stop watching" were answered twice with the same sentence.
@@ -252,7 +252,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 - **Sums with large, negative and very exact numbers.** "What is the sum of 1,000, 2,000 and 3,000?" gave 5,001, half of minus 3 dollars gave $-2.50, and 1.00001 minus 1 was read back as "1 minus 1".
 - **More right answers for sums, dates and times.** "10 divided by 1/2" gave 5, "the difference of 10 minus 3" gave 13, "90 days after March 3" could be a year late, and on New Year's Eve it was always "1 day until New Year". "Convert a US gallon to liters", "What weekday is Christmas?" and "How long is it from a quarter to noon to 1 pm?" need no model any more.
 
-### Linux fixes
+### Fixed on Linux
 
 - **Linux: your "stop" is no longer taken for its own voice.** It often reads "Start." first and then "Stop." It did stop, but counted each one as a false alarm, and after three only "stop" could interrupt it until you hung up.
 - **Stopping a ringing alarm leaves tomorrow's alarm alone.** Say “stop the alarm” while it rings. When you correct a timer, TerpPilot checks that the original is still there before replacing it.
