@@ -47,6 +47,24 @@ def before_1970():
 check("a scanned photo with a date before 1970: sorted by month and renamed like the others", before_1970)
 
 
+def namesakes():
+    """scan.pdf from two folders into a third: the second must not take the place of the first."""
+    one, two, other, to = put("twins/a/scan.pdf", b"one"), put("twins/b/Scan.pdf", b"two"), put("twins/b/other.pdf"), OUT / "twins/to"; to.mkdir()
+    asked, seen = [], []; s = system.System.__new__(system.System); s.fresh, s.newer, s.home, s.kept, s.halt = 0, lambda: None, None, dict(done=[]), False
+    s.host = Fake(said="move them to my documents", order="move them to my documents", approve=lambda what, item="": asked.append(what) or True); s.files = Fake(dirty=set(), places=dict(documents=[to]), where=lambda name: [to])
+    s.save, real, system.recycle = lambda: None, system.recycle, lambda *p, **k: seen.append(p)           # nothing of this may ever reach his bin
+    try:
+        for how in ("move", "copy"):
+            s.found = s.every = [str(one), str(other), str(two)]
+            try: s.do_file(dict(n="all", how=how, to="documents"), None)
+            except system.Trouble as e: seen.append(str(e))
+        s.found = s.every = [str(one), str(other)]; s.do_file(dict(n="all", how="move", to="documents"), None)
+        street = [str(put("twins/a/Straße.pdf")), str(put("twins/b/Strasse.pdf"))]; s.found = s.every = street; s.do_file(dict(n="all", how="copy", to="documents"), None)        # for Windows these are two names
+    finally: system.recycle = real
+    return len(seen) == 2 and all("2 of them are called scan.pdf" in x for x in seen) and not asked and two.read_bytes() == b"two" and sorted(os.listdir(to)) == ["Strasse.pdf", "Straße.pdf", "other.pdf", "scan.pdf"] and (to / "scan.pdf").read_bytes() == b"one"
+check("two files of the same name for one folder: said before anything moves, and neither takes the place of the other", namesakes)
+
+
 def edited():
     p = put("packs/draft/notes.txt", b"one")
     with zipfile.ZipFile(OUT / "packs/draft.zip", "w") as z: z.writestr("draft/notes.txt", b"one")

@@ -2890,6 +2890,10 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
             return None
         if how not in ("move", "copy"):
             raise Trouble(f"I cannot {how!r} a file")
+        called = [os.path.basename(p) for p in dict.fromkeys(paths)]
+        there = collections.Counter(map(os.path.normcase, called))
+        if twice := next((x for x in called if there[os.path.normcase(x)] > 1), None):         # each would ask to replace the one that has just arrived, as if that were an old file of his
+            raise Trouble(f"{there[os.path.normcase(twice)]} of them are called {twice}, and only one can have that name there, so I left all of them where they are")
         folder, made, path = self.files.where(to)[0], [], lambda x: str(x).replace("\\", "/").casefold()
         folder = Path(os.path.normpath(folder))     # "documents/../../Public" is not in his documents
         out = ".." in re.split(r"[\\/]", to)

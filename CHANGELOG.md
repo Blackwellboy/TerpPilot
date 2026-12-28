@@ -190,6 +190,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 - Captions stop at once and follow the meeting instead of a video beside it. A tutorial leaves alone another video that you open in its tab.
 - A backup keeps the copy it had when a virus scanner holds the new one, and undo says so when a backup's time is over.
 - **Your last change counts, in a backup and in undo.** A file that you save again within two seconds, with the same length, is no longer taken for unchanged by a backup, except in a few rare cases. "Tidy up my downloads" keeps a zip if you changed what came out of it. And undo leaves alone what you changed yourself since: a copied file, the format of an Excel cell, a number in a table. After a "stop" in the middle of a long text, "undo that" takes the last letters out, too.
+- **Two files with the same name no longer replace each other.** You asked to move a scan.pdf from Downloads and one from the desktop into the same folder, and the second could put the first in the Recycle Bin. Now nothing is moved, and it tells you why.
 - A key of another service that you name to the setup moves to that service. In a hotel's Wi-Fi you are told to sign in there first, not to switch the router off.
 - "What came in" leaves out what is settled by now. The Usage page counts no night with the lid closed as a call.
 - Dictation: ".NET", "C++" and "vitamin A" stay as you said them, and a word of your own beside a small one no longer swallows it.
