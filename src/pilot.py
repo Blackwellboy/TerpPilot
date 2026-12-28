@@ -1864,6 +1864,11 @@ class TerpPilot:
         if do == "timer":
             return None if TIME.search(self.spoken) and len(new) <= max(1, count / 3) and not envelope.outside(note, self.spoken) and not slipped else f'Set {"an alarm" if step.get("alarm") else "a timer"} for "{whole(" ".join(filter(None, (str(step.get("at") or ""), note))))}"'
         if do == "forget":
+            if step.get("look") == "learned" and self.memory and self.host and self.host.owner(do) is self.memory:
+                import recalls
+                rule = recalls.UNLEARN.get(step.get("what")) if isinstance(step.get("what"), str) else None
+                if rule and note == now.strip().casefold().rstrip(".!?") and rule.fullmatch(note):
+                    return None  # unlearn asks with the actual counts before removing anything
             return None if words.drop_order(now, self.spoken, note) else f'Forget "{whole(note)}"'
         if len(new) < count:
             return None
