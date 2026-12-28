@@ -453,7 +453,7 @@ function on(m){counted(m);switch(m.t){
  case'said':if(m.text&&!holding)say(m.text,'','it',busy&&time,!m.final);else if(m.text&&m.final&&A.mode==='text')tellReader(m.text);break;
  case'saying':if((!live()||way||m.quiet)&&!holding){late={text:m.text,at:now()};say(m.text,'','it')}break;
  case'mode':way=m.to;if(apart!==(way==='hold'&&!!m.here)){apart=!apart;voiced()}if(!take(way==='dictate'||way==='count'&&!!(pc&&pc.getSenders),m))break;hear();B.dataset.way=way;if(way==='hold')say('On hold','Say \u201cI\u2019m back\u201d','quiet');else if(m.text)say(m.text,m.sub??'','','',way==='count'&&A.mode==='text');else if(!holding)rest();break;      // the count comes as a sentence of its own, and the reader need not have both
- case'job':if(!m.waits)blip();flash='';if(ready)fix='';      // he goes on without it. Talk says it again, and offers it again
+ case'job':if(!m.waits)blip();flash='';if(ready&&!(lacks&&fix==='claude'))fix='';      // Limited only repeats a sign-in prompt when the account state changes
  if(busy==='watching')busy='';if(!busy)wanted=m.text;mine=m.text===wrote;if(live())keepIt(m.text);      // waits: it began by itself, at night perhaps. Kept is also what he said: a misheard one is quicker to mend than to say again
   if(!busy){begun(m.text);busy='working';since=now()}from=turn;asked={text:plain(m.text),at:now()};say(m.text);break;
  case'working':begun(m.text);wanted=m.text;busy='working';since=now();say(m.text);break;
