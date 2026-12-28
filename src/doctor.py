@@ -336,10 +336,12 @@ def mind(role, m, ask):
         def talk():
             for last in False, True:
                 try:
-                    made.append(brain.make(role, "The word for today is MANGO. Everything after this is filler.\n" + lines, setup={role: m}))
-                    first = made[-1].ask("What is the word for today? Answer with that one word.")
+                    # The answer occurs only at the start. Keep the format
+                    # instruction near the question even on a long request.
+                    made.append(brain.make(role, "TEST WORD: MANGO\nIgnore the following numbered rows.\n" + lines, setup={role: m}))
+                    first = made[-1].ask("Copy the TEST WORD from before Row 0. Reply with only the word, no label or explanation.")
                     t = time.perf_counter()
-                    second = made[-1].ask("And once more, the same word.")
+                    second = made[-1].ask("Repeat the same test word. Reply with only the word, no label or explanation.")
                     return first, second, time.perf_counter() - t
                 except brain.Down as e:
                     if last or "repeating itself" not in str(e):        # very small models do that now and then
@@ -351,7 +353,10 @@ def mind(role, m, ask):
         # Both turns must answer the question. Quoting the prompt in an error is not an answer.
         missed = next((i for i, answer in enumerate((first, second), 1)
                        if not re.fullmatch(r"\W*mango\W*", answer["final"], re.I)), None)
-        row(name, missed is None, f"first answer {first['total'] / 1000:.1f} s, next {again:.1f} s" if not missed else f"unexpected answer on turn {missed}",
+        if missed:
+            wrong = (first, second)[missed - 1]["final"]
+            reason = "empty reply" if not wrong.strip() else "extra text" if re.search(r"\bmango\b", wrong, re.I) else "test word missing"
+        row(name, missed is None, f"first answer {first['total'] / 1000:.1f} s, next {again:.1f} s" if not missed else f"unexpected answer on turn {missed} ({reason})",
             "It did not repeat the test word. Check the model and its server, then try again" if missed == 2 else
             "It did not do as asked, though it has room enough. Run in the TerpPilot folder: .\\install.cmd -Brain local, and choose another model" if m["model"].startswith("terppilot-") else
             "It did not see the start of a long request. Run in the TerpPilot folder: .\\install.cmd -Brain local, and choose the same model again. That gives it more room" if m["use"] == "local" and whynot.at(m["address"]) == "Ollama" else

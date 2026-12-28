@@ -151,7 +151,7 @@ def clean_install():
     first = tree("Zoë & José [new] (1) 100% don't!")
     said, code, called = setup(first, *LOCAL, "-Yes", "-Shortcut", home="Zoë Müller")
     check("a folder with spaces, accents, brackets, & and an apostrophe", code == 0 and "Ready." in said, said)
-    check("  the voice is off: the last line says how to type", "press Ctrl+Alt+K and type." in said and "Ctrl+Alt+L" not in said, said[-400:])
+    check("  the voice is off: the last line says how to type", "press Ctrl+Alt+K and type: Open YouTube" in said and "Ctrl+Alt+L" not in said, said[-400:])
     check("  the settings are there", 'use = "claude"' in (first / "data/setup.toml").read_text("utf-8"))
     check("  Cua Driver: its maker's script, saved first and run from the file, without starting with Windows",
           "web https://cua.ai/driver/install.ps1" in called and re.search(r"powershell .*-File .*cua-driver\.ps1 -NoAutoStart", called) and (first / "data/installers/cua-driver.ps1").is_file(), called)
@@ -260,7 +260,7 @@ def the_ears():
     said, _, _ = setup(root, "-Brain", "claude", "-Voice", "local", "-Gpu", "off", "-Yes")
     s = tomllib.loads((root / "data/setup.toml").read_text("utf-8"))
     check("-Gpu off gets as far as the settings", s["ears"].get("device") == "cpu" and "unrecognized" not in said, f"{s} {said}")
-    check("  with a voice the last line says how to talk", "press Ctrl+Alt+L and talk." in said, said[-400:])
+    check("  with a voice the last line says how to talk", "press Ctrl+Alt+L and say: Open YouTube" in said, said[-400:])
 
 
 def the_runtime():
@@ -1272,11 +1272,17 @@ def the_health_check():
     check("  the form behind it is there", all((PUBLIC / f".github/ISSUE_TEMPLATE/{n}.yml").is_file() for n in ("problem", "worked")))
     d.HERE = HOME
 
-    d.rows.clear(); os.environ["TERP_TEST_KEY"] = "x"
-    for at in "http://api.example.com/v1", "http://gateway.lan/v1", "https://api.example.com/v1":
-        d.mind("brain", dict(use="api", maker="openai", model="m", key="TERP_TEST_KEY", address=at), False)
-    del os.environ["TERP_TEST_KEY"]; seen = [(r["ok"], r["needed"]) for r in d.rows]
-    check("a key that goes over the internet in the clear: a note about it, and only then", seen == [(True, True), (False, False), (True, True), (True, True)] and "https://" in d.rows[1]["fix"], d.rows)
+    import configure
+    from unittest.mock import patch
+    d.rows.clear()
+    addresses = ["http://api.example.com/v1", "http://gateway.lan/v1", "https://api.example.com/v1"]
+    with patch.dict(os.environ, TERP_TEST_KEY="x"), patch.object(configure, "tried", return_value=(None, "open")) as probes:
+        for at in addresses:
+            d.mind("brain", dict(use="api", maker="openai", model="m", key="TERP_TEST_KEY", address=at), False)
+    seen = [(r["ok"], r["needed"]) for r in d.rows]
+    check("a key that goes over the internet in the clear: a note about it, and only then",
+          seen == [(True, True), (False, False), (True, True), (True, True)] and "https://" in d.rows[1]["fix"]
+          and [call.args[0]["address"] for call in probes.call_args_list] == addresses[1:], d.rows)
 
     ended, had = [], {n: sys.modules.get(n) for n in ("brain", "configure")}
     slow = types.SimpleNamespace(ask=lambda text: time.sleep(30), kill=lambda: ended.append("kill"), close=lambda: ended.append("close"))
@@ -1291,12 +1297,19 @@ def the_health_check():
         ended.clear()
     check("a model that is there but takes for ever: given up in time, called too slow, and its question ended", seen[0] == (False, True, ["kill"]) and any("too slow for this model" in r["fix"] for r in d.rows), seen)
     check("  a quick one passes", seen[1] == (True, True, ["close"]), seen)
-    for first, second, ok in (("Mango.", "**MANGO**", True), ("MANGOES", "MANGO", False),
-                              ("Credentials required for MANGO", "MANGO", False), ("MANGO", "credentials required", False)):
-        replies = iter((first, second))
-        quick.ask = lambda text: dict(final=next(replies), total=1)
+    requests = []
+    sys.modules["brain"].make = lambda role, system, **k: requests.append(system) or quick
+    for one, two, ok in (("Mango.", "**MANGO**", True), ("MANGOES", "MANGO", False),
+                         ("Credentials required for MANGO", "MANGO", False), ("MANGO", "credentials required", False)):
+        replies = iter((one, two))
+        quick.ask = lambda text: requests.append(text) or dict(final=next(replies), total=1)
         d.mind("brain", tiny, False)
-        check(f"  the one word must be there both times ({first}, {second})", d.rows[-1]["ok"] == ok, d.rows[-1])
+        check(f"  the one word must be there both times ({one}, {two})", d.rows[-1]["ok"] == ok, d.rows[-1])
+        if not ok:
+            check("  diagnostics omit the model's reply", "credentials" not in str(d.rows[-1]).lower() and "MANGOES" not in str(d.rows[-1]), d.rows[-1])
+    check("  the answer is only at the start, before all 700 rows and both questions",
+          len(requests) == 12 and all(requests[i].startswith("TEST WORD: MANGO\n") and "Row 699:" in requests[i]
+          and "".join(requests[i:i+3]).upper().count("MANGO") == 1 for i in range(0, 12, 3)), len(requests))
     for n, m in had.items():
         sys.modules.pop(n) if m is None else sys.modules.update({n: m})
 
