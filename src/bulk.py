@@ -914,19 +914,13 @@ More: certain ids, a second button after each, columns by hand, rows he did hims
         where = [(fields[i], col) for i, col in where]
         items = [dict(parts=tuple(x for x in cells if x) or ("(empty)",), cells=cells, row=dict(label=then[0]), key={(r["label"], x) for (r, _), x in zip(where, cells) if x})
                  for cells in ([r[c] if c < len(r) else "" for _, c in where] for r in rows)]
-        form = rowbook.where(self.window, self.web, [r["label"] or r.get("hint") or "" for r, _ in where], then[0], self.numbers)
-        for x in items:
-            x["form"] = form
         skip = step.get("skip") or []
         out = [self.meant(x, items) for x in (skip if isinstance(skip, list) else [skip])]
-        items, sent, other = [x for x in items if not any(x is o for o in out)], list(self.sent), 0
+        items, sent = [x for x in items if not any(x is o for o in out)], list(self.sent)
         for what in ("key", "parts"):       # already in, before something went wrong: each of those once, because a list can have the same row twice
             for was in list(sent):
                 if hit := next((x for x in items if x[what] == was[what]), None):
                     items, sent = [x for x in items if x is not hit], [x for x in sent if x is not was]
-                    other += was["form"] != form
-        if other:                           # they stay out, but "Done, all 3" alone would say that this form has them
-            self.notes.append(f"{other} of these went into another form before, and not into this one.")
         self.booked(items, where, then)     # before the empty cells get what the form shows
         stood, chose = self.empties(items, where)
         line = lambda n: f"Press {', then '.join(chr(34) + pilot.whole(t, 200) + chr(34) for t in then)} for {f'each of these {n} rows' if n > 1 else 'this row'}"

@@ -122,8 +122,6 @@ def gave_up():
     check("the second try breaks off in the middle: the third has all six", "3 of 6 were done before that" in a and b.startswith("Done, all 6") and STOP not in b, (a, b))
     r = room(); breaks(r, 3); r.go(P(*range(1, 6))); r.push = lambda **m: None; a = r.go(P(11, 12)); b = r.go(P(*range(1, 6)))
     check("a try breaks off in the middle, and then comes another list: the rows it had not got to still count as not done", "4 of 7 done" in a and b.startswith("Done, all 7"), (a, b))
-    r = room(); r.go(P(1, 2, 3)); other = Form("Name"); other.app, other.at = "Newsletter", dict(window_id=5); r.host.hands.call = other.call; a = r.bulk.serve(dict(do="each", rows=P(1, 2, 3), then=[9]), other)
-    check("the same rows for a second form: they stay out of it, and it says so", not other.saved and "3 of these went into another form before, and not into this one" in a, a)
     r = room(2, 3, 4); rows = P(1, 2, 3, 4, 1); r.go(rows); r.off.clear(); b = r.go(rows)
     check("a row that stands in the list twice, once before the stop and once behind it, goes in twice", ins(r) == ["P1", "P1", "P2", "P3", "P4"] and b.startswith("Done, all 5"), (b, r.form.saved))
     r = room(2, 3, 4); r.go(P(*range(1, 7))); r.off.clear(); r.L.began = 2; b = r.go(P(*range(2, 7)))
@@ -336,9 +334,5 @@ def tick_guard():
 
 
 if __name__ == "__main__":
-<<<<<<< HEAD
-    for part in (again, ticking, gave_up, two_lists, writes, slow, reloads, reloads_again, tables, ticks): print("--", part.__name__); part()
-=======
-    for part in (again, ticking, two_lists, writes, slow, reloads, reloads_again, tables, ticks, tick_guard): print("--", part.__name__); part()
->>>>>>> origin/next
+    for part in (again, ticking, gave_up, two_lists, writes, slow, reloads, reloads_again, tables, ticks, tick_guard): print("--", part.__name__); part()
     print(f"{good}/{good + bad}"); sys.exit(bool(bad))
