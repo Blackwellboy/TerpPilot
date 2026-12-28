@@ -6128,7 +6128,9 @@ class Server:
                 for x, was in early:
                     was or self.session.hides(x, "")
             self.push(**dict(card or dict(t="ring"), text=card["text"] if hid and card else tongue.say("You have a reminder.") if hid else " ".join(x for x, _ in early)))
-        notes = [x for x in (self.lost, accounts.billed() and accounts.BILLED, getattr(getattr(self.session, "spare", None), "news", ""), *getattr(getattr(self.session, "host", None), "unsaid", ())) if x]         # and what could not start
+        kept = getattr(self.session, "timers", None), getattr(getattr(self.session, "host", None), "addons", {}).get("habits")
+        lost = ". ".join(x.rstrip(".") for x in (self.lost, *(getattr(part, "missing", "") for part in kept)) if x)         # in one note: the bar shows only the last one
+        notes = [x for x in (lost, accounts.billed() and accounts.BILLED, getattr(getattr(self.session, "spare", None), "news", ""), *getattr(getattr(self.session, "host", None), "unsaid", ())) if x]         # and what could not start
         for text in notes:
             self.push(t="note", text=text, **(dict(page="settings/brain") if text == accounts.BILLED else {}))
         if wanting:

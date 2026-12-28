@@ -1,6 +1,6 @@
 """One part of the program is broken, and everything else goes on. Each part is broken on purpose, one after the other, in every way there is. No model, no window, no sound.
 
-    python lab/broken_test.py [every | NAME ... | WAY ... | safe | start | files | held_habits | held_settings | half_emoji | left_out | held_layouts | held_calendar | full_disk | doctor | speed]        without a word: every sixth part and the rest. every: all of them, a quarter of an hour
+    python lab/broken_test.py [every | NAME ... | WAY ... | safe | start | files | held_habits | held_settings | missing_plans | half_emoji | left_out | held_layouts | held_calendar | full_disk | doctor | speed]        without a word: every sixth part and the rest. every: all of them, a quarter of an hour
 """
 import importlib.util, json, os, sys, threading, time
 from pathlib import Path
@@ -277,6 +277,30 @@ def held_settings():
                   not fresh.held and backup.read_bytes() == damaged and (data / "saved.json").read_bytes() == b"earlier")
 
 
+def missing_plans():
+    """His routines, plans and reminders are not there after a start: he hears it then, not when the first of them did not come."""
+    plan, reminder = dict(id=1, request="open my calendar", next=time.time() + 9999), dict(at=time.time() + 9999, what="to call Mum", kind="reminder")
+    whole = {"habits.json": dict(routines={"stream mode": dict(steps=["open OBS"])}, watchers=[], schedules=[plan], missed=[], late=[], next=2), "timers.json": [reminder], "settings.json": dict(name="Robin", keep=30)}
+    data = OUT / "missing"; app.missing, app.accounts.wanting = lambda: [], lambda: []; soak.how(); parts.NOW = parts.read("none"); parts.NOW["voice"]["use"], parts.NOW["ears"]["use"], parts.NOW["addons"]["use"] = "none", "off", ["habits"]
+    def told(held="", **damaged):
+        """What the bar shows about them once the program is ready. It shows only the last note."""
+        data.mkdir(parents=True, exist_ok=True); [x.unlink() for x in data.iterdir() if x.is_file()]
+        for name, kept in whole.items(): (data / name).write_text(damaged.get(name[:-5], json.dumps(kept)), "utf-8")
+        back, wait, out = out_of_reach(held, 10**6), door.START, []; door.START = 30.0
+        try: server = app.Server(port=soak.free(), logs=data / "calls"); server.push = lambda **m: out.append(m); server.prepare()
+        finally: back(); door.START = wait
+        server.session.close(); return ([m["text"] for m in out[[m["t"] for m in out].index("ready"):] if m["t"] == "note"] or [""])[-1]
+    check("all of it is there: not a word about it", told() == "")
+    for name, word in ("habits", "routines"), ("timers", "reminders"):
+        for how, text in ("half written", json.dumps(whole[name + ".json"])[:40]), ("only zeros", "\0" * 300), ("empty", ""):
+            note = told(**{name: text}); check(f"{name}.json is {how}: he hears it at the start, and where the file is", word in note and f"{name}.unreadable.json" in note and (data / f"{name}.unreadable.json").read_text("utf-8") == text, note)
+        note = told(held=name + ".json"); check(f"{name}.json is held by another program: he hears that, and it stays as it is", "Another program" in note and word in note and json.loads((data / f"{name}.json").read_text("utf-8")) == whole[name + ".json"], note)
+    note = told(habits="{", timers="{", settings="{"); check("all three are damaged: he hears of each", all(x in note for x in ("Your settings", "Your timers", "Your routines")), note)
+    spoiled = whole["habits.json"]; note = told(habits=json.dumps(dict(spoiled, routines=dict(spoiled["routines"], **{"work mode": 5}), schedules=[plan, dict(id=9)]))); check("one routine and one plan are spoiled: he hears of both, without their names", "1 of your routines and 1 of your plans" in note and "work mode" not in note, note)
+    note = told(timers=json.dumps([reminder, dict(what="no time")])); check("one reminder is spoiled: he hears that too", "will not ring" in note, note)
+    note = told(timers=json.dumps([dict(reminder, listed="?")])); check("only what Windows was told of it is spoiled: it still rings, so not a word", note == "" and (data / "timers.unreadable.json").exists(), note)
+
+
 def half_emoji():
     """The title of a window or of a chat, cut off by its program in the middle of an emoji. That half cannot be written as UTF-8."""
     import agents, habits
@@ -373,7 +397,7 @@ def speed():
     mid = [sorted(x)[3] for x in zip(*rows)]; print("7 rounds of 400, middle one, ms: 45 parts asked directly %.3f, through the door %.3f, busy %.3f, one part %.3f" % tuple(mid)); check("a round of all parts costs less than 5 ms", mid[1] < 5, mid); return s
 
 
-ALL = dict(safe=safe, start=start, files=files, held_habits=held_habits, held_settings=held_settings, half_emoji=half_emoji, left_out=left_out, held_layouts=held_layouts, held_calendar=held_calendar, full_disk=full_disk, doctor=doctor, speed=speed)
+ALL = dict(safe=safe, start=start, files=files, held_habits=held_habits, held_settings=held_settings, missing_plans=missing_plans, half_emoji=half_emoji, left_out=left_out, held_layouts=held_layouts, held_calendar=held_calendar, full_disk=full_disk, doctor=doctor, speed=speed)
 if __name__ == "__main__":
     args = sys.argv[1:]; mine, ways = [a for a in args if a in REAL], [a for a in args if a in WAYS]
     if mine or ways or not args or "every" in args: every(mine or list(REAL) if "every" in args or mine else [n for i, n in enumerate(REAL) if i % 6 == 0], ways or WAYS)

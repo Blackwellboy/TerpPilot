@@ -430,7 +430,7 @@ After these, end with done and no expect.'''
         self.state = dict(routines={}, watchers=[], schedules=[], missed=[], late=[], next=1)
         self.names, self.recent, self.touched, self.turn, self.running, self.runs, self.closed = {}, [], False, 0, set(), 0, False
         self.going, self.slow = {}, set()       # what repeats and is on its way right now: [how often it came up again, was a question open then]; which of them were too slow for their own clock, as he was told
-        self.unread = False                     # another program held the file at the start
+        self.unread, self.missing = False, ""   # unread: another program held the file at the start. missing: what he should know about that, see Server.prepare
         self.begun()
         self.load()
         if self.timers:
@@ -459,6 +459,7 @@ After these, end with done and no expect.'''
             if isinstance(kept, dict) and isinstance(all_ := kept.get("routines"), dict) and (bad := [n for n, r in all_.items() if not self.sound(r)]):
                 self.path.with_name("habits.unreadable.json").write_bytes(raw)         # as it was, for him to repair
                 self.host.log("habit", trouble=f"routines that cannot be read: {', '.join(bad)}"[:200])
+                self.missing = f"{len(bad)} of your routines"
                 kept["routines"] = {n: r for n, r in all_.items() if n not in bad}
             if odd := [k for k, v in self.state.items() if type(kept.get(k, v)) is not type(v)] if isinstance(kept, dict) else ["all of it"]:
                 raise ValueError(f"not what belongs there: {', '.join(odd)}")
@@ -468,14 +469,19 @@ After these, end with done and no expect.'''
                 self.state["schedules"] = [x for x in self.state["schedules"] if whole(x)]
                 self.host.log("habit", trouble=f"habits.json has {len(lame)} planned things that cannot be read; the file as it was is habits.unreadable.json")
                 self.path.with_name("habits.unreadable.json").write_bytes(raw)
+                self.missing += " and " * bool(self.missing) + f"{len(lame)} of your plans"
+            if self.missing:
+                self.missing += " could not be read and will not run. The file as it was is kept as habits.unreadable.json"
         except FileNotFoundError:
             pass
         except Trouble as e:                    # nothing is wrong with it: it stays where it is, and nothing goes over it
             self.unread = True
             self.host.log("habit", trouble=f"habits.json is held by another program: {e}"[:200])
+            self.missing = "Another program holds the file with your routines, watches and plans, so none of them run until you start me again"
         except (OSError, ValueError, TypeError) as e:   # never write over something he may still want to repair
             self.host.log("habit", trouble=f"habits.json cannot be read: {e!r}"[:200])
             self.path.replace(self.path.with_name("habits.unreadable.json"))
+            self.missing = "Your routines, watches and plans could not be read, so I start without them. The file is kept as habits.unreadable.json"
         self.names = {key(n): n for n in self.state["routines"]}
 
     @staticmethod

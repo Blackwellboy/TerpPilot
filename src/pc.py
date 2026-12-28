@@ -599,9 +599,10 @@ class Timers:
         self.listed = {}                        # by the name of a line: under which moments Windows has it, each with its day, see when.days_of
         self.waits, self.ringing = waits, []        # waits: what has rung stays in ringing, and in the file, until he answers it
         self.unread = False                     # another program held the file at the start: nothing goes over it then, and Windows rings for what is in it
+        self.missing, copy = "", f"{self.path.stem}.unreadable{self.path.suffix}"      # missing: what he should know about that, see Server.prepare
         try:
-            raw, rows, damaged = bytes_of(self.path, 30) or b"[]", [], False
-            kept = json.loads(raw.decode("utf-8"))
+            raw, rows, damaged = bytes_of(self.path, 30), [], False
+            kept = [] if raw is None else json.loads(raw.decode("utf-8"))
             if not isinstance(kept, list):
                 raise ValueError("not a list of timers")
             for t in kept:
@@ -616,11 +617,16 @@ class Timers:
             self.ringing = [t for t in rows if "rang" in t] if waits else []
             self.paused = [t for t in rows if "left" in t]
             if damaged:
-                keep(self.path.with_name(f"{self.path.stem}.unreadable{self.path.suffix}"), raw)
+                if len(rows) < len(kept):       # else each of them still rings
+                    self.missing = "Some of your timers and reminders could not be read and will not ring"
+                keep(self.path.with_name(copy), raw)
+                self.missing += f". The file as it was is kept as {copy}" if self.missing else ""
         except Trouble:
             self.unread = True
+            self.missing = self.missing or "Another program holds the file with your timers and reminders, so I do not know them until you start me again"
         except (ValueError, RecursionError):
             self.unread = not aside(self.path)
+            self.missing = "Your timers and reminders could not be read, so I start without them" + (f". The file is kept as {copy}" if not self.unread else "")
         self._saved = tuple(self.list)         # a timer that only runs in memory can be cancelled even while writes fail
         self.poke, self.alarm, self.waker = k.CreateEventW(None, False, False, None), Alarm(), Alarm(True) if bell else None
         self.thread = threading.Thread(target=self.watch, daemon=True, name="timers")
