@@ -816,10 +816,16 @@ class Files:
             h = win32file.CreateFile(root, 1, 7, None, 3, 0x02000000, None)
             self.handles.append(h)
             while not self.halt:
-                for _, name in win32file.ReadDirectoryChangesW(h, 65536, True, 0x53) or [(0, None)]:
+                for action, name in win32file.ReadDirectoryChangesW(h, 65536, True, 0x53) or [(0, None)]:
                     if name and any(x.startswith(".") for x in name.split("\\")[:-1]):
                         continue                # .obsidian, .git: nothing in there is ever looked through
-                    self.dirty.add(os.path.dirname(os.path.join(root, name)) if name else root + "\\*")     # too much at once: everything there again
+                    path = os.path.join(root, name) if name else None
+                    # A replacement can retain the same creation time. A removed
+                    # or renamed indexed folder needs the same rescan as overflow.
+                    if path is None or (action in (2, 4) and path in self.dirs):
+                        self.dirty.add(root + "\\*")
+                    else:
+                        self.dirty.add(os.path.dirname(path))
         except pywintypes.error:
             self.halt or self.blind.setdefault(root, 0)
 
@@ -1105,7 +1111,8 @@ class Files:
         """A file save need not invalidate a vault name. Leave tree changes for fresh()."""
         left, end, seen = 2_048, time.perf_counter() + .25, set()
         while self.dirty:
-            changed = sorted((d for d in tuple(self.dirty)[:5] if d not in seen), key=len, reverse=True)     # what lies deepest first: looking there changes the date of the folder above
+            pending = tuple(itertools.islice(self.dirty, 5))
+            changed = sorted((d for d in pending if d not in seen), key=len, reverse=True)     # what lies deepest first: looking there changes the date of the folder above
             if not changed or len(seen) + len(self.dirty) > 4:
                 return
             for d in changed:

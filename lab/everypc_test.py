@@ -1169,6 +1169,30 @@ def refresh_vault():
         files.dirty, sub_rows, rows = TopFirst((changed, str(sub))), [saved], [folder("Sub", 1, 9)]
         visits.clear()
         assert find() == ["Budget.md"] and visits.index(sub) < visits.index(downloads), visits
+        # A replacement can retain the old creation time. A removal or rename
+        # of the indexed folder must still prevent a short-name lookup.
+        import win32file
+        files.handles, files.blind = [], {}
+        for action, name in ((2, "Sub"), (4, "Sub"), (4, r"Sub\draft.tmp")):
+            files.dirty.clear()
+            def replaced(*args):
+                files.halt = True
+                return [(action, name), (1, "Sub"), (1, r"Sub\Saved.txt")]
+            with patch.object(win32file, "CreateFile", return_value=1), patch.object(win32file, "ReadDirectoryChangesW", replaced):
+                files.watch(changed)
+            files.halt = False
+            if name == "Sub":
+                assert "full path" in said(find) and files.dirty
+            else:
+                assert find() == ["Budget.md"] and not files.dirty
+        class Backlog(set):
+            def __iter__(self):
+                for i, d in enumerate(super().__iter__()):
+                    assert i < 5, "read the whole notification backlog"
+                    yield d
+        files.dirty = Backlog(str(i) for i in range(100))
+        visits.clear()
+        assert "full path" in said(find) and not visits and len(files.dirty) == 100
     return True
 check("a small local file change refreshes a short vault name without following links or losing changes", refresh_vault)
 
