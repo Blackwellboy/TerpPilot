@@ -22,6 +22,7 @@ import parts
 import pc
 import privacy
 import reflex
+import tongue
 import words
 from pc import Trouble
 
@@ -685,8 +686,8 @@ class Agenda:
     # ---- the add-on
     def quick(self, text, window):
         step = self.sure(text)
-        rest = step and reflex.parts(reflex.gist(reflex.smooth(str(getattr(getattr(self, "host", None), "goal", "") or ""))))
-        return None if step and text in map(reflex.plain, rest[:-1]) else step         # "what do I have on Friday, and open Notepad": an answer ends the request, so the brain does both
+        rest = step and tongue.parts(str(getattr(getattr(self, "host", None), "goal", "") or ""))         # taken apart and cleaned as this text was, or an "um" at its end would hide what comes behind
+        return None if step and text in (reflex.plain(reflex.smooth(p)) for p in rest[:-1]) else step         # "what do I have on Friday, and open Notepad": an answer ends the request, so the brain does both
 
     def sure(self, text):
         now, text = self.here.wall(self.now()), " ".join(re.sub(r"\b(?:um+|uh+|uhm|erm)\b", " ", text).split())        # "on, um, Friday"
