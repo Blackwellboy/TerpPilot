@@ -1098,6 +1098,10 @@ struct MCPSession {
         guard let settled = receipt else { return nil }
         let phrase: Ears.Phrase?
         if phase == .holding, tongue.verdict(settled.text, to: wants) == true {
+            // Releasing Talk drains capture, but a second final may still be
+            // on its way. Leave consent to the normal quiet/age check after
+            // the drain. Stop and refusals do not have to wait.
+            guard !settling, !finishing else { return nil }
             phrase = ears.consumeApproval(settled)
         } else if dictating && !pen {
             let old = written[book]
