@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -15,6 +16,7 @@ pytest.importorskip("gi")
 from terp.core import Failed, Halt, Rect, Row, Trouble, Unsure      # noqa: E402
 from terp.services import files, looks, sound      # noqa: E402
 from terp.services.commands import Commands     # noqa: E402
+from terp.services.players import HEAD, Player, Players      # noqa: E402
 from terp.services.sound import fits        # noqa: E402
 from terp.services.system import System, named      # noqa: E402
 
@@ -228,6 +230,29 @@ def test_which_player(pc, bus):
         pc.do("play", {"app": "Rhythmbox"})
     pc.do("pause", {})                                      # both of them
     assert not [p for p in pc.players.all() if p.state == "Playing"]
+
+
+def test_the_player_with_just_this_name(monkeypatch):
+    def open_(*all):
+        monkeypatch.setattr(players, "all", lambda: [Player(HEAD + entry, app, entry, state, "", "", "", {}, pid) for pid, (app, entry, state) in enumerate(all, 1)])
+    players, front = Players(None), SimpleNamespace(pid=2, bundle="")
+    who = lambda act, app, screen=None: [p.app for p in players.choose(act, app, screen)]
+    for one, two in (("Music", "YouTube Music"), ("Ripple Audio", "Ripple Video"), ("Skylark", "Skylark Studio")):
+        a, b = (one, one.lower().replace(" ", "-")), (two, two.lower().replace(" ", "-"))
+        open_((*a, "Paused"), (*b, "Playing"))
+        assert who("play", one, front) == who("play", one.lower()) == who("next", one, front) == [one] and who("pause", one) == []
+        assert who("play", two) == who("pause", two) == who("pause", "") == [two]
+        open_((*b, "Playing"), (*a, "Playing"))
+        assert who("pause", one) == who("next", one) == [one] and who("pause", "") == [two, one]
+    open_(("VLC media player", "vlc", "Playing"), ("VLC media player", "vlc", "Playing"), ("Spotify", "spotify", "Playing"))
+    assert who("pause", "vlc") == who("pause", "VLC media player") == ["VLC media player"] * 2 and who("pause", "media player") == ["VLC media player"] * 2
+
+
+def test_the_sound_of_just_this_app(monkeypatch):
+    speaker = sound.Sound()
+    speaker._back = SimpleNamespace(streams=lambda: [SimpleNamespace(app=app, binary=binary, pid=0) for app, binary in (("YouTube Music", "youtube-music"), ("Music", "gnome-music"), ("Firefox", "firefox-bin"))])
+    of = lambda app: [s.app for s in speaker.streams(app)]
+    assert of("music") == ["Music"] and of("YouTube Music") == of("youtube") == ["YouTube Music"] and of("firefox") == ["Firefox"] and len(of("")) == 3 and of("Spotify") == []
 
 
 def test_player_that_does_not_do_it(pc, bus):

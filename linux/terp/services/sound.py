@@ -257,6 +257,12 @@ def fits(said: str, name: str, more: str = "") -> int:
     return points
 
 
+def called(said: str, *names: str) -> bool:
+    """Is this its whole name? Then it comes before one that only has it in its name: "Music" before "YouTube Music"."""
+    bare = lambda s: re.findall(r"\w+", s.casefold().replace("_", " "))
+    return bool(bare(said)) and bare(said) in [bare(n) for n in names]
+
+
 class Sound:
     """The questions that the acts ask. Everything is read back."""
     def __init__(self):
@@ -387,7 +393,7 @@ class Sound:
             return all
         rated = [(max(fits(app, s.app, s.binary), fits(app, s.binary)), s) for s in all]
         top = max((r for r, _ in rated), default=0)
-        return [s for r, s in rated if r and r == top]
+        return [s for s in all if called(app, s.app, s.binary)] or [s for r, s in rated if r and r == top]
 
 
 VOICES = ("paplay", "pacat", "pw-play", "pw-cat", "aplay", "espeak-ng", "espeak", "piper", "ffplay", "canberra-gtk-play")

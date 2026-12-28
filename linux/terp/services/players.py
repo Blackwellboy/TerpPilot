@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from ..core import Trouble, Unsure, cut, flat
 from .bus import Bus, Refused
-from .sound import fits, listed
+from .sound import called, fits, listed
 
 HEAD, PATH = "org.mpris.MediaPlayer2.", "/org/mpris/MediaPlayer2"
 PLAYER = "org.mpris.MediaPlayer2.Player"
@@ -81,7 +81,7 @@ class Players:
         if app:
             rated = [(max(fits(app, p.app, p.entry + " " + p.bus[len(HEAD):].replace(".", " ")), fits(app, p.entry.rsplit(".", 1)[-1])), p) for p in all]
             top = max((r for r, _ in rated), default=0)
-            all = [p for r, p in rated if r and r == top]
+            all = [p for p in all if called(app, p.app, p.entry.rsplit(".", 1)[-1])] or [p for r, p in rated if r and r == top]
             if not all:
                 raise Trouble(f"{cut(flat(app), 40)} has no player that is open")
         playing = [p for p in all if p.state == "Playing"]
