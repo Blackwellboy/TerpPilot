@@ -67,7 +67,8 @@ class PC:
             now, need = [*s.noise, *w.rows], 1000 * s.dice.uniform(*s.slow)
             late = need > k["timeout_ms"]; now = now[:len(now) // 2] if late else now       # it ran out of time: a part of the window, and it looks like all of it
             s.n += 1; s.seen = {s.n: now}
-            rows = [dict(c.is_, element_index=i, parent_index=now.index(c.inside) if c.inside in now else None) for i, c in enumerate(now)]
+            rows = [dict(c.is_, element_index=i, element_token=f"s{s.n}:{i}",
+                         parent_index=now.index(c.inside) if c.inside in now else None) for i, c in enumerate(now)]
             title = w.title; clock.at += min(need, k["timeout_ms"]) / 1000            # it shows how the window was when the look began
             return dict(ok, data=dict(snapshot_id=f"s{s.n}", tree_markdown="", elements=rows, window_title=title, app_name="orders.exe", **(dict(truncation_reason="timeout") if late else {})))
         if what in ("click", "set_value"):
@@ -285,6 +286,26 @@ def run(name, bad, seed):
     return r, why, p
 
 
+def tick_after_edits():
+    """A new token on every read, and earlier steps change the same form."""
+    global pc
+    clock.at = 1000.0
+    pc = PC(0, restless=False)
+    nights = Control("Edit", "Nights", value="1")
+    cot, parking = (Control("CheckBox", name, selected=False) for name in ("Cot", "Parking"))
+    for box in cot, parking:
+        box.on = lambda b=box: b.is_.update(selected=not b.selected)
+    handle = pc.open(Win("Room", Control("Text", "Booking"), nights, cot, parking))
+    def plan(m, text):
+        if m.turn > 1:
+            return [dict(do="fail", say="No more steps.")]
+        return [put(m.id("Nights"), "4"), click(m.id("Cot")), click(m.id("Parking")), dict(do="look")]
+    result, _ = job(pc, "Four nights with a cot and parking", handle, plan)
+    check("two boxes in one plan after changing another field",
+          nights.value == "4" and cot.selected and parking.selected and
+          [x[2] for x in pc.log if x[1] == "click"] == ["Cot", "Parking"], (result["say"], pc.log))
+
+
 def checkbox_identity():
     w = pilot.Window(None, 1, 1)
     w.title = "Settings"
@@ -303,6 +324,20 @@ def checkbox_identity():
     check("duplicate labels cannot follow a changing index", form("Mail", duplicate=True) is None)
     check("the account above a stable section still matters",
           form("Account A", "Mail") != form("Account B", "Mail"))
+    form("Mail")
+    w.rows[0] = dict(role="ComboBox", label="Account", value="Alice")
+    before = pilot.checkbox_form(w, 1)
+    w.rows[0]["value"] = "Bob"
+    check("an account selector changing value invalidates the choice", before != pilot.checkbox_form(w, 1))
+    w.rows[0] = dict(role="DataItem", label="Hours Row 3", value="4.0")
+    expected = pilot.checkbox_form(w, 1, planned={(1, 0): ("set", "7.5", "Hours Row 3")})
+    w.rows[0]["value"] = "7.5"
+    check("the requested table edit reached the cell", expected == pilot.checkbox_form(w, 1))
+    w.rows[0]["value"] = "7.6"
+    check("another table edit prevents the press", expected != pilot.checkbox_form(w, 1))
+    w.rows[0]["value"] = "7.5"
+    w.rows[2]["selected"] = True
+    check("an unrelated tick changes the form", expected != pilot.checkbox_form(w, 1))
 
 
 if __name__ == "__main__":
@@ -312,6 +347,7 @@ if __name__ == "__main__":
         sys.exit()
     begun = real.perf_counter()
     checkbox_identity()
+    tick_after_edits()
     for name, (do, bads) in CASES.items():
         for bad in bads:
             out, ends = [], {}
