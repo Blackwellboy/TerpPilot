@@ -79,11 +79,56 @@ def sites():
         def new(self, url): self.went.append("new"); raise desktop.Stop("opened")
         def windows(self): return []
     for was, to, want in (("www.shop.co.uk", "www.news.co.uk", "new"), ("mail.one.com.br", "two.com.br", "new"), ("one.net.au", "www.two.net.au", "new"), ("192.0.2.1", "127.0.2.1", "new"), ("shop.test", "news.test", "new"),
-                          ("www.shop.co.uk", "help.shop.co.uk", "same"), ("www.gov.uk", "gov.uk", "same"), ("mail.shop.com", "docs.shop.com", "same"), ("mobile.twitter.com", "x.com", "same"), ("192.0.2.1", "192.0.2.1", "same")):
+                          ("www.shop.co.uk", "help.shop.co.uk", "same"), ("www.gov.uk", "gov.uk", "same"), ("mail.shop.com", "docs.shop.com", "same"), ("mobile.twitter.com", "x.com", "same"), ("192.0.2.1", "192.0.2.1", "same"),
+                          ("mail.google.com", "www.google.com", "new"), ("docs.google.com", "calendar.google.com", "new"), ("meet.google.com", "www.google.com", "new"), ("www.google.com", "docs.google.com", "new"), ("studio.youtube.com", "www.youtube.com", "new"),
+                          ("www.google.com", "google.com", "same"), ("mail.google.com", "mail.google.com", "same"), ("www.youtube.com", "youtube.com", "same"), ("de.wikipedia.org", "en.wikipedia.org", "same")):
         d, here = Desk(), Fake(url=f"https://{was}/a", app="chrome.exe", at=dict(window_id=7)); here.read, here.visit = lambda: here, lambda _: d.went.append("same")
         try: d.go(f"https://{to}/b", False, here)
         except desktop.Stop: pass
         check(f"from {was} to {to}: the {want} tab", d.went == [want], d.went)
+
+    # A search can also reuse a tab by its title, without going through Desktop.go.
+    import pilot, reflex
+    from unittest.mock import patch
+    tab = lambda label, on=True: dict(id=1 if on else 2, label=label, selected=on)
+    desk = Fake(has=lambda name: False, elsewhere=lambda *a: None)
+    music = Fake(tabs=[tab("Song - YouTube Music")], url="https://music.youtube.com/", body=[], tap=True, at=dict(window_id=7))
+    opened = lambda: reflex.find("Open YouTube", music, desktop=desk)
+    check("YouTube gets its own tab beside Music", opened().kind == "go")
+    desk.has = lambda name: name == "youtube"
+    check("a Music tab does not hide the installed YouTube app", opened().kind == "app")
+    desk.has = lambda name: False
+    for label in ("Song - YouTube Music", "studio.youtube.com", "music.youtube.com"):
+        music.tabs = [tab(label)]
+        hit = reflex.find('Search YouTube for "C++ #2"', music, desktop=desk)
+        check("a literal search opens separately from " + label, hit.kind == "site" and hit.value == (None, "https://www.youtube.com/results?search_query=C%2B%2B+%232", None), hit)
+
+    def search(where, behind=False, leave=False):
+        sent = []
+        tabs = [tab("Inbox - Gmail"), tab("Song - YouTube", False)] if behind else [tab("Song - YouTube")]
+        w = Fake(tabs=tabs, url="https://www.youtube.com/", title="Song - YouTube", body=[dict(role="Edit", label="Search", id=1)], tap=True, at=dict(window_id=7))
+        w.read = w.glance = lambda: w
+        w.links, w.which = list, lambda: 1
+        def show(t):
+            for row in w.tabs: row["selected"] = row["id"] == t["id"]
+        w.click = show
+        w.visit = lambda url: sent.append("visit") or True
+        w.seek = lambda box, text: sent.append("seek") or False
+        def steady():
+            if leave and sent: w.url = "https://meet.google.com/call"
+            return w
+        w.steady = steady
+        hit = reflex.find("Search YouTube for cats", w, desktop=desk)
+        w.url = "https://" + where + "/"
+        me = Fake(window=w, check=lambda: None, first=None, steps=[], past=Fake(count=0), emit=lambda *a, **kw: None, sorry=lambda e: ("error", str(e)))
+        with patch.object(pilot.undo, "went"):
+            status = pilot.TerpPilot.later(me, hit, w, desk, lambda status, *a, **kw: status, lambda: 1)
+        return status, sent
+    check("reuse the real YouTube tab", search("www.youtube.com") == ("done", ["seek", "visit"]))
+    check("reuse an existing background YouTube tab", search("youtube.com", behind=True) == ("done", ["visit"]))
+    check("a stale title cannot type into mail", search("mail.google.com") == ("error", []))
+    check("a stale background title cannot replace a call", search("meet.google.com", behind=True) == ("error", []))
+    check("recheck after a failed search box before using the address bar", search("www.youtube.com", leave=True) == ("error", ["seek"]))
 
 
 def others():

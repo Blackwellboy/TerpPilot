@@ -668,9 +668,9 @@ class Teach:
         shown = [(n, r) for n, r in habits.state["routines"].items() if r.get("order")] if habits else []
         if not shown or len(reflex.parts(text)) > 1:
             return None
-        said = re.sub(r"^(?:(?:start|run|do) )", "", key(text))
+        said, gap = re.sub(r"^(?:(?:start|run|do) )", "", key(text)), (r"\s+", r"\s*")          # "send it tomorrow" is not "send it to" and "morrow"
         for name, r in shown:
-            m = re.fullmatch(r"\s*(.+?)\s*".join(re.escape(key(x)) for x in name.split("...")), said)
+            m = re.fullmatch("(.+?)".join(gap[not x[:1].isspace()] + re.escape(key(x)) + gap[not x[-1:].isspace()] for x in name.split("...")), said)
             if m and all(len(x.split()) < 7 and x.split()[-1] not in DANGLES and not MORE & set(x.split()) for x in m.groups()):
                 return dict(do="habit", act="run", name=name, **{"with": dict(zip(r["order"], m.groups()))})
         return None

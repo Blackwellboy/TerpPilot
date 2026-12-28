@@ -242,15 +242,15 @@ class Memory:
     # ---- what he told it ---------------------------------------------------
     def quick(self, text, window=None):
         """What needs no model: "remember that ...", "forget ...", "what do you know about me"."""
-        if step := recalls.quick(self, text):   # about one thing, or what it learned from him
+        raw = getattr(self.host, "asked", "").replace("’", "'")        # also keeps the signs in a label
+        if reflex.plain(raw) != text:           # the listening side asked about something else in between
+            raw = text
+        if step := recalls.quick(self, text, raw):   # about one thing, or what it learned from him
             return step
         if TELL.fullmatch(text):
             return dict(do="recall")
         if ALL.fullmatch(text):
             return dict(do="forget", note="everything", all=True)
-        raw = getattr(self.host, "asked", "").replace("’", "'")        # with his capitals: "Rex", not "rex"
-        if reflex.plain(raw) != text:           # the listening side asked about something else in between
-            raw = text
         full = getattr(self.host, "hummed", "").replace("’", "'")      # with the "uh" that shows he took it back: "Rex, uh, Max" is not "Rex Max"
         told = THANKED.sub("", full if reflex.smooth(full) == raw else raw).rstrip(" ,;")
         m = KEEP.search(told.rstrip("? ") if ASKS.search(raw) else told)
@@ -265,7 +265,11 @@ class Memory:
         hits = [n for n in self.notes.all() if want <= words.about(american(n))] if want else []
         if hits and (re.match(r"(?:i|we) ", m[1]) or FACT.search(OWNS.sub("", m[1]))) and bool(AGAINST.search(m[1])) != bool(AGAINST.search(hits[0])):
             return None                         # "forget that I eat pork" is not the note that he does not
-        return self.rid(text, m[1], want, hits[0]) if len(hits) == 1 else None      # with several, the brain asks which
+        if len(hits) != 1 or not recalls.labelled(m[1], hits[0], raw):
+            return None                         # with several, the brain asks which
+        if re.search(rf"\b(?:\w+n't|not|never|cannot) {re.escape(m[1])}\b", " ".join(words.clean(hits[0]))):
+            return None                         # "allergic to nuts" is not "not allergic to nuts"
+        return self.rid(text, m[1], want, hits[0])
 
     @staticmethod
     def rid(text, about, want, note):
