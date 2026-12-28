@@ -1627,7 +1627,7 @@ After a start say in a few words that an agent is on it, never that the job is d
         said = str(self.host.said or "")
         now = getattr(self.host, "order", None) or said                 # "have an agent look into it" may have been a request before, and this one is "read me this page"
         new, count = words.strange(ask, now)
-        touchy = set(x.lower() for x in TOUCHY.findall(ask)) - set(x.lower() for x in TOUCHY.findall(said))
+        touchy = set(x.lower() for x in TOUCHY.findall(ask)) - set(x.lower() for x in TOUCHY.findall(now))         # "delete that mail" a minute ago lets no agent delete anything
         mine = said if count - len(new) > 1 else now
         far = {y for x in REACH.findall(ask) for y in words.strange(x, mine)[0]}
         touchy = touchy or far - {"file", "files", "folder", "folders", "everything", "all", "every", "any"} or far and not THEIRS.search(mine)        # "sort my downloads": the files in there

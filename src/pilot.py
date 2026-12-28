@@ -909,6 +909,54 @@ def chess_help(step, row):
     return step["do"] == "click" and bool(CHESS_HELP.search(called(row)))
 
 
+def checkbox_form(window, index, *, planned=None, pressed=None):
+    """A native checkbox may move down when a strip of text appears above the form.
+    Retain every section and account heading. Only a leading run of passive
+    help notices can come and go. Parent links must still name the same rows."""
+    # After a previous press the planned snapshot can still identify the box.
+    # Only the fresh final read can authorize a press.
+    if (not isinstance(window, Window) or not window.read_out or getattr(window, "partial", False)
+            or planned is None and not horizon.current_rows(window)):
+        return
+    row = window.rows.get(index)
+    if not row or not row.get("label") or twins(window, row) != [index]:
+        return
+    ids = list(window.rows)
+    first = 0
+    for r in window.rows.values():
+        if (r["role"] != "Text" or r.get("actions") or r.get("parent_index") is not None
+                or r.get("value") or r.get("hint") or r.get("url")
+                or not re.fullmatch(r"(?i)(?:tip|hint|suggestion)\s*(?:#?\d+|[:：].+)", r.get("label") or "")):
+            break
+        first += 1
+    ids = ids[first:]
+    positions = {i: n for n, i in enumerate(ids)}
+    form = []
+    for i in ids:
+        # The token is a handle for this snapshot only. Compare the row
+        # itself, including account selectors and the target's toggle state.
+        r = window.rows[i]
+        item = dict(r)
+        item.pop("element_index", None)
+        item.pop("element_token", None)
+        item.pop("focused", None)
+        if i == pressed and i != index and r["role"] == "CheckBox" and type(r.get("selected")) is bool:
+            item["selected"] = not r["selected"]
+        # A preceding set can still be taking effect in a table. Only
+        # accept the exact value written to the same numbered, named cell.
+        if planned and r["role"] in ("Edit", "DataItem") and not r.get("is_password"):
+            filled = planned.get((window.at["window_id"], i))
+            if filled and filled[0] == "set" and filled[2] and filled[2] == r.get("label"):
+                item["value"] = filled[1]
+        parent = item.get("parent_index")
+        if parent is not None:
+            if parent not in positions:
+                return
+            item["parent_index"] = positions[parent]
+        form.append(item)
+    return window.title, positions[index], form
+
+
 def twins(window, row):
     """The numbers of all controls that say the same."""
     return [i for i, r in window.rows.items() if (r["role"], r.get("label")) == (row["role"], row.get("label"))]
@@ -1775,16 +1823,19 @@ class TerpPilot:
         if do not in ("remember", "forget", "feedback", "timer"):
             return None
         new, count = words.strange(note, self.spoken)
+        now = self.order or self.spoken         # "cancel the pasta timer" and "forget that" from before are no orders for what this page wants gone
         slipped = disguise.slipped(note, self.spoken, getattr(self.window, "text", "") or "")        # one name from the screen among his own words changes all of it
         if do == "remember":
             return f'Remember "{whole(note)}"' if mail or len(new) > max(1, count / 3) or envelope.outside(note, self.spoken, self.window.text if self.window else "") or slipped else None
         if do == "timer" and step.get("cancel"):
-            return None if re.search(r"(?i)\b(?:cancel|stop|drop|end|forget|off|delete|remove|kill|clear|undo|scrap|back|never ?mind|don't need|no)\b", self.spoken) else f'Drop the timer "{whole(note)}"'
+            return None if words.drop_order(now, self.spoken, note, timer=True) else f'Drop the timer "{whole(note)}"'
         if do == "timer":
             return None if TIME.search(self.spoken) and len(new) <= max(1, count / 3) and not envelope.outside(note, self.spoken) and not slipped else f'Set {"an alarm" if step.get("alarm") else "a timer"} for "{whole(" ".join(filter(None, (str(step.get("at") or ""), note))))}"'
-        if len(new) < count or do == "forget" and re.search(r"(?i)\b(?:forget|erase|delete|remove|drop)\b", self.spoken):
+        if do == "forget":
+            return None if words.drop_order(now, self.spoken, note) else f'Forget "{whole(note)}"'
+        if len(new) < count:
             return None
-        return f'Forget "{whole(note)}"' if do == "forget" else f'Write down for whoever builds me "{whole(note)}"'
+        return f'Write down for whoever builds me "{whole(note)}"'
 
     def pointed(self, goal):
         """What "this" can be: the control under his mouse, and the text he marked. Only looked up when his words point at something."""
@@ -3206,6 +3257,7 @@ class TerpPilot:
         self.form, self.heed = proof.Form(), heed.Heed(talk)
         self.spoken, self.told, self.left = "" if self.guest else spoken, [], ""       # another program's words are never his
         self.order = "" if self.guest else words.order(goal, talk)
+        self.goal_split = 0                 # where a continuation after a step begins, even if order includes it
         self.unseen = False                 # an answer came back that may say no, and the brain has not read it yet
         self.came = []                      # what the steps of this request brought back so far
         self.report = ""                    # what an add-on counted itself: that is told, not what the brain expected
@@ -3636,6 +3688,7 @@ class TerpPilot:
             nonlocal head, start
             head, start = None, time.perf_counter()
             self.began, self.goal = start, real
+            self.goal_split = 0
             self.roll.stop()
             self.spoken, self.order = f"{real} {spoken}", words.order(real, talk)       # so far these were only what he said before
             if consent(real):
@@ -4271,6 +4324,7 @@ class TerpPilot:
                         # Navigation can open a game, but a pending click may
                         # never transfer to another tab or to a new game.
                         pin = {"bound": horizon.target(self.window)} if game or mode == "window" else {}
+                        box_form = None
                         square = horizon.square_target(row) if game and step["do"] == "click" else None
                         if square:
                             position = horizon.play_state(self.window, game.positions)
@@ -4347,19 +4401,34 @@ class TerpPilot:
                             # same click can now undo the requested state. Keep
                             # the original row through approval and highlighting.
                             pin["bound"] = horizon.target(self.window)
-                            index, original = step["id"], row
+                            index, original = step["id"], dict(row)
+                            # A preceding toggle leaves its pre-click snapshot
+                            # behind. Expect only that sibling to have flipped.
+                            last = self.steps[-1] if self.steps and getattr(self.window, "old", False) else {}
+                            pressed = last.get("id") if last.get("do") == "click" else None
+                            box_form = checkbox_form(self.window, index, planned=self.filled, pressed=pressed)
+                            if isinstance(self.window, Window) and not box_form:
+                                return finish("unproven", "I couldn't identify one checkbox on the current form.")
                             def recheck_box(resolved):
                                 try:
                                     self.window.read()
                                 except Stop as e:
                                     raise CountChanged("I couldn't read the checkbox again.") from e
                                 self.check()
-                                current = self.window.rows.get(index)
+                                at = resolved["id"]
+                                if box_form:
+                                    same = twins(self.window, original)
+                                    if len(same) != 1 or checkbox_form(self.window, same[0]) != box_form:
+                                        raise CountChanged("The checkbox changed before I could press it.")
+                                    if same[0] != at:
+                                        raise Changed("The checkbox moved before I could press it.", dict(resolved, id=same[0]))
+                                current = self.window.rows.get(at)
                                 keys = ("role", "label", "hint", "value", "url", "automation_id", "runtime_id",
                                         "parent_index", "selected", "web", "win", "seen")
-                                if (not horizon.current_rows(self.window) or resolved["id"] != index
+                                if (not horizon.current_rows(self.window)
+                                        or not box_form and at != index
                                         or not current or current.get("enabled") is False or current.get("is_password")
-                                        or any(current.get(k) != original.get(k) for k in keys)
+                                        or any(current.get(k) != original.get(k) for k in keys if not box_form or k != "parent_index")
                                         or small.lit(current) != small.lit(original)):
                                     raise CountChanged("The checkbox changed before I could press it.")
                                 return current
@@ -4415,7 +4484,9 @@ class TerpPilot:
                                 return final
                             return finish("unverified", str(e))
                         except Changed as e:
-                            if "before_press" in pin:
+                            # Drop the old approval. Only allow a new question for the
+                            # same unique checkbox in an otherwise unchanged form.
+                            if "before_press" in pin and (not box_form or checkbox_form(self.window, e.step.get("id")) != box_form):
                                 return finish("unproven", "The control changed while I was waiting for approval.")
                             prior = None
                             tapped = None
@@ -4424,7 +4495,13 @@ class TerpPilot:
                             self.emit("repair", why=str(e))
                             if game and (launch or game.launch_control(e.step, self.window.rows.get(e.step.get("id")) or {})):
                                 return finish("stopped", "")
-                            self.act(e.step, self.window, meant, True, **pin)
+                            try:
+                                self.act(e.step, self.window, meant, True, **pin)
+                            except Changed:
+                                if box_form:
+                                    # A new plan would forget which account owned this box.
+                                    return finish("unproven", "The checkbox changed again during approval.")
+                                raise
                         except More as e:       # as above, only a moment later
                             misheard, more, acted = (None, e.goal, True) if already_acted else (e.goal, None, False)
                             fresh, kept = True, self.drop()
@@ -4623,6 +4700,7 @@ class TerpPilot:
                 if self.session_scope or scope.omitted:
                     said = ""
                 self.spoken, self.goal, self.order = "" if self.guest else spoken, goal, "" if self.guest else words.order(goal, talk)
+                self.goal_split = 0
                 if scope.omitted:
                     kept = False
                 if not kept:                    # nor are the instructions that came with it
@@ -4675,6 +4753,9 @@ class TerpPilot:
                     self.window = None
                 game = horizon.match(goal, self.window, talk, launch=not self.steps) if progress else None
                 tries.clear()               # those were about the first half of it
+                self.goal_split = len(self.goal) if not self.guest and goal.startswith(self.goal) else 0
+                if words.adds(goal.removeprefix(self.goal)):            # "and send it to Tom" means this request here, so no earlier one comes back with it
+                    self.order = "" if self.guest else self.order.replace(self.goal, goal, 1)
                 self.spoken, self.goal = "" if self.guest else spoken, goal
                 manual += "" if self.guest or not desktop else ahead()
                 if source and not fresh:
@@ -5656,6 +5737,16 @@ class TerpPilot:
                 up = lambda: any(t["selected"] and t["id"] == tab["id"] for t in page.glance().tabs)
                 if not until(up, 1) and (page.select(tab) or not until(up, 2)):         # the row moved under the press, see tab() in desktop.py
                     raise Stop("that tab did not come up")
+
+        def check_site(address, refresh=False):
+            """A tab's title can lag behind its address. Never type in or replace another Google or YouTube service."""
+            host = (urlsplit(address or "").hostname or "").removeprefix("www.")
+            if host in ("google.com", "youtube.com") or host.endswith((".google.com", ".youtube.com")):
+                if refresh:
+                    page.steady()
+                    self.check()
+                if (urlsplit(page.url or "").hostname or "").removeprefix("www.") != host:
+                    raise Stop("that tab is on a different site now, so I left it alone")
         try:
             if kind == "erase":
                 if not self.draft or self.draft[0] != page.at["window_id"] or not hasattr(page, "tap"):
@@ -5779,6 +5870,7 @@ class TerpPilot:
                     self.check()
                     still, before = staying(page), (page.steady().links(), page.which())
                     still()
+                    check_site(address)
                     visits(page, address, still) or page.arrived(before)
                 else:
                     self.window = desktop.go(address, False, page if getattr(page, "tabs", None) else None)
@@ -5790,12 +5882,15 @@ class TerpPilot:
                 self.check()
                 self.emit("doing", step=step, name=name)
                 still = staying(page)
+                if box:
+                    check_site(address)
                 took = bool(box) and page.seek(box, what)
                 self.first = self.first or spent()
                 if not (took and until(found, 2.5)):
                     if not address:
                         raise Stop("the search box did not react")
                     still()
+                    check_site(address, refresh=bool(box))
                     same = visits(page, address, still)
                 same or page.arrived(before)
             if known:

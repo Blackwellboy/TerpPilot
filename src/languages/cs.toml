@@ -2,6 +2,7 @@
 # "jo" and "no" are said while listening, and "no" is a no in English: neither counts as a yes. "jo" in front of a real yes or an order does no harm.
 
 [cs.wants]
+yes_send = ["(pošli|pošlete|odešli|odešlete)"]
 routine = ["když řeknu", "(pokaždé|vždy|vždycky|kdykoli|kdykoliv) když", "(kdykoli|kdykoliv|jakmile|až) řeknu", "(rutina|rutinu|rutiny|rutině|rutin)", "(režim|režimu)", "(makro|makra)", "(zkratka|zkratku|zkratky|zkratce)", "(pojmenuj|pojmenujte|pojmenovat|nazvi)", "říkej (tomu|mu|jí)", "(ulož|uložte|uložit) (to|ho|ji|mi|si|tohle|toto)", "(zapamatuj|zapamatujte|pamatuj|zapamatovat)", "(přidej|přidejte|přidat|doplň|doplnit)",
     "(odeber|odebrat|odstraň|odstranit|smaž|smazat|vymaž|vymazat|vyhoď|zapomeň|zapomenout)", "(změň|změnit|uprav|upravit)", "(vytvoř|vytvořte|vytvořit)", "(nastav|nastavit)", "(naučím|naučit) tě", "tě (naučím|naučit)", "(nauč|naučte|naučit) se", "místo (toho|něj|ní)"]
 watch = ["(dej|dejte|dát|dáš) (mi|nám) vědět", "(řekni|řekněte|řekneš) (mi|nám)", "(mi|nám) (řekni|řekneš|říct|říci)", "(upozorni|upozorněte|upozornit|varuj|varujte|vzbuď|vzbuďte|informuj) (mě|nás)", "(mě|nás) (upozorni|upozornit|varovat|vzbuď|vzbudit|informovat)", "(připomeň|připomeňte|připomenout|zavolej|napiš) mi", "mi připomeň", "(ozvi|ozvěte|ozvat) se", "(ohlas|ohlaste|nahlas) [mi ](to|se|až|když)", "každý [nový ](mail|e mail|email)", "(každá|každou) [nová |novou ](zpráva|zprávu)", "každé nové zprávě",
@@ -22,10 +23,14 @@ schedule = ["{n} (ledna|února|března|dubna|května|června|července|srpna|zá
 not = ["(dobré|dnes|dneska|včera) ráno", "(dobrý|včera) večer", "(dobré|včera|dnes|dneska) (dopoledne|odpoledne) (jsem|jsme|byl|byla|bylo)", "včera (ráno|dopoledne|odpoledne|večer|v noci)"]
 
 [cs]
+sender_prefix = ["e-mail od", "email od", "mail od"]
 here = ["tady", "tu", "na této", "na tomto", "v tomto", "v této", "na téhle", "v tomhle"]
 before = ["nejdřív", "nejprve", "předtím", "napřed"]
 name = "Čeština"
 english = "Czech"
+local_sources = ["v mé poště", "v mých e-mailech", "v mých emailech", "v mých mailech",
+                 "můj e-mail", "můj email", "můj mail", "moje e-maily", "moje emaily", "moje maily",
+                 "v mých poznámkách", "moje poznámky", "moji poznámku"]
 windows = 0x05
 opens = ["můžeš mi", "můžete mi", "mohl bys", "mohl bys mi", "mohla bys", "mohla bys mi", "mohl byste", "mohla byste", "mohli byste"]
 please = ["prosím", "prosím tě", "prosím vás", "prosimtě", "hele", "hej", "terp", "ok", "okej", "okay", "jo", "tak", "no tak", "dobře", "fajn", "jasně", "teď", "teďka", "hned", "díky", "děkuju", "děkuji", "můžeš", "můžeš mi", "můžete", "můžete mi", "mohl bys", "mohla bys", "mohl bys mi", "mohla bys mi", "mohli byste", "mohl byste", "mohla byste", "potřebuju", "potřebuji", "chci", "chtěl bych", "chtěla bych", "zkus", "laskavě", "a"]

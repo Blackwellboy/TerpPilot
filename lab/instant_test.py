@@ -132,6 +132,7 @@ for code, text, want in (("de", "Such nach meinem Mietvertrag", None), ("de", "S
                          ("de", "Such nach Mails von der Hausverwaltung", None), ("de", "Such nach E-Mails vom Steuerbüro", None), ("de", "Such nach Nachrichten von der Kita", None),
                          ("de", "Such nach Lohnzettel im Posteingang", None), ("de", "Such nach Befund in den Mails", None), ("de", "Such nach Verträgen in den Downloads", None),
                          ("de", "Such nach Kundennummer im Chat", None), ("de", "Such nach Diagnose in den Dokumenten", None), ("de", "Such nach Nachrichten aus Wien", "results for nachrichten aus wien"),
+                         ("de", "Such nach Mietvertrag auf OneDrive", None), ("de", "Such nach Anna Schmidt in den Kontakten", None), ("de", "Such nach Mietvertrag auf dem Computer", None), ("de", "Such nach Laptops mit großer Festplatte", "results for laptops mit grosser festplatte"),
                          ("es", "Busca al médico en los contactos", None), ("pt", "Busca resultados no Gmail", None),
                          ("es", "Busca en internet un fontanero", "google results for un fontanero"), ("fr", "Cherche des vols pour Oslo", "results for des vols pour oslo"), ("it", "Cerca voli per Oslo", "results for voli per oslo")):
     tongue.use(code); got = reflex.find(tongue.en(text), Page(), desktop=Desktop()); check("and in the other languages: " + text, (got and got.name) == want, got)

@@ -106,14 +106,38 @@ pc(); box = Clock(); knobs.press, knobs.text_of = box.press, lambda h: "%02d:%02
 r = why(lambda: knobs.date(5, "14:30")); check("half past two is not 14:30:47", not r and box.v == [14, 30, 0], (r, box.v)); box.v = [9, 0, 47]
 r = why(lambda: knobs.date(5, "14:30:15")); check("seconds he said are kept", not r and box.v == [14, 30, 15], (r, box.v)); back()
 
+class Birthday:
+    def __init__(s, year, short): s.year, s.short, s.keys = year, short, []
+    def text(s, h): return f"3/14/{s.year % 100:02}" if s.short else f"3/14/{s.year}"
+    def press(s, h, key):
+        assert key in (knobs.UP, knobs.DOWN)
+        s.keys.append(key)
+        s.year += 1 if key == knobs.UP else -1
+pc()
+for start, said, end in ((1999, "3/14/00", 2000), (2000, "3/14/99", 1999), (2026, "3/14/85", 1985), (1985, "3/14/2085", 2085), (2085, "3/14/1985", 1985)):
+    for short in (False, True):
+        box = Birthday(start, short)
+        knobs.press, knobs.text_of = box.press, box.text
+        r = why(lambda: knobs.date(5, said))
+        if short:
+            check(f"native date: cannot verify the century of {said} in a short display", "full year" in r and not box.keys, (r, box.year))
+        else:
+            check(f"native date: {said} from {start} reaches {end}", not r and box.year == end, (r, box.year))
+back()
+
 fields, typed = [("h", dict(id=1, label="Hours")), ("mi", dict(id=2, label="Minutes")), ("s", dict(id=3, label="Seconds"))], {}
 class Page:
     fox = False
     def point(s, x): return x["id"], 0
     def tap(s, x, y): s.at = x
     def digits(s, text): typed[s.at] = int(text)
-was = knobs.field; knobs.field = lambda p, x: typed.get(x["id"]); r = why(lambda: knobs.fill(Page(), dict(id=9, role="Edit"), fields, "14:30")); knobs.field = was
-check("page: a time box with seconds is not left half empty, which counts as empty", not r and typed == {1: 14, 2: 30, 3: 0}, (r, typed)); knobs.months.__dict__.clear()
+was = knobs.field; knobs.field = lambda p, x: typed.get(x["id"]); r = why(lambda: knobs.fill(Page(), dict(id=9, role="Edit"), fields, "14:30"))
+check("page: a time box with seconds is not left half empty, which counts as empty", not r and typed == {1: 14, 2: 30, 3: 0}, (r, typed)); typed.clear()
+pc(); birth = [("m", dict(id=1, label="Month")), ("d", dict(id=2, label="Day")), ("y", dict(id=3, label="Year"))]
+r = why(lambda: knobs.fill(Page(), dict(id=9, role="Edit"), birth, "3/14/85")); check("page: a birthday in 85 is typed as 1985", not r and typed == {1: 3, 2: 14, 3: 1985}, (r, typed))
+r = why(lambda: knobs.fill(Page(), dict(id=3, role="Spinner"), birth, "72")); check("page: and so is a year by itself", not r and typed == {1: 3, 2: 14, 3: 1972}, (r, typed)); knobs.field = was
+for text, year in {"3/14/85": 1985, "March 14 85": 1985, "14 March '99": 1999, "3/14/50": 1950, "3/14/49": 2049, "3/14/26": 2026, "3/14/2085": 2085, "1985-03-14": 1985}.items(): r = knobs.wish(text); check(f"a date with a short year: {text} is in {year}", r == dict(y=year, m=3, d=14), r)
+back(); knobs.months.__dict__.clear()
 
 
 # ---- a program that needs a moment for each message

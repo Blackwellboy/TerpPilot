@@ -1,6 +1,7 @@
 # Catalan. The comment at the top of ../languages.toml explains every list, README.md the rest.
 
 [ca.wants]
+yes_send = ["(envia|publica)"]
 routine = ["quan [jo ](digui|dic|diré)", "(cada vegada|cada cop|cada volta|sempre) que (jo|digui|dic)", "(rutina|rutines)", "mode", "(macro|macros)", "(drecera|dreceres)", "(anomena-ho|anomena'l|anomena-la|digue-li|digues-li|dir-li)", "(guarda|guardar|guarda-ho|guarda-la|guardi|desa|desar|desa-ho|desa-la|desi)", "(recorda|recordar|recorda-ho|recorda-te'n|memoritza|memoritzar)", "(afegeix|afegir|afegeixi|afegeix-ho|afegeix-hi|afegeix-li)",
     "(treu|treure|treu-ho|treu-li|tregui|elimina|eliminar|elimina-ho|suprimeix|suprimir|esborra|esborrar|esborra-ho|esborra-la|oblida|oblidar|oblida-ho|oblida-te'n)", "(canvia|canviar|canvia-ho|canvia-la|edita|editar|modifica|modificar)", "(crea|crear|crea'm|crea-ho)", "(configura|configurar)", "(t'ensenyo|t'ensenyaré|ensenyar-te)", "(aprèn|aprendre|aprèn-ho|aprèn-te)", "en (lloc|comptes|canvi) de"]
 watch = ["(avisa'm|avisa'ns|avisar-me|avisi'm|avisa|avisis|avisi|avises)", "(digue'm|digues-me|digue'm-ho|digui'm|dir-me|em diguis|em dius|em digui)", "(notifica'm|notificar-me|alerta'm|alertar-me|adverteix-me|advertir-me|recorda'm|recorda-m'ho|recordar-me|truca'm|trucar-me|desperta'm|despertar-me)", "(fes-me|feu-me|fer-me|fes-m'ho|fer-m'ho) saber", "cada [nou ](missatge|correu|email|mail)", "tots els [nous ](missatges|correus|emails|mails)",
@@ -48,6 +49,7 @@ never = ["no", "(mai|ni|sense|cap)", "com (puc|es|em|ho|bloquejo|surto|podria)",
 spares = ["llista de la compra", "historial de compra", "instal·lacions", "instal·lació", "instal·lat", "instal·lada", "instal·lats", "instal·lades", "elimina el filtre", "elimina els filtres", "eliminar filtres", "eliminar els filtres", "suprimeix el filtre", "suprimeix els filtres", "esborra el filtre", "esborra els filtres", "esborrar filtres", "esborrar els filtres", "esborra la cerca", "esborrar la cerca", "com enviar", "com pagar", "com comprar", "com eliminar", "com esborrar", "com suprimir", "com desinstal·lar", "com cancel·lar", "pendent d'enviar", "pendents d'enviar", "pendent de pagar", "pendents de pagar", "apaga el micròfon", "apaga la càmera", "desactiva el so", "desactivar el so", "desactiva el micròfon", "desactivar el micròfon", "desactiva la càmera", "desactivar la càmera", "desactiva els subtítols", "bloqueja els anuncis", "bloqueja anuncis", "bloquejar anuncis", "bloquejar els anuncis"]
 
 [ca]
+local_sources = ["al meu correu", "a les meves notes", "a la meva safata d'entrada", "als meus correus"]
 here = ["aquí", "en aquest", "en aquesta", "dins d'aquest", "dins d'aquesta"]
 before = ["abans", "primer", "prèviament"]
 name = "Català"

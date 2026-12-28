@@ -1039,6 +1039,40 @@ def places():
     finally: privacy.names.hides = real
 
 
+def sharp():
+    """"C#" is only "c" once its sign is gone, and that can be another thread, or none."""
+    was = [t["title"] for t in W.threads[:2]]
+    for titles, name, want in ((("C", "C#"), "C#", "b2"), (("C# parser", "Menu"), "C# parser", "a1"), (("C++", "C#"), "C#", "b2"), (("F# notes", "C# notes"), "C# notes", "b2")):
+        for t, title in zip(W.threads, titles): t["title"] = title
+        a, h, g, opened, shown = made(at="d4"); got = says(lambda: a.serve(quick(a, f"open the {name} thread", g) or dict(act="go", to=f"the {name} thread in T3 Code"), g))        # what the model gives for it
+        check(f"open the {name} thread, among {titles[0]} and {titles[1]}", shown == [want] and got is None, (shown, got))
+    for titles, want in ((("C#", "C"), "a1"), (("C", "C#"), "b2"), (("C", "Menu"), None)):          # both are in one project
+        for t, title in zip(W.threads, titles): t["title"] = title
+        a, h, g, *_ = made(at="d4"); got = says(lambda: a.find("the C# thread in lamp shop in T3 Code", window=g, first=True)["id"]); check(f"the C# thread in a project, among {titles[0]} and {titles[1]}", got == want if want else "could not find" in got, got)
+    check("and the C thread in that project is C", a.find("the C thread in lamp shop in T3 Code", window=g, first=True)["id"] == "a1")
+    for name in ("C#", "C++"):
+        W.threads[1]["title"] = name
+        for place in ("", " in lamp shop"):
+            a, h, g, _, shown = made(f"Open the {name} thread{place}", at="d4")
+            got = says(lambda: a.serve(dict(act="go", to=f"the C thread{place} in T3 Code"), g))
+            check(f"A planner lost the sign in {name}{place}", shown == ["b2"] and got is None, (shown, got))
+    project = W.projects[0]
+    old_project = project["title"]
+    try:
+        W.threads[0]["title"] = "Login"
+        for requested, available in (("C#", "C"), ("C++", "C#"), ("C", "C++"), ("C#", "C#")):
+            project["title"] = available
+            target = f"the Login thread in {requested}"
+            a, h, g, *_ = made(f"Tell {target} to run the tests", yes=True, at="d4")
+            n = len(W.calls)
+            got = says(lambda: a.serve(dict(act="send", to=target + " in T3 Code", text="Run the tests"), g))
+            sent = [args[2] for args, _ in W.calls[n:] if args[:2] == ["thread", "send"]]
+            check(f"Project {requested} with only {available} available", sent == (["a1"] if requested == available else []), (sent, got))
+    finally:
+        project["title"] = old_project
+    for t, title in zip(W.threads, was): t["title"] = title
+
+
 def there():
     """"Go there": to the thread that was just spoken of, and only then."""
     a, h, g, opened, shown = made(); s = lambda text: a.serve(quick(a, text, g), g)
@@ -1103,6 +1137,9 @@ def stands():
         g.at = "b2"
     check("which threads are done", "Price list in T3 Code" in s("which threads are done") and "Research" in s("which threads are done"), s("which threads are done"))
     check("who waits: with what it wants", "Nightly report in T3 Code: It wants your OK for a step there." in s("who's waiting for me"), s("who's waiting for me"))
+    W.threads.append(thread("m6", "Draw the map", 5000, status="running")); a.hub["t3"]._last = 0.0, None
+    for at in ("a1", "m6", "b2"): g.at = at; said = s("what is the newest working t3 code thread doing"); check(f"the newest one that works, with {at} open", "Firefox" in said and "map" not in said, said)
+    check("to go there it is still not the one that is open", a.find("the newest working thread in T3 Code", window=g, first=True)["id"] == "m6"); W.threads.pop(); a.hub["t3"]._last = 0.0, None
     check("how are my threads: in one sentence", "waiting for you" in s("what are my threads doing"), s("what are my threads doing"))
     a.hub.apps["codex"].rows.append(("x9", "The same as T3 shows", IDLE, 5, "")); real = a.hub.apps["codex"].list; a.hub.apps["codex"].list = lambda limit=20: [dict(r, kind="T3 Code" if r["id"] == "x9" else "cli") for r in real(limit)]
     check("what Codex does for T3 Code stands there once and not twice", "x9" not in {r["id"] for x in a.look() for r in x["rows"]}); (HOME / "userdata" / "server-runtime.json").rename(HOME / "gone.json")
@@ -1596,6 +1633,6 @@ if __name__ == "__main__":
     receipt_turns()
     question_receipts()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Server); PORT = server.server_address[1]; threading.Thread(target=server.serve_forever, daemon=True).start(); home(PORT)
-    thread_coverage(); claude_registry(); codex_pages(); watch_access(); watch_requests(); watch_simultaneous(); provider_and_receipts(); custom_providers(); launch_preflight(); bound_references(); connection(); places(); there(); stands(); sends(); meanwhile(); by_name(); last_hour(); whole_titles(); full_names()
+    thread_coverage(); claude_registry(); codex_pages(); watch_access(); watch_requests(); watch_simultaneous(); provider_and_receipts(); custom_providers(); launch_preflight(); bound_references(); connection(); places(); sharp(); there(); stands(); sends(); meanwhile(); by_name(); last_hour(); whole_titles(); full_names()
     by_project()
     print("t3: " + (f"{len(BAD)} bad: {BAD}" if BAD else "all good") + f", after {time.time() - START:.0f} s"); sys.stdout.flush(); os._exit(bool(BAD))

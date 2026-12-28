@@ -1,8 +1,12 @@
 [hr]
+sender_prefix = ["e-mail od", "email od", "mail od"]
 ordinary = ["para"]
 before = ["prvo", "najprije", "prije toga"]
 name = "Hrvatski"
 english = "Croatian"
+local_sources = ["u mojoj pošti", "u mojoj e-pošti", "u mojim mailovima", "u mojim e-mailovima",
+                 "moje e-poruke", "moju e-poruku",
+                 "u mojim bilješkama", "moje bilješke", "moju bilješku"]
 windows = 0x1A
 opens = ["možeš li", "možeš li mi", "možete li", "možete li mi", "bi li mogao", "bi li mogla", "biste li mogli", "hoćeš li", "hoćeš li mi"]
 please = ["molim te", "molim vas", "molim", "hej", "terp", "ok", "okej", "u redu", "ajde", "hajde", "daj", "dajte", "sad", "sada", "odmah", "hvala", "hvala ti", "hvala vam", "možeš li", "možeš li mi", "možete li", "možete li mi", "bi li mogao", "bi li mogla", "biste li mogli", "mogao bi", "mogla bi", "hoćeš li", "hoćeš li mi", "ej"]
@@ -106,6 +110,7 @@ here = ["ovdje", "tu", "na ovoj", "na ovom", "u ovoj", "u ovom"]
 "Gmaila" = "Gmail"
 
 [hr.wants]
+yes_send = ["pošalji"]
 routine = ["(kad|kada|čim) [god ](kažem|ti kažem|izgovorim)", "svaki put (kad|kada)", "(rutina|rutinu|rutine|rutini)", "(način|mod) rada", "(makro|makronaredba|makronaredbu|makronaredbe)", "(prečac|prečaca|prečace)", "(nazovi|zovi|nazvati) (to|ovo|ga|je)", "(spremi|spremiti|sačuvaj|sačuvati|pohrani)",
     "(zapamti|zapamtiti|upamti)", "(dodaj|dodati|dopuni)", "(izbriši|izbrisati|obriši|obrisati|briši|ukloni|ukloniti|makni|maknuti)", "(zaboravi|zaboraviti)", "(promijeni|promijeniti|izmijeni|izmijeniti|uredi|urediti)", "(napravi|napraviti|stvori|stvoriti|izradi|izraditi|kreiraj|kreirati)",
     "(postavi|postaviti|podesi|podesiti|konfiguriraj)", "(naučit|naučiti) (ću te|te)", "(nauči|naučiti)", "umjesto"]

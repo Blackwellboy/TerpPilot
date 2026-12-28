@@ -1,5 +1,8 @@
 # Norwegian Bokmål. What each list is for stands at the top of ../languages.toml and in README.md here.
 [no]
+local_sources = ["i e-posten min", "i e-postene mine", "i mine e-poster", "i innboksen min", "i notatene mine", "i mine notater"]
+local_verbs = ["søk", "søke", "let", "lete", "finn", "finnes"]
+search_lessons = ["google hvordan jeg søker {source}", "google hvordan man søker {source}"]
 ordinary = ["alt"]
 before = ["først", "innen", "på forhånd"]
 name = "Norsk"
