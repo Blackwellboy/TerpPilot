@@ -219,7 +219,7 @@ def stop_before_dispatch(at, restart=False, ordinary=False):
             else:
                 try:
                     if ordinary:
-                        with patch.object(a, "find", return_value=rows.list()[0]), patch.object(a, "allow", side_effect=lambda *args: h.approve("Fix login bug in Codex")):
+                        with patch.object(a, "find", return_value=rows.list()[0]), patch.object(a, "allow", side_effect=lambda *args, **more: h.approve("Fix login bug in Codex")):
                             result = a.serve(dict(act="send", to="Fix login bug", text="Share the report"))
                     else:
                         result = a.serve(a.quick(h.said))
@@ -794,6 +794,15 @@ def offline():
     assert not a.open and len(apps["grok"].sent) == len(apps["codex"].sent) == 1        # an order inside an answer moved nothing
     assert all("passed" not in json.dumps(x) for x in h.logged)                         # and no contents in the log
 
+    # the list of all chats is read by a thread of its own, and is not always there yet: the names in his order are not taken for lost words
+    class Early(Agents):
+        known = property(lambda self: [], lambda self, rows: None)
+    early, i, late = made("ask the research bot and Codex if the tests passed")
+    early.close(); early = Early(i, Hub(late))
+    early.serve(dict(do="agent", act="ask", to=["the research bot", "Codex"], text="Did the tests pass?"))
+    assert not i.asked and len(late["grok"].sent) == len(late["codex"].sent) == 1, i.asked
+    early.close()
+
     # he has that conversation open over the bar, or no call is open: the answer is on the screen, so it is not read out
     b, i, _ = made("ask the research bot if the tests passed")
     b.clicked(dict(t="agent", do="card", app="Grok Bot", id="g1"))
@@ -1065,7 +1074,7 @@ def queue_writes():
                     raise agents.Shut("claude", "Claude is not open")
                 return apps["codex"].list()[0]
             sent = []
-            a.find, a.allow = resolve, lambda *args: False
+            a.find, a.allow = resolve, lambda *args, **more: False
             a.deliver = lambda conv, *args, **kw: sent.append(conv["id"]) or "has it"
             step = dict(do="agent", act="send", to=["Claude", "Codex"], text="recent")
             for _ in range(2):

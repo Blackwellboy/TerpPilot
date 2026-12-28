@@ -2192,7 +2192,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
                     self.allow(text, c["title"], c["app"], True, his[k], thread=c)
                 else:
                     title = f'{c["title"]} ({c["extra"]})' if c["app"] == "omp" else c["title"]
-                    self.allow(text, title, c["app"], bool(quoted), his[k])
+                    self.allow(text, title, c["app"], bool(quoted), his[k], among=[x["title"] for x in found.values()])
         asked = {}
         for n, e in shut.items():
             if self.turn != dispatch_turn or cancelled():
@@ -2657,9 +2657,9 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
                 return True
         return False
 
-    def allow(self, text, title, app, quoted=False, his=None, *, new=False, workspace=None, thread=None):
+    def allow(self, text, title, app, quoted=False, his=None, *, new=False, among=(), workspace=None, thread=None):
         """He ordered it himself, by name, with these words: go. Anything else he sees and approves first, and always what another agent wrote.
-        his: whether he named it, if that is known. new: it starts a chat of its own. Gives whether he had to be asked."""
+        his: whether he named it, if that is known. new: it starts a chat of its own. among: the names of all the chats that this message goes to. Gives whether he had to be asked."""
         said, now = self.host.said or "", getattr(self.host, "order", None)
         if app == "omp":
             order = " ".join(words(now or agentlog.wish(self.host)))
@@ -2673,7 +2673,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         remote = getattr(self.host, "by_phone", False)          # it could be the yes that this agent waits for, however it is put, and a phone never says yes
         named = his if his is not None else re.search(rf"\b(?:{CALLED[app]})\b", said.lower()) or \
             any(difflib.get_close_matches(w, words(said), 1, .8) for w in words(title) if w not in FILLER and len(w) > 2) and envelope.names(title, said)
-        others = [r["title"] for a in getattr(self, "known", ()) for r in a["rows"] if r["title"] and r["title"].lower() in said.lower()]         # "tell the login page and the price list thread to ..."
+        others = [x for x in [*among, *(r["title"] for a in getattr(self, "known", ()) for r in a["rows"])] if x and x.lower() in said.lower()]         # "tell the login page and the price list thread to ..."
         pilot = getattr(self.host, "terppilot", None)
         page = getattr(pilot, "window", None)
         seen = str(getattr(page, "text", "") or "")            # what is on the screen goes to nobody unseen
