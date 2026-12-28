@@ -39,11 +39,12 @@ VAGUE = STOPS | set("my our mine his her me us we i am be been being if or not n
                     "folder folders pc computer anything something mention mentions mentioned state states written stand stands somewhere please just really exactly under will again then than also more most other some them they he she s ll ve re m t".split())
 JOINED = str.maketrans({"\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi", "\ufb04": "ffl", "\u00a0": " ", "\u00ad": None, "\u200b": None, "\ufeff": None, "\ufff9": None, "\ufffa": None, "\ufffb": None, "\x07": " | "})
 QUOTE = r"\[?(\d+)\]?\s*[:.,-]?\s*[\"\u201c\u201e](.+?)[\"\u201c\u201d]"
-PROOF = re.compile(QUOTE + r"(?=\s*(?:[,;&]|and\b)?\s*(?:\[?\d+\]?\s*[:.,-]?\s*[\"\u201c\u201e]|[.\s]*$))")       # words that are copied can have such marks in them too
-ANOTHER = re.compile(r"\n\s*(?=\[?\d+\]?\s*[:.,-]?\s*[\"\u201c\u201e])")          # the next proof, on a line of its own
+PROOF = re.compile(QUOTE + r"(?=(?:[\s.,;&]|and\b)*(?:\[?\d+\]?\s*[:.,-]?\s*[\"\u201c\u201e]|$))")       # words that are copied can have such marks in them too
+ANOTHER = re.compile(r"\n[^\w\"\u201c\u201e]{0,20}?(?:(?i:and|passage)\b[^\w\"\u201c\u201e]{0,20}?){0,2}(?=\[?\d+\]?\s*[:.,-]?\s*[\"\u201c\u201e])")          # the next proof, on a line of its own
+CASH = "$%\u00a2-\u00a5\u0e3f\u20a0-\u20cf"          # what a number counts belongs to it as well: 40 dollars are not 40 pounds
 # What stands between two digits belongs to the number, and so does a minus. A gap between two numbers stays a gap. All other marks make no difference
-MARKS = re.compile(r"(?P<keep>(?<=\d)[^\w\s]+(?=\d)|(?<![\w-])-(?=[$\u00a3\u20ac\u00a5]?\.?\d)|(?<![\w.])\.(?=\d))|(?P<gap>(?<=\d)[\W_]+?(?=[-.$\u00a3\u20ac\u00a5]*\d))|[\W_]")
-DASHES = str.maketrans({**dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"), "\u2018": "'", "\u2019": "'"})
+MARKS = re.compile(rf"(?P<keep>(?<=\d)[^\w\s]+(?=\d)|(?<![\w-])-(?=[{CASH}]?\.?\d)|(?<![\w.])\.(?=\d))|(?P<gap>(?<=\d)[\W_]+?(?=[-.{CASH}]*\d))|(?P<cash>[{CASH}])|[\W_]")
+DASHES = str.maketrans({**dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"), "\u2018": "'", "\u2019": "'", "\uff04": "$", "\uffe1": "\u00a3", "\uffe5": "\u00a5", "\uff05": "%"})
 
 # What he calls the papers he has. The first are certain things; "my files" can also be the files themselves
 OWN = r"(?:(?:rental |lease |work |job |employment |phone |tenancy |insurance |loan |purchase )?(?:agreement|contract)|lease|policy|(?:\w+ )?insurance(?: (?:policy|papers?|documents?|contract))?|warranty|invoices?|receipts?|manual|handbook|paperwork|tax returns?|resume|cv|pay ?slips?|bank statements?|itinerary|mortgage|quotes?|estimates?)"
@@ -67,14 +68,16 @@ root = lambda word: word[:-1] if len(word) > 4 and word.endswith("s") else word 
 
 
 def flat(text):
-    """Only its letters and numbers, so that a line break or a comma makes no difference. But 2.5 is not 25, and -18 is not 18."""
+    """Only its letters and numbers, so that a line break or a comma makes no difference. But 2.5 is not 25, -18 is not 18, and 40 dollars are not 40 pounds."""
     text = re.sub(r"(?<=\d-)\s+(?=\d)", "", text.casefold().translate(DASHES))         # 2024-2025 with a line break in it
-    return MARKS.sub(lambda m: m["keep"] or " " * bool(m["gap"]), text)
+    return MARKS.sub(lambda m: m["keep"] or m["cash"] or (" " + re.sub(rf"[^{CASH}]", "", m["gap"]) if m["gap"] else ""), text)
 
 
 def stands(said, text):
     """Are these words in it? Both are flat. A number at their end has to be all of it: "5 metres" does not stand in "2.5 metres"."""
-    return re.search(rf"(?:(?=[^\W\d])|(?<!\d)(?<![^\w ])){re.escape(said)}(?:(?<=[^\W\d])|(?!\d|[^\w ]))", text)
+    cut, last = rf"(?:\d|[^\w {CASH}])", said[-1:]            # cut: here the number goes on, also behind such a sign. A sign between two numbers is written like " $" in a flat text
+    said = re.escape(said[:-1]) + (" ?" if re.match(f"[{CASH}]", last) else "") + re.escape(last)
+    return re.search(rf"(?:(?=[^\W\d])|(?<!{cut})(?<!{cut}[{CASH}])){said}(?:(?<=[^\W\d])|(?<= [{CASH}])|(?![{CASH}]?{cut}))", text)
 
 
 class Unread(Exception):
@@ -939,11 +942,12 @@ class Papers(Reader):
                 raise InterruptedError("stopped")
             out += piece
             line, _, rest = ANOTHER.sub(" ", out.lstrip()).partition("\n")
-            if proof is None and re.search(r"[^\W\d]", rest):           # a number alone can still become the next proof
-                proof = self.check(line, picks)
-            if proof and not first and NOTHING not in out and len(said := sentences(clean(rest))) > 1:
-                first = said[0]
-                self.say(first)
+            if not first and NOTHING not in out and len(said := sentences(clean(rest))) > 1:           # before that, a new line can still become the next proof
+                if proof is None:
+                    proof = self.check(line, picks)
+                if proof:
+                    first = said[0]
+                    self.say(first)
         self.asking = True
         try:
             out = self.host.brain("read").ask(text, feed)["final"].strip()
@@ -970,7 +974,7 @@ class Papers(Reader):
         if re.search(r"[\"\u201c\u201d\u201e]", PROOF.sub("", line)):      # more words, in a form that cannot be looked up
             return []
         for n, said in PROOF.findall(line):
-            some, at = [x for x in map(flat, re.split(r"\.\.\.|\u2026", said)) if x], int(n) - 1
+            some, at = [x for x in map(flat, re.split(r"\.\.\.|\u2026", said)) if re.search(r"\w", x)], int(n) - 1
             if not some:
                 return []
             for b in picks[at:at + 1] * (at >= 0) + (picks if len(max(some, key=len)) >= 8 else []):
