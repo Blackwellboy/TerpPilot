@@ -108,6 +108,7 @@ edits = ["[trochę |bardziej |mniej ](krócej|krótszy|dłużej|dłuższy|uprzej
 # names of programs and sites the way they are declined and spelt by ear: "otwórz Discorda", "na jutubie"
 amid = ["proszę", "proszę cię", "może", "szybko"]
 some = ["trochę", "kilka", "parę", "odrobinę"]
+local_sources = ["maile od", "maili od", "maila od", "e-maile od", "e-maili od", "e-maila od", "wiadomości od", "wiadomość od", "plik o nazwie", "pliku o nazwie", "pliki o nazwie", "w mailach", "w mailu", "w e-mailach", "w poczcie", "w skrzynce", "w Outlooku", "w Gmailu", "w dokumentach", "w plikach", "w folderze", "w pobranych", "w kalendarzu", "w kontaktach", "w notatkach", "w koszu", "na dysku", "na komputerze", "na pulpicie", "na WhatsAppie", "w WhatsAppie", "w Teamsach", "w moich notatkach", "w mojej poczcie", "w moich mailach", "e-mail od", "mail od", "w skrzynce odbiorczej"]
 through = ["dalej", "idź dalej", "możesz iść dalej", "lecimy dalej", "kontynuuj", "możesz kontynuować", "gotowe", "już gotowe", "zrobione", "już zrobione", "załatwione", "skończone", "skończyłem", "skończyłam", "już skończyłem", "już skończyłam", "zrobiłem to", "zrobiłam to", "zalogowałem się", "zalogowałam się", "już się zalogowałem", "już się zalogowałam", "jestem zalogowany", "jestem zalogowana", "zalogowany", "zalogowana", "po wszystkim"]
 refers = ["=to", "=ten", "=tę", "=tą", "=te", "=tego", "=go", "=ją", "=je", "=oba", "=obie", "wszystko", "wszystkie", "to samo", "resztę", "reszta", "składniki", "składników"]
 unsung = ["mój", "moja", "moje", "moją", "mojego", "mojej", "moich", "następny", "następna", "następną", "następne", "kolejny", "kolejną", "kolejne", "poprzedni", "poprzednią", "poprzednie", "ostatni", "ostatnią", "ostatnie", "najnowszy", "najnowszą", "najnowsze", "pierwszy", "pierwszą", "pauza", "pauzę", "lajka", "komentarz", "napisy", "film", "filmy", "filmik", "filmiki", "wideo", "odcinek", "serial", "reklamę", "dźwięk", "głos", "ekran", "tryb", "budzik", "alarm", "minutnik", "timer", "playlistę", "nagranie", "plik", "wiadomość", "maila", "klawisz", "przycisk", "myszkę", "mysz", "światło", "losowo", "losowe", "powtarzanie", "shuffle", "grę", "gra", "coś", "mnie", "go", "ją", "je", "na", "w", "ze mną", "od początku", "od nowa", "dalej", "głośniej", "ciszej"]
@@ -244,6 +245,7 @@ here = ["tutaj", "tu", "na tej", "w tym", "w tej", "na tym"]
 "poczty" = "Poczta"
 
 [pl.wants]
+yes_send = ["wysłać"]
 routine = ["(gdy|kiedy|jak|jeśli) [tylko |ja ](powiem|mówię)", "(zawsze|za każdym razem|ilekroć) [gdy|kiedy|jak]", "rutyn*", "(tryb|trybu|trybem)", "(makro|makra)", "(skrót|skróty|skrótu)", "nazwij (to|go|ją)",
     "(zapisz|zapisać|zapamiętaj|zapamiętać)", "(dodaj|dodać|dopisz|dorzuć|dołóż)", "(usuń|usunąć|skasuj|skasować|wykasuj|wyrzuć|zapomnij)", "(zmień|zmienić|edytuj|zmodyfikuj)",
     "(stwórz|stworzyć|utwórz|utworzyć)", "(skonfiguruj|skonfigurować)", "(naucz|nauczyć) się", "(nauczę|uczę|pokażę) cię", "zamiast"]
@@ -862,6 +864,7 @@ blank = "luka"
 [pl.cards]
 "Send to Hermes in T3 Code" = "Wysłać do agenta Hermes w T3 Code"
 "Send to Hermes Agent" = "Wysłać do aplikacji Hermes Agent"
+"Send to T3 Code" = "Wysłać do aplikacji T3 Code"
 "Start a Hermes thread in T3 Code" = "Rozpocząć nowy wątek z agentem Hermes w T3 Code"
 "Start a chat in Hermes Agent" = "Rozpocząć czat w aplikacji Hermes Agent"
 "Stop Hermes in {}" = "Zatrzymać agenta Hermes w {}"

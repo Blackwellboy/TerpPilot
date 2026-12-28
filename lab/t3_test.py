@@ -1176,8 +1176,8 @@ def sends():
     got = start("start a new thread in t3 code to run it in test mode"); check("in test mode is none either, but it could be: he sees where it goes", got[2] and "lamp-shop" in got[2][-1], got)
     got = start("start a new thread in t3 code to check for weather warnings", folder="weather notes"); check("weather warnings are not the project weather notes: he sees it first", got[2] and "weather notes" in got[2][-1], got)
     got = start("start a new thread in t3 code", **{"with": "Opus"}); check("a model that he did not ask for: he sees it first", got[2] and "lamp-shop with Opus" in got[2][-1], got)
-    got = start("start a new thread in t3 code with opus", **{"with": "Opus"}); check("one that he asked for", not got[2] and "in lamp-shop" in got[0], got); W.threads.pop()
-    got = start("start a new thread in t3 code in the test project"); check("in the test project is, and two in one folder are not mixed up", got[1] == "p3" and "in test" in got[0] and not got[2], got); W.threads.pop(); W.projects.pop()
+    got = start("start a new thread in t3 code with opus to check the prices", **{"with": "Opus"}); check("one that he asked for", not got[2] and "in lamp-shop" in got[0], got); W.threads.pop()
+    got = start("start a new thread in t3 code in the test project to check the prices"); check("in the test project is, and two in one folder are not mixed up", got[1] == "p3" and "in test" in got[0] and not got[2], got); W.threads.pop(); W.projects.pop()
     privacy.names.hides, real = lambda app, title="": "it" if "weather" in title.lower() else "", privacy.names.hides
     try:
         a.hub["t3"]._last = 0.0, None; a.show(a.known); panel = json.dumps(h.pushed[-1]); check("a private project: it is in no list and no question", "Nightly" not in panel and "eather" not in panel and "eather" not in says(lambda: a.serve(dict(act="new", app="T3 Code", text="Check the prices", folder="banana"), g)), panel)
@@ -1248,15 +1248,24 @@ def by_name():
     def tell(said, to, text="Run the tests", order=None): h.said, h.order = said, order; h.asked.clear(); n = len(sent()); r = says(lambda: a.serve(dict(act="send", to=to, text=text), g)); return "asked" if h.asked and len(sent()) == n else sent()[-1][0][2] if len(sent()) > n else r
     for said, to, id in (("tell the login page thread to run the tests", "Login page", "a1"), ("okay, tell the login page thread in t3 code to run the tests", "Login page", "a1"), ("in t3 code, tell the login page thread to run the tests", "Login page", "a1"),
                          ("can you please ask login page to run the tests", "Login page", "a1"), ("tell this thread to run the tests", "this thread", "c3"), ("tell the price list thread: run the tests", "Price list", "c3"), ("write to the price list one that it should run the tests", "Price list", "c3"),
-                         ("send run the tests to the login page thread", "Login page", "a1"), ("send \"run the tests\" to the price list thread in t3 code please", "Price list", "c3"), ("open the firefox menu thread and tell the login page one to run the tests", "Login page", "a1")):
+                         ("send run the tests to the login page thread", "Login page", "a1"), ("send \"run the tests\" to the price list thread in t3 code please", "Price list", "c3")):
         check(f'"{said}": at once', (got := tell(said, f"{to} in T3 Code")) == id, got)
+    for said, text in (
+            ("tell the login page thread in T3 Code to propose an update", "Yes, do it"),
+            ("tell the login page thread to run the tests. Then report", "Run the tests"),
+            ("tell the login page thread to review in T3 Code", "Review"),
+            ("ask the login page thread what the lamp costs", "What does the desk cost?"),
+            ("send status -5 to the login page thread", "Status 5"),
+            ("send check Foo to the login page thread", "Check foo")):
+        check(f"right chat, changed message: {said}", tell(said, "Login page in T3 Code", text) == "asked", h.asked)
+    check("an explicit short message still goes directly", tell("tell the login page thread to yes, do it", "Login page in T3 Code", "Yes, do it") == "a1", h.asked)
     check('"tell the login page and the price list thread": both at once', tell("tell the login page and the price list thread to run the tests", ["Login page in T3 Code", "Price list in T3 Code"]) in ("a1", "c3") and {c[0][2] for c in sent()[-2:]} == {"a1", "c3"} and not h.asked, (h.asked, sent()[-2:]))
     for said, to in (("tell the other thread in t3 code to run the tests", "the other thread"), ("tell the waiting thread in t3 code to run the tests", "Nightly report"), ("tell the thread before this one in t3 code to run the tests", "the thread before this one"), ("tell t3 code to run the tests", "Login page"),
                      ("tell the other thread in t3 code to review this thread", "this thread"), ("tell t3 code that the login page needs to run the tests", "Login page"), ("tell the price list thread in t3 code to run the tests of the login page", "Login page"), ("tell the price list thread to ask the login page thread to run the tests", "Login page"),
                      ("send the login page thread the tests to the price list", "Price list"), ("tell the last thread in t3 code to run the tests", "Login page"), ("tell the new thread in t3 code to run the tests", "Login page"), ("tell the codex thread in t3 code to run the tests", "Login page"), ("tell the login page or the price list thread in t3 code to run the tests", "Login page"),
                      ("if it is green then tell the login page thread to run the tests", "Login page"), ("don't tell the login page thread to run the tests", "Login page"), ("tell the login page thread before this one to run the tests", "Login page"), ("tell the banana thread: tell the login page thread to run the tests", "Login page"),
                      ("send run the build to the login page thread", "Login page"), ("tell the price list thread to please ask the login page thread to run the tests", "Login page"), ("tell the price list thread to stop and ask the login page thread to run the tests", "Login page"), ("tell the login page and the banana thread to run the tests", "Login page"), ("tell the login page thread to run the tests, but not the slow ones", "Login page"), ("tell the login page thread don\u2019t run the tests", "Login page"),
-                     ("in claude please tell the login page chat to run the tests", "Login page"), ("open claude and tell the login page thread to run the tests", "Login page")):
+                     ("in claude please tell the login page chat to run the tests", "Login page"), ("open claude and tell the login page thread to run the tests", "Login page"), ("open the firefox menu thread and tell the login page one to run the tests", "Login page")):
         check(f'"{said}", and it is to go to {to}: he sees it first', (got := tell(said, f"{to} in T3 Code")) == "asked", got)
     check("said a while ago, and now something else without a name: he sees it first", (got := tell("tell the login page thread to run the tests. now ask it to run the tests again", "Login page in T3 Code", order="now ask it to run the tests again")) == "asked", got)
     W.threads.append(thread("nl", "New logo", 30)); W.threads.append(thread("lf", "Login form", 40)); check('"the new thread" is hardly the one called New logo', (got := tell("tell the new thread in t3 code to run the tests", "New logo in T3 Code")) == "asked", got)
@@ -1264,6 +1273,14 @@ def by_name():
     W.threads += [thread("s1", "Search", 30), thread("s2", "Search and replace", 40)]; got = [tell(f"tell the {x} thread in t3 code to run the tests", f"{y} in T3 Code") for x, y in (("search and replace", "Search"), ("search and replace", "Search and replace"), ("search", "Search"))]; check("a name with an and in it is one name", got == ["asked", "s2", "s1"], got)
     a.hub.apps["claude"].rows.append(("w3", "Search and replace", IDLE, 5, "")); a.look(); got = [tell(x, "Search in T3 Code", "Run the build") for x in ("send run the build to the search and replace chat on claude", "tell the search and replace chat on claude to run the build", "send run the build to the search and find chat")]; check("nor is a half of it one", got == ["asked"] * 3, got); a.hub.apps["claude"].rows.pop(); a.look(); del W.threads[-2:]
     got = [tell("tell the login page and the price list thread to run the tests", x) for x in ("Login page", "Price list", "Fix the Firefox menu")]; check("two that he named", got == ["a1", "c3", "asked"], got)
+    # he takes it back, or wants to see it first, in the same breath. The model may leave that out or put it into the message
+    for end in ("then show me what you will send first", "wait for my go-ahead", "get my approval", "hold up", "show me the draft first", "show me a preview first", "show me what will be sent first", "I want to review it first", "no, the billing one", "scratch that", "hold fire on sending that",
+                "belay that", "stop right there", "that was for price alerts", "then show me the results. Sorry, I meant the price list thread", "then open the menu and take that message back", "then ask me before sending", "actually cancel", "never mind", "don't send yet", "I changed my mind"):
+        got = [tell(f"tell the login page thread to run the tests, {end}", "Login page in T3 Code", text) for text in ("Run the tests", f"Run the tests, {end}")]; check(f'"..., {end}": he sees it first', got == ["asked"] * 2, got)
+    for said in ('tell the login page thread: "Run the tests." Let me see it first', "Open the menu. Tell this thread to run the tests wait for my okay", "tell the login page thread to run the tests scratch that", "Let me see it first, tell the login page thread to run the tests"):
+        check(f'"{said}": he sees it first', (got := tell(said, "this thread in T3 Code" if "this thread" in said else "Login page in T3 Code")) == "asked", got)
+    for text in ("stop the server and undo the last commit", "wait a second between retries", "use tabs instead of spaces", "check whether it actually works", "run the tests, then show me the results", "build it from scratch", "cancel the build", "stop", "forget the old plan and start over", "show the draft on the start page first", "add an approval step before the deploy", "say sorry on the error page", "make a plan and wait for my okay"):
+        check(f'"{text}": at once', (got := tell(f"tell the login page thread to {text}", "Login page in T3 Code", text[0].upper() + text[1:])) == "a1", got)
     W.threads += [thread(f"f{i}", f"Filler {i}", 2000 + i) for i in range(90)] + [thread("lf", "Login form", 9000)]; check("the second one of that name is far down in the list: he sees it first", (got := tell("tell the login thread to run the tests", "Login page in T3 Code")) == "asked", got); del W.threads[-91:]
     a.hub.apps["claude"].rows.append(("w2", "Login page", IDLE, 5, "")); a.look(); got = tell("tell the login page chat to run the tests", "Login page in T3 Code"), tell("tell the login page chat in t3 code to run the tests", "Login page in T3 Code"); check("one of that name in Claude as well, and he does not say which app: he sees it first", got == ("asked", "a1"), got)
     # a window that is still loading says nothing about where he is
@@ -1345,7 +1362,13 @@ def whole_titles():
     """A password in a title is not said, and all the same another chat of that name is noticed."""
     send_by_title()
     a, h, g, *_ = made(at="c3"); apps = a.hub.apps; codex = apps["codex"]; codex.rows[0] = ("x1", "Password is broken in the price table", *codex.rows[0][2:]); a.look(); h.said = h.order = "tell the price thread to run the tests"
-    row = next(r for x in a.known if x["app"] == "t3" for r in x["rows"] if r["id"] == "c3"); two = a.addressed(row, "Run the tests.", g); codex.rows[0] = ("x1", "Something else", *codex.rows[0][2:]); a.look(); check("two of that name in two apps: he sees first which one it is for", not two and a.addressed(row, "Run the tests.", g), (two, row))
+    row = next(r for x in a.known if x["app"] == "t3" for r in x["rows"] if r["id"] == "c3")
+    two = a.addressed(row, "Run the tests", g)
+    codex.rows[0] = ("x1", "Something else", *codex.rows[0][2:]); a.look()
+    check("two of that name in two apps: he sees first which one it is for", not two and a.addressed(row, "Run the tests", g), (two, row))
+    check("even a unique name cannot confirm changed punctuation", not a.addressed(row, "Run the tests.", g))
+    h.said = h.order = "tell the price thread to run the tests."
+    check("an explicitly requested final period stays in the message", a.addressed(row, "Run the tests.", g))
 
 
 def full_names():
@@ -1502,6 +1525,24 @@ def by_project():
         h.yes = True
         says(send)
         check("after yes it goes to that project", sent() == before + ["b2"], sent()[len(before):])
+        # A unique thread named without a project uses the same localized preview.
+        from unittest.mock import patch
+        with patch.object(agents.tongue, "code", "es"):
+            service, host, window, *_ = made("tell the price list thread in T3 Code to propose an update")
+            before = sent()
+            result = says(lambda: service.serve(dict(act="send", to="the price list thread in T3 Code", text="Review these two details today"), window))
+            check("named without a project: local heading and literal rows", sent() == before and
+                  host.asked == ["Send to T3 Code\nPrice list (weather notes)\nReview these two details today"], (host.asked, result))
+        # The end of a long title may be the only part that distinguishes two recipients.
+        title = 'Account "new" ' + 'beta ' * 12 + 'delta'
+        W.threads[2]["title"] = title
+        try:
+            service, host, window, *_ = made(f"tell the {title} thread in T3 Code to propose an update")
+            result = says(lambda: service.serve(dict(act="send", to=f"the {title} thread in T3 Code", text="Review these two details today"), window))
+            check("the full literal title is shown before sending", sent() == before and
+                  len(host.asked) == 1 and title in host.asked[0], (host.asked, result))
+        finally:
+            W.threads[2]["title"] = "Price list"
         check("no project of that name", "Which one" in find("the login page thread in winter notes"))
         W.threads.append(thread("d4", "Login page", 20, "p2"))
         a, *_ = made()
