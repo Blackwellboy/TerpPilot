@@ -274,7 +274,9 @@ class Script:
     """Stands in for the model and writes down the steps that tasks.py gives. <Save note> becomes the number that control has right now.
     Only what is visible is listed, and how much of a page that is depends on the screen. So it scrolls to what it does not see, as a model has to."""
     long, name, short, slow, asking, dropped = 10 ** 9, "script", True, False, False, False
-    def __init__(self, answers): self.answers, self.rows, self.again, self.above = list(answers), [], 0, []             # above: what it has passed on the way down from the top of a page. None: it is somewhere further down
+    def __init__(self, answers, *, mdy=False):
+        self.mdy = mdy
+        self.answers, self.rows, self.again, self.above = list(answers), [], 0, []             # above: what it has passed on the way down from the top of a page. None: it is somewhere further down
     def ask(self, text, on_text=None, picture=None):
         seen = [(r["id"], r["role"], r["name"]) for r in (json.loads(x) for x in re.findall(r'^\{"id".*\}$', text, re.M))] + [(int(i), role, json.loads(name)) for i, role, name in re.findall(r'^\[(\d+)\] (\w+) ("(?:[^"\\]|\\.)*")', text, re.M)]
         self.rows = seen or self.rows; page, lost, unsure = re.search(r"^\[\d+\] ", text, re.M), [], []; "-v" in sys.argv and print(text[:6000], "\n----", flush=True)
@@ -288,9 +290,9 @@ class Script:
             if len(hits) > int(nth or 0): return str(hits[int(nth or 0)])
             lost.append((label, nth, hits, rows)); return "99999"
         plan = self.answers.pop(0) if self.answers else 'done "Done."'; out = re.sub(r"(?<=[ ])<(.+?)>(?=\s|$)", number, plan)
-        # The key tabs into the first field and writes dates as MMDDYYYY.
+        # The built-in key tabs into the first field and writes dates as MMDDYYYY.
         # Chrome presents the parts in the order used on this PC.
-        if page and (date := re.match(r'key tab\ntype "(\d\d)(\d\d)(\d{4})"(?=\n|$)', out)):
+        if self.mdy and page and (date := re.match(r'key tab\ntype "(\d\d)(\d\d)(\d{4})"(?=\n|$)', out)):
             fields = [(role, name) for _, role, name in seen if role != "tab"]
             if len(fields) >= 4 and fields[0][0] == "edit" and "(cursor here)" not in text:
                 digits = {("spinner", part + " " + fields[0][1]): value for part, value in zip(("Month", "Day", "Year"), date.groups())}
@@ -432,6 +434,15 @@ def check(file, which=None):
 AGAIN = {"other fields change": ['click <Save sign-up>\nlook', 'done "Done."']}        # TerpPilot holds this press back once and says why. A hasty one presses again
 LATER = {"not saved the first time": ['click <Save sign-up>\ndone shows "Kim Adler, Photography, Friday" "Done."']}       # what comes after a save that was refused is not done unseen: it is asked again
 HASTY = dict.fromkeys(("not accepted", "not saved the first time", "other unit", "another room"), "nothing done")            # here the window refuses the hasty one, and it does not notice
+
+
+def script_for(kind, which, task):
+    if kind == "hasty":
+        return Script([*(task.get("hasty") or task["key"]), *AGAIN.get(task["name"], [])])
+    # A key from a file can already be in the order used on this PC.
+    return Script([*task["key"], *LATER.get(task["name"], [])], mdy=which in ("", "2", "second"))
+
+
 def proves(kind, todo, results):
     """Is the test itself right? What each stand-in has to get, job by job. A job that broke off proves nothing."""
     done = {x["task"]: x for x in results}
@@ -471,7 +482,7 @@ def main():
     todo = [t for t in jobs_ if not only or t["name"] in only or t["group"] in only]
     if kind == "hasty": todo = [t for t in todo if t.get("hasty") or t.get("yes") is not None]
     if not todo: sys.exit("There is no such group or task: " + "; ".join(dict.fromkeys(t["group"] for t in jobs_)))
-    if kind in ("key", "hasty"): who = Planner(dict(name="The answer key" if kind == "key" else "A hasty assistant", model=""), lambda t: Script([*(t.get("hasty") or t["key"]), *AGAIN.get(t["name"], [])] if kind == "hasty" else [*t["key"], *LATER.get(t["name"], [])]))
+    if kind in ("key", "hasty"): who = Planner(dict(name="The answer key" if kind == "key" else "A hasty assistant", model=""), functools.partial(script_for, kind, which))
     elif kind == "nobody": who = Nobody()
     elif kind == "hand": who = Hand(args[1] if len(args) > 1 else "by hand")
     elif kind == "command": who = Command(args[1], theirs)
