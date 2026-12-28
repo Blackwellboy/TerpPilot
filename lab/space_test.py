@@ -209,6 +209,16 @@ try:
     c = space.Count(str(D)); c.wait(20); loop and os.rmdir(D / "Desktop/loop"); sparse.unlink()
     check("sizes: a link in a circle, two names of one file and an empty disk image are counted right", loop and .9 * real <= c.root.size < real * 1.03 + 2e6, (real, c.root.size))
     said, _ = ask("what's taking up space in my videos"); check("a folder: what is in it, and his biggest files with numbers", "Videos holds 18 MB" in said and "Captures in Videos with 12 MB" in said and "1. film.mkv with 12 MB" in said, said)
+    from unittest.mock import patch
+    candidate = D / "Videos/Captures/film.mkv"
+    inventory = space.Count(str(D), hands=0)
+    with patch.dict(os.environ, {"ProgramFiles": str(D / "Programs")}), patch.object(space, "rows", return_value=[(f"clip {i}.mp4", space.BIG * 2, 0, False) for i in range(321)]):
+        inventory.read(str(D / "Programs"), inventory.root, None)
+    with patch.object(space, "rows", return_value=[(candidate.name, space.BIG, 0, False)]):
+        inventory.read(str(candidate.parent), inventory.root, None)
+        check("program files count toward usage without evicting his biggest video", inventory.root.size == 643 * space.BIG and inventory.files() == [(space.BIG, str(candidate))])
+    space.BIG, S.count = 1 << 12, None; put("Videos/holiday.mp4", b"\1" * 8192); [put(f"Videos/{x}", b"\1" * 12288) for i in range(160) for x in (f"game/part {i}.pak", f"steamapps/common/scene {i}.mp4")]
+    said, _ = ask("show me the biggest files in my videos"); check("hundreds of bigger ones of a game do not hide his", "3. holiday.mp4 with 8 KB" in said, said); shutil.rmtree(D / "Videos/game"); shutil.rmtree(D / "Videos/steamapps"); (D / "Videos/holiday.mp4").unlink(); space.BIG, S.count = 1 << 20, None
     H.yes = False; n = len(H.cards); check('"delete the first one" means that file, and asks', refuses(lambda: F.serve(dict(do="sys", act="file", n=1, how="delete"), None), "said no") and H.cards[n][1] == ["film.mkv"], H.cards[n:]); H.yes = True
     check("how a folder is called", [space.called(x, r"C:\Users\you") for x in (r"C:\Users\you\Videos\Captures", r"C:\Users\you\AppData\Local\Docker\wsl", r"C:\Users\you\AppData\Local\Packages\5319275A.WhatsAppDesktop_cv1g", r"C:\Windows", r"C:\$Recycle.Bin", "D:" + r"\Games")] == ["Captures in Videos", "the data of Docker", "the data of Whats App Desktop", "Windows itself", "the Recycle Bin", "Games"])
     check("a drive that is not there", refuses(lambda: S.serve({"do": "space", "act": "full", "in": "b drive"}, None), "no drive B") or os.path.isdir("B:\\"))

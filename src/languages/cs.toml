@@ -23,10 +23,14 @@ schedule = ["{n} (ledna|února|března|dubna|května|června|července|srpna|zá
 not = ["(dobré|dnes|dneska|včera) ráno", "(dobrý|včera) večer", "(dobré|včera|dnes|dneska) (dopoledne|odpoledne) (jsem|jsme|byl|byla|bylo)", "včera (ráno|dopoledne|odpoledne|večer|v noci)"]
 
 [cs]
+sender_prefix = ["e-mail od", "email od", "mail od"]
 here = ["tady", "tu", "na této", "na tomto", "v tomto", "v této", "na téhle", "v tomhle"]
 before = ["nejdřív", "nejprve", "předtím", "napřed"]
 name = "Čeština"
 english = "Czech"
+local_sources = ["v mé poště", "v mých e-mailech", "v mých emailech", "v mých mailech",
+                 "můj e-mail", "můj email", "můj mail", "moje e-maily", "moje emaily", "moje maily",
+                 "v mých poznámkách", "moje poznámky", "moji poznámku"]
 windows = 0x05
 opens = ["můžeš mi", "můžete mi", "mohl bys", "mohl bys mi", "mohla bys", "mohla bys mi", "mohl byste", "mohla byste", "mohli byste"]
 please = ["prosím", "prosím tě", "prosím vás", "prosimtě", "hele", "hej", "terp", "ok", "okej", "okay", "jo", "tak", "no tak", "dobře", "fajn", "jasně", "teď", "teďka", "hned", "díky", "děkuju", "děkuji", "můžeš", "můžeš mi", "můžete", "můžete mi", "mohl bys", "mohla bys", "mohl bys mi", "mohla bys mi", "mohli byste", "mohl byste", "mohla byste", "potřebuju", "potřebuji", "chci", "chtěl bych", "chtěla bych", "zkus", "laskavě", "a"]

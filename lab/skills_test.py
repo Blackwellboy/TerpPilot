@@ -56,6 +56,9 @@ MEANT = {"use my release notes skill on this page": "release-notes", "Can you ru
          "Use my cloudflare one skill": "cloudflare-one", "use my cloudflare skill": "cloudflare", "write it up with my UI craft skill please": "ui-craft", "Nutze meinen Übersetzer-Skill": "Übersetzer", "usa mi habilidad release notes": "release-notes", "apply the skill deep one to it": "deep-one"}
 for said, name in MEANT.items(): hits, sure = s.named(said); check(f"{said!r}", sure and hits[0].name == name, ([x.name for x in hits], sure))
 hits, sure = s.named("use my you I craft skill"); check("a name that was misheard is only a guess", not sure and [x.name for x in hits] == ["ui-craft"], [x.name for x in hits])
+there, s.there = s.there, lambda: [Fake(name=n, key=skills.squash(n), place=n) for n in ("matting", "formatting", "forecast")]
+for said, name in {"use the skill formatting": "formatting", "use the skill for matting": "matting", "use the skill named formatting": "formatting", "run the skill forecast for Oslo": "forecast"}.items(): hits, sure = s.named(said); check(f"{said!r}: a name can begin like a small word", sure and hits[0].name == name, ([x.name for x in hits], sure))
+s.there = there
 for said in ("open the release notes", "what's the best skill in Elden Ring", "add cooking to my skills on LinkedIn", "delete it", "scroll down", "a page with skill trees"): check(f"nothing is told to the model for {said!r}", s.guide(said) == "", s.guide(said))
 g = s.guide("use my knitting skill"); check("a skill that is not there: the names, so that it can ask", all(n in g for n in all_) and "ask if it is not" in g, g)
 g = s.guide("use my release notes skill"); check("one he has not agreed to: how to open it, and none of its text", '{"do":"skill","name":"release-notes"}' in g and "CHANGED" not in g, g)
