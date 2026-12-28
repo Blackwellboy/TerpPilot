@@ -800,6 +800,17 @@ def offline():
     print("not here:", fails(lambda: a.find("the video edit one in Grok Bot"), "cannot send messages to grok bot"))
     a.hub.apps["grok"] = kept
     fails(lambda: a.find("the banana one"), "banana")
+    a.last["claude"] = a.find("Video captions in Claude"), time.time()                  # he wrote to an older one a moment ago
+    assert who("Claude") == "c4" and who("the latest Claude chat") == a.find("the newest Claude chat", reach=True)["id"] == "c1"
+    for one in ("the newest of my Claude chats", "the latest one of my Claude sessions", "the newest Claude chat of all my agents", "the latest Claude Code session"): assert agents.LATEST.search(one.lower()), one
+    for several in ("my newest Claude chats", "the latest Claude sessions", "the newest ones in Claude", "the newest two of my Claude chats", "the newest Claude chats about a thread", "the last Claude chat"): assert not agents.LATEST.search(several.lower()), several
+    assert who("the newest of my Claude chats") == a.find("the latest one of my Claude sessions", reach=True)["id"] == "c1"
+    r = a.serve(a.quick("what is the newest claude chat working on")); assert "Roblox economy" in r and "Video edit" not in r, r
+    r = a.serve(a.quick("what is the newest of my claude chats doing")); assert "Roblox economy" in r and "Video edit" not in r, r
+    for q in ("what is claude working on", "what are the newest claude chats working on", "what are my newest claude chats working on"): r = a.serve(a.quick(q)); assert "Roblox economy" in r and "Video edit" in r, r
+    apps["claude"].rows.append(("c6", "New idea", IDLE, 1, "closed")); assert a.find("the latest Claude chat", reach=True)["id"] == "c6"        # it waits for that one, and writes to no other
+    r = a.serve(a.quick("what is the latest claude chat doing")); assert "New idea" in r and "Roblox" not in r, r
+    apps["claude"].rows.pop(); a.last.clear()
     real = apps["claude"].list; apps["claude"].list = lambda limit=20: [dict(r, title={"c1": "Invoice 142", "c3": "Release 2.10 notes"}.get(r["id"], r["title"])) for r in real(limit)]        # nearly the same number is another one
     fails(lambda: a.find("the invoice 42 chat in Claude"), "invoice 42"); fails(lambda: a.find("the invoice 1420 chat"), "invoice 1420"); assert (who("the invoice 142 chat"), who("the invoyce 142 chat"), who("the release 2.10 one")) == ("c1", "c1", "c3")
     for other in ("2.1", "2.2", "2.11", "10.2", "10.10"): fails(lambda: a.find(f"the release {other} chat in Claude"), "release")
@@ -1687,6 +1698,33 @@ def named_answers():
         a.close()
 
 
+def full_named_answers():
+    """"The T3 Code Patch thread" can be called just that. The answer he hears is from the thread that opens with the same words."""
+    from unittest.mock import patch
+    both = ("Patch", "T3 Code Patch")
+    for app, titles, claude, name, want, heard in (
+            ("t3", both, (), "the T3 Code Patch thread", "T3 Code Patch", both), ("t3", both[::-1], (), "the T3 Code Patch thread", "T3 Code Patch", both),
+            ("t3", both, (), "the Patch thread in T3 Code", "Patch", both), ("t3", both[:1], (), "the T3 Code Patch thread", "Patch", both),
+            ("t3", both, (), "the T3 Code Patch thread", None, both[:1]),                                               # only the other one has answered
+            ("codex", ("Migration", "Codex migration"), (), "the Codex migration thread", "Codex migration", ("Migration", "Codex migration")),
+            ("t3", ("Blue Moon", "The Blue Moon"), (), "the Blue Moon thread in T3 Code", None, ("Blue Moon", "The Blue Moon")),        # both are called that: he is asked
+            ("t3", ("Blue Moon",), (), "the Blue Moon thread in T3 Code", "Blue Moon", ("Blue Moon",)),
+            ("t3", both[:1], both[1:], "the T3 Code Patch thread", None, both), ("t3", both[:1], both[:1], "the T3 Code Patch thread", "Patch", both)):
+        rows = lambda key, names: App(key, [(f"{key}{i}", title, IDLE, 5, "") for i, title in enumerate(names)])
+        with patch.object(agents.parts, "stays", return_value=True):
+            a = Agents(Host(), Hub({app: rows(app, titles), "claude": rows("claude", claude)}))
+        try:
+            a.look()
+            for r in [r for x in a.known for r in x["rows"] if r["title"] in heard]:
+                a.arrived(r, f"Reply of {r['title']} in {r['app']}.", "It is done.")
+            for ask in ("what did {} say", "has {} answered yet"):
+                step = a.quick(ask.format(name.lower()))
+                assert (a.serve(step) if step else None) == (want and f"{want} says: Reply of {want} in {app}."), (ask, name, titles, claude, step)
+            assert not want or a.find(name, newest=True)["title"] == want, name
+        finally:
+            a.close()
+
+
 def planned_reads():
     """A planner may shorten a request after a cache miss. Never read another chat."""
     from unittest.mock import patch
@@ -2228,7 +2266,7 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["project"]:
         project_sessions()
     else:
-        groups = {"sessions": (first_words, long_work, two_helpers, offline, withdrawals, queue_recovery, queue_writes, cancelled_drafts, waiting_chat, delivery_privacy, codex_waiting, project_sessions, named_answers, planned_reads, chief),
+        groups = {"sessions": (first_words, long_work, two_helpers, offline, withdrawals, queue_recovery, queue_writes, cancelled_drafts, waiting_chat, delivery_privacy, codex_waiting, project_sessions, named_answers, full_named_answers, planned_reads, chief),
                   "on_it": (on_it,)}
         for group in sys.argv[1:] or groups:
             if group not in groups:

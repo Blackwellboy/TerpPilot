@@ -69,6 +69,8 @@ SMALL = set("about after again all also and any are ask back because been but ca
             "into its just know let like make message more need not now off one our out over please right say send should some still tell than that "
             "the their them then there these they this those too use want was way were what when where which while who why will with would you your "
             "yourself terp".split())
+_CHATS = r"(?:chats|threads|sessions|conversations|agents|ones)\b"
+LATEST = re.compile(rf"\b(?:latest|newest)\b(?: of\b|(?: (?!{_CHATS})\w+){{0,3}}? (?:chat|thread|session|conversation|agent|one)\b|(?!.*\b{_CHATS}))")         # one of them, also "the newest of my Claude chats". "My newest Claude chats" are several
 STATUS = re.compile(r"(?:(?:hey|so|okay|ok|and) )?(?:what (?:are|re) (?:all )?(?:of )?my (?:ai )?agents (?:doing|working on|up to)(?: right now| now)?|"
                     r"how (?:are|re) my agents(?: doing| going)?|check (?:on|up on) (?:all )?my agents|(?:what(?:s| is) the )?status of my agents|"
                     r"(?:do|does) any(?:one)?(?: of)? my agents need me|(?:which|what) agents? (?:are|is|needs?) (?:done|finished|working|running|waiting|me)|"
@@ -1039,7 +1041,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         if digest and not apps and any(self.missing_source(a) for a in got):
             raise pc.Trouble("I could not check every app. Which app and session do you mean?")
         if "tern" not in apps and (not digest or any(rule.fullmatch(text) for rule in (THIS, OTHER, THAT, STANDS))):
-            if there := self.placed(text, pull, got, named, window, newest or first and not pull):      # not by its name: "the other thread"
+            if there := self.placed(text, pull, got, named, window, newest or first and not pull, newest):      # not by its name: "the other thread"
                 if route and (there["app"] == "t3" or reach):
                     return self.pull_target(there, route, name, only, turn)
                 return there
@@ -1076,7 +1078,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         called = other = []
         by_name = not digest and not hosted and not pull and not several and "tern" not in apps
         if by_name and (choices or " in " in text) and (not only or "t3" in only):
-            if project := self.in_project(text, [r for a in got for r in a["rows"]], choices, named_read=named_read):
+            if project := self.in_project(" ".join(spelled(name, True)) if SIGNED.search(str(name)) else text, [r for a in got for r in a["rows"]], choices, named_read=named_read):
                 called, title = project
                 if reach and not apps:
                     self.require_lists(got)
@@ -1164,7 +1166,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         else:
             mine = apps[0] != "tern" and self.last.get(apps[0])       # the one he has just been talking to through us
             now = mine and time.time() - mine[1] < 1800 and next((r for r in rows if r["id"] == mine[0]["id"]), None)
-            if now:                             # as it is now: it may have been closed or opened since
+            if now and not LATEST.search(text): # as it is now: it may have been closed or opened since
                 return now
             fits = rows
         if whole_name:
@@ -1179,7 +1181,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
                 raise pc.Trouble("I could not verify the signs in the thread name. Which thread do you mean?")
         if fits and other:
             raise self.unclear([fits[0], other[0]])
-        if reach:                               # a closed Claude session cannot be written to, so an open one is what he means
+        if reach and not LATEST.search(text):   # a closed Claude session cannot be written to, so an open one is what he means
             fits = [r for r in fits if r["status"] != "closed"] or fits
         fits.sort(key=lambda r: -when(r.get("updated")))
         if route and any(r["app"] == "t3" for r in fits):
@@ -1533,8 +1535,8 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         """What he said, without the names of the apps."""
         return " ".join(re.sub(rf"(?: (?:in|on|of|from))?(?: the| my)? (?:{'|'.join(CALLED.values())})\b", "", " " + text.replace("'", "")).split())
 
-    def placed(self, text, pull, got, named=(), window=None, first=False):
-        """The thread that he names by where it is or how it stands, or nothing. pull: the pull request that he names it by. named: the apps that he said with it. first: of several the newest will do."""
+    def placed(self, text, pull, got, named=(), window=None, first=False, reads=False):
+        """The thread that he names by where it is or how it stands, or nothing. pull: the pull request that he names it by. named: the apps that he said with it. first: of several the newest will do. reads: he only asks about it."""
         said = self.without(text)
         if (n := pull) and not set(named) - {"t3"}:        # "the thread for PR 133"
             late = next((a for a in got if a["app"] == "t3" and not a["ok"]), None)
@@ -1601,7 +1603,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         whose = set(named) - {"t3"}             # "the Claude thread in T3 Code that is waiting": one of T3 Code, where Claude works
         fits = lambda r: not named or (r["app"] == "t3" and (not whose or r.get("by") in whose) if "t3" in named else r["app"] in named)
         rows = sorted((r for a in got if a["ok"] for r in a["rows"] if r["state"] == state and fits(r)), key=lambda r: -when(r.get("updated")))
-        if another or first and len(rows) > 1:  # he wants to go there, so not the one that he is in
+        if another or first and len(rows) > 1 and not (reads and re.search(r"\b(?:latest|newest)\b", said)):       # he wants to go there, so not the one that he is in
             rows = [r for r in rows if r is not now and r["id"] != here]
         if not rows:
             raise pc.Trouble(f"none of {'the others' if another else 'them'} {({NEEDS_YOU: 'is waiting for you', DONE: 'finished in the last hour', WORKING: 'is working'})[state]}")
@@ -3392,7 +3394,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         app, name, warnings = step["app"], step["name"], []
         said = spelled(re.sub(rf"\b(?:{CALLED[app]})\b", " ", name))
         one = app == "t3" and re.search(rf"\b(?:this|that) {CHAT}\b", " ".join(said))         # "this thread" is just one, whatever the others do
-        if one or [w for w in said if w not in FILLER]:
+        if one or LATEST.search(name.lower()) or [w for w in said if w not in FILLER]:
             try:
                 r = self.find(name, newest=True, only=[app], complete=True, window=window)
             except pc.Trouble:
@@ -3537,16 +3539,22 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
             known = {k[1]: a["conv"] for k, a in answers}
             known.update((x["conv"]["id"], x["conv"]) for x in waits)
             known.update((r["id"], r) for group in self.known if group["app"] == app for r in group["rows"])
+            # "The T3 Code Patch thread" is the one that is called just that, not "Patch". A chat in another app can have that name too.
+            others = [r for group in self.known if group["app"] != app for r in group["rows"] if re.search(rf"\b(?:{CALLED[app]})\b", r["title"].lower())]
+            whole = self.in_title(" ".join(spelled(name, True)), [app], [*known.values(), *others])
+            if any(r["app"] != app for r in whole):
+                return [], []
             matches, exact = [], []
-            for row in known.values():
+            for row in whole or known.values():
                 have = spelled(row["title"], True)
                 if have == need:
                     exact.append(row)
                 elif Counter(need) <= Counter(have) and title_numbers(need, have):
                     matches.append(row)
-            if len(exact or matches) != 1:
+            fits = exact + matches if whole else exact or matches       # "Login page" and "The Login page" are both called that
+            if len(fits) != 1:
                 return [], []
-            chosen = (exact or matches)[0]
+            chosen = fits[0]
             def same(x):
                 return self.digest_identity(x["conv"]) == self.digest_identity(chosen) and not self.veiled(x["conv"])
             return [(k, a) for k, a in answers if same(a)], [x for x in waits if same(x)]
@@ -4782,7 +4790,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
     def leads(self, text, window):
         """"Go to the login thread": only for a thread that is there, and only when it can be nothing else. A page or a mail can be called a thread too."""
         rows, raw = [r for a in self.known if a["app"] == "t3" for r in a["rows"]], reflex.smooth(str(getattr(self.host, "asked", "") or text)).lower()
-        if not rows or reflex.ONLINE.search(raw):               # "open the login page in Chrome" gets here without its end
+        if not rows or reflex.ONLINE.search(raw) or SIGNED.search(raw):         # "open the login page in Chrome" gets here without its end, and "the C# thread" as "the c thread"
             return None
         choices = self.choices
         if choices and choices[2] and self.t3s(window) and time.time() - choices[0] < 120 and (self.project_answer(text, choices) or self.names_project(text, choices[1])):
