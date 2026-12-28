@@ -1236,6 +1236,15 @@ def by_name():
                          ("can you please ask login page to run the tests", "Login page", "a1"), ("tell this thread to run the tests", "this thread", "c3"), ("tell the price list thread: run the tests", "Price list", "c3"), ("write to the price list one that it should run the tests", "Price list", "c3"),
                          ("send run the tests to the login page thread", "Login page", "a1"), ("send \"run the tests\" to the price list thread in t3 code please", "Price list", "c3"), ("open the firefox menu thread and tell the login page one to run the tests", "Login page", "a1")):
         check(f'"{said}": at once', (got := tell(said, f"{to} in T3 Code")) == id, got)
+    for said, text in (
+            ("tell the login page thread in T3 Code to propose an update", "Yes, do it"),
+            ("tell the login page thread to run the tests. Then report", "Run the tests"),
+            ("tell the login page thread to review in T3 Code", "Review"),
+            ("ask the login page thread what the lamp costs", "What does the desk cost?"),
+            ("send status -5 to the login page thread", "Status 5"),
+            ("send check Foo to the login page thread", "Check foo")):
+        check(f"right chat, changed message: {said}", tell(said, "Login page in T3 Code", text) == "asked", h.asked)
+    check("an explicit short message still goes directly", tell("tell the login page thread to yes, do it", "Login page in T3 Code", "Yes, do it") == "a1", h.asked)
     check('"tell the login page and the price list thread": both at once', tell("tell the login page and the price list thread to run the tests", ["Login page in T3 Code", "Price list in T3 Code"]) in ("a1", "c3") and {c[0][2] for c in sent()[-2:]} == {"a1", "c3"} and not h.asked, (h.asked, sent()[-2:]))
     for said, to in (("tell the other thread in t3 code to run the tests", "the other thread"), ("tell the waiting thread in t3 code to run the tests", "Nightly report"), ("tell the thread before this one in t3 code to run the tests", "the thread before this one"), ("tell t3 code to run the tests", "Login page"),
                      ("tell the other thread in t3 code to review this thread", "this thread"), ("tell t3 code that the login page needs to run the tests", "Login page"), ("tell the price list thread in t3 code to run the tests of the login page", "Login page"), ("tell the price list thread to ask the login page thread to run the tests", "Login page"),
@@ -1331,7 +1340,13 @@ def whole_titles():
     """A password in a title is not said, and all the same another chat of that name is noticed."""
     send_by_title()
     a, h, g, *_ = made(at="c3"); apps = a.hub.apps; codex = apps["codex"]; codex.rows[0] = ("x1", "Password is broken in the price table", *codex.rows[0][2:]); a.look(); h.said = h.order = "tell the price thread to run the tests"
-    row = next(r for x in a.known if x["app"] == "t3" for r in x["rows"] if r["id"] == "c3"); two = a.addressed(row, "Run the tests.", g); codex.rows[0] = ("x1", "Something else", *codex.rows[0][2:]); a.look(); check("two of that name in two apps: he sees first which one it is for", not two and a.addressed(row, "Run the tests.", g), (two, row))
+    row = next(r for x in a.known if x["app"] == "t3" for r in x["rows"] if r["id"] == "c3")
+    two = a.addressed(row, "Run the tests", g)
+    codex.rows[0] = ("x1", "Something else", *codex.rows[0][2:]); a.look()
+    check("two of that name in two apps: he sees first which one it is for", not two and a.addressed(row, "Run the tests", g), (two, row))
+    check("even a unique name cannot confirm changed punctuation", not a.addressed(row, "Run the tests.", g))
+    h.said = h.order = "tell the price thread to run the tests."
+    check("an explicitly requested final period stays in the message", a.addressed(row, "Run the tests.", g))
 
 
 def full_names():
@@ -1488,6 +1503,24 @@ def by_project():
         h.yes = True
         says(send)
         check("after yes it goes to that project", sent() == before + ["b2"], sent()[len(before):])
+        # A unique thread named without a project uses the same localized preview.
+        from unittest.mock import patch
+        with patch.object(agents.tongue, "code", "es"):
+            service, host, window, *_ = made("tell the price list thread in T3 Code to propose an update")
+            before = sent()
+            result = says(lambda: service.serve(dict(act="send", to="the price list thread in T3 Code", text="Review these two details today"), window))
+            check("named without a project: local heading and literal rows", sent() == before and
+                  host.asked == ["Send to T3 Code\nPrice list (weather notes)\nReview these two details today"], (host.asked, result))
+        # The end of a long title may be the only part that distinguishes two recipients.
+        title = 'Account "new" ' + 'beta ' * 12 + 'delta'
+        W.threads[2]["title"] = title
+        try:
+            service, host, window, *_ = made(f"tell the {title} thread in T3 Code to propose an update")
+            result = says(lambda: service.serve(dict(act="send", to=f"the {title} thread in T3 Code", text="Review these two details today"), window))
+            check("the full literal title is shown before sending", sent() == before and
+                  len(host.asked) == 1 and title in host.asked[0], (host.asked, result))
+        finally:
+            W.threads[2]["title"] = "Price list"
         check("no project of that name", "Which one" in find("the login page thread in winter notes"))
         W.threads.append(thread("d4", "Login page", 20, "p2"))
         a, *_ = made()
