@@ -115,6 +115,8 @@ def words_of(text):
         return None
     if re.sub(WORD, "", re.sub(r"(?<=\d):(?=[0-5]\d\b)", " ", text)).strip():
         return None                                 # a letter or a sign that means nothing here
+    if any(re.search(r",\d{3}(?!\d)", x) and not WORD.fullmatch(x) for x in re.findall(r"\d[\d,]*\d", text)):
+        return None                                 # "1,250,2,500": which commas are inside a number?
     return text
 
 
