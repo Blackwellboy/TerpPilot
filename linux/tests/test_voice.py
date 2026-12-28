@@ -29,7 +29,8 @@ def test_done_soon(text):
 
 def test_a_comma_after_a_short_command():
     assert ears.patience("Send it now,") >= 1.1
-    assert ears.patience("Send it now.") == ears.patience("Stop,") == .3
+    assert ears.patience("Send it now.") == .7  # can authorize a pending Send
+    assert ears.patience("Stop,") == .3
 
 
 @pytest.mark.parametrize("text", ["Send it to the", "Open the mail and", "Remind me", "Search for", "Write a message to Priya that says", "Set a timer", "Tell Omar", "I want to,", "Rename the file"])
@@ -670,7 +671,11 @@ def test_phrase(hearing):
     assert until(lambda: [x for x in got if x[1]]) == [("Open Firefox.", True)]
 
 
-@pytest.mark.parametrize("lead,complete", [("Yes.", "Yes, cancel that."), ("Yeah.", "Yeah, no."), ("Sure.", "Sure, wait.")])
+@pytest.mark.parametrize("lead,complete", [
+    ("Yes.", "Yes, cancel that."), ("Yeah.", "Yeah, no."), ("Sure.", "Sure, wait."),
+    ("Please go ahead.", "Please go ahead, cancel that."), ("Sure please.", "Sure please, wait."),
+    ("Send it now.", "Send it now, actually wait."),
+])
 def test_allow_a_correction_before_approval(hearing, lead, complete):
     e, got = hearing(lambda s: lead if s < 2 else complete)
     feed(e, sound(1, .0005) + sound(1, .1) + sound(.48, .0005) + sound(.8, .1) + sound(1.5, .0005))
