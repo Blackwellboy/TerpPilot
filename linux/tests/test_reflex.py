@@ -151,6 +151,18 @@ def test_does(text, want):
     assert short(do(text)) == want
 
 
+@pytest.mark.parametrize("text,want", [
+    ("put firefox on the left half and terminal on the right third", ("firefox", "left half", "terminal", "right third")), ("put terminal on the right third and firefox on the left half", ("terminal", "right third", "firefox", "left half")),
+    ("put firefox on the left and terminal on the right third", ("firefox", "left two thirds", "terminal", "right third")), ("firefox on the left side, terminal on the right two thirds", ("firefox", "left third", "terminal", "right two thirds")),
+    ("put firefox on the left half and terminal on the right two thirds", ("firefox", "left third", "terminal", "right two thirds")), ("firefox left half, terminal right", ("firefox", "left half", "terminal", "right half")), ("put the current window on the left third and firefox on the right", ("", "left third", "firefox", "right two thirds")), ("put the current window and firefox side by side", ("", "left half", "firefox", "right half")),
+    ("put the current window in the top right corner", ("", "top right")), ("center the current window", ("", "center")), ("put current on the left", ("current", "left half")), ("maximize current", ("current", "maximize")), ("maximize the firefox window", ("firefox", "maximize")), ("minimize the terminal app", ("terminal", "minimize")),
+    ("put the current window on the left", "left half"), ("move the current window to the right half", "right half"), ("move the current window to the other screen", "other screen"), ("maximize the current window", "maximize"), ("minimize the current window", "minimize"), ("maximize this app", "maximize")])
+def test_the_window_and_the_width_that_were_said(text, want, monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "APPS", APPS | {"current"})          # there is an app of that name, too
+    got = do(text)
+    assert got == (want and [pc(want)] if want is None or isinstance(want, str) else [dict(do="arrange", windows=[dict(name=n, way=w) for n, w in zip(want[::2], want[1::2])])])
+
+
 @pytest.mark.parametrize("text,want", PAGES)
 def test_does_in_a_browser(text, want):
     assert short(do(text, "web")) == want

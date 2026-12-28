@@ -292,36 +292,38 @@ def says(r: Row, want: str) -> bool:
 
 # ---- windows side by side ----
 
-_SIDE = r"(?:(?:to|on|in|at) )?(?:the )?(left|right)(?:(?: |-)(?:hand )?(?:side|half))?(?: (?:of (?:the|my) screen))?(?: (third|two thirds))?(?: of (?:the|my) screen)?"
+_SIDE = r"(?:(?:to|on|in|at) )?(?:the )?(left|right)(?:(?: |-)(?:hand )?(?:side|(half)))?(?: (?:of (?:the|my) screen))?(?: (third|two thirds))?(?: of (?:the|my) screen)?"
 _TWO = re.compile(rf"(?:(?:put|move|place|snap|tile|show|have|i want) )?(.+?) {_SIDE}(?: and)?(?: then)?(?: (?:put|move|place|snap))? (.+?) {_SIDE}")
 _SINGLE = re.compile(rf"(?:put|move|place|snap|tile|dock) (.+?) {_SIDE}")
 _BESIDE = re.compile(r"(?:(?:put|show|place|tile|open|have) )?(.+?) (?:and|next to|beside) (.+?)(?: (?:side by side|next to each other|beside each other))|split (?:the |my )?screen (?:between|with) (.+?) and (.+)")
 _CORNER = re.compile(r"(?:put|move|place|snap|tile|dock) (.+?) (?:(?:to|on|in|at) )?(?:the )?((?:top|bottom|upper|lower) (?:left|right)|(?:top|bottom) half|middle third|cent(?:er|re)|middle)(?: corner)?(?: of (?:the|my) screen)?")
 _CENTER = re.compile(r"cent(?:er|re) (.+)")
 _OTHER = re.compile(r"(?:move|send|put|throw|bring|drag) (.+?) (?:over )?(?:to|on|onto) (?:the |my )?(?:other|second|next) (?:screen|monitor|display)")
-_BIG = re.compile(r"(maximi[sz]e|minimi[sz]e|un ?maximi[sz]e|full ?screen) (?:the |my )?(.+?)(?: (?:window|app))?")
+_BIG = re.compile(r"(maximi[sz]e|minimi[sz]e|un ?maximi[sz]e|full ?screen) (?:the |my )?(.+)")
 _SNAP = re.compile(r"(?:snap|tile|dock)(?: (?:it|this|that|the window|this window))?(?: to)?(?: the)? (left|right)|(left|right) half")
 _ITSELF = frozenset(("it", "this", "that", "this window", "that window", "window", "the window", "this one", "that one", "everything", "all", "current window", "this app"))
 
 
 def _name(s: str) -> str:
-    return re.sub(r"^(?:the|my) |(?: (?:window|app))$", "", s)
+    s = re.sub(r"^(?:the|my) ", "", s)
+    return s if s in _ITSELF else re.sub(r" (?:window|app)$", "", s)        # "the current window" is no app called Current
 
 
 def _arrange(said: str) -> list[dict] | None:
-    def spot(name: str, side: str, size: str | None, other: str | None = None) -> dict:
+    def spot(name: str, side: str, size: str | None, half: str | None = None, other: str | None = None) -> dict:
         name = _name(name)
-        return dict(name="" if name in _ITSELF else name, way=f"{side} {size or dict([('third', 'two thirds'), ('two thirds', 'third')]).get(other or '', 'half')}")
+        rest = {"third": "half" if half else "two thirds", "two thirds": "third"}.get(other or "", "half")        # what the other one leaves. A half that was said stays one, if there is room
+        return dict(name="" if name in _ITSELF else name, way=f"{side} {size or rest}")
     if len(said) > 100:
         return None
     if m := _BESIDE.fullmatch(said):
         return [spot(m[1] or m[3], "left", None), spot(m[2] or m[4], "right", None)]
-    if (m := _TWO.fullmatch(said)) and m[2] != m[5]:
-        return [spot(m[1], m[2], m[3], m[6]), spot(m[4], m[5], m[6], m[3])]
+    if (m := _TWO.fullmatch(said)) and m[2] != m[6]:
+        return [spot(m[1], m[2], m[4], m[3], m[8]), spot(m[5], m[6], m[8], m[7], m[4])]
     # "Move it to the right" may be about a shape in a drawing.
     aim = lambda a: a not in _ITSELF and not a.startswith("the ") or "window" in a or a.endswith(" app")
     if (m := _SINGLE.fullmatch(said)) and (aim(m[1]) or re.search(r"\b(?:half|thirds?|side|screen)\b", said)):
-        return [spot(m[1], m[2], m[3])]
+        return [spot(m[1], m[2], m[4])]
     if (m := _CORNER.fullmatch(said)) and aim(m[1]) or m and "screen" in said:
         way = {"center": "center", "centre": "center", "middle": "center"}.get(m[2], m[2].replace("upper", "top").replace("lower", "bottom"))
         return [dict(name="" if _name(m[1]) in _ITSELF else _name(m[1]), way=way)]
