@@ -160,6 +160,17 @@ def one_by_one():
     p = Page((E, "Total", dict(shut=True)), (E, "Name", dict(enabled=False)), (E, "City")); check("what cannot be written in is no field", [x.name for x in formfill.Form(p).all] == ["City"])
 
 
+def misheard():
+    """The answer went in wrong, he hears it, and says so at the next field."""
+    for t in ("undo", "undo it", "take that back", "change it back", "that's wrong", "no, that's wrong", "wrong", "that's not what I said", "that isn't right", "you got that wrong", "undo that"):
+        for role in (E, C, D):
+            w = Page((E, "Street"), (role, "Next one", dict(value="Please select") if role == D else {}), (E, "City"), options={2: ["Red", "Blue"]}); f, s, L = desk(w); ask(f, w, "go through this form with me"); tell(f, "Main Treat"); said = tell(f, t)
+            check(f"{t!r} at the next field ({role}): back to the one before, and nothing goes into this one", w.done == [("set", "Street", "Main Treat")] and said and "It says: Main Treat." in said[-1], (said, w.done))
+    w = Page((E, "Street", dict(value="Old Road")), (E, "City")); f, s, L = desk(w); ask(f, w, "go through this form with me"); said = tell(f, "that's wrong", "Main Street"); check("said about what stands in this one: it asks for the right words", said[0] == "What should it say?" and w.done == [("set", "Street", "Main Street")], (said, w.done))
+    w = Page((E, "Comments"), (E, "City")); f, s, L = desk(w); ask(f, w, "go through this form with me"); tell(f, "The price is wrong"); check("a sentence with the word in it is an answer", w.done == [("set", "Comments", "The price is wrong")], w.done)
+    w = Page((E, "Comments"), (E, "City")); f, s, L = desk(w); ask(f, w, "go through this form with me"); tell(f, "type that's wrong"); check("and with type in front it is one as well", w.done == [("set", "Comments", "that's wrong")], w.done)
+
+
 def classic():
     """A normal window: its controls get new numbers with every look, and nothing in it says what is required but the name."""
     class Window:
@@ -293,5 +304,5 @@ def by_itself():
 
 
 if __name__ == "__main__":
-    meanings(); names(); one_by_one(); classic(); his_alone(); faults(); through(); asks(); way_out(); by_itself(); in_the_app()
+    meanings(); names(); misheard(); one_by_one(); classic(); his_alone(); faults(); through(); asks(); way_out(); by_itself(); in_the_app()
     print("all good" if not bad else f"{len(bad)} wrong: {bad}"); sys.stdout.flush(); __import__("os")._exit(bool(bad))

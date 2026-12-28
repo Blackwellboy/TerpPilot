@@ -25,6 +25,7 @@ import privacy
 import reflex
 import speech
 import tongue
+import undo
 import words
 from pc import Trouble
 from pilot import Halt, His, No, Private, Stop, Unheard, Unsure, called, secret
@@ -79,6 +80,7 @@ LOOSE = re.compile(r"(?i)\bforms?\b.*\b(?:with me|together|field by field|one by
 SKIP = re.compile(r"(?:(?:okay|ok|no|just|please) )*(?:skip|next|leave|keep|go on|move on)(?: (?:it|that|this|(?:this|that|the next)? ?(?:one|field|box)))?(?: (?:empty|out|alone|as it is|like that|the way it is|blank))?")
 BACK = re.compile(r"(?:(?:okay|ok|no|wait|please|sorry) )*(?:go )?back(?: (?:one|a field|one field|again))?|(?:go to )?(?:the )?(?:previous|last)(?: (?:one|field|box))|the (?:one|field) before")
 AGAIN = re.compile(r"(?:can you )?(?:say|read|repeat) (?:that|it)(?: again| to me)?|repeat|again|pardon|come again|what was that|what(?:'s| is) (?:this|the) (?:field|question)|(?:what|which) (?:field|box) (?:is (?:this|it|that)|am i in)|what(?:'s| is) (?:in it|in there)")
+AMISS = re.compile(r"(?:(?:no|nope|wait|oh|sorry) )*(?:(?:(?:that|this|it)(?:'s| is| was) not|(?:that|this|it) (?:isn't|wasn't)) (?:right|correct|it|what i (?:said|meant|wanted))|(?:(?:that|this|it)(?:'s| is| was) )?(?:wrong|incorrect)|not that(?: one)?|(?:you|it) (?:got|heard|understood) (?:it|that|me) wrong)")
 RUB = re.compile(r"(?:clear|empty|erase) (?:it|this|that)(?: (?:field|one|box))?|(?:delete|remove) what(?:'s| is) in it")
 OVER = re.compile(r"(?:(?:okay|ok|and|now|no|please) )*(?:finished|i'm finished|that's everything|that was (?:it|all|everything)|(?:end|leave|stop|quit|exit|cancel|close|forget|abandon) (?:with )?(?:the|this) form|"
                   r"(?:stop|quit) (?:filling(?: in| out)?|doing|going through) (?:the|this) form(?: in| out)?|quit|exit|(?:that's )?enough|stop this|let's stop(?: here| this)?|i (?:want|would like) to stop|(?:let|get) me out(?: of (?:here|this(?: form)?|the form))?)(?: please)?")
@@ -907,7 +909,7 @@ class Walk:
         """Is this for the program, and not for the field?"""
         said = reflex.plain(tongue.en(text))
         raw = " ".join(words.clean(tongue.en(text)))
-        for do, rule in (("skip", SKIP), ("back", BACK), ("again", AGAIN), ("clear", RUB), ("clear", CLEAR), ("choices", CHOICES), ("empty", EMPTY), ("wrong", FAULTS), ("skip", NEXT), ("back", PREVIOUS), ("what", WHATS), ("done", OVER), ("done", words.DONE), ("back", words.SCRATCH)):
+        for do, rule in (("skip", SKIP), ("back", BACK), ("again", AGAIN), ("clear", RUB), ("clear", CLEAR), ("choices", CHOICES), ("empty", EMPTY), ("wrong", FAULTS), ("skip", NEXT), ("back", PREVIOUS), ("what", WHATS), ("done", OVER), ("done", words.DONE), ("back", words.SCRATCH), ("back", undo.SAID), ("amiss", AMISS)):
             if rule.fullmatch(said) or rule.fullmatch(raw):
                 return do
         if words.mode(raw) == "hold":
@@ -983,6 +985,12 @@ class Walk:
 
     def on_back(self, f, said):
         self.move(f, -1)
+
+    def on_amiss(self, f, said):
+        """Not what he said: that is about what he has just heard, so about what stands in this one, or if that is nothing about the answer before."""
+        if f.kind == "tick" or f.his or not self.form.value(f):
+            return self.on_back(f, said)
+        self.say("What should it say?") if f.kind == "text" else self.on_choices(f, said)
 
     def on_again(self, f, said):
         self.go(f, "", True)
