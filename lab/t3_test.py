@@ -1457,6 +1457,28 @@ def by_project():
         check("ask for the state by title and project", step and step["act"] == "doing" and find(step["name"], only=["t3"]) == "b2", step)
         a.read = lambda r: r["id"]
         check("read the one in that project", says(lambda: a.serve(dict(act="read", to=name), g)) == "b2")
+        def planned_read(a, h, g, expected):
+            reads = []
+            a.read = lambda r: reads.append(r["id"])
+            for request in ("Read " + name, "What did " + name + " say?", "What else did " + name + " say?",
+                            "Read the Login page in Weather Notes thread"):
+                h.order = request
+                reads.clear()
+                result = says(lambda: a.serve(dict(act="read", to="the price list thread in T3 Code"), g))
+                check(request, reads == expected, (reads, result))
+        planned_read(a, h, g, ["b2"])
+        for request in ("Read " + name, "Read the Login page in Weather Notes thread"):
+            a, h, g, *_ = made()
+            check("before replacement he was offered two", "Which one" in find("the login page thread"))
+            W.threads[1]["id"] = "replacement"
+            try:
+                a.hub["t3"]._last = 0.0, None
+                h.order, reads = request, []
+                a.read = lambda r: reads.append(r["id"])
+                result = says(lambda: a.serve(dict(act="read", to=name), g))
+                check("a replacement cannot answer for the offered thread", not reads, (reads, result))
+            finally:
+                W.threads[1]["id"] = "b2"
         a, h, g, *_ = made("tell " + name + " to run the tests", at="c3")
         sent = lambda: [c[0][2] for c in W.calls if c[0][:2] == ["thread", "send"]]
         before = sent()
@@ -1472,10 +1494,12 @@ def by_project():
         check("two in that project", "Which one" in find(name, reach=True))
         find("the login page thread")
         check("the short answer still fits two", "Which one" in find("weather notes"))
+        planned_read(*made()[:3], [])
         W.threads[-1] = thread("d4", "Login page in weather notes", 20)
         a, *_ = made()
         for to in ("the login page in weather notes thread", name):
             check(f"the whole title wins: {to}", (got := find(to, reach=True)) == "d4", got)
+        planned_read(*made()[:3], ["d4"])
         W.threads[-1] = thread("d4", "Login page", 20, "p7")
         a, *_ = made()
         check("an app's name in a project", (got := find("the login page thread in codex tools", reach=True)) == "d4", got)

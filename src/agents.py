@@ -823,7 +823,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         title, _, place = name.rpartition(" in ")
         return title and any(spelled(r.get("place") or "") == spelled(place) for r in self.in_title(title, [], rows))
 
-    def in_project(self, text, rows, choices):
+    def in_project(self, text, rows, choices, *, named_read=False):
         """Use the whole title first. Only then try the words after 'in' as a project."""
         name, app = self.digest_target(text)
         if app and app != "t3":
@@ -848,6 +848,12 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         if answer:
             title, place = answer[0]["title"], answer[0]["place"]
         fits = [r for r in called if spelled(r.get("place") or "") == spelled(place)]
+        if named_read and not choices and not fits and place.endswith(" thread"):
+            # "Read the Login in Weather thread" after ruling out a literal
+            # title and an exact project. Never reinterpret a named app.
+            short = place.removesuffix(" thread")
+            if not re.fullmatch(AN_APP, short):
+                fits = [r for r in called if spelled(r.get("place") or "") == spelled(short)]
         if answer and (len(answer) != 1 or len(fits) != 1 or self.digest_identity(answer[0]) != self.digest_identity(fits[0])):
             fits = []
         if len(fits) != 1:
@@ -947,7 +953,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         called = other = []
         by_name = not digest and not hosted and not pull and not several and "tern" not in apps
         if by_name and (choices or " in " in text) and (not only or "t3" in only):
-            if project := self.in_project(text, [r for a in got for r in a["rows"]], choices):
+            if project := self.in_project(text, [r for a in got for r in a["rows"]], choices, named_read=named_read):
                 called, title = project
                 if reach and not apps:
                     self.require_lists(got)
@@ -3120,7 +3126,16 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
             return self.find(APPS[app] if app and app != "t3" else name, newest=True, window=window)
         conv = self.find(name, window=window, named_read=True)
         # A near match, a missing sign, or a different host is not permission to read.
-        if conv.get("place"):
+        if conv["app"] == "t3" and " in " in title:
+            # Mirror in_project: "Login thread in Weather" can mean either
+            # the literal title "Login in Weather" or "Login" in that project.
+            subject, _, project = title.rpartition(" in ")
+            bare = re.sub(rf" {CHAT}$", "", subject)
+            if conv.get("_named_project") and spelled(project, True) == spelled(conv.get("place") or "", True):
+                title = bare
+            elif spelled(bare + " in " + project, True) == spelled(conv["title"], True):
+                title = conv["title"]
+        elif conv.get("place"):
             title = title.removesuffix(" in " + " ".join(spelled(conv["place"])))
         want, have = spelled(title, True), spelled(conv["title"], True)
         if (app and conv["app"] != app or not Counter(want) <= Counter(have)
