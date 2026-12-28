@@ -2263,6 +2263,8 @@ class TerpPilot:
         begun, stir, slid = time.perf_counter(), getattr(window, "stir", int), None
         stir()
         # The highlight, save notification or last refresh can outlive Stop.
+        if save and page and do == "click" and press.name.casefold() == "save" and tongue.code == "en":
+            truth.refresh_choice(self.wish(), self.steps, window, press)
         if before_press:
             try:
                 check(final=True)
@@ -4422,6 +4424,11 @@ class TerpPilot:
                         if self.kept and (self.kept.state == "no" or self.kept.mixed):
                             self.kept.told, failed = True, True
                             trouble = f"after {self.kept.name!r} was pressed this came up: {json.dumps(self.kept.why, ensure_ascii=False)}{self.form.before_that()}"
+                        elif (self.kept and self.kept.press is self.pressed and not self.before and tongue.code == "en"
+                              and not truth.TAKEN_BACK.search(goal) and (gap := truth.field_gap(goal, self, True, choice_only=True))):
+                            # A second Save may already be queued in this very reply.
+                            self.drop()
+                            return finish("unproven", gap[1])
                         self.first = self.first or round(1000 * (time.perf_counter() - start - self.waited))
                     elif desktop and (step.get("do") in HOST or self.host and self.host.owner(step.get("do"))):
                         acted = True

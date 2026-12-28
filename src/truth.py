@@ -216,19 +216,47 @@ def did(steps):
     return "I " + (", ".join(steps[:-1]) + " and " + steps[-1] if len(steps) > 1 else steps[0]) if steps else ""
 
 
-def field_gap(goal, job, out):
+SAVE_LAST = re.compile(r"(?i)save(?: it| the changes)?[.!]?")
+
+
+def last_fill(part, sets, rows):
+    last = re.split(r"[,;]\s*(?=set )", part.casefold().strip(" .!"))[-1]
+    if (fill := re.fullmatch(r"set (?:the )?(.+?) to (.+)", last)) and fill[2] not in ("empty", "blank", "nothing", "empty string", "an empty string") and not any(last in str(s.get("value")).casefold() for s in sets):
+        return fill, [(i, r) for i, r in rows.items() if r["role"] in ("Edit", "ComboBox") and (r.get("label") or "").casefold() == fill[1]]
+    return None, []
+
+
+def refresh_choice(goal, steps, window, press):
+    """A page can reset a choice while Save is highlighted. Read only that box, before dispatch."""
+    parts = NEXT.split(goal)
+    if len(parts) < 2 or not SAVE_LAST.fullmatch(parts[-1].strip()):
+        return
+    fill, fields = last_fill(parts[-2], steps, press.rows)
+    if len(fields) != 1:
+        return
+    i, box = fields[0]
+    row = window.rows.get(i)
+    if (box["role"] == "ComboBox" and not box.get("is_password") and box.get("enabled") is not False
+            and row and row.get("web") and not row.get("is_password") and row["role"] == box["role"] and row.get("label") == box.get("label")
+            and any(str(o).casefold() == fill[2] for o in box.get("options") or ())):
+        live = window.value_of(row)
+        if live:
+            box["value"] = live
+
+
+def field_gap(goal, job, out, *, choice_only=False):
     """After filling in several fields, also with a tick or a choice between them, check the last one requested before suggesting Save.
     If Save was already pressed, use the snapshot from just before it. A form can clear itself on saving."""
     parts = NEXT.split(goal)
     if len(parts) < 2:
         return None
-    save = re.fullmatch(r"(?i)save(?: it| the changes)?[.!]?", parts[-1].strip())
+    save = SAVE_LAST.fullmatch(parts[-1].strip())
     press, roles = job.pressed, getattr(job, "deed_roles", ())
     pressed = (save and job.steps[-1]["do"] == "click" and press and press.name.casefold() == "save"
                and len(roles) == len(job.deeds) == len(job.steps) and roles[-1] in ("Button", "SplitButton", "MenuItem", "Hyperlink")
                and str(job.deeds[-1]).startswith("pressed "))
     sets = job.steps[:-1] if pressed else job.steps
-    if len(sets) < 2:
+    if not pressed and (choice_only or len(sets) < 2):
         return None
     # "Send a copy" can be a tick. A button can stay down too, so the words alone never suffice.
     mixed = any(s["do"] == "click" for s in sets)
@@ -242,21 +270,22 @@ def field_gap(goal, job, out):
     if out and not pressed and not (mixed and save):
         return None
     rows = press.rows if pressed else job.window.rows
-    last = re.split(r"[,;]\s*(?=set )", parts[-2 if save else -1].casefold().strip(" .!"))[-1]
-    if (fill := re.fullmatch(r"set (?:the )?(.+?) to (.+)", last)) and fill[2] not in ("empty", "blank", "nothing", "empty string", "an empty string") and not any(last in str(s.get("value")).casefold() for s in sets):
-        fields = [(i, r) for i, r in rows.items() if r["role"] in ("Edit", "ComboBox") and (r.get("label") or "").casefold() == fill[1]]
+    fill, fields = last_fill(parts[-2 if save else -1], sets, rows)
+    if fill:
         if len(fields) == 1 and fields[0][1]["role"] == "ComboBox":
             # Only a known option of this box. A list read after Save may belong to a new form.
             i, box = fields[0]
             options = box.get("options") or (() if pressed else getattr(job.window, "options", {}).get(i, ()))
             choices = {str(o).casefold() for o in options}
-            if box.get("selected") or fill[2] not in choices:
-                fields = []
-            elif pressed and box.get("enabled") is not False and not box.get("is_password"):
+            if pressed and fill[2] in choices and box.get("enabled") is not False and not box.get("is_password"):
                 # A receipt can also be for the old choice. Never press Save again to correct it.
                 chosen = str(box.get("value") or "").casefold()
                 if chosen and chosen in choices and chosen != fill[2]:
                     return "", f"I pressed Save with a different choice for {box['label']}.", False
+            if box.get("selected") or fill[2] not in choices:
+                fields = []
+        if choice_only or len(sets) < 2:
+            return None
         # A tick or a radio choice can have the same label as the field.
         written = {s.get("id") for s in sets if s["do"] == "set"}
         if len(fields) == 1 and fields[0][0] not in written and (r := fields[0][1]).get("value") == "" and r.get("enabled") is not False and not r.get("is_password"):

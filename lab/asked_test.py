@@ -216,9 +216,15 @@ check("Save cannot hide an empty drop-down with the requested option", r["status
 f, r, m = job(goal, tick + end, put(12, "Oak") + save)
 check("the drop-down can still be set before Save", r["status"] == "done" and f.v.get("room") == "Oak" and f.v["said"] == "Saved: lunch" and len(m.asked) == 2, r)
 class Booked(Rooms):
+    saves, selected = 0, None
+    def call(s, what, **k):
+        if what == "click" and k.get("element_token") == "s:6":
+            s.saves += 1
+        return super().call(what, **k)
     def rows(s):
         rows = super().rows()
         rows[-1]["value"] = "Elm" if s.v["said"] == "Ready" else "Oak"
+        rows[-1]["selected"] = s.selected
         return rows
 Form = Booked
 f, r, m = job(room, two + save)
@@ -227,6 +233,61 @@ f, r, m = job(goal, tick + save, save)
 check("a new form cannot hide the wrong room at Save", r["status"] == "unproven" and "Room" in r["say"] and len(m.asked) == 2 and f.v["said"] == "Saved: lunch", r)
 f, r, m = job(goal.replace("Oak", "Elm"), tick + save)
 check("the room was already right before Save", r["status"] == "done" and len(m.asked) == 1, r)
+for label, request, replies in (
+    ("one other field", "Set note to lunch and set room to Oak and save it.", [put(5, "lunch") + save]),
+    ("answer without a check", room, [two + click(6) + '{"do":"answer","say":"All done."}']),
+    ("two clicks in one reply", room, [two + click(6) + save]),
+    ("another click after a look", room, [two + click(6) + '{"do":"look"}', save]),
+):
+    f, r, m = job(request, *replies)
+    check(f"wrong room, one Save: {label}", f.saves == 1 and r["status"] == "unproven" and "Room" in r["say"], (f.saves, r))
+Booked.selected = True
+f, r, m = job(room, two + save)
+check("a selected box can still show the wrong room", f.saves == 1 and r["status"] == "unproven" and "Room" in r["say"], (f.saves, r))
+Booked.selected = None
+for web in (False, True):
+    # Native fields use the last write. A web field can revert before Save.
+    page = pilot.Window(Booked(), 1, 1).read()
+    if web:
+        page.tap = lambda *a: None
+        page.body = [dict(r, id=i) for i, r in page.rows.items()]
+    page.options[12] = ["Oak", "Elm"]
+    page.rows[12].pop("options")
+    steps = [json.loads(x) for x in (two + put(12, "Oak") + click(6)).splitlines()]
+    press = proof.Press(steps[-1], "Save", page, steps[:-1])
+    page.options[12][:] = ["Oak"]
+    page.rows[12]["value"] = "Oak"
+    job_seen = Fake(steps=steps, pressed=press, window=page, deed_roles=["Edit", "Edit", "ComboBox", "Button"],
+                    deeds=["set Seats to 4", "set Note to lunch", "set Room to Oak", "pressed Save"])
+    gap = truth.field_gap(room, job_seen, False)
+    check(f"keep the choice evidence from before Save, web={web}", bool(gap and "Room" in gap[1]) == web, gap)
+class WebRooms(pilot.Window):
+    url, tabs, live = "https://practice.test/rooms", [], "Oak"
+    def read(s):
+        super().read()
+        s.rows[12]["value"] = s.live
+        for i, row in s.rows.items():
+            row.update(id=i, web=True, selected=row.get("selected"), focused=False, hint="", value=row.get("value", ""))
+        s.body = list(s.rows.values())
+        return s
+    recent = steady = read
+    def tap(s): pass
+    def cursor(s): return None
+    def value_of(s, row): return s.live if row["id"] == 12 else row["value"]
+    def set(s, row, value): s.hands.call("set_value", element_token=f"s:{row['id']}", value=value)
+    def click(s, row):
+        s.saved = s.live
+        s.hands.call("click", element_token=f"s:{row['id']}")
+        s.live = "Oak"
+
+f, m = Booked(), Model(True, two + save)
+page, agent = WebRooms(f, 1, 1), pilot.TerpPilot(f, m, lambda *a: False)
+def highlight(row, **kw):
+    if row["label"] == "Save":
+        page.live = "Elm"
+agent.touch = highlight
+r = agent.run(room, page, 9)
+check("room changed during the Save highlight", f.saves == 1 and page.saved == "Elm" and r["status"] == "unproven" and "Room" in r["say"], (f.saves, r))
 Booked.options = ["Oak"]
 f, r, m = job(room, two + save)
 check("do not guess when a value is not a known choice", r["status"] == "done" and len(m.asked) == 1, r)
