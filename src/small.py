@@ -452,6 +452,11 @@ def numeric_reply(talk):
 
 def numeric_field(goal, reply, row, rows, selected, step):
     """A model's choice of id cannot settle which of several named fields the user meant."""
+    def amount(edit):
+        from reflex import number
+        value = edit[2].replace(",", ".")
+        return value if re.search(r"\d", value) else str(number(flat(value)))
+
     def matches(name):
         exact = [r for r in fields if flat(r["label"]) == name]
         return exact or [r for r in fields if flat(r["label"]).endswith(" " + name)]
@@ -474,20 +479,22 @@ def numeric_field(goal, reply, row, rows, selected, step):
     if not wanted and not edits:
         return
     fields = [r for r in rows.values() if r.get("role") in FIELDS and r.get("label")]
+    proposed = str(step.get("value", "")).strip().rstrip("%").replace(",", ".")
     if edits:
-        from reflex import number
         targets = {}
         for edit in edits:
             hits = matches(flat(edit[1]))
             if len(hits) != 1 or id(hits[0]) in targets:
                 raise Which(FIELD_QUESTION + " Please give its full name.")
-            amount = edit[2].replace(",", ".")
-            targets[id(hits[0])] = amount if re.search(r"\d", amount) else str(number(flat(amount)))
-        if targets.get(id(row)) != str(step.get("value", "")).strip().rstrip("%").replace(",", "."):
+            targets[id(hits[0])] = amount(edit)
+        if targets.get(id(row)) != proposed:
             raise Which("Which value should go in each field?")
         return
     hits = matches(wanted)
     if len(hits) == 1 and hits[0] is row:
+        # After Stop even the right field may carry the cancelled number.
+        if reply == "cancelled" and amount(numeric_edit(goal)) != proposed:
+            raise Which(NEW_VALUE)
         return
     if not hits and not reply and selected and (f" {wanted} " in f" {flat(selected)} " or re.search(r"\b(?:row|of|in|on|from|for)\b", wanted)):
         return  # "Set the monitor arm to 3" after picking that order. Row identity is checked separately.

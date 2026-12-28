@@ -314,6 +314,10 @@ def check():
             mind.left[:] = [script([(field, "40")], settings)]
             reply = request("Voice volume", talk if keep else ())
             say(f"Stop discards the old amount for {field}, history={keep}", reply["status"] == "ask" and not reply["steps"] and p.data == settings().data, reply)
+            for goal in ("Music volume", "Set Music volume to 24", "Music"):
+                mind.left[:] = [script([("Music volume", "40")], settings)]
+                retry = request(goal, talk if keep else ())
+                say(f"Stop still rejects stale 40 on {goal}, history={keep}", retry["status"] == "ask" and not retry["steps"] and p.data == settings().data, retry)
             mind.left[:] = [script([("Voice volume", "26")], settings)]
             fresh = request("Set the voice volume to 26.")
             say("a fresh request after Stop", fresh["status"] == "done" and p.data == now_set(Voice_volume="26")(settings().data), fresh)

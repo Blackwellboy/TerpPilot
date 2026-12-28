@@ -3783,10 +3783,10 @@ class TerpPilot:
             # clicking a bare name, never a move, pending action or approval.
             self.open = status == "ask" or (status == "stopped" and answering and not game and not self.steps and not receipts)
             self.search_question = self.open and local_lookup(goal)
-            if status == "ask" and ((say or "").startswith(small.FIELD_QUESTION) or small.numeric_target(goal)):
-                self.field_question = "asked"
-            elif (status == "ask" and say == small.NEW_VALUE) or (status == "stopped" and self.field_question):
+            if (status == "ask" and say == small.NEW_VALUE) or (status == "stopped" and self.field_question):
                 self.field_question = "cancelled"
+            elif status == "ask" and ((say or "").startswith(small.FIELD_QUESTION) or small.numeric_target(goal)):
+                self.field_question = "asked"
             else:
                 self.field_question = ""
             self.name_question = ""
