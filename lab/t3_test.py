@@ -1349,6 +1349,72 @@ def full_names():
         for t, title in zip(W.threads, was): t["title"] = title
 
 
+def by_project():
+    was = W.threads
+    W.threads = [thread("a1", "Login page", 40), thread("b2", "Login page", 10, "p2"), thread("c3", "Price list", 60, "p2")]
+    W.projects.append(dict(id="p7", title="Codex tools", workspaceRoot=W.projects[0]["workspaceRoot"]))
+    try:
+        name = "the login page thread in weather notes"
+        a, h, g, _, shown = made(at="c3")
+        def find(to, **more):
+            return says(lambda: a.find(to, window=g, **more)["id"])
+        for reply in (name, "the one in weather notes", "weather notes", "the weather notes one", "Weather-Notes", "the one in lamp shop"):
+            question = find("the login page thread")
+            got = find(reply)
+            check(f"Which one? {reply}", "Which one" in question and got == ("a1" if "lamp" in reply else "b2"), (question, got))
+        check("a project alone without a question is no title", "Trouble" in find("weather notes"))
+        for reply in ("weather notes", "the one in lamp shop", "the weather notes one", "the login page thread in lamp shop"):
+            question = says(lambda: a.serve(quick(a, "open the login page thread", g), g))
+            step = quick(a, reply, g)
+            shown.clear()
+            check(f"open after the answer {reply}", "Which one" in question and step and says(lambda: a.serve(step, g)) is None
+                  and shown == (["a1"] if "lamp" in reply else ["b2"]), (question, step, shown))
+        find("the login page thread")
+        W.threads[1]["id"] = "replacement"
+        a.hub["t3"]._last = 0.0, None
+        check("the one offered is gone", "Which" in find("weather notes"))
+        W.threads[1]["id"] = "b2"
+        a, h, g, _, shown = made(at="c3")
+        step = quick(a, "open " + name, g)
+        check("open by title and project at once", step and says(lambda: a.serve(step, g)) is None and shown == ["b2"], (step, shown))
+        step = quick(a, "is " + name + " done yet", g)
+        check("ask for the state by title and project", step and step["act"] == "doing" and find(step["name"], only=["t3"]) == "b2", step)
+        a.read = lambda r: r["id"]
+        check("read the one in that project", says(lambda: a.serve(dict(act="read", to=name), g)) == "b2")
+        a, h, g, *_ = made("tell " + name + " to run the tests", at="c3")
+        sent = lambda: [c[0][2] for c in W.calls if c[0][:2] == ["thread", "send"]]
+        before = sent()
+        send = lambda: a.serve(dict(act="send", to=name, text="Run the tests"), g)
+        says(send)
+        check("he sees it before it goes out", h.asked and sent() == before, h.asked)
+        h.yes = True
+        says(send)
+        check("after yes it goes to that project", sent() == before + ["b2"], sent()[len(before):])
+        check("no project of that name", "Which one" in find("the login page thread in winter notes"))
+        W.threads.append(thread("d4", "Login page", 20, "p2"))
+        a, *_ = made()
+        check("two in that project", "Which one" in find(name, reach=True))
+        find("the login page thread")
+        check("the short answer still fits two", "Which one" in find("weather notes"))
+        W.threads[-1] = thread("d4", "Login page in weather notes", 20)
+        a, *_ = made()
+        for to in ("the login page in weather notes thread", name):
+            check(f"the whole title wins: {to}", (got := find(to, reach=True)) == "d4", got)
+        W.threads[-1] = thread("d4", "Login page", 20, "p7")
+        a, *_ = made()
+        check("an app's name in a project", (got := find("the login page thread in codex tools", reach=True)) == "d4", got)
+        find("the login page thread")
+        check("the same in a short answer", (got := find("codex tools")) == "d4", got)
+        W.projects[-1]["title"] = "Codex"
+        a, *_ = made()
+        find("the login page thread")
+        check("the whole project name is an app's name", (got := find("the one in codex")) == "d4", got)
+        check("the project named beside T3 Code", (got := find("the login page thread in codex in T3 Code")) == "d4", got)
+    finally:
+        W.threads = was
+        W.projects.pop()
+
+
 def last_hour():
     """"Read the last hour and give me a summary": of the thread that is open, and what he missed is everywhere."""
     a, h, g, *_ = made(at="c3"); mind = []; h.live = True; hides = privacy.names.hides
@@ -1382,4 +1448,5 @@ if __name__ == "__main__":
     question_receipts()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Server); PORT = server.server_address[1]; threading.Thread(target=server.serve_forever, daemon=True).start(); home(PORT)
     thread_coverage(); claude_registry(); codex_pages(); watch_access(); watch_requests(); watch_simultaneous(); provider_and_receipts(); custom_providers(); launch_preflight(); bound_references(); connection(); places(); there(); stands(); sends(); meanwhile(); by_name(); last_hour(); whole_titles(); full_names()
+    by_project()
     print("t3: " + (f"{len(BAD)} bad: {BAD}" if BAD else "all good") + f", after {time.time() - START:.0f} s"); sys.stdout.flush(); os._exit(bool(BAD))
