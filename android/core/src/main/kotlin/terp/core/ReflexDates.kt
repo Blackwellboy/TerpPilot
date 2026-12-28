@@ -8,7 +8,7 @@ internal object ReflexDates {
     private val months = Month.values().associateBy { it.name.lowercase() }
     private val month = months.keys.joinToString("|")
     private val day = """\d{1,2}(?:st|nd|rd|th)?|(?:twenty|thirty)(?:[- ](?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|one|two|three|four|five|six|seven|eight|nine))?|thirtieth"""
-    private val date = Regex("""\b(?:($day) (?:of )?($month)|($month) (?:the )?($day))(?:,? (\d{4}))?\b""")
+    private val date = Regex("""\b(?:($day) (?:of )?($month)|($month) (?:the )?($day))(?:(?:, ?| (?:of |in )?)(\d{4}))?\b""")
     private val iso = Regex("""\b(\d{4})-(\d\d)-(\d\d)\b""")
     private val suffix = Regex("""(?<=\d)(?:st|nd|rd|th)$""")
     private val units = "first second third fourth fifth sixth seventh eighth ninth".split(" ")

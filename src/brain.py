@@ -912,17 +912,24 @@ class AnthropicBrain(Web):
         before, tries, a = len(self.talk), busy.Tries(self, "Anthropic"), self.lib
         self.asking, self.dropped = True, False
         self.talk.append(dict(role="user", content=content))
+
+        def wanted():
+            if self.dead or self.dropped:
+                raise RuntimeError("stopped" if self.dead else "dropped")
+
         try:
             while True:
+                wanted()                        # including a retry or search continuation
                 n = len(t.out)
                 try:
                     with self.client.messages.stream(model=self.name, max_tokens=32000, system=self.system, messages=self.talk, cache_control=dict(type="ephemeral"),
                                                      output_config=dict(effort=self.effort), **self.tools) as self.stream:
                         for piece in self.stream.text_stream:
-                            if self.dropped:
-                                raise RuntimeError("dropped")
+                            wanted()
                             t.add(piece)
+                            wanted()            # the callback can drop even the last piece
                         m = self.stream.get_final_message()
+                    wanted()
                 except Exception as e:
                     if len(t.out) == n and (isinstance(e, a.APIConnectionError) and self.moved(e) or tries.again(e)):
                         continue
@@ -984,11 +991,21 @@ reading = threading.local()
 
 
 class PendingReply:
-    def __init__(self):
+    def __init__(self, cancelled):
         self.stop, self.lock, self.wire = threading.Event(), threading.Lock(), None
+        self.cancelled = cancelled
+
+    def check(self):
+        # The SDK can be preparing a request while the caller drops it.
+        # A later ask resets the brain's flag, never this reader's own stop.
+        if self.stop.is_set() or self.cancelled():
+            self.stop.set()
+            raise RuntimeError("cancelled")
 
     def trace(self, name, info):
-        if name in ("connection.connect_tcp.complete", "connection.start_tls.complete"):
+        if name in ("http11.send_request_headers.started", "http11.send_request_body.started"):
+            self.check()
+        elif name in ("connection.connect_tcp.complete", "connection.start_tls.complete"):
             self.using(info.get("return_value"))
         elif name == "http11.response_closed.started":
             self.using(None)                    # before this connection can go back into the pool
@@ -1016,6 +1033,7 @@ class PendingReply:
 def watch_request(request):
     pending = getattr(reading, "reply", None)
     if pending:
+        pending.check()
         request.extensions["trace"] = pending.trace
 
 
@@ -1057,7 +1075,7 @@ def interruptible(slots, request, cancelled, dispatch=None):
         return
     if not slots.acquire(blocking=False):
         raise Down("The model server is still busy with interrupted requests. Please try again shortly.")
-    inbox, pending = queue.Queue(16), PendingReply()
+    inbox, pending = queue.Queue(16), PendingReply(cancelled)
     stop = pending.stop
 
     def send(item):
@@ -1205,13 +1223,16 @@ class OpenBrain(Web):
             del self.talk[1:3]                  # the oldest question and its answer
             self.cut += 1
         t = Timed(on_text)
+        # drop() tells the planner whether it can refer back to this question.
+        # Starting the SDK alone is no evidence that the server received it.
+        self.keeps = False
         self.asking, self.dropped, self.tries, self.went = True, False, busy.Tries(self, self.called), False
         try:
             try:
                 while self.read(t):             # once more
                     pass
             except Down as e:
-                if not self.guess or getattr(e.__cause__, "status_code", 0) not in (400, 422) or busy.known(e.__cause__):
+                if t.out or self.cancelled() or not self.guess or getattr(e.__cause__, "status_code", 0) not in (400, 422) or busy.known(e.__cause__):
                     raise
                 del self.more["reasoning_effort"]       # it does not take that word, so it is asked without
                 self.guess = False
@@ -1222,8 +1243,11 @@ class OpenBrain(Web):
             raise
         finally:
             self.asking = False
-        if self.dropped and not t.out:
-            self.unseen(self.talk[-1:])         # he took it back before anything came: that picture goes there with no later question either
+        if not self.keeps and not t.out:
+            self.talk.pop()                     # no later request may carry even the text of an unsent question
+            return t.done()
+        if self.dropped:
+            self.unseen(self.talk[-1:])         # keep the words, but never resend a cancelled picture, even after partial output
         self.talk.append(dict(role="assistant", content="".join(t.out) or "..."))        # cut short, the question stays: what was read once is not read again
         self.warmed and busy.awake(self.warmed, self.name)
         return t.done()
@@ -1315,7 +1339,7 @@ class OpenBrain(Web):
             reply = interruptible(self.readers, lambda: create(**request), self.cancelled, dispatched)
             for kind, chunk in reply:
                 if kind == "opened":
-                    self.stream = chunk
+                    self.keeps, self.stream = True, chunk
                     continue
                 used = getattr(chunk, "usage", None) or used
                 for c in getattr(chunk, "choices", None) or ():       # not every server sends all that belongs in there
@@ -1342,6 +1366,8 @@ class OpenBrain(Web):
                     raise Down(whynot.of_service("late", self.called, self.name, home=self.near))
         except Exception as e:
             self.fit = 0                        # whatever is tried next, its list is read anew first
+            if isinstance(e, o.APIStatusError): # an HTTP reply, including a busy server awaiting a retry
+                self.keeps = True
             if type(e.__cause__).__name__ in ("ConnectError", "ConnectTimeout"):
                 self.went = before              # nobody was reached, so nothing went
             if not (isinstance(e, o.APIError) or busy.cut(e) or busy.late(e)):          # the last two: the line broke in the middle of an answer, and the library lets that through as it is
@@ -1395,6 +1421,8 @@ class OpenBrain(Web):
             raise Down(DIRECT_URL) from None
         if self.routed and n == 400 and "No route candidates" in busy.said(e):          # its list knows who may take it, not who is there
             shown = not isinstance(self.talk[-1]["content"], str)
+            if t.out:
+                raise Unchecked("TrustedRouter stopped partway through the answer.", "I did not ask again.", shown) from e
             if not shown and self.unseen(self.talk):        # maybe only the picture from before was too much
                 return True
             raise Unchecked("No company that TrustedRouter has verified can take that right now.", "TrustedRouter got it and passed it on to nobody.", shown) from e

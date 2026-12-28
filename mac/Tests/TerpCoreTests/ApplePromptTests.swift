@@ -102,6 +102,9 @@ import Testing
 
     @Test(arguments: [
         ("Open 2026 Project Canary.pdf", "2026 Project Canary.pdf"),
+        (#"Open the file "2026 Project Canary.pdf""#, "2026 Project Canary.pdf"),
+        ("Open the document “2026 Project Canary.pdf”", "2026 Project Canary.pdf"),
+        (#"Open "The File List.pdf""#, "The File List.pdf"),
         ("Open Final Project Canary.pdf", "Final Project Canary.pdf"),
         (#"Open "2026 Project Canary.pdf""#, "2026 Project Canary.pdf")
     ])
@@ -197,6 +200,74 @@ import Testing
         #expect(seen == [prompt])
     }
 
+    @Test(arguments: ["guardrailViolation", "refusal", "rateLimited", "concurrentRequests", "decodingFailure"])
+    func aMentionOfContextInDiagnosticsDoesNotAuthorizeRetry(_ name: String) async throws {
+        struct Problem: Error, CustomStringConvertible { let description: String }
+        let error = Problem(description: "\(name)(debugDescription: exceededContextWindowSize, context window)")
+        let prompt = "Goal: \"Read it\"\nSelected text: \"Ada\"\nOther text in the window"
+        var seen: [String] = []
+        do {
+            _ = try await AppleBrain.answering(prompt, plans: true) { text in
+                seen.append(text)
+                throw error
+            }
+            Issue.record("Expected the original error.")
+        } catch let failure as Problem { #expect(failure.description == error.description) }
+        #expect(seen == [prompt])
+    }
+
+    @Test(arguments: [0, 1, 2, 3])
+    func cancellationBeforeOrDuringAnAttemptDiscardsItsResult(_ stage: Int) async {
+        enum Problem: Error { case exceededContextWindowSize }
+        let prompt = "Goal: \"Read it\"\nSelected text: \"Ada\"\nOther text in the window"
+        let result = await Task { () -> (Int, Bool) in
+            var calls = 0
+            if stage == 0 { withUnsafeCurrentTask { $0?.cancel() } }
+            do {
+                _ = try await AppleBrain.answering(prompt, plans: true) { _ in
+                    calls += 1
+                    if calls == 1 && stage >= 2 {
+                        if stage == 2 { withUnsafeCurrentTask { $0?.cancel() } }
+                        throw Problem.exceededContextWindowSize
+                    }
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    return "stale"
+                }
+                return (calls, false)
+            } catch is CancellationError { return (calls, true) }
+            catch { return (calls, false) }
+        }.value
+        #expect(result.0 == [0, 1, 1, 2][stage] && result.1)
+    }
+
+    @Test func aShortRetryCannotDropThePriorEffectOfACorrection() {
+        let note = Slips.fix("Send report", steps: ["Pressed Send"], granted: ["Send report"], over: true, exact: true).note
+        let prompt = "Goal: \"Edit report\"" + note + "\nWindow: \"Notes\""
+        let result = AppleBrain.reduced(prompt, goal: "Edit report")
+        #expect(result.contains(note))
+    }
+
+    @Test func aSmallerSchemaCannotAddAnUnseenOrAmbiguousTimeField() throws {
+        let goal = "Create Atlas at 8 pm"
+        let fields = ["[1] field \"Topic\"", "[2] button \"Create\""] +
+            (3...14).map { "[\($0)] button \"Option \($0)\"" } + ["[15] field \"Start time\""]
+        let windows = (1...24).map { "\($0). \"Notes\" \"Document \($0)\"" }
+        let prompt = "Goal: \(goal.json)\nSelected text: \"KEEP\"\nRecent talk (oldest first): \"unrelated\"\n" +
+            fields.joined(separator: "\n") + "\nOpen windows:\n" + windows.joined(separator: "\n")
+        let retry = try #require(AppleBrain.reduced(prompt, plans: true))
+        let all = AppleBrain.planningContext(prompt), reduced = AppleBrain.planningContext(retry)
+        #expect(prompt.count < 4_000 && retry.count < prompt.count && retry.contains("KEEP"))
+        #expect(all.windows.count == 24 && reduced.windows.count == 3)
+        #expect(all.controls.count == 15 && reduced.controls.count <= 14)
+        #expect(!reduced.controls.contains { $0.id == 15 })
+        let moves = [AppleBrain.Move(action: "write", control: "Topic", text: "Atlas"),
+                     AppleBrain.Move(action: "press button", control: "Create")]
+        let competing = all.controls + [AppleBrain.Control(id: 16, kind: "field", name: "End time", on: false, empty: true)]
+        #expect(AppleBrain.timed(moves, goal, all.controls, offered: reduced.controls) == moves)
+        #expect(AppleBrain.timed(moves, goal, competing, offered: all.controls) == moves)
+        #expect(AppleBrain.timed(moves, goal, all.controls, offered: all.controls).count == 3)
+    }
+
     @Test func aWindowBodyRemainsQuotedAndKeepsBothEnds() throws {
         let goal = "Summarize this"
         let body = "Start \"A\"\n" + String(repeating: "abc", count: 1_800) + "end"
@@ -269,8 +340,48 @@ import Testing
         } catch { #expect(seen == [text]) }
     }
 
+    @Test func aFileDescriptionMustNotChooseBetweenTwoRealFiles() {
+        let goal = "Open the file Project Report.pdf"
+        let suffix = AppleBrain.Control(id: 3, kind: "link", name: "List.pdf", on: false)
+        #expect(AppleBrain.only(#"Open "The File List.pdf""#, [suffix], []) == nil)
+        let short = AppleBrain.Control(id: 1, kind: "link", name: "Project Report.pdf", on: false)
+        let literal = AppleBrain.Control(id: 2, kind: "link", name: "The File Project Report.pdf", on: false)
+        #expect(AppleBrain.only(goal, [short], [])?["id"] as? Int == short.id)
+        #expect(AppleBrain.only(goal, [literal], [])?["id"] as? Int == literal.id)
+        #expect(AppleBrain.only(goal, [short, literal], []) == nil)
+        for item in [short, literal] {
+            let click = AppleBrain.Move(action: "press button", control: item.name)
+            #expect(AppleBrain.odd([click], goal, "", controls: [short, literal]) != nil)
+            let explicit = "Open “\(item.name)”"
+            #expect(AppleBrain.only(explicit, [short, literal], [])?["id"] as? Int == item.id)
+        }
+    }
+
     @Test func aLiteralInstructionAloneStaysExact() {
         let instruction = "Write exactly “Do not send.”"
         #expect(AppleBrain.reduced(instruction, goal: instruction) == instruction)
+    }
+
+    @Test func frenchClarificationsStaySpecificAndPartialFailuresSpeakFrench() {
+        let asked = AppleBrain.lines([AppleBrain.Move(action: "ask user", text: "Quel dossier ?")], [], language: .fr)
+        #expect(asked.first?["do"] as? String == "ask")
+        #expect(asked.first?["say"] as? String == "Quel dossier ?")
+        let empty = AppleBrain.lines([AppleBrain.Move(action: "ask user")], [], language: .fr)
+        #expect(empty.first?["say"] as? String == "Que dois-je faire exactement ?")
+
+        let field = AppleBrain.Control(id: 7, kind: "field", name: "Sujet", on: false)
+        let plan = [
+            AppleBrain.Move(action: "write", control: "Sujet", text: "Bonjour"),
+            AppleBrain.Move(action: "press button", control: "Absent")
+        ]
+        let stopped = AppleBrain.lines(plan, [field], language: .fr)
+        #expect(stopped.count == 2)
+        #expect(stopped.last?["do"] as? String == "fail")
+        #expect(stopped.last?["say"] as? String == "Je n’ai pas trouvé « Absent » dans cette fenêtre.")
+
+        let duplicate = [1, 2].map { AppleBrain.Window(number: $0, app: "Notes", title: "Atlas", here: false) }
+        let question = AppleBrain.lines([AppleBrain.Move(action: "switch window", control: duplicate[0].name)], [], duplicate, language: .fr)
+        #expect(question.first?["do"] as? String == "ask")
+        #expect(question.first?["say"] as? String == "À quelle fenêtre dois-je passer ?")
     }
 }

@@ -235,6 +235,49 @@ import TerpCore
         check("a current failure falls back in order and unmutes once",
               here.suffix(2) == ["reply", "continued"] && edges.suffix(2) == [true, false] && sent.count == 7)
 
+        // Mid-reply offline drop: sentence 1 finishes on a local Kokoro server,
+        // sentence 2 drops offline with sentence 3 queued. Only the unfinished
+        // sentences fall back to Mac in order, new replies stay on Mac during
+        // the 20-second cooldown, and remote speech resumes once cooldown ends.
+        let kokoro = Voice()
+        let droppedAt = Date(timeIntervalSinceReferenceDate: 1_000)
+        var clock = droppedAt
+        var kSent: [String] = [], kLocal: [String] = [], kEdges: [Bool] = []
+        var kEnds: [(Bool) -> Void] = []
+        kokoro.nowForTest = { clock }
+        kokoro.changed = { kEdges.append($0) }
+        kokoro.localForTest = { text, _ in kLocal.append(text) }
+        kokoro.playbackForTest = { text, address, _, done in
+            kSent.append("\(address) \(text)")
+            kEnds.append(done)
+            return Task { @MainActor in }
+        }
+        let kokoroAddr = "http://127.0.0.1:8880/v1"
+        kokoro.configureSpeechServer(
+            SpeechServerConfig(ttsEnabled: true, ttsAddress: kokoroAddr, ttsModel: "kokoro", ttsVoice: "bf_lily"),
+            key: ""
+        )
+        kokoro.say("First sentence.", voice: "", .en)
+        kokoro.say("Second sentence.", voice: "", .en)
+        kokoro.say("Third sentence.", voice: "", .en)
+        kEnds.first?(true)
+        check("mid-reply advances to the next sentence after sentence 1 succeeds",
+              kSent == ["\(kokoroAddr) First sentence.", "\(kokoroAddr) Second sentence."]
+              && kLocal.isEmpty && kEdges == [true])
+        kEnds.last?(false)
+        check("dropping offline mid-reply finishes remaining sentences on Mac without repeating sentence 1",
+              kLocal == ["Second sentence.", "Third sentence."] && kSent.count == 2 && kEdges == [true, false])
+        clock = droppedAt.addingTimeInterval(19.999)
+        kokoro.say("Fourth sentence.", voice: "", .en)
+        check("replies just before 20 seconds go straight to Mac without hitting the offline server",
+              kLocal == ["Second sentence.", "Third sentence.", "Fourth sentence."] && kSent.count == 2)
+        clock = droppedAt.addingTimeInterval(20)
+        kokoro.say("Fifth sentence.", voice: "", .en)
+        kEnds.last?(true)
+        check("remote speech resumes exactly 20 seconds after the failure",
+              kSent == ["\(kokoroAddr) First sentence.", "\(kokoroAddr) Second sentence.", "\(kokoroAddr) Fifth sentence."]
+              && kLocal.count == 3 && kEdges == [true, false, true, false])
+
         let notices = Voice()
         var readings = [(String, Tongue)]()
         notices.localForTest = { readings.append(($0, $1)) }
@@ -1161,6 +1204,13 @@ import TerpCore
             check("the dictation shortcut is ours", !t.penTaken && t.penName == "⌃⌥D")
             let malformed = try? JSONDecoder().decode(Preferences.self, from: Data(#"{"penShortcut":"invalid","buttonApprovals":true}"#.utf8))
             check("a malformed shortcut never silently claims a key or resets manual approval", malformed?.penShortcut == -1 && malformed?.buttonApprovals == true)
+            for value in ["null", #""invalid""#, "false", "1.25"] {
+                let saved = #"{"shortcut":\#(value),"buttonApprovals":true}"#
+                let prefs = try? JSONDecoder().decode(Preferences.self, from: Data(saved.utf8))
+                check("a damaged talk shortcut stays unavailable (\(value))", prefs?.shortcut == -1 && prefs?.buttonApprovals == true)
+            }
+            let legacy = try? JSONDecoder().decode(Preferences.self, from: Data("{}".utf8))
+            check("no shortcut preference keeps the default", legacy?.shortcut == 0)
             t.prefs.penShortcut = 1
             check("switching the dictation shortcut rebinds it", !t.penTaken && t.penName == "⌃⌥E")
             t.prefs.penShortcut = 0

@@ -19,6 +19,13 @@ import Testing
     @Test(arguments: [
         "Search the log for how to render all 12 layers",
         "Search saved notes for Project Canary",
+        "Search my mail for Project Canary",
+        "Search my Gmail for Project Canary",
+        "Search Outlook for Project Canary",
+        "Search for Project Canary in my Gmail",
+        "Search for Project Canary in Outlook",
+        "Search for Project Canary in Apple Mail",
+        "Search mail for Project Canary",
         "Search browser history for Project Canary",
         "Search for Project Canary in my logs from yesterday",
         "Search for Project Canary in my app logs",
@@ -56,6 +63,7 @@ import Testing
         "Search the documents that we saved last week for budget on Google",
         "Search Project Atlas logs I copied for rent",
         "Search for tips on Notion in my notes",
+        "Search for tips on Obsidian in my notes",
         "Search for rent in the notes I took yesterday",
         "Search for Apollo in the Project Atlas logs",
         "Search for rent in Apple Notes",
@@ -76,9 +84,15 @@ import Testing
         ("Search history of Rome", "history of Rome"),
         ("Search for tutorials on Apple Notes for beginners", "tutorials on Apple Notes for beginners"),
         ("Search for tips on Notion", "tips on Notion"),
+        ("Search for tips on Obsidian", "tips on Obsidian"),
+        ("Search for tutorials on OneNote for beginners", "tutorials on OneNote for beginners"),
         ("Search for great moments in history", "great moments in history"),
         ("Search for meeting notes templates", "meeting notes templates"),
         ("Search log cabins", "log cabins"),
+        ("Search for mail merge templates", "mail merge templates"),
+        ("Search for Gmail", "Gmail"),
+        ("Search for Gmail keyboard shortcuts", "Gmail keyboard shortcuts"),
+        ("Search for Outlook calendar tutorials", "Outlook calendar tutorials"),
         (#"Search for "rent in saved notes""#, "rent in saved notes"),
         ("Search for 'indexing in databases'", "indexing in databases"),
         ("Search for ‘rent in saved notes’", "rent in saved notes"),
@@ -113,20 +127,75 @@ import Testing
         #expect(reflex(goal, page("default")) == nil)
     }
 
-    @Test(arguments: ["history of Rome", "saved notes"])
+    @Test(arguments: [
+        "Google Project Canary in my personal notes", "Search Google for all my files for Canary",
+        "Search Google for rent in the notes I took yesterday", "Search Google for the files I downloaded for budget",
+        "Search Google for Project Canary on Finder", "Search Google for Project Canary in Downloads",
+        "Search YouTube for rent in our notes from yesterday", "Google my Gmail for Project Canary",
+        "Search Google for mis archivos de la renta", "Search Google for meinen Dateien für den Mietvertrag",
+        "Search Google for mes fichiers de test", "Search Google for meus arquivos de teste",
+        "Search Google for i miei file di prova", "Search Google for 'Project Canary' in my notes",
+        "Search for rent in my notes on Google", "Open Safari and search Google for rent in my notes",
+        "Open Safari and Google rent in my Gmail", "Have an agent search Google for rent in my notes"
+    ], ["default", "site", "box"])
+    func anEngineNeverOverridesPersonalScope(_ goal: String, _ destination: String) async {
+        let s = page(destination), desk = Desk(s)
+        #expect(Reflexes.conflictingSearch(goal))
+        let (p, b) = pilot(desk, [#"{"do":"go","url":"https://example.invalid/?q=canary"}"#])
+        let result = await p.run(goal, direct: true)
+        #expect(result?.status == .ask && b.asked.isEmpty)
+        #expect(desk.did.isEmpty && s.did.isEmpty && s.touched.isEmpty)
+    }
+
+    @Test(arguments: [#"{"do":"go","url":"https://example.invalid/?q=canary"}"#,
+                      #"{"do":"set","id":1,"value":"Project Canary"}"#,
+                      #"{"do":"type","text":"Project Canary"}"#, #"{"do":"key","keys":"return"}"#])
+    func aPlannerCannotRepurposeTheWebBox(_ step: String) async {
+        let s = page("box"), desk = Desk(s)
+        let (p, b) = pilot(desk, [step])
+        let result = await p.run("Search my mail for Project Canary", direct: true)
+        #expect(result?.status == .ask && b.asked.count == 1)
+        #expect(desk.did.isEmpty && s.did.isEmpty && s.touched.isEmpty)
+    }
+
+    @Test(arguments: ["Search for Project Canary in my shared drive", "Search for Project Canary using Finder",
+                      "Search for Project Canary in Nautilus", "Search Thunar for Project Canary",
+                      "Search for Project Canary in my home directory", "Search for Project Canary in my Pictures"])
+    func aFileManagerIsNotASearchSite(_ goal: String) {
+        #expect(reflex(goal, page("box")) == nil && Reflexes.localSearch(goal))
+    }
+
+    @Test func onlyTheWholeQuotedTopicIsLiteral() {
+        let goal = #"Search Google for "Project Canary in my notes""#
+        #expect(!Reflexes.conflictingSearch(goal))
+        #expect(reflex(goal, page("default")) == .search(nil, "Project Canary in my notes", "https://www.google.com/search?q=Project+Canary+in+my+notes"))
+    }
+
+    @Test(arguments: ["history of Rome", "saved notes", "downloads for Windows", "notes I can play on piano",
+                      "files you need for installing Linux", "tips on Finder", "hotels in Dolphin Bay", "mi amor"])
     func anExplicitEngineBeforeTheTopicWinsOverTheOpenSite(_ topic: String) {
         let url = "https://www.google.com/search?q=" + Reflexes.query(topic)
         #expect(reflex("Search Google for " + topic, page("box")) == .search(nil, topic, url))
     }
 
-    @Test(arguments: ["default", "site", "box"])
-    func aLogRequestNeverNavigatesOrSubmitsTheCurrentBox(_ destination: String) async {
-        let goal = "Search the log for how to render all 12 layers"
+    @Test(arguments: ["Search the log for how to render all 12 layers", "Search my mail for Project Canary",
+                      "Search my Gmail for Project Canary", "Search Outlook for Project Canary"],
+          ["default", "site", "box"])
+    func aLocalRequestNeverNavigatesOrSubmitsTheCurrentBox(_ goal: String, _ destination: String) async {
         let s = page(destination), desk = Desk(s)
         let (p, b) = pilot(desk, [#"{"do":"ask","say":"Which log should I search?"}"#])
         let result = await p.run(goal, direct: true)
         #expect(result?.status == .ask)
         #expect(b.asked.count == 1 && b.asked.first?.contains(goal) == true)
         #expect(desk.did.isEmpty && s.did.isEmpty && s.touched.isEmpty)
+    }
+
+    @Test(arguments: [
+        "Search for all my notes about Project Canary",
+        "Search for all my notes from yesterday",
+        "Search for all my logs from yesterday"
+    ], ["default", "site", "box"])
+    func quantifiedPersonalSourcesStayLocal(_ goal: String, _ destination: String) {
+        #expect(reflex(goal, page(destination)) == nil)
     }
 }

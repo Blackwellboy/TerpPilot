@@ -36,7 +36,9 @@ public final class MacServices: Services, @unchecked Sendable {
         var s = "Now: \(f.string(from: Date()))."
         if let v = Self.volume() { s += " Volume: \(v)." }
         if !alarms.isEmpty { s += "\nTimers: " + alarms.map { "\($0.what.isEmpty ? "timer" : $0.what.json) in \(max(1, Int($0.at.timeIntervalSinceNow / 60))) min" }.joined(separator: ", ") }
-        if !notes.isEmpty { s += "\nWhat you know about the user: " + notes.map(\.json).joined(separator: ", ") }
+        // Old notes stay available for inspection and deletion on this Mac.
+        let shared = notes.filter { !Reflexes.secretNote($0) }
+        if !shared.isEmpty { s += "\nWhat you know about the user: " + shared.map(\.json).joined(separator: ", ") }
         if !routines.isEmpty { s += "\nRoutines: " + routines.map(\.name.json).joined(separator: ", ") }
         let m = moment(nil)
         for f in Knacks.all.map({ $0.facts(m) }) where !f.isEmpty { s += "\n" + f }
@@ -56,6 +58,7 @@ public final class MacServices: Services, @unchecked Sendable {
         case "remember":
             let n = (step.string("note") ?? "").flat
             guard !n.isEmpty else { throw Trouble("there is nothing to remember") }
+            guard !Reflexes.secretNote(n) else { throw Trouble("use a password manager for credentials") }
             let note = String(n.prefix(400)), fresh = !notes.contains(note)
             lock.withLock { if fresh { notes.append(String(n.prefix(400))); if notes.count > 200 { notes.removeFirst() } } }
             save(); if fresh { keep { [weak self] in self?.remove(note: note) } }
@@ -291,6 +294,11 @@ public final class MacServices: Services, @unchecked Sendable {
     private static let windowed: Set<String> = ["minimize", "maximize", "restore", "left half", "right half", "other screen", "full screen", "leave full screen", "close"]
     private static let inBrowser: [String: String] = ["back": "cmd+[", "forward": "cmd+]", "reload": "cmd+r"]
     private static let inTabs: [String: String] = ["close tab": "cmd+w", "new tab": "cmd+t", "next tab": "ctrl+tab", "previous tab": "ctrl+shift+tab"]
+
+    static func targetsWindow(_ step: Step) -> Bool {
+        guard step.act == "pc", let action = step.string("act")?.lowercased() else { return false }
+        return windowed.contains(action) || inBrowser[action] != nil || inTabs[action] != nil
+    }
 
     private func pc(_ step: Step, _ s: Screen?) throws -> String {
         let act = (step.string("act") ?? "").lowercased()

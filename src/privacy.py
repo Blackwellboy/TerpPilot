@@ -777,10 +777,17 @@ class Privacy:
                 a.pulse.forget(since)
                 a.found, a.every, done = [], [], a.kept["done"]
                 a.kept["done"] = [x for x in done if x["at"] < since]
-                try:
-                    len(done) > len(a.kept["done"]) and a.save()
-                except Trouble:
+                # Leave the removed entries out of memory. A retry still has
+                # to commit the filtered list even when nothing else changed.
+                if getattr(a, "layouts_unread", False):
                     held.append("system.json")
+                elif len(done) > len(a.kept["done"]) or getattr(a, "history_pending", False):
+                    try:
+                        a.save()
+                        a.history_pending = False
+                    except Trouble:
+                        a.history_pending = True
+                        held.append("system.json")
             elif name in ("inbox", "headings"):
                 a.forget()
             elif name == "trail":
@@ -819,7 +826,27 @@ class Privacy:
             if old:
                 old.close()
         s.goals = 10 ** 6                       # after this request the planner gets a clean memory
-        threading.Thread(target=self.fresh, args=(s,), daemon=True).start()
+        # A history read begun before this clear may still be building its reply.
+        s.history_revision = object()
+        # The usual planner refresh can still be waiting or fail. Do not
+        # keep a reference to the discarded conversation just to identify it.
+        s.terppilot.forgotten_planner = id(getattr(s.terppilot, "brain", None))
+        s.terppilot.shown = s.terppilot.pictured = None
+        s.terppilot.read_up = None, 0, set()
+        # The next request can run before the cleanup thread. Detach its old
+        # conversations now, and only close those captured instances later.
+        retired = (getattr(s, "thinker", None), getattr(s, "searcher", None))
+        s.thinker = s.searcher = s._last_web_pair = None
+
+        def cleanup():
+            for client in retired:
+                if client is not None:
+                    try:
+                        client.close()
+                    except Exception:
+                        s.log("note", text="Could not close a previous model session.")
+            self.fresh(s)
+        threading.Thread(target=cleanup, daemon=True).start()
         return held
 
     def fresh(self, s):
@@ -829,11 +856,10 @@ class Privacy:
                 old, m.real = m.real, None
             if old:
                 old.close()
-        try:
-            s.renew()
-        except Exception as e:
-            s.thinker = None                    # started again when it is needed
-            s.log("note", text=f"no new thinker yet: {e!r}"[:200])
+        # A question may already have started a clean conversation. A warm
+        # start yields to that client instead of overwriting it on completion.
+        if s.thinker is None:
+            s.warm_thinker()
         if parts.now()["voice"]["use"] != "chatgpt":
             return
         time.sleep(1.5)                         # the live voice still has to say that it is done

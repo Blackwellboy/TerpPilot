@@ -125,7 +125,13 @@ class ReflexTest(private val phrase: String, private val expected: Any?) {
             expect(alarm("07:30", "work"), "alarm for 07:30 for work", "set an alarm for seven thirty am called work")
             expect(alarm("00:00"), "alarm at midnight", "set my alarm for 12 am", "wake me at 00:00")
             expect(alarm("12:00"), "alarm at noon", "alarm at 12 pm", "wake me up at midday")
+            expect(alarm("00:00"), "alarm at 12 midnight", "alarm for 12:00 midnight")
+            expect(alarm("12:00"), "alarm at 12 noon", "set an alarm for twelve noon")
+            expect(alarm("00:30"), "wake me at half past midnight")
+            expect(alarm("23:45"), "alarm at quarter to midnight")
+            expect(alarm("12:15"), "alarm at quarter past noon")
             expect(alarm("19:05"), "alarm at seven oh five pm", "alarm for 19:05", "alarm at five past seven in the evening")
+            expect(alarm("19:05"), "alarm clock for 19:05", "set an alarm clock at seven oh five pm")
             expect(alarm("23:45"), "alarm at quarter to twelve am", "alarm for 11:45 pm")
             expect(alarm("13:15"), "set an alarm for a quarter past one in the afternoon", "alarm 13:15")
             expect(alarm("20:00"), "alarm for 8pm", "set an alarm for eight o'clock in the evening")
@@ -145,8 +151,13 @@ class ReflexTest(private val phrase: String, private val expected: Any?) {
             expect(go("https://github.com/search?q=C%2B%2B"), "search GitHub for C++")
             expect(go("https://open.spotify.com/search/red%20pandas"), "search for red pandas on Spotify")
             expect(go("https://www.google.com/maps/search/?api=1&query=Central+Station"), "search maps for Central Station")
-            expect(go("https://www.google.com/search?q=salt+and+pepper"), "search for \"salt and pepper\"")
+            expect(go("https://www.google.com/search?q=salt+and+pepper"), "search for \"salt and pepper\"", "search for “salt and pepper”")
             expect(go("https://www.reddit.com/search/?q=tea+%26+coffee"), "search Reddit for tea & coffee")
+            expect(go("https://www.google.com/search?q=salt+and+pepper"), "search for 'salt and pepper'", "search for ‘salt and pepper’")
+            expect(go("https://www.google.com/search?q=O%E2%80%99Brien++Park"), "search for “O’Brien  Park”")
+            expect(go("https://www.google.com/search?q=O%27Brien"), "search for O'Brien")
+            expect(go("https://www.google.com/search?q=rock+%27n%27+roll"), "search for rock 'n' roll")
+            expect(go("https://www.google.com/search?q=Cats++Dogs"), "search  for \"Cats  Dogs\"")
 
             expect(open("Maps"), "open maps", "launch Maps", "switch to Maps", "open the maps app", "go back to maps")
             expect(open("Clock"), "open Clock", "bring up Clock", "start the Clock app")
@@ -191,6 +202,10 @@ class ReflexTest(private val phrase: String, private val expected: Any?) {
                 "search for cats and tell me what you find", "search for my messages", "search for the", "search for this", "search for maps on an unknown app",
                 "search WhatsApp for Tom", "search for cats in Messages", "look up the balance on my account", "search the web for ...", "search for", "search for cats then go back",
                 "tap the save link", "tap next tab", "start a timer for 2 minutes for 3 hours", "timer for two minutes for three hours",
+                "search for “cats\"", "search for “cats”, then “dogs”", "search for “cats",
+                "alarm at 12twelve noon", "alarm at quarter past noon am", "alarm at 12:0012 midnight",
+                "search for 'cats' and 'dogs'", "search for ‘cats", "search for 'cats’",
+                "Google Maps directions to 123 Main St", "Google Drive quarterly report",
                 "google maps", "google drive", "google play store", "look up Priya", "search for cats. Tell me what you find", "search for cats show me the first one",
                 "open Notes", "open Maps..", "tap save…", "volume up 10%", "turn the brightness down 30 percent", "negative -2 plus 3",
                 "navigate home via the shops", "get me home next week", "hide keyboard shortcuts", "", "  ", "open " + "a".repeat(400)

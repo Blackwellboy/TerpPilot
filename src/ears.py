@@ -345,6 +345,7 @@ class Ears:
         There is none yet: the pitch and loudness of the last word did not tell an end from a pause in computer-made speech."""
         self.heard, self.model, self.sound, self.failed = heard, model, queue.Queue(), None
         self.begins, self.nothing, self.watch, self.partly = begins, nothing, watch, partly
+        self.unheard = None                    # optionally told of sustained speech with no trusted words
         self.hung_up = -1.0                     # nothing heard before then belongs to the next call
         self.ending, self.sure = ending, None   # sure: what it said about the latest phrase
         self.far, self.best = None, False       # ElevenLabs, if he chose it, and whether the latest words are from there
@@ -570,6 +571,8 @@ class Ears:
                 if full or quiet >= OVER:
                     before.clear()
                     before.extend(phrase[-(OVER - READ):] if quiet >= OVER else ())     # not in what was read: if he goes on softly, his next word began here
+                    if not text and loud >= SURE and self.unheard:
+                        tell(self.unheard, began)
                     said, sound_of, phrase, loud, self.level = text, phrase, [], 0, usual(levels) if levels else top
                     whose, ended = self.whose if said else None, at - quiet * FRAME / RATE
                     if whose:

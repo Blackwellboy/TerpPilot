@@ -7,17 +7,20 @@ object ReflexApps {
     private val video = pattern("(?:take|record|shoot|capture) (?:a )?video|open (?:the )?video camera")
     private val clock = pattern("(?:(?:open|show(?: me)?|view|list) (?:the |my )?)?(alarms|timers|stop ?watch)")
     private const val PLAYER = "(?:on|using|in|through|via|with|from)"
-    private val play = pattern("play (.+?)(?: (?:$PLAYER|inside) (spotify|you ?tube music|apple music|the music app))?")
+    private const val INSIDE = "(?:inside|within)"
+    private val play = pattern("play (.+?)(?: (?:$PLAYER|$INSIDE) (spotify|you ?tube music|apple music|the music app))?")
     private val unknownPlayer = pattern("play (.+?) $PLAYER ([\\p{L}0-9'-]+(?: [\\p{L}0-9'-]+){0,3})")
     private val notMusic = pattern("""\b(?:$PLAYER|games?|chess|cards|videos?|voicemail|messages?|recordings?|next|previous|again|later|tomorrow|tonight|some|for|at|to|store|queue|louder|quieter|volume|pause|stop|back|button|alarm|timer)\b""")
     private val qualifier = pattern("""\b(?:using|with|on|by|from|tomorrow|later|next|via|at|in)\b""")
-    // "Inside Out" is a title. "Jazz inside Tidal" names a player.
-    private val insidePlayer = pattern("""\S inside \S""")
+    // "Inside Out" and "Within Temptation" are titles. "Jazz within Tidal" names a player.
+    private val insidePlayer = pattern("""\S $INSIDE \S""")
     // A step for directions only carries a place and one way to travel.
     private val takingTransit = pattern("""\S taking (?:(?:a|the) )?(?:public transport(?:ation)?|bus|train|subway|metro|tram|ferry)\b""")
     private val routeLimit = pattern("""\S (?:inside|within|avoid|avoiding|through|past|leaving|departing|arriving|every|fastest|quickest|shortest|scenic)\b|\b(?:walking|cycling|biking|driving|transit|now|today|tonight)$""")
-    private val place = pattern("(?:show(?: me)?|find|locate) (.+?) (?:on|in) (?:(?:a|the) map|(?:google )?maps)")
-    private val route = pattern("(?:(?:get |give me |show me )?(?:(walking|driving|cycling|transit) )?directions|navigate|drive|walk|bike) to (.+?)(?: (?:with|using|in|on) (?:google )?maps)?")
+    // Consume extra spaces in the command suffix without flattening a quoted place.
+    private const val MAP_SUFFIX = " +(?:with|using|in|on) +(?:(?:a|the) +map|(?:google +)?maps)"
+    private val place = pattern("(?:show(?: me)?|find|locate) (.+?)$MAP_SUFFIX")
+    private val route = pattern("(?:(?:get |give me |show me )?(?:(walking|driving|cycling|transit) )?directions|navigate|drive|walk|bike) to (.+?)(?:$MAP_SUFFIX)?")
     private val inside = pattern("^search inside ")
     private val browser = pattern("(?:search|look up)(?: (?:in|on))? (?:the |my )?browser for (.+)")
     private val inBrowser = pattern("(?:search(?: for)?|look up) (.+?) (?:in|on|using) (?:the |my )?browser")
@@ -25,8 +28,10 @@ object ReflexApps {
     private val hidden = Regex("""[\p{Cf}\p{Cc}\p{Zl}\p{Zp}]""")
     private const val QUOTE = """(?:"[^"“”]+"|“[^"“”]+”)"""
     private const val ADDRESS = """[a-z0-9][a-z0-9._+-]{0,63}@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,24}"""
+    private const val BODY = "(?:body|text|message|saying)"
+    private val anotherBody = pattern("""(?:^| )$BODY \S""")
     private val email = pattern(
-        "(?:(?:draft|compose|write) (?:an? )?)?e-?mail (?:to )?($ADDRESS),? (?:with )?(?:the )?subject ($QUOTE|.+?),? (?:and )?(?:body|text|message|saying) ($QUOTE|.+)"
+        "(?:(?:draft|compose|write) (?:an? )?)?e-?mail (?:to )?($ADDRESS),? (?:with )?(?:the )?subject ($QUOTE|.+?)(,? (?:and )?)$BODY ($QUOTE|.+)"
     )
     private val contact = pattern("(?:(?:add|create) (?:a )?(?:new )?|new )contact(?: (?:called |named )?([\\p{L}'-]+(?: [\\p{L}'-]+){0,2}?)(?: (?:with (?:phone )?number )?(\\+?[0-9]{7,15}))?)?")
     private val quoted = pattern(QUOTE)
@@ -44,7 +49,20 @@ object ReflexApps {
         return words(title) != null && words(name) != null && !notMusic.containsMatchIn(title)
     }
 
-    internal fun read(text: String): Step? {
+    // A single apostrophe inside a place name is data. Unpaired quotes
+    // or words beyond the closing quote do not define one destination.
+    private val strayQuote = Regex("""‘|(?<!\p{L})['’]|['’](?!\p{L})""")
+
+    private fun destination(raw: String): String? {
+        val single = raw.startsWith('\'') && raw.endsWith('\'') || raw.startsWith('‘') && raw.endsWith('’')
+        if (single && raw.length > 2) {
+            return raw.drop(1).dropLast(1).takeIf { it.isNotBlank() && !strayQuote.containsMatchIn(it) && it.none { c -> c in "\"“”" } }
+        }
+        if (!quoted.matches(raw) && strayQuote.containsMatchIn(raw)) return null
+        return words(raw)
+    }
+
+    internal fun read(text: String, mapText: String = text): Step? {
         if (hidden.containsMatchIn(text)) return null
         if (camera.matches(text)) return app("photo")
         if (video.matches(text)) return app("video")
@@ -56,21 +74,30 @@ object ReflexApps {
             if (query.length > 120) return null
             return app("play", "query" to query, "player" to player.lowercase().replace("you tube", "youtube"))
         }
-        place.matchEntire(text)?.let {
-            val query = words(it.groupValues[1]) ?: return null
-            return Step("do" to "go", "url" to (ReflexPlaces.search("search Maps for \"$query\"") ?: return null))
-        }
-        route.matchEntire(text)?.let {
+        if (hidden.containsMatchIn(mapText)) return null
+        route.matchEntire(mapText)?.let {
             val (mode, raw) = it.destructured
-            if (!quoted.matches(raw) && (qualifier.containsMatchIn(raw) || routeLimit.containsMatchIn(raw) ||
-                    takingTransit.containsMatchIn(raw))) return null
+            val name = destination(raw) ?: return null
+            if (name == raw) {
+                if (routeLimit.containsMatchIn(raw) || takingTransit.containsMatchIn(raw)) return null
+                // Keep explicit map searches for destinations like "the museum in Paris".
+                // A qualifier cannot be safely interpreted as a navigation option.
+                if (qualifier.containsMatchIn(raw)) {
+                    if (place.matches(text)) return@let
+                    return null
+                }
+            }
             val how = when (mode.ifBlank { text.substringBefore(' ') }.lowercase()) {
                 "walking", "walk" -> "walk"
                 "cycling", "bike" -> "bike"
                 "transit" -> "transit"
                 else -> "drive"
             }
-            return Step("do" to "navigate", "to" to (words(raw) ?: return null), "how" to how)
+            return Step("do" to "navigate", "to" to name, "how" to how)
+        }
+        place.matchEntire(mapText)?.let {
+            val query = destination(it.groupValues[1]) ?: return null
+            return Step("do" to "go", "url" to (ReflexPlaces.search("search Maps for \"$query\"") ?: return null))
         }
         val search = text.replaceFirst(inside, "search in ")
         (browser.matchEntire(search) ?: inBrowser.matchEntire(search))?.let {
@@ -80,8 +107,10 @@ object ReflexApps {
         }
         if (text != search) return Step("do" to "go", "url" to (ReflexPlaces.search(search) ?: return null))
         email.matchEntire(text)?.let {
-            val (address, subject, body) = it.destructured
+            val (address, subject, separator, body) = it.destructured
             if (".@" in address) return null
+            // "Report body language body Hello" has two possible splits. A comma, "and" or quotes fixes the boundary.
+            if (separator == " " && !quoted.matches(subject) && !quoted.matches(body) && anotherBody.containsMatchIn(body)) return null
             return app("email", "to" to address, "subject" to (words(subject) ?: return null), "text" to (words(body) ?: return null))
         }
         contact.matchEntire(text)?.let {
@@ -107,7 +136,9 @@ object ReflexApps {
         return when (step.string("kind")) {
             "email" -> "Open an email draft to “" + step.string("to") + "”?\nSubject: " +
                 step.string("subject") + "\n" + step.string("text")
-            "contact" -> step.string("name")?.let { "Give Contacts these details?\n$it " + step.string("number").orEmpty() }
+            "contact" -> listOfNotNull(step.string("name"), step.string("number"))
+                .filter(String::isNotBlank).takeIf { it.isNotEmpty() }
+                ?.let { "Give Contacts these details?\n" + it.joinToString(" ") }
             else -> null
         }
     }

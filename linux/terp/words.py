@@ -116,12 +116,18 @@ def _fits(said: tuple, question: str) -> bool:
     return all(not deed & set(said) or deed & about for deed in _DEEDS)
 
 
+# Inspect punctuation before words() strips it, including on multilingual replies.
+_QUESTION_MARK = re.compile(r"[?？﹖¿؟;՞፧⁇⁈⁉‽⸮❓❔︖]")
+_QUOTE = re.compile(r"""(?<!\w)['‘’]|['‘’](?!\w)|["“”«»‹›「」『』]""")
+
+
 def verdict(text: str, question: str = "") -> str | None:
     """"yes" for a clear yes to this question, "no" for a clear no, None for anything else."""
     all_ = words(text)
     if not all_ or len(text) > 400 or _DOUBTS.match(" ".join(all_)):
         return None
-    if "?" in text or _NOT_NO.match(" ".join(all_)):        # "why not" is no clear yes, and no "no" either
+    marks = unicodedata.normalize("NFKC", text)  # fullwidth quotes and ellipses, before words() loses them
+    if _QUESTION_MARK.search(text) or _QUOTE.search(marks) or ".." in marks or _NOT_NO.match(" ".join(all_)):
         return None
     said = tuple(w for w in all_ if w not in FILLER)
     if not said:
@@ -192,22 +198,24 @@ def is_goodbye(text: str) -> bool:
 
 # ---- when is a sentence over ----
 
-_HALF = re.compile(r"(?i)(?:\.\.+|…)\W*$|\b(?:and|or|but|so|because|then|to|the|a|an|some|of|with|for|like|um|uh)\W*$")
+_HALF = re.compile(r"(?i)(?:\.\.+|…)\W*$|\b(?:and|or|but|so|because|then|to|the|a|an|some|of|with|for|like|um+|uh+|uhm+|hm+|erm)\W*$")
 _WISH = re.compile(r"(?i)^\W*i(?:['’]d like| want| need| would like)\b")
 _TELLING = re.compile(r"(?i)^\W*(?:(?:so|well|okay|ok|and|hey|um|also|but)\W+)*(?:i|i['’]m|i['’]ve|i['’]ll|we|we['’]re|we['’]ve|my|our|there['’]s|there|it|it['’]s|he|she|they|this|that|the|actually|basically)\b")
 _INTRO = r"(?:hey|ok|okay|please|terp ?pilot|terp|and|then|now|so|just)"
 _FRAME = r"(?:(?:can|could|would|will) you|are you able to|would you mind|i (?:want|need) you(?: to)?|how about)"
 _STARTER = re.compile(rf"(?:{_INTRO} )*{_FRAME}(?: (?:please|just))*")
-_QUOTE = re.compile(r"""['‘’"“”«»「」『』]""")
+_PAUSED_LEAD = re.compile(r"^(?:let me|(?:i|we|you|they) should|(?:what|how|why|when|where|who|which) (?:is|are|was|were|do|does|did))$")
 _RESTART = re.compile(rf"^(?:{_INTRO} )*(?:{_FRAME}|are you (?:still )?there$|what|who|which|where|when|why|how|do not|don't|no|yes|wait|actually|instead|sorry|i mean(?:t)?|stop|cancel|type|write)\b")
-_BEFORE_VERB = rf"(?:(?:{_INTRO}|{_FRAME}|i want to|let's) )*"
+_BEFORE_VERB = rf"(?:(?:{_INTRO}|{_FRAME}|i want to|i need to|i(?:['’]d| would) like(?: you)? to|let me|let's|(?:i|we|you|they) should) )*"
 # Only an artist or reminder still missing. "Who is it by?" and "Play As Time Goes By" are complete.
-_MISSING = re.compile(_BEFORE_VERB + r"(?:play (?:a |an |the |some )?(?:song|songs|music|track|album|something) by|(?P<reminder>remind me (?:tomorrow|today|tonight)(?: to)?))")
+_MISSING = re.compile(_BEFORE_VERB + r"play (?:me |us )?(?:a |an |the |some )?(?:song|songs|music|track|album|something) by")
+_REMINDER = re.compile(_BEFORE_VERB + r"remind me (.+)")
 _LOOKUP = re.compile(_BEFORE_VERB + r"(?:find(?: me| us)?|locate|look (?:up|for)|search for|show me)\b")
 _LOOKUP_QUESTION = re.compile(rf"^(?:{_INTRO} )*(?:(?:is|are|was|were|does|did) |do (?:i|we|you|they|the|any)\b|"
                               r"(?:can|could|would|should|will|have|has) (?:i|we|you|they|he|she|it|that|this|there|the|a|an|any)\b)")
 _NEEDS_NOUN = re.compile(r"\b(?:(?:a|an|the) (?:specific|particular|certain|different|basic|simple)"
-                         r"|(?:instead of|rather than) (?:just )?doing (?:a|an|the))$")
+                         r"|(?:instead of|rather than) (?:just )?doing (?:a|an|the)"
+                         r"|(?P<comparison>\w+ than(?: (?:a|an|the))?))$")
 _POSTPONE = re.compile(r"\bbut not (?:(?:right |just )?now|today|tonight|this time|at the moment)(?: please| thanks)?$")
 # After an unfinished search these can begin a noun phrase. A standalone
 # Copy or an explicit change of mind still starts a separate request.
@@ -234,7 +242,12 @@ def settles(text: str) -> float:
 
 def starter(text: str) -> bool:
     """A lead-in without the request itself. A quote or a longer sentence isn't one."""
-    return bool(_STARTER.fullmatch(clean(text)) and not _QUOTE.search(text))
+    if re.fullmatch(r"i(?: (?:want|need|would like)|['’]d like)(?: you)?(?: to)?[ .,…!?:;]*", text.strip(), re.I):
+        return True
+    if _QUOTE.search(text):
+        return False
+    line = clean(text)
+    return bool(_STARTER.fullmatch(line) or _PAUSED_LEAD.fullmatch(line))
 
 
 def search_fragment(text: str) -> bool:
@@ -249,11 +262,21 @@ def search_fragment(text: str) -> bool:
     if lookup and line[lookup.end():] in ("", " a", " an", " the"):
         return True
     missing = _NEEDS_NOUN.search(line)
+    if lookup and not missing:
+        # A thinking sound after the comparison is still a pause. Keep
+        # the original transcript intact for the eventual request.
+        tail = line.split()
+        while tail and _HUMS.fullmatch(tail[-1]):
+            tail.pop()
+        missing = re.search(r"\b(?:instead of|rather than|versus|vs)(?: just(?: doing)?)?(?: (?:a|an|the))?$", " ".join(tail))
+        if missing and not any(w not in ("a", "an", "the") and not _HUMS.fullmatch(w)
+                               for w in words(line[lookup.end():missing.start()])):
+            return False
     if not missing or re.search(r"\b(?:named|called|titled) $", line[:missing.start()]):
         return False
     # A separate recognition can start mid-comparison. Don't treat the
     # content of another order (notably typing or reminders) as a search.
-    if lookup or not missing.start():
+    if lookup or (not missing.start() and not missing["comparison"]):
         return True
     comparison = re.search(r"\b(?:instead of|rather than) ", line)
     return bool(comparison and not (_ANEW.match(line) or _OTHER_ORDER.match(line) or _RESTART.match(line)))
@@ -261,13 +284,19 @@ def search_fragment(text: str) -> bool:
 
 def reminder_start(text: str) -> bool:
     """A dated reminder whose action is still missing, even after 'to'."""
-    m = _MISSING.fullmatch(clean(text))
-    return bool(m and m["reminder"] and not _QUOTE.search(text))
+    m = _REMINDER.fullmatch(clean(text))
+    if not m or _QUOTE.search(text):
+        return False
+    # Consume the entire schedule. Once there is a subject the reminder
+    # is complete, and an unrelated next command must stay separate.
+    from . import when
+    schedule = m[1].removesuffix(" to")
+    return bool(when.read(schedule) or when.IN_SPAN.fullmatch(when.dashed(schedule)))
 
 
 def waiting_for_more(text: str) -> bool:
     """A lead-in or a request still waiting for its subject, even after a full stop."""
-    return starter(text) or search_fragment(text) or bool(_MISSING.fullmatch(clean(text)) and not _QUOTE.search(text))
+    return starter(text) or search_fragment(text) or reminder_start(text) or bool(_MISSING.fullmatch(clean(text)) and not _QUOTE.search(text))
 
 
 def continuable(text: str) -> bool:
@@ -325,7 +354,7 @@ def whole(begun: str, rest: str) -> str:
             return rest
         # A future action can sound like an answer ("send it") or a new
         # command ("please type hello"). Never hand it to the quick path.
-        reminder = bool(missing and missing["reminder"])
+        reminder = reminder_start(begun)
         if reminder:
             link = " " if before.endswith(" to") else " to "
             action = re.sub(r"^(?:(?:please|just) )+", "", after)
@@ -334,12 +363,20 @@ def whole(begun: str, rest: str) -> str:
             verb, _, tail = action.partition(" ")
             if verb in ("stop", "cancel"):
                 # "Stop. Open Files" is separate, "Stop at the next stop." isn't.
-                if not tail or re.match(r"(?i)\s*(?:(?:please|just)\W+)*(?:stop|cancel)\s*[,.;:!?…–—]", rest):
+                if not tail or re.match(r"(?i)\s*(?:(?:please|just)\W+)*(?:stop|cancel)(?:\s+(?:that|it|this))?\s*[,.;:!?…–—]", rest):
                     return rest
             if verb in _REMINDER_ACTIONS:
                 return first + link + rest.strip()
         # A separate yes/no question starts over. Keep noun phrases such
         # as "can opener" and quoted search strings above intact.
+        if lookup or missing:
+            # A speaker can hesitate more than once before switching tasks.
+            # Inspect only the lead here. Keep rest intact for literal text.
+            parts = after.split()
+            for i, part in enumerate(parts):
+                if part not in ("well", "oh") and not _HUMS.fullmatch(part):
+                    after = " ".join(parts[i:])
+                    break
         if lookup and _LOOKUP_QUESTION.match(after):
             return rest
         # "But not now" postpones the search unless it qualifies a schedule
@@ -352,7 +389,9 @@ def whole(begun: str, rest: str) -> str:
             # "GPU with no fan" qualifies a subject. "Thanks, but not now"
             # has no subject and still ends the search. Don't turn the first
             # two words of a longer title into a positive answer.
-            lead, *qualifier = re.split(r"(?i)\s+(?:instead\s+of|rather\s+than|that(?:['’]s)?|which|with|but\s+not)\s+", rest.strip(), maxsplit=1)
+            # The recognizer can also end this segment right after "instead of".
+            lead, *qualifier = re.split(r"(?i)\s+(?:instead\s+of(?:\s+|[.?!,…]*$)|(?:rather\s+than|that(?:['’]s)?|which|with|but\s+not)\s+)",
+                                        rest.strip(), maxsplit=1)
             # A title like "All Right Now" can consist entirely of words
             # common in replies. Only a conversational lead lacks a subject.
             if qualifier and set(words(lead)) - FILLER - {"ok", "okay", "alright", "sure", "fine"}:
@@ -368,7 +407,7 @@ def whole(begun: str, rest: str) -> str:
         # new instruction such as "Actually, search for ..." already won above.
         if modifier and (after == "search" or re.search(r"\bdoing (?:a|the) \w+$", before) and after.startswith("search ")):
             return first + " " + rest.strip()
-        if (missing or lookup) and (_ANEW.match(after) or _OTHER_ORDER.match(after)):
+        if (missing or reminder or lookup) and (_ANEW.match(after) or _OTHER_ORDER.match(after)):
             return first + link + rest.strip() if reminder else rest
         if _HUMS.fullmatch(after):
             return begun
@@ -377,10 +416,12 @@ def whole(begun: str, rest: str) -> str:
             # verbs, only supply "to" if that makes a local reminder parse.
             from . import when
             if mode(rest) or (not before.endswith(" to") and not when.asked(before + " " + after)
-                              and when.asked(before + " to " + after)):
+                              and (when.asked(before + " to " + after) or when.clock(before + " to " + after))):
                 return first + link + rest.strip()
         # Supply a missing "to" only before an action, never before a literal or an answer.
-        link = " to " if re.search(r"\bi (?:want|need) you$", before) and _ANEW.match(after) else " "
+        bare = re.fullmatch(r"i(?: (?:want|need|would like)|['’]d like)", before)
+        wish = re.search(r"\bi (?:want|need) you$", before) or (bare and not re.match(r"open source\b", after))
+        link = " to " if wish and _ANEW.match(after) else " "
         return first + link + rest.strip()
     if typing_start(begun):
         # "Type" ... "Close the window" is text, even during a preview.
@@ -396,12 +437,30 @@ def whole(begun: str, rest: str) -> str:
 # ---- does it ask for an answer, is there more to do ----
 
 _POLITE = re.compile(r"(?i)^\W*(?:(?:hey|terp|ok|okay|and|so)\W+)*(?:can|could|would|will) you\b")
+_FOREIGN_POLITE = re.compile(r"(?i)\W*(?:kannst|könntest|puedes|podrías|peux|pourrais|você pode|pode|podes|puoi|potresti)\b")
 _ASKS = re.compile(r"(?i)\b(?:tell (?:me|us)|what|what['’]s|which|who|who['’]s|when|where|why|how|read|explain|summari[sz]e|sum up|short version|tldr|describe|check|is there|are there|do i|did|let me know|find out|look up|count)\b")
+
+
+def bare_question(text: str) -> bool:
+    return bool(_QUESTION_MARK.search(text) and not _POLITE.search(text) and not _FOREIGN_POLITE.match(text))
+
+
+def mentioned(text: str) -> str:
+    """The words inside a whole quote, bare question or trailing hesitation, before shortcut matching loses the marks."""
+    phrase = unicodedata.normalize("NFKC", _QUESTION_MARK.sub(" ", text)).strip()
+    # Politeness around a mention is not an order. Leave verbs outside
+    # the quotes intact: Type "Continue?" still contains literal data.
+    phrase = re.sub(r"(?i)(?:,?\s+)(?:please|thanks|thank you)[.!]*$", "", phrase)
+    if quoted := re.fullmatch(r"""(?is)(?:(?:ok|okay|please|hey|terp),?\s+)*["'“‘«‹「『](.+)["'”’»›」』][.!]*""", phrase):
+        phrase = quoted[1].strip()
+    if phrase.rstrip("!").endswith(".."):
+        return phrase.rstrip(".!").rstrip()
+    return phrase if quoted or bare_question(text) else ""
 
 
 def wants_words(text: str) -> bool:
     """Is part of the request something to be told, or only something to be done?"""
-    return "?" in text and not _POLITE.search(text) or bool(_ASKS.search(text))
+    return bare_question(text) or bool(_ASKS.search(text))
 
 
 _MORE = re.compile(r"(?i)(?:\b(?:and|then)\b|,)(?: (?:and|then|also|please|just|there|in it|can you|could you))* (?:draw|sketch|paint|write|type|jot|put|add|make|create|set|start|play|pause|search|find|look|go|open|close|click|press|scroll|read|tell|show|"
@@ -444,7 +503,8 @@ def wants_edit(text: str) -> bool:
 
 
 def edits_here(text: str) -> bool:
-    return wants_edit(text) and bool(re.search(r"(?i)\b(?:here|this (?:form|record|field|box|window|document|note))\b", text))
+    return wants_edit(text) and bool(re.search(
+        r"(?i)\b(?:here|this (?:form|record|field|box|window|document|note)|(?:the|my) (?:open|current) form)\b", text))
 
 
 # ---- the control of that name ----
@@ -636,7 +696,7 @@ def _tongue(code: str) -> _Tongue:
 @functools.lru_cache(256)
 def english(text: str, lang: str = "any") -> str | None:
     """The English command for a short one in another language, or None. "any": it has to mean the same in every language that knows it."""
-    if lang == "en" or not text or len(text) > 160 or "?" in text and not re.match(r"(?i)\W*(?:kannst|könntest|puedes|podrías|peux|pourrais|você pode|pode|podes|puoi|potresti)\b", text):
+    if lang == "en" or not text or len(text) > 160 or _QUESTION_MARK.search(text) and not _FOREIGN_POLITE.match(text):
         return None
     if lang in tongues.ALL:
         return _tongue(lang).english(text) or None

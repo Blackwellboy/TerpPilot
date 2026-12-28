@@ -6,6 +6,26 @@ import org.junit.Test
 class GateGapsTest {
     private val click = Step("do" to "click", "id" to 1)
 
+    @Test fun `maps cannot swap street and unit numbers or borrow an earlier request`() {
+        val phone = FakePhone()
+        val request = "navigate to 12 Main Street Unit 34"
+        val action = (Reflexes.read(request, phone, emptyList()) as Move.Do).steps.single()
+        assertEquals("navigate", action.act)
+        assertNull(Gate.risk(action, phone, spoken = request))
+        assertNotNull(Gate.risk(action, phone, spoken = "navigate to 34 Main Street Unit 12"))
+        assertNotNull(Gate.risk(action, phone, spoken = "$request\nnavigate to Main Plaza"))
+        assertTrue(Gate.grave(action)?.contains("12 Main Street Unit 34") == true)
+    }
+
+    @Test fun `ordinary map requests stay quick with spacing and apostrophe normalization`() {
+        val phone = FakePhone()
+        for (request in listOf("navigate to King’s   Cross", "navigate to ‘King’s  Cross’", "walk home")) {
+            val action = (Reflexes.read(request, phone, emptyList()) as Move.Do).steps.single()
+            assertEquals("navigate", action.act)
+            assertNull(request, Gate.risk(action, phone, spoken = request))
+        }
+    }
+
     @Test fun `a long query the user did not give needs a yes`() {
         val phone = FakePhone(listOf(Row(1, Kind.FIELD, "Search")))
         val step = Step("do" to "set", "id" to 1, "value" to "show me where the old green bridge stood")

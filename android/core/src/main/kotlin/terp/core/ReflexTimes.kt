@@ -7,9 +7,9 @@ internal object ReflexTimes {
     private const val LABEL = "(?: (?:for|called|named|labelled|labeled) (?:the |my )?([a-z]+(?: [a-z]+)?))?"
     private val timer = Regex(BEGIN + "timer (?:for |of |to )?(.+?)" + LABEL)
     private val lasting = Regex(BEGIN + "(.+?) timer" + LABEL)
-    private val named = Regex("(?:set|start|create) (?:a |the |my )?([a-z]+(?: [a-z]+)?) timer for (.+)")
+    private val named = Regex("(?:set|start|create) (?:an? (?!minute |hour |second )|the |my )?([a-z]+(?: [a-z]+)?) timer for (.+)")
     private val cancel = Regex("(?:cancel|stop) (?:the |my )?([a-z]+(?: [a-z]+)?) timer")
-    private val alarm = Regex("(?:$BEGIN(?:alarm|alarm clock) (?:for |at )?|wake me (?:up )?(?:at |by )?)(.+?)$LABEL")
+    private val alarm = Regex("(?:${BEGIN}alarm(?: clock)? (?:for |at )?|wake me (?:up )?(?:at |by )?)(.+?)$LABEL")
     private val unclear = Regex("""\b(?:an?|the|my|all|timers?|alarms?|seconds?|minutes?|hours?|secs?|mins?|hrs?|at|in|for|to|from|on|then|or|and|but|not|don't|never|if|when|after|before|every|tomorrow|today|tonight|later|instead|please|now)\b""")
 
     // An alarm step only carries a time and a label. A weekday cannot be
@@ -23,7 +23,13 @@ internal object ReflexTimes {
             """(?:thir|four|fif|six|seven|eigh|nine)teenth|twentieth|thirtieth)\b"""
     )
 
+    private val forTimeOfDayLabel = Regex(""" for (?:the |my )?(?:(?:this|that) )?(?:morning|afternoon|evening|night)$""")
+
+    private val forRecurrence = Regex(""" for (?:the |my )?(?:hourly|nightly|biweekly|fortnightly|quarterly|annually|biannually|recurring|repeating|everyday)$""")
+
     fun read(text: String): Step? {
+        // “For this evening” can be a schedule. “Named evening” is a label.
+        if (forTimeOfDayLabel.containsMatchIn(text) || forRecurrence.containsMatchIn(text)) return null
         if ("alarm" in text || text.startsWith("wake me ")) {
             val m = alarm.matchEntire(text) ?: return null
             val label = m.groupValues[2]
@@ -102,19 +108,30 @@ internal object ReflexTimes {
     private val past = Regex("(?:a )?(quarter|half|ten|twenty|five) (past|to) (.+)")
 
     private fun clock(text: String): String? {
-        if (text == "noon" || text == "midday") return "12:00"
-        if (text == "midnight") return "00:00"
+        when (text) {
+            "noon", "midday", "12 noon", "12 midday", "twelve noon", "twelve midday", "12:00 noon", "12:00 midday" -> return "12:00"
+            "midnight", "12 midnight", "twelve midnight", "12:00 midnight" -> return "00:00"
+        }
         val period = suffix.find(text)?.groupValues?.get(1)
         val time = text.replace(suffix, "").removeSuffix(" o'clock")
         val digits = digital.matchEntire(time)
         val offset = past.matchEntire(time)
         var hour: Int
         val minute: Int
+        var named = false
         if (digits != null) {
             hour = digits.groupValues[1].toInt()
             minute = digits.groupValues[2].toInt()
         } else if (offset != null) {
-            hour = spokenInt(offset.groupValues[3]) ?: return null
+            val hourName = offset.groupValues[3]
+            val namedHour = when (hourName) {
+                "noon", "midday" -> 12
+                "midnight" -> 0
+                else -> null
+            }
+            if (namedHour != null && period != null) return null
+            named = namedHour != null
+            hour = namedHour ?: spokenInt(hourName) ?: return null
             val amount = when (val value = offset.groupValues[1]) {
                 "quarter" -> 15
                 "half" -> 30
@@ -138,7 +155,7 @@ internal object ReflexTimes {
             if (hour !in 1..12) return null
             val morning = period.startsWith('a') || period == "in the morning"
             hour = hour % 12 + if (morning) 0 else 12
-        } else if (hour !in 0..23 || (digits == null && hour in 1..12)) {
+        } else if (hour !in 0..23 || (!named && digits == null && hour in 1..12)) {
             // "At seven" without a period is ambiguous. A digital clock can give a 24-hour time.
             return null
         }

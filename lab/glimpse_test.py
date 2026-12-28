@@ -56,14 +56,18 @@ for ms in range(5, 200, 7):
     b, gone = Box(0), [None]
     rect = types.SimpleNamespace(left=0, right=9, top=0, bottom=9); cross = types.SimpleNamespace(CurrentBoundingRectangle=rect, CurrentClassName="TabCloseButton"); el = types.SimpleNamespace(FindAll=lambda *a: types.SimpleNamespace(Length=1, GetElement=lambda i: cross))
     page.client = lambda: types.SimpleNamespace(CreatePropertyCondition=lambda *a: None)
-    b.tap = lambda *a, ms=ms: gone.__setitem__(0, clock[0] + ms / 1000)
+    def press(*a, stay=None, ms=ms):
+        if stay: stay()
+        gone[0] = clock[0] + ms / 1000
+    b.tap = press
     page.tabs = lambda hwnd: [dict(id=1, selected=True, el=el)] * (gone[0] is None or clock[0] < gone[0]) + [dict(id=2, selected=False, el=el)]
     b.close_tab(); waits.append(clock[0] - gone[0])
 check("close_tab: seen soon after it is gone, not before", -1e-6 < min(waits) and max(waits) < .0101, f"mean {1000 * sum(waits) / len(waits):.1f} ms")
 page.tabs = lambda hwnd: [dict(id=1, selected=True, el=el), dict(id=2, selected=False, el=el)]
 try: b.close_tab(); check("a tab that stays is not called closed", False)
 except Stop as e: check("a tab that stays is not called closed", "still open" in str(e))
-blink = iter([0, 1]); page.tabs = lambda hwnd: [dict(id=1, selected=True, el=el), dict(id=2, selected=False, el=el)] if next(blink, 0) != 1 else []
+gone[0] = None
+blink = iter([1]); page.tabs = lambda hwnd: [dict(id=1, selected=True, el=el), dict(id=2, selected=False, el=el)] if gone[0] is None or next(blink, 0) != 1 else []
 try: b.close_tab(); check("tabs that cannot be read for a moment are not a tab that closed", False)
 except Stop as e: check("tabs that cannot be read for a moment are not a tab that closed", "still open" in str(e))
 print(f"{n - bad}/{n}"); sys.exit(bool(bad))

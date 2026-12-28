@@ -2,18 +2,21 @@
 
 TerpPilot for Mac has no account and no statistics. Its makers get nothing. You choose whether to use a speech server, a model on another computer or other services.
 
-Ask it any time: **"What leaves this Mac?"** and **"What do you have on me?"**
+Ask **“What leaves this Mac?”** for a summary of your planner and speech settings. Check the table below for live voice, helpers and connected tools. **“What do you have on me?”** counts selected kinds of saved data.
 
 ## What leaves the Mac, and to whom
 
 | What | When | To |
 |---|---|---|
-| Your voice | Apple transcribes it on your Mac by default. If you turn on a speech server, it receives speech during calls. Listening for “Hey Terp” and for answers to approval prompts always runs on this Mac. | the speech server you chose, if enabled |
-| Text of spoken replies, reminders and anything you ask Terp to read aloud, including text from windows | when you enable a reply server, even if you use Apple for transcription and planning. Reading a helper's answer aloud can send its text even with **Answer out loud** off. Your Mac speaks approval prompts, their results, private readings omitted from history and Mac voice previews locally. | the reply server you chose under Spoken replies |
+| Your voice | Apple transcribes on this Mac by default. A custom recognition server can receive call audio. Listening for “Hey Terp” and spoken approval answers stays on this Mac. | the recognition server you chose, if enabled |
+| Live call audio and, when spoken replies are on, reply text that can include words from your windows | When a **ChatGPT live** mic call connects, even with spoken replies off. The Talk shortcut uses Apple recognition. Approving an action during a live call requires a click. Testing the connection opens a brief session with the mic off. | OpenAI through ChatGPT for Mac |
+| Text of spoken replies, reminders and anything you ask Terp to read aloud, including text from windows | when you enable a reply server, even if you use Apple for transcription and planning. Reading a helper's answer aloud can send its text even with **Answer out loud** off. Your Mac speaks approval prompts, their results, private readings omitted from history and Mac voice previews locally. | the reply server you choose, including Grok if you select **Grok replies** and supply its separate key |
 | What you ask, the last eight lines of the talk, the text of the window in front, the titles of your other windows, what you had it remember, timers, alarms, and the names of your routines, lists, snippets and layouts | with every request that is more than a short command | the brain you chose |
 | What a step found: the clipboard, a passage of a document, your calendar, words in a picture, what a command printed | only when that brain asked for the step, to answer you | the brain you chose |
 | Pictures of windows | when a request needs one, and only if you switched them on | the brain you chose, if it can see |
-| The task of a helper, and the window if you say "this" | when you give a helper a task | the brain you chose, or the assistant you named. With Claude, ChatGPT and Gemini it can search the web |
+| Your task and any attached window text | When you ask a helper. Attaching window text disables web search. Comparing replies shares excerpts from other answers with the first named helper that answered. | the selected planner or the assistants you named |
+| MCP tool and parameter names, the arguments you approve and the tool result | Enabling tools can expose their names and parameter names to the planner before a call. Each call requires a click. | the selected server receives the displayed arguments and the planner can receive the result |
+| Local skills | After a separate click to share up to three matching names or one guide and its instructions | the displayed planner |
 | The name of a town, then its place on the map | when you ask for the weather | Open-Meteo.com |
 | Names of programs | when you ask to install, update or look for updates | Homebrew, by its own program. It may also reach the makers' download pages |
 | Nothing about you, only the question | when you ask for a new version of TerpPilot | api.github.com |
@@ -23,7 +26,7 @@ Ask it any time: **"What leaves this Mac?"** and **"What do you have on me?"**
 
 **The brain you chose** is: nobody with Apple's model, OpenAI with ChatGPT, Anthropic with Claude Code or a Claude key, Google with Gemini, or the server whose address you typed. What they keep is up to them and to your settings there.
 
-- A model of your own without a key gets the window's text as soon as the microphone opens, so that it can answer sooner.
+- A server on this Mac or your local network without a key can receive the front window's text and selection as soon as listening starts, even before you finish a request.
 - Antigravity (Gemini) writes its conversations to your disk. TerpPilot deletes the ones it opened when they are over.
 - The speech recognition may download a language from Apple once.
 - While the switch for other programs is on, a program you let in can read your windows through TerpPilot. What it does with that is its own business.
@@ -41,7 +44,10 @@ Plain files in `~/Library/Application Support/TerpPilot`. Only your user can ope
 | File | What is in it | "Delete everything you have on me" |
 |---|---|---|
 | `history.json` | the last 500 requests, the answers, the steps, the app in front | deletes it |
-| `helpers.json` | the last 40 tasks of helpers and their answers. Never the window | deletes it |
+| `helpers.json` | the last 40 tasks and answers. Tasks, follow-up notes and answers can quote the window. The separate window snapshot stays in memory | deletes it |
+| `mcp.json` | local tool server configuration | deletes it |
+| `pending-creates.json` | local tags for the site and page, resource type, an ID and a key to compute the tags. No form text or approval | deletes it, including the warning against trying an unconfirmed Create again |
+| `Skills/` | local skill guides | stays |
 | `memory.json` | what you had it remember | deletes it |
 | `lists.json`, `pins.json` | your lists, and notes that wait for a name | deletes it |
 | `snippets.json` | your snippets, as plain text | deletes it |
@@ -53,7 +59,7 @@ Plain files in `~/Library/Application Support/TerpPilot`. Only your user can ope
 | `music.json`, `download.json`, `space-open.json`, `space-moves.json` | a playlist it made, the download it waits for, folders it may look in, where sorted downloads were | deletes it |
 | `agents.txt` | what other programs asked for. Not what was on the screen | deletes it |
 | `NAME.unreadable.json` | a damaged copy of one of these | deletes it |
-| `settings.json`, `private.json` | the settings, and the apps and sites to stay out of | stays |
+| `settings.json`, `private.json` | settings including custom dictation words and replacements, and apps and sites to stay out of | stays |
 | `antigravity/` | rules for Gemini, and the numbers of conversations still to be deleted | stays |
 | the Keychain | your keys | stays |
 
@@ -63,10 +69,13 @@ What was selected in Finder, your calendar, Notes and Reminders are Apple's, and
 
 | Say | What happens |
 |---|---|
-| "What do you have on me?" | It counts what it keeps |
-| "Forget what I just said" | The last request goes out of the history |
-| "Forget the last ten minutes", "forget everything from today" | The requests from then go, and helpers begun since then |
-| "Delete everything you have on me" | It names what goes and what stays, and asks. There is no way back, and nothing goes to the Trash |
+| "What do you have on me?" | Counts selected kinds of saved data. This leaves the conversation intact. |
+| "Forget what I just said" | Removes the last request from history. It also removes helper tasks started from two seconds before that request onward, even unrelated ones. |
+| "Forget the last ten minutes", "forget everything from today" | Removes requests and helper tasks from that time period. |
+| "Delete everything you have on me" | Asks before deleting the files marked above. Nothing goes to the Trash. Before trying an earlier Create again, check the site for its result. Deleting the warning does not cancel the original request. |
 
-After each of these the brain also starts with an empty talk. Notes, lists and timers have no part in the first three: say "delete my shopping list" for those. The request to forget is itself written into the history.
+If you say a **Forget** command directly, Terp acts immediately. If the planner proposes it, Terp asks first. Forgetting part of your history leaves saved notes, lists and timers alone.
+
+When Terp removes helper tasks, it stops any that are still running. Forgetting or deleting clears the previous conversation. The deletion request itself appears in history. Terp can recreate files such as an empty helper list.
+
 What already went to a brain cannot be called back from here.

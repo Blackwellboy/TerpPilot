@@ -45,7 +45,9 @@ asked = False           # a question of ours is open. The language stays what it
 SURE = .8               # how certain the ears have to be before the language changes
 PACKED = "\u0e01-\u0e30\u0e32\u0e33\u0e40-\u0e46\u3005-\u3007\u3041-\u3096\u309d-\u309f\u30a1-\u30fa\u30fc-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"         # Thai, Japanese, Chinese: no space stands between the words there
 ENDS = re.compile(rf"(?<=[.!?\u2026])(?:\s+|(?=[{PACKED}]))")
-QUESTION = re.compile(r"[?¿\uff1f]")
+# A question never grants permission. Include interrobangs and ornament
+# forms before clean() can turn a questioning "yes" into plain "yes".
+QUESTION = re.compile(r"[?¿\u037e\u055e\u061f\u1367\u1945\u203d\u2047-\u2049\u2753\u2754\u2cfa\u2cfb\u2e18\u2e2e\u2e54\ua60f\ua6f7\ufe16\ufe56\uff1f\U00011143\U0001e95f\U0001f679-\U0001f67b\U0001fbc4]")
 NAME = r"terp?[ -]?pilot|terp"          # its own name, however the ears write it
 
 
@@ -135,7 +137,8 @@ def flat(text):
 
 def tidy(text):
     """One way to write what can be written in several."""
-    text = unicodedata.normalize("NFC", text).translate(MARKED)
+    # NFC folds the Greek question mark into an ordinary semicolon.
+    text = unicodedata.normalize("NFC", text.replace("\u037e", "?")).translate(MARKED)
     return text if text.isascii() else re.sub(r"(?<=[\u0370-\u03ff\u1f00-\u1fff]);", "?", text)         # a Greek question ends with that
 
 
@@ -538,7 +541,7 @@ class Clock:
         self.part = {p: k for k in ("am", "pm", "evening") for p in some(d[k])}
         self.numbers, word = numbers, dict(h=either(w for w, n in numbers.items() if n < 24), m=either(w for w, n in numbers.items() if n < 60))
         self.first = re.compile(rf"({either([*self.days, *self.part])})(?: |$)")
-        self.loose = re.compile(rf"(?:^| )(?:\d\d?|{word}) (?:\d\d?|{word})$")
+        self.loose = re.compile(rf"(?:^| )(?:\d\d?|{word['h']}) (?:\d\d?|{word['m']})$")
         self.at = re.compile(rf"(?:{'|'.join(re.escape(x) for x in sorted(some(d['at']), key=len, reverse=True))})(?: |(?<=')|$)")
         self.clocks = [(re.compile(self.rule(p, word) + r"(?: |$)"), plus)
                        for plus, p in sorted(((k, p) for k, ps in d["clock"].items() for p in ps), key=lambda x: -len(x[1]))]

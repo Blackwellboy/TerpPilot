@@ -154,6 +154,20 @@ private final class OutsideHall: @unchecked Sendable {
         #expect(h.told.contains("claude looks at your windows")); #expect(h.log.contains { $0.contains("let in") })
         #expect(await r.call(.look(window: 2, find: ""), id: .number(3), from: a, line: 1) == Outside.Reply("That is private, so I stay out of it.", bad: true))
     }
+    @Test(arguments: ["denied", "locked", "busy"])
+    func refusedArgumentsStayOutOfTheAgentLog(_ reason: String) async {
+        let h = OutsideHall(), r = desk(h)
+        if reason == "locked" { h.why = "the Mac is locked" }
+        else { h.yes = reason == "busy" ? nil : false }
+        let secret = "private fixture phrase"
+        let task = await r.call(.ask(secret), id: .number(1), from: a, line: 1)
+        let find = await r.call(.look(window: 1, find: secret), id: .number(2), from: a, line: 1)
+        #expect(task.bad && find.bad && h.ran.isEmpty)
+        let log = h.on { h.log.joined(separator: "\n") }
+        #expect(log.contains("ask_terp") && log.contains("look") && log.contains("claude"))
+        #expect(!log.contains(secret))
+    }
+
     @Test func aNoIsANo() async {
         let h = OutsideHall(), r = desk(h); h.yes = false
         for _ in 0..<3 { let x = await r.call(.ask("open Notes"), id: .number(1), from: a, line: 1); #expect(x.bad) }
@@ -167,7 +181,23 @@ private final class OutsideHall: @unchecked Sendable {
         #expect(!x.bad && x.text.hasPrefix("Done. Fine")); #expect(h.ran == ["open Notes"])
         #expect(await r.call(.status(wait: 0), id: .number(2), from: a, line: 1) == x)
         #expect(await r.call(.status(wait: 0), id: .number(2), from: b, line: 2).text.contains("no goal"))
-        #expect(h.log.filter { $0.contains("open Notes") }.count == 2)
+        let jobs = h.log.filter { $0.contains("ask_terp") }
+        #expect(jobs.count == 2)
+        #expect(jobs.first?.hasSuffix("ask_terp  requested") == true)
+        #expect(jobs.last?.contains("open Notes") == true && jobs.last?.hasSuffix("ended: done") == true)
+    }
+    @Test func alreadyAdmittedButBusyDoesNotWriteTheGoal() async throws {
+        let h = OutsideHall(), store = temporary(), book = Reception.Book(store)
+        var house = h.house
+        house.run = { _, _ in nil }
+        house.log = { book.add($0) }
+        let r = Reception(house, patience: 3)
+        #expect(await !r.call(.windows, id: .number(1), from: a, line: 1).bad)
+        #expect(await r.call(.ask("private request 742"), id: .number(2), from: a, line: 1).bad)
+        let reopened = Reception.Book(Store(folder: store.folder))
+        let log = try String(contentsOf: reopened.file, encoding: .utf8)
+        #expect(log.contains("ask_terp") && log.contains("not done, the user was busy"))
+        #expect(!log.contains("private request 742"))
     }
     @Test func oneAtATime() async {
         let h = OutsideHall(), r = desk(h, patience: 0.15); h.hold = true; h.waits = "Press Send"

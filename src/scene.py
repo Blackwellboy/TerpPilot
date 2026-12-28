@@ -918,7 +918,18 @@ class Scene:
         e, (X, Y, W, H), kind, parts = self.e, self.area(s, .8, .74), str(s.get("type") or "bar").casefold(), []
         data = s.get("data")
         data = list(data.items()) if isinstance(data, dict) else [d if isinstance(d, (list, tuple)) else (d.get("label", d.get("name", "")), d.get("value", d.get("y"))) if isinstance(d, dict) else ("", d) for d in data]
-        num_ = lambda v, other=None: num(v.strip().rstrip("%") if isinstance(v, str) else v, other)          # for a place "40%" is 400 of 1000, but here it is 40
+        def num_(v, other=None):
+            if isinstance(v, str):
+                v = v.strip().rstrip("%").rstrip()  # here 40% means 40, not a position on the screen
+                if "," in v:
+                    # Use the diagram reader's decimal and grouping conventions,
+                    # without treating a date or a list as one number.
+                    from script import amount
+                    if not re.fullmatch(r"[+-]?(?:\d+,\d+|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,3}(?:\.\d{3})+,\d+)", v):
+                        return other
+                    v = amount(v)
+            return num(v, other)
+
         data = [(str(d[0]), [num_(v, 0) for v in d[1:]], next((TONE_WORDS[str(t)] for t in d[2:] if str(t) in TONE_WORDS), None)) for d in data if len(d) > 1 and num_(d[1]) is not None][:40]
         if not data:
             return None
@@ -926,7 +937,7 @@ class Scene:
             size, rows = fit(s.get("title") or s["text"], 30 * e, W, 70 * e, 700)
             parts += self.text(X, Y + len(rows) * size * .62, rows, size, at="start", t=0, weight=700)
             Y, H = Y + len(rows) * size * 1.24 + 16 * e, H - len(rows) * size * 1.24 - 16 * e
-        show = lambda v: f"{v:,.0f}" if abs(v) >= 1000 or v == int(v) else f"{v:.3g}"
+        show = lambda v: f"{v:,.0f}" if v == int(v) else f"{v:,.10g}"
         if kind == "pie":
             total, r, turn = sum(max(0, d[1][0]) for d in data) or 1, min(H * .44, W * .26), -90
             cx, cy, tones = X + W * .32, Y + H / 2, ["lime", "white", "blue", "amber", "violet", "red", "grey"]

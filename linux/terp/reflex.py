@@ -201,7 +201,7 @@ _SOUNDS = {"to": 2, "too": 2, "for": 4, "won": 1, "ate": 8}
 def pick(text: str, n: int, sure: bool = False) -> int | None:
     """"Three", "number three", "the last one": which of so many, counted from 0. Only asked while numbers are on the screen. sure: not a word that only sounds like a number."""
     said = words.words(text)
-    if n < 1 or not said or said[0] in words.AGAINST or "?" in text:
+    if n < 1 or not said or said[0] in words.AGAINST or "?" in text or words.mentioned(text):
         return None
 
     def which(t: str) -> int | None:
@@ -981,13 +981,36 @@ _SEARCH_LITERAL = re.compile(_QUOTED.pattern + r"|(?<!\w)['‘]((?:[^'‘’\r\n
 _SEARCH_WITHIN = re.compile(rf"{_SOURCE_FIRST}{_SOURCE_NAME}{_LOCAL_SOURCE}(?: (?:from|since|before|after|dated|yesterday|today|last)(?: (?!for\b)[\w'’]+){{0,5}})? for\b")
 # A named site disambiguates "indexing in databases", never "in my databases".
 _UNSPECIFIED_SCOPE = re.compile(r"\bin databases$|\bon (?:apple notes|(?:microsoft )?one ?note|obsidian|evernote|notion|notepad(?: plus plus)?)\b")
-_APP_LESSON = re.compile(r"(?:tips|tutorials?) on (?:apple notes|notion)(?: for beginners)?")
 _MEDIA_TITLE = re.compile(r"(?:songs?|music|soundtracks?|scenes?|clips?|trailers?|quotes?) from (?:the|a|an) \w+")
-# A personal clause identifies the source before the query, as in "the files I downloaded for X".
+# Naming an engine doesn't turn a personal collection or a file manager into a web topic.
+# Require the source with its owner, or the app in destination position ("in Dolphin", not "in Dolphin Bay").
+_FILE_MANAGER = r"(?:finder|(?:file|windows) explorer|file manager|nautilus|dolphin|thunar)"
+_APP_LESSON = re.compile(rf"(?:tips|tutorials?|a tutorial) on (?:{_FILE_MANAGER}|apple notes|(?:microsoft )?one ?note|obsidian|evernote|notion|notepad(?: plus plus)?)(?: for beginners)?")
+_COLLECTION = (rf"(?:{_LOCAL_SOURCE}|pictures|photos|images|pdfs?|gmail|dropbox|icloud|slack|workspace|receipts?|passwords?|"
+               r"password manager|home directory|drive|conversations?|local storage|apple mail|drafts?|journal|archive|library|spreadsheets?)")
+# A date can be the last word heard before the topic arrives. Keep this
+# narrower than _COLLECTION: "NASA photos from yesterday" is a public topic.
+_DATED_SOURCE = r"(?:notes?|logs?|files?|documents?|messages?|e ?mails?|drafts?)"
+_WHEN = (r"(?:today|yesterday|tonight|(?:(?:the )?(?:this|last|previous) )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|"
+         r"(?:the )?(?:this|last|previous) (?:morning|afternoon|evening|night|day|week|month|year)|(?:\d+|one|two|three) days? ago)")
+_PERSONAL_SOURCE = re.compile(
+    rf"\b{_WHEN}(?:['’]?s)? (?:(?:meeting|project|work|session|call|crash|error|system|server|app|event|log) )?{_DATED_SOURCE}\b|"
+    rf"\b{_DATED_SOURCE} (?:(?:from|since|before|after|dated) )?{_WHEN}\b|"
+    rf"\b{_COLLECTION} (?:(?:that|which) )?(?:i|we|you)(?:['’](?:ve|d))? (?:just |have |recently ){{0,2}}(?:downloaded|took|typed|jotted|saved|copied|wrote|made|created|edited|received)\b|"
+    rf"\b(?:my|our|this|these|those) {_SOURCE_NAME}{_COLLECTION}\b|"
+    rf"{_SOURCE_IN}(?:my|our) (?!area$|neighbou?rhood$|city$)\w+|"
+    rf"{_SOURCE_IN}(?:the )?(?:home directory|password manager|local storage|downloaded {_COLLECTION})\b|"
+    rf"\b(?:in|inside|on|through|using|via|with) (?:the )?{_FILE_MANAGER}$|"
+    rf"{_SOURCE_FIRST}(?:the )?{_FILE_MANAGER} for\b|\b(?:in|on) (?:the )?(?:desktop|downloads)$|"
+    r"\b(?:(?:mein(?:e[mnrs]?)?|unser(?:e[mnrs]?)?) (?:datei(?:en)?|ordner|dokument(?:e|en)?|notiz(?:en)?|nachricht(?:en)?)|"
+    r"(?:mis?|nuestr[oa]s?) (?:archivos?|carpetas?|documentos?|notas?|correos?|mensajes?)|"
+    r"(?:mon|ma|mes|nos|notre) (?:fichiers?|dossiers?|documents?|notes?|courriels?|messages?)|"
+    r"(?:meus?|minhas?|noss[oa]s?) (?:arquivos?|ficheiros?|pastas?|documentos?|notas?|mensage(?:m|ns))|"
+    r"(?:mi[oaie]|miei|nostr[oaie]) (?:file|cartell[ae]|document[oi]|not[ae]|messaggi(?:o)?))\b")
+_WITHIN_SOURCE = re.compile(rf"(?!\bin databases$){_SOURCE_IN}(?!history$){_SOURCE_NAME}(?:{_LOCAL_SOURCE}|apple mail|gmail|icloud|dropbox|onedrive|google drive|google docs|slack)\b")
 _LOCAL_QUERY = re.compile(
     rf"{_SOURCE_FIRST}{_SOURCE_NAME}{_LOCAL_SOURCE} (?:(?:(?:that|which) )?(?:i|we|you)(?:['’](?:ve|d))?|on (?:my|our|this))\b|"
     rf"\bon (?:the )?(?:desktop|finder|(?:file|windows) explorer)\b|"
-    rf"(?!\bin databases$){_SOURCE_IN}(?!history$){_SOURCE_NAME}{_LOCAL_SOURCE}\b|"
     rf"(?:{_SOURCE_FIRST}|\bon )(?:my|our|this|that|these|those|local|saved|private) {_SOURCE_NAME}{_LOCAL_SOURCE}\b|"
     rf"{_SOURCE_FIRST}(?:(?:the|all|of|current|browser|browsing|chat|search|command|system|terminal|error|crash|server|app|recent|one ?note|obsidian) ){{0,5}}"
     rf"{_LOCAL_SOURCE}(?:$| (?:for|from|since|before|after|dated|without|yesterday|today|last)\b)")
@@ -998,31 +1021,94 @@ _PRODUCT = re.compile(r"(?:chrome|slides|docs|sheets|drive|maps|photos|calendar|
 _BARE = re.compile(r"(?:search|find|look for) (?:the search (?:bar|box|field)|(?:files|file|documents|mail|emails?|messages|photos|downloads|folders?|settings|menu|everything|everywhere))")
 
 
+# plain() can drop "in the current tab" as conversational context. A tab
+# outside the quoted subject is still a destination, even for a literal query.
+_TAB_SCOPE = re.compile(r"\b(?:in|on) (?:this|that|my|the) (?:\w+ )?(?:tab|window|page|screen)$")
+_PUBLIC_SUBJECT = re.compile(
+    r"(?:filtering|filters?|permissions|tags|links|search syntax|indexing|sorting|metadata|security|notation) in "
+    r"(?:relational databases|database systems|file systems|pdf files|music notes|apple mail|gmail|slack|apple notes|one ?note|obsidian|notion)")
+
+
+def _scoped(m: re.Match, topic: str, text: str, site: str | None) -> bool:
+    if _APP_LESSON.fullmatch(topic):
+        return False
+    if _PERSONAL_SOURCE.search(topic) or re.match(rf"{_SITE} for ", topic):
+        return True
+    if site and (_MEDIA_TITLE.fullmatch(topic) or _PUBLIC_SUBJECT.fullmatch(topic)):
+        return False
+    if _WITHIN_SOURCE.search(topic):
+        return True
+    # An explicit box can receive a bare category, never a query scoped to that category.
+    if m[1] or m[8] or _BOXED.search(clean(text)) and re.fullmatch(_LOCAL_SOURCE, topic):
+        return False
+    return bool(_LOCAL_QUERY.search(topic) or (not site and _UNSPECIFIED_SCOPE.search(topic)) or m[4] and _SEARCH_WITHIN.match(topic))
+
+
+# A named personal collection is a destination, never a public search term.
+_SITE_HOSTS = {"gmail": "mail.google.com", "google drive": "drive.google.com",
+               "slack": "app.slack.com", "notion": "www.notion.so"}
+_SITE = "(?:" + "|".join(map(re.escape, _SITE_HOSTS)) + ")"
+_SITE_PREFIX = re.compile(rf"(?:search|look up|find)(?: in| on)? (?:(?:my|our) )?({_SITE})(?: for (.+))?")
+_SITE_SUFFIX = re.compile(rf"(?:search(?: for)?|look up|find) (.+) (?:in|on|inside) (?:(?:my|our) )?({_SITE})")
+
+
+def site_search(text: str) -> tuple[str, str] | None:
+    quoted = list(_SEARCH_LITERAL.finditer(text))
+    said = _civil(_SEARCH_LITERAL.sub(f" {_STAND} ", text))
+    if m := _SITE_PREFIX.fullmatch(said):
+        site, term = m[1], m[2]
+    elif m := _SITE_SUFFIX.fullmatch(said):
+        if _APP_LESSON.fullmatch(m[1] + " on " + m[2]) or re.match(rf"(?:(?:on|in) )?(?:{_WHERE}) for ", m[1]):
+            return None
+        term, site = m[1], m[2]
+    else:
+        return None
+    if len(quoted) == 1 and term == _STAND:
+        return _SITE_HOSTS[site], quoted[0][0][1:-1]
+    return _SITE_HOSTS[site], words.original(term, text) if term and not quoted else ""
+
+
+def local_search(text: str) -> bool:
+    """Carry the shortcut's destination constraint through model fallback."""
+    if site_search(text):
+        return True
+    masked = _SEARCH_LITERAL.sub(f" {_STAND} ", text)
+    said = plain(masked)
+    # "Find" and a bare "look up" can reach the planner without a shortcut.
+    m = _HUNT.fullmatch(said) or _HUNT.fullmatch(re.sub(r"^(?:find|look up) ", "search for ", said))
+    if not m:
+        return False
+    topic = m[2] or m[4] or m[6] or m[9]
+    site = m[1] or m[3] or m[5] or m[7] or m[8]
+    return bool(_TAB_SCOPE.search(_civil(masked))) or _scoped(m, topic, text, site)
+
+
 def _hunting(m: re.Match, text: str, at: _Look, exactly: str | None = None) -> list[dict] | None:
     """Search where the user is, in the page's own box, or on the site they named. exactly: these words stood in quotation marks, so they are taken as they are."""
+    if site_search(text):
+        return None
     if len(parts(text)) > 1 or exactly is None and (_ODD.search(text) or _TRAILS.search(text)):
         return None                                 # "search for some...": the rest is still to come
     what = exactly or _HUMS.sub("", words.original(_ENTERED.sub("", next(g for g in (m[2], m[4], m[6], m[9]) if g)), text)).strip()
     site = next((g for g in (m[1], m[3], m[5], m[7], m[8]) if g), None)
-    if exactly is None and not (m[1] or m[8]):
-        topic = clean(what)
-        # An explicit box can receive a bare category, never a query scoped to that category.
-        category = _BOXED.search(clean(text)) and re.fullmatch(_LOCAL_SOURCE, topic)
-        title = site and _MEDIA_TITLE.fullmatch(topic)
-        if not (category or title) and (
-                _LOCAL_QUERY.search(topic) or (not site and _UNSPECIFIED_SCOPE.search(topic) and not _APP_LESSON.fullmatch(topic)) or m[4] and _SEARCH_WITHIN.match(topic)):
-            return None
+    if _TAB_SCOPE.search(_civil(_SEARCH_LITERAL.sub(f" {_STAND} ", text))):
+        return None
+    if exactly is None and _scoped(m, clean(what), text, site):
+        return None
     if not what or exactly is None and (_QUESTION.match(clean(what)) or len(what.split()) > 12 or _NO_SEARCH.fullmatch(clean(what)) or clean(what) in ENGINES and not site or re.match(r"(?:my|our|this|these|those|the (?:page|document|file|web|internet|folder))\b", clean(what)) or re.search(r"\b(?:my|our) (?:files|computer|documents|downloads|mail|emails?|photos|notes|disk|drive)$|\bon (?:my|this) \w+$", clean(what))):
         return None                                 # an answer is wanted, or something of their own, not a page of results
     said = plain(text)
     if exactly is None and (_BARE.fullmatch(said) or _joined_order(said) or said.startswith("google ") and _PRODUCT.match(said[7:])):
         return None                                 # a button's name, two things at once, or a program of Google's
-    what = re.sub(r"(?i)^here for ", "", what)
+    if exactly is None:
+        what = re.sub(r"(?i)^here for ", "", what)
     if exactly is None and (m[4] and _NOT_WHAT.match(clean(what)) or re.match(r"look for (?:the|that|a|an)\b", plain(text))):
         return None
     rows = at.rows() if at.screen is not None else []       # first, or the address is the one of the tab before
     host = (urlsplit(at.screen.url if "//" in at.screen.url else "//" + at.screen.url).hostname or "") if at.screen is not None and at.screen.is_browser and at.screen.url else ""
     here = next((name for name, url in ENGINES.items() if host and ("." + host).endswith("." + urlsplit(url).hostname.removeprefix("www."))), None)
+    if here == "google" and host not in ("www.google.com", "google.com"):
+        here = None
     if site and site != here:
         return [dict(do="search", words=what, url=ENGINES[site] + quote_plus(what))]
     url = ENGINES[here] + quote_plus(what) if here else None
@@ -1055,6 +1141,24 @@ def _chosen(said: str, text: str, rows) -> dict | None:
         hits = [r for r in rows() if r.kind == "popup" and r.enabled and clean(r.label) == m[1]]
         return dict(do="set", id=hits[0].id, value=words.original(m[2], text)) if len(hits) == 1 else None
     return None
+
+
+def _routine(said: str, routines) -> str | None:
+    name = re.sub(r"^(?:run |start |do |activate |begin |launch )?(?:the |my )?", "", said)
+    names = {said, name, re.sub(r" routine$", "", name)}
+    return next((r for r in routines if clean(r) and clean(r) in names), None)
+
+
+_CONTINUATION = r"continue|resume|carry on|go on|go ahead|keep going|proceed"
+_REPLY = re.compile(rf"(?:{_CONTINUATION})|(?:(?:{_CONTINUATION})(?: with)?|do|finish|complete) "
+                    r"(?:it|this|that|(?:(?:the|this|that|my) )?(?:rest|task|job|work|checklist|list|remaining items))")
+
+
+def shortcut_mention(phrase: str, choices: int, routines) -> bool:
+    """Only a short reply, never a question mark in the contents of a longer request."""
+    said = plain(phrase)
+    return (bool(_REPLY.fullmatch(said)) or bool(_routine(said, routines))
+            or bool(choices and pick(phrase, choices) is not None))
 
 
 def _find(text: str, at: _Look, full: bool = False) -> list[dict] | None:
@@ -1206,17 +1310,19 @@ def _find(text: str, at: _Look, full: bool = False) -> list[dict] | None:
         tabs = [r for r in at.rows() if r.kind == "tab" and r.enabled and not r.web] if at.browser and at.screen is not None else []
         n = _FIRSTS[m[2]] + 1 if m[2] else number(m[1])
         return _click(tabs[n - 1]) if n and 0 < n <= len(tabs) else None
-    name = re.sub(r"^(?:run |start |do |activate |begin |launch )?(?:the |my )?", "", said)
-    for r in ctx.get("routines") or ():
-        if clean(r) and (clean(r) == said or clean(r) == name or clean(r) == re.sub(r" routine$", "", name)):
-            return [{"do": "run routine", "name": r}]
+    if r := _routine(said, ctx.get("routines") or ()):
+        return [{"do": "run routine", "name": r}]
     # "Switch to budget": the one window with this in its title. What can be pressed in the window in front goes first, and so does an app of that name.
-    if (m := _WINDOW.fullmatch(said)) and desktop is not None and (name := m[1] or m[2]) not in _ITSELF and name not in words.LOCAL and not at.has(name) and name not in HOMES and not rows_named(name, at.rows()) and (hit := _window(name, desktop)):
-        return [dict(do="window", window=hit)]
+    if (m := _WINDOW.fullmatch(said)) and desktop is not None and (name := m[1] or m[2]) not in _ITSELF and name not in words.LOCAL:
+        target = _target_name(name, text)
+        if not at.has(target) and name not in HOMES and not rows_named(name, at.rows()) and (hit := _window(target, desktop)):
+            return [dict(do="window", window=hit)]
     m = _AIM.fullmatch(said)
     if not m:                                       # just "notifications", or "no, the home button", or a menu command by its name
         alone = _KIND_WORD.sub("", re.sub(r"^(?:the|my) ", "", said))
         if len(alone.split()) <= 3 and len(w) <= 4 and not _QUESTION.match(said) and (r := best_row(alone, at.rows())):
+            if ctx.get("from_voice") and len(alone.split()) > 1:
+                return [dict(do="click", id=r.id, implicit_label=True)]
             return _click(r)
         if said == "play":
             return [_pc("play")]
@@ -1236,6 +1342,7 @@ def _find(text: str, at: _Look, full: bool = False) -> list[dict] | None:
         local = name in words.LOCAL
         opening = not said.startswith(("go ", "select ", "choose ")) or " to " in said[:16]
         if desktop is not None and opening and not local and not theirs and not want.endswith(" tab"):
+            name = _target_name(name, text)
             if want.endswith(" window") and (hit := _window(name, desktop)):
                 return [dict(do="window", window=hit)]
             if want in _FOLDERS and not at.has(want):
@@ -1277,10 +1384,28 @@ def _find(text: str, at: _Look, full: bool = False) -> list[dict] | None:
 _WINDOW = re.compile(r"(?:switch(?: back| over)?|jump) to (?:the |my )?(.+?)(?: window)?|(?:show|bring up|raise|focus)(?: me)? (?:the |my )?(.+) window")
 
 
+def _target_name(name: str, text: str) -> str:
+    """Recover a non-Latin name before command normalization loses distinctive marks."""
+    return words.original(name, text) if not name.isascii() else name
+
+
 def _window(name: str, desktop) -> int | None:
     """The one open window with this in its title."""
     try:
-        hits = [x for x in desktop.windows() if len(name) > 2 and (rf" {name} " in f" {clean(x.title)} " or clean(x.app) == name)]
+        from .apps import fold
+        normalize = clean if name.isascii() else fold
+        name = normalize(name)
+        if len(name) == 2 and not name.isascii() and name.isalpha():
+            # Two characters can be the whole name. Never use just part of a title here.
+            hits = [x for x in desktop.windows() if name in (normalize(x.title), normalize(x.app))]
+        elif len(name) > 2 and name[-1].isdigit():
+            # Normalization turns dots into spaces. A title may surround a version,
+            # but 2.2 must not select either 2.2.1 or 12.2.2.
+            start = r"(?<!\d)" if name[0].isdigit() else ""
+            title = re.compile(start + rf" {re.escape(name)} (?!\d)")
+            hits = [x for x in desktop.windows() if title.search(f" {normalize(x.title)} ") or normalize(x.app) == name]
+        else:
+            hits = [x for x in desktop.windows() if len(name) > 2 and (f" {name} " in f" {normalize(x.title)} " or normalize(x.app) == name)]
     except Exception:
         return None
     return hits[0].number if len(hits) == 1 else None
@@ -1303,11 +1428,40 @@ def _one(text: str, at: _Look, lang: str) -> list[dict] | None:
     return got
 
 
+def edition_launch(text: str) -> tuple[str, str] | None:
+    """An edition isn't an optional word in an app launch."""
+    expanded = re.sub(r"(?<=\w)(\+{1,2})(?=$|[\s!?.])", lambda m: " plus" * len(m[1]), text)
+    m = re.fullmatch(r"(?:open(?: up)?|launch|run|start) (?:(?:the|my) )?(.+?) "
+                     r"(plus(?: plus)?|pro|dev|beta|lite|canary|insiders?|code|\d+(?: \d+)*)(?: app| application| program)?", plain(expanded))
+    if m:
+        return m[1], f"{m[1]} {m[2]}"
+    return None
+
+
+def launch_question(text: str) -> bool:
+    """A bare "Open Calculator?" asks about launching. A polite request still acts."""
+    if not words.bare_question(text):
+        return False
+    outside = text if _SEARCH_LITERAL.fullmatch(text.strip()) else _SEARCH_LITERAL.sub(f" {_STAND} ", text)
+    outside = re.sub(r"(?i)\bhttps?://\S+", _STAND, outside)  # a URL's query string is data
+    for part in parts(outside):
+        if not words.bare_question(part):
+            continue
+        command = words.english(clean(part)) or plain(part)
+        if re.match(r"(?:open|launch|start|run|bring up|pull up|switch(?: back| over)? to|go to) ", command):
+            return True
+    return False
+
+
 def match(text: str, screen=None, desktop=None, context: dict | None = None) -> list[Step] | None:
     """What to do for these words, all of it, or None when a model has to."""
     ctx = dict(context or {})
     text = " ".join((text or "").split())
     if not text or len(text) > 1000 or re.fullmatch(r"[\"“][^\"“”]*[\"”]\W*", text):
+        return None
+    if launch_question(text):
+        return None
+    if (phrase := words.mentioned(text)) and shortcut_mention(phrase, ctx.get("choice", 0), ctx.get("routines") or ()):
         return None
     if CHROME_TAB.fullmatch(text):
         return [Step(do="chrome tab")]
@@ -1360,22 +1514,28 @@ def orders(text: str) -> bool:
     return bool(_AIM.fullmatch(said) or _CLOSE.fullmatch(said) or _TICK.fullmatch(said)) and not _NTH.fullmatch(said)
 
 
-def shaped(text: str) -> bool:
-    """Do these words look like a finished short command? Then it can be tried without waiting for a longer pause."""
+def shaped(text: str, *, preview: bool = False) -> bool:
+    """Does this look like a short command? A preview must also have a stable target."""
     said = plain(text)
     w = said.split()
     if not w or len(said) > 120 or text.rstrip().endswith(",") or words.stump(text):
         return False
     if said in ("play a song", "play music"):
         return False                                # "... by Nina Simone" may still follow. Only the final can resume playback.
-    if _complete(said) or spelled(text) or rolls(text) or _PACE.fullmatch(said) or _fixed(said) or _NUMBERING.fullmatch(said) or _UNWATCH.fullmatch(said):
+    if _complete(said) or rolls(text) or _PACE.fullmatch(said) or _fixed(said) or _NUMBERING.fullmatch(said) or _UNWATCH.fullmatch(said):
         return True
+    if spelled(text):
+        return not preview
     if a := _arrange(said):
-        return len(a) == 2                          # after one window there may come another
+        return not preview and len(a) == 2          # after one window there may come another
     if len(parts(text)) > 1 or len(w) > 6 or JOINED.search(said) or w[-1] in _UNFINISHED or _HUNT.fullmatch(said):
         return False                                # what to search for has no clear end, so that waits for a longer pause
     if m := _LEVEL.fullmatch(said):
         return number(next(g for g in m.groups() if g)) is not None
+    if preview:
+        # A complete app or button name can still change ("cat" to
+        # "calculator"). Only fixed translations like "go back" can run yet.
+        return bool((translated := words.english(text)) and _fixed(plain(translated)))
     return bool(_AIM.fullmatch(said) or _POINT.fullmatch(said) or _CLOSE.fullmatch(said) or words.english(text))
 
 

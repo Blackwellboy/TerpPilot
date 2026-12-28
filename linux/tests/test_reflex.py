@@ -787,6 +787,8 @@ def test_named_search_box_can_receive_a_bare_category():
     ("Search for great moments in history", "great moments in history", "google"),
     ("Search for tutorials on Apple Notes for beginners", "tutorials on Apple Notes for beginners", "google"),
     ("Search for tips on Notion", "tips on Notion", "google"),
+    ("Search for tips on Obsidian", "tips on Obsidian", "google"),
+    ("Search for tutorials on OneNote for beginners", "tutorials on OneNote for beginners", "google"),
     ("Search for log cabins", "log cabins", "google"),
 ])
 def test_named_engine_literal_and_travel_searches_keep_their_query(text, query, engine):

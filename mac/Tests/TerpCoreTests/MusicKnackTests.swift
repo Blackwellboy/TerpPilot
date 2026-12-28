@@ -63,6 +63,16 @@ private func trouble(_ f: () throws -> Void) -> String { do { try f(); return ""
         #expect(heard("Play “Silver River” on Spotify")?["what"] == "Silver River")
     }
 
+    @Test func quotedTitlesStayTitles() {
+        #expect(heard("Play “Video Games” on Spotify")?["what"] == "Video Games")
+        #expect(heard("Play “Next Song” on Spotify")?["act"] == "play")
+        #expect(heard("Play “Some Music” on Spotify")?["what"] == "Some Music")
+        #expect(heard("Play “By the Way” on Spotify")?["what"] == "By the Way")
+        #expect(heard("Play “Stand by Me” on Spotify")?["what"] == "Stand by Me")
+        #expect(heard("Play “Stand by Me” on Spotify")?["by"] == nil)
+        #expect(heard("Play “Stand by Me” by Ben on Spotify")?["by"] == "Ben")
+    }
+
     @Test(arguments: [("What song is this?", "now", ""), ("what's playing right now", "now", ""), ("who sings this", "now", ""), ("what's the name of this song", "now", ""), ("What's playing on Spotify?", "now", ""),
                       ("shuffle on", "shuffle", "on"), ("turn off shuffle", "shuffle", "off"), ("turn shuffle on on Spotify", "shuffle", "on"), ("repeat this song", "repeat", "one"), ("turn repeat off", "repeat", "off"),
                       ("Like this song", "like", ""), ("add this song to my favorites", "like", ""), ("unlike this song", "unlike", ""),

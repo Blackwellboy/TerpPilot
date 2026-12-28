@@ -680,6 +680,9 @@ class OpenBrain(Web):
             r = c.getresponse()
             o = json.loads(r.read(1 << 23)) if r.status == 200 else {}
             return o if isinstance(o, dict) else {}
+        except ssl.SSLError as e:
+            # A failed identity check is not a statement about model capabilities.
+            raise self.unreached(e) from None
         except ConnectionRefusedError as e:
             if c is None and path == "/api/version":
                 # A refused connection to the server cannot be repaired by
@@ -705,11 +708,16 @@ class OpenBrain(Web):
                 self.near = self.near and not away(self.name)
         if self._sees is None and self.name:
             if self.ollama:
-                self._sees = "vision" in (self._get("/api/show", dict(model=self.name)).get("capabilities") or [])
+                caps = self._get("/api/show", dict(model=self.name)).get("capabilities")
+                # Missing metadata can be retried on the next warm-up.
+                if isinstance(caps, list):
+                    self._sees = "vision" in caps
             else:
                 self._sees = next((m["sees"] for m in _lm_studio(self._get("/api/v0/models")) if m["id"] == self.name), None)
                 if self._sees is None and (p := self._get("/props")):
-                    self._sees = bool((p.get("modalities") or {}).get("vision"))
+                    modes = p.get("modalities")
+                    if isinstance(modes, dict) and isinstance(modes.get("vision"), bool):
+                        self._sees = modes["vision"]
             self.sees = bool(self._sees)
 
     # ---- one answer ----
@@ -907,7 +915,9 @@ def models(address: str, key: str = "", seconds: float = 8) -> tuple[str, list[d
             for m in found:
                 if own and m["id"] not in own or re.search(r"embed|rerank|whisper", m["id"], re.I):
                     continue
-                see = "image" in ((m.get("architecture") or {}).get("input_modalities") or []) if m.get("architecture") else None
+                architecture = m.get("architecture")
+                modes = architecture.get("input_modalities") if isinstance(architecture, dict) else None
+                see = "image" in modes if isinstance(modes, list) else None
                 out.append(own.get(m["id"]) or dict(id=m["id"], sees=see, loaded=False, context=m.get("max_model_len") or m.get("context_length") or (m.get("meta") or {}).get("n_ctx_train") or 0))
             return way, out
     raise trouble if isinstance(trouble, core.Down) else core.Down(f"Nothing answers at {host_of(address)}.")

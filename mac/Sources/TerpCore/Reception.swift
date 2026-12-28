@@ -45,7 +45,12 @@ public actor Reception {
         let what: String = switch c { case .ask(let g): " “\(g)”"; case .look(let n, let f): (n.map { " window \($0)" } ?? "") + (f.isEmpty ? "" : " “\(f)”"); default: "" }
         // A goal that was begun is written down where it begins and ends.
         if case .ask = c, jobs[line]?.call == id { return r }
-        if c.tool != "status" { house.log(Self.entry(who, c.tool + what, r.bad ? "no" : "yes", r)) }
+        // A refused request can contain private text the user never agreed
+        // to share. Keep the caller and action, without arguments or echoes.
+        if c.tool != "status" {
+            if r.bad { house.log(Self.entry(who, c.tool, "no", nil)) }
+            else { house.log(Self.entry(who, c.tool + what, "yes", r)) }
+        }
         return r
     }
 
@@ -120,12 +125,14 @@ public actor Reception {
         now = line; count += 1
         let mine = count
         jobs[line] = Job(line: line, call: id, goal: goal, number: mine)
-        house.log(Self.entry(who, "ask_terp “\(goal)”", "begun", nil))
+        // Admission to the app doesn't mean this job can start. The user may be busy.
+        house.log(Self.entry(who, "ask_terp", "requested", nil))
         Task {
             let o = await house.run(goal, who)
             if jobs[line]?.number == mine { jobs[line]?.end = Self.told(o) }
             now = nil
-            house.log(Self.entry(who, "ask_terp “\(goal)”", o.map { "ended: \($0.status.rawValue)" } ?? "not done, the user was busy", nil))
+            let action = o == nil || o?.kept != nil ? "ask_terp" : "ask_terp “\(goal)”"
+            house.log(Self.entry(who, action, o.map { "ended: \($0.status.rawValue)" } ?? "not done, the user was busy", nil))
         }
         return await status(line, patience)
     }

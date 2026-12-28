@@ -200,6 +200,8 @@ def by_hand():
     said, code, called = setup(root, *LOCAL, answers="stop\nnyet\nJA\n\nn\nn\nn\n", STAND_AWAY="winget,npm.cmd")
     check("a word that is neither yes nor no is no yes: it asks again", said.count("Run its official installer, https://cua.ai") == 2 and "type y for yes" in said and "Left out. Without it" in said, said)
     check("  a yes in another language is one", "Left out. TerpPilot cannot start" not in said and "web https://claude.ai/install.ps1" in called and "cua.ai" not in called, said + called)
+    said, code, called = setup(root, *LOCAL, answers=".\n ! \n \n" + "n\n" * 4)
+    check("  punctuation and spaces alone never agree to install the driver", said.count("Run its official installer, https://cua.ai") == 3 and "Left out. Without it" in said and "cua.ai" not in called, said + called)
     said, code, called = setup(root, *LOCAL, answers="stop\n" * 6)
     check("  the third time it is a no", said.count("counts as a no") == 2 and "web" not in called and "winget" not in called, said + called)
     (root / "data/setup.toml").write_text('[brain]\nuse = "claude"\n[voice]\nuse = "local"\n[ears]\nuse = "off"\n', "utf-8")
@@ -356,7 +358,7 @@ function stand-pip {{ "pip was told: $args"; "pip was told: $args" | Out-Host; i
               said.count("pip was told") == 1 + twice and ("--use-feature=truststore -r x.txt" in said) == twice and ("worked: True" if twice else "worked: False") in said and "trusted-host" not in said, said)
 
     start = (PUBLIC / "install.cmd").read_text("utf-8")
-    look = re.sub(r"exit ([0-9])", r"return 'ends with \1'", re.search(r'(?m)^"%ps%" -NoProfile -Command "(.+)"$', start)[1])
+    look = re.sub(r"exit ([0-9])", r"return 'ends with \1'", re.search(r'(?m)^"%SystemRoot%\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe" -NoProfile -Command "(.+)"$', start)[1])
     for machine, user, zone, want in (("RemoteSigned", "Undefined", 3, 8), ("RemoteSigned", "Undefined", None, 0), ("Undefined", "RemoteSigned", 3, 8), ("Undefined", "Undefined", 3, 0), ("AllSigned", "Undefined", None, 9),
                                       ("RemoteSigned", "Restricted", None, 0), ("Undefined", "Restricted", None, 9), ("Unrestricted", "Undefined", 3, 0)):
         said = go(f"rule {machine} {user} {zone}", f"""function Get-ExecutionPolicy($Scope) {{ if ($Scope -eq 'MachinePolicy') {{ '{machine}' }} else {{ '{user}' }} }}
@@ -371,7 +373,7 @@ $ErrorActionPreference = 'Continue'; & {{ trap {{ $_ }}; & ([scriptblock]::Creat
                                              ("does not say why", False, "Something else.", "did not go in. Trying the newest one", 2)):
         root = HOME / f"company {name} [x]"
         said = go(name, f"""function Step($t) {{ $t }}
-function Get-File($url, $to) {{ [IO.File]::WriteAllText($to, "param([switch]`$NoAutoStart, [switch]`$NoConnect)`n'ran: ' + `$NoAutoStart + `$NoConnect + (`$null -ne [Net.WebRequest]::DefaultWebProxy.Credentials); '{says}'"); $true }}
+function Get-File($url, $to) {{ [IO.File]::WriteAllText($to, "# No [switch]`$NoTest here`nparam([Switch] `$NoAutoStart, [switch]`n `$NoConnect, [switch]`$NoTestOnly)`nif (`$NoTestOnly) {{ throw 'Wrong switch' }}`n'ran: ' + `$NoAutoStart + `$NoConnect + (`$null -ne [Net.WebRequest]::DefaultWebProxy.Credentials); '{says}'"); $true }}
 function powershell {{ "started: $($args | Where-Object {{ $_ -like '*.ps1' }} | Split-Path -Leaf)" | Out-Host; & {quoted(POWERSHELL)} @args }}
 $cua = $true; $Proxied = ${str(proxied).lower()}; $driver = Join-Path $Root 'nowhere.exe'
 {theirs}""")
@@ -684,6 +686,17 @@ def own_powershell():
         (root / script).write_text('"the right one"', "utf-8-sig")
         r = cmd(root / file, answers="\n", cwd=trap, env=dict(os.environ, TEMP=str(trap)))
         check(f"  {file}, started in a folder with another powershell in it", "the right one" in r.stdout and not (trap / "sprung").exists(), r.stdout + r.stderr)
+    # remove.ps1 takes the running wrapper away before returning. Simulate only that last step.
+    wrapper = root / "remove.cmd"
+    for code in (7, 0):
+        if not wrapper.exists():
+            shutil.copyfile(PUBLIC / "remove.cmd", wrapper)
+        (root / "src/remove.ps1").write_text(
+            f"Rename-Item -LiteralPath (Join-Path (Split-Path $PSScriptRoot) 'remove.cmd') -NewName 'gone-{code}.txt' -ErrorAction Stop\nexit {code}\n",
+            "utf-8-sig")
+        r = cmd(wrapper, answers="\n", cwd=trap, env=dict(os.environ, TEMP=str(trap), ERRORLEVEL="93"))
+        check(f"  remove.cmd returns {code} even when the file is gone",
+              r.returncode == code and not r.stderr.strip() and (root / f"gone-{code}.txt").is_file(), (r.returncode, r.stdout, r.stderr))
 
 
 def getting():
@@ -984,7 +997,9 @@ def removing():
     with open(root / "README.md", "rb"):
         said, code, called = run(root / "src/remove.ps1", home="goer", answers="y\nn\nn\n")
         check("remove: another program holds a file. It says so, and can be run again", code == 1 and "README.md could not be deleted" in said and (root / "src/remove.ps1").is_file() and (root / "remove.cmd").is_file(), said)
-    said, code, called = run(root / "src/remove.ps1", home="goer", answers="y\nn\ny\ny\n", OneDrive=str(me / "OneDrive"))
+    # A sentence that starts with y is not consent to delete anything else.
+    answers = " YES \nyes but keep my settings\ny\ny\nyou should keep my project\nyes but save the signing key\n"
+    said, code, called = run(root / "src/remove.ps1", home="goer", answers=answers, OneDrive=str(me / "OneDrive"))
     check("remove: the program is gone", not any((root / n).exists() for n in (".venv", "src", "install.cmd")), said)
     check("  mobile signing files and Linux projects stay without separate consent",
           all(path.is_file() and path.read_text() == "keep me" for path in personal), said)
@@ -1276,6 +1291,12 @@ def the_health_check():
         ended.clear()
     check("a model that is there but takes for ever: given up in time, called too slow, and its question ended", seen[0] == (False, True, ["kill"]) and any("too slow for this model" in r["fix"] for r in d.rows), seen)
     check("  a quick one passes", seen[1] == (True, True, ["close"]), seen)
+    for first, second, ok in (("Mango.", "**MANGO**", True), ("MANGOES", "MANGO", False),
+                              ("Credentials required for MANGO", "MANGO", False), ("MANGO", "credentials required", False)):
+        replies = iter((first, second))
+        quick.ask = lambda text: dict(final=next(replies), total=1)
+        d.mind("brain", tiny, False)
+        check(f"  the one word must be there both times ({first}, {second})", d.rows[-1]["ok"] == ok, d.rows[-1])
     for n, m in had.items():
         sys.modules.pop(n) if m is None else sys.modules.update({n: m})
 

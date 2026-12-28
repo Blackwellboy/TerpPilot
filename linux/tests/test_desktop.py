@@ -343,6 +343,19 @@ def test_focused_browser_opens_once_without_a_close_reference(focusing):
     assert d.apps.started == [("fox", None)]
 
 
+def test_foreground_does_not_infer_a_window_on_an_empty_workspace(focusing):
+    d = focusing
+    first = d.comp.add("Alpha", "Same")
+    target = d.current()
+    assert d.foreground(target).handle == first.handle
+    first.current = False
+    assert d.current() is target
+    assert d.foreground(target) is None
+    second = d.comp.add("Alpha", "Same", pid=first.pid)
+    assert d.foreground(target) is None
+    assert d.foreground(d.current()).handle == second.handle
+
+
 def test_focused_default_browser_uses_the_original_app_and_wayland_handle(focusing, monkeypatch):
     from terp import apps
     d = focusing

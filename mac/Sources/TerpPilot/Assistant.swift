@@ -127,7 +127,9 @@ struct MCPSession {
         // Keep the release for a genuine push-to-talk or approval press.
         guard !locked, !isDown else { pendingRetry = true; return }
         pendingRetry = false
+        let refreshHint = phase == .holding && sub == answerHint
         shortcut = key.use(prefs.shortcut, refresh: true)
+        if refreshHint { sub = answerHint }
     }
     func retryDictation() {
         guard !locked, !pen, !penPress.down else { pendingPenRetry = true; return }
@@ -271,6 +273,7 @@ struct MCPSession {
         }
     }
     @ObservationIgnored private var halting = false
+    private let overlayEpoch = Locked(wrappedValue: UInt64(0))
     @ObservationIgnored private var instead = false              // the no came with something else to do
     @ObservationIgnored private var askedAt = ContinuousClock.now
     private var approvalExpired: Bool { askedAt.duration(to: .now) >= .seconds(180) }
@@ -309,7 +312,11 @@ struct MCPSession {
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.forgot(since) } }          // before the job counts as over, and is written down
         }
         services.changed = { [weak self] in Task { @MainActor in self?.refresh() } }
-        pilot.emit = { [weak self] e in DispatchQueue.main.async { MainActor.assumeIsolated { self?.on(e) } } }          // in this order, and all of them before the job counts as over
+        // Preserve FIFO for job events. A queued outline belongs to the Space where it was emitted.
+        pilot.emit = { [weak self, overlayEpoch] e in
+            let epoch = overlayEpoch.wrappedValue
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.on(e, epoch: epoch) } }
+        }
         pilot.mcp = mcpHub
         mcpHub.onChange = { [weak self] in
             Task { @MainActor in
@@ -393,6 +400,14 @@ struct MCPSession {
                 if let p = self?.pilot { p.forgetPlan(); Task.detached { p.lookAgain() } }
             }
         }
+        workspace.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.overlayEpoch.wrappedValue &+= 1
+                self.overlay.clear()
+                self.pilot.forgetPlan(); self.pilot.dropChoice()
+            }
+        }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.permits.look(); self?.listenForEscape() } }
         retryShortcut(); retryDictation()
         pilot.sight = { [weak self] s in
@@ -451,7 +466,11 @@ struct MCPSession {
         brains.use(prefs)
         if prefs.outside != old.outside { openGate() }
         if prefs.vocabulary != old.vocabulary { ears.setVocabulary(prefs.vocabulary) }
-        if prefs.language != old.language { hangUp(); speakIn(prefs.language) }          // the ears open again in the new one
+        if prefs.language != old.language {
+            // A delayed click or transcript must not answer a question asked in another language.
+            if phase == .holding { reply(false) }
+            hangUp(); speakIn(prefs.language)
+        }
     }
     private func warmSpeech() {
         guard prefs.ready, !prefs.speechServer.enabled else { return }
@@ -848,14 +867,14 @@ struct MCPSession {
             receipt = nil; tried = ""; aiming = nil
             guard dictating, !speaking, Date() >= deaf else { return }
             lastWord = Date()
-            if Words.endsDictation(tongue.command(phrase.latest)) {
+            if phrase.endsDictation(tongue) {
                 dictating = false
                 return tell(ui("Dictation is off"), aloud: false)
             }
             guard let target = phrase.onset else {
                 return tell(ui("I couldn't check the dictation window. Please repeat that.", "Je n'ai pas pu vérifier la fenêtre de dictée. Veuillez répéter."), bad: true, aloud: false)
             }
-            let words = Words.mend(phrase.latest)
+            let words = prefs.vocabulary.mendingNames(phrase.latest, for: tongue)
             guard !Words.clean(words).isEmpty else { return }
             aiming = (target, true)   // server utterances are final
             write(words)
@@ -1041,7 +1060,7 @@ struct MCPSession {
                 }
             }
             else if trying {}                               // the short command decides first, or it would be done twice
-            else if !dictating, !pilot.onGrid(heard), tongue.speechContinues(quietFor: ears.levels.quietFor, unchangedFor: still, text: heard, beginning: beginning) {}
+            else if !dictating, !pilot.onGrid(heard), tongue.speechContinues(quietFor: ears.levels.quietFor, unchangedFor: still, text: heard, beginning: beginning, partial: receipt?.isFinal == false) {}
             else if !(woken && endAfter), !busy, !dictating, tried != heard, still > 0.32, pilot.chooses(heard) || !pilot.mayChoose(heard) && (Reflexes.shaped(tongue.command(heard)) || services.routine(for: heard) != nil) {
                 tried = heard; early(heard)
             } else if still > (dictating ? 0.9 : pilot.onGrid(heard) ? 0.75 : tongue.settles(heard)) { commit() }
@@ -1063,7 +1082,7 @@ struct MCPSession {
     private func takeHeard(finishing: Bool) -> Ears.Phrase? {
         guard let settled = receipt else { return nil }
         let phrase: Ears.Phrase?
-        if phase == .holding, tongue.verdict(Words.mend(settled.text), to: wants) == true {
+        if phase == .holding, tongue.verdict(settled.text, to: wants) == true {
             phrase = ears.consumeApproval(settled)
         } else if dictating && !pen {
             let old = written[book]
@@ -1115,7 +1134,7 @@ struct MCPSession {
         guard job == nil, !beginning.waiting(), pilot.onGrid(t) || tongue.stump(t) == nil else { return }
         // A translated example can mean something different from its first verb.
         // Let the normal commit path check dictation and approvals before resolving it.
-        if Sayings.resolve(t, language: tongue) != t { return }
+        if tongue.needsClarification(t) || Sayings.resolve(t, language: tongue) != t { return }
         // Wait through the pause in “Remember the word …, never mind”.
         if DictationVocabulary.command(t, for: tongue) != nil { return }
         if Reflexes.wantsCountOnScreen(t) { return }
@@ -1205,7 +1224,8 @@ struct MCPSession {
     /// Something was said or typed.
     func said(_ raw: String, spoken: Bool = false, phrase: Ears.Phrase? = nil, direct: Bool = true) {
         let accepted = ContinuousClock.now
-        var t = Words.mend(raw)
+        // A name correction must never turn an uncertain answer into consent.
+        var t = phase == .holding ? raw : Words.mend(raw)
         guard !Words.clean(t).isEmpty else { return }          // a breath is sometimes written down as "."
         guard prefs.ready else { return show("home") }
         lastWord = Date()
@@ -1217,6 +1237,7 @@ struct MCPSession {
             // “Can you stop” declines this action. It is never a correction
             // or a new goal to launch as soon as the declined job finishes.
             if tongue.isStopRequest(t) { return reply(false) }
+            if Reflexes.conflictingSearch(t) { return reply(false) }
             let yes = tongue.verdict(t, to: wants), own = job != nil && guest == nil          // a question for another program is not about what the user asked for
             if yes != true, own, let m = Slips.merged(t, into: doing) { asked = m.goal; fixing = m; instead = true; waiting = [Next(goal: m.goal, accepted: accepted, reply: replyOwner)] + waiting.filter(\.alone); return reply(false) }          // "make that four": a no, and what is meant
             guard let yes else { return put(line, answerHint) }
@@ -1225,8 +1246,9 @@ struct MCPSession {
         }
         if dictating {
             if Words.endsDictation(known) { dictating = false; return tell(ui("Dictation is off"), aloud: false) }
-            return write(t)
+            return write(prefs.vocabulary.mendingNames(raw, for: tongue))
         }
+        if tongue.needsClarification(t) { return tell("Pouvez-vous préciser la commande ?", by: .fr) }
         // Only settleStop can authorize a longer spoken interruption. A
         // replacement picked up at key release has not had its own pause.
         if interruptible, tongue.isStopRequest(t) {
@@ -1493,7 +1515,8 @@ struct MCPSession {
 
     private func blockedPen() {
         permits.look()
-        cancelCheck(permits.recovery.install ?? HandsPane.blockedDictation(permits.reach))
+        cancelCheck(permits.recovery.install ?? HandsPane.blockedDictation(
+            permits.reach, app: permits.appName, bundled: permits.isAppBundle))
     }
 
     private func startPen(_ token: UUID, _ source: PenSource?) {
@@ -1559,7 +1582,9 @@ struct MCPSession {
                 if Rewrite.isAway(t) { return self.put(ui("Press Delete for that. It is still selected", "Appuyez sur Suppr pour cela. Le texte est toujours sélectionné")) }
                 return self.begin(t, quick: false, marked: text, markedTarget: source.target, accepted: accepted)
             }
-            self.rewrote = .distantPast; self.write(t, heldIn: source.target, release: release)
+            self.rewrote = .distantPast
+            let words = self.prefs.vocabulary.mendingNames(release?.text ?? "", for: self.tongue)
+            self.write(words, heldIn: source.target, release: release)
         }
     }
     /// A text was changed with the key not long ago, and nothing was done since.
@@ -1585,7 +1610,9 @@ struct MCPSession {
         if !quick { discardCount(); rewrote = .distantPast }
         let countStart = countVersion
         let direct = !alone && of == nil && after == nil && fix == nil && marked == nil
-        if marked == nil, !(direct && pilot.continuesPlan(goal)), let o = helpers.asked(goal) {
+        let privateSearch = marked == nil && Reflexes.conflictingSearch(goal)
+        let sensitiveNote = marked == nil && Reflexes.sensitiveMemory(goal)
+        if !privateSearch, !sensitiveNote, marked == nil, !(direct && pilot.continuesPlan(goal)), let o = helpers.asked(goal) {
             pilot.forgetPlan()
             chain = of; return help(o, goal, from: owner)
         }
@@ -1619,7 +1646,9 @@ struct MCPSession {
             }
             // A failed rewrite must never turn the previous job into a spoken undo.
             rewrote = marked != nil && !halting && o.status == .done && o.undo ? Date() : .distantPast
-            finish(goal, o, app, quick && !shown && !halting && o.status != .stopped ? place : nil, accepted: accepted)
+            // The next model call includes recent talk. Keep the private query out of it.
+            let recorded = sensitiveNote ? ui("Private note") : privateSearch ? ui("Private search") : goal
+            finish(recorded, o, app, quick && !shown && !halting && o.status != .stopped ? place : nil, accepted: accepted)
         }
     }
 
@@ -1698,7 +1727,7 @@ struct MCPSession {
         let kept = o.kept ?? words                        // what was read from the clipboard or a document is shown, and not written down
         talk += ["user: \(goal)", "assistant: \(kept)"]; talk = talk.suffix(12)
         let saved = o.kept ?? ChessReport.history(words, later: o.onReturn)
-        let record = Record(goal: goal, say: saved, status: o.status, steps: o.steps, ms: o.ms, usedModel: o.usedModel, app: app, timing: timing)
+        let record = Record(goal: goal, say: saved, status: o.status, steps: o.historySteps, ms: o.ms, usedModel: o.usedModel, app: app, timing: timing)
         history.insert(record, at: 0)
         if let later = o.onReturn, o.kept == nil { chessReport.remember(record.id, deferred: later) }
         if history.count > 500 { history.removeLast(history.count - 500) }
@@ -1783,9 +1812,11 @@ struct MCPSession {
         waiting = []; beginning.clear(); pilot.forgetOpenedApp(); instead = false; fixing = nil; chain = nil; dictating = false; written = [:]; book += 1; sheet += 1; tried = ""; aiming = nil
         if !keepingSpeech { receipt = nil; if open { ears.cut() } }
         if pen { hangUp() }
+        overlayEpoch.wrappedValue &+= 1
+        overlay.clear()
         halting = job != nil; stopReading(); pilot.stopRolling(); pilot.halt(); pilot.dropChoice()
         if phase == .holding { reply(false) }
-        if job == nil { overlay.clear(); put(open ? ui("Stopped", "Arrêté") : "") } else { line = ui("Stopping", "Arrêt en cours"); yours = false }
+        if job == nil { put(open ? ui("Stopped", "Arrêté") : "") } else { line = ui("Stopping", "Arrêt en cours"); yours = false }
     }
 
     func register(_ w: Watch) {
@@ -1796,7 +1827,13 @@ struct MCPSession {
         watches.append(w)
     }
 
-    private func on(_ e: Pilot.Event) {
+    private func on(_ e: Pilot.Event, epoch: UInt64) {
+        if halting || epoch != overlayEpoch.wrappedValue {
+            switch e {
+            case .touch, .mark, .numbers, .grid, .unmark: return
+            default: break
+            }
+        }
         switch e {
         case .began: if trial?.began == nil { trial?.began = Date() }
         case .thinking: if phase == .working { sub = guest.map { ui("Thinking, for \($0)", "Réflexion, pour \($0)") } ?? ui("Thinking", "Réflexion") }
@@ -2285,12 +2322,14 @@ struct MCPSession {
     }
 
     func test() async -> String? {
-        let server = prefs.serverAddress + prefs.serverModel
         let revision = setupRevision, asked = prefs
         let key = pendingKeys[asked.brain == .anthropic ? "anthropic" : Keychain.server(asked.serverAddress)]
         do {
             let sees = try await brains.test(asked, key: key)
-            if revision == setupRevision, let sees, prefs.brain == .server, server == prefs.serverAddress + prefs.serverModel, prefs.serverSees != sees { prefs.serverSees = sees }          // tried, not guessed
+            guard !Task.isCancelled, revision == setupRevision, asked.sameBrain(as: prefs) else {
+                return ui("Settings changed. Test again.", "Les réglages ont changé. Relancez le test.")
+            }
+            if let sees, asked.brain == .server, prefs.serverSees != sees { prefs.serverSees = sees }
             return nil
         } catch { return (error as? Down)?.description ?? ui("That did not work.", "Cela n'a pas fonctionné.") }
     }
@@ -2313,7 +2352,7 @@ struct MCPSession {
         liveSpeaking = true
     }
     func demoLiveReceipt(_ text: String) {
-        on(.said("late stream"))
+        on(.said("late stream"), epoch: overlayEpoch.wrappedValue)
         job = nil
         _ = speakReceipt(text, by: .en, localOnly: false)
     }
@@ -2467,9 +2506,17 @@ final class Brains: @unchecked Sendable {
         let a: String
         do { a = try await b.ask("Reply with the word ready only.", picture: nil) { _ in } } catch { if Date().timeIntervalSince(from) > 59 { throw Down(ui("It did not answer within a minute.", "Il n'a pas répondu dans la minute.")) }; throw error }
         if a.isEmpty { throw Down(ui("It answered with nothing.", "Il n'a rien répondu.")) }
-        guard p.brain == .server, let red = Eyes.plain(red: 0.9, green: 0.05, blue: 0.05) else { return nil }
+        guard p.brain == .server else { return nil }
+        guard let red = Eyes.plain(red: 0.9, green: 0.05, blue: 0.05) else {
+            throw Down(ui("Text works. I couldn't make the test picture.", "Le texte fonctionne. Impossible de créer l’image de test."))
+        }
         b.fresh()
-        let c = try? await b.ask("What colour is this picture? Answer with one word.", picture: red) { _ in }
-        return c?.lowercased().contains("red") ?? false
+        do {
+            return try await WebBrain.checkVision {
+                try await b.ask("What colour is this picture? Answer with one word. If you can't receive pictures, reply text-only.", picture: red) { _ in }
+            }
+        } catch let error as Down {
+            throw Down(ui("Text works. Picture test failed. ", "Le texte fonctionne. Échec du test d’image. ") + error.description)
+        }
     }
 }

@@ -82,7 +82,7 @@ struct Press {
 /// A form submission can reach the service with little visible change.
 /// Only a fresh, affirmative status on the same site can confirm it.
 struct WebCreation {
-    static let resource = #"(?:instance|resource|server|cluster|database|deployment|virtual machine|vm)"#
+    static let resource = #"(?:(?:compute )?instance|resource|server|cluster|database|deployment|virtual machine|vm)"#
     private static let noun = Rule(#"\b\#(resource)\b"#)
     private static let created = Rule(#"(?:(?:(?:your|the) )?\#(resource)(?: was| has been)? (?:successfully )?created(?: successfully)?|created successfully|successfully created (?:the |an? )?\#(resource))"#)
     static let uncertain = "I couldn't verify whether Create went through. Check the resource list before trying again."
@@ -94,6 +94,7 @@ struct WebCreation {
     private let earlier: Set<String>
     private let submittedScope: [String]
     private let submittedQuery: [URLQueryItem]
+    private let submittedRoute: Route
     var entry: CreationJournal.Entry?
     var verified = false
 
@@ -123,11 +124,54 @@ struct WebCreation {
         (URLComponents(string: s.url)?.queryItems ?? []).filter { scopeParameter.full($0.name) != nil }
     }
 
-    static func scopeRows(_ s: Screen, includeChoices: Bool = false) -> [String] {
-        s.rows.compactMap { row -> String? in
+    // Match explicit scope pairs, not the entire URL. A form can redirect
+    // to a resource detail page within the project that submitted it.
+    // Keep the hierarchy and identifier case. Never persist these values.
+    private static let routeKey = Rule(#"(?:\#(scopeName)|org)s?"#, .caseInsensitive)
+    private struct Route: Equatable {
+        let path: [URLQueryItem]
+        let fragment: [URLQueryItem]
+        let query: [URLQueryItem]
+
+        static func pairs(_ path: String) -> [URLQueryItem] {
+            // Split before decoding so an escaped slash stays in its ID.
+            let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+            return parts.indices.compactMap { i in
+                guard let key = parts[i].removingPercentEncoding, routeKey.full(key) != nil else { return nil }
+                return URLQueryItem(name: key, value: i + 1 < parts.count ? String(parts[i+1]) : nil)
+            }
+        }
+
+        init(_ s: Screen) {
+            let url = URLComponents(string: s.url)
+            path = Self.pairs(url?.percentEncodedPath ?? "")
+            let hash = url?.percentEncodedFragment ?? ""
+            let route = hash.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+            fragment = Self.pairs(String(route[0]))
+            query = route.count == 2
+                ? (URLComponents(string: "?" + route[1])?.queryItems ?? []).filter { scopeParameter.full($0.name) != nil }
+                : []
+        }
+    }
+
+    // Definition lists can expose “Project” and “Alpha” as separate
+    // static nodes. Bind the adjacent value to its key before sorting.
+    private static let scopeKey = Rule(#"\#(scopeName)\s*[:：]?"#, .caseInsensitive)
+    static func scopeRows(_ s: Screen, includeChoices: Bool = false, textOnly: Bool = false) -> [String] {
+        let rows = s.rows
+        return rows.indices.compactMap { index -> String? in
+            let row = rows[index]
+            guard !textOnly || row.kind == .text else { return nil }
             guard identifiesScope(row) || includeChoices && row.web && (row.selected == true || row.kind == .popup) else { return nil }
             let value = row.kind.holdsText ? s.whole(row) : row.value
-            return [row.kind.rawValue, row.label, value, row.hint, row.selected == true ? "on" : "off"].map(\.json).joined(separator: ",")
+            var parts = [row.kind.rawValue, row.label, value, row.hint, row.selected == true ? "on" : "off"]
+            if row.kind == .text, value.isEmpty, scopeKey.full(row.label.flat) != nil, index + 1 < rows.count {
+                let next = rows[index + 1]
+                if next.web, next.kind == .text {
+                    parts += [next.label, next.value]
+                }
+            }
+            return parts.map(\.json).joined(separator: ",")
         }.sorted()
     }
 
@@ -137,7 +181,18 @@ struct WebCreation {
 
     private static func subject(_ text: String) -> String? {
         guard let word = noun.find(Words.joined(text))?[0] else { return nil }
+        if word == "compute instance" { return "instance" }
         return word == "vm" ? "virtual machine" : word
+    }
+
+    // Keep the existing strict review-page comparison. On other forms
+    // skip only a standalone clock, never a setting that includes a time.
+    private static let clock = Rule(#"(?:clock )?(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?"#, .caseInsensitive)
+    static func approvalText(_ s: Screen) -> [String] {
+        let strict = isReview(s)
+        return s.rows.filter {
+            $0.web && $0.kind == .text && (strict || !$0.value.isEmpty || clock.full($0.label.flat) == nil)
+        }.flatMap { [$0.label, $0.value] }
     }
 
     private static let review = Rule(#"\b(?:review|confirmation|confirm|summary|configuration)\b"#, .caseInsensitive)
@@ -190,18 +245,43 @@ struct WebCreation {
         earlier = Self.confirmations(s)
         submittedScope = Self.scopeRows(s)
         submittedQuery = Self.scopeQuery(s)
+        submittedRoute = Route(s)
     }
 
     // A new success banner may sit beside an error. Neither a repeated
     // model answer nor the order of the two banners settles that conflict.
     private static let action = Rule(#"\b(?:creat(?:e|ed|ing|ion)|provision(?:ed|ing)?)\b"#)
-    private static let denied = Rule(#"\b(?:cancelled|canceled|unsuccessful|aborted|not created|no \#(resource) (?:was )?created)\b"#)
+    private static let denied = Rule(#"\b(?:cancelled|canceled|unsuccessful|aborted|pending|not created|no \#(resource) (?:was )?created)\b"#)
     private static func contradicts(_ text: String, _ expected: String) -> Bool {
         let words = Words.joined(text)
         guard action.has(words), Press.bad(text) || denied.has(words) else { return false }
         guard let other = subject(words) else { return true }
         let compute = ["server", "instance", "virtual machine"]
         return other == expected || other == "resource" || compute.contains(expected) && compute.contains(other)
+    }
+
+    // A browser can split “No” from “Instance created” or put “failed”
+    // in a separate emphasis node. Never manufacture success by joining
+    // fragments. Only use adjacent clauses to disqualify a receipt.
+    private static let negative = Rule(#"(?:no|not|not yet|never)"#)
+    private static let bridge = Rule(#"(?:has|have|was|is|is still|still|has been|was not|has not)"#)
+    private static func conflictingNotice(_ rows: [Row], _ expected: String) -> Bool {
+        var prior = ""
+        for row in rows {
+            guard row.web, row.kind == .text else { prior = ""; continue }
+            for part in [row.label, row.value] where !part.flat.isEmpty {
+                if contradicts(part, expected) { return true }
+                let words = Words.joined(part)
+                if negative.full(prior) != nil, created.full(words) != nil,
+                   subject(words) == expected { return true }
+                if action.has(prior), !action.has(words), subject(words) == nil {
+                    if bridge.full(words) != nil { continue }
+                    if (Press.bad(part) || denied.has(words)), contradicts(prior + " " + part, expected) { return true }
+                }
+                prior = words
+            }
+        }
+        return false
     }
 
     func confirmed(on s: Screen) throws -> Bool {
@@ -211,9 +291,9 @@ struct WebCreation {
         // A shared console can change accounts within the very same tab.
         // A receipt may replace the form, but it must retain any known scope.
         guard let expected, submittedScope == Self.scopeRows(s),
-              submittedQuery == Self.scopeQuery(s) else { return false }
-        let notices = s.rows.filter { $0.web && $0.kind == .text }.flatMap { [$0.label, $0.value] }
-        guard !(notices + (s.dialog ?? []) + [s.title]).contains(where: { Self.contradicts($0, expected) }) else { return false }
+              submittedQuery == Self.scopeQuery(s), submittedRoute == Route(s) else { return false }
+        guard !Self.conflictingNotice(s.rows, expected),
+              !((s.dialog ?? []) + [s.title]).contains(where: { Self.contradicts($0, expected) }) else { return false }
         return Self.confirmations(s).subtracting(earlier).contains { Self.subject($0) == expected }
     }
 }

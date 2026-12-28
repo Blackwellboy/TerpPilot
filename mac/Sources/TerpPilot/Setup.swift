@@ -74,10 +74,12 @@ struct Preferences: Codable, Equatable {
         func get<T: Decodable>(_ k: CodingKeys, _ v: inout T) { if let x = try? c.decode(T.self, forKey: k) { v = x } }
         get(.ready, &ready); get(.brain, &brain); get(.chatgptModel, &chatgptModel); get(.claudeModel, &claudeModel); get(.thinkerModel, &thinkerModel); get(.geminiModel, &geminiModel); get(.geminiThinker, &geminiThinker); get(.serverAddress, &serverAddress); get(.serverModel, &serverModel); get(.serverSees, &serverSees); get(.serverThinks, &serverThinks)
         get(.liveVoice, &liveVoice)
-        get(.speaks, &speaks); get(.voice, &voice); get(.speechServer, &speechServer); get(.voiceSpeed, &voiceSpeed); get(.voiceProcessing, &voiceProcessing); get(.language, &language); get(.shortcut, &shortcut); get(.bar, &bar); get(.wake, &wake); get(.spot, &spot); get(.pointer, &pointer); get(.recorded, &recorded); get(.pictures, &pictures); get(.outside, &outside)
+        get(.speaks, &speaks); get(.voice, &voice); get(.speechServer, &speechServer); get(.voiceSpeed, &voiceSpeed); get(.voiceProcessing, &voiceProcessing); get(.language, &language); get(.bar, &bar); get(.wake, &wake); get(.spot, &spot); get(.pointer, &pointer); get(.recorded, &recorded); get(.pictures, &pictures); get(.outside, &outside)
         get(.buttonApprovals, &buttonApprovals)
         get(.vocabulary, &vocabulary)
-        // A missing preference keeps Automatic. A malformed choice must not claim a different microphone key.
+        // Keep the defaults on upgrade, but don't bind a new microphone
+        // key when the saved value is present and unreadable.
+        if c.contains(.shortcut) { shortcut = (try? c.decode(Int.self, forKey: .shortcut)) ?? -1 }
         do { penShortcut = try c.decodeIfPresent(Int.self, forKey: .penShortcut) }
         catch { penShortcut = -1 }
     }
@@ -347,7 +349,7 @@ final class Shortcut {
         let clean = Self.marks.replace(Self.links.replace(text, t == .de ? "ein Link" : "a link"), "")
         guard !clean.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         if local { discardRemote() }
-        if !local, speechConfig.ttsEnabled, !speechConfig.effectiveTTSAddress.isEmpty, Date() >= ttsCooldownUntil {
+        if !local, speechConfig.ttsEnabled, !speechConfig.effectiveTTSAddress.isEmpty, currentTime >= ttsCooldownUntil {
             remoteQueue.append(RemoteItem(clean: clean, voice: voice, tongue: t, speed: speed))
             playNext()
         } else {
@@ -418,7 +420,15 @@ final class Shortcut {
     #if DEBUG
     var localForTest: ((String, Tongue) -> Void)?
     var playbackForTest: ((String, String, String, @escaping (Bool) -> Void) -> Task<Void, Never>)?
+    var nowForTest: (() -> Date)?
     #endif
+
+    private var currentTime: Date {
+        #if DEBUG
+        if let nowForTest { return nowForTest() }
+        #endif
+        return Date()
+    }
 
     private func playNext() {
         guard playing == nil, queued.isEmpty, !remoteQueue.isEmpty else { return }
@@ -428,7 +438,7 @@ final class Shortcut {
             self.playing = nil
             clip.cancel()
             if !success {
-                self.ttsCooldownUntil = Date().addingTimeInterval(SpeechServer.retryCooldown)
+                self.ttsCooldownUntil = self.currentTime.addingTimeInterval(SpeechServer.retryCooldown)
                 let fallback = [item] + self.remoteQueue
                 self.remoteQueue.removeAll()
                 for line in fallback {
@@ -521,7 +531,8 @@ final class Shortcut {
         }
     }
     var recovery: HandsPane.Recovery {
-        HandsPane.Recovery(Bundle.main.bundleURL, named: appName, reach: reach, asked: askedHands, readOnly: readOnlyVolume)
+        HandsPane.Recovery(Bundle.main.bundleURL, named: appName, reach: reach, asked: askedHands,
+                           readOnly: readOnlyVolume, language: InterfaceLanguage.shared.language)
     }
     var handsLabel: String { recovery.label }
 

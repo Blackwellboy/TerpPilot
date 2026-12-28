@@ -1340,6 +1340,18 @@ enum ChessMatch {
             return consistent(key, with: found.value) ? found.value : nil
         }
 
+        /// OCR and AX can straddle a move during the highlight. A contradiction
+        /// at the live status cannot authorize input or prove a new position.
+        func conflictingStatus(from prior: Board) -> Bool {
+            if us && other && turns.contains(where: { ours in
+                ours.ours == true && turns.contains { $0.ours == false && $0.slot.near(ours.slot) }
+            }) { return true }
+            // A distant move list can also make move nil. Compare only the
+            // readings where the planner actually saw the move counter.
+            guard let old = prior.move, let first = numbers.first(where: { $0.slot.near(old.slot) }) else { return false }
+            return numbers.contains { $0.number != first.number && $0.slot.near(old.slot) }
+        }
+
         /// A pending move is tied to the position shown to the planner.
         /// A grouped score can grow or be corrected while moving down the
         /// same column. That can invalidate the plan without proving that
@@ -1349,8 +1361,9 @@ enum ChessMatch {
                counter.slot.sameColumn(old.slot), counter.number != old.number, follows(prior) {
                 return true
             }
-            guard let old = prior.latest, let current = latest,
-                  current.slot.sameColumn(old.slot) else { return false }
+            guard let old = prior.latest else { return latest != nil }
+            // A missing or different score column cannot confirm the highlighted position.
+            guard let current = latest, current.slot.sameColumn(old.slot) else { return true }
             if current.ply != old.ply { return true }
             guard let before = prior.movesByPly(), let after = movesByPly() else { return true }
             return before.contains { ply, san in

@@ -28,6 +28,19 @@ private final class PrivacyDesk: Services {
         let n = await p.run("clear the clipboard")
         #expect(n?.say == "On the clipboard: hunter2"); #expect(n?.kept == nil)
     }
+    @Test(arguments: ["set", "type"])
+    func aPrivateReadEchoedInALaterStepDoesNotSurviveRestart(_ act: String) {
+        let store = temporary(), value = "private fixture 851"
+        let step = Step(["do": act, "text": value, "value": value]).told("Draft")
+        var o = Pilot.Outcome(status: .done, say: value, steps: [step], ms: 1, usedModel: false, aloud: false)
+        #expect(o.historySteps == [step] && step.contains(value))
+        o.kept = "Looked at the clipboard."
+        #expect(o.steps == [step] && o.historySteps.isEmpty)
+        let record = Record(goal: "copy to draft", say: o.kept ?? o.say, status: o.status, steps: o.historySteps, ms: o.ms, usedModel: false, app: "Notes")
+        #expect(store.save("history", [record]))
+        let saved = Store(folder: store.folder).load("history", [Record]())
+        #expect(saved.count == 1 && saved.first?.say == o.kept && saved.first?.steps.isEmpty == true)
+    }
     @Test func norWhatABrainMadeOfIt() async {
         let desk = PrivacyDesk("On the clipboard: hunter2")
         let (p, b) = pilot(Desk(Fake(form)), [#"{"do":"clipboard","act":"read"}"# + "\n" + #"{"do":"look"}"#, #"{"do":"answer","say":"It is a password, hunter2"}"#], desk)

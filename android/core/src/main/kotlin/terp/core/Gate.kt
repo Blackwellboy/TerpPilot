@@ -118,6 +118,8 @@ object Gate {
             """radera|kop|betala|wyslij|usun|kup|zaplac|gonder|sil|satin al|""" +
             """usunac|eliminare|smazat|odstranit|изтриване|izbrisati|διαγραφη|torles|stergeti|firma (?:ora|il contratto)|firmar|""" +
             """signer|assinar|signieren|unterschreiben|annuler (?:l['’]|mon |votre )?abonnement|slutfor kop|archivar|archivieren|""" +
+            """cancelar (?:(?:mi|tu|su|la) )?suscripcion|cancelar (?:a )?(?:(?:minha|sua) )?(?:assinatura|subscricao)|""" +
+            """annulla (?:l['’]|il (?:mio |tuo )?)?abbonamento|""" +
             """archiver|arquivar|archivia|archiveren|archiwizuj|arsivle|архивировать|arkivera|llamar|appeler|anrufen|chiama|ligar|""" +
             """bel nu|звонить)(?![\p{L}\p{N}])|למחוק|""" +
             """送信|注文|保存しない|インストール|ログアウト|上書き|不保存|安装|安裝|退出登录|登出|替换|取代|주문|저장 안|설치|로그아웃|덮어쓰기|заказать|установить|заменить|не сохранять|""" +
@@ -168,10 +170,21 @@ object Gate {
     private val receivers = Regex("""intentresolver|chooser|sharelive|mishare|^android$""")
     private val quickShare = Regex("""\b(?:quick|nearby) share\b""")
     private val codeAction = Regex("""\b(?:send|submit|post|reply|publish|tweet|repost|share|delete|trash|remove|destroy|discard|checkout|purchase|buy|pay|logout|signout|install|uninstall|update|call|dial|dialpad fab|archive|allow|approve|confirm|grant|accept|permission allow|subscribe|forward|transfer|donate|order|payment|sos|emergency|unlock|power off|(?:block|report|leave|unfriend|exit) (?:btn|button|fab|group|chat|user|contact|spam))\b""")
-    private val codeEnds = Regex("""(?:btn|fab|action|icon|button)(?:send|call|delete|submit|buy|pay|share|allow|install)|(?:send|call|delete|submit|buy|pay|share|allow|install)(?:btn|button|icon)""")
+    private val prefixedAction = Regex("""(?:btn|fab|action|icon|button)(send|call|delete|submit|buy|pay|share|allow|install)""")
+    private val codeEnds = Regex("""(?:send|call|delete|submit|buy|pay|share|allow|install)(?:btn|button|icon)""")
     private val receiver = Regex("""^(?:to|cc|bcc|from|recipient|recipients|phone number|calling|sending to|message to|chat with|reply to|attached|attachment|subject|guests|attendees)\b""")
     private val header = Regex("""\b(?:recipient|recipients|chat title|conversation title|contact name|recipient name|toolbar title|chat header|conversation name|display name|thread title|phone number|contact chip)\b""")
     private val afterWriting = Regex("""(?:add (?:a )?)?(?:comment|answer|invite|respond|ask|say it|add reply|chat|call|sign up|register|join|create (?:an? |my |your )?account)""")
+
+    private fun actionCode(id: String) = codeAction.containsMatchIn(id) ||
+        prefixedAction.containsMatchIn(id) || codeEnds.containsMatchIn(id)
+
+    // A harmless label can hide an action disclosed by the control's hint or value.
+    private fun secondaryActions(r: Row, s: Screen): List<String> {
+        if (r.secret || r.hint.isBlank() && r.value.isBlank()) return emptyList()
+        val name = title(r)
+        return listOf(r.hint, r.value).filter { it.isNotBlank() && it != name && grave(it, s) }
+    }
 
     private fun code(r: Row) = plain(camel.replace(r.code.substringAfterLast('/'), " "))
     private fun title(r: Row) = r.label.ifBlank { r.hint }.ifBlank { if (r.secret || r.kind.holdsText) "" else r.value }
@@ -352,7 +365,7 @@ object Gate {
         val set = step.act == "set"
         val value = step.string("value").orEmpty()
         val choice = r.kind == Kind.CHECKBOX || r.kind == Kind.RADIO || r.kind == Kind.POPUP
-        val identified = codeAction.containsMatchIn(id) || codeEnds.containsMatchIn(id)
+        val identified = actionCode(id)
         val called = when {
             n.isNotBlank() && identified && !label(n) -> "“$n” (marked “$id” by the app)"
             n.isNotBlank() -> "“$n”"
@@ -386,7 +399,8 @@ object Gate {
         if (identified) return ask()
         if (r.kind.holdsText && !permission.containsMatchIn(pack)) return null
         if (r.url.isNotBlank() && asks(r.url, spoken, known + "\n" + seen(s, r), link = true)) return ask()
-        if (r.hint.isNotBlank() && r.hint != n && grave(r.hint, s) || r.value.isNotBlank() && r.value != n && grave(r.value, s)) return ask()
+        val secondary = secondaryActions(r, s)
+        if (secondary.isNotEmpty()) return ask("The control also says “" + secondary.distinct().joinToString("”, “") + "”.")
         // “No” under a message is an answer. In a question of the app it is a refusal.
         if (Verbs.reply(name) && (chats(s) || s.dialog == null && pack.endsWith(".systemui"))) return ask("This can be an answer that is sent at once.")
         // A device or contact can be named “Cancel”. A Cancel button still declines.
@@ -399,6 +413,12 @@ object Gate {
         // Suggested replies are unmarked buttons beside the notification's Reply action.
         if (pack.endsWith(".systemui") && r.kind == Kind.BUTTON && id.isEmpty() &&
             s.rows.any { it.code == "reply_icon_action" || it.code == "action0" }) return ask("This can be an answer that is sent at once.")
+        // In “Cancel your subscription?” the Cancel button can confirm the action.
+        val verb = name.trimEnd('.', '!', '…')
+        if (verb in setOf("cancel", "cancelar", "annuler", "annulla") && s.dialog.orEmpty().any {
+                val prompt = plain(it).removePrefix("¿").trimStart()
+                prompt.startsWith("$verb ") && label(it)
+            }) return ask()
         if (denies.matches(name) || name in s.tongue.refuses) return null
         if (permission.containsMatchIn(pack)) return ask()
         if (onward && (pack.endsWith(".emergency") || pack.endsWith(".safetyassurance"))) return ask()
@@ -516,22 +536,24 @@ object Gate {
         val box = r?.label ?: typed?.box.orEmpty()
         val text = r?.let { s.whole(it) }?.ifEmpty { null } ?: typed?.text.orEmpty()
         if (r != null && searches(box, r.hint) && s.dialog.orEmpty().none { serious(it, s) } && !paying(s) &&
-            !permission.containsMatchIn(s.pack) && !codeAction.containsMatchIn(code(r))) {
+            !permission.containsMatchIn(s.pack) && !actionCode(code(r))) {
             return search(s, r, text, spoken, known)
         }
         val action = if (text.isBlank()) "Press Enter" else "Press Enter to send the text below"
         return question(s, action + (if (box.isBlank()) "" else " in “$box”"), typed)
     }
 
-    // Require the actual label in order, including symbols, not just the same set of words.
+    // Clock labels and destinations must appear in order, including symbols.
+    private fun mentions(request: String, label: String): Boolean {
+        if (label.isBlank() || label.length > request.length) return false
+        val phrase = Regex("""(?<![\p{L}\p{N}\p{M}])""" + Regex.escape(label) + """(?![\p{L}\p{N}\p{M}])""", RegexOption.IGNORE_CASE)
+        return phrase.containsMatchIn(request)
+    }
+
     private fun clock(step: Step, spoken: String): String? {
         if (step.act == "timer" && "cancel" in step.raw) return null
         val label = step.string("for")?.takeIf { it.isNotBlank() } ?: return null
-        val request = spoken.substringAfterLast('\n')
-        if (label.length <= request.length) {
-            val phrase = Regex("""(?<![\p{L}\p{N}\p{M}])""" + Regex.escape(label) + """(?![\p{L}\p{N}\p{M}])""", RegexOption.IGNORE_CASE)
-            if (phrase.containsMatchIn(request)) return null
-        }
+        if (mentions(spoken.substringAfterLast('\n'), label)) return null
         return "Give Clock this " + step.act + " label?\n“$label”"
     }
 
@@ -547,6 +569,8 @@ object Gate {
         fun field(key: String) = step.string(key).orEmpty()
         val action = if (step.act == "phone") plain(field("act")) else step.act
         return when (action) {
+            "app" -> ReflexApps.question(step)
+            "navigate" -> "Share “${field("to")}” with Maps for directions?"
             "timer", "alarm" -> clock(step, "")
             "screenshot" -> "Save a screenshot to your gallery?"
             "dial" -> "Open the dialler with “${field("number")}”?"
@@ -579,8 +603,9 @@ object Gate {
             }
             "navigate" -> {
                 val to = field("to")
-                return if (carries(to, spoken, allKnown()) || (words(to) - words(spoken)).isNotEmpty())
-                    "Share “$to” with Maps for directions?" else null
+                val request = spoken.substringAfterLast('\n')
+                // Unquoted shortcuts flatten whitespace and straighten apostrophes.
+                return if (mentions(request, to) || mentions(request.flat.replace('’', '\''), to)) null else grave(step)
             }
             "remember", "routine", "private" -> {
                 grave(step)?.let { return it }
@@ -668,7 +693,11 @@ object Gate {
         val names = buildString {
             append(effects)
             if (row != null && !row.kind.holdsText) {
-                append(" ").append(title(row)).append(" ").append(code(row)).append(" ").append(row.url)
+                val id = code(row)
+                append(" ").append(title(row)).append(" ").append(id).append(" ").append(row.url)
+                // A prefix hides the verb from the refusal check. Only expand complete tokens.
+                for (token in words(id)) prefixedAction.matchEntire(token)?.let { append(" ").append(it.groupValues[1]) }
+                for (action in secondaryActions(row, s)) append(" ").append(action)
                 if (!denies.matches(plain(title(row)))) s.dialog?.forEach { append(" ").append(it) }
             }
         }

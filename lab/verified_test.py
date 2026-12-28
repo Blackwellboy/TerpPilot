@@ -162,6 +162,24 @@ other = dict(other, model=parts.ROUTE, sees=False); t = page.table("brain", id, 
 check("  what he set by hand stays", [table(parts.ROUTE, dict(key, model=parts.ROUTE, sees=x))["sees"] for x in (True, False)] == [True, False], 0)
 check("  a yes for another model there is none for this one", table(parts.ROUTE, dict(key, model="someone/else", sees=True)).get("sees") is False, 0)
 approved = dict(key, model=parts.ROUTE, sees=True)
+for label, planner, own, allowed in (
+        ("direct model", approved, dict(model="a/b"), False),
+        ("model override", approved, dict(extra=dict(model="a/b")), False),
+        ("different key", approved, dict(key="OTHER_API_KEY"), False),
+        ("different endpoint", approved, dict(address=HERE + "/other"), False),
+        ("switch to verified", dict(approved, model="a/b"), dict(model=parts.ROUTE), False),
+        ("same route", approved, {}, True),
+        ("explicit refusal", approved, dict(sees=False), False),
+        ("explicit consent", approved, dict(model="a/b", sees=True), True)):
+    cfg = parts.read(said=dict(brain=planner, thinker=own))["thinker"]
+    service = Service(row())
+    client = service.brain(model=cfg["model"], address=cfg["address"], sees=cfg["sees"], extra=cfg.get("extra"))
+    try:
+        ask(client)
+        check("thinker picture permission on reload: " + label,
+              cfg["sees"] is allowed and service.pictures == int(allowed), service.pictures)
+    finally:
+        client.close()
 for role, planner, thinker in (("brain", dict(use="claude"), approved), ("thinker", approved, dict(use="claude"))):
     selected = table(parts.ROUTE, planner, thinker, role)
     check(f"  choosing the other role's verified model does not copy its opt-in to {role}",

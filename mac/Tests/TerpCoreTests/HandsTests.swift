@@ -181,6 +181,51 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
     }
 }
 
+@Suite struct ButtonLocations {
+    @Test(arguments: ["click", "point"])
+    func gameModeStillChecksSecondaryActions(_ action: String) async {
+        let s = blank(), n = Notes()
+        s.rows = [Row(id: 1, kind: .button, label: "Options", hint: "Delete account",
+                      frame: CGRect(x: room.midX - 20, y: room.midY - 10, width: 40, height: 20))]
+        let command = action == "click" ? #"{"do":"click","id":1,"on":"Options"}"#
+                                        : #"{"do":"point","x":500,"y":500,"on":"Options"}"#
+        let (p, _) = pilot(Desk(s), [#"{"do":"play","goal":"win"}"#, command])
+        p.sight = { _ in see([("Options", 500, 500)]) }
+        p.approve = { n.add($0); return false }
+        _ = await p.run("play this game for me")
+        #expect(n.all.first?.contains("Delete account") == true)
+        #expect(s.touched.isEmpty && s.did.isEmpty)
+    }
+
+    @Test func picturesDistinguishEndingAPlanFromBackingOut() {
+        let s = blank()
+        s.dialog = ["Cancel subscription?"]
+        s.rows = [Row(id: 1, kind: .button, label: "Cancel"),
+                  Row(id: 2, kind: .button, label: "Cancel subscription")]
+        for play in [false, true] {
+            #expect(Gate.reach(["Cancel"], on: "Cancel", playing: play, dialog: s.dialog, in: s) == nil)
+            #expect(Gate.reach(["Cancel subscription"], on: "Options", playing: play) != nil)
+        }
+        s.rows[1].label = "Keep subscription"
+        s.dialog = ["Review your subscription"]
+        for play in [false, true] {
+            #expect(Gate.reach(["Cancel"], on: "Cancel", playing: play, dialog: s.dialog, in: s) != nil)
+        }
+    }
+
+    @Test func explicitRefusalAlsoCoversPictureClicks() async {
+        let s = blank()
+        s.rows = [Row(id: 1, kind: .button, label: "Options", hint: "Delete note",
+                      frame: CGRect(x: room.midX - 20, y: room.midY - 10, width: 40, height: 20))]
+        let (p, _) = pilot(Desk(s), [#"{"do":"point","x":500,"y":500,"on":"Options"}"#])
+        p.sight = { _ in see([("Options", 500, 500)]) }
+        var asked = false
+        p.approve = { _ in asked = true; return true }
+        _ = await p.run("Review it but don’t delete it", direct: true)
+        #expect(!asked && s.touched.isEmpty)
+    }
+}
+
 @Suite struct ByPicture {
     private final class Receipt: Brain, @unchecked Sendable {
         let name = "fixture", room = 48_000, sees: Bool
@@ -1951,6 +1996,45 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
         #expect(s.pressed.isEmpty && s.touched.isEmpty)
     }
 
+    @Test(arguments: ["new AX turn", "new OCR turn", "new AX counter", "sidebar", "unchanged"], [false, true])
+    func theStatusMayChangeBetweenCaptureAndTheLastRead(_ change: String, _ button: Bool) async {
+        let s = blank()
+        let initial = see([("Your turn", 300, 100), ("Move 3", 300, 200), ("e4", 500, 500)])
+        s.rows = [Row(id: 1, kind: .button, label: "e4", frame: initial.lines[2].at),
+                  Row(id: 2, kind: .text, label: "Your turn", frame: initial.lines[0].at),
+                  Row(id: 3, kind: .text, label: "Move 3", frame: initial.lines[1].at)]
+        let move = button ? #"{"do":"click","id":1}"# : #"{"do":"point","x":500,"y":500,"on":"e4"}"#
+        let (p, _) = pilot(Desk(s), [go, move])
+        var highlighted = false, captured = false, read = false
+        p.emit = { if case .touch(_, false) = $0 { highlighted = true } }
+        p.sight = { _ in
+            guard highlighted else { return initial }
+            captured = true
+            if change == "new OCR turn" { return see([("Opponent's turn", 300, 100), ("Move 3", 300, 200), ("e4", 500, 500)]) }
+            return initial
+        }
+        s.onRead = { win in
+            guard captured, !read else { return }
+            read = true
+            switch change {
+            case "new AX turn": win.rows[1].label = "Opponent's turn"
+            case "new AX counter": win.rows[2].label = "Move 4"
+            case "sidebar":
+                let side = see([("Opponent's turn", 910, 800), ("Move 8", 910, 850)])
+                win.rows += [Row(id: 4, kind: .text, label: "Opponent's turn", frame: side.lines[0].at),
+                             Row(id: 5, kind: .text, label: "Move 8", frame: side.lines[1].at)]
+            default: break
+            }
+        }
+        let outcome = await p.run("Play a game of chess")
+        #expect(read)
+        if change == "sidebar" || change == "unchanged" {
+            #expect(s.pressed == (button ? [1] : []) && s.touched.count == (button ? 0 : 1))
+        } else {
+            #expect(outcome?.status == .unproven && s.pressed.isEmpty && s.touched.isEmpty)
+        }
+    }
+
     @Test(arguments: ["resign dialog", "different square", "unchanged"])
     func aHighlightedChessPointMustStillHitTheSameSquare(_ change: String) async {
         let s = blank(), point = CGPoint(x: room.midX, y: room.midY)
@@ -2554,7 +2638,26 @@ private func blank() -> Fake { let s = Fake([]); s.app = "Chess"; s.bundle = "te
     @Test func notInAnotherBrowserWindow() async {
         let s = blank(), d = Desk(s), bank = blank(); s.isBrowser = true; bank.isBrowser = true; bank.key = 9; s.onTouch = { _, _ in d.front = bank }
         let (p, _) = pilot(d, [go, #"{"do":"key","keys":"left"}"#, #"{"do":"key","keys":"left"}"#]); p.sight = { _ in see([("x", 1, 1)]) }
-        let o = await p.run("play this game for me"); #expect(o?.status == .stopped && bank.touched.isEmpty)
+        let o = await p.run("play this game for me")
+        #expect(o?.status == .stopped)
+        #expect(s.touched.count == 1)
+        #expect(bank.touched.isEmpty)
+    }
+    @Test(arguments: [false, true]) func losingTheGameDuringCaptureIsDifferentFromCaptureFailure(switchWindow: Bool) async {
+        let s = blank(), d = Desk(s), bank = blank()
+        s.isBrowser = true; bank.isBrowser = true; bank.key = 9
+        let (p, _) = pilot(d, [go, #"{"do":"key","keys":"left"}"#, #"{"do":"key","keys":"left"}"#])
+        p.sight = { _ in
+            if !s.touched.isEmpty {
+                guard switchWindow else { return nil }
+                d.front = bank
+            }
+            return see([("x", 1, 1)])
+        }
+        let o = await p.run("play this game for me")
+        #expect(o?.status == (switchWindow ? .stopped : .fail))
+        #expect(s.touched.count == 1)
+        #expect(bank.touched.isEmpty)
     }
     @Test func waitingIsNotLooking() async {
         let s = blank(), (p, b) = pilot(Desk(s), [go, #"{"do":"wait","seconds":0.1}"# + "\n" + #"{"do":"done","say":"won"}"#, #"{"do":"done","say":"won now"}"#]); p.sight = { _ in see([("x", 1, 1)]) }

@@ -128,6 +128,7 @@ object Reflexes {
     private val press = Regex("(?:click|press|tap|hit|push|select|choose)(?: on)? (?:the )?(.+)")
     private val kind = Regex(" (button|link|tab|option|icon|checkbox|menu)$")
     private val launch = Regex("(?:open(?: up)?|launch|start|switch(?: back| over)? to|go(?: back)? to|bring up|pull up|take me to) ((?:the |my )?)(.+)")
+    private val packageId = Regex("""(?:net|io|dev|me|app)(?:\.[a-z][a-z0-9_]*){2,}""", RegexOption.IGNORE_CASE)
     private val showVault = Regex("(?:show(?: me)?|view|see|let me see) ((?:the |my )?)(.+)")
     private val recordVoice = Regex("(?:start|make|begin|record|take) (?:a |new )?(?:voice|audio) (?:recording|memo|note)|record (?:a )?(?:voice|audio)")
     private val unclear = Regex("""\b(?:and|then|but|or|not|never|don't|dont|if|unless|instead|except|without|before|after|when|until)\b|[,;!?]""")
@@ -160,26 +161,49 @@ object Reflexes {
         return bareRaw to emptyList()
     }
 
-    // Re-reading a bare label can silently select the default instead of
-    // the requested maker. Keep the same target in every language.
-    internal fun openTarget(spoken: String, app: AppInfo, apps: List<AppInfo>): String = when {
-        Words.app(app.name, apps) == app -> app.name
-        Words.app(spoken, apps) == app -> spoken
-        else -> app.pack
-    }
+    internal fun openTarget(spoken: String, app: AppInfo, apps: List<AppInfo>): String =
+        Words.launchName(spoken, app, apps)
+
+    // App and button matching discard punctuation. Check the original request before dispatch or splitting.
+    private val questionMark = Regex("[?？؟﹖⁇⁈⁉‽❓❔]")
+    private fun actionQuestion(said: String) =
+        questionMark.containsMatchIn(said) && Words.wantsWords(questionMark.replace(said, "?"))
+
+    // "Where can I change Bluetooth? Show me." ends in a direction. "Show me?" does not.
+    private fun settingsFollowUp(said: String) =
+        where.matches(plain(said).lowercase().removeSuffix(" right now")) && questionMark.findAll(said).count() == 1
 
     /** The move for this request, or nothing: then a brain gets it. Never guesses. [apps]: what is installed. */
     fun read(said: String, screen: Screen?, apps: List<AppInfo>): Move? {
+        val move = shortcut(said, screen, apps) ?: return null
+        // A question can ask about an action. Keep questions inside drafts, typed text and searches literal.
+        if (actionQuestion(said) && (move == Move.Undo || move is Move.Do && move.steps.any {
+            when (it.act) {
+                "phone" -> it.string("act") != "battery"
+                "settings" -> !settingsFollowUp(said)
+                "open", "click", "key", "scroll", "alarm", "timer", "dial", "navigate" -> true
+                else -> false
+            }
+        })) return null
+        return move
+    }
+
+    private fun shortcut(said: String, screen: Screen?, apps: List<AppInfo>): Move? {
         if (said.length > 320 || ".." in said || '…' in said) return null
         val text = plain(said)
         val s = text.lowercase()
         if (s.isEmpty()) return null
+        if (press.matches(s) && actionQuestion(said)) return null
         fixed.firstOrNull { it.first.matches(s) }?.let { return it.second }
         settingsPage(s)?.let { return move("settings", "page" to it) }
         // Quoted words are data. Keep their spacing, punctuation and case.
         val literal = if ('"' in said || '“' in said) unwrapped(said.trim()) else text
         ReflexForms.read(literal, screen)?.let { return Move.Do(listOf(it)) }
-        ReflexApps.read(literal)?.let { return Move.Do(listOf(it)) }
+        val search = if ('‘' in said || " '" in said) unwrapped(said.trim()) else literal
+        // Normalize the command before an opening quote, never the quoted search itself.
+        val quote = search.indexOfAny(charArrayOf('"', '“', '‘', '\''))
+        val request = if (quote > 0) search.take(quote).replace(Regex(" {2,}"), " ") + search.drop(quote) else search
+        ReflexApps.read(literal, request)?.let { return Move.Do(listOf(it)) }
         if (ReflexApps.unknownPlayer(literal)) return Move.Tell("I could not match that music app.")
         if (time.matches(s)) return Move.Tell("It is ${LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))}.")
         level.matchEntire(s)?.let {
@@ -194,7 +218,7 @@ object Reflexes {
         ReflexTimes.read(s)?.let { return Move.Do(listOf(it)) }
         sumAnswer(s)?.let { return Move.Tell(it) }
         ReflexLanguages.read(s, apps)?.let { return it }
-        ReflexPlaces.search(text)?.let { return move("go", "url" to it) }
+        ReflexPlaces.search(request)?.let { return move("go", "url" to it) }
         press.matchEntire(s)?.let {
             if (unclear.containsMatchIn(s) || screen == null || screen.closed != null || screen.partial) return null
             val want = it.groupValues[1]
@@ -229,7 +253,10 @@ object Reflexes {
         val match = launch.matchEntire(s) ?: return null
         val bare = match.groupValues[2]
         val raw = text.takeLast(bare.length)
-        if (!s.startsWith("switch") && !s.startsWith("start") && apps.none { it.pack == raw }) {
+        // An absent package in "launch net.example.notes" must not become a web request.
+        // Keep explicit web addresses and ordinary "open" or "go to" requests intact.
+        val byPackage = s.startsWith("launch ") && packageId.matches(raw)
+        if (!byPackage && !s.startsWith("switch") && !s.startsWith("start") && apps.none { it.pack == raw }) {
             ReflexPlaces.site(raw)?.let { return move("go", "url" to it) }
         }
         val (spoken, hits) = launchMatches(text, s, apps) ?: return null
@@ -262,15 +289,43 @@ object Reflexes {
         return simpleApp.matches(s) || name.endsWith(" app") || s.startsWith("launch ")
     }
 
+    /** Save this question until the user replies. Discard it on Stop, cancellation or a new task. */
+    class AppChoice internal constructor(
+        val question: String,
+        offered: List<AppInfo>,
+        private val recorder: Boolean
+    ) {
+        private val options = offered.toList()
+
+        /** Resolve only this answer. On null, ask again rather than reusing it as a fresh command.
+         * The returned step still goes through the normal gate. */
+        fun answer(reply: String, current: List<AppInfo>): Move.Do? {
+            if (reply.length > 320 || questionMark.containsMatchIn(reply) || ".." in reply || '…' in reply) return null
+            if (reply.trim().firstOrNull() in listOf('"', '“', '‘', '\'')) return null
+            val text = plain(reply)
+            val s = text.lowercase()
+            if (s.isEmpty() || unclear.containsMatchIn(s) || s in setOf("stop", "cancel", "no", "neither")) return null
+            val name = launchMatches(text, s, options)?.first ?: text
+            val chosen = Words.app(name, options) ?: return null
+            val live = Words.app(name, current) ?: return null
+            if (chosen.pack.isBlank() || chosen.pack != live.pack || chosen.name != live.name) return null
+            if (Words.app(chosen.pack, current) != live || Words.vault(chosen.pack, current) != null) return null
+            val message = if (recorder) "${live.name} is open. I did not start recording." else ""
+            return Move.Do(listOf(Step("do" to "open", "app" to live.pack)), message)
+        }
+    }
+
     /** Question when two or more installed apps tie on [said] without a default. */
-    fun clarifyApp(said: String, apps: List<AppInfo>): String? {
+    fun appChoice(said: String, apps: List<AppInfo>): AppChoice? {
         if (apps.isEmpty() || said.length > 320 || ".." in said || '…' in said) return null
         val text = plain(said)
         val s = text.lowercase()
-        if (recordVoice.matches(s)) return Words.clarify(Words.recorder(apps))
-        val (_, hits) = launchMatches(text, s, apps) ?: return null
-        return Words.clarify(hits)
+        val recorder = recordVoice.matches(s)
+        val hits = if (recorder) Words.recorder(apps) else launchMatches(text, s, apps)?.second ?: return null
+        return AppChoice(Words.clarify(hits) ?: return null, hits, recorder)
     }
+
+    fun clarifyApp(said: String, apps: List<AppInfo>): String? = appChoice(said, apps)?.question
 
     fun hasJoin(said: String): Boolean =
         said.length <= 320 && ".." !in said && '…' !in said && separator.containsMatchIn(said.flat)
@@ -291,8 +346,9 @@ object Reflexes {
     private fun standalone(part: String, apps: List<AppInfo>): Boolean {
         val text = plain(part)
         val s = text.lowercase()
-        if (s.isBlank()) return false
-        if (simpleApp.matches(s) || fixed.any { (rule, move) -> move is Move.Do && rule.matches(s) }) return true
+        if (s.isBlank() || actionQuestion(part)) return false
+        if (simpleApp.matches(s)) return true
+        if (fixed.any { (rule, move) -> move is Move.Do && rule.matches(s) }) return true
         if (time.matches(s) || sumAnswer(s) != null) return true
         if (ReflexTimes.read(s)?.string("for") == "") return true
         if (level.matches(s) && read(s, null, emptyList()) != null) return true
@@ -310,6 +366,7 @@ object Reflexes {
         val text = said.flat
         val joins = separator.findAll(text).toList()
         if (joins.size !in 1..8) return listOf(said)
+        if (actionQuestion(said)) return listOf(said)
         // Keep the "and" in a duration or sum if it belongs to the same command.
         val parts = mutableListOf<String>()
         var end = text.length

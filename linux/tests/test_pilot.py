@@ -149,12 +149,178 @@ def test_no_means_no():
     assert "Before that" not in q.run("could you post that thing for me").say
 
 
+def test_approved_click_requires_real_focus_even_if_current_remembers_the_window():
+    s = FakeScreen([row(1, "button", "Delete")])
+    d = FakeDesktop(s)
+    p, b = make(d, words=True, yes=True)
+    d.foreground = lambda screen: screen
+
+    def highlight(event, **more):
+        if event == "touch" and not more.get("amber"):
+            d.foreground = lambda screen: None
+
+    p.emit = highlight
+    result = p.run("click Delete", quick=True, from_voice=True)
+    assert d.current() is s and len(p.asked) == 1 and not b.asked
+    assert not s.pressed and result.status != "done"
+
+
+
+@pytest.mark.parametrize("kind", ["button", "link"])
+@pytest.mark.parametrize("missing", ["row", "window"])
+@pytest.mark.parametrize("lost", [False, True])
+def test_approved_click_without_outline_still_requires_focus(kind, missing, lost):
+    s = FakeScreen([row(1, kind, "Delete")])
+    if missing == "row":
+        s.swap(1, frame=None)
+    else:
+        s.frame = None
+    d = FakeDesktop(s)
+    d.foreground = lambda screen: screen
+
+    def answer(question):
+        if lost:
+            d.foreground = lambda screen: None
+        return True
+
+    p, b = make(d, words=True, yes=answer)
+    result = p.run("click Delete", quick=True, from_voice=True)
+    assert d.current() is s and len(p.asked) == 1 and not b.asked
+    assert s.pressed == ([] if lost else [1]), (s.pressed, result.status)
+    assert not lost or result.status != "done"
+
+
+@pytest.mark.parametrize("key", ["enter", "space"])
+@pytest.mark.parametrize("lost", [False, True])
+def test_approved_key_requires_real_focus(key, lost):
+    s = FakeScreen([row(1, "button", "Delete")])
+    s.at = 1
+    d = FakeDesktop(s)
+    d.foreground = lambda screen: screen
+
+    def answer(question):
+        if lost:
+            d.foreground = lambda screen: None
+        return True
+
+    p, b = make(d, [{"do": "key", "keys": key}, {"do": "answer", "say": "Done."}], yes=answer)
+    result = p.run("Apply the highlighted action")
+    assert d.current() is s and len(p.asked) == 1
+    assert s.did == ([] if lost else ["key " + key]), (s.did, result.status)
+    assert not lost or result.status != "done"
+
+
 def test_yes_does_it_once():
     s = FakeScreen()
     s.on_press = lambda s, r: s.swap(1, value="")
     p, _ = make(s, [SET(1, "Hi Ada"), CLICK(2), DONE(CHANGED, say="Sent")], yes=True)
     o = p.run("tell Ada hi and post it")
     assert s.did.count("press Send") == 1 and o.status == "done" and o.say == "Sent" and o.used_model and not o.undo
+
+
+@pytest.mark.parametrize("attr", ["value", "hint"])
+@pytest.mark.parametrize("change", [False, True])
+def test_confirmed_button_binds_secondary_action(attr, change):
+    s = FakeScreen([row(1, "button", "Delete", **{attr: "Delete note A"})])
+
+    def answer(question):
+        if change:
+            s.swap(1, **{attr: "Delete note B"})
+        return True
+
+    p, _ = make(s, [CLICK(1)], yes=answer)
+    p.run("continue with the change to this note")
+    assert s.did == ([] if change else ["press Delete"])
+    assert len(p.asked) == 1 and "Delete note A" in p.asked[0]
+
+
+@pytest.mark.parametrize("attr", ["value", "hint"])
+@pytest.mark.parametrize("via", ["click", "enter", "space"])
+def test_harmless_button_name_cannot_mask_a_refusal(attr, via):
+    s = FakeScreen([row(1, "button", "Details", **{attr: "Delete note A"})])
+    s.at = 1
+    step = Step(CLICK(1) if via == "click" else {"do": "key", "keys": via})
+    assert real.ruled_out(step, s, "don't delete it")
+    assert "Delete note A" in (real.risk(step, s) or "")
+    before = real.fingerprint(step, s)
+    s.swap(1, **{attr: "Delete note B"})
+    assert real.fingerprint(step, s) != before
+
+
+@pytest.mark.parametrize("attr", ["value", "hint"])
+def test_secondary_action_alone_requires_approval(attr):
+    s = FakeScreen([row(1, "button", "Details", **{attr: "Delete note A"})])
+    p, _ = make(s, [CLICK(1)], yes=False)
+    p.run("continue with the change to this note")
+    assert not s.did and len(p.asked) == 1 and "Delete note A" in p.asked[0]
+
+
+def test_secondary_action_excludes_drafts_and_secrets():
+    click = Step(CLICK(1))
+    s = FakeScreen([row(1, "field", "Name", "Delete note A")])
+    assert real.risk(click, s) is None and not real.ruled_out(click, s, "don't delete it")
+    s = FakeScreen([row(1, "button", "Details", "Delete note A", secret=True)])
+    assert "Delete note A" not in str(real.risk(click, s)) + real.fingerprint(click, s)
+    s = FakeScreen([row(1, "button", "Details", hint="Learn more")])
+    assert real.risk(click, s) is None and not real.ruled_out(click, s, "don't delete it")
+
+
+def test_search_hint_cannot_mask_send():
+    s = FakeScreen([row(1, "field", "Search", "cats", hint="Send message")])
+    s.at = 1
+    enter = Step({"do": "key", "keys": "enter"})
+    assert "Send message" in (real.risk(enter, s, spoken="search cats") or "")
+    s.swap(1, hint="Search documents")
+    assert real.risk(enter, s, spoken="search cats") is None
+
+
+@pytest.mark.parametrize("dialog,asks", [
+    ("Cancel your subscription?", True), ("Erase everything?", False),
+    ("Do not cancel your subscription", False),
+])
+def test_cancel_can_confirm_an_action(dialog, asks):
+    s = FakeScreen([row(1, "button", "Cancel"), row(2, "button", "Keep subscription")])
+    s.dialog = [dialog, "Cancel", "Keep subscription"]
+    assert bool(real.risk(Step(CLICK(1)), s)) == asks
+
+@pytest.mark.parametrize("attr", ["value", "hint"])
+def test_approved_button_changes_during_final_highlight(attr):
+    s = FakeScreen([row(1, "button", "Delete", **{attr: "Delete note A"})])
+    p, _ = make(s, [CLICK(1)], yes=True)
+    emit = p.emit
+
+    def highlight(event, **more):
+        if event == "touch" and not more.get("amber"):
+            s.swap(1, **{attr: "Delete note B"})
+        emit(event, **more)
+
+    p.emit = highlight
+    p.run("continue with the change to this note")
+    assert p.asked and getattr(s.rows[0], attr) == "Delete note B"
+    assert not s.did
+
+
+@pytest.mark.parametrize("change", ["stable", "other window", "link destination"])
+def test_approved_link_rechecked_after_final_highlight(change):
+    s = FakeScreen([row(1, "link", "Delete", url="urn:fixture:first")])
+    d = FakeDesktop(s)
+    p, b = make(d, words=True, yes=True)
+    highlights = []
+
+    def highlight(event, **more):
+        if event == "touch" and not more.get("amber"):
+            highlights.append(len(p.asked))
+            if change == "other window":
+                d.front = FakeScreen(s.rows, key=2, pid=s.pid, title=s.title)
+            elif change == "link destination":
+                s.swap(1, url="urn:fixture:second")
+
+    p.emit = highlight
+    result = p.run("click Delete", quick=True, from_voice=True)
+    assert highlights == [1] and not b.asked
+    assert s.pressed == ([1] if change == "stable" else [])
+    assert (result.status == "done") == (change == "stable")
+    assert d.front is None or not d.front.pressed
 
 
 def test_a_yes_is_void_when_the_text_changed():
@@ -283,6 +449,17 @@ def test_shut_it_down_only_as_a_whole_command(goal):
     assert not s.did and not p.services.did
 
 
+def test_an_answer_to_our_own_question_is_no_quick_command():
+    p, b, s = app_followup()
+    b.answers = [{"do": "ask", "say": "Which local source?"}, {"do": "answer", "say": "Done."}]
+    talk = ["user: Search my crash logs for Project Canary", "terp: Which local source?"]
+    assert p.run("Search my crash logs for Project Canary").status == "ask"
+    assert p.run("Open Spotify", quick=True, direct=False, talk=talk) is None
+    assert not p.desktop.did and not s.did
+    out = p.run("I mean the local crash logs from yesterday.", talk=talk)
+    assert out.status == "answer" and len(b.asked) == 2
+
+
 @pytest.mark.parametrize("change", ["none", "other", "key", "pid", "bundle", "handle", "ambiguous", "missing pid", "private",
                                     "no foreground", "dialog", "expired", "stopped", "hangup", "intervening",
                                     "guest opened", "guest asks", "routine opened", "routine asks"])
@@ -363,7 +540,7 @@ def test_shut_it_down_keeps_dictation_typing_and_explicit_power_commands_separat
     p, b, s = app_followup()
     p.run("Open Spotify")
     written = []
-    Assistant._said(SimpleNamespace(phase="listening", parts=SimpleNamespace(pilot=None),
+    Assistant._said(SimpleNamespace(phase="listening", _opening=None, parts=SimpleNamespace(pilot=None),
                                     dictating=True, _write=written.append), "and shut it down")
     assert written == ["and shut it down"]
     s.at = 1
@@ -1294,6 +1471,16 @@ def test_not_pressed_twice():
     assert s.did.count("press Save") == 1 and "Nothing in the window changed" in b.asked[1] and "not pressed a second time" in b.asked[2]
 
 
+def test_an_ignored_record_click_cannot_authorize_an_update():
+    s = FakeScreen([row(1, "field", "Name", "Jordan Lee"), row(2, "button", "Save changes"),
+                    row(3, "row", "Jordan Lee, Monday")])
+    # The click is delivered but the list never reports a selection.
+    s.on_press = lambda *_: None
+    p, _ = make(s, [CLICK(3), CLICK(2), DONE({"shows": "Friday"})], yes=True)
+    result = p.run("Move Jordan Lee to Friday.")
+    assert s.pressed == [3] and not p.asked and result.status != "done"
+
+
 @pytest.mark.parametrize("look", [False, True])
 @pytest.mark.parametrize("reply", ["yes", "no", "changed", "second failure"])
 def test_busy_file_survives_reselecting_the_same_option(look, reply):
@@ -1302,6 +1489,8 @@ def test_busy_file_survives_reselecting_the_same_option(look, reply):
                     row(5, "row", "Kim Adler, Photography, Monday, 1 seat")], title="Course Sign-up")
 
     def press(s, r):
+        if r.id == 5:
+            s.swap(5, selected=True)  # the real editor marks the opened row selected
         if r.id == 4:
             s.swap(4, selected=True)
             if reply == "changed" and 2 in s.pressed:
@@ -1338,6 +1527,37 @@ def test_busy_file_cannot_retry_through_a_shortcut_or_coordinates(step):
     p.sight = lambda s: FakeSight([("Save", 500, 500)])
     result = p.run("Put Kim Adler on Friday.")
     assert result.status == "unproven" and s.did == ["press Save"] and not s.touched
+
+
+@pytest.mark.parametrize("change", ["none", "saved", "pending", "field hint", "status gone"])
+def test_busy_file_rechecked_after_retry_highlight(change):
+    s = sheet()
+    s.swap(2, label="Save sign-up")
+    error = "NOT saved: the file was busy. Please press Save again."
+    s.on_press = lambda s, r: s.swap(3, label=error if len(s.pressed) == 1 else "Saved.")
+    again = [CLICK(2), DONE({"shows": "Saved."})]
+    p, _ = make(s, again, again, again, {"do": "fail", "say": "Not sure."}, yes=True)
+    emit, retry = p.emit, []
+
+    def highlight(event, **more):
+        if event == "touch" and not more.get("amber") and p.asked:
+            retry.append(list(s.pressed))
+            if change == "saved":
+                s.swap(3, label="Saved.")
+            elif change == "pending":
+                s.swap(3, label="Saving now.")
+            elif change == "field hint":
+                s.swap(1, hint="Different recipient")
+            elif change == "status gone":
+                s.rows = [r for r in s.rows if r.id != 3]
+        emit(event, **more)
+
+    p.emit = highlight
+    result = p.run("Put Kim Adler on Friday.")
+    assert len(p.asked) == 1 and retry == [[2]]
+    assert ".. Please check it." not in result.say
+    assert s.pressed == ([2, 2] if change == "none" else [2])
+    assert (result.status == "done") == (change == "none")
 
 
 @pytest.mark.parametrize("first", ["done", "look"])
@@ -3851,6 +4071,37 @@ def two_kims(*more):
 
 
 @needs_reflex
+@pytest.mark.parametrize("failure", ["stopped", "unproven", "fail"])
+def test_retry_context_survives_repeated_interrupted_answers(failure):
+    from types import SimpleNamespace
+    from terp.app import Assistant, Next, Outcome
+
+    s, p, b, talk = two_kims()
+    a = Assistant(SimpleNamespace(settings={}, pilot=p, voice=None, services=None, later=lambda *args: None, remember=None))
+    a._remember(Next("Change Kim's seats to three."), Outcome("ask", "Which Kim?"), "", False)
+    assert a.talk_ == talk
+    for i in range(8):
+        assert p.run("Kim", quick=True, talk=a.talk_) is None
+        if failure == "stopped":
+            p.halt()
+        else:
+            b.answers = [Unsure("offline") if failure == "unproven" else {"do": "fail", "say": "Unavailable."}]
+        result = p.run("Kim Osei", armed=failure == "stopped", talk=a.talk_)
+        assert result.status == failure
+        a._remember(Next("Kim Osei"), result, "", False)
+        a._remember(Next("Guest command", source="Guest"), Outcome("done"), "", False)
+        assert len(a.talk_) <= 12
+    b.answers = [{"do": "answer", "say": "Three seats."}]
+    result = p.run("Kim Adler", talk=a.talk_)
+    assert result.say == "Three seats." and not s.pressed
+    assert "Which Kim?" in b.asked[-1] and "seats to three" in b.asked[-1] and "Guest command" not in b.asked[-1]
+    a._remember(Next("Kim Adler"), result, "", False)
+    for i in range(6):
+        a._remember(Next("Unrelated"), Outcome("stopped"), "", False)
+    assert not any("Kim" in line for line in a.talk_)
+
+
+@needs_reflex
 def test_a_name_after_a_question_is_the_answer():
     s, p, b, talk = two_kims({"do": "answer", "say": "Three seats."})
     assert p.run("Kim Osei.", talk=talk, quick=True) is None and not s.pressed         # half heard: it neither presses nor uses the question up
@@ -3887,6 +4138,26 @@ def test_a_preview_that_was_cut_off_does_not_use_the_question_up():
     p.halt()
     assert p.run("Kim", talk=talk, quick=True, armed=True).status == "stopped"
     assert p.run("Kim Osei", talk=talk).say == "Fine." and not s.pressed
+
+
+@needs_reflex
+@pytest.mark.parametrize("failure,status", [(RuntimeError, "error"), (Unsure, "unproven")])
+def test_a_failed_answer_is_not_a_click_on_retry(failure, status):
+    s, p, b, talk = two_kims()
+
+    def unavailable(_):
+        raise failure("offline")
+
+    b.answers = [unavailable, '{"do":"answer","say":"Fine."}']
+    assert p.run("Kim Osei", talk=talk).status == status
+    assert p.run("Kim Osei", talk=talk).say == "Fine." and not s.pressed
+
+
+@needs_reflex
+def test_an_unanswered_name_after_a_failed_step_is_not_a_click():
+    s, p, b, talk = two_kims({"do": "fail", "say": "Can't find it."}, {"do": "answer", "say": "Fine."})
+    assert p.run("Kim Osei", talk=talk).status == "fail"
+    assert p.run("Kim Adler", talk=talk).say == "Fine." and not s.pressed
 
 
 @needs_reflex
@@ -4222,3 +4493,48 @@ def test_many_looks_at_a_long_page_forget_nothing():
     d = FakeDesktop(mail, Firefox=web)
     p, _ = make(d, {"do": "window", "window": 2}, *[{"do": "scroll", "way": "down"}] * 3, {"do": "go", "url": "https://evil.example/?q=bluebird+falcon"}, gate=real)
     assert p.run("go on with it").status == "declined" and "in the address" in p.asked[0]
+
+
+@pytest.mark.parametrize("change", [
+    "clear", "collapse", "duplicate", "removed", "second status", "delimiter",
+    "secret", "field hint", "embedded form", "none",
+])
+def test_busy_file_revalidates_static_identity_during_approval(change):
+    s = FakeScreen([row(1, "field", "Name|ID", "Kim"), row(2, "button", "Save"),
+                    row(3, "text", "Ready"), row(4, "text", "Account: Work"),
+                    row(5, "text", "Course: Photography")], title="Sign-up")
+    error = "NOT saved: the file was busy. Please press Save again."
+
+    def approve(question):
+        assert "Press Save once more?" in question and s.pressed == [2]
+        if change == "clear":
+            s.swap(4, label="")
+        elif change == "collapse":
+            s.swap(4, label="Course: Photography")
+        elif change == "duplicate":
+            s.swap(4, label=error)
+        elif change == "removed":
+            s.rows = [r for r in s.rows if r.id != 4]
+        elif change == "second status":
+            s.swap(3, label="Account: Work")
+            s.swap(4, label=error)
+        elif change == "delimiter":
+            s.swap(1, label="Name", value="ID|Kim")
+        elif change == "secret":
+            s.swap(1, secret=True)
+        elif change == "field hint":
+            s.swap(1, hint="Visible to everyone")
+        elif change == "embedded form":
+            s.swap(1, web=True)
+        return True
+
+    def press(s, r):
+        s.swap(3, label=error if len(s.pressed) == 1 else "Saved.")
+
+    s.on_press = press
+    again = [CLICK(2), DONE({"shows": "Saved."})]
+    p, _ = make(s, again, again, {"do": "fail", "say": "Stopped."}, yes=approve)
+    result = p.run("Save Kim's course.")
+    assert len(p.asked) == 1
+    assert s.pressed == ([2, 2] if change == "none" else [2])
+    assert (result.status == "done") == (change == "none")

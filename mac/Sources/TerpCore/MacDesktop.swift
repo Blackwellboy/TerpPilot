@@ -92,11 +92,53 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
         return NSWorkspace.shared.runningApplications.compactMap(Self.others).filter { hidden || !$0.isHidden }
     }
 
+    /// Files, print, and font panels may be hosted by a system process rather than their app.
+    private static let panelHosts: Set<String> = [
+        "com.apple.appkit.xpc.openAndSavePanelService",
+        "com.apple.printingprivate.framework.PrintingPrivate",
+        "com.apple.xpc.TypographyPanelService",
+    ]
+    private static func hostsPanels(_ pid: pid_t) -> Bool {
+        NSRunningApplication(processIdentifier: pid)?.bundleIdentifier.map(panelHosts.contains) ?? false
+    }
+
+    /// A frame shared by a visible and a hidden window cannot identify the AX target.
+    static func isOnScreen(_ frame: CGRect?, pid: pid_t, among windows: [Front.Shown], hostedBy host: pid_t? = nil) -> Bool {
+        guard let frame, frame.size.width > 1, frame.size.height > 1 else { return false }
+        var found = false
+        for w in windows where w.pid == (host ?? pid) && (0..<20).contains(w.layer) {
+            guard abs(w.at.minX - frame.minX) < 3, abs(w.at.minY - frame.minY) < 3,
+                  abs(w.at.width - frame.width) < 3, abs(w.at.height - frame.height) < 3 else { continue }
+            guard w.visible else { return false }
+            found = true
+        }
+        return found
+    }
+
+    private static func visible(_ w: AXUIElement, pid: pid_t, among windows: [Front.Shown]) -> Bool {
+        var owner: pid_t = 0
+        guard AXUIElementGetPid(w, &owner) == .success, owner > 0,
+              owner == pid || hostsPanels(owner),
+              AX.get(w, kAXMinimizedAttribute) as? Bool != true else { return false }
+        return isOnScreen(AX.frame(w), pid: pid, among: windows, hostedBy: owner == pid ? nil : owner)
+    }
+
     /// Snapshot the window number at key-down without waiting for Accessibility.
     /// A PID alone cannot distinguish two documents in the same app.
     public func frontNumber(_ pid: pid_t) -> Int? {
         guard only == nil || only == pid, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
         return Front.list().first { $0.pid == pid && $0.layer == 0 && !$0.at.isEmpty }?.number
+    }
+
+    public func isShowing(_ screen: Screen) -> Bool {
+        if screen.display { return true }
+        if let s = screen as? AXScreen { return Self.isOnScreenWindow(s) }
+        if let s = screen as? Bare { return s.place != nil }
+        return current()?.key == screen.key
+    }
+
+    static func isOnScreenWindow(_ screen: AXScreen) -> Bool {
+        visible(screen.window, pid: screen.pid, among: Front.list(includingHidden: true))
     }
 
     /// Count clicks or keystrokes that occurred while macOS was resolving
@@ -148,8 +190,17 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
         guard let pid = only ?? Self.others(NSWorkspace.shared.frontmostApplication)?.processIdentifier ?? pid else { return nil }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.8)
-        let w = [kAXFocusedWindowAttribute, kAXMainWindowAttribute].lazy.compactMap { AX.element(app, $0) }.first(where: Self.isWindow) ?? up(pid)
-        if let w { return screen(pid, w) }
+        let windows = Front.list(includingHidden: true)
+        var hadWindow = false
+        for attribute in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+            guard let w = AX.element(app, attribute), Self.isWindow(w) else { continue }
+            hadWindow = true
+            if Self.visible(w, pid: pid, among: windows) { return screen(pid, w) }
+        }
+        let others = listed(pid)
+        if let w = others.first(where: { Self.visible($0, pid: pid, among: windows) }) { return screen(pid, w) }
+        // An AX rejection must not be converted into permission to use pixel controls.
+        guard !hadWindow, others.isEmpty else { return nil }
         // A game may show a window and tell accessibility nothing about it.
         guard let a = NSRunningApplication(processIdentifier: pid) else { return nil }
         let b = bare(a)
@@ -261,16 +312,23 @@ public final class MacDesktop: Desktop, @unchecked Sendable {
         let a = said.split(separator: " "), b = name.split(separator: " ")
         return a.count > 1 && a.count == b.count && said.count > 4 && zip(a, b).allSatisfy { $1.hasPrefix($0) }
     }
+    /// Match a normalized request against installed names without touching running apps.
+    static func installedMatch(_ want: String, in all: [String: URL]) -> (String, URL)? {
+        if let u = all[want] ?? all[want.replacingOccurrences(of: " ", with: "")] { return (want, u) }
+        let ends = all.filter { $0.key.hasSuffix(" " + want) || $0.key.hasPrefix(want + " ") }
+        if ends.count == 1 { return ends.first.map { ($0.key, $0.value) } }
+        // A long shared name can hide a missing or different edition in a
+        // whole-string score. Require every word to match, including the last.
+        let close = all.filter { $0.key.first == want.first && Reflexes.nearly(want, $0.key) }
+        return close.count == 1 ? close.first.map { ($0.key, $0.value) } : nil
+    }
+
     private func match(_ name: String) -> (String, URL)? {
         let want = Self.plain(name)
         if want.isEmpty { return nil }
         if want == "music" { return Self.musicURL().map { (want, $0) } }
         let all = installed()
-        if let u = all[want] ?? all[want.replacingOccurrences(of: " ", with: "")] { return (want, u) }
-        let ends = all.filter { $0.key.hasSuffix(" " + want) || $0.key.hasPrefix(want + " ") }
-        if ends.count == 1 { return ends.first.map { ($0.key, $0.value) } }
-        let close = all.filter { min($0.key.count, want.count) > 3 && $0.key.first == want.first && alike($0.key, want) >= 0.84 }
-        if close.count == 1 { return close.first.map { ($0.key, $0.value) } }
+        if let match = Self.installedMatch(want, in: all) { return match }
         // "B Brows": half heard. It counts for an app that is open.
         let half = running().compactMap { a in a.localizedName.map(Words.joined).flatMap { n in all[n].map { (n, $0) } } }.filter { Self.half(want, $0.0) }
         return half.count == 1 ? half[0] : nil

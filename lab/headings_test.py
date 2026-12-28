@@ -207,6 +207,85 @@ def reading():
     check("no longer than one can listen to", max(map(len, headings.pieces("word " * 500))) <= 1.5 * headings.SAID + 1)
 
 
+def numbered_buttons():
+    from unittest.mock import patch
+    with (patch.object(native, "press", return_value=False), patch.object(native, "kind", return_value=""),
+          patch.object(native, "popups", return_value=[]), patch.object(pilot.handover, "above", return_value=False),
+          patch.object(pilot.held, "let_go", return_value=None)):
+        check_numbered_buttons()
+
+
+def check_numbered_buttons():
+    """The second Open is the one read out, also after the final outline."""
+    for phase in ("answer", "recapture", "highlight"):
+        for change in ("unchanged", "move", "renumber", "destination", "url", "href", "hint", "automation", "runtime", "owner", "window", "process", "replace", "disabled", "stop"):
+            did, touched = [], []
+            window = pilot.Window(None, 1, 7)
+            window.title, window.app, window.options, window.labels = "Desk", "desk.exe", {}, ["Ready"]
+            def button(i, name):
+                return dict(id=i, role="Button", label="Open", enabled=True, hint=name, value="/" + name,
+                            automation_id="show" + name, runtime_id=[7, i], win=7, at=(10, 40*i, 90, 40*i+20))
+            rows = {1: button(1, "Lake"), 2: button(2, "Bay")}
+            def change_target():
+                row = rows[2]
+                if change == "move": row["at"] = (15, 110, 95, 130)
+                elif change == "renumber":
+                    rows[3] = dict(row, id=3)
+                    rows[2] = button(2, "Cove")
+                elif change == "destination": row["value"] = "/Cove"
+                elif change in ("url", "href"): row[change] = "/Cove"
+                elif change == "hint": row["hint"] = "Cove"
+                elif change == "automation": row["automation_id"] = "showCove"
+                elif change == "runtime": row["runtime_id"][1] = 8
+                elif change == "owner": row["win"] = 8
+                elif change == "window": window.at["window_id"] = 9
+                elif change == "process": window.at["pid"] = 3
+                elif change == "replace": rows[2] = button(2, "Cove")
+                elif change == "disabled": row["enabled"] = False
+                elif change == "stop": L.halted = True
+            reads = 0
+            def read():
+                nonlocal reads
+                reads += 1
+                if phase == "recapture" and reads == 3: change_target()
+                window.rows, window.snapshot = dict(rows), str(reads)
+                window.text = "\n".join([r["label"] for r in rows.values()] + window.labels)
+                return window
+            def outline(row, **how):
+                touched.append(row["label"])
+                if phase == "highlight": change_target()
+            class Hands:
+                def call(self, what, **k):
+                    if what == "click":
+                        at = int(k["element_token"].split(":")[1])
+                        did.append((at, rows[at]["value"], rows[at]["hint"], rows[at]["win"], k["pid"]))
+                        window.title = "Opened"
+                    return dict(ok=True, ms=1, text="", data={})
+            window.hands, window.read = Hands(), read
+            L = pilot.TerpPilot(window.hands, Fake(ask=None), lambda *a: True)
+            L.window, L.waited, L.touch = window, 0, outline
+            L.host = Fake(quick=lambda *a: None, owner=lambda do: None, draw=None, s=None)
+            o = add_on()
+            o.host = Fake(terppilot=L, private=lambda: None)
+            text = L.goal = L.spoken = L.order = "press the second one"
+            listed = ask(o, "list the buttons", window)
+            if phase == "answer": change_target()
+            try: result = ask(o, text, window)
+            except pilot.Halt: result = "halted"
+            success = change in ("unchanged", "move") or change == "renumber" and phase != "highlight"
+            expected = 3 if change == "renumber" else 2
+            if success:
+                correct = did == [(expected, "/Bay", "Bay", 7, 1)] and result.startswith("Pressed Open")
+            elif change == "window" and phase == "answer":
+                correct = not did and result is None     # no active list in the other window
+            elif change == "stop":
+                correct = not did and result == "halted"
+            else:
+                correct = not did and (result.startswith("(refused") or "greyed out" in result)
+            check(f"second Open · {phase} · {change}", listed == "2 buttons here. 1: Open. 2: Open." and
+                  (phase != "highlight" or touched) and correct, (listed, result, did, touched))
+
+
 def pressing():
     """Which one is pressed, and that nothing goes round TerpPilot.act. A page is played by its rows, a normal window by the real hands."""
     acted = []
@@ -276,5 +355,5 @@ def pieces():
 
 
 if __name__ == "__main__":
-    for part in (understood, moving, large, lists, reading, pressing, pieces): part()
+    for part in (understood, moving, large, lists, reading, pressing, numbered_buttons, pieces): part()
     print("all good" if not bad else f"{len(bad)} failed: {bad}"); os._exit(bool(bad))

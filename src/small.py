@@ -423,6 +423,9 @@ PLAIN = stems("set change make put take move update add remove raise lower incre
 
 NUMBERS = {x for w in words.DIGITS for x in stems(w)}
 
+# Only a direct instruction naming the button, not a broader task like "save this as a new order".
+SAVE_CLICK = re.compile(r"""(?:please\s+)?(?:click|press|choose|select|tap)(?:\s+on)?\s+(?:the\s+)?["“']?(save(?:\s+(?:as|all))?)(?:\.\.\.|…)?["”']?(?:\s+(?:button|menu item))?[.!]?""", re.I)
+
 
 class Guard:
     """Second looks for one job. goal() and talk hold the user's own words, stop is what to raise so that the model hears about it."""
@@ -451,7 +454,9 @@ class Guard:
         do, rows, app = step["do"], window.rows, not hasattr(window, "tap") and not getattr(window, "blind", False)
         if self.first is None:
             self.first = [dict(r) for r in rows.values()]
-        if do in ("click", "set") and step.get("name"):
+        asked = app and do == "click" and not self.ran and SAVE_CLICK.fullmatch(self.goal().strip())
+        matched = asked and self.save_click(step, rows, asked[1])
+        if not matched and do in ("click", "set") and step.get("name"):
             self.named(step, rows)
         row = rows.get(step.get("id")) if do in ("click", "set") else None
         if app and do == "click" and row and row["role"] in ROWS:
@@ -494,6 +499,33 @@ class Guard:
         to = rows.get(step.get("id")) if step["do"] == "set" else next((r for r in rows.values() if inside(r) and inside(r)["role"] == "DataItem"), None)
         mine = line.get(bare(self.cell))
         return line.get(bare(((inside(to) or to) if to else {}).get("label")), mine) != mine
+
+    def save_click(self, step, rows, want):
+        """The model may copy both the name and id of the wrong Save command, or give only an id."""
+        import byname
+        roles = ("Button", "SplitButton", "MenuItem")
+        row = rows.get(step.get("id"))
+        name = step.get("name")
+        if row and row["role"] not in roles:
+            return False
+        if row and not name and (label := byname.flat(row.get("label"))) and not re.search(r"\bsave?\b", label):
+            return False                   # opening File first is fine
+        if name and not byname.same(want, name, True):
+            if not re.search(r"\bsave?\b", byname.flat(name)):
+                return False
+            self.back("name", "That is a different Save command. Use the exact control the user asked for.", True)
+        hits = [i for i, r in rows.items() if r["role"] in roles and r.get("enabled") is not False and byname.same(want, r.get("label"), True)]
+        if len(hits) > 1:
+            if self.talk and step.get("id") in hits:
+                return False                # earlier context can name the panel; leave its id to the usual checks
+            self.check()
+            raise Which.control(step)
+        if not hits or not name and step.get("id") != hits[0]:
+            self.back("name", "That id does not match the requested Save command. Check its exact name and id.", True)
+        if step.get("id") != hits[0]:
+            self.note(f"click {step.get('id')} is not {want!r}, but {hits[0]} is")
+        step["id"] = hits[0]
+        return True
 
     def named(self, step, rows):
         """Does the control with this id have this name? If not, but exactly one other does, that is the one that was meant."""

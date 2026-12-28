@@ -33,7 +33,10 @@ public enum Words {
     ].map { (Rule($0.0, .caseInsensitive), $0.1) }
 
     public static func mend(_ text: String) -> String {
-        names.reduce(text) { $1.0.replace($0, $1.1) }.trimmingCharacters(in: .whitespacesAndNewlines)
+        mendNames(text).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    static func mendNames(_ text: String) -> String {
+        names.reduce(text) { $1.0.replace($0, $1.1) }
     }
 
     // MARK: stop, yes, no
@@ -93,13 +96,20 @@ public enum Words {
         let about = Set(clean(action ?? heading))
         return deeds.allSatisfy { $0.isDisjoint(with: said) || !$0.isDisjoint(with: about) }
     }
+    // Check the original text before folding strips question and quotation marks.
+    // Keep the same question marks as the desktop approval corpus, including
+    // the Greek question mark, interrobangs, emoji and vertical forms.
+    static let questionMark = Rule(#"[?¿\x{037E}՞؟፧᥅‽⁇⁈⁉❓❔⳺⳻⸘⸮⹔꘏꛷︖﹖？𑅃𞥟🙹🙺🙻🯄]"#)
+    private static let quotedAnswer = Rule(#"^\s*["'“”‘’„«»‹›「『＂]|["'“”‘’„«»‹›」』＂][\s.!]*$|…|\.{2,}"#)
+    static func unclearAnswer(_ text: String) -> Bool { questionMark.has(text) || quotedAnswer.has(text) }
     /// True for a clear yes to this question, false for a clear no, nil for anything else.
     public static func verdict(_ text: String, to question: String? = nil) -> Bool? {
-        if text.contains("?") || doubts.has(joined(text)) { return nil }              // "you sure?" is a question back
+        if questionMark.has(text) || doubts.has(joined(text)) { return nil }              // "you sure?" is a question back
         let said = clean(text).filter { !filler.contains($0) }
         if said.isEmpty { return nil }
         if said.count > 8 { return ["no", "nope", "nah", "don't", "dont", "stop", "cancel"].contains(said[0]) ? false : nil }          // "no, send it to ... instead"
         if !against.isDisjoint(with: said) { return false }
+        if quotedAnswer.has(text) { return nil }
         for n in [3, 2, 1] where said.count >= n {
             if yes.contains(said.prefix(n).joined(separator: " ")), Set(said.dropFirst(n)).isSubset(of: afterYes) { return question.map { fits(said, $0) } ?? true ? true : nil }
         }
@@ -164,7 +174,7 @@ public enum Words {
     private static let relativeTo = Rule(
         #"(?:show|find|list|open|read|display|tell|give|bring up|pull up|go to|take me to)(?: me| us)? "# +
         #"(?:(?!(?:me|us|and|or|then|but|to)\b)[\w'-]+ ){1,8}"# +
-        #"(?:i|you|we|they|he|she|it|this)(?:'(?:ve|re|m|s|d)| (?:have|has|had|am|is|are|was|were))?(?: been)?(?: just| recently| last)? "# +
+        #"(?:i|you|we|they|he|she|it|this)(?:'(?:ve|re|m|s|d)| (?:have|has|had|am|is|are|was|were))?(?: been(?: just| recently| last)?|(?: just| recently| last)(?: been)?)? "# +
         #"(?:subscrib(?:e[sd]?|ing)|repl(?:y|ies|ied|ying)|(?:respond|listen|talk)(?:s|ed|ing)?|spoke|spoken|speaking|went|been|"# +
         #"(?:belong|link|point)(?:s|ed)?|(?:wrote|written|sent|saved|moved|copied|forwarded) (?:it|them|this|that)) to"#
     )
@@ -196,7 +206,7 @@ public enum Words {
         return telling.has(text) ? 1.4 : 0.75
     }
 
-    private static let begun = Rule(#"(?:(?:hey|ok|okay|please|terp|and|then|now|so|can you|could you|i want you to|i want to|let's) )*(open(?: up)?|launch|go(?: (?:back )?to)?|click(?: on)?|press|tap(?: on)?|hit|select|choose|pick|switch(?: (?:over )?to)?|type(?: in)?|write|search(?: for)?|look for|find|show me|tell me|turn(?: (?:on|off|up|down))?|set|put|add|delete|remove|move|drag|scroll to|bring up|close the|open the|go to the|click the|click on the|press the)(?: (?:the|a|an|my))?"#)
+    private static let begun = Rule(#"(?:(?:hey|ok|okay|please|terp|and|then|now|so|can you|could you|will you|would you|i want you to|i want to|let's) )*(open(?: up)?|launch|go(?: (?:back )?to)?|click(?: on)?|press|tap(?: on)?|hit|select|choose|pick|switch(?: (?:over )?to)?|type(?: in)?|write|search(?: for)?|look for|find|show me|tell me|turn(?: (?:on|off|up|down))?|set|put|add|delete|remove|move|drag|scroll to|bring up|close the|open the|go to the|click the|click on the|press the)(?: (?:the|a|an|my))?"#)
     /// Only how a request begins: "can you", "I want you", "no, I", "how about". Whoever stops there is looking for the word, and has asked for nothing yet.
     private static let leadIn = Rule(
         #"^\W*(?:(?:um+|uh+|okay|ok|so|and|then|well|hey|hi|please|now|also|but|actually|yeah|yes|no|or|terp ?pilot|terp)\W+)*(?:(?:can|could|would|will|should|do|did|are|have) you|(?:can|could|should) (?:we|i)|you (?:can|could|should)|i(?: would|['’]d)?(?: (?:really |just )?(?:want|need|like|think|was))?(?: you)?|maybe(?: (?:you|we|i))?(?: (?:can|could|should))?|if (?:you|we|i)(?: (?:can|could|would))?|(?:how|what) about|what if|let['’]?s|let me|(?:is|are) there)(?: (?:please|just|maybe|also|really|to|go ahead and))*\W*$"#,
@@ -240,7 +250,7 @@ public enum Words {
         if w.count == 1, t.count < 3, !tiny.contains(t), Int(t) == nil, t.allSatisfy({ $0.isASCII }) { return "I only caught “\(text.flat)”. Say it again?" }
         return nil
     }
-    private static let anew = Rule(#"^(?:(?:please|terp|no|okay|ok|hey|can you|could you) )*(?:open|launch|go|click|press|tap|hit|select|choose|pick|switch|type|write|(?:send|forward|reply|share|save|copy|email|message|text|call|invite|attach|upload|download)(?= )|search|look|find|show|tell|turn|set|put|add|delete|remove|move|drag|scroll|bring|close|quit|play|pause|stop|cancel|never ?mind|forget|what|who|where|when|why|how|yes|no|mute|read|undo|remind|remember)\b"#)
+    private static let anew = Rule(#"^(?:(?:please|terp|no|okay|ok|hey|can you|could you|will you|would you) )*(?:open|launch|go|click|press|tap|hit|select|choose|pick|switch|type|write|(?:send|forward|reply|share|save|copy|email|message|text|call|invite|attach|upload|download)(?= )|search|look|find|show|tell|turn|set|put|add|delete|remove|move|drag|scroll|bring|close|quit|play|pause|stop|cancel|never ?mind|forget|what|who|where|when|why|how|yes|no|mute|read|undo|remind|remember)\b"#)
     private static let restartsLeadIn = Rule(#"^(?:(?:please|terp ?pilot|terp|okay|ok|hey|actually|wait) )*(?:stop|cancel|never ?mind|forget|no|nope|nah|don'?t|do not|yes|(?:can|could|would|will|should) (?:you|we|i)|i(?:'d| would)? (?:want|need|like)|(?:how|what) about|what if|let's|let me)\b"#)
     private static func openEnding(_ text: String) -> Bool { unfinished(text) && stump(text) == "Go on?" }
     private static let asksForDetails = Rule(#"^(?:(?:please|also|then|just) )*(?:(?:tell|show) (?:me|us)|let (?:me|us) know|check|find out) (?:if|whether|when|where|what|which|who|why|how)\b"#)
@@ -312,17 +322,20 @@ public enum Words {
                 // guess an app from “mi”, or append a new command to an old one.
                 guard let name = trim.range(of: prefix, options: [.caseInsensitive, .backwards]),
                       name.upperBound == trim.endIndex || " ,.…!?".contains(trim[name.upperBound]) else { return rest }
-                if cleanRest == prefix { return begun }
+                if Reflexes.withoutTrailingCourtesy(cleanRest) == prefix { return begun }
                 // Drop a trailing courtesy before joining “Microsoft, please” and “Word”.
                 let start = String(trim[..<name.upperBound])
                 if prefix == "my" {
                     guard anew.start(cleanRest) == nil, !startsOver(rest, after: first), stump(rest) == nil else { return rest }
                     return start + " " + rest.flat
                 }
-                if MacDesktop.isMicrosoftApp(cleanRest) {
+                // Preserve corrections such as “no, Word” and any destination.
+                // Only a trailing courtesy is optional for the app-name check.
+                let app = Reflexes.withoutTrailingCourtesy(cleanRest)
+                if MacDesktop.isMicrosoftApp(app) {
                     return String(trim[..<name.lowerBound]) + rest.flat
                 }
-                guard prefix == "microsoft", MacDesktop.isMicrosoftApp("microsoft " + cleanRest) else { return rest }
+                guard prefix == "microsoft", MacDesktop.isMicrosoftApp("microsoft " + app) else { return rest }
                 return start + " " + rest.flat
             case .down: guard word == "down" else { return rest }
             case .song: guard word == "song" || word == "track" else { return rest }
@@ -398,12 +411,13 @@ public enum Words {
         }
 
         /// Preview a split request without consuming it while the recognizer is still revising the tail.
-        func needsPause(_ text: String) -> Bool {
+        func needsPause(_ text: String, partial: Bool) -> Bool {
             let start = waiting() && piece?.tongue == .en ? piece?.text : nil
             let all = start.map { Words.whole($0, text) } ?? text
             // “Play” can be a button or the start of “play me a song”.
             // Wait for quiet while speech continues, but never keep a finished
             // Play command as a fragment for the next request.
+            if partial, !Words.isStop(text), Reflexes.mayLaunchApp(all) { return true }
             let command = Words.joined(all)
             return Pilot.quitsOpenedApp(all) || Reflexes.wantsSong(all) || Words.missing(command) != nil
                 || Reflexes.wantsSong(command + " a song")

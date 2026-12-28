@@ -346,9 +346,30 @@ class GalaxyRequestsTest {
         }
         val transit = (read("Transit directions to Miami", stockGalaxyApps()) as Move.Do).steps.single()
         assertEquals(Step("do" to "navigate", "to" to "Miami", "how" to "transit"), transit)
+        val route = (read("Show me walking directions to Rome on Google Maps", stockGalaxyApps()) as Move.Do).steps.single()
+        assertEquals(Step("do" to "navigate", "to" to "Rome", "how" to "walk"), route)
+        val museum = (read("Show me directions to the museum on the map", stockGalaxyApps()) as Move.Do).steps.single()
+        assertEquals(Step("do" to "navigate", "to" to "the museum", "how" to "drive"), museum)
+        assertNull(read("Show me directions to Rome avoiding tolls on Google Maps", stockGalaxyApps()))
+        val search = (read("Show me directions to the museum in Paris on Google Maps", stockGalaxyApps()) as Move.Do).steps.single()
+        assertEquals("go", search.string("do"))
+        assertTrue(search.string("url").orEmpty().contains("Paris", ignoreCase = true))
         for (name in listOf("Public Transportation Museum", "Taking the Bus Cafe", "\"Miami Taking the Bus\"")) {
             val step = (read("Drive to $name", stockGalaxyApps()) as Move.Do).steps.single()
             assertEquals(name, name.trim('"'), step.string("to"))
+        }
+    }
+
+    @Test fun `map app qualifiers after a destination keep the map search`() {
+        for (suffix in listOf("using Google Maps", "with Google Maps")) {
+            for (prefix in listOf("Find", "Show me directions to")) {
+                val text = "$prefix the museum in Paris $suffix"
+                val expected = read("$prefix the museum in Paris on Google Maps", stockGalaxyApps())
+                assertTrue(text, expected is Move.Do)
+                assertEquals(text, expected, read(text, stockGalaxyApps()))
+            }
+            assertNull(read("Show me directions to Rome avoiding tolls $suffix", stockGalaxyApps()))
+            assertNull(read("Find my messages $suffix", stockGalaxyApps()))
         }
     }
 

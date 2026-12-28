@@ -18,11 +18,16 @@ public final class WebBrain: Brain, @unchecked Sendable {
         self.maker = maker; self.key = key; name = model; self.rules = rules; self.room = room; self.sees = sees; self.web = web && maker == .anthropic
         self.address = address
     }
+    /// Tailscale MagicDNS names, with or without the final DNS dot.
+    private static func tailnet(_ host: String) -> Bool {
+        let h = host.lowercased()
+        return h.hasSuffix(".ts.net") || h.hasSuffix(".ts.net.")
+    }
     /// This Mac, or a machine in the same private network.
     static func isHome(_ address: String) -> Bool {
         guard let h = URL(string: address)?.host?.lowercased() else { return false }
         if !h.contains("."), !h.contains(":") || h == "::1" { return true }
-        if [".local", ".lan", ".home.arpa", ".internal", ".ts.net"].contains(where: h.hasSuffix) { return true }
+        if [".local", ".lan", ".home.arpa", ".internal"].contains(where: h.hasSuffix) || tailnet(h) { return true }
         return isPrivate(h)
     }
     /// An address that only exists inside a network.
@@ -51,9 +56,14 @@ public final class WebBrain: Brain, @unchecked Sendable {
     }
     static func why(_ e: URLError, _ who: String, _ model: String) -> String {
         switch e.code {
-        case .cannotFindHost, .dnsLookupFailed: "This Mac can't find a machine called \(who). A name from your ssh settings does not count here; use its IP address."
+        case .cannotFindHost, .dnsLookupFailed:
+            if tailnet(who) {
+                "This Mac can't find \(who). Open Tailscale, connect this Mac to your tailnet, and check that MagicDNS is on. Keep the HTTPS URL and your model's API path."
+            } else {
+                "This Mac can't find a machine called \(who). A name from your ssh settings does not count here; use its IP address."
+            }
         case .appTransportSecurityRequiresSecureConnection:
-            if who.lowercased().hasSuffix(".ts.net") {
+            if tailnet(who) {
                 "App Transport Security blocked HTTP to \(who) in TerpPilot. The Tailscale tunnel can be connected and still hit this rule. Enter the HTTPS URL from Tailscale Serve, keeping your model’s API path."
             } else {
                 "App Transport Security blocked HTTP to \(who) in TerpPilot. Use the server’s HTTPS address."
@@ -68,10 +78,18 @@ public final class WebBrain: Brain, @unchecked Sendable {
     }
     /// Discovery and chat may extend only the path. Never substitute another
     /// host on a DNS failure, even when the chat has no key.
+    private static func keyRefusal(_ host: String) -> String {
+        let reason = "I will not send your key to \(host) without https."
+        return tailnet(host)
+            ? reason + " Enter the HTTPS URL from Tailscale Serve, keeping your model’s API path."
+            : reason
+    }
+
     private static func server(_ address: String) throws -> URLComponents {
         guard var base = URLComponents(string: address), let scheme = base.scheme?.lowercased(),
               ["http", "https"].contains(scheme), base.host?.isEmpty == false,
               base.user == nil, base.password == nil else { throw Down("That is not a working address for a model.") }
+        base.scheme = scheme
         if base.percentEncodedPath.hasSuffix("/"), !base.percentEncodedPath.hasSuffix("//") {
             base.percentEncodedPath.removeLast()
         }
@@ -116,12 +134,12 @@ public final class WebBrain: Brain, @unchecked Sendable {
             let url = try endpoint(base, "/models")
             guard let at = base.string, let h = url.host else { throw Down("That is not a working address for a model.") }
             var r = URLRequest(url: url, timeoutInterval: 8)
-            if !key.isEmpty, url.scheme != "https", !["127.0.0.1", "localhost", "::1"].contains(h) { throw Down("I will not send your key to \(h) without https.") }
+            if !key.isEmpty, url.scheme != "https", !["127.0.0.1", "localhost", "::1"].contains(h) { throw Down(Self.keyRefusal(h)) }
             if !key.isEmpty { r.setValue("Bearer " + key, forHTTPHeaderField: "Authorization") }
             do {
                 let (d, a) = try await URLSession.shared.data(for: r, delegate: Stay())
                 let code = (a as? HTTPURLResponse)?.statusCode ?? 0
-                let names = code == 200 ? listed(d) : nil
+                let names = code == 200 ? try listed(d) : nil
                 if mayTryV1, base.percentEncodedPath.isEmpty, code == 404 || (code == 200 && names == nil) {
                     base.percentEncodedPath = "/v1"
                     continue
@@ -138,11 +156,35 @@ public final class WebBrain: Brain, @unchecked Sendable {
     }
 
     /// Keep the valid ids from a model list, including a mixed list with legacy rows that have no text id.
-    private static func listed(_ data: Data) -> [String]? {
-        guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let rows = o["data"] as? [Any] else { return nil }
+    private static func listed(_ data: Data) throws -> [String]? {
+        guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        // An explicit API error is not a missing route. Don't echo its body
+        // or silently try another path with the same credentials.
+        if let error = o["error"], !(error is NSNull) {
+            throw Down("The server reported an error instead of a list of models.")
+        }
+        guard let rows = o["data"] as? [Any] else { return nil }
         let names = rows.compactMap { ($0 as? [String: Any])?["id"] as? String }
             .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         return rows.isEmpty || !names.isEmpty ? names : nil
+    }
+
+    /// A failed request tells us nothing about this model's image support.
+    /// Only a definite answer should change a previously working setting.
+    public static func checkVision(_ ask: () async throws -> String) async throws -> Bool {
+        let reply: String
+        do { reply = try await ask() }
+        catch let error as Down where error.unsupportedImages {
+            try Task.checkCancellation()
+            return false
+        }
+        try Task.checkCancellation()
+        let answer = reply.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch answer {
+        case "red", "red.": return true
+        case "text-only", "text only", "text-only.", "text only.": return false
+        default: throw Down(String(localized: "The answer didn't confirm picture support."))
+        }
     }
 
     private var host: String { URL(string: address)?.host ?? address }
@@ -165,7 +207,7 @@ public final class WebBrain: Brain, @unchecked Sendable {
         // What is in the windows goes in the clear only to this Mac and to the user's own network. A key goes to no other machine at all like that.
         if url.scheme != "https" && !Self.isHome(address) { throw Down("I will not send what is in your windows to \(h) without https.") }
         if url.scheme != "https", !local, Self.leadsAway(Self.stands(for: h)) { throw Down("In this network, \(h) leads to a machine outside of it, so I will not send what is in your windows there without https.") }
-        if url.scheme != "https" && !local && !key.isEmpty { throw Down("I will not send your key to \(h) without https.") }
+        if url.scheme != "https" && !local && !key.isEmpty { throw Down(Self.keyRefusal(h)) }
         var r = URLRequest(url: url, timeoutInterval: 180)
         r.httpMethod = "POST"
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -446,6 +488,11 @@ public final class WebBrain: Brain, @unchecked Sendable {
         let source: Down.Service = maker == .anthropic ? .anthropic : .server
         if let status, (300..<400).contains(status) { return Down(String(localized: "The server redirected the request. Check the trusted address in Settings under Brain.")) }
         if status == 401 || why.contains("authentication_error") { return Down(String(localized: "\(source.rawValue) rejected authentication. Check the key in Settings under Brain.")) }
+        if maker == .openai, status == 400 || status == 422,
+           let object = try? JSONSerialization.jsonObject(with: Data(why.utf8)) as? [String: Any],
+           let error = object["error"] as? [String: Any], error["code"] as? String == "unsupported_image_input" {
+            return Down(String(localized: "This model doesn't accept pictures."), unsupportedImages: true)
+        }
         if let hint = Down.recovery(why, from: source, status: status) { return hint }
         if Down.unavailableModel.has(why) {
             return Down(maker == .anthropic ? String(localized: "Anthropic couldn't use the selected model. Check both model names in Settings under Brain.") : String(localized: "The server couldn't use the selected model. Use Find models in Settings under Brain."))

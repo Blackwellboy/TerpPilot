@@ -48,7 +48,7 @@ class ReflexLanguagesTest(private val phrase: String, private val expected: Any?
             expect(move("open", "app" to "YouTube"), "Mach You Tube auf", "abre la aplicación YouTube", "ouvre l’appli YouTube",
                 "abra o aplicativo YouTube", "apri l'app YouTube")
             expect(move("key", "keys" to "back"), "Bitte geh zurück", "Atrás", "Retour", "Volte", "Torna indietro")
-            expect(move("key", "keys" to "home"), "Gehe zum Startbildschirm", "Ve a la pantalla de inicio", "Va à l'accueil",
+            expect(move("key", "keys" to "home"), "Gehe zum Startbildschirm", "Zur Startseite", "Ve a la pantalla de inicio", "Va à l'accueil",
                 "Volte para a tela inicial", "Vai alla schermata iniziale")
             expect(scroll("down"), "Scrolle nach unten", "Desplázate hacia abajo", "Fais défiler vers le bas", "Role para baixo", "Scorri giù")
             expect(scroll("up"), "Scroll hoch", "Sube un poco", "Remonte", "Rola pra cima", "Scorri verso l’alto")

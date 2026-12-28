@@ -187,7 +187,10 @@ const flap=(id,k)=>b=>{open.has(id)?open.delete(id):open.add(id);k&&k();draw()};
 let asked_='',askedAt=0,askedFor,left_out=null,mending='';
 const busy_=new Map();       // his routines that run now, and where each one is
 const alike_=k=>[...document.querySelectorAll('#main [data-k^="'+k.split(' ')[0]+' "]')];
-function drop(word,k,name,f){k='drop '+k;const b=keyed(btn(word,()=>{const again=asked_===k;if(again&&Date.now()-askedAt<500)return;unask();if(again){leaving(k);return f()}asked_=k;askedAt=Date.now();askedFor=setTimeout(unask,5000);face();$('told').textContent=b.ariaLabel}),k),
+const confirmMs=5000;
+function drop(word,k,name,f){k='drop '+k;const b=keyed(btn(word,()=>{
+  // A click can arrive before a delayed timeout, even after the question expired.
+  const now=Date.now(),age=now-askedAt,again=asked_===k&&age>=0&&age<confirmMs;if(again&&age<500)return;unask();if(again){leaving(k);return f()}asked_=k;askedAt=now;askedFor=setTimeout(unask,confirmMs);face();$('told').textContent=b.ariaLabel}),k),
   face=()=>{const on=asked_===k;b.className='b drop'+(on?' sure':'');b.textContent=on?'Sure?':word;on?b.setAttribute('aria-label','Sure? Press again to '+word.toLowerCase()+' '+name):of(b,name)};b.face=face;b.onkeydown=e=>{if(e.repeat)e.preventDefault();else if(e.key==='Escape')unask()};face();return b}
 function unask(){clearTimeout(askedFor);asked_='';document.querySelectorAll('.drop.sure').forEach(b=>b.face())}
 function leaving(k){left_out=[k,alike_(k).findIndex(e=>e.dataset.k===k)]}
@@ -588,9 +591,37 @@ function connections(){
  }
  return box
 }
-function book(){clearTimeout(looked);looked=setTimeout(()=>{if(page!=='agents')return;send({t:'sent',agent:''});for(const k of open)if(k.startsWith('was '))send({t:'sent',agent:k.slice(4)})},150)}
-function booked(m){const was=JSON.stringify(m.agent?turns.get(m.agent):[...logs.values()]);if(m.agent)turns.set(m.agent,m.turns);else logs=new Map(m.all.map(x=>[x.key,x]));if(page==='agents'&&was!==JSON.stringify(m.agent?m.turns:m.all)&&!getSelection().toString())soon();if(m.agent&&m.agent===aim){aim='';draw();document.querySelector('[data-k="was '+CSS.escape(m.agent)+'"]')?.closest('.item').scrollIntoView()}}
-function was(key,name){if(!logs.has(key))return null;const id='was '+key,o=open.has(id),b=keyed(btn('History',()=>{open[o?'delete':'add'](id);if(!o)send({t:'sent',agent:key});draw()}),id);b.setAttribute('aria-expanded',o);return of(b,name)}
+function book(){clearTimeout(looked);looked=setTimeout(()=>{if(page==='agents')askBook('')},150)}
+// The server replies on separate threads to every panel. Pair each key (including the index) with its latest request.
+const historyRequests=new Map();
+function askBook(agent){
+ const historyId=crypto.getRandomValues(new Uint32Array(4)).join('-');
+ historyRequests.set(agent,historyId);
+ send({t:'sent',agent,historyId})
+}
+function booked(m){
+ if(!historyRequests.has(m.agent)||historyRequests.get(m.agent)!==m.historyId)return;
+ historyRequests.delete(m.agent);
+ const was=JSON.stringify(m.agent?turns.get(m.agent):[...logs.values()]);
+ const current=(key,rows)=>{const entry=logs.get(key);return entry&&rows.length===entry.n&&rows[0]?.at===entry.at};
+ if(m.agent){
+  if(!open.has('was '+m.agent)||!logs.has(m.agent))return;
+  if(!current(m.agent,m.turns)){turns.delete(m.agent);book()}
+  else turns.set(m.agent,m.turns)
+ }else{
+  historyRequests.clear();
+  logs=new Map(m.all.map(x=>[x.key,x]));
+  // Forget can remove some turns, or all of them. Never show them while waiting for the next reply.
+  for(const [key,rows] of turns)if(!current(key,rows))turns.delete(key);
+  for(const k of [...open])if(k.startsWith('was ')){
+   const key=k.slice(4);
+   if(!logs.has(key))open.delete(k);
+   else if(page==='agents')askBook(key)
+  }
+ }
+ if(page==='agents'&&was!==JSON.stringify(m.agent?m.turns:m.all)&&!getSelection().toString())soon();if(m.agent&&m.agent===aim){aim='';draw();document.querySelector('[data-k="was '+CSS.escape(m.agent)+'"]')?.closest('.item').scrollIntoView()}
+}
+function was(key,name){if(!logs.has(key))return null;const id='was '+key,o=open.has(id),b=keyed(btn('History',()=>{open[o?'delete':'add'](id);turns.delete(key);historyRequests.delete(key);if(!o)askBook(key);draw()}),id);b.setAttribute('aria-expanded',o);return of(b,name)}
 function past(key){const box=el('div','past'),all=turns.get(key),n=x=>x.toLocaleString('en-US');if(!all||!all.length){box.append(el('p','o',all?'Nothing kept about it.':'Looking'));return box}
  const fold=(k,title,more,text,start)=>{k='was/'+key+'/'+k;const e=el('details','',keyed(el('summary','',title+' ',more&&el('span','',more)),k),...[].concat(text).map(x=>x instanceof Node?x:el('p','',x)));e.open=open.has(k)||!!start&&!open.has('-'+k);e.ontoggle=()=>{open[e.open?'add':'delete'](k);open[e.open?'delete':'add']('-'+k)};return e};
  all.forEach((t,i)=>{const k=String(t.at),body=[],kinds={file:'Files',folder:'Folders',page:'Pages',search:'Searches',command:'Commands',agent:'Results of other agents'},time=x=>form(new Date(x*1000),'time');
@@ -610,7 +641,7 @@ function tongue(){if(!set.tongues)return null;const mine=set.language||'en',chos
 function calendar(row){const rows=cal.rows||[],i=keyed(el('input'),'calendar'),f=el('form','say',i,keyed(el('button','b',cal.busy?'Reading':'Add'),'calendar add'));i.type='password';i.autocomplete='off';i.placeholder='Paste the private address';i.value=typed.get('calendar')||'';i.oninput=()=>typed.set('calendar',i.value);i.setAttribute('aria-label','Private address of your calendar');
  f.style.gridColumn='1/3';f.onsubmit=e=>{e.preventDefault();if(i.value.trim()&&!cal.busy){cal.busy=true;send({t:'agenda',do:'add',address:i.value.trim()});draw()}};
  return row('Your calendar','Ask "what does my day look like?" or "am I free on Friday afternoon?". It only reads.','In Google Calendar the address is in the settings of the calendar, called "Secret address in iCal format". In Outlook publish the calendar and copy the ICS link. Anyone with that address can read it, so it is kept locked on this PC and never shown again.',null,
-  ...rows.map(r=>el('div','code',el('span','',(r.name?r.name+', ':'')+r.host+(r.wrong?'. '+r.wrong:r.count!=null?', '+r.count+(r.count===1?' entry':' entries'):'')),of(keyed(btn('Remove',()=>send({t:'agenda',do:'drop',id:r.id})),'calendar '+r.id),r.name||r.host))),cal.note&&el('p',cal.added?'':'no',cal.note),f)}
+  ...rows.map(r=>el('div','code',el('span','',(r.name?r.name+', ':'')+r.host+(r.wrong?'. '+r.wrong:r.count!=null?', '+r.count+(r.count===1?' entry':' entries'):'')),drop('Remove','calendar/'+r.id,r.name||r.host,()=>send({t:'agenda',do:'drop',id:r.id})))),cal.note&&el('p',cal.added?'':'no',cal.note),f)}
 /* Words that people look for and the text does not have */
 const also=(e,words)=>{e.dataset.words=words;return e};
 /* Beside a screen reader, and a yes without aiming; see access.py */
@@ -651,11 +682,11 @@ function ways(name,list,now,f){const s=keyed(el('select'),'way '+name);for(const
 function fits(){const set=(name,way)=>send({t:'styles',do:'style',name,way}),row=(t,o,...side)=>el('div','pick',el('i','dot'),el('div','',el('div','t',t),el('div','o',o)),el('div','side',...side)),big=t=>t[0].toUpperCase()+t.slice(1)+'.';
  return group('fits','Dictation fits the program',sty.groups.every(g=>g[2]==='plain')&&!sty.programs.length?'Off: it writes everywhere as you say it.':'A mail gets its greeting on a line of its own, a chat no full stop at the end. No word is changed.','Say "use the casual style here", or choose.',()=>{
   const n=keyed(el('input'),'way new');n.placeholder='Another app or site';n.setAttribute('aria-label',n.placeholder);n.value=typed.get('way new')||'';n.oninput=()=>typed.set('way new',n.value);const w=ways('',Object.keys(WAYS),typed.get('way')||'plain',v=>typed.set('way',v)),add=()=>{if(n.value.trim()){set(n.value.trim(),w.value);typed.delete('way new')}};n.onkeydown=e=>{if(e.key==='Enter')add()};
-  return[...sty.groups.map(([k,t,now,list])=>row(t,big(sty.kinds[now]),ways(k,list,now,v=>set(k,v)))),...sty.programs.map(([k,now])=>row(k,big(sty.kinds[now]),ways(k,Object.keys(WAYS),now,v=>set(k,v)),of(keyed(btn('Remove',()=>send({t:'styles',do:'unstyle',name:k})),'unway '+k),k))),el('div','pick',el('i','dot'),n,el('div','side',w,keyed(btn('Add',add),'way add'))),...sty.writing.map(([k,t,o,on])=>row(t,o,flip(t,on,v=>send({t:'styles',do:'writing',name:k,on:v}))))]})}
+  return[...sty.groups.map(([k,t,now,list])=>row(t,big(sty.kinds[now]),ways(k,list,now,v=>set(k,v)))),...sty.programs.map(([k,now])=>row(k,big(sty.kinds[now]),ways(k,Object.keys(WAYS),now,v=>set(k,v)),drop('Remove','unway/'+k,k,()=>send({t:'styles',do:'unstyle',name:k})))),el('div','pick',el('i','dot'),n,el('div','side',w,keyed(btn('Add',add),'way add'))),...sty.writing.map(([k,t,o,on])=>row(t,o,flip(t,on,v=>send({t:'styles',do:'writing',name:k,on:v}))))]})}
 function texts(){const form=(was,text)=>{const k='text '+was,n=keyed(el('input'),k+' name'),t=keyed(el('textarea','own'),k+' text');n.placeholder='Name, like: my address';n.setAttribute('aria-label','Name');n.value=typed.get(k+' name')??was;n.oninput=()=>typed.set(k+' name',n.value);t.placeholder='The text. {date}, {time} and {clipboard} are filled in';t.setAttribute('aria-label','Text');t.value=typed.get(k+' text')??text;t.oninput=()=>typed.set(k+' text',t.value);
   return el('div','pick',el('i','dot'),n,el('div','side',keyed(btn('Save',()=>{saving=k;send({t:'styles',do:'save',was,name:n.value,text:t.value})},'b go'),k+' save'),was&&keyed(btn('Cancel',()=>{open.delete(k);typed.delete(k+' name');typed.delete(k+' text');draw()}),k+' cancel')),t)};
  const names=sty.texts.map(x=>x[0]),e=group('texts','Saved texts',names.length?'Say "insert" and the name: '+names.slice(0,4).join(', ')+(names.length>4?' and '+(names.length-4)+' more':'')+'.':'An address, a closing, a link: saved once, then "insert my address" puts it in.','Say "insert" and the name, while you dictate or in a call. Kept as plain text in data/dictation.toml, so no passwords.',()=>[
-  ...sty.texts.map(([n,t])=>open.has('text '+n)?form(n,t):el('div','pick',el('i','dot'),el('div','',el('div','t',n),el('div','o',t.length>90?t.slice(0,90)+'\u2026':t)),el('div','side',of(keyed(btn('Change',()=>{open.add('text '+n);draw()}),'change '+n),n),of(keyed(btn('Remove',()=>send({t:'styles',do:'remove',name:n})),'remove '+n),n)))),form('','')]);
+  ...sty.texts.map(([n,t])=>open.has('text '+n)?form(n,t):el('div','pick',el('i','dot'),el('div','',el('div','t',n),el('div','o',t.length>90?t.slice(0,90)+'\u2026':t)),el('div','side',of(keyed(btn('Change',()=>{open.add('text '+n);draw()}),'change '+n),n),drop('Remove','text/'+n,n,()=>send({t:'styles',do:'remove',name:n}))))),form('','')]);
  if(sty.wrong)e.firstChild.append(el('p','no',sty.wrong[0].toUpperCase()+sty.wrong.slice(1)+'.'));return e}
 /* Skills he has, with a switch each: skills.py */
 function skills(){const n=craft.rows.filter(x=>x.on).length;
@@ -677,7 +708,7 @@ function phoneBox(row){const name='Use it from your phone',more=open.has('more '
     el('p','','The phone warns you once that it cannot check this PC. The certificate was made here, so that is expected: go on, under Advanced or Show details.'),el('p','','Then the phone shows three digits, and the bar here asks you. Press Allow only if they are the same. Here a spoken yes does not count.'),
     el('div','do',keyed(btn('Cancel',()=>{send({t:'phone',do:'cancel'});uncode()}),'phone cancel'),time))))}
   if(more&&phone.print)box.push(el('div','code',el('code','',phone.print)));
-  for(const x of all){const off=keyed(btn('Remove',()=>send({t:'phone',do:'remove',id:x.id})),'phone '+x.id);off.style.marginLeft='auto';off.setAttribute('aria-label','Remove '+x.name);box.push(el('div','code',el('span','',x.name+', last used '+(d=>/^(Today|Yesterday)$/.test(d)?d.toLowerCase():d)(label(new Date(x.seen*1000)))),off))}
+  for(const x of all){const off=drop('Remove','phone/'+x.id,x.name,()=>send({t:'phone',do:'remove',id:x.id}));off.style.marginLeft='auto';box.push(el('div','code',el('span','',x.name+', last used '+(d=>/^(Today|Yesterday)$/.test(d)?d.toLowerCase():d)(label(new Date(x.seen*1000)))),off))}
   if(phone.on&&!code)box.push(el('div','do',keyed(btn('Pair a phone',()=>send({t:'phone',do:'pair'}),'b go'),'phone pair')))}
  return row(name,'A phone in the same network can ask for things, by voice or in writing, and see the steps. It can never say yes: that stays on this PC.','No app and no server in between: the phone opens a page from this PC, over a door that is only open while this is on. It can also stop its own request, say no, and ask for a picture of the window in front. While the PC is locked it takes nothing new from a phone, but a request that already runs goes on. Switching this off forgets every phone.'+(set.phone&&phone.print?' To be sure that a phone talks to this PC, compare the SHA-256 fingerprint of the certificate it shows you:':''),
   flip(name,!!set.phone,on=>{set.phone=on;if(!on){phone={};code=null}send({t:'set',phone:on});draw()}),...box)}
@@ -815,7 +846,7 @@ const shy=()=>el('div','page',head(SHY[page]),empty('Hidden while '+air,'Whoever
 function look(){send({t:'sent',n:back,when:(back||open.has('report'))&&sees?sees.when:0})}
 function came(m){if(m.agent){whole.set(m.agent.id,m.agent);if(page==='last')soon();return}if(page!=='last')return;for(const a of m.agents||[])if(open.has('agent/'+a.id)&&(!a.live||Date.now()-(fetched.get(a.id)||0)>5000)){fetched.set(a.id,Date.now());send({t:'sent',agent:a.id})}if(sees&&sees.when!==m.when){typed.delete('report');open.delete('report')}sees=m;back=m.n;draw()}
 /* Copied from a text he can see. The other way to copy needs a permission, and this window gives none */
-function copyReport(){open.add('report');draw();const a=$('report');a.focus();a.select();a.scrollTop=0;const ok=document.execCommand('copy');$('told').textContent=ok?'Copied':'Press Ctrl and C to copy';const b=document.querySelector('.b.go');b.textContent=ok?'Copied':'Press Ctrl + C';setTimeout(()=>b.textContent='Copy for a report',2000)}
+function copyReport(){open.add('report');draw();const a=$('report');a.focus();a.select();a.scrollTop=0;const ok=document.execCommand('copy');$('told').textContent=ok?'Copied':'Press Ctrl and C to copy';const b=$('main').querySelector('.b.go');b.textContent=ok?'Copied':'Press Ctrl + C';setTimeout(()=>b.textContent='Copy for a report',2000)}
 let goal='';for(const x of['keydown','pointerdown'])addEventListener(x,()=>{goal=''},true);
 /* The page is drawn anew under the keyboard, which stays where it was: everything it can stand on has a key, and what was given none gets one from its name.
    What he took away himself hands it on (onward). What went by itself, or cannot be pressed now, leaves it on its row, or on the row that is there now, and not on a button: a second Enter does nothing. */

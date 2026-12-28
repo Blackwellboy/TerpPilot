@@ -517,11 +517,14 @@ def inner():
     import ctypes as c, sent
     home, server, shell = app_("sent-copy", set())
     try:
-        b = sent.BOOK; b.begin("buy Alpenrose"); b.over("buy Alpenrose", "done", "Bought.", 5); js = panel(server); js("[...document.querySelectorAll('button')].find(b=>b.textContent==='Copy for a report').click();1"); time.sleep(.5)
+        b = sent.BOOK; b.begin("buy Alpenrose"); b.over("buy Alpenrose", "done", "Bought.", 5); js = panel(server)
+        feedback = js("$('main').querySelector('.b.go').click();[$('main').querySelector('.b.go').textContent,$('update').textContent,$('told').textContent].join('|')")
+        check("only the report button says it was copied", feedback == "Copied|Update|Copied", feedback)
+        time.sleep(.5)
         u, k = c.WinDLL("user32"), c.WinDLL("kernel32"); u.GetClipboardData.restype = k.GlobalLock.restype = c.c_void_p; k.GlobalLock.argtypes = [c.c_void_p]; end = time.time() + 5
         while not u.OpenClipboard(None) and time.time() < end: time.sleep(.05)
         h = u.GetClipboardData(13); got = c.wstring_at(k.GlobalLock(h)) if h else ""; u.CloseClipboard(); want = js("$('report').value")
-        check("what is in the clipboard is what the box shows, without his words", got.replace("\r\n", "\n") == want and want.startswith("What I asked for") and "Alpenrose" not in got, (got, want)); check("and the button says so", "Copied" in js("document.querySelector('.b.go').textContent") or js("$('told').textContent") == "Copied", js("$('told').textContent"))
+        check("the clipboard has the visible report and version, without his words", got.replace("\r\n", "\n") == want and want.startswith("What I asked for") and f"TerpPilot {sent.release()}, one request." in want and "Alpenrose" not in got, (got, want))
     finally: shell and subprocess.run(["taskkill", "/F", "/T", "/PID", str(shell.pid)], capture_output=True)
 
 

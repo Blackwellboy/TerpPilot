@@ -9,7 +9,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT / "lab")]; sys.stdout.reconfigure(encoding="utf-8")
 import threading
-import byname, draw, effects, pilot, reflex, words
+import app, byname, draw, effects, pilot, reflex, words
 from horizon_script import Script
 good = bad = 0
 
@@ -18,6 +18,43 @@ def check(name, ok, seen=""):
     global good, bad
     good, bad = good + bool(ok), bad + (not ok)
     if not ok: print("FAIL", name, f"| {seen!r}"[:400], flush=True)
+
+
+game = app.LiveTask(0)
+game.adjust("keep playing fair and pick up the pace")
+check("keep playing fair and pick up the pace", game.fast and "Play fairly" in game.hints[0], game.hints)
+check("a new request is not a game direction", not game.directions("keep playing fair and open my mail"))
+
+
+def game_handoff(text, heard=None):
+    live, events = app.Session.__new__(app.Session), []
+    live.sure_of = lambda: None
+    live.log = lambda *a, **k: None
+    live.without = lambda x: x
+    live.played = live.rung = live.quoting = lambda *_: False
+    live.stop = lambda: events.append("STOP")
+    live.steer = lambda x, *a, **k: events.append(x.lower()) or True
+    live.turned, live.silenced, live.lined, live.answered = 0, (-1e9, None), -1e9, -1e9
+    live.pending, live.active, live.going = None, "Win this game of chess", None
+    live.raw = heard or text
+    live.since, live.taken, live.turn, live.handed = [], 0, words.clean(live.raw), []
+    live.terppilot = Fake(live_task=None)
+    live.sort_out(dict(text=text, talk=[]))
+    return events
+
+
+handoff = game_handoff("Stop playing chess and open YouTube")
+check("stop the game before handing over the next request", handoff == ["STOP", "open youtube"], handoff)
+check("quoted query belongs to the next request",
+      game_handoff("Stop playing chess and search for Python tutorials", 'Stop playing chess and search for "Python tutorials"')
+      == ["STOP", 'search for "python tutorials"'])
+check("stop playing music leaves chess alone", game_handoff("Stop playing music") == ["stop playing music"])
+for line in ("Stop playing the game of chess", "Stop playing the chess game", "Stop this chess game"):
+    check(line, game_handoff(line) == ["STOP"])
+check("stop chess and open Notes", game_handoff("Stop chess and open Notes") == ["STOP", "open notes"])
+check("a shortened media request cannot stop chess", "STOP" not in game_handoff("Stop playing", "Stop playing music"))
+check("a title remains quoted even if the handoff dropped its quotes",
+      "STOP" not in game_handoff("Stop playing Chess", "Stop playing “Chess”"))
 
 
 def row(i, role, label, value=None): return dict(id=i, role=role, label=label, value=value, web=True, enabled=True, selected=None, at=[0, 0, 9, 9])
@@ -308,7 +345,7 @@ for page_, name in ((Results, "Google"), (Page, "YouTube"), (Shop, "Shop")):
     check(f"Apple Notes tips on YouTube from {name}", at_once(NOTES_TIPS, page_) == [tips])
 
 
-def search_run(text):
+def search_run(text, planned=None):
     """Exercise both the page's search box and direct navigation before the scripted planner."""
     sent = []
     class Browser(Shop):
@@ -329,18 +366,33 @@ def search_run(text):
     w, desk = Browser(), Desktop()
     desk.current, desk.describe, desk.windows = lambda: w, lambda _: "", list
     desk.go = lambda address, *a: sent.append(address) or w
-    brain = Script(lambda _: [dict(do="ask", say="Where should I look?")])
+    brain = Script(lambda _: [planned or dict(do="ask", say="Where should I look?")])
     with patch.object(pilot.gaming, "closed", return_value=None), patch.object(pilot.native, "kind", return_value=""), patch.object(pilot.sent, "veiled", return_value=False):
         result = pilot.TerpPilot(None, brain, lambda *a: False).run(text, w, 2, desk)
     return result["status"], sent, len(brain.prompts)
 
 
+for source in ("this tab", "my notes", "saved notes in databases", "the PDFs I downloaded"):
+    planned = dict(do="go", url="https://www.google.com/search?q=amber+finch")
+    status, sent, calls = search_run("Search Google for Amber Finch in " + source, planned)
+    check("a planner cannot redirect a private lookup from " + source,
+          status == "ask" and calls == 1 and not sent, (status, sent, calls))
+
 for text in LOCAL_SEARCHES:
     got = search_run(text)
     check("asks before any web search: " + text, got == ("ask", [], 1), got)
 check("the box receives a web topic", search_run("Search for log cabins") == ("done", ["log cabins"], 0))
+for topic in ("courses in history of art", "paintings in art history"):
+    check("a public academic subject: " + topic, search_run("Search for " + topic) == ("done", [topic], 0))
 check("the box receives tutorials on Apple Notes for beginners", search_run("Search for tutorials on Apple Notes for beginners") == ("done", ["tutorials on apple notes for beginners"], 0))
 check("the box receives tips on Notion", search_run("Search for tips on Notion") == ("done", ["tips on notion"], 0))
+check("keep the article in a public tutorial query", search_run("Search for a tutorial on Notion") == ("done", ["a tutorial on notion"], 0))
+check("the same topic in a notebook stays local", not search_run("Search for a tutorial on Notion in my notes")[1])
+check("a notebook as the source wins over a tutorial topic", not search_run("Search Obsidian notes for a tutorial on Obsidian")[1])
+check("the box receives tips on Obsidian", search_run("Search for tips on Obsidian") == ("done", ["tips on obsidian"], 0))
+check("a private Obsidian search stays local", not search_run("Search for tips on Obsidian in my notes")[1])
+check("an explicit source still wins over the topic", not search_run("Search Obsidian notes for tips on Obsidian")[1])
+check("the box receives tutorials on OneNote", search_run("Search for tutorials on OneNote for beginners") == ("done", ["tutorials on onenote for beginners"], 0))
 check("the named site receives a web topic", search_run("Search Google for history of Rome") == ("done", ["https://www.google.com/search?q=history+of+rome"], 0))
 check("a media title can name a notebook", search_run("Search for songs from The Notebook on YouTube") ==
       ("done", ["https://www.youtube.com/results?search_query=songs+from+the+notebook"], 0))
@@ -363,6 +415,71 @@ check("databases can be a lecture topic", search_run("Search for lectures on dat
 check("piano notes can be a web topic", search_run("Search for piano notes for beginners on YouTube") ==
       ("done", ["https://www.youtube.com/results?search_query=piano+notes+for+beginners"], 0))
 check("meeting notes templates are a web topic", search_run(NOTES_TEMPLATES) == ("done", ["meeting notes templates"], 0))
+for topic in ("mi amor", "piano notes for beginners", "my favorite movies", "file formats"):
+    check("an ordinary Google topic: " + topic, search_run("Google " + topic) ==
+          ("done", ["https://www.google.com/search?q=" + topic.replace(" ", "+")], 0))
+check("a quoted title stays a Google topic", search_run('Google "Project Canary in my notes"')[1] ==
+      ["https://www.google.com/search?q=Project+Canary+in+my+notes"])
+for query in ("Search Google for the notes I took yesterday for Project Canary",
+              "Google Amber Finch in this conversation", "Search Google for Amber Finch in this chat",
+              "Search Google for Amber Finch in the current tab", "Search Google for Amber Finch in this tab",
+              "Search Google for Amber Finch in the downloaded PDFs", "Google Amber Finch in my invoice archive",
+              "Google Amber Finch in my OneDrive", "Google Amber Finch in the notes I jotted down",
+              "Google Amber Finch in Apple Notes", "Google Amber Finch in Apple Mail", "Google Amber Finch in Gmail",
+              "Google Amber Finch in this page", "Google Amber Finch in saved notes in relational databases",
+              "Google Amber Finch in private notes",
+              "Google Amber Finch in yesterday s logs", "Search Google for Amber Finch in meeting notes from yesterday",
+              "Google Amber Finch in Monday notes", "Google Amber Finch in notes from last week",
+              "Google Amber Finch in Chrome history", "Search Google for Amber Finch in browser history",
+              "Search for Amber Finch in my art history", "Search YouTube for Amber Finch in yesterday's logs",
+              "Search for Amber Finch in saved notes in databases on YouTube",
+              "Search YouTube for Amber Finch in this conversation", "Search Google for Amber Finch in our conversations",
+              "Google the notes I recently wrote for Orchid 618", "Search Google for Orchid 618 in the notes we've taken",
+              "Google Orchid 618 in the files I have just downloaded", "Google the files I recently downloaded for Orchid 618",
+              "Search Google for Orchid 618 in the PDFs I downloaded yesterday",
+              "Search Google for the files I downloaded for budget",
+              "Search Google for rent in the files I downloaded",
+              "Search Google for rent in the notes I took yesterday",
+              "Search Google for Project Canary on Finder", "Search Google for Project Canary in Downloads",
+              "Search for Project Canary in my shared drive", "Search Google for Project Canary in Finder",
+              "Search Google for Project Canary on the desktop", "Search YouTube for rent in our notes from yesterday",
+              "Search for Project Canary using Finder", "Search for Project Canary with File Explorer",
+              "Search for Project Canary via the file manager", "Search for Project Canary in Nautilus",
+              "Search for Project Canary in Dolphin", "Search Thunar for Project Canary",
+              "Search for Project Canary in my home directory", "Search for Project Canary in my Pictures",
+              "Search Google for rent in my Pictures", "Google rent in my shared drive",
+              "Google my home directory for rent", "Google my Pictures for rent", "Search Google for our shared drive for costs",
+              'Search Google for "Canary" in File Explorer', "Search Google for the files I've saved for rent"):
+    found = search_run(query)
+    check("do not send a personal source or file manager search: " + query, not found[1], found)
+    if "Amber Finch" in query:
+        check("keep the same scope during planning: " + query, reflex.local_search(query))
+for topic in ("tips on Finder", "photos from the moon", "indexing in databases", "file formats", "mi amor",
+              "tips on starting a conversation",
+              "tips on Apple Mail", "tutorials on Gmail", "indexing in relational databases",
+              "NASA photos from yesterday", "courses in history of art", "paintings in art history",
+              "history of Rome", "downloads for Windows", "notes for project alpha", "tutorials on OneNote for beginners",
+              "hotels in Dolphin Bay", "Finding Nemo", "photos with Nemo", "notes I can play on piano",
+              "files you need for installing Linux", "tools for annotating PDFs", "notes I have to play on piano"):
+    found = search_run("Search Google for " + topic)
+    check("public topic stays public: " + topic, not reflex.local_search("Search Google for " + topic))
+    check("a public search topic: " + topic, found[1] == ["https://www.google.com/search?q=" + topic.lower().replace(" ", "+")], found)
+for topic in ("Project Canary in my personal notes", "the files I downloaded for budget", "Project Canary in Finder",
+              "Amber Finch in this conversation",
+              "the notes I recently wrote for Orchid 618"):
+    found = search_run('Search Google for "' + topic + '"')
+    check("the entire web topic was quoted: " + topic, found[1] == ["https://www.google.com/search?q=" + topic.replace(" ", "+")], found)
+for query in ("Google my personal notes for Project Canary", "Google my downloaded files for the invoice",
+              'Google my "Project Canary" notes for the lease', 'Google our "2027" files for expenses',
+              'Google mis "Proyecto" notas del alquiler', 'Google mes "Projet" notes pour le loyer',
+              "Google all my notes for Project Canary", "Google through my notes for Project Canary",
+              "Google in our downloaded files for the invoice", "Google Project Canary in my personal notes",
+              "Google in my folders for Project Canary", "Search Google for all my files for Canary",
+              "Search Google for mis archivos de la renta", "Search Google for meinen Dateien für den Mietvertrag",
+              "Search Google for mes fichiers de test", "Search Google for meus arquivos de teste",
+              "Search Google for i miei file di prova", "Google from all of my notes for canary"):
+    found = search_run(query)
+    check("private sources stay out of direct Google requests: " + query, not found[1], found)
 check("Apple Notes tips go to YouTube", search_run(NOTES_TIPS) ==
       ("done", ["https://www.youtube.com/results?search_query=tips+on+apple+notes"], 0))
 

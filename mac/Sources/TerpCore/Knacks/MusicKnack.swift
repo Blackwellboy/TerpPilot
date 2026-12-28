@@ -84,13 +84,17 @@ struct MusicKnack: Knack {
 
     /// "Play the song at seven": when, and not which.
     private static let hour = Rule(#"^(?:at|in) (?:\d+|an?|half an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon|midnight)\b(?: (?:o'?clock|am|pm|a m|p m|hours?|minutes?|seconds?|thirty|tonight|tomorrow))*$"#)
+    private static let quotedName = Rule(#"["“‘'«「『]([^"”’'」』»]+)["”’'」』»]"#)
     func asked(_ said: String, _ text: String) -> [String: String]? {
         guard let lead = said.split(separator: " ").first, Self.first.contains(String(lead)), said.count < 120 else { return nil }
         let command = Reflexes.unquotePlayer(text)
         let request = command == text ? said : Reflexes.plain(command)
         if Self.here.all(Words.joined(command)).count > Self.here.all(request).count { return nil }
-        guard let s = Self.simple(request) ?? Self.wish(request), !Self.hour.has(s["what"] ?? "") else { return nil }
-        if s["what"] == nil, s["act"] == "play" || s["act"] == "resume", Reflexes.songQuotes.has(command) { return nil }
+        let quoted = Reflexes.songQuotes.has(command)
+        let literal = Self.quotedName.find(command)?[1].map { Reflexes.plain($0) }
+        let found: [String: String]? = quoted ? (Self.wish(request, quoted: true, literal: literal) ?? Self.simple(request)) : (Self.simple(request) ?? Self.wish(request))
+        guard let s = found, !Self.hour.has(s["what"] ?? "") else { return nil }
+        if s["what"] == nil, s["act"] == "play" || s["act"] == "resume", quoted { return nil }
         var out = s
         for k in ["what", "by"] { if let w = s[k], !w.isEmpty { out[k] = Self.rnb.replace(Words.original(w, in: text), "R&B") } }       // with its accents
         out["do"] = "music"
@@ -124,7 +128,7 @@ struct MusicKnack: Knack {
     }
 
     /// What they want to hear. Nothing unless it is certain that this is about music.
-    static func wish(_ t: String) -> [String: String]? {
+    static func wish(_ t: String, quoted: Bool = false, literal: String? = nil) -> [String: String]? {
         let t = t.hasSuffix(" in the background") ? String(t.dropLast(18)) : t
         guard t.split(separator: " ").count <= 14, !further.has(t) else { return nil }
         if let m = all.full(t) { var s = step(m, "play"); s["kind"] = "all"; return s }
@@ -139,20 +143,23 @@ struct MusicKnack: Knack {
         guard let m = ask.full(t), var what = m[2] ?? m[3] ?? m[5] else { return nil }
         var s = place(m); s["act"] = "play"
         let named = s["on"] != nil, last = what.split(separator: " ").last.map(String.init) ?? ""
-        if ["the", "a", "an", "some", "by", "and", "my", "to", "of", "um", "uh", "for", "called"].contains(last) { return nil }        // the rest is still to come
-        if anything.full(what) != nil { return what == "music" && !named ? nil : s }          // "play music" is the key on the keyboard: whatever was on goes on
-        let rough = some.find(what), bare = rough.map { String(what[$0.range.upperBound...]) } ?? what
+        if !quoted, ["the", "a", "an", "some", "by", "and", "my", "to", "of", "um", "uh", "for", "called"].contains(last) { return nil }        // the rest is still to come
+        if !quoted, anything.full(what) != nil { return what == "music" && !named ? nil : s }          // "play music" is the key on the keyboard: whatever was on goes on
+        if quoted, !named, what.trimmingCharacters(in: .whitespaces).lowercased() == "music" { return nil }
+        let rough = quoted ? nil : some.find(what), bare = rough.map { String(what[$0.range.upperBound...]) } ?? what
         if bare.isEmpty { return nil }
         if named {
-            if pointed.full(what) != nil || game.has(what) && !musical.has(what) { return nil }
-        } else {
+            if !quoted, pointed.full(what) != nil || game.has(what) && !musical.has(what) { return nil }
+        } else if !quoted {
             let free = rough != nil && !loose.has(bare) && t.hasPrefix("play")          // "put on some coffee" is about something else, "play some coffee" is not
             guard !not.has(what), !game.has(what) || musical.has(what), theMusic.full(what) == nil, sure.full(what) != nil || sure.full(bare) != nil || free else { return nil }
             if more.has(bare), sort.start(bare) != nil, sort.full(bare) == nil { return nil }           // "some jazz and ...": more than a name
         }
         let calm = rough != nil && what.hasPrefix("something") && !said.has(bare)
         what = bare + (calm ? " music" : "")
-        if let m = byWhom.full(what), let who = m[1] { s["what"] = who; s["kind"] = "artist"; return s }
+        // Only an artist outside the quoted title is metadata.
+        if literal == what { s["what"] = what; return s }
+        if !quoted, let m = byWhom.full(what), let who = m[1] { s["what"] = who; s["kind"] = "artist"; return s }
         if let m = called.full(what), let name = m[2], !name.hasPrefix("by ") {
             if Reflexes.number(name) != nil, m[3] == nil { return nil }          // "track 3" is one of a list on the screen
             s["what"] = name; s["kind"] = m[1] == "track" ? "song" : m[1]; s["by"] = m[3]; return s

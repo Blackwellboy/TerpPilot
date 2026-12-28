@@ -40,15 +40,22 @@ class PC:
         self.started.append(path); self.begun = self.now
     def sleep(self, s): self.now += s
 
-    def says(self, name):
+    def says(self, name, preview=None):
         """The number of the window that came up, or why none did."""
         real = {k: getattr(native, k, None) for k in ("launch", "titles", "passing", "shape", "u")}, desktop.time
         native.launch, native.titles, native.u = self.launch, lambda: [(x["window_id"], 1, x["title"]) for x in self.windows()], NS(IsWindow=lambda h: any(x["window_id"] == (getattr(h, "value", h) or 0) for x in self.windows()), GetForegroundWindow=lambda: 0)
         native.shape = lambda h: (0, 0, 800, 600, False, False)
         native.passing = lambda h, title="": "says so" if native.LATE.search(title) else next(x["how"] for x in self.windows() if x["window_id"] == h) if any(x["window_id"] == h and x["how"] == "looks so" for x in self.windows()) else ""
         desktop.time = NS(perf_counter=lambda: self.now, monotonic=lambda: self.now, time=lambda: self.now, sleep=self.sleep)
-        try: return self.D.open(name)
-        except (Stop, OSError) as e: return str(e)
+        try:
+            if preview is None:
+                return self.D.open(name)
+            target = self.D.bind_app(name)
+            preview()
+            return self.D.open(name, target=target)
+        except (Stop, OSError) as e:
+            self.error = e
+            return str(e)
         finally:
             for k, v in real[0].items(): setattr(native, k, v)
             desktop.time = real[1]
@@ -81,7 +88,39 @@ opens("a small slip of the ear is still understood", "power point", [exe("PowerP
 
 def none(what, name, apps):
     pc = PC(apps); got = pc.says(name); check(what, "no installed app is called" in str(got) and not pc.started, (got, pc.started))
+none("a different Cyrillic vowel after a shared prefix", "Studio \u0412\u0441\u0451", [exe("Studio \u0412\u0441\u0435", r"C:\Test\Other.exe")])
+none("do not guess a longer Japanese name", "\u30ab\u30e1\u30e9\u30a2\u30d7\u30ea", [exe("\u30ab\u30e1\u30e9\u30a2\u30d7\u30ea\u30ba", r"C:\Test\Other.exe")])
+for request, neighbor in (("Studio 2.2", "Studio 2.3"), ("Studio 42", "Studio 142"),
+                          ("Studio 2.2", "Studio 22"), ("Studio 2.12", "Studio 21.2"),
+                          ("Studio 2.3", "Studio 3.2"), ("Studio 2.2", "Studio 2.2.1")):
+    none("missing app version " + request, request, [exe(neighbor, r"C:\Test\Other.exe")])
+
+def numbered_windows():
+    import system
+    match = system.System.match
+    def test_numbered_windows():
+        for request, sibling in (("Studio 2.2", "Studio 2.2.1"), ("Studio 42", "Studio 42.1"),
+                                 ("Studio 2.2", "Studio 2.3"), ("Studio 42", "Studio 142"),
+                                 ("Studio 2.2", "Studio 22"), ("Studio 2.12", "Studio 21.2")):
+            neighbor = (1, 0, "decoy.exe", sibling)
+            right = (2, 0, "right.exe", request + " - current")
+            for rows, expected in (([neighbor], None), ([right, neighbor], right), ([neighbor, right], right)):
+                assert match(NS(windows=lambda: rows), request) == expected
+        for app, title, request in (("Editor", "Studio 3.2.2", "2.2"), ("Studio22", "Empty", "Studio 2.2"), ("Studio212", "Empty", "Studio 2.12"),
+                                    ("Editor 42", "Draft", "Draft 42"), ("Editor 42", "Draft 42.1", "Draft 42")):
+            assert match(NS(windows=lambda: [(1, 0, app, title)]), request) is None
+    test_numbered_windows()
+    for name, sibling in (("Studio 42", "Studio 42.1"), ("Studio 2.2", "Studio 2.2.1")):
+        path = r"C:\Test\real.exe"
+        fake = PC([exe(name, path)], then=[(1, 99, win(6, "decoy.exe", sibling)), (2, 99, win(7, "real.exe", name))])
+        check("skip the earlier sibling " + sibling, fake.says(name) == 7 and fake.started == [path])
+numbered_windows()
+
 none("Teams is not here: Steam is not started for it", "Teams", [])
+for edition in ("Calculator Plus", "Microsoft Word Pro", "Example Browser Beta", "Microsoft Word XL"):
+    none("no fuzzy fallback for " + edition, edition, [exe(edition.rsplit(" ", 1)[0], r"C:\Test\Base.exe")])
+opens("a named edition may have a vendor prefix", "Studio Pro", [exe("Acme Studio Pro", r"C:\Test\Studio.exe")],
+      r"C:\Test\Studio.exe", win(7, "Studio.exe", "Acme Studio Pro"))
 none("an uninstaller is not started for the name of its program", "Foo", [exe("Uninstall Foo", r"C:\Foo\unins000.exe")])
 none("nor for an editor the Registry Editor", "Editor", [])
 none("nor a way in from outside for Chrome's name in it", "Desktop Assistant", [exe("Chrome Remote Desktop Assistant", r"C:\c\crd.exe")])
@@ -95,6 +134,74 @@ opens("an app he installed since the list was made", "VLC", [], r"C:\v\vlc.exe",
 opens("one that an update has moved", "Zoom", [exe("Zoom", r"C:\z\1\Zoom.exe")], r"C:\z\2\Zoom.exe", win(7, "Zoom.exe", "Zoom"), later=[exe("Zoom", r"C:\z\2\Zoom.exe")], gone=[r"C:\z\1\Zoom.exe"])
 two = [exe("Zoom", r"C:\new\Zoom.exe"), exe("Zoom", r"C:\old\Zoom.exe")]
 opens("two entries of one name: the first, which runs or is the newer", "Zoom", two, r"C:\new\Zoom.exe", win(7, "Zoom.exe", "Zoom"))
+
+# A saved name or an approval is for one particular app. An ordinary launch above can follow an update.
+def chosen(what, apps, later, *, before=(), after=(), gone=(), expected=None, name="Atlas", result=None, args=None):
+    pc = PC(apps, open_=before, then=[(1, 99, result or win(7, "atlas.exe", "Atlas"))], gone=gone)
+    pc.lists += [BASE + list(later)]
+    brought, front = [], pc.D.front_of
+    pc.D.front_of = lambda x: brought.append(x["window_id"]) or front(x)
+    from unittest.mock import patch
+    with patch.object(desktop.privacy, "file", lambda pid: r"C:\A\atlas.exe"), patch.object(desktop, "arguments", args or (lambda pid: [])):
+        got = pc.says(name, lambda: setattr(pc, "open", list(after)))
+    want = expected or ([], [])
+    ok = got == want[1][0] if want[1] else isinstance(got, str) and (want[0] or isinstance(pc.error, desktop.AppChanged))
+    check(what, (pc.started, brought) == want and ok, (got, pc.started, brought))
+
+a, b = exe("Atlas", r"C:\A\atlas.exe"), exe("Atlas", r"C:\B\atlas.exe")
+same = ([a["launch_path"]], [7])
+chosen("the confirmed app opens once", [a], [a], expected=same)
+chosen("two shortcuts to the same command are one choice", [a, a.copy()], [a], expected=same)
+chosen("a duplicate display name is not a choice", [a, b], [a, b])
+chosen("a second app appeared during preview", [a], [b, a])
+chosen("the chosen app was removed", [a], [])
+chosen("a same-name replacement cannot take the approval", [a], [b], gone=[a["launch_path"]])
+chosen("a cached command is not run after uninstall even if its path still works", [a], [b])
+chosen("new arguments change the command", [a], [exe("Atlas", a["launch_path"], "--other")])
+chosen("one Store family can have distinct launch IDs", [store("Atlas", "Atlas_1", "A")], [store("Atlas", "Atlas_1", "B")])
+chosen("a near name is not a replacement", [exe("Atlax", r"C:\X\atlax.exe")], [exe("Atlax", r"C:\X\atlax.exe")])
+other = win(8, "other.exe", "Atlas")
+chosen("another program cannot claim the name with a window title", [a], [a], after=[other], expected=same)
+chosen("a new unrelated window with the right title is not proof", [a], [a], result=other, expected=([a["launch_path"]], []))
+up = win(4, "atlas.exe", "Work - Atlas")
+chosen("the same running window can be shown", [a], [a], before=[up], after=[up], expected=([], [4]))
+chosen("another window cannot take its place", [a], [a], before=[up], after=[dict(up, window_id=6)])
+chosen("the same handle in another process is not that window", [a], [a], before=[up], after=[dict(up, pid=6)])
+chosen("two running copies require a choice", [a], [a], before=[up, dict(up, window_id=6)], after=[up])
+chosen("no install or matching program, only a title", [], [], before=[other], after=[other])
+profile = [exe("Atlas", a["launch_path"], "--profile-directory=" + p) for p in ("Work", "Home")]
+chosen("different profiles do not collapse into one shortcut", profile, profile)
+work, home = [a["launch_path"], "--profile-directory=Work"], [a["launch_path"], "--profile-directory=Home"]
+only = profile[:1]
+started = [only[0]["launch_path"]]
+chosen("a Home window cannot stand for the Work shortcut", only, only, before=[up], after=[up],
+       args=lambda pid: home if pid == 4 else work, expected=(started, [7]))
+chosen("the matching Work window still comes forward", only, only, before=[up], after=[up], args=lambda pid: work, expected=([], [4]))
+chosen("no profile information is not proof", only, only, expected=(started, []))
+chosen("a new Home window cannot prove Work opened", only, only, args=lambda pid: home, expected=(started, []))
+quoted = [exe("Atlas", a["launch_path"], '--user-data-dir="D:\\Test Data" --profile "Work Two"')]
+chosen("quoted profile and user directory both count", quoted, quoted, before=[up], after=[up],
+       args=lambda pid: [a["launch_path"], "--user-data-dir", r"D:\Test Data", "--profile=Work Two"], expected=([], [4]))
+chosen("a different data directory is another profile", quoted, quoted, before=[up], after=[up],
+       args=lambda pid: [a["launch_path"], "--user-data-dir", r"D:\Other", "--profile=Work Two"], expected=([quoted[0]["launch_path"]], []))
+flagged = [exe("Atlas", a["launch_path"], "--disable-restart")]
+chosen("other launcher flags don't require profile evidence", flagged, flagged, before=[up], after=[up], expected=([], [4]))
+chosen("a unique short name can still bind", [dict(a, name="Atlas Studio")], [dict(a, name="Atlas Studio")], expected=same)
+chosen("a short name needs a choice between editions", [dict(a, name="Atlas Studio"), dict(b, name="Atlas Writer")], [a])
+chosen("a translated Store name still works", [rechner], [rechner], name="Calculator",
+       result=win(7, "ApplicationFrameHost.exe", "Rechner"), expected=([rechner["launch_path"]], [7]))
+chosen("the same executable name at another path is not the selected window", [b], [b], result=up, expected=([b["launch_path"]], []))
+for why in ("stopped", "unreadable", "gone"):
+    pc = PC([a], gone=[a["launch_path"]])
+    pc.lists += [BASE + [a], BASE + [b]]
+    def again(why=why, pc=pc):
+        if why == "unreadable":
+            pc.D.hands = NS(call=lambda tool: dict(ok=False, text="offline"))
+        if why == "stopped":
+            pc.D.quit = lambda: pc.asked > 1
+    got = pc.says("Atlas", again)
+    check("during the last inventory check: " + why, not pc.started and pc.asked <= 2 and
+          (str(got).startswith("he said stop ") if why == "stopped" else isinstance(getattr(pc, "error", None), desktop.AppChanged)), (got, pc.started, pc.asked))
 pc = PC([], then=[(1, 99, win(7, "explorer.exe", "Home"))]); got = pc.says("File Explorer")
 check("File Explorer, which is in no list", got == 7 and pc.started and pc.started[0].endswith("explorer.exe"), (got, pc.started))
 
