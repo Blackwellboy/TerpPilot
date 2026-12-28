@@ -18,6 +18,7 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 
 ### Linux updates since 0.5.0
 
+- **Linux: your "stop" is no longer taken for its own voice.** It often reads "Start." first and then "Stop." It did stop, but counted each one as a false alarm, and after three only "stop" could interrupt it until you hung up.
 - **Stopping a ringing alarm leaves tomorrow's alarm alone.** Say “stop the alarm” while it rings. When you correct a timer, TerpPilot checks that the original is still there before replacing it.
 - **“Volume up ten” adds ten.** The same goes for brightness. Asking for zero more leaves the level alone.
 - **Reminders keep their dates.** If TerpPilot can't place a day like “Feb 3”, the shortcut passes the request to the model instead of setting it for today.
