@@ -459,6 +459,9 @@ class Window(Fresh):
         self.home = native.home(self.at["window_id"])
         self.options = native.options(self.at["window_id"], self.rows) | {i: e["options"] for i, e in self.rows.items() if e.get("options")}
         knobs.fix(self)
+        for e in self.rows.values():            # of a box that can be ticked the driver tells on or off, and nothing when it is half ticked
+            if e["role"] == "CheckBox" and "selected" not in e and "toggle" in (e.get("actions") or ()):
+                e["selected"] = None
         self.labels = re.findall(r'^\s*- Text "(.*?)"(?: \[|$)', d.get("tree_markdown", ""), re.M)
         self.text = "\n".join([str(e.get("label") or "") + "\n" + str(e.get("value") or "")
                                for e in self.rows.values()] + self.labels)
@@ -585,6 +588,8 @@ class Window(Fresh):
             for k in ("value", "range", "open", "selected"):
                 if e.get(k) not in (None, ""):
                     row[k] = e[k][:300] if isinstance(e[k], str) else e[k]
+            if small.lit(e) is None:
+                row["selected"] = "mixed"
             if e["role"] == "Icon" and not self.sees:
                 row["looks_like"] = e["guess"]
             if e.get("enabled") is False:
@@ -733,7 +738,7 @@ class Window(Fresh):
             check = dict(shows=check)
         if "shows" in check and check.get("id") is not None:       # "0 is selected and says Harbour lights": all of it has to be true of that one
             row = self.rows.get(check["id"]) or {}
-            return proof.stands_in(check["shows"], f"{row.get('label') or ''} {row.get('value') or ''}") and ("selected" not in check or bool(row.get("selected")) == bool(check["selected"]))
+            return proof.stands_in(check["shows"], f"{row.get('label') or ''} {row.get('value') or ''}") and ("selected" not in check or small.lit(row) is bool(check["selected"]))
         if "shows" in check:
             return proof.stands_in(check["shows"], seen) or new is None and in_a_row(self, str(check["shows"]))
         if "address" in check:
@@ -744,7 +749,7 @@ class Window(Fresh):
         if row is None:
             return False
         if "selected" in check:
-            return bool(row.get("selected")) == bool(check["selected"])
+            return small.lit(row) is bool(check["selected"])
         has, want = row.get("value") or row.get("label") if row["role"] in ROWS else row.get("value") or "", flat(str(check.get("value")))       # a row of a list is what it says
         if want != flat(has) and row.get("selected") is not None and row["role"] in SWITCHES and want in small.ON | small.OFF:       # a switch that is on, asked for by that word
             return bool(row["selected"]) == (want in small.ON)
@@ -1616,7 +1621,7 @@ class TerpPilot:
                 return None                         # it leads somewhere; the others are buttons that look like links
         if name and role in ("Button", "SplitButton", "Hyperlink") and (what := disguise.grants(name, getattr(window, "url", "") or "", getattr(window, "title", ""), getattr(window, "text", ""), self.spoken)):
             return f"Press {name}: {whole(what, 300)}"
-        named, switch = words.plain(row.get("label")), row.get("selected") is not None
+        named, switch = words.plain(row.get("label")), row.get("selected") is not None or role == "CheckBox"
         asks = self.unclear(id, window, row.get("label")) if role in ("Button", "SplitButton", "MenuItem", "Hyperlink") else None
         if named or not asks:                       # one without a name is told by what is around it, if anything is
             if some(lambda x: risky(x) or deed(x) or GUARDS.search(x) or role not in ("CheckBox", "RadioButton") and self.unasked(x) or switch and effects.SWITCH.search(x) and not re.match(r"(?i)\W*(?:show|hide|see)\b", x)):
@@ -4337,6 +4342,28 @@ class TerpPilot:
                                     raise CountChanged("The control changed before I could press it.")
                                 return None if activation else current
                             pin["before_press"] = recheck
+                        elif step["do"] == "click" and row.get("role") == "CheckBox" and not row.get("seen") and not square:
+                            # ticked() turns a directional set into a toggle. The
+                            # same click can now undo the requested state. Keep
+                            # the original row through approval and highlighting.
+                            pin["bound"] = horizon.target(self.window)
+                            index, original = step["id"], row
+                            def recheck_box(resolved):
+                                try:
+                                    self.window.read()
+                                except Stop as e:
+                                    raise CountChanged("I couldn't read the checkbox again.") from e
+                                self.check()
+                                current = self.window.rows.get(index)
+                                keys = ("role", "label", "hint", "value", "url", "automation_id", "runtime_id",
+                                        "parent_index", "selected", "web", "win", "seen")
+                                if (not horizon.current_rows(self.window) or resolved["id"] != index
+                                        or not current or current.get("enabled") is False or current.get("is_password")
+                                        or any(current.get(k) != original.get(k) for k in keys)
+                                        or small.lit(current) != small.lit(original)):
+                                    raise CountChanged("The checkbox changed before I could press it.")
+                                return current
+                            pin["before_press"] = recheck_box
                         if counted_edit and step["do"] == "set":
                             # The planner's row number may now name another record.
                             # Only the resolved step can reserve this insertion.
@@ -5708,7 +5735,7 @@ class TerpPilot:
             elif kind == "field":
                 (row, to), text = value, name
                 step = dict(do="click", id=row["id"]) if isinstance(to, bool) else dict(do="set", id=row["id"], value=to)
-                says = lambda r: r and (bool(r.get("selected")) if isinstance(to, bool) else str(page.value_of(r) if hasattr(page, "tap") else r.get("value") or "").strip())
+                says = lambda r: r and (small.lit(r) if isinstance(to, bool) else str(page.value_of(r) if hasattr(page, "tap") else r.get("value") or "").strip())
                 def now():                      # by its name: in a normal window all numbers move when a box comes with the tick
                     rows = page.read().rows
                     same = [r for r in rows.values() if (r["role"], r.get("label")) == (row["role"], row.get("label"))]
