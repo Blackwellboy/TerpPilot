@@ -65,6 +65,8 @@ def words_alone():
               "go to the last tab", "minimize the window", "maximize the window", "don't close the window"): check(f"left alone: {t}", not q(t), q(t))
     for t, act in {"Could you minimize the current window?": "minimize", "maximise the active window": "maximize", "minimise the active window": "minimize", "maximize the current window": "maximize"}.items():
         hit = reflex.find(t, at); check(t, not q(t) and hit and (hit.kind, hit.value) == ("pc", act), hit)
+    for t in ("maximize the current window in Chrome", "minimize the active window in the browser", "maximize the active window on this page"):
+        check(t, not q(t) and not reflex.find(t, at))
     for t in ("minimize the other window", "maximize the current window in ten minutes", "maximize the current window of opportunity"): check(t, not reflex.find(t, at))
     for t in ("show desktop", "minimize everything", "hide all windows", "bring them back", "bring everything back", "restore the windows"):
         check(f"stays with system.py: {t}", any(p.fullmatch(reflex.plain(t)) for p, _ in system.CERTAIN) and not q(t), q(t))

@@ -98,7 +98,8 @@ ROLL_TAIL = re.compile(r" (?:(?:all the way )?to the (?:end|bottom)$|(?:until|ti
 PACE = re.compile(r"(?:(?:go|scroll|make it(?: go)?|keep going) )?(?:a (?:little|bit|little bit) |much |way |even )?(faster|slower|quicker)(?: (?:a (?:little|bit)|a little bit))?|(speed|slow)(?: (?:it|this|that))? (?:up|down)(?: (?:a (?:little|bit)|a little bit))?|slow it down")
 AIM = re.compile(r"(?:(click|press|tap|hit|push)(?: on)?|(?:go|take me|bring me|get me|get)(?: back)?(?: over)? (?:to|on)|(?:go)|open(?: up)?|launch|show(?: me)?|switch(?: back| over)? to|check|pull up|bring up|select) "
                  r"(?:(?:the|my|that|this|a) )?(.+)")
-FOLDER = re.compile(r"(?:open(?: up)?|show me|go to|take me to|pull up|bring up) (?:my |the )?((?:downloads|documents|desktop|pictures|videos|music) folder)(?: (?:please|for me|thanks|thank you))*")
+FOLDER_NAME = r"(?:downloads|documents|desktop|pictures|videos|music) folder"
+FOLDER = re.compile(rf"(?:open(?: up)?|show me|go to|take me to|pull up|bring up) (?:(?P<whose>my|the) )?(?P<folder>{FOLDER_NAME})(?: (?:please|for me|thanks|thank you))*")
 STARTS = re.compile(r"(?:start(?: up)?|fire up|boot up) (?:the |my )?(.+?)(?: app)?")          # only what is installed under that name: "start the video" and "start recording" are something else
 SCREEN = rf"(?!(?:the |my |your )?(?!left|right|main|primary|first|other|second |next)\w+ one$)({monitors.NAME})"        # "drag this to the top one", "the third one": that can be a row or a column, so it takes the word screen
 OPEN_ON = re.compile(rf"(?:open(?: up)?|launch|start|show(?: me)?|pull up|bring up) (?:the |my )?(.+?) (?:up )?(?:on|to|onto|over on) {SCREEN}")
@@ -1616,6 +1617,8 @@ def find(text, page, look=None, desktop=None):
         return Reflex("down to", "Comments", "the comments")
     for rule, kind, value in FIXED:
         if rule.fullmatch(said):
+            if value in ("minimize", "maximize") and (online or re.search(r"\b(?:tab|page|site|website)\b", raw)):
+                return None                         # the active window need not be the browser he named
             if kind == "next tab":
                 at = next((i for i, t in enumerate(tabs) if t["selected"]), None)
                 return Reflex("tab", tabs[(at + value) % len(tabs)], tabs[(at + value) % len(tabs)]["label"]) if at is not None and len(tabs) > 1 else None
@@ -1682,6 +1685,7 @@ def find(text, page, look=None, desktop=None):
         return Reflex("app", alone, alone) if titled(alone) and not called(alone, look()) else None
     want, press, tab = aim[2].removesuffix(" tab"), bool(aim[1]), aim[2].endswith(" tab")
     name = place(want) if place(want) in SITES else place(re.sub(r" (?:app|website|site)$", "", want))       # "what's app" ends in app as well
+    folder = name.endswith(" folder") and re.fullmatch(FOLDER_NAME, name)
     if not press and (want in THINGS or tab and want in ("new", "another", "a new", "empty", "blank")):          # "open a new tab" is not the link called New
         return None
     if tab and not press and (want in WHICH_TAB or want in FIRSTS):
@@ -1706,9 +1710,9 @@ def find(text, page, look=None, desktop=None):
         far = desktop.elsewhere(lambda found: tab_for(name, found, recent), page and page.at["window_id"]) if named and desktop else None
         if far:                                     # already open in another window: never open it twice
             return Reflex("far tab", (far[0], far[1]["id"]), far[1]["label"])
-        if desktop and not tab and name not in HOMES and ONLINE.search(" ".join(words.clean(text))) and desktop.has(name):
+        if desktop and not folder and not tab and name not in HOMES and ONLINE.search(" ".join(words.clean(text))) and desktop.has(name):
             return None                             # "open Calculator in Chrome"
-        if desktop and not tab and not online and not any(name in group for group in SAME) and desktop.has(name):
+        if desktop and not folder and not tab and not online and not any(name in group for group in SAME) and desktop.has(name):
             return Reflex("app", name, name)
         if desktop and not tab and name in HOMES:
             return Reflex("go", HOMES[name], name)
@@ -1732,8 +1736,15 @@ def find(text, page, look=None, desktop=None):
     if r:
         return Reflex("click", r, r["label"])
     t = tab_for(want, tabs, recent) if press and tab else None if press else tab_for(bare_, tabs)
-    if desktop and not t and want.endswith(" folder") and (m := FOLDER.fullmatch(START.sub("", raw))) and not called(want, rows) and (" my " in f" {raw} " or not called(m[1].removesuffix(" folder"), rows)):       # plain() leaves out "in Chrome". Only the folders Desktop.open knows, and "the Downloads folder" can be the Downloads of this page
-        return Reflex("app", m[1], m[1])
+    if desktop and not t and folder:
+        # Desktop.open resolves these names as Windows folders even if an app or window shares the name.
+        m = FOLDER.fullmatch(START.sub("", raw))
+        if not m or called(want, rows):
+            return None
+        short = m["folder"].removesuffix(" folder")
+        if m["whose"] != "my" and (called(short, rows) or any(r["role"] in PRESSABLE and lead(r) == short for r in rows)):
+            return None
+        return Reflex("app", m["folder"], m["folder"])
     return Reflex("tab", t, t["label"]) if t else Reflex("app", name, name) if not press and not tab and titled(name) else None
 
 

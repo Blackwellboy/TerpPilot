@@ -139,6 +139,18 @@ drive.body = [row(1, "Hyperlink", "Downloads")]
 for said, want in {"Open my Downloads folder": "app", "Open the Downloads folder": None, "Go to the Pictures folder": "app"}.items():
     got = reflex.find(said, drive, desktop=Desktop())
     if (got and got.kind) != want: bad.append((said, "on a page with Downloads", got, "should be", want))
+for alias in ("has", "titled"):
+    desk = Desktop()
+    setattr(desk, alias, lambda name: name == "downloads folder")
+    for label, said, want in (("Downloads", "My bad, open the Downloads folder", None),
+                              ("Downloads (Google Drive)", "Open the Downloads folder", None),
+                              ("Downloads", "Open my Downloads folder in Chrome", None),
+                              ("Downloads", "Open the Downloads folder on this page", None),
+                              ("Downloads", "Open my Downloads folder", "app"),
+                              ("Downloads folder", "Open the Downloads folder", "click")):
+        drive.body = [row(1, "Hyperlink", label)]
+        got = reflex.find(said, drive, desktop=desk)
+        if (got and got.kind) != want: bad.append((said, alias, label, got, "should be", want))
 for b in bad:
     print("WRONG", *b)
 print(f"{len(MODEL) + len(AT_ONCE) - len(bad)} of {len(MODEL) + len(AT_ONCE)}")
