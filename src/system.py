@@ -2789,7 +2789,7 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         now = getattr(self.host, "order", "") or said
         odd = self.unspoken if how == "rename" else lambda t, s: words.strange(t, s)[0]
         clear = disguise.ordered(rule, now) or to and not odd(to, now) and rule.search(said) and not words.has_order(now) and not disguise.ASKS.search(" ".join(words.clean(now)))
-        if (not clear or odd(to, said)) and not self.host.approve(what):
+        if (not clear or odd(to, now if how == "rename" and disguise.ordered(rule, now) else said)) and not self.host.approve(what):
             raise Declined("the user said no, so nothing was changed")
 
     def do_file(self, step, window):

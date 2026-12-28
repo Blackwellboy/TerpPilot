@@ -1432,9 +1432,29 @@ def rename_asks():
             assert not s.returned(s.kept["done"][-1])[0], f"undo failed for {target!r}"
         assert path.exists(), f"{path.name} missing after {target!r}"
     return True
+def rename_asks_after_earlier_talk():
+    """The running program keeps his earlier requests behind the current one. A name from one of those is not what he says now."""
+    d = Path(tempfile.mkdtemp(dir=HOME)); f = d / "report.pdf"; f.write_text("x")
+    s = mine(save=lambda: None)
+    s.host.approve = lambda what, item="": (s.host.asked.append(what), False)[1]
+    for before, order, target, must_ask in (
+        ("Rename the draft to plan b", "Rename the report to plan a", "plan b", True),
+        ("Open a new tab", "Rename the report to plan b", "plan a", True),
+        ("Set a timer for 3 minutes", "Rename the report to version 2", "version 3", True),
+        ("Rename the draft to plan b", "Rename the report to plan a", "plan a", False),
+        ("Set a timer for 3 minutes", "Rename the report to version 2", "version 2", False),
+    ):
+        s.found, s.host.order, s.host.said, s.host.asked = [str(f)], order, f"{order} user: {order} user: {before}", []
+        got = said(lambda: s.do_file(dict(n=1, how="rename", to=target), None))
+        assert bool(s.host.asked) == must_ask, f"before={before!r} order={order!r} target={target!r} asked={s.host.asked} got={got}"
+        if not must_ask:
+            assert not s.returned(s.kept["done"][-1])[0], f"undo failed for {target!r}"
+        assert f.exists(), f"{f.name} missing after {target!r}"
+    return True
 check("single-file rename refuses empty and dot-only names", rename_blank)
 check("single-file and batch rename refuse Windows device names", rename_reserved)
 check("folder rename strips trailing dots to match Windows and undo", rename_folder_dot)
 check("rename confirmation catches short, prefix and dotted-folder differences", rename_asks)
+check("a name from an earlier request is not the one he says now", rename_asks_after_earlier_talk)
 
 print(f"{sum(good)}/{len(good)}"); shutil.rmtree(HOME, True); sys.stdout.flush(); os._exit(0 if all(good) else 1)
