@@ -446,11 +446,11 @@ def numeric_target(goal):
 
 def numeric_reply(talk):
     """Only our immediately preceding field question can turn a bare label into an edit."""
-    return (len(talk) >= 2 and talk[-1].startswith("assistant: " + FIELD_QUESTION)
-            and talk[-2].startswith("user: ") and bool(numeric_target(talk[-2][6:])))
+    if len(talk) >= 2 and talk[-1].startswith("assistant: " + FIELD_QUESTION) and talk[-2].startswith("user: "):
+        return numeric_edit(talk[-2][6:])
 
 
-def numeric_field(goal, reply, row, rows, selected, step):
+def numeric_field(goal, reply, row, rows, selected, step, prior=None):
     """A model's choice of id cannot settle which of several named fields the user meant."""
     def amount(edit):
         from reflex import number
@@ -461,7 +461,8 @@ def numeric_field(goal, reply, row, rows, selected, step):
         exact = [r for r in fields if flat(r["label"]) == name]
         return exact or [r for r in fields if flat(r["label"]).endswith(" " + name)]
 
-    wanted = numeric_target(goal)
+    requested = numeric_edit(goal)
+    wanted = flat(requested[1]) if requested else ""
     # "Set size to 16 and height to 24" is two edits. Check both names
     # before the first write, and keep each amount with its own field.
     clauses = re.split(r"(?i)\s+and\s+(?:then\s+)?", goal.strip())
@@ -476,6 +477,7 @@ def numeric_field(goal, reply, row, rows, selected, step):
         if reply == "cancelled":
             raise Which(NEW_VALUE)
         wanted = re.sub(r"^(?:the |my )", "", flat(goal))
+        requested = prior
     if not wanted and not edits:
         return
     fields = [r for r in rows.values() if r.get("role") in FIELDS and r.get("label")]
@@ -492,9 +494,9 @@ def numeric_field(goal, reply, row, rows, selected, step):
         return
     hits = matches(wanted)
     if len(hits) == 1 and hits[0] is row:
-        # After Stop even the right field may carry the cancelled number.
-        if reply == "cancelled" and amount(numeric_edit(goal)) != proposed:
-            raise Which(NEW_VALUE)
+        # Saying the field name answers which one, not how much.
+        if requested and amount(requested) != proposed:
+            raise Which(NEW_VALUE if reply == "cancelled" else "Which value should I use for that field?")
         return
     if not hits and not reply and selected and (f" {wanted} " in f" {flat(selected)} " or re.search(r"\b(?:row|of|in|on|from|for)\b", wanted)):
         return  # "Set the monitor arm to 3" after picking that order. Row identity is checked separately.
@@ -506,7 +508,8 @@ class Guard:
 
     def __init__(self, goal, talk=(), stop=ValueError, note=lambda text: None, check=lambda: None, window=None, ran=(), switches=None, field_question=""):
         self.goal, self.talk, self.stop, self.note = goal, [t for t in talk if not t.startswith("assistant:")], stop, note
-        self.field_reply = field_question or ("asked" if numeric_reply(talk) else "")
+        self.field_request = None if field_question == "cancelled" else numeric_reply(talk)
+        self.field_reply = field_question or ("asked" if self.field_request else "")
         self.text = bool(TEXT.search(next((t for t in reversed(talk) if t.startswith("assistant:")), "")))       # his words may be the text that was asked for
         self.told, self.nudges = set(), 0       # what the model was told already; how often it was told something
         self.first, self.row = None, ""         # the controls at the start; the row that was clicked last
@@ -550,7 +553,7 @@ class Guard:
         if self.twins and do in ("click", "set", "menu", "key", "type"):        # the row is only selected so far, nothing is changed yet
             raise Which(f"Which one: {', or '.join(self.twins[:3])}?")
         if app and (do in ("set", "type") or do == "pc" and step.get("act") == "volume" or do == "click" and row and row["role"] in ("CheckBox", "RadioButton")):
-            numeric_field(self.goal(), self.field_reply, row, rows, self.row, step)
+            numeric_field(self.goal(), self.field_reply, row, rows, self.row, step, self.field_request)
         if do == "set" and row:
             return self.value(step, row, window, app)
         if do == "menu" and app:
