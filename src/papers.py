@@ -39,7 +39,11 @@ VAGUE = STOPS | set("my our mine his her me us we i am be been being if or not n
                     "folder folders pc computer anything something mention mentions mentioned state states written stand stands somewhere please just really exactly under will again then than also more most other some them they he she s ll ve re m t".split())
 JOINED = str.maketrans({"\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi", "\ufb04": "ffl", "\u00a0": " ", "\u00ad": None, "\u200b": None, "\ufeff": None, "\ufff9": None, "\ufffa": None, "\ufffb": None, "\x07": " | "})
 QUOTE = r"\[?(\d+)\]?\s*[:.,-]?\s*[\"\u201c\u201e](.+?)[\"\u201c\u201d]"
-PROOF = re.compile(QUOTE + r"(?=\s*(?:[,;&]|and\b)?\s*(?:\[?\d+\]?\s*[:.,-]?\s*[\"\u201c\u201e]|$))")       # words that are copied can have such marks in them too
+PROOF = re.compile(QUOTE + r"(?=\s*(?:[,;&]|and\b)?\s*(?:\[?\d+\]?\s*[:.,-]?\s*[\"\u201c\u201e]|[.\s]*$))")       # words that are copied can have such marks in them too
+ANOTHER = re.compile(r"\n\s*(?=\[?\d+\]?\s*[:.,-]?\s*[\"\u201c\u201e])")          # the next proof, on a line of its own
+# What stands between two digits belongs to the number, and so does a minus. A gap between two numbers stays a gap. All other marks make no difference
+MARKS = re.compile(r"(?P<keep>(?<=\d)[^\w\s]+(?=\d)|(?<![\w-])-(?=[$\u00a3\u20ac\u00a5]?\.?\d)|(?<![\w.])\.(?=\d))|(?P<gap>(?<=\d)[\W_]+?(?=[-.$\u00a3\u20ac\u00a5]*\d))|[\W_]")
+DASHES = str.maketrans({**dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2015\u2212", "-"), "\u2018": "'", "\u2019": "'"})
 
 # What he calls the papers he has. The first are certain things; "my files" can also be the files themselves
 OWN = r"(?:(?:rental |lease |work |job |employment |phone |tenancy |insurance |loan |purchase )?(?:agreement|contract)|lease|policy|(?:\w+ )?insurance(?: (?:policy|papers?|documents?|contract))?|warranty|invoices?|receipts?|manual|handbook|paperwork|tax returns?|resume|cv|pay ?slips?|bank statements?|itinerary|mortgage|quotes?|estimates?)"
@@ -57,10 +61,20 @@ MANY = re.compile(r"(?i)\b(?:which|all|every|total|altogether|how many|list|each
 LOCKED = {32, 33, -2147024864, -2147024863}             # another program is writing it
 CLOUD, BUSY = "it is only in the cloud", "another program is using it"
 
-flat = lambda text: re.sub(r"[\W_]+", "", text.casefold())
 stem = lambda path: os.path.splitext(os.path.basename(path))[0]
 tokens = lambda text: re.findall(r"[^\W_]+", re.sub(r"(?<=[a-z])(?=[A-Z])", " ", text).casefold())
 root = lambda word: word[:-1] if len(word) > 4 and word.endswith("s") else word         # "invoices" is also in a file called invoice
+
+
+def flat(text):
+    """Only its letters and numbers, so that a line break or a comma makes no difference. But 2.5 is not 25, and -18 is not 18."""
+    text = re.sub(r"(?<=\d-)\s+(?=\d)", "", text.casefold().translate(DASHES))         # 2024-2025 with a line break in it
+    return MARKS.sub(lambda m: m["keep"] or " " * bool(m["gap"]), text)
+
+
+def stands(said, text):
+    """Are these words in it? Both are flat. A number at their end has to be all of it: "5 metres" does not stand in "2.5 metres"."""
+    return re.search(rf"(?:(?=[^\W\d])|(?<!\d)(?<![^\w ])){re.escape(said)}(?:(?<=[^\W\d])|(?!\d|[^\w ]))", text)
 
 
 class Unread(Exception):
@@ -924,8 +938,8 @@ class Papers(Reader):
             if self.turn != turn:
                 raise InterruptedError("stopped")
             out += piece
-            line, end, rest = out.lstrip().partition("\n")
-            if end and proof is None:
+            line, _, rest = ANOTHER.sub(" ", out.lstrip()).partition("\n")
+            if proof is None and re.search(r"[^\W\d]", rest):           # a number alone can still become the next proof
                 proof = self.check(line, picks)
             if proof and not first and NOTHING not in out and len(said := sentences(clean(rest))) > 1:
                 first = said[0]
@@ -942,8 +956,8 @@ class Papers(Reader):
         self.still(turn)
         if NOTHING in out[:200] and not first:
             return NOTHING + clean(out.partition(NOTHING)[2]), [], ""
-        line, _, rest = out.partition("\n")
-        if not rest.strip() and (m := re.match(rf"(?:{QUOTE.replace('(', '(?:')}[\s,;]*)+", line)):        # all in one line
+        line, _, rest = ANOTHER.sub(" ", out).partition("\n")
+        if not rest.strip() and (m := re.match(rf"(?:{QUOTE.replace('(', '(?:')}(?:[\s,;.&]|and\b)*)+", line)):        # all in one line
             line, rest = m[0].rstrip(" ,;"), line[m.end():]
         elif not PROOF.search(line):
             line, rest = "", out
@@ -951,18 +965,22 @@ class Papers(Reader):
 
     @staticmethod
     def check(line, picks):
-        """Where the words stand that the model copied: [(piece, place)]. Its number is only a hint; what counts is where the words are."""
+        """Where the words stand that the model copied: [(piece, place)], or nothing if some of them stand nowhere. Its number is only a hint; what counts is where the words are."""
         out = []
+        if re.search(r"[\"\u201c\u201d\u201e]", PROOF.sub("", line)):      # more words, in a form that cannot be looked up
+            return []
         for n, said in PROOF.findall(line):
             some, at = [x for x in map(flat, re.split(r"\.\.\.|\u2026", said)) if x], int(n) - 1
             if not some:
-                continue
+                return []
             for b in picks[at:at + 1] * (at >= 0) + (picks if len(max(some, key=len)) >= 8 else []):
-                after = next((flat(x.text) for x in picks if x.row == b.row + 1), "")
-                if all(x in flat(b.text) + after for x in some) and any(x in flat(b.text) for x in some):
-                    row = next((m[1] for r in b.text.split("\n") if (m := re.match(r"row (\d+): ", r)) and some[0] in flat(r)), "")
+                after = next((x.text for x in picks if x.row == b.row + 1), "")
+                if all(stands(x, flat(f"{b.text}\n{after}")) for x in some) and any(stands(x, flat(b.text)) for x in some):
+                    row = next((m[1] for r in b.text.split("\n") if (m := re.match(r"row (\d+): ", r)) and stands(some[0], flat(r))), "")
                     out.append((b, ", ".join(filter(None, [b.place, row and f"row {row}"]))))
                     break
+            else:
+                return []
         return out
 
     # ---- what every add-on has --------------------------------------------------------------

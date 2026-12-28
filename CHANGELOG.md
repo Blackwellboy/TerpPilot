@@ -50,6 +50,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 
 ### Fixed
 
+- **Answers from your documents look at every number and every proof.** A paper that says 2.5 metres counted as proof for 25, and one that says -18 as proof for 18. And if an answer rested on two quotes, one right one was enough. Now both have to stand there, or you hear that it is not certain. Try this: "What does my lease say about the rent?"
 - **One question about what happened while TerpPilot was closed.** Let a watched file finish and a planned request come due while it is closed. On opening it again, the last file's follow-up could come in a separate question.
 - **A search helper that starts late shuts down too.** Start offline, reconnect and quit just as the connection comes back. The helper could stay running after you quit.
 - **Long strings of commands are read faster.** Try saying "Turn it up and turn it up and turn it up" with more steps after it.
