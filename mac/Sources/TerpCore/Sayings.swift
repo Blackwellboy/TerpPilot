@@ -38,11 +38,20 @@ public enum Sayings {
         Group(title: title, all: free.map { Saying(text: $0, free: true) } + brain.map { Saying(text: $0, free: false) })
     }
 
+    public static func label(_ text: String, language: Tongue) -> String {
+        language == .fr ? french[text] ?? text : text
+    }
+
     /// The groups with only what has all of these words, in any order. The title of a group counts for all that is in it.
-    public static func with(_ words: String) -> [Group] {
-        groups.compactMap { g in
-            let some = g.all.filter { Seek.has(words, in: g.title + " " + $0.text) }
-            return some.isEmpty ? nil : Group(title: g.title, all: some)
+    public static func with(_ words: String, language: Tongue = .en) -> [Group] {
+        return groups.compactMap { g in
+            let title = label(g.title, language: language)
+            let some = g.all.compactMap { s -> Saying? in
+                let text = label(s.text, language: language)
+                guard Seek.has(words, in: title + " " + text) else { return nil }
+                return Saying(text: text, free: s.free)
+            }
+            return some.isEmpty ? nil : Group(title: title, all: some)
         }
     }
 }

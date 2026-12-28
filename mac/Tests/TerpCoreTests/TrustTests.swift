@@ -20,6 +20,32 @@ import Testing
         #expect(Trust.constant("kAXTrustedCheckOptionPrompt") == kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String)
         #expect(Trust.constant("kAXTrustedCheckOptionOfNoMacos") == nil)
     }
+    @Test func revocationStopsTheNextKeyPair() throws {
+        var allowed = true, checks = 0, events: [Bool] = []
+        func denial() -> String? {
+            checks += 1
+            return allowed ? nil : Trust.why("Notes", any: true, HandsPane.name(27, 3))
+        }
+        func send() throws {
+            try Trust.checkInput(ownWindow: false, denial: denial())
+            events.append(contentsOf: [true, false])
+        }
+        try send()
+        allowed = false
+        #expect(throws: Trouble.self) { try send() }
+        try Trust.checkInput(ownWindow: true, denial: denial())
+        #expect(checks == 2 && events == [true, false])
+    }
+
+    @Test func splitPaneExplainsTheNextAction() {
+        let pane = HandsPane.name(27, 3)
+        let limited = Trust.why("Notes", any: true, pane)
+        #expect(limited.contains("Notes") && limited.contains("Choose Apps"))
+        let denied = Trust.why("Notes", any: false, pane)
+        #expect(denied.contains(pane) && denied.contains("+"))
+        #expect(!Trust.why("Notes", any: false, HandsPane.name(26, 0)).contains("Choose Apps"))
+    }
+
     @Test func itSaysWhichAppAndWhere() {
         let some = Trust.why("Notes", any: true, HandsPane.name(27, 3)), none = Trust.why("Notes", any: false, HandsPane.name(26, 0))
         #expect(some.contains("some apps only") && some.contains("Notes is not one of them") && some.contains("System & App Protection Override"))

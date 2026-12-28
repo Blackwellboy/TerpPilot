@@ -12,11 +12,40 @@ private func sayingsPage() -> Fake {
 /// The ways a sentence goes that ask no model.
 private func sayingIsFree(_ t: String) -> Bool {
     if Words.isStop(t) || Words.mode(t) != nil || Reflexes.kept(t) != nil || Knacks.asked(t) != nil || Reflexes.react(t) != nil { return true }
-    let f = sayingsPage(), d = Desk(f); d.apps = ["calculator", "music", "safari", "notes"]
+    let f = sayingsPage(), d = Desk(f)
+    if t == "Press Enregistrer" { f.rows.append(Row(id: 4, kind: .button, label: "Enregistrer")) }
+    d.apps = ["calculator", "music", "safari", "notes"]
     return Reflexes.find(t, screen: f, desktop: d) { f.rows } != nil
 }
 
 @Suite struct WindowsShowSayings {
+    @Test func frenchCatalogue() {
+        let groups = Sayings.with("", language: .fr)
+        #expect(groups.count == Sayings.groups.count)
+        let rows = groups.flatMap(\.all)
+        #expect(rows.count == Sayings.groups.flatMap(\.all).count)
+        #expect(Set(rows.map(\.text)).count == rows.count)
+        #expect(Sayings.with("ecran capture", language: .fr).flatMap(\.all).isEmpty == false)
+        #expect(Sayings.with("appels", language: .fr).first { $0.title == "Appels" }?.all.count == 4)
+        for (en, fr) in zip(Sayings.groups, groups) {
+            #expect(en.title != fr.title)
+            for (original, row) in zip(en.all, fr.all) {
+                #expect(original.text != row.text || row.text == "Pause")
+                let command = Sayings.resolve(Words.mend(row.text), language: .fr)
+                #expect(sayingIsFree(command) == original.free, "\(row.text) -> \(command)")
+                #expect(Sayings.resolve(row.text, language: .en) == row.text)
+                let spoken = row.text.lowercased().replacingOccurrences(of: "’", with: "'").replacingOccurrences(of: " ?", with: "") + "."
+                #expect(Sayings.resolve(Words.mend(spoken), language: .fr) == command, "\(row.text)")
+                if original.free { #expect(command != row.text || row.text == "Pause") }
+            }
+        }
+        for phrase in ["Qui l’appelle", "Musique", "Ne quitte pas l’appel", "Quitte l’appel ?", "Écris coupe mon micro", "Installe VLC et ouvre Notes", "N’installe pas VLC", "Safari à gauche, Notes à droite ?"] {
+            #expect(Sayings.resolve(phrase, language: .fr) == phrase)
+        }
+        #expect(Sayings.resolve("Mets le volume à trente.", language: .fr) == "Turn the volume to 30")
+        #expect(Sayings.resolve("Insère mon adresse", language: .fr) == "Type the snippet called mon adresse")
+    }
+
     @Test(arguments: Sayings.groups.flatMap(\.all)) func isWhatItSays(_ s: Saying) { #expect(sayingIsFree(s.text) == s.free) }
     @Test func everyKnackHasOne() {
         let acts = Set(Sayings.groups.flatMap(\.all).compactMap { Knacks.asked($0.text)?["do"] })

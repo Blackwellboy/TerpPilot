@@ -173,7 +173,7 @@ Alarms, plans and reminders of Terp's own work only while the Mac is awake and T
 | "What did you just do?" · "Say that again" · "Copy that answer" · "What can you do?" | From the history |
 | "What changed since I last looked?" | In the window in front, compared with the last time you asked |
 | "Draw me a diagram of how a rocket gets to orbit" | A picture of boxes and arrows in a window of its own. "Make it simpler", "copy the diagram", "save the diagram", "close the diagram". Needs a larger brain than Apple's |
-| "Have an agent compare these three laptops while I keep working" · "How are the agents doing?" · "Read me the answer" | Up to three helpers that search the web and write an answer. They can do nothing on your Mac, and need ChatGPT, Claude Code or Gemini |
+| "Have an agent compare these three laptops while I keep working" · "How are the agents doing?" · "Read me the answer" | Up to three helpers use the selected model or the assistant you name. Web search depends on the model and turns off when you attach window text. Helpers cannot act on your Mac. |
 | "Ask Claude and Codex what we should charge, and tell me where they disagree" | Both answers, compared |
 | "Is everything working?" | Checks itself, and says what to fix. See [problems and answers](PROBLEMS.md) |
 
@@ -268,6 +268,27 @@ Password fields are never read or typed in, and password managers are never read
 turn them on. With Screen Recording allowed but pictures off, Terp still reads the words drawn in a window that has no readable text, and only those words go to your brain. Keys are kept in the Keychain; history, notes, routines and timers are plain files in `~/Library/Application Support/TerpPilot` that
 only your user can read. TerpPilot has no server and collects nothing.
 
+### Spoken replies with Kokoro on your Mac
+
+Your Mac speaks replies by default. To try a different voice, start Docker and run [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI) once in Terminal. This command publishes the server port on this Mac only.
+
+```bash
+docker run -d --name kokoro-tts -p 127.0.0.1:8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:latest
+```
+
+1. In **Settings**, under **Talking**, turn on **Answer out loud**. If Quiet mode is on, say “Quiet mode off.” Scroll past **Hearing** to **Spoken replies**.
+2. Set **Reply server address** to `http://127.0.0.1:8880/v1` first. Changing it clears the model and voice and turns the server off. This local example needs no key. If **Reply server key** says **Saved in your Keychain**, Terp uses that saved key even when the box is empty. Check the address and saved key before enabling the server. Set **Voice model** to `kokoro`.
+3. Turn on **Use this server for spoken replies**. This turns off ChatGPT live voice.
+4. Press **Find voices** and pick a voice from **Choose**, or type a voice ID such as `af_heart` or `bf_lily` in **Server voice**.
+
+**Check the voice.** Ask “What time is it in Tokyo?” and listen for the voice you chose. Run `docker logs --tail 20 kokoro-tts` and look for a successful `POST /v1/audio/speech` for that reply. The Mac voice preview, approval prompts and their results always use the Mac voice.
+
+**Try the fallback.** Run `docker stop kokoro-tts` and ask again. Your Mac should speak the answer. This checks an unavailable server. If a request fails during a longer reply, your Mac reads the failed part and the remaining queued text in order, skipping completed parts.
+
+Run `docker start kokoro-tts` to bring the server back. Wait for Kokoro to be ready and for at least 20 seconds to pass since the failure. Ask a new question and check both the voice you hear and the new `POST /v1/audio/speech` in the logs.
+
+To switch back to the Mac voice, turn off **Use this server for spoken replies** and run `docker stop kokoro-tts`. If you run Kokoro on another computer, use HTTPS and choose a server you trust with the text of your replies, including words from your windows. Plain HTTP for spoken replies works only on loopback addresses such as `127.0.0.1`, `localhost` or `[::1]`.
+
 ## Never look at
 
 Say "never look at Chase", "don't look at this site" or "this window is private", or add a name in Settings. From then on Terp reads nothing there, takes no
@@ -284,7 +305,9 @@ picture of it, and presses and types nothing in it. The brain gets only the app'
 <img src="media/bubble-asks.png" width="420" alt="Terp asks before it sends a message, and shows the text">
 
 Code decides what needs a yes, not the model: sending, posting, deleting, buying, starting a trial, upgrading, bidding, making something public, changing a password, creating a key, signing in with another account, allowing, every terminal command, restarting, typing into a terminal, shortcuts that are in none of the app's menus, single letters in a page where no text box is chosen, switches that protect the Mac or an account or decide who sees something, every switch in the System Settings on a page about access or security, and web addresses
-with words in them that you did not say. The question shows what would go out. A yes counts only after the question, only for that question, and only while the window is unchanged.
+with words in them that you did not say. Read the prompt and check the original window. Long text and lists of fields can be shortened, and Terp may not be able to read every field. A yes applies only to that question and the relevant details you reviewed.
+
+When a **ChatGPT live** mic call connects, OpenAI receives call audio through ChatGPT for Mac, even if spoken replies are off. With spoken replies on, OpenAI can also receive reply text to read aloud. The Talk shortcut uses Apple recognition on this Mac. Your selected planner handles tasks. Enabling a custom recognition or reply server turns off live voice. Questions during a live call require a click. MCP calls, sharing local skills and reviewing an earlier Create also require a click.
 Text in a window is treated as data and cannot approve anything. If you say "but don't send it", code keeps to that as well.
 
 By default, the microphone can hear a “yes” from a video or someone nearby. In **Settings → Talking**, turn on **Require a click to approve** to approve only with the Yes button or menu item. This includes letting another program use Terp. You can still say “no” or “stop” while Terp is listening. Turning this on protects a question already on screen. Turning it off allows spoken approvals again starting with the next question.
@@ -391,8 +414,8 @@ The least certain things come first. If one of them fails, "is everything workin
 
 ## Not in the Mac version yet
 
-The Windows version can also write into your other AI apps, run agents that work in files, edit recordings, use ChatGPT's live voice, learn a job by watching you, draw pie charts and plots, and take add-ons. The Mac app does none of
-these. Its own questions and settings are in English only.
+The Windows version also supports writing into other AI apps, running agents that work in files, editing recordings,
+learning a job by watching you, drawing pie charts and plots, and using add-ons. Mac settings include French translations.
 
 ## Work on it
 

@@ -36,8 +36,10 @@ public enum Gate {
     private static let writes = Rule(#"\b(?:i?messages?|chat|reply|respond|comments?|post|write|compose|type to|say|send|dm|ask|whisper|caption)\b"#, .caseInsensitive)
     private static let seeks = Rule(#"^\W*(?:(?:quick|smart|advanced|global|web|site) )?(?:search|find|filter|look ?up|jump to|address|spotlight)\b"#, .caseInsensitive)
     private static let tagged = Rule(#"[#@][\w-]+"#)
+    private static let sendControl = Rule(#"\b(?:btn[_-]?send|send[_-]?(?:button|btn))\b"#, .caseInsensitive)
     static func searches(_ name: String, _ hint: String = "") -> Bool {
         let n = tagged.replace(name, " "), h = tagged.replace(hint, " ")
+        if sendControl.has(n) || sendControl.has(h) { return false }
         if GermanControls.search.full(n) != nil && !writes.has(h) && !GermanControls.writes.has(h) { return true }
         if GermanControls.writes.has(n) || GermanControls.writes.has(h) { return false }
         return seeks.has(n) || (searchy.has(n) || searchy.has(h)) && !writes.has(n) && (!writes.has(h) || seeks.has(h))
@@ -48,7 +50,7 @@ public enum Gate {
     private static let pastes = Rule(#"\b(?:paste|run|execute)\b"#, .caseInsensitive)
     private static let sends = Rule(#"\b(send|submit|post|publish|share|reply|tweet|repost)\b"#, .caseInsensitive)
 
-    private static let exact = ["forward", "remov", "archiv", "install"]
+    private static let exact = ["forward", "remov", "archiv", "install", "create"]
     private static let quoted = Rule(#""[^"]*"|“[^”]*”|«[^»]*»|(?<!\w)'(?:[^']|'(?=\w))*'(?!\w)|‘(?:[^’]|’(?=\w))*’(?!\w)"#)
     private static let modifiers = #"(?:(?:please|ever|even|just|(?!reply\b)[a-z]+ly) ){0,3}"#
     // "Don't skip sending" asks to send. Only a suggestion to skip, stop
@@ -57,7 +59,7 @@ public enum Gate {
     private static let button = #"(?:press(?:ing)?|hit(?:ting)?|(?:click(?:ing)?|tap(?:ping)?)(?: on)?) (?:the )?"#
     private static let indirect = #"(?:(?:want|need|have|like|try) (?:you )?to |let (?:it|them) |go and |(?:mind|dare) |\#(button)|\w+ (?:or|nor) )??"#
     // Match complete verbs and gerunds, never "sender", "installed" or "archiveable".
-    private static let action = #"(?:(send|post|publish|reply|tweet|buy|order|forward|install)(?:ing)?|(submit|quit)(?:ting)?|(clos|remov|archiv|delet|shar|sav)(?:e|ing))\b"#
+    private static let action = #"(?:(send|post|publish|reply|tweet|buy|order|forward|install)(?:ing)?|(submit|quit)(?:ting)?|(clos|remov|archiv|delet|shar|sav|creat)(?:e|ing))\b"#
     // A quoted button name after "tap" is still a control. Quoted prose stays literal.
     private static let namedButton = Rule(#"(\b\#(button))["“‘'«](send later|\#(action))(?:…|\.\.\.)?["”’'»]"#, .caseInsensitive)
     // Only a named control can narrow a refusal. "Don't send later" and
@@ -117,7 +119,7 @@ public enum Gate {
                 // Saving a draft if delivery fails still permits the attempt.
                 if requiresDraft(text) { return "send" }
             }
-            return ["delet", "shar", "sav"].contains(word) ? word + "e" : word
+            return ["delet", "shar", "sav", "creat"].contains(word) ? word + "e" : word
         }
         var result: [String] = []
         for start in hold.all(text) {
@@ -176,6 +178,9 @@ public enum Gate {
               row.url.isEmpty, row.enabled, Words.joined(row.label) == "archive" else { return false }
         return openArchive.has(Words.joined(goal))
     }
+    static func activatesControl(_ step: Step) -> Bool {
+        chords(step).contains(where: activatesFocus)
+    }
     private static func activatesFocus(_ c: Chord) -> Bool {
         (c.key == "return" || c.key == "space") && c.mods.isSubset(of: [.shift, .alt])
     }
@@ -186,10 +191,54 @@ public enum Gate {
         let mods = keys.filter { Fingers.held[$0] != nil }
         return keys.filter { Fingers.held[$0] == nil }.compactMap { Chord((mods + [$0]).joined(separator: "+")) }
     }
+    // "Create" on its own can open a local document. On a browser form
+    // it can submit a configured resource. A focused button also accepts
+    // Return or Space, without the model ever writing a click step.
+    private static let createButton = Rule(#"create(?: (?:an? |the )?(?:new |another )?\#(WebCreation.resource))?"#, .caseInsensitive)
+    static func webCreation(_ step: Step, _ s: Screen, seen: [String] = [], includingLaunchers: Bool = false) -> String? {
+        guard s.isBrowser else { return nil }
+        func creation(_ name: String) -> Bool {
+            let label = Words.joined(name)
+            guard createButton.full(label) != nil else { return false }
+            return includingLaunchers || s.partial || label != "create" || WebCreation.isReview(s) || s.rows.contains {
+                [.radio, .popup, .checkbox, .slider].contains($0.kind) || $0.kind.holdsText && !searches($0.name, $0.hint)
+            }
+        }
+        // A link can submit through a page handler even with a destination.
+        // Re-rendering the action as a link must not bypass an earlier receipt.
+        func submits(_ row: Row) -> Bool {
+            (row.kind == .button || row.kind == .link || row.web && row.kind == .text) && creation(row.name)
+        }
+        if step.act == "point" && step.string("how") != "hover" || step.act == "drag" {
+            return (seen + [step.string("on") ?? ""]).first(where: creation)?.flat.cut(100)
+        }
+        let row: Row?
+        if step.act == "click" { row = s.row(step.id) }
+        else if chords(step).contains(where: activatesFocus) {
+            row = s.focused()
+            // Return inside a single-line field can trigger the form's
+            // default button. The model must target Create explicitly.
+            if let row, row.kind == .field, !searches(row.name, row.hint),
+               chords(step).contains(where: { $0.key == "return" }),
+               let button = s.rows.first(where: { $0.enabled && submits($0) }) {
+                return button.name.flat.cut(100)
+            }
+        } else { return nil }
+        guard let row, submits(row) else { return nil }
+        return row.name.flat.cut(100)
+    }
+
     static func ruledOut(_ step: Step, _ s: Screen, goal: String, seen: [String] = []) -> String? {
         if let why = powerMismatch(step, goal: goal) { return why }
+        let creation = webCreation(step, s, seen: seen) != nil
+        if creation, step.act != "click" && !(step.act == "key" && s.focused()?.kind == .button) {
+            return "use one click on the numbered Create button so the submission can be checked"
+        }
         let verbs = held(goal)
         guard !verbs.isEmpty else { return nil }
+        if creation && verbs.contains("submit") {
+            return "the user said not to submit this form. Leave Create alone"
+        }
         let name = switch step.act {
         case "click": s.row(step.id)?.name ?? ""
         case "menu": step.strings("path").last ?? ""
@@ -200,8 +249,13 @@ public enum Gate {
         }
         let keys = chords(step)
         var targets = [name] + seen + keys.compactMap { s.command($0)?.last }
-        if keys.contains(where: activatesFocus), let row = s.focused(), !row.kind.holdsText {
+        if step.act == "click", let row = s.row(step.id) {
+            targets += row.buttonDetails
+        }
+        if !keys.isEmpty, let row = s.focused(), !row.kind.holdsText,
+           keys.contains(where: { activatesFocus($0) || row.kind == .button && $0.key == "return" }) {
             targets.append(row.name)
+            targets += row.buttonDetails
         }
         let hit = verbs.first { v in
             if v == "archiv", seen.isEmpty, mailbox(step, s, goal) { return false }
@@ -350,6 +404,9 @@ public enum Gate {
                 present(.selection(old.count, inApp: app, delete: what.isEmpty))
                 return "\(what.isEmpty ? "Delete" : "Replace") the \(old.count) selected characters in \(app)"
             }
+            if step.act == "key", let button = webCreation(step, s) {
+                return "Press \(what) on “\(button)” to submit the form in \(app)"
+            }
             if step.act == "key" { return key(what, s, box, typed, spoken, known, picked, present) }
             // Without a box, letters are commands of the page: "#" deletes a mail in Gmail.
             if step.act == "type", let r = box, !r.kind.holdsText, s.isBrowser || r.web, !Film.isOpen(s.url) {
@@ -368,14 +425,15 @@ public enum Gate {
             }
         case "click":
             guard let r = s.row(step.id) else { return nil }
-            if let words = s.dialog, r.kind == .button || [.link, .text].contains(r.kind) && r.name.count < 25 && (steps.has(r.name) || GermanControls.steps.has(r.name)), let why = dialog(r.name, words) { return why }
-            guard let named = press(r, nil) else { return opens(r, s) }
+            if let words = s.dialog, r.kind == .button || [.link, .text].contains(r.kind) && r.name.count < 25 && (steps.has(r.name) || GermanControls.steps.has(r.name)), let why = dialog(r.name, words, in: s) { return why }
+            let creation = webCreation(step, s)
+            guard let named = press(r, nil) ?? creation.map({ "Submit this form with “\($0)” in \(app)" }) else { return opens(r, s) }
             var what = named
             // The question says what it is about: everything written that would go out, as the window has it now, or what is selected.
-            if ![.link, .row, .tab].contains(r.kind) {
+            if creation != nil || ![.link, .row, .tab].contains(r.kind) {
                 let chosen = s.rows.filter { $0.kind == .row && $0.selected == true && !$0.label.isEmpty }
                 let written = s.rows.filter { $0.kind.holdsText && !$0.value.isEmpty && !searches($0.name, $0.hint) }
-                let goes = sends.has(what) || GermanControls.sends.has(what)
+                let goes = creation != nil || sends.has(what) || GermanControls.sends.has(what)
                 if !goes, !chosen.isEmpty { what += ": " + chosen.prefix(3).map { $0.label.cut(80) }.joined(separator: "; ") + (chosen.count > 3 ? " and \(chosen.count - 3) more" : "") }
                 if goes || typed.map({ !$0.text.isEmpty }) ?? false {
                     if written.count == 1 { what += ": “\(whole(s.whole(written[0]), 2000))”" }
@@ -406,8 +464,22 @@ public enum Gate {
     private static func concern(_ word: String) -> Bool {
         label(word) || strong.has(word) || grave.has(word) || grave.has(plain(word)) || GermanControls.grave.has(word)
     }
+    private static let cancelSubscription = Rule(#"\bcancel (?:my |your |the |this )?subscription\b"#, .caseInsensitive)
+    private static let keepSubscription = Rule(#"keep (?:my |your |the |this )?subscription[.!]?"#, .caseInsensitive)
     /// "OK" says nothing by itself. What it means stands above it.
-    private static func dialog(_ name: String, _ words: [String]) -> String? {
+    private static func dialog(_ name: String, _ words: [String], in screen: Screen? = nil) -> String? {
+        // In a retention dialog, Cancel can end the subscription. A separate
+        // Cancel Subscription button leaves the short Cancel as the way out.
+        if name.flat.lowercased() == "cancel" {
+            let buttons = screen?.rows.filter { $0.kind == .button && $0.enabled }.map { $0.name.flat } ?? []
+            let ends = cancelSubscription.has(screen?.title.flat ?? "")
+                || words.contains(where: { cancelSubscription.has($0.flat) })
+            let keeps = buttons.contains(where: { keepSubscription.full($0) != nil })
+            // A web page behind a sheet can still expose its launch button.
+            if keeps || (ends && !buttons.contains(where: { cancelSubscription.full($0) != nil })) {
+                return "Press “Cancel”. This may cancel the subscription"
+            }
+        }
         // "Close" and "Keep" go back, unless the dialog says that this is what does the harm.
         if closes.has(name), let about = words.first(where: { lost.has(plain($0)) }) { return "\(name.cut(60)), in the dialog “\(whole(about, 400))”" }
         guard !label(name), GermanControls.back.full(name) == nil, !backs.has(name) || steps.has(name),
@@ -425,12 +497,20 @@ public enum Gate {
     }
     private static let the = Rule(#"^\W*(?:the|a|an|this|that|its?) "#, .caseInsensitive)
     /// A place in a picture: judged by every word there is for it, the window's own, those that are drawn there, and the brain's (`on`).
-    static func reach(_ seen: [String], on: String, playing: Bool, dialog about: [String]? = nil) -> String? {
-        if playing { return (seen + [on]).first { stakes.has($0) || foreign($0) }?.flat }
+    static func reach(_ seen: [String], on: String, playing: Bool, dialog about: [String]? = nil, in screen: Screen? = nil) -> String? {
+        if playing {
+            if let risky = (seen + [on]).first(where: { stakes.has($0) || foreign($0) || cancelSubscription.has($0) }) {
+                return risky.flat
+            }
+            if let about, (seen + [on]).contains(where: { $0.flat.lowercased() == "cancel" }) {
+                return dialog("Cancel", about, in: screen)
+            }
+            return nil
+        }
         // What is drawn may be several buttons in one line, so a risky word counts wherever it stands. Whole sentences are no buttons.
         if let q = label(the.replace(on.flat, "")) ? on.flat : seen.map(\.flat).first(where: { $0.split(separator: " ").count <= 8 ? label($0) : acts(String($0.prefix(40))) }) { return q }
         guard let about else { return nil }
-        return (seen.isEmpty ? [on.flat] : seen.map(\.flat)).lazy.compactMap { dialog($0, about) }.first
+        return (seen.isEmpty ? [on.flat] : seen.map(\.flat)).lazy.compactMap { dialog($0, about, in: screen) }.first
     }
     static let printed = "(What it prints goes to your brain.)"
     /// What always needs a yes, whoever wants it: a command can do anything, and the rest ends everything that is open.
@@ -517,8 +597,10 @@ public enum Gate {
             return !goes && acts(name) ? name : nil         // a link that leads nowhere does something instead
         default:
             if name.isEmpty { return nil }
-            guard label(name) else { return nil }
-            return typed.map { $0.text.isEmpty ? name.cut(200) : "\(name.cut(200)): “\(whole($0.text))”" } ?? name.cut(200)
+            let detail = r.buttonDetails.first { $0 != name && label($0) }
+            guard label(name) || detail != nil else { return nil }
+            let shown = detail.map { name.cut(80) + " — " + $0.cut(200) } ?? name.cut(200)
+            return typed.map { $0.text.isEmpty ? shown : "\(shown): “\(whole($0.text))”" } ?? shown
         }
     }
 
@@ -583,7 +665,11 @@ public enum Gate {
             if path == nil, !c.isPlain, c.key != "return", !c.erases { return "Press \(keys) in \(s.app)" }
         }
         let plain = c.mods.isSubset(of: [.shift, .alt])
-        if activatesFocus(c), let r = at, !r.kind.holdsText { return s.dialog.flatMap { dialog(r.name, $0) } ?? press(r, typed) ?? opens(r, s) ?? (c.key == "space" || s.isBrowser && !r.label.isEmpty && r.label != AXScreen.hidden ? nil : "Press \(keys)") }
+        if let r = at, !r.kind.holdsText,
+           activatesFocus(c) || c.key == "return" && r.kind == .button {
+            if let why = s.dialog.flatMap({ dialog(r.name, $0, in: s) }) ?? press(r, typed) ?? opens(r, s) { return why }
+            if activatesFocus(c) { return c.key == "space" || s.isBrowser && !r.label.isEmpty && r.label != AXScreen.hidden ? nil : "Press \(keys)" }
+        }
         // A page has commands on single letters, and no menu says which. Where text is written they are letters, and those of a video are known.
         if plain, c.key.count == 1, s.isBrowser || at?.web == true, at?.kind.holdsText != true, !Film.isOpen(s.url) { return "Press \(keys) in \(s.app), where no text box is chosen. A page can take letters for commands" }
         let box = at?.name ?? typed?.box ?? "", text = (at.map { s.whole($0) }).flatMap { $0.isEmpty ? nil : $0 } ?? typed?.text ?? ""

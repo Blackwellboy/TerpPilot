@@ -45,7 +45,12 @@ public extension Brain {
 /// The model cannot be used right now, or turned the request down. The text is for the user.
 public struct Down: Error, CustomStringConvertible, LocalizedError {
     public let description: String
-    public init(_ why: String) { description = why }
+    let unsupportedImages: Bool
+    public init(_ why: String) { self.init(why, unsupportedImages: false) }
+    init(_ why: String, unsupportedImages: Bool) {
+        description = why
+        self.unsupportedImages = unsupportedImages
+    }
     public var errorDescription: String? { description }
 
     /// Error bodies and CLI output can contain prompts, account details and links.

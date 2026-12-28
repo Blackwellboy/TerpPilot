@@ -27,9 +27,9 @@ struct SpeakersKnack: Knack {
 
     // MARK: the words
 
-    private static let mic = "(?:mic|mics|microphone|microphones)", micWord = Rule(#"\b(?:mic|mics|microphones?|input)\b"#)
+    private static let mic = "(?:mic|mics|microphone|microphones)", micWord = Rule(#"\b(?:mic|mics|microphones?|input|mikrofon\w*|mikro|eingang)\b"#)
     private static let ears = #"(?:head ?phones?|head ?sets?|ear ?phones?|ear ?buds?|air ?pods?|(?:loud ?)?speakers?|sound ?bar|home ?pods?)(?: (?:pro|max|mini))?"#
-    private static let near = Rule(#"\b(?:sound|audio|output|input|mic|mics|microphones?|speakers?|loudspeakers?|sound ?bar|head ?phones?|head ?sets?|ear ?phones?|ear ?buds?|air ?pods?|home ?pods?)\b"#)
+    private static let near = Rule(#"\b(?:sound|audio|output|input|mic|mics|microphones?|speakers?|loudspeakers?|sound ?bar|head ?phones?|head ?sets?|ear ?phones?|ear ?buds?|air ?pods?|home ?pods?|ton|lautsprecher\w*|kopfhorer|mikrofon\w*|mikro|ausgabe|eingang)\b"#)
 
     private static let moves = Rule(#"(?:switch|change|set|move|put|send|route|play|direct|redirect|transfer|get) (?:all )?(?:of )?(?:the |my |this |any )?(?:(?:mac|computer|system)(?:'s|s)? )?(?:(?:sound|audio) output|sounds?|audio|output|speakers?)(?: device)?(?: back)?(?: over)? (?:to|through|on|onto|out of|over|via) (.+)"#)
     private static let uses = Rule(#"(?:use|switch (?:over |back )?to|change (?:over |back )?to|(?:play|put) (?:it|this|that|everything) (?:back )?(?:through|on|over|to)) ((?:[\w'-]+ ){0,4}"# + ears + ")")
@@ -200,10 +200,10 @@ struct SpeakersKnack: Knack {
     func serve(_ step: Step, _ m: Moment) throws -> String {
         let rig = try self.rig ?? Self.real(m), to = (step.string("to") ?? "").flat
         switch step.string("act") ?? (to.isEmpty ? "list" : "play") {
-        case "list": return try Self.around(rig, mic: false)
-        case "mics": return try Self.around(rig, mic: true)
-        case "play": return to.isEmpty ? try Self.around(rig, mic: false) : try Self.change(to, false, step.string("heard") != nil, rig, m)
-        case "mic": return to.isEmpty ? try Self.around(rig, mic: true) : try Self.change(to, true, step.string("heard") != nil, rig, m)
+        case "list": return try Self.around(rig, mic: false, tongue: m.tongue)
+        case "mics": return try Self.around(rig, mic: true, tongue: m.tongue)
+        case "play": return to.isEmpty ? try Self.around(rig, mic: false, tongue: m.tongue) : try Self.change(to, false, step.string("heard") != nil, rig, m)
+        case "mic": return to.isEmpty ? try Self.around(rig, mic: true, tongue: m.tongue) : try Self.change(to, true, step.string("heard") != nil, rig, m)
         case "level": return try Self.level(to, rig, m)
         case let other: throw Trouble("there is no \(other.cut(30).json) for sound")
         }
@@ -217,8 +217,13 @@ struct SpeakersKnack: Knack {
         #endif
     }
 
-    static func around(_ rig: SoundRig, mic: Bool) throws -> String {
-        let all = try rig.list(mic), rest = all.filter { !$0.isOn }.map(\.name)
+    static func around(_ rig: SoundRig, mic: Bool, tongue: Tongue = .en) throws -> String {
+        let all = try rig.list(mic), rest = all.filter { !$0.isOn }.map(\.name), de = tongue == .de
+        if de {
+            guard !all.isEmpty else { return mic ? "Dieser Mac hat gerade kein Mikrofon." : "Dieser Mac hat gerade kein Audiogerät." }
+            let now = all.first { $0.isOn }.map { mic ? "Das aktive Mikrofon ist \($0.name)." : "Der Ton läuft über \($0.name)." } ?? (mic ? "Es ist kein Mikrofon gewählt." : "Es ist kein Ausgabegerät gewählt.")
+            return now + (rest.isEmpty ? " Es gibt kein weiteres Gerät." : " Verfügbar sind auch \(listed(rest).replacingOccurrences(of: " and ", with: " und ")).")
+        }
         guard !all.isEmpty else { return mic ? "This Mac has no microphone right now." : "This Mac has nothing to play sound on right now." }
         let now = all.first { $0.isOn }.map { mic ? "The microphone in use is \($0.name)." : "Sound plays on \($0.name)." } ?? (mic ? "No microphone is chosen." : "Nothing is chosen for the sound.")
         return now + (rest.isEmpty ? " There is no other one." : " You can also use \(listed(rest)).")
@@ -236,13 +241,17 @@ struct SpeakersKnack: Knack {
     }
 
     static func change(_ want: String, _ mic: Bool, _ heard: Bool, _ rig: SoundRig, _ m: Moment) throws -> String {
-        let all = try rig.list(mic), d = try choose(want, all, mic: mic, heard: heard), was = all.first { $0.isOn }
-        if d.isOn { return mic ? "\(d.name) is the microphone in use already." : "Sound plays on \(d.name) already." }
+        let all = try rig.list(mic), d = try choose(want, all, mic: mic, heard: heard), was = all.first { $0.isOn }, de = m.tongue == .de
+        if d.isOn {
+            if de { return mic ? "\(d.name) ist bereits als Mikrofon aktiv." : "Der Ton läuft bereits über \(d.name)." }
+            return mic ? "\(d.name) is the microphone in use already." : "Sound plays on \(d.name) already."
+        }
         try m.check()
         // Before it is done, so that a stop in the middle can be taken back too.
         if let was { m.keep { try back(was, from: d, mic, rig) } }
         try rig.use(d.uid, mic)
         guard try until(m, 3, { try rig.list(mic).contains { $0.uid == d.uid && $0.isOn } }) else { throw Trouble("macOS did not switch to \(d.name)") }
+        if de { return mic ? "Das Mikrofon ist jetzt \(d.name)." : "Der Ton läuft jetzt über \(d.name)." }
         return mic ? "The microphone is now \(d.name)." : "Sound now plays on \(d.name)."
     }
     private static func back(_ was: SoundDevice, from d: SoundDevice, _ mic: Bool, _ rig: SoundRig) throws {
@@ -260,10 +269,14 @@ struct SpeakersKnack: Knack {
     }
 
     static func level(_ to: String, _ rig: SoundRig, _ m: Moment) throws -> String {
+        let de = m.tongue == .de
         guard let d = try rig.list(true).first(where: { $0.isOn }) else { throw Trouble("this Mac has no microphone right now") }
         let stuck = "\(d.name) does not let me change its volume. It sets it by itself, or has a knob of its own"
-        guard let was = rig.level(d.uid) else { if to.isEmpty { return "\(d.name) does not say how loud it is set." }; throw Trouble(stuck) }
-        if to.isEmpty { return "\(d.name) is at \(was) percent." }
+        guard let was = rig.level(d.uid) else {
+            if to.isEmpty { return de ? "\(d.name) meldet seine Lautstärke nicht." : "\(d.name) does not say how loud it is set." }
+            throw Trouble(stuck)
+        }
+        if to.isEmpty { return de ? "\(d.name) steht auf \(was) Prozent." : "\(d.name) is at \(was) percent." }
         let goal: Int
         switch to.lowercased() {
         case "louder", "up": goal = min(100, was + 10)
@@ -272,7 +285,7 @@ struct SpeakersKnack: Knack {
             guard let n = Reflexes.number(Words.joined(to).replacingOccurrences(of: " percent", with: "")) else { throw Trouble("the microphone's volume goes from 0 to 100") }
             goal = n
         }
-        if goal == was { return "\(d.name) is at \(was) percent already." }
+        if goal == was { return de ? "\(d.name) steht bereits auf \(was) Prozent." : "\(d.name) is at \(was) percent already." }
         try m.check()
         guard rig.setLevel(d.uid, goal) else { throw Trouble(stuck) }
         // Some only know a few steps, so what it says now is what is told.
@@ -283,6 +296,7 @@ struct SpeakersKnack: Knack {
             guard abs(n - now) <= 1 else { throw Trouble("the microphone's volume was changed again since, so I left it") }
             guard rig.setLevel(d.uid, was) else { throw Trouble("\(d.name) did not take its volume back") }
         }
+        if de { return "\(d.name) steht jetzt auf \(now) Prozent." + (now == 0 ? " Es hört jetzt nichts, und ich auch nicht." : "") }
         return "\(d.name) is now at \(now) percent." + (now == 0 ? " It hears nothing now, and neither do I." : "")
     }
 }

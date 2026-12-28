@@ -113,6 +113,10 @@ public final class AXScreen: Screen, @unchecked Sendable {
     /// Asked before anything is pressed or typed.
     public var stopped: () -> Bool = { false }
     private func check() throws { if stopped() { throw Halt() }; if vault { throw Trouble("I stay out of password managers") }; if isClosed { throw Closed.no } }
+    private func showing() throws {
+        guard pid == getpid() || MacDesktop.isOnScreenWindow(self) else { throw Unsure("that window is not on a desktop you are viewing") }
+        try check()
+    }
     private let closed: Closed
     @Locked private var covered: (at: Date, by: Shut?) = (.distantPast, nil)
     /// Looked up afresh: another page may be in this window by now than when it was read.
@@ -427,6 +431,9 @@ public final class AXScreen: Screen, @unchecked Sendable {
                 let id = number(e)
                 found[id] = e
                 out.append(Row(id: id, kind: kind, label: label, value: value, hint: n.hint, selected: chosen, enabled: n.enabled, frame: n.frame!.intersection(clip), url: n.url, web: web))
+                if kind == .button {
+                    out[out.count - 1].noteButtonAction(description: n.about, help: n.help, value: n.value as? String)
+                }
                 if let radioGroup { out[out.count - 1].radioGroup = radioGroup }
                 if !web && !asking && !topDialog && n.sub == "AXOutlineRow" { out[out.count - 1].nativeOutline = true }
                 if kind == .text {
@@ -568,7 +575,9 @@ public final class AXScreen: Screen, @unchecked Sendable {
         guard let n = node(f) else { return nil }
         if n.sub == "AXSecureTextField" || n.role == "AXSecureTextField" { return Row(id: number(f), kind: .other, label: Self.hidden) }
         let kind = Self.kinds[n.role] ?? .other
-        return Row(id: number(f), kind: kind, label: n.title.isEmpty ? n.about : n.title, value: kind.holdsText ? n.value as? String ?? "" : "", hint: n.hint, enabled: n.enabled, frame: n.frame ?? .zero)
+        var row = Row(id: number(f), kind: kind, label: n.title.isEmpty ? n.about : n.title, value: kind.holdsText ? n.value as? String ?? "" : "", hint: n.hint, enabled: n.enabled, frame: n.frame ?? .zero)
+        if kind == .button { row.noteButtonAction(description: n.about, help: n.help, value: n.value as? String) }
+        return row
     }
 
     /// Check the live editor control without reading its contents or trusting a cached row.
@@ -598,7 +607,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
     public func press(_ r: Row) throws {
         try check()
         let e = try element(r), can = AX.actions(e)
-        try check()
+        try showing()
         if r.kind.holdsText { AX.set(e, kAXFocusedAttribute, kCFBooleanTrue); return }
         if can.contains(kAXPressAction) {
             let before = r.looks, was = heading, count = rows.count
@@ -615,15 +624,15 @@ public final class AXScreen: Screen, @unchecked Sendable {
             throw Trouble("\(r.name.json) could not be pressed")
         }
         if r.kind == .row || AX.settable(e, kAXSelectedAttribute) {
-            try check()
+            try showing()
             if AX.set(e, kAXSelectedAttribute, kCFBooleanTrue) == .success { return }
         }
         if can.contains("AXOpen") {
-            try check()
+            try showing()
             if AX.perform(e, "AXOpen") == .success { return }
         }
         if can.contains(kAXShowMenuAction), r.kind == .popup {
-            try check()
+            try showing()
             if AX.perform(e, kAXShowMenuAction) == .success { return }
         }
         try click(r, e)
@@ -640,7 +649,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
             if let hit { AXUIElementGetPid(hit, &owner) }
             // It has to be that control itself, or something in it. A sheet of the same app may lie on top.
             guard owner == pid, let hit, leads(hit, to: e), AX.frame(e).map({ $0.contains(at) }) ?? false else { throw Trouble("\(r.name.json) is covered by another window") }
-            try check()
+            try showing()
         }
     }
 
@@ -665,7 +674,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
     }
 
     public func set(_ r: Row, _ value: String, add: Bool) throws {
-        try check()
+        try check(); try showing()
         let e = try element(r)
         if Self.secret(e) { throw Trouble("that is a password field, and I never type in those") }
         switch r.kind {
@@ -676,6 +685,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
             return
         case .slider:
             guard let n = Double(value) else { throw Trouble("a slider needs a number") }
+            try showing()
             guard AX.set(e, kAXValueAttribute, n as CFNumber) == .success else { throw Trouble("\(r.name.json) could not be moved") }
             return
         case .field, .area: break
@@ -685,7 +695,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
         // Focus, selection and a failed first attempt can all change the field.
         // Never fall back to the cached row when the live value cannot be read.
         func unchanged() throws {
-            try check()
+            try check(); try showing()
             guard !Self.secret(e), let now = AX.get(e, kAXValueAttribute) as? String, now == was else {
                 throw Unsure("I could not confirm the original text, so I stopped")
             }
@@ -781,15 +791,15 @@ public final class AXScreen: Screen, @unchecked Sendable {
     // MARK: keys. They go to this app only, so they work while it is behind another window.
 
     public func focus(_ r: Row) throws {
-        try check(); try mine()
+        try check(); try showing(); try mine()
         guard AX.set(try element(r), kAXFocusedAttribute, kCFBooleanTrue) == .success else { throw Trouble("\(r.name.json) does not take the cursor") }
     }
 
     public func key(_ combo: String) throws {
         guard let c = Chord(combo), let code = Keys.code(c.key) else { throw Trouble("there is no key called \(combo.json)") }
-        try check(); try mine()
+        try check(); try showing(); try mine()
         if Keys.ansi[c.key] != nil, c.mods.isDisjoint(with: [.cmd, .ctrl]) || c.key == "v" { try neverSecret() } else if c.key == "space" || c.erases { try neverSecret() }
-        try checkWriting()
+        try showing(); try checkWriting()
         for down in [true, false] {
             guard let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { throw Trouble("the key could not be sent") }
             e.flags = c.flags
@@ -842,11 +852,14 @@ public final class AXScreen: Screen, @unchecked Sendable {
     }
 
     private func checkWriting() throws {
+        // A per-app grant can disappear after the last read. Recheck before
+        // each pair of key events, including keys outside a dictation writer.
+        try Trust.checkInput(ownWindow: pid == getpid(), denial: Trust.why(app, bundle))
         guard let writing else { return }
         if let plannedPage, plannedPage != currentPage { throw Trouble("the page changed while I was typing") }
         if let field = writing.field {
             if Gate.isEditor(self) {
-                guard Trust.covers(bundle), let box = editorBox(field, id: 0),
+                guard let box = editorBox(field, id: 0),
                       Self.acceptsEditorWrite(box, on: self, dictation: writing.target) else {
                     throw Trouble("I couldn't verify the editor's text box")
                 }
@@ -901,7 +914,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
         return (single ? oneLine(typed) : typed).components(separatedBy: "\n")
     }
     public func type(_ text: String) throws {
-        try check(); try mine(); try neverSecret()
+        try check(); try showing(); try mine(); try neverSecret()
         let single = text.contains(where: \.isNewline) && inPage && ["AXTextField", "AXComboBox"].contains(AX.element(root, kAXFocusedUIElementAttribute).flatMap { AX.string($0, kAXRoleAttribute) } ?? "")
         let tabs = text.contains("\t") && !inPage && AX.element(root, kAXFocusedUIElementAttribute).flatMap { AX.string($0, kAXRoleAttribute) } == kAXTextAreaRole
         let lines = try Self.typingLines(text, dictation: writing?.target, single: single, tabs: tabs)
@@ -914,7 +927,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
                 var take = min(16, rest.count)
                 if take < rest.count, UTF16.isLeadSurrogate(rest[rest.startIndex + take - 1]) { take -= 1 }
                 let part = Array(rest.prefix(take)); rest = rest.dropFirst(take)
-                try checkWriting()
+                try showing(); try checkWriting()
                 for down in [true, false] {
                     guard let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down) else { throw Trouble("the text could not be typed") }
                     e.flags = []
@@ -955,10 +968,11 @@ public final class AXScreen: Screen, @unchecked Sendable {
     private func has(_ e: AXUIElement) -> Bool { AX.element(root, kAXFocusedUIElementAttribute).map { CFEqual($0, e) || inside($0, e) } ?? false }
 
     public func replace(_ text: String) throws -> () throws -> Void {
-        try check(); try mine(); try neverSecret()
+        try check(); try showing(); try mine(); try neverSecret()
         guard let (e, old) = holder() else { throw Trouble("nothing is selected") }
         func all() -> NSString? { AX.get(e, kAXValueAttribute) as? NSString }
         func put(_ t: String) throws {
+            try showing()
             if AX.settable(e, kAXSelectedTextAttribute), AX.set(e, kAXSelectedTextAttribute, t as CFString) == .success { return }
             guard has(e) else { throw Trouble("the cursor went somewhere else") }
             if t.isEmpty { try key("delete") } else { try type(t) }
@@ -973,8 +987,9 @@ public final class AXScreen: Screen, @unchecked Sendable {
         try put(text)
         guard waits(text, was.length - n + k) else { throw Unsure("\(app) does not show the new text as I wrote it") }
         return { [self] in
-            try check(); try mine(); try neverSecret()
+            try check(); try showing(); try mine(); try neverSecret()
             guard stands(text), let now = all()?.length else { throw Trouble("that text was changed since I wrote it, so I left it alone") }
+            try showing()
             AX.set(e, kAXFocusedAttribute, kCFBooleanTrue)
             guard has(e), select(e, r.location, k) else { throw Trouble("the old text could not be put back") }
             try put(old)
@@ -984,7 +999,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
 
     /// What was typed last goes away again, if it still stands right before the cursor.
     public func retract(_ text: String) throws {
-        try check(); try mine(); try neverSecret()
+        try check(); try showing(); try mine(); try neverSecret()
         try writing?.target?.validateMutation(selection: nil, retracting: true)
         guard let e = AX.element(root, kAXFocusedUIElementAttribute), let r = range(e), r.length == 0, let all = AX.get(e, kAXValueAttribute) as? NSString else { throw Trouble("I can't see what stands before the cursor here, so I left it alone") }
         for t in [text, text.trimmingCharacters(in: .whitespaces)] {
@@ -1044,7 +1059,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
 
     /// Never says it scrolled when nothing moved: browsers silently drop a turn of the wheel that is sent to them.
     public func scroll(_ to: String) throws {
-        try check()
+        try check(); try showing()
         let creep = to.hasPrefix("creep"), up = to.hasSuffix("up") || to == "top", far = to == "top" || to == "bottom"
         func now() -> (AXUIElement?, Page?) { lock.withLock { (scroller, page) } }          // somebody else may be reading this window
         var (pane, leaf) = now()
@@ -1056,15 +1071,16 @@ public final class AXScreen: Screen, @unchecked Sendable {
             if let doc = AX.elements(s, kAXContentsAttribute).first.flatMap(AX.frame) ?? AX.elements(s, kAXChildrenAttribute).first.flatMap(AX.frame), let port = AX.frame(s), doc.height > port.height { part = port.height * 0.85 / (doc.height - port.height) }
             if creep { part *= 0.006 }
             let aim = far ? up ? 0 : 1 : min(1, max(0, now + (up ? -part : part)))
+            try showing()
             if AX.set(bar, kAXValueAttribute, aim as CFNumber) == .success { return }
         }
         if creep { return try crawl(up) }
         let before = marks()
         if turn(up, far, before) {
-            if far { for _ in 0..<5 { try check(); try read(); if !turn(up, true, marks()) { break } } }
+            if far { for _ in 0..<5 { try check(); try read(); try showing(); if !turn(up, true, marks()) { break } } }
             return
         }
-        try check()
+        try check(); try showing()
         if !far, wheel(up, Int32(max(200, frame.height * 0.7))), moved(before) { return }
         if focused()?.kind.holdsText != true {
             try key(far ? up ? "cmd+up" : "cmd+down" : up ? "pageup" : "pagedown")
@@ -1241,7 +1257,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
     }
 
     public func pressChromeNewTab(_ path: [String]) throws {
-        try check()
+        try check(); try showing()
         guard bundle == "com.google.Chrome", Self.newTabMenus.contains(path) else {
             throw Trouble("I could not verify Chrome's New Tab command")
         }
@@ -1272,6 +1288,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
         try Self.pressInChrome(pid, window: window, front: { NSWorkspace.shared.frontmostApplication?.processIdentifier },
                                focused: { AX.element(self.root, kAXFocusedWindowAttribute) }) {
             if self.stopped() { throw Halt() }
+            try showing()
             let got = AX.perform(item, kAXPressAction)
             self.lock.withLock { self.menus = nil }
             guard got == .success || got == .cannotComplete else { throw Unsure("Chrome did not confirm the New Tab command") }
@@ -1279,6 +1296,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
     }
 
     public func menu(_ path: [String]) throws {
+        try check(); try showing()
         guard path.count > 1, let bar = AX.element(root, kAXMenuBarAttribute) else { throw Trouble("give the full path of the menu command") }
         var level = Array(AX.elements(bar, kAXChildrenAttribute).dropFirst()), at: AXUIElement?
         for name in path {
@@ -1291,6 +1309,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
         try check(); try mine()
         if Words.clean(path.last!).contains("paste") { try neverSecret() }
         guard AX.get(at, kAXEnabledAttribute) as? Bool ?? true else { throw Trouble("the menu command \(path.last!.json) is greyed out right now") }
+        try showing()
         let got = AX.perform(at, kAXPressAction)
         lock.withLock { menus = nil }           // "Show Sidebar" may be "Hide Sidebar" now
         if got == .failure { throw Unsure("\(app) reported a problem with the menu command \(path.last!.json)") }
@@ -1301,9 +1320,11 @@ public final class AXScreen: Screen, @unchecked Sendable {
 
     public var place: CGRect? { AX.frame(window) }
     public func move(to r: CGRect) throws {
+        try check()
         var got = CGRect.zero
         // A browser that was asked for its page (AXEnhancedUserInterface) glides there, so what it says at first is somewhere on the way.
         for _ in 0..<2 {
+            try showing()
             AX.move(window, to: r); got = .null
             for _ in 0..<10 { let f = AX.frame(window) ?? .zero; if f == got { break }; got = f; Thread.sleep(forTimeInterval: 0.05) }
             if abs(got.minX - r.minX) < 2, abs(got.minY - r.minY) < 2, abs(got.width - r.width) < 2, abs(got.height - r.height) < 2 { return }
@@ -1313,6 +1334,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
     }
     private var before: CGRect?
     public func window(_ act: String) throws {
+        try check(); try showing()
         // The part of each screen that is not menu bar or Dock, counted from the top left.
         let all = onMain { () -> [(whole: CGRect, free: CGRect)] in
             let top = NSScreen.screens.first?.frame.height ?? 0, flip = { (f: CGRect) in CGRect(x: f.minX, y: top - f.maxY, width: f.width, height: f.height) }
@@ -1324,6 +1346,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
             before = now
             try move(to: r)
         }
+        try showing()
         switch act {
         case "minimize": guard AX.set(window, kAXMinimizedAttribute, kCFBooleanTrue) == .success else { throw Trouble("that window cannot be minimized") }
         case "maximize": try put(a)
@@ -1347,7 +1370,7 @@ public final class AXScreen: Screen, @unchecked Sendable {
         default: throw Trouble("I can't do \(act.json) with a window")
         }
     }
-    public func touch(_ t: Touch) throws { try check(); try mine(); try Front.touch(t, pid, app, closed, check) }
+    public func touch(_ t: Touch) throws { try check(); try showing(); try mine(); try Front.touch(t, pid, app, closed, showing) }
     public func called(_ at: CGPoint) -> String? {
         // First what lies on top there now, which may be a sheet over the rows.
         (pid == getpid() ? nil : Front.name(at)) ?? rows.filter { ($0.kind.pressable || $0.kind.holdsText) && $0.frame.contains(at) }.min { $0.frame.size.area < $1.frame.size.area }?.name

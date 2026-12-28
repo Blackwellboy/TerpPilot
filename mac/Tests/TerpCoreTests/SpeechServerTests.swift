@@ -1,3 +1,5 @@
+import Accelerate
+import AVFoundation
 import Foundation
 import Testing
 @testable import TerpCore
@@ -606,6 +608,24 @@ import Testing
         #expect(ears.cut(ears.place, tell: false).isEmpty)
     }
 
+    @Test func serverDictationRecognizesAddressedDone() {
+        for s in ["turp pilot done", "type turp pilot done", "turp pilot done with the report"] {
+            let phrase = Ears.ServerPhrase(text: s, latest: s, window: nil)
+            let expected = s == "turp pilot done"
+            #expect(Words.endsDictation(Tongue.en.command(Words.mend(s))) == expected)
+            #expect(phrase.endsDictation(.en) == expected)
+        }
+    }
+
+    @Test func serverDictationRecognizesAddressedStop() {
+        for s in ["turp pilot stop", "type turp pilot stop", "turp pilot stop the timer"] {
+            let phrase = Ears.ServerPhrase(text: s, latest: s, window: nil)
+            let expected = s == "turp pilot stop"
+            #expect(Tongue.en.isStop(Words.mend(s)) == expected)
+            #expect(phrase.stops(.en, dictating: true) == expected)
+        }
+    }
+
     @Test(arguments: [Tongue.es, Tongue.pt])
     func aFinalStopIsNeverWrittenIntoADraft(_ language: Tongue) {
         let stop = Ears.ServerPhrase(text: "Para", latest: "Para", window: nil)
@@ -865,6 +885,198 @@ import Testing
         } catch { #expect(SpeechServer.isCancellation(error)) }
     }
 
+    @Test(arguments: ["connectionLost", "cannotConnect", "serviceUnavailable", "headerOnlyWAV", "truncatedRIFF", "partialAudio", "partialDataChunk"])
+    func kokoroLocalTTSAndMidReplyDropFailCleanlyForMacFallback(_ failure: String) async throws {
+        let base = "http://127.0.0.1:8880/v1"
+        let voices = try await SpeechServer.discoverVoices(address: base) { req in
+            #expect(req.httpMethod == "GET")
+            #expect(req.url?.absoluteString == "\(base)/audio/voices")
+            #expect(req.value(forHTTPHeaderField: "Authorization") == nil)
+            let ok = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (Data(#"{"voices":["af_heart","bf_lily"]}"#.utf8), ok)
+        }
+        #expect(voices == ["af_heart", "bf_lily"])
+
+        let cfg = SpeechServerConfig(ttsEnabled: true, ttsAddress: base, ttsModel: "kokoro", ttsVoice: "bf_lily")
+        let validWAV = SpeechServer.encodeWAV(samples: Array(repeating: 0.1, count: 24_000), sampleRate: 24_000)
+        let calls = Locked(wrappedValue: 0)
+        let send: SpeechServer.Sender = { req in
+            calls.wrappedValue += 1
+            let n = calls.wrappedValue
+            #expect(req.httpMethod == "POST")
+            #expect(req.url?.absoluteString == "\(base)/audio/speech")
+            #expect(req.value(forHTTPHeaderField: "Authorization") == nil)
+            let body = try #require(JSONSerialization.jsonObject(with: req.httpBody ?? Data()) as? [String: Any])
+            #expect(body["model"] as? String == "kokoro")
+            #expect(body["voice"] as? String == "bf_lily")
+            #expect(body["response_format"] as? String == "wav")
+            #expect(body["speed"] as? Double == 1.25)
+            if n == 1 {
+                let ok = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (validWAV, ok)
+            }
+            switch failure {
+            case "connectionLost":
+                throw URLError(.networkConnectionLost)
+            case "cannotConnect":
+                throw URLError(.cannotConnectToHost)
+            case "serviceUnavailable":
+                let resp = HTTPURLResponse(url: req.url!, statusCode: 503, httpVersion: nil, headerFields: nil)!
+                return (Data(#"{"error":"second-sentence-secret"}"#.utf8), resp)
+            case "headerOnlyWAV":
+                let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (SpeechServer.encodeWAV(samples: []), resp)
+            case "partialAudio", "partialDataChunk":
+                // A full header and half a second of playable audio, but a second was promised.
+                var partial = Data(validWAV.prefix(44 + 24_000))
+                if failure == "partialDataChunk" {
+                    // Only the inner data size is known on this stream.
+                    partial.replaceSubrange(4..<8, with: [255, 255, 255, 255])
+                }
+                return (partial, HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            default:
+                let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (Data("RIFF\u{00}\u{00}\u{00}\u{00}WAVE".utf8), resp)
+            }
+        }
+
+        // First sentence succeeds on Kokoro.
+        let first = try await SpeechServer.synthesize(text: "First sentence.", config: cfg, language: .en, speed: 1.25, send: send)
+        #expect(first == validWAV)
+
+        // Second sentence drops offline mid-reply: must throw a non-cancellation error so Voice falls back to Mac.
+        do {
+            _ = try await SpeechServer.synthesize(text: "second-sentence-secret", config: cfg, language: .en, speed: 1.25, send: send)
+            Issue.record("Expected mid-reply drop (\(failure)) to fail for Mac fallback")
+        } catch {
+            #expect(!SpeechServer.isCancellation(error))
+            #expect(!String(describing: error).contains("second-sentence-secret"))
+        }
+        #expect(calls.wrappedValue == 2)
+    }
+
+    @Test(arguments: ["noFormat", "shortFormat", "missingFrame", "stereo", "stream", "badAlignment",
+                      "zeroChannels", "zeroRate", "zeroAlignment", "shortExtension", "partialExtension"])
+    func invalidSampleFramesCannotPlay(_ kind: String) async {
+        var audio = SpeechServer.encodeWAV(samples: [0.2, -0.2, 0.1])
+        switch kind {
+        case "noFormat": audio.replaceSubrange(12..<16, with: "JUNK".utf8)
+        case "shortFormat":
+            audio.replaceSubrange(16..<20, with: [14, 0, 0, 0])
+            audio.removeSubrange(34..<36)
+            audio[4] = 40
+        case "missingFrame":
+            audio[40] = 5 // the sixth byte is padding
+            audio[49] = 0
+        case "stereo":
+            audio[22] = 2
+            audio[28] = 0; audio[29] = 250
+            audio[32] = 4
+        case "stream":
+            audio.removeLast()
+            for i in [4, 40] { audio.replaceSubrange(i..<(i + 4), with: [255, 255, 255, 255]) }
+        case "badAlignment": audio[32] = 1
+        case "zeroChannels": audio[22] = 0
+        case "zeroRate": audio[24] = 0; audio[25] = 0
+        case "zeroAlignment": audio[32] = 0
+        case "shortExtension": audio[20] = 254; audio[21] = 255
+        default:
+            audio[20] = 254; audio[21] = 255
+            audio[4] = 66; audio[16] = 40
+            audio.insert(contentsOf: [22, 0, 16, 0, 4, 0, 0, 0, 1, 0, 0, 0, 0, 0, 16, 0,
+                                      128, 0, 0, 170, 0, 56, 155, 113] as [UInt8], at: 36)
+            audio[64] = 5
+        }
+        let wav = audio, config = SpeechServerConfig(ttsEnabled: true, ttsAddress: "http://127.0.0.1:8880/v1")
+        do {
+            _ = try await SpeechServer.synthesize(text: "Test", config: config) { req in
+                (wav, HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+            }
+            Issue.record("Invalid WAV reached playback for \(kind)")
+        } catch {
+            #expect(!SpeechServer.isCancellation(error))
+            #expect(String(describing: error).contains("complete WAV audio"))
+        }
+    }
+
+    @Test func aPartialHTTPReplyCannotMasqueradeAsACompleteStream() async {
+        let config = SpeechServerConfig(ttsEnabled: true, ttsAddress: "http://127.0.0.1:8880/v1")
+        var audio = SpeechServer.encodeWAV(samples: [0.2, -0.2, 0.1, -0.1])
+        for i in [4, 40] { audio.replaceSubrange(i..<(i + 4), with: [255, 255, 255, 255]) }
+        let wav = audio
+        do {
+            _ = try await SpeechServer.synthesize(text: "Test", config: config) { req in
+                let headers = ["Content-Range": "bytes 0-51/96044"]
+                return (wav, HTTPURLResponse(url: req.url!, statusCode: 206, httpVersion: nil, headerFields: headers)!)
+            }
+            Issue.record("An incomplete stream reached playback")
+        } catch {
+            #expect(String(describing: error).contains("complete WAV audio"))
+        }
+    }
+
+    @Test func paddedEightBitSamplesCanPlay() async throws {
+        var audio = SpeechServer.encodeWAV(samples: [0.2, -0.2])
+        audio[28] = 128; audio[29] = 62 // 16,000 bytes a second
+        audio[32] = 1; audio[34] = 8
+        audio[40] = 3; audio[47] = 0
+        let wav = audio, config = SpeechServerConfig(ttsEnabled: true, ttsAddress: "http://127.0.0.1:8880/v1")
+        let result = try await SpeechServer.synthesize(text: "Test", config: config) { req in
+            (wav, HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        #expect(result == wav)
+    }
+
+    @Test func streamedWAVWithPaddedMetadataCanPlay() async throws {
+        let config = SpeechServerConfig(ttsEnabled: true, ttsAddress: "http://127.0.0.1:8880/v1")
+        var audio = SpeechServer.encodeWAV(samples: [0.2, -0.2], sampleRate: 24_000)
+        // Streaming writers may leave both sizes unknown. Skip the odd-sized
+        // metadata chunk and its padding to find the audio.
+        audio.replaceSubrange(4..<8, with: [255, 255, 255, 255])
+        audio.replaceSubrange(40..<44, with: [255, 255, 255, 255])
+        audio.insert(contentsOf: Array("JUNK".utf8) + [1, 0, 0, 0, 42, 0], at: 36)
+        let wav = audio
+        let result = try await SpeechServer.synthesize(text: "Test", config: config) { req in
+            (wav, HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+        }
+        #expect(result == wav)
+    }
+
+    @Test func releaseKeepsASoftEndingAfterAShortPause() async {
+        // Four 64 ms quiet blocks, then a soft consonant in part of
+        // the last block. Its average level is below the speech threshold.
+        let speech = [Float](repeating: 0.08, count: 3072)
+        let quiet = [Float](repeating: 0, count: 1024)
+        let end = [Float](repeating: 0, count: 768) + [Float](repeating: 0.02, count: 256)
+        let ears = Ears(recognize: { samples, _, _ in
+            #expect(samples.suffix(256).allSatisfy { $0 == 0.02 })
+            #expect(samples.count == 8192)
+            return "fixture"
+        }, local: { _ in Issue.record("Unexpected local fallback"); return "" })
+        ears.configureSpeechServer(SpeechServerConfig(enabled: true), key: "")
+        #expect(ears.beginBatch())
+        ears.capture(speech, age: ears.age)
+        for _ in 0..<4 { ears.capture(quiet, age: ears.age) }
+        ears.capture(end, age: ears.age)
+        ears.finishCapture()
+        await ears.flush()
+        #expect(ears.latest?.text == "fixture")
+    }
+
+    @Test func mutingBeforeReleaseDiscardsTheEntireTail() async {
+        let ears = Ears(recognize: { _, _, _ in Issue.record("Uploaded muted speech"); return "yes" },
+                        local: { _ in Issue.record("Processed muted speech"); return "yes" })
+        ears.configureSpeechServer(SpeechServerConfig(enabled: true), key: "")
+        #expect(ears.beginBatch())
+        ears.capture([Float](repeating: 0.08, count: 3072), age: ears.age)
+        ears.muted = true
+        ears.finishCapture()
+        await ears.flush()
+        ears.muted = false
+        await ears.flush()
+        #expect(!ears.transcribing && ears.latest == nil)
+    }
+
     @Test func quietReleaseNeverUploadsAnUnrecognizedTail() async {
         let buf = ServerSpeechBuffer(speechThreshold: 0.05, silenceSeconds: 0.5, preRollSeconds: 0.05, minSpeechSeconds: 0.1, maxUtteranceSeconds: 5.0)
         let quiet = [Float](repeating: 0.001, count: 1600) // 100ms
@@ -913,5 +1125,213 @@ import Testing
         await ears.flush()
         #expect(events.log == ["second"])
         #expect(!ears.transcribing && ears.latest?.text == "second")
+    }
+
+    @Test func multipartIncludesLanguageFieldOnlyWhenProvided() {
+        let wav = SpeechServer.encodeWAV(samples: [0.1, -0.1])
+        let withLang = String(decoding: SpeechServer.multipartBody(wav: wav, model: "whisper-1", language: .de, boundary: "B"), as: UTF8.self)
+        #expect(withLang.contains("name=\"language\"\r\n\r\nde\r\n"))
+
+        let withoutLang = String(decoding: SpeechServer.multipartBody(wav: wav, model: "whisper-1", boundary: "B"), as: UTF8.self)
+        #expect(!withoutLang.contains("name=\"language\""))
+    }
+
+    @Test func transcribeSendsLanguageFieldInMultipartBody() async throws {
+        let cfg = SpeechServerConfig(enabled: true, address: "http://127.0.0.1:8000/v1", model: "whisper-1")
+        let ok = HTTPURLResponse(url: URL(string: "http://127.0.0.1:8000/v1/audio/transcriptions")!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        let text = try await SpeechServer.transcribe(
+            samples: [0.2, -0.2],
+            config: cfg,
+            language: .de
+        ) { req in
+            let body = String(decoding: req.httpBody ?? Data(), as: UTF8.self)
+            #expect(body.contains("name=\"language\"\r\n\r\nde\r\n"))
+            return (Data(#"{"text":"Wie spät ist es"}"#.utf8), ok)
+        }
+        #expect(text == "Wie spät ist es")
+    }
+
+    @Test func earsForwardsSelectedTongueToSpeechServer() async {
+        let events = Events()
+        let ears = Ears(recognizeWithLanguage: { _, _, _, tongue in
+            events.add(tongue.rawValue)
+            return "Wie spät ist es"
+        })
+        ears.tongue = .de
+        ears.heard = { text, _ in events.add(text) }
+        ears.configureSpeechServer(SpeechServerConfig(enabled: true), key: "")
+        #expect(ears.beginBatch())
+        ears.capture([Float](repeating: 0.2, count: 4000), age: ears.age)
+        await ears.flush()
+        #expect(events.log == ["de", "Wie spät ist es"])
+    }
+
+    @Test func speechServerUsesTheLanguageOfTheCapturedCallThroughRelease() async {
+        let events = Events()
+        let ears = Ears(recognizeWithLanguage: { _, _, _, language in
+            events.add(language.rawValue)
+            return "fixture"
+        })
+        ears.configureSpeechServer(SpeechServerConfig(enabled: true), key: "")
+        ears.tongue = .de
+        #expect(ears.beginBatch())
+        ears.capture([Float](repeating: 0.2, count: 4000), age: ears.age)
+        ears.tongue = .fr
+        await ears.flush()
+        #expect(events.log == ["de"])
+        #expect(ears.beginBatch())
+        ears.capture([Float](repeating: 0.2, count: 4000), age: ears.age)
+        await ears.flush()
+        #expect(events.log == ["de", "fr"])
+
+        // An asynchronous batch setup can run after the next language was chosen.
+        ears.tongue = .de
+        ears.pretendCall()
+        ears.tongue = .fr
+        #expect(ears.beginBatch())
+        ears.capture([Float](repeating: 0.2, count: 4000), age: ears.age)
+        await ears.flush()
+        #expect(events.log == ["de", "fr", "de"])
+        await ears.stop()
+    }
+
+    @Test(arguments: [160, 320, 341, 342, 371, 372, 512, 1024, 1600], [350, 400])
+    func aPauseBeforeStopDoesNotDependOnTheTapPacket(_ packet: Int, _ pauseMS: Int) async {
+        let events = Events()
+        let ears = Ears(recognize: { samples, _, _ in
+            // Distinct synthetic levels stand for two spoken segments.
+            if samples.contains(0.2) { return samples.contains(0.3) ? "draft stop" : "draft" }
+            return "stop"
+        })
+        ears.serverHeard = { phrase, _ in
+            events.add(phrase.stops(.en, dictating: true) ? "cancel" : phrase.latest)
+        }
+        ears.configureSpeechServer(SpeechServerConfig(enabled: true), key: "")
+        #expect(ears.beginBatch())
+        let pcm = [Float](repeating: 0.2, count: 3200) + [Float](repeating: 0, count: pauseMS * 16)
+            + [Float](repeating: 0.3, count: 3200)
+        for start in stride(from: 0, to: pcm.count, by: packet) {
+            ears.capture(Array(pcm[start..<min(start + packet, pcm.count)]), age: ears.age)
+        }
+        await ears.flush()
+        #expect(events.log == (pauseMS == 400 ? ["draft", "cancel"] : ["draft stop"]))
+    }
+
+    @Test func sparseImpulsesCannotInflateToTheMinimumVoicedDuration() async {
+        let ears = Ears(recognize: { _, _, _ in Issue.record("Uploaded impulses"); return "" },
+                        local: { _ in Issue.record("Recognized impulses"); return "" })
+        ears.configureSpeechServer(SpeechServerConfig(enabled: true), key: "")
+        #expect(ears.beginBatch())
+        let pulse = [Float](repeating: 0.2, count: 160) + [Float](repeating: 0, count: 864)
+        for _ in 0..<3 { ears.capture(pulse, age: ears.age) }
+        ears.capture([Float](repeating: 0, count: 7000), age: ears.age)
+        await ears.flush()
+        #expect(!ears.transcribing && ears.latest == nil)
+    }
+
+    @Test func resampleForServerUsesAntiAliased16kMonoConversion() throws {
+        let format48k = try #require(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: false))
+        let count = 4800 // 100 ms
+        func makeTone(hz: Float) throws -> AVAudioPCMBuffer {
+            let buf = try #require(AVAudioPCMBuffer(pcmFormat: format48k, frameCapacity: AVAudioFrameCount(count)))
+            buf.frameLength = AVAudioFrameCount(count)
+            let data = try #require(buf.floatChannelData)
+            for i in 0..<count {
+                let sample = sin(2.0 * Float.pi * hz * Float(i) / 48_000.0) * 0.5
+                data[0][i] = sample
+                data[1][i] = 0.0
+            }
+            return buf
+        }
+
+        var conv1: AVAudioConverter?
+        var single1: AVAudioConverter?
+        let firstSpeech = try #require(Ears.resampleForServer(try makeTone(hz: 1_000), converter: &conv1, single: &single1))
+        let secondSpeech = try #require(Ears.resampleForServer(try makeTone(hz: 1_000), converter: &conv1, single: &single1))
+
+        var conv2: AVAudioConverter?
+        var single2: AVAudioConverter?
+        let firstHigh = try #require(Ears.resampleForServer(try makeTone(hz: 12_000), converter: &conv2, single: &single2))
+        let secondHigh = try #require(Ears.resampleForServer(try makeTone(hz: 12_000), converter: &conv2, single: &single2))
+
+        #expect((firstSpeech.count + secondSpeech.count) >= 2900 && (1580...1632).contains(secondSpeech.count))
+        #expect((firstHigh.count + secondHigh.count) >= 2900 && (1580...1632).contains(secondHigh.count))
+        let speechRMS = vDSP.rootMeanSquare(secondSpeech)
+        let highRMS = vDSP.rootMeanSquare(secondHigh)
+        #expect(speechRMS > 0.25)
+        #expect(highRMS < speechRMS * 0.10)
+    }
+
+    @Test func sustainedSpeechDoesNotBecomeRoomNoise() throws {
+        let buffer = ServerSpeechBuffer(tailPadSeconds: 0.25)
+        let voice = [Float](repeating: 0.06, count: 320) // 20 ms at 16 kHz
+        let quiet = [Float](repeating: 0.004, count: 320)
+        #expect(buffer.append(quiet) == nil)
+        for _ in 0..<250 { try #require(buffer.append(voice) == nil) } // five seconds, uninterrupted
+        for _ in 0..<18 { #expect(buffer.append(quiet) == nil) }
+        let utterance = try #require(buffer.append(quiet)) // 380 ms of silence
+        #expect(utterance.count == quiet.count + 250 * voice.count + 4000)
+        #expect(!buffer.hasSpeech)
+
+        let softer = [Float](repeating: 0.02, count: 320)
+        for _ in 0..<10 { #expect(buffer.append(softer) == nil) }
+        #expect(buffer.flush()?.count == 10 * softer.count)
+    }
+
+    @Test func speechBufferAdaptsToNoiseFloorRejectsImpulsesAndTrimsTailPad() {
+        // 1. Adaptive noise floor: quiet baseline followed by 0.05 RMS floor prevents 0.06 RMS from triggering.
+        let adaptive = ServerSpeechBuffer(
+            speechThreshold: 0.04,
+            silenceSeconds: 0.2,
+            preRollSeconds: 0.05,
+            minSpeechSeconds: 0.05,
+            maxUtteranceSeconds: 5.0,
+            adaptiveNoiseFloor: true,
+            noiseMultiplier: 2.2,
+            tailPadSeconds: 0.1
+        )
+        let noise03 = [Float](repeating: 0.03, count: 1600) // < 0.04, establishes noise floor ~0.03 -> threshold ~0.066
+        for _ in 0..<10 { #expect(adaptive.append(noise03) == nil) }
+        let music05 = [Float](repeating: 0.05, count: 1600) // above 0.04 static, below ~0.066 adapted
+        #expect(adaptive.append(music05) == nil)
+        #expect(!adaptive.hasSpeech)
+
+        // Real speech at 0.25 triggers and flushes once signal drops back to noise floor; tail is trimmed to 0.1s (1600 samples).
+        let speech = [Float](repeating: 0.25, count: 1600)
+        #expect(adaptive.append(speech) == nil)
+        #expect(adaptive.hasSpeech)
+        #expect(adaptive.append(music05) == nil) // 100 ms quiet
+        let flushed = adaptive.append(music05)  // 200 ms quiet >= silenceSeconds -> flushes with 100 ms tail pad
+        #expect(flushed != nil)
+        #expect((flushed?.count ?? 0) == 800 + 1600 + 1600) // 0.05s preRoll + 0.1s speech + 0.1s tailPad
+
+        // 2. Impulse gate: 20 ms loud impulse + 200 ms silence has < minSpeechSeconds (50 ms) voiced audio -> nil.
+        let impulse = [Float](repeating: 0.25, count: 320) // 20 ms
+        #expect(adaptive.append(impulse) == nil)
+        #expect(adaptive.append(music05) == nil)
+        #expect(adaptive.append(music05) == nil)
+    }
+
+    @Test func resetKeepsLearnedIdleNoiseFloor() {
+        let buffer = ServerSpeechBuffer(
+            speechThreshold: 0.04,
+            silenceSeconds: 0.2,
+            preRollSeconds: 0.05,
+            minSpeechSeconds: 0.05,
+            maxUtteranceSeconds: 5.0,
+            adaptiveNoiseFloor: true,
+            noiseMultiplier: 2.2
+        )
+        let room = [Float](repeating: 0.03, count: 1600)
+        for _ in 0..<5 { #expect(buffer.append(room) == nil) }
+        let belowAdapted = [Float](repeating: 0.05, count: 1600)
+        #expect(buffer.append(belowAdapted) == nil)
+        #expect(!buffer.hasSpeech)
+        buffer.reset()
+        #expect(buffer.append(belowAdapted) == nil)
+        #expect(!buffer.hasSpeech)
+        buffer.reset(keepingNoiseFloor: false)
+        #expect(buffer.append(belowAdapted) == nil)
+        #expect(buffer.hasSpeech)
     }
 }

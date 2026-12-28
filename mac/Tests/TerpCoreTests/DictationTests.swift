@@ -242,9 +242,44 @@ private struct Paper {
         let (p, b) = pilot(Desk(s), answers); then(s)
         return (await p.run(said, marked: old), s, b, p)
     }
+    @Test(arguments: ["before", "during", "unreadable", "same"])
+    func heldRewriteStaysOnTheSelectedOccurrence(_ move: String) async throws {
+        let s = Fake(form), b = Script([Self.good])
+        let n = Self.mail.utf16.count
+        let second = NSRange(location: n + 1, length: n)
+        s.at = 1; s.selection = Self.mail; s.rows[0].value = Self.mail + " " + Self.mail
+        s.textRange = NSRange(location: 0, length: n)
+        let target = try #require(Dictation.Target(s))
+        let p = Pilot(desktop: Desk(s), services: nil, planner: { b }, thinker: { _ in
+            if move == "during" { s.textRange = second }
+            return b
+        })
+        if move == "before" { s.textRange = second }
+        if move == "unreadable" { s.textRange = nil }
+        let result = await p.run("Shorter.", marked: Self.mail, markedTarget: target)
+        if move == "same" {
+            #expect(result?.status == .done && s.selection == Self.good)
+        } else {
+            #expect(result?.status == .fail && s.selection == Self.mail && s.did.isEmpty)
+            #expect(b.asked.count == (move == "during" ? 1 : 0))
+        }
+    }
+
+    @Test func lateRangeCannotEstablishTheOriginalSelection() async throws {
+        let s = Fake(form)
+        s.at = 1; s.selection = Self.mail
+        s.rows[0].value = Self.mail + " " + Self.mail
+        let target = try #require(Dictation.Target(s))
+        let (p, b) = pilot(Desk(s), [Self.good])
+        s.textRange = NSRange(location: Self.mail.utf16.count + 1, length: Self.mail.utf16.count)
+        let result = await p.run("Shorter.", marked: Self.mail, markedTarget: target)
+        #expect(result?.status == .fail && s.selection == Self.mail && b.asked.isEmpty && s.did.isEmpty)
+    }
+
     @Test func aHeldRewriteStaysInTheOriginalField() async throws {
         let s = Fake([Row(id: 1, kind: .field, label: "First"), Row(id: 2, kind: .field, label: "Second")])
         s.at = 1; s.selection = Self.mail; s.isBrowser = true; s.url = "https://example.org/first"
+        s.textRange = NSRange(location: 0, length: Self.mail.utf16.count)
         let target = try #require(Dictation.Target(s))
         let (p, b) = pilot(Desk(s), [Self.good])
         for (window, field, page) in [(2, 1, "first"), (1, 2, "first"), (1, 1, "second")] {
@@ -347,6 +382,7 @@ private struct Paper {
     @Test func aNamedEditorRejectsMultilineRewriteBeforeReplacement() async throws {
         let s = Fake([Row(id: 1, kind: .area, label: "Code editor")])
         s.bundle = "com.microsoft.VSCode"; s.at = 1; s.selection = Self.mail
+        s.textRange = NSRange(location: 0, length: Self.mail.utf16.count)
         let target = try #require(Dictation.Target(s))
         #expect(target.allowsRewrite)
         let multiline = Self.good.replacingOccurrences(of: "? ", with: "?\n")

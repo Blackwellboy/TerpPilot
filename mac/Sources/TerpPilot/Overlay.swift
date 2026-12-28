@@ -150,7 +150,7 @@ struct Glass: View {
             }
             if let item = overlay.readout, item.origin == origin {
                 VStack(spacing: 5) {
-                    Text("\(item.count.place.capitalized) · Visible items")
+                    Text(ui("\(item.count.place.capitalized) · Visible items", "\(item.count.place.capitalized) · Éléments visibles"))
                         .font(.system(size: 15, weight: .medium)).foregroundStyle(Look.lime)
                     Text(item.count.totals)
                         .font(.system(size: 32, weight: .semibold, design: .rounded)).monospacedDigit()

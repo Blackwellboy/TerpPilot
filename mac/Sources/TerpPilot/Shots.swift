@@ -181,7 +181,7 @@ import TerpCore
         var sent = [String](), here = [String](), edges = [Bool]()
         var ends = [(Bool) -> Void](), tasks = [Task<Void, Never>]()
         voice.changed = { edges.append($0) }
-        voice.localForTest = { here.append($0) }
+        voice.localForTest = { text, _ in here.append(text) }
         voice.playbackForTest = { text, address, key, done in
             sent.append("\(address) \(key) \(text)")
             ends.append(done)
@@ -235,11 +235,72 @@ import TerpCore
         check("a current failure falls back in order and unmutes once",
               here.suffix(2) == ["reply", "continued"] && edges.suffix(2) == [true, false] && sent.count == 7)
 
+        // Mid-reply offline drop: sentence 1 finishes on a local Kokoro server,
+        // sentence 2 drops offline with sentence 3 queued. Only the unfinished
+        // sentences fall back to Mac in order, new replies stay on Mac during
+        // the 20-second cooldown, and remote speech resumes once cooldown ends.
+        let kokoro = Voice()
+        let droppedAt = Date(timeIntervalSinceReferenceDate: 1_000)
+        var clock = droppedAt
+        var kSent: [String] = [], kLocal: [String] = [], kEdges: [Bool] = []
+        var kEnds: [(Bool) -> Void] = []
+        kokoro.nowForTest = { clock }
+        kokoro.changed = { kEdges.append($0) }
+        kokoro.localForTest = { text, _ in kLocal.append(text) }
+        kokoro.playbackForTest = { text, address, _, done in
+            kSent.append("\(address) \(text)")
+            kEnds.append(done)
+            return Task { @MainActor in }
+        }
+        let kokoroAddr = "http://127.0.0.1:8880/v1"
+        kokoro.configureSpeechServer(
+            SpeechServerConfig(ttsEnabled: true, ttsAddress: kokoroAddr, ttsModel: "kokoro", ttsVoice: "bf_lily"),
+            key: ""
+        )
+        kokoro.say("First sentence.", voice: "", .en)
+        kokoro.say("Second sentence.", voice: "", .en)
+        kokoro.say("Third sentence.", voice: "", .en)
+        kEnds.first?(true)
+        check("mid-reply advances to the next sentence after sentence 1 succeeds",
+              kSent == ["\(kokoroAddr) First sentence.", "\(kokoroAddr) Second sentence."]
+              && kLocal.isEmpty && kEdges == [true])
+        kEnds.last?(false)
+        check("dropping offline mid-reply finishes remaining sentences on Mac without repeating sentence 1",
+              kLocal == ["Second sentence.", "Third sentence."] && kSent.count == 2 && kEdges == [true, false])
+        clock = droppedAt.addingTimeInterval(19.999)
+        kokoro.say("Fourth sentence.", voice: "", .en)
+        check("replies just before 20 seconds go straight to Mac without hitting the offline server",
+              kLocal == ["Second sentence.", "Third sentence.", "Fourth sentence."] && kSent.count == 2)
+        clock = droppedAt.addingTimeInterval(20)
+        kokoro.say("Fifth sentence.", voice: "", .en)
+        kEnds.last?(true)
+        check("remote speech resumes exactly 20 seconds after the failure",
+              kSent == ["\(kokoroAddr) First sentence.", "\(kokoroAddr) Second sentence.", "\(kokoroAddr) Fifth sentence."]
+              && kLocal.count == 3 && kEdges == [true, false, true, false])
+
+        let notices = Voice()
+        var readings = [(String, Tongue)]()
+        notices.localForTest = { readings.append(($0, $1)) }
+        let staleNotice = notices.replyID
+        notices.stopReplies()
+        let activeNotice = notices.replyID
+        notices.sayNotices([.init(text: "Reminder: walk", language: .en, reply: activeNotice)], voice: "", speed: 1)
+        check("an immediate reminder keeps its English voice", readings.count == 1 && readings[0].0 == "Reminder: walk" && readings[0].1 == .en)
+        readings.removeAll()
+        notices.sayNotices([.init(text: "Reminder: walk", language: .en, reply: activeNotice),
+                            .init(text: "withdrawn", language: .fr, reply: staleNotice),
+                            .init(text: "Votre minuteur est terminé", language: .fr, reply: activeNotice),
+                            .init(text: "silent", language: .en, reply: nil),
+                            .init(text: "Helper finished", language: .en, reply: activeNotice)], voice: "", speed: 1)
+        check("delayed notices keep their own voices and skip muted or withdrawn replies",
+              readings.map { $0.0 } == ["Reminder: walk", "Votre minuteur est terminé", "Helper finished"]
+                && readings.map { $0.1 } == [.en, .fr, .en])
+
         // Wake results can wait upstream of the player. Deliver a late
         // callback both ways, directly and while a follow-up is still live.
         let pending = Voice()
         var delivered: [String] = []
-        pending.localForTest = { delivered.append("local " + $0) }
+        pending.localForTest = { text, _ in delivered.append("local " + text) }
         var complete: ((Bool) -> Void)?
         pending.playbackForTest = { text, address, _, done in
             complete = done
@@ -256,8 +317,8 @@ import TerpCore
             let late = result("delayed", captured, held: true)
             _ = result("direct", captured, held: false)
             let drained = pending.wakeReplies.take(call: 7, listening: false)
-            let notices = pending.currentNotices([("old", captured), ("fresh", pending.replyID)])
-            check(label, queued != nil && late == nil && drained.isEmpty && delivered.isEmpty && notices == "fresh")
+            pending.sayNotices([.init(text: "old", language: .fr, reply: captured)], voice: "", speed: 1)
+            check(label, queued != nil && late == nil && drained.isEmpty && delivered.isEmpty)
         }
         revoked("enabling server speech cannot forward a deferred Apple reply") {
             pending.configureSpeechServer(first, key: "one")
@@ -470,7 +531,7 @@ import TerpCore
                 a.prefs.ready = true; a.prefs.speaks = true; a.prefs.buttonApprovals = false
                 let voice = a.demoVoice
                 var spoken = [String]()
-                voice.localForTest = { spoken.append("Mac " + $0) }
+                voice.localForTest = { text, _ in spoken.append("Mac " + text) }
                 voice.playbackForTest = { text, _, _, _ in
                     spoken.append("server " + text)
                     return Task { @MainActor in }
@@ -810,6 +871,24 @@ import TerpCore
                 let accepted = await pending
                 check("approval result for \(route)", accepted == (route == "default" || route == "click"))
             }
+            // Releasing a press must not turn a final prefix into a click.
+            // No microphone or action. The answer goes to the real continuation.
+            t.prefs.buttonApprovals = false
+            for correction in ["Yes, cancel that", "Yeah, no.", ""] {
+                t.pretend(.listening, open: true, "")
+                async let pending = t.pretendAsk("Send: “Hi”")
+                await wait(1) { t.phase == .holding }
+                t.demoHear("Yes")
+                t.demoCommit(finishing: true)
+                let held = t.phase == .holding
+                if held, !correction.isEmpty { t.demoHear(correction) }
+                if held { t.demoPause() }
+                let resolved = t.phase != .holding
+                if !resolved { t.reply(false) }
+                let accepted = await pending
+                check("release waits for a settled answer (\(correction))",
+                      held && resolved && accepted == correction.isEmpty && t.waiting.isEmpty)
+            }
             // Exercise the approval timer itself. A refusal that starts a new
             // job with the same words is not a successful interruption.
             for route in ["voice", "buttons", "typed", "revised"] {
@@ -1143,6 +1222,13 @@ import TerpCore
             check("the dictation shortcut is ours", !t.penTaken && t.penName == "⌃⌥D")
             let malformed = try? JSONDecoder().decode(Preferences.self, from: Data(#"{"penShortcut":"invalid","buttonApprovals":true}"#.utf8))
             check("a malformed shortcut never silently claims a key or resets manual approval", malformed?.penShortcut == -1 && malformed?.buttonApprovals == true)
+            for value in ["null", #""invalid""#, "false", "1.25"] {
+                let saved = #"{"shortcut":\#(value),"buttonApprovals":true}"#
+                let prefs = try? JSONDecoder().decode(Preferences.self, from: Data(saved.utf8))
+                check("a damaged talk shortcut stays unavailable (\(value))", prefs?.shortcut == -1 && prefs?.buttonApprovals == true)
+            }
+            let legacy = try? JSONDecoder().decode(Preferences.self, from: Data("{}".utf8))
+            check("no shortcut preference keeps the default", legacy?.shortcut == 0)
             t.prefs.penShortcut = 1
             check("switching the dictation shortcut rebinds it", !t.penTaken && t.penName == "⌃⌥E")
             t.prefs.penShortcut = 0

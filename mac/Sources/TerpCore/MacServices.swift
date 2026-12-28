@@ -5,14 +5,15 @@ import os
 
 /// Sound, windows, timers, memory, routines and files. Everything is read back before it counts as done.
 public final class MacServices: Services, @unchecked Sendable {
-    private var _alarms: [Alarm], _notes: [String], _routines: [Routine]
+    private var _alarms: [Alarm], _notes: [String], _routines: [Routine], _tongue: Tongue = .en
     // The window looks at these while a job changes them.
     public private(set) var alarms: [Alarm] { get { lock.withLock { _alarms } } set { lock.withLock { _alarms = newValue } } }
     public private(set) var notes: [String] { get { lock.withLock { _notes } } set { lock.withLock { _notes = newValue } } }
     public private(set) var routines: [Routine] { get { lock.withLock { _routines } } set { lock.withLock { _routines = newValue } } }
+    public var tongue: Tongue { get { lock.withLock { _tongue } } set { lock.withLock { _tongue = newValue } } }
     public var changed: () -> Void = {}
-    /// The user had things forgotten: since then, or all of it. Whoever else holds some of it drops it now.
-    public var erased: (Date?) -> Void = { _ in }
+    /// Whoever else holds the forgotten data drops it now.
+    public var erased: (Helpers.Removal) -> Void = { _ in }
     /// Where "undo" is kept.
     public var keep: (@escaping () throws -> Void) -> Void = { _ in }
     /// Asked while a command runs.
@@ -25,6 +26,7 @@ public final class MacServices: Services, @unchecked Sendable {
 
     /// `practice`: nothing outside of this program is touched.
     public init(store: Store, practice: Bool = false) {
+        let store = store.editor()
         self.store = store; self.practice = practice; closed = Closed(store.load("private", []))
         _alarms = store.load("timers", []); _notes = store.load("memory", []); _routines = store.load("routines", [])
     }
@@ -35,7 +37,9 @@ public final class MacServices: Services, @unchecked Sendable {
         var s = "Now: \(f.string(from: Date()))."
         if let v = Self.volume() { s += " Volume: \(v)." }
         if !alarms.isEmpty { s += "\nTimers: " + alarms.map { "\($0.what.isEmpty ? "timer" : $0.what.json) in \(max(1, Int($0.at.timeIntervalSinceNow / 60))) min" }.joined(separator: ", ") }
-        if !notes.isEmpty { s += "\nWhat you know about the user: " + notes.map(\.json).joined(separator: ", ") }
+        // Old notes stay available for inspection and deletion on this Mac.
+        let shared = notes.filter { !Reflexes.secretNote($0) }
+        if !shared.isEmpty { s += "\nWhat you know about the user: " + shared.map(\.json).joined(separator: ", ") }
         if !routines.isEmpty { s += "\nRoutines: " + routines.map(\.name.json).joined(separator: ", ") }
         let m = moment(nil)
         for f in Knacks.all.map({ $0.facts(m) }) where !f.isEmpty { s += "\n" + f }
@@ -45,7 +49,7 @@ public final class MacServices: Services, @unchecked Sendable {
     public func ready(_ step: Step, _ screen: Screen?, heard: Bool) throws -> Step { try Knacks.of(step.act)?.ready(step, moment(screen), heard: heard) ?? step }
     public func serve(_ step: Step, _ screen: Screen?) throws -> String {
         let back = try carry(step, screen)
-        if ["timer", "remember", "forget", "routine", "private"].contains(step.act), lock.withLock({ unsaved }) { throw Trouble("that could not be saved on this Mac. Is the disk full?") }
+        if ["timer", "routine", "private"].contains(step.act), lock.withLock({ unsaved }) { throw Trouble("that could not be saved on this Mac. Is the disk full?") }
         return back
     }
     private func carry(_ step: Step, _ screen: Screen?) throws -> String {
@@ -55,14 +59,24 @@ public final class MacServices: Services, @unchecked Sendable {
         case "remember":
             let n = (step.string("note") ?? "").flat
             guard !n.isEmpty else { throw Trouble("there is nothing to remember") }
-            let note = String(n.prefix(400)), fresh = !notes.contains(note)
-            lock.withLock { if fresh { notes.append(String(n.prefix(400))); if notes.count > 200 { notes.removeFirst() } } }
-            save(); if fresh { keep { [weak self] in self?.remove(note: note) } }
+            guard !Reflexes.secretNote(n) else { throw Trouble("use a password manager for credentials") }
+            let note = String(n.prefix(400))
+            let fresh = try editNotes { list in
+                guard !list.contains(note) else { return false }
+                list.append(note)
+                if list.count > 200 { list.removeFirst() }
+                return true
+            }
+            if fresh { keep { [weak self] in try self?.editNotes { $0.removeAll { $0 == note } } } }
             return ""
         case "forget":
             let n = (step.string("note") ?? "").flat
-            guard let was = notes.first(where: { $0.lowercased() == n.lowercased() }) else { throw Trouble("there is no note \(n.json)") }
-            remove(note: was); keep { [weak self] in self?.lock.withLock { self?.notes.append(was) }; self?.save() }
+            let was = try editNotes { list in
+                guard let was = list.first(where: { $0.lowercased() == n.lowercased() }) else { throw Trouble("there is no note \(n.json)") }
+                list.removeAll { $0 == was }
+                return was
+            }
+            keep { [weak self] in try self?.editNotes { if !$0.contains(was) { $0.append(was) } } }
             return ""
         case "routine":
             let name = Words.joined(step.string("name") ?? ""), goals = step.strings("goals").map(\.flat).filter { !$0.isEmpty }
@@ -80,11 +94,11 @@ public final class MacServices: Services, @unchecked Sendable {
         }
     }
     private func moment(_ s: Screen?) -> Moment {
-        Moment(screen: s, store: store, practice: practice, isPrivate: { [weak self] n in self?.isPrivate(n, nil) == true }, stopped: { [weak self] in self?.stopped() ?? true }, keep: { [weak self] back in self?.keep(back) }, erase: { [weak self] since, work in if let self { try self.erase(since, work) } else { throw Halt() } })
+        Moment(screen: s, store: store, practice: practice, isPrivate: { [weak self] n in self?.isPrivate(n, nil) == true }, stopped: { [weak self] in self?.stopped() ?? true }, keep: { [weak self] back in self?.keep(back) }, erase: { [weak self] since, work in if let self { try self.erase(since, work) } else { throw Halt() } }, tongue: tongue)
     }
-    private func erase(_ since: Date?, _ work: () throws -> Void) throws {
+    private func erase(_ scope: Helpers.Removal, _ work: () throws -> Void) throws {
         // Behind the lock, or a timer that rings meanwhile would write the old lists once more. Read again also if it broke off.
-        defer { changed(); erased(since) }
+        defer { changed(); erased(scope) }
         try lock.withLock {
             defer { _alarms = store.load("timers", []); _notes = store.load("memory", []); _routines = store.load("routines", []) }
             try work()
@@ -95,11 +109,30 @@ public final class MacServices: Services, @unchecked Sendable {
 
     /// The last thing could not be written, for instance on a full disk.
     public private(set) var unsaved = false
-    private func save() { lock.withLock { let ok = [store.save("timers", alarms), store.save("memory", notes), store.save("routines", routines), store.save("private", closed.all)]; unsaved = ok.contains(false) }; changed() }
+    private func save() { lock.withLock { let ok = [store.save("timers", alarms), store.save("routines", routines), store.save("private", closed.all)]; unsaved = ok.contains(false) }; changed() }
+
+    /// Reapply only this edit to the latest notes. A failed write never
+    /// publishes an in-memory change or registers an undo for it.
+    private func editNotes<T>(_ change: (inout [String]) throws -> T) throws -> T {
+        let result = try lock.withLock {
+            var list = store.load("memory", [String]())
+            let result = try change(&list)
+            guard store.save("memory", list) else {
+                throw Trouble("I couldn't save that note. Check the file and try again.")
+            }
+            _notes = list
+            return result
+        }
+        changed()
+        return result
+    }
 
     public func put(_ r: Routine) { lock.withLock { if let i = routines.firstIndex(where: { $0.id == r.id || $0.name == r.name }) { routines[i] = r } else { routines.append(r) } }; save() }
     public func remove(routine: UUID) { lock.withLock { routines.removeAll { $0.id == routine } }; save() }
-    public func remove(note: String) { lock.withLock { notes.removeAll { $0 == note } }; save() }
+    @discardableResult public func remove(note: String) -> Bool {
+        do { try editNotes { $0.removeAll { $0 == note } }; return true }
+        catch { return false }
+    }
     public func remove(alarm: UUID) { lock.withLock { alarms.removeAll { $0.id == alarm } }; save() }
     /// The timers that are due now. They are taken off the list.
     public func due() -> [Alarm] {
@@ -291,6 +324,11 @@ public final class MacServices: Services, @unchecked Sendable {
     private static let inBrowser: [String: String] = ["back": "cmd+[", "forward": "cmd+]", "reload": "cmd+r"]
     private static let inTabs: [String: String] = ["close tab": "cmd+w", "new tab": "cmd+t", "next tab": "ctrl+tab", "previous tab": "ctrl+shift+tab"]
 
+    static func targetsWindow(_ step: Step) -> Bool {
+        guard step.act == "pc", let action = step.string("act")?.lowercased() else { return false }
+        return windowed.contains(action) || inBrowser[action] != nil || inTabs[action] != nil
+    }
+
     private func pc(_ step: Step, _ s: Screen?) throws -> String {
         let act = (step.string("act") ?? "").lowercased()
         if practice, !Self.windowed.contains(act) { throw Trouble("\(act) is not available here") }
@@ -334,7 +372,7 @@ public final class MacServices: Services, @unchecked Sendable {
         case "play", "pause":
             if let why = Self.leftAlone(act, Self.sounding()) {
                 if act == "play" { throw Trouble(why) }         // it does not play, so what was to come after it waits
-                return why.capital + "."
+                return tongue == .de && act == "pause" ? "Es läuft gerade nichts." : why.capital + "."
             }
             Self.media(16)
         case "next": Self.media(17)
@@ -363,7 +401,7 @@ public final class MacServices: Services, @unchecked Sendable {
             for _ in 0..<200 where p.isRunning { Thread.sleep(forTimeInterval: 0.05) }
             if p.isRunning { p.terminate() }
             guard FileManager.default.fileExists(atPath: file.path) else { throw Trouble("the screenshot was not saved") }
-            return "The screenshot is on the desktop."
+            return tongue == .de ? "Der Screenshot liegt auf dem Schreibtisch." : "The screenshot is on the desktop."
         case "lock":
             for down in [true, false] { let e = CGEvent(keyboardEventSource: nil, virtualKey: Keys.code("q") ?? 12, keyDown: down); e?.flags = [.maskCommand, .maskControl]; e?.post(tap: .cghidEventTap) }
         default: throw Trouble("I don't know how to do \(act.json)")

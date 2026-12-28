@@ -3,7 +3,7 @@ import SwiftUI
 import TerpCore
 
 /// The bar, at the bottom of the screen or where the user dragged it. What it is for: to know at a glance that you are heard and what is being done, while your eyes
-/// are on something else. One dark pill, two lines of words at most, nothing on it blinks. Buttons come only when the mouse does.
+/// are on something else. Keep the status short and the full approval question scrollable.
 struct CapsuleBar: View {
     var terp: Assistant
     var place: (CGRect) -> Void = { _ in }
@@ -32,8 +32,8 @@ struct CapsuleBar: View {
     private var tiny: Bool { !near && !terp.typing && !asking && terp.phase == .listening && terp.line.isEmpty && !terp.undoable }
     /// Only there to show that the microphone is open for the phrase.
     private var calm: Bool { terp.awaits && !near && terp.phase == .asleep && terp.line.isEmpty }
-    private var words: String { terp.line.isEmpty ? (terp.open ? terp.ui(terp.muted ? "Muted" : "Listening") : terp.awaits ? "Say “\(Wake.phrase)”" : "Terp") : terp.line }
-    private var width: CGFloat { tiny ? 60 : asking || terp.typing || terp.busy ? 420 : 420 }
+    private var words: String { terp.line.isEmpty ? (terp.open ? terp.ui(terp.muted ? "Muted" : "Listening") : terp.awaits ? ui("Say “\(Wake.phrase)”", "Dites « \(Wake.phrase) »") : "Terp") : terp.line }
+    private var width: CGFloat { tiny ? 60 : 420 }
 
     private var top: Bool { terp.prefs.spot?.top ?? false }
     private var side: HorizontalAlignment { switch terp.prefs.spot?.side ?? 0 { case -1: .leading; case 1: .trailing; default: .center } }
@@ -51,17 +51,19 @@ struct CapsuleBar: View {
     }
 
     private var pill: some View {
-        VStack(spacing: 0) {
-            if near && !asking && !top { tools.padding(.top, 9).transition(still ? .opacity : .opacity.combined(with: .move(edge: .bottom))) }
-            row
-            if asking { question.transition(.opacity) }
-            if near && !asking && top { tools.padding(.bottom, 9).transition(still ? .opacity : .opacity.combined(with: .move(edge: .top))) }          // the row stays under the mouse
+        let radius: CGFloat = tiny ? 22 : 28
+        return BarSize(limit: width, compact: !asking && !terp.typing) {
+            VStack(spacing: 0) {
+                if near && !asking && !top { tools.padding(.top, 9).transition(still ? .opacity : .opacity.combined(with: .move(edge: .bottom))) }
+                row
+                if asking { question.transition(.opacity) }
+                if near && !asking && top { tools.padding(.bottom, 9).transition(still ? .opacity : .opacity.combined(with: .move(edge: .top))) }          // the row stays under the mouse
+            }
         }
-        .frame(maxWidth: tiny ? 60 : 420)
-        .fixedSize(horizontal: !asking && !terp.typing, vertical: true)
-        .background(Look.solid.opacity(0.8), in: .rect(cornerRadius: tiny ? 22 : 28))
-        .modifier(Pane(radius: tiny ? 22 : 28))
-        .overlay(RoundedRectangle(cornerRadius: tiny ? 22 : 28).strokeBorder(asking ? Look.amber : Look.hair, lineWidth: asking ? 1.5 : 1))
+        .clipShape(.rect(cornerRadius: radius))
+        .background(Look.solid.opacity(0.8), in: .rect(cornerRadius: radius))
+        .modifier(Pane(radius: radius))
+        .overlay(RoundedRectangle(cornerRadius: radius).strokeBorder(asking ? Look.amber : Look.hair, lineWidth: asking ? 1.5 : 1))
         .shadow(color: .black.opacity(0.35), radius: 18, y: 9)
         .animation(Look.ease, value: tiny).animation(Look.ease, value: asking).animation(Look.ease, value: terp.typing).animation(Look.ease, value: terp.phase).animation(Look.ease, value: words)
         .accessibilityElement(children: .contain).accessibilityLabel("TerpPilot")
@@ -70,8 +72,10 @@ struct CapsuleBar: View {
     }
 
     private var row: some View {
-        HStack(spacing: 12) {
+        let multiline = !tiny && !box && (words.count > 44 || words.contains("\n") || !terp.sub.isEmpty || terp.failed)
+        return HStack(alignment: multiline ? .top : .center, spacing: 12) {
             Mark(mood: terp.mood, levels: terp.levels, speaking: terp.speaking)
+                .padding(.top, multiline ? 2 : 0)
             if !tiny {
                 if box {
                     VStack(alignment: .leading, spacing: 1) {
@@ -81,21 +85,34 @@ struct CapsuleBar: View {
                         if let hint = terp.draftHint { Text(hint).font(.system(size: 13)).foregroundStyle(Look.dim).lineLimit(2) }
                     }
                 } else {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(words).font(.system(size: 15, weight: terp.yours || terp.busy ? .medium : .regular)).lineLimit(near ? 6 : terp.sub.isEmpty ? 2 : 1).truncationMode(terp.yours || !terp.streamed.isEmpty ? .head : .tail)
-                            .foregroundStyle(terp.line.isEmpty ? Look.dim : Look.ink).fixedSize(horizontal: false, vertical: true)
-                        if !terp.sub.isEmpty { Text(terp.sub).font(.system(size: 13)).foregroundStyle(Look.dim).lineLimit(near ? 3 : 1) }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(words).font(.system(size: 15, weight: terp.yours || terp.busy ? .medium : .regular))
+                            // Leave room for the scroll hint and both approval buttons.
+                            .lineLimit(asking ? 1 : (terp.failed || near ? 3 : terp.sub.isEmpty ? 2 : 1))
+                            .truncationMode(terp.yours || !terp.streamed.isEmpty ? .head : .tail)
+                            .foregroundStyle(terp.line.isEmpty ? Look.dim : Look.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !terp.sub.isEmpty {
+                            Text(terp.sub).font(.system(size: 13)).foregroundStyle(Look.dim)
+                                .lineLimit(asking || near ? 2 : 1)
+                                .truncationMode(.tail)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
-                    .accessibilityElement(children: .combine).accessibilityAddTraits(.updatesFrequently)
+                    .clipped()
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(Text(verbatim: terp.sub.isEmpty ? words : words + "\n" + terp.sub))
+                    .accessibilityAddTraits(.updatesFrequently)
                     Spacer(minLength: 0)
-                    if terp.phase == .working { Clock(since: terp.since) } else if !terp.took.isEmpty && !asking { Text(terp.took).modifier(Small()) }
+                    if terp.phase == .working { Clock(since: terp.since).padding(.top, multiline ? 4 : 0) } else if !terp.took.isEmpty && !asking { Text(terp.took).modifier(Small()).padding(.top, multiline ? 4 : 0) }
                 }
-                if terp.undoable && !terp.busy && !terp.typing { Button("Undo") { terp.undo() }.buttonStyle(Pill()).transition(.opacity) }
-                if terp.phase == .working || terp.speaking && !asking || terp.overlay.readout != nil && !terp.typing && !asking { Button("Stop") { terp.stop() }.buttonStyle(Pill()) }
-                else if terp.typing && !asking { Button(foreign ? "Send ⌘↩" : "Send", action: send).buttonStyle(Pill(kind: .main)).keyboardShortcut(foreign ? KeyboardShortcut(.return, modifiers: .command) : nil).disabled(text.trimmingCharacters(in: .whitespaces).isEmpty) }
-                else if !terp.open && !asking && !calm && terp.phase != .opening { Button("Talk") { terp.call() }.buttonStyle(Pill(kind: .main)) }
+                if terp.undoable && !terp.busy && !terp.typing { Button(ui("Undo", "Annuler")) { terp.undo() }.buttonStyle(Pill()).transition(.opacity) }
+                if terp.phase == .working || terp.speaking && !asking || terp.overlay.readout != nil && !terp.typing && !asking { Button(ui("Stop", "Arrêter")) { terp.stop() }.buttonStyle(Pill()) }
+                else if terp.typing && !asking { Button(foreign ? ui("Send ⌘↩", "Envoyer ⌘↩") : ui("Send", "Envoyer"), action: send).buttonStyle(Pill(kind: .main)).keyboardShortcut(foreign ? KeyboardShortcut(.return, modifiers: .command) : nil).disabled(text.trimmingCharacters(in: .whitespaces).isEmpty) }
+                else if !terp.open && !asking && !calm && terp.phase != .opening { Button(ui("Talk", "Parler")) { terp.call() }.buttonStyle(Pill(kind: .main)) }
             }
         }
+        .padding(.vertical, tiny ? 9 : 11)
         .padding(.leading, 16).padding(.trailing, tiny ? 16 : terp.phase == .working || terp.speaking || terp.typing || terp.undoable || !terp.open && !calm ? 10 : 20)
         .frame(minHeight: tiny ? 44 : 56)
     }
@@ -103,13 +120,13 @@ struct CapsuleBar: View {
     private var tools: some View {
         HStack(spacing: 2) {
             Spacer(minLength: 0)
-            Button { withAnimation(Look.ease) { if terp.typing { leave() } else { terp.typing = true } } } label: { Image(systemName: "keyboard") }.buttonStyle(RoundIcon(active: terp.typing)).help("Type instead").accessibilityLabel("Type instead")
-            Button { terp.show("home") } label: { Image(systemName: "macwindow") }.buttonStyle(RoundIcon()).help("Open TerpPilot").accessibilityLabel("Open TerpPilot")
+            Button { withAnimation(Look.ease) { if terp.typing { leave() } else { terp.typing = true } } } label: { Image(systemName: "keyboard") }.buttonStyle(RoundIcon(active: terp.typing)).help(ui("Type instead", "Écrire à la place")).accessibilityLabel(ui("Type instead", "Écrire à la place"))
+            Button { terp.show("home") } label: { Image(systemName: "macwindow") }.buttonStyle(RoundIcon()).help(ui("Open TerpPilot", "Ouvrir TerpPilot")).accessibilityLabel(ui("Open TerpPilot", "Ouvrir TerpPilot"))
             Button { terp.prefs.speaks.toggle() } label: { Image(systemName: terp.prefs.speaks ? "speaker.wave.2" : "speaker.slash.fill") }.buttonStyle(RoundIcon(active: !terp.prefs.speaks))
-                .help(terp.prefs.speaks ? "Stop answering out loud" : "Answer out loud").accessibilityLabel(terp.prefs.speaks ? "Stop answering out loud" : "Answer out loud")
+                .help(terp.prefs.speaks ? ui("Stop answering out loud", "Arrêter de répondre à voix haute") : ui("Answer out loud", "Répondre à voix haute")).accessibilityLabel(terp.prefs.speaks ? ui("Stop answering out loud", "Arrêter de répondre à voix haute") : ui("Answer out loud", "Répondre à voix haute"))
             if terp.open {
-                Button { terp.mute() } label: { Image(systemName: terp.muted ? "mic.slash.fill" : "mic") }.buttonStyle(RoundIcon(active: terp.muted)).help(terp.muted ? "Unmute the microphone" : "Mute the microphone").accessibilityLabel(terp.muted ? "Unmute" : "Mute")
-                Button("End") { terp.end() }.buttonStyle(Pill()).padding(.leading, 4)
+                Button { terp.mute() } label: { Image(systemName: terp.muted ? "mic.slash.fill" : "mic") }.buttonStyle(RoundIcon(active: terp.muted)).help(terp.muted ? ui("Unmute the microphone", "Réactiver le microphone") : ui("Mute the microphone", "Couper le microphone")).accessibilityLabel(terp.muted ? ui("Unmute", "Réactiver le micro") : ui("Mute", "Couper le micro"))
+                Button(ui("End", "Terminer")) { terp.end() }.buttonStyle(Pill()).padding(.leading, 4)
             }
         }
         .padding(.horizontal, 10)
@@ -120,8 +137,8 @@ struct CapsuleBar: View {
         return VStack(spacing: 10) {
             Asked(text: terp.question, tall: 210, language: terp.prefs.language).padding(.horizontal, 14).padding(.vertical, 12).background(Look.softer, in: .rect(cornerRadius: 14))
             HStack(spacing: 8) {
-                Button { terp.click(false, asked: asked) } label: { Text(terp.prefs.language == .de ? "Nein, lassen" : "No, leave it") }.buttonStyle(Pill(tall: 42, wide: true))
-                Button { terp.click(true, asked: asked) } label: { Text(terp.prefs.language == .de ? "Ja, ausführen" : "Yes, do it") }.buttonStyle(Pill(kind: .amber, tall: 42, wide: true))
+                Button { terp.click(false, asked: asked) } label: { Text(terp.prefs.language == .de ? "Nein, lassen" : ui("No, leave it", "Non, laissez")) }.buttonStyle(Pill(tall: 42, wide: true))
+                Button { terp.click(true, asked: asked) } label: { Text(terp.prefs.language == .de ? "Ja, ausführen" : ui("Yes, do it", "Oui, faites-le")) }.buttonStyle(Pill(kind: .amber, tall: 42, wide: true))
             }
         }
         .id(asked)
@@ -156,6 +173,22 @@ struct CapsuleBar: View {
         if on { box = true; writing = true; return }
         writing = false
         Task { try? await Task.sleep(for: .milliseconds(60)); if !(terp.typing && !asking) { box = false } }
+    }
+}
+
+/// Measure a compact bar again at its actual width. A single ideal-size
+/// pass misses wrapped lines and can clip the toolbar and the subtitle.
+private struct BarSize: Layout {
+    let limit: CGFloat
+    let compact: Bool
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let stack = subviews[0]
+        let width = compact ? min(limit, stack.sizeThatFits(.unspecified).width) : limit
+        return stack.sizeThatFits(ProposedViewSize(width: width, height: nil))
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
     }
 }
 

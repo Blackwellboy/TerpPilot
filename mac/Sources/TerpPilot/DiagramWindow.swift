@@ -127,12 +127,12 @@ struct DiagramView: View {
         HStack(spacing: 8) {
             Text(verbatim: model.note).font(.system(size: 12.5)).foregroundStyle(paper.dim).lineLimit(1)
             Spacer(minLength: 0)
-            Button("Smaller", systemImage: "minus") { act(.smaller) }.labelStyle(.iconOnly).keyboardShortcut("-")
-            Button("Bigger", systemImage: "plus") { act(.bigger) }.labelStyle(.iconOnly).keyboardShortcut("+")
-            Button("Copy as picture") { act(.copy) }.keyboardShortcut("c")
-            Button("Save as PDF…") { act(.save("pdf")) }.keyboardShortcut("s")
-            Button("PNG…") { act(.save("png")) }.accessibilityLabel("Save as PNG")
-            Button("Close") { act(.close) }.keyboardShortcut(.cancelAction).frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)          // Escape
+            Button(ui("Smaller", "Réduire"), systemImage: "minus") { act(.smaller) }.labelStyle(.iconOnly).keyboardShortcut("-")
+            Button(ui("Bigger", "Agrandir"), systemImage: "plus") { act(.bigger) }.labelStyle(.iconOnly).keyboardShortcut("+")
+            Button(ui("Copy as picture", "Copier comme image")) { act(.copy) }.keyboardShortcut("c")
+            Button(ui("Save as PDF…", "Enregistrer en PDF…")) { act(.save("pdf")) }.keyboardShortcut("s")
+            Button(ui("PNG…", "PNG…")) { act(.save("png")) }.accessibilityLabel(ui("Save as PNG", "Enregistrer en PNG"))
+            Button(ui("Close", "Fermer")) { act(.close) }.keyboardShortcut(.cancelAction).frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)          // Escape
         }
         .buttonStyle(DiagramButton(paper: paper))
     }
@@ -207,7 +207,7 @@ private final class DiagramPanel: NSPanel {
         let p = panel ?? Self.make(model) { [weak self] in _ = self?.take($0) }
         var mid = CGPoint(x: a.midX, y: a.midY + a.height * 0.04)
         if panel != nil { w = max(w, p.frame.width); h = max(h, p.frame.height); mid = CGPoint(x: p.frame.midX, y: p.frame.midY) }          // where the user has put it
-        p.title = d.title.isEmpty ? "Diagram" : d.title
+        p.title = d.title.isEmpty ? ui("Diagram", "Diagramme") : d.title
         p.delegate = self; p.sharingType = recorded ? .readOnly : .none
         p.setFrame(Self.fit(CGRect(x: mid.x - w / 2, y: mid.y - h / 2, width: w, height: h), a), display: true)
         panel = p
@@ -276,7 +276,7 @@ private final class DiagramPanel: NSPanel {
         board.clearContents()
         guard board.setData(png, forType: .png) else { return false }
         if let tiff = i.tiffRepresentation { board.setData(tiff, forType: .tiff) }          // for older apps
-        model.note = "Copied"
+        model.note = ui("Copied", "Copié")
         return true
     }
     private func save(_ kind: String) -> Bool {
@@ -289,7 +289,7 @@ private final class DiagramPanel: NSPanel {
         NSApp.activate()
         ask.begin { [weak self] answer in
             guard answer == .OK, let url = ask.url else { return }
-            do { try data.write(to: url, options: .atomic); self?.model.note = "Saved" } catch { self?.model.note = "Could not be saved: \(error.localizedDescription)" }
+            do { try data.write(to: url, options: .atomic); self?.model.note = ui("Saved", "Enregistré") } catch { self?.model.note = ui("Could not be saved: \(error.localizedDescription)", "Impossible d'enregistrer : \(error.localizedDescription)") }
         }
         return true
     }

@@ -44,7 +44,8 @@ public enum Reflexes {
 
     private static let thanks = Rule(#"(?: (?:please|for me|now|right now|real quick|quickly|thanks|thank you|terp ?pilot|terp))+$"#)
     /// Without the politeness, but still with where: "on this page" is no politeness.
-    static func civil(_ text: String) -> String { thanks.replace(start.replace(Words.joined(text), ""), "") }
+    static func civil(_ text: String) -> String { withoutTrailingCourtesy(start.replace(Words.joined(text), "")) }
+    static func withoutTrailingCourtesy(_ joined: String) -> String { thanks.replace(joined, "") }
 
     // Match the whole request, including where to show it. plain() would
     // strip "on the screen" and could drop a qualification such as "in Safari".
@@ -60,8 +61,8 @@ public enum Reflexes {
     /// The command without the politeness around it, and without a false start.
     public static func plain(_ text: String) -> String { shortened(text).0 }
 
-    private static func shortened(_ text: String) -> (String, String) {
-        var t = misheard.replace(Words.joined(text), "volume to ")
+    private static func shortened(_ text: String, matchingName: Bool = false) -> (String, String) {
+        var t = misheard.replace(matchingName ? Words.targetName(text) : Words.joined(text), "volume to ")
         t = start.replace(t + " ", "").trimmingCharacters(in: .whitespaces)
         let polite = thanks.replace(t, "")
         if let short = suggested.full(polite)?[1] { return (short, "") }
@@ -194,8 +195,11 @@ public enum Reflexes {
         return total
     }
     /// 90 is "1 minute 30 seconds".
-    static func lasting(_ s: Int) -> String {
-        [(s / 3600, "hour"), (s % 3600 / 60, "minute"), (s % 60, "second")].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)\($0.0 == 1 ? "" : "s")" }.joined(separator: " ")
+    static func lasting(_ s: Int, tongue: Tongue = .en) -> String {
+        if tongue == .de {
+            return [(s / 3600, "Stunde", "Stunden"), (s % 3600 / 60, "Minute", "Minuten"), (s % 60, "Sekunde", "Sekunden")].filter { $0.0 > 0 }.map { "\($0.0) \($0.0 == 1 ? $0.1 : $0.2)" }.joined(separator: " ")
+        }
+        return [(s / 3600, "hour"), (s % 3600 / 60, "minute"), (s % 60, "second")].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)\($0.0 == 1 ? "" : "s")" }.joined(separator: " ")
     }
 
     // MARK: naming a thing
@@ -244,11 +248,14 @@ public enum Reflexes {
         var wanted: Set<String> = [want, want.replacingOccurrences(of: " ", with: "")]
         for group in same where group.contains(want) { wanted.formUnion(group) }
         let able = rows.filter { ($0.kind.pressable || any && $0.kind != .other) && ($0.enabled || any) && !$0.label.isEmpty }
-        var hits = able.filter { wanted.contains(label($0)) }
-        if hits.isEmpty { hits = able.filter { lead($0) == want } }
-        if hits.isEmpty { hits = able.filter { nearly(want, label($0)) || nearly(want, lead($0)) } }
-        let strict = hits.filter { Words.joined($0.label) == want }
-        if !strict.isEmpty { hits = strict }
+        var hits = able.filter { Words.targetName($0.label) == want }
+        if hits.isEmpty && want.utf8.allSatisfy({ $0 < 128 }) {
+            // A similar spelling in another script can name a different target.
+            let eligible = able.filter { Words.joined($0.label).utf8.allSatisfy { $0 < 128 } && Words.numbersMatch(want, $0.label) }
+            hits = eligible.filter { wanted.contains(label($0)) }
+            if hits.isEmpty { hits = eligible.filter { lead($0) == want } }
+            if hits.isEmpty { hits = eligible.filter { nearly(want, label($0)) || nearly(want, lead($0)) } }
+        }
         let links = hits.filter { $0.kind == .link }
         if going && !links.isEmpty { hits = links }
         if any, let press = Optional(hits.filter { $0.kind.pressable || $0.kind.holdsText }), !press.isEmpty { hits = press }
@@ -276,6 +283,89 @@ public enum Reflexes {
     private static let inBox = "(?: (?:in|on|with|using) (?:the |this |that )?search (?:box|bar|field))?", boxed = Rule(#"\bsearch (?:box|bar|field)\b"#)
     private static let trails = Rule(#"(?:\.\.+|…)\W*$|\b(?:for|some|a|an|the|to|and|or|like|uh|um|uhm)\W*$"#, .caseInsensitive)
     private static let hunt = Rule("(?:search|look)(?: up)?(?: (?:on )?(\(whereTo)))?\(inBox) for (.+?)\(inBox)(?: on (\(whereTo)))?|search(?: up)? (?!for\\b)(.+?)\(inBox)(?: on (\(whereTo)))?|look up (.+?) on (\(whereTo))|(google) (.+)")
+    // "Project Atlas logs for X" and "X in my logs from yesterday" have
+    // a local source. "Lectures on databases" is an ordinary search topic.
+    private static let localSource = "(?:logs?|files?|documents?|folders?|downloads|(?:desktop|finder|(?:file|windows) explorer)|bookmarks?|notes?|notebooks?|history|vaults?|chats?|"
+        + "(?:e ?)?mails?|messages?|inbox|databases?|clipboard|contacts?|calendar|repositories|repository|repo|codebase|"
+        + "obsidian|one ?note|notion|evernote|notepad(?: plus plus)?)"
+    // An inbox can be a search source. Its name alone can also be a web topic.
+    private static let sourceOrInbox = "(?:\(localSource)|g ?mail|outlook|hotmail)"
+    private static let sourceName = #"(?:(?!(?:for|in|on|from|to|about|inside|through|across|or|and) )[\w'’]+ ){0,10}"#
+    private static let sourceFirst = "^(?:here for )?(?:(?:in|inside|through|across|on) )?"
+    private static let sourceIn = #"\b(?:in|inside|from|through|across|within|under) "#
+    // A leading "search for" already introduces the topic, as in
+    // "search for piano notes for beginners".
+    private static let searchWithin = Rule(#"\#(sourceFirst)\#(sourceName)\#(sourceOrInbox)(?: (?:from|since|before|after|dated|yesterday|today|last)(?: (?!for\b)[\w'’]+){0,5})? for\b"#)
+    // A named site disambiguates "indexing in databases", never "in my databases".
+    private static let unspecifiedScope = Rule(#"\bin databases$|\bon (?:apple notes|(?:microsoft )?one ?note|obsidian|evernote|notion|notepad(?: plus plus)?)\b"#)
+    private static let fileManager = "(?:finder|(?:file|windows) explorer|file manager|nautilus|dolphin|thunar)"
+    private static let appLesson = Rule(#"(?:tips|tutorials?|a tutorial) on (?:\#(fileManager)|apple notes|(?:microsoft )?one ?note|obsidian|evernote|notion|notepad(?: plus plus)?)(?: for beginners)?"#)
+    // An engine is a destination, not permission to publish a personal source.
+    // Bare topics ("saved notes", "downloads for Windows") are still public.
+    private static let collection = "(?:\(sourceOrInbox)|pictures|photos|images|pdfs?|dropbox|icloud|slack|workspace|receipts?|passwords?|password manager|home directory|drive|conversations?|local storage|apple mail|drafts?|journal|archive|library|spreadsheets?)"
+    private static let personalSource = Rule(
+        #"\b\#(collection) (?:(?:that|which) )?(?:i|we|you)(?:['’](?:ve|d))? (?:just |have |recently ){0,2}(?:downloaded|took|typed|jotted|saved|copied|wrote|made|created|edited|received)\b|"#
+        + #"\b(?:my|our|this|these|those) \#(sourceName)\#(collection)\b|"#
+        + #"\#(sourceIn)(?:the )?(?:home directory|password manager|local storage|downloaded \#(collection)|inbox|g ?mail|outlook|apple mail)\b|"#
+        + #"\b(?:in|inside|on|through|using|via|with) (?:the )?\#(fileManager)$|"#
+        + #"\#(sourceFirst)(?:the )?\#(fileManager) for\b|\b(?:in|on) (?:the )?(?:desktop|downloads)$|"#
+        + #"^(?:the |my |our )?(?:system |crash |app |server |error )?logs? for\b|"#
+        + #"\b(?:(?:mein(?:e[mnrs]?)?|unser(?:e[mnrs]?)?) (?:datei(?:en)?|ordner|dokument(?:e|en)?|notiz(?:en)?|nachricht(?:en)?)|"#
+        + #"(?:mis?|nuestr[oa]s?) (?:archivos?|carpetas?|documentos?|notas?|correos?|mensajes?)|"#
+        + #"(?:mon|ma|mes|nos|notre) (?:fichiers?|dossiers?|documents?|notes?|courriels?|messages?)|"#
+        + #"(?:meus?|minhas?|noss[oa]s?) (?:arquivos?|ficheiros?|pastas?|documentos?|notas?|mensage(?:m|ns))|"#
+        + #"(?:mi[oaie]|miei|nostr[oaie]) (?:file|cartell[ae]|document[oi]|not[ae]|messaggi(?:o)?))\b"#)
+
+    private static let searchStart = Rule(#"\b(?:search|look|google)\b"#)
+    private static let engineThen = Rule(#"\bon (?:\#(whereTo)) (?:and|then)\b"#)
+    private static let namedCollection = Rule(#"(?!\bin databases$)\#(sourceIn)(?!history$)\#(sourceName)\#(sourceOrInbox)\b"#)
+    private static func privateTopic(_ topic: String) -> Bool {
+        if appLesson.full(topic) != nil || mediaTitle.full(topic) != nil { return false }
+        return personalSource.has(topic) || namedCollection.has(topic)
+    }
+    /// Check the whole instruction before an earlier clause, a helper or the
+    /// planner can run. Only a quote covering the entire topic is literal.
+    public static func conflictingSearch(_ text: String) -> Bool {
+        guard searchStart.has(Words.joined(text)) else { return false }
+        let command = plain(searchLiteral.replace(text, " \(stand) "))
+        let quotedOnce = searchLiteral.all(text).count == 1
+        for start in searchStart.all(command) {
+            let clause = String(command[start.range.lowerBound...])
+            guard let m = hunt.full(clause), [1, 3, 5, 7, 8].contains(where: { m[$0] != nil }) || engineThen.has(clause),
+                  let topic = [m[2], m[4], m[6], m[9]].compactMap({ $0 }).first else { continue }
+            if quotedOnce && topic == stand { return false }
+            if appLesson.full(topic) != nil || mediaTitle.full(topic) != nil { return false }
+            if privateTopic(topic) || (topic.contains(stand) && privateTopic(plain(text))) { return true }
+        }
+        return false
+    }
+
+    // A declined shortcut is still a constraint on the model's later steps.
+    static func localSearch(_ text: String) -> Bool {
+        let said = plain(text)
+        guard let m = hunt.full(said), [1, 3, 5, 7, 8].allSatisfy({ m[$0] == nil }),
+              let topic = m[2] ?? m[4], appLesson.full(topic) == nil else { return false }
+        if searchLiteral.all(text).count == 1,
+           hunt.full(plain(searchLiteral.replace(text, " \(stand) ")))?.groups.contains(stand) == true { return false }
+        if boxed.has(said) && category.full(topic) != nil { return false }
+        return personalSource.has(topic) || localQuery.has(topic) || unspecifiedScope.has(topic) || m[4] != nil && searchWithin.has(topic)
+    }
+
+    static func wouldPublishSearch(_ action: String, inBrowser: Bool) -> Bool {
+        action == "go" || inBrowser && !["ask", "fail", "look", "think", "answer", "done", "open", "window"].contains(action)
+    }
+    private static let category = Rule(localSource)
+    // Ordinary titles already pass. Only this title needs to disambiguate a
+    // source word. An article alone must not make "the inbox" a public topic.
+    private static let mediaTitle = Rule(#"(?:songs?|music|soundtracks?|scenes?|clips?|trailers?|quotes?) from the notebook"#)
+    // A personal clause identifies the source before the query, as in "the files I downloaded for X".
+    private static let localQuery = Rule(
+        #"\#(sourceFirst)\#(sourceName)\#(sourceOrInbox) (?:(?:(?:that|which) )?(?:i|we|you)(?:['’](?:ve|d))?|on (?:my|our|this))\b|"#
+        + #"\bon (?:the )?(?:desktop|finder|(?:file|windows) explorer)\b|"#
+        + #"(?!\bin databases$)\#(sourceIn)(?!history$)\#(sourceName)\#(sourceOrInbox)\b|"#
+        + #"(?:\#(sourceFirst)|\bon )(?:(?:all|any|some|most|both|each)(?: of)? )?(?:my|our|this|that|these|those|local|saved|private) \#(sourceName)\#(sourceOrInbox)\b|"#
+        + #"\#(sourceFirst)(?:(?:the|all|of|current|browser|browsing|chat|search|command|system|terminal|error|crash|server|app|recent|one ?note|obsidian) ){0,5}"#
+        + #"\#(localSource)(?:$| (?:for|from|since|before|after|dated|without|yesterday|today|last)\b)"#)
     private static let odd = Rule(#"[+#@$%&/\\*=<>]"#)           // "C++" does not survive being cut to plain words
     private static let question = Rule(#"^(?:what|who|how|why|where|when|which|is|are|do|does|did|can|could|will|would|should|tell|read)\b"#)
     private static let spelledOut = Rule(#"^\W*(?:(?:hey|terp|can you|could you|please|just|now|ok|okay)[ ,]+)*(?:open|go to|take me to|bring up|pull up)(?: up)? ((?:[a-z0-9-]+(?:\.| dot ))+(?:com|org|net|io|ai|gg|dev|app|fun|tv|xyz|co|so|us|uk|edu|gov))(?: (?:for me|please))*\W*$"#, .caseInsensitive)
@@ -299,6 +389,8 @@ public enum Reflexes {
 
     /// One of what was found: "pick a song", "choose the second one". But "compare and choose a laptop" is all one search.
     private static let aResult = #"(?:(?:the|a|an|any|some|me|one of) )*(?:\w+ )?(?:ones?|songs?|videos?|results?|links?|tracks?|playlists?|albums?|mix|something|whatever|first|second|third|last)\b"#
+    // Apostrophes inside a word stay in the search topic.
+    private static let searchLiteral = Rule(#"["“”]([^"“”]+)["“”]|(?<!\w)['‘]((?:[^'‘’\r\n]|(?<=\w)['’](?=\w))+)[’'](?!\w)"#)
     private static let quoted = Rule(#"["“”]([^"“”]+)["“”]"#), hums = Rule(#"(?<![\w'’])(?:[Uu]m+|[Uu]h+m*|[Ee]rm+|[Hh]mm+)(?![\w'’])\s*"#)
     private static let then = Rule(#"[\s,.;]*\b(?:and then|and|then)\b,?\s+(?=(?:(?:can|could) you |please |also |just |go ahead and |maybe )*((?:hit|press) (?:play|pause|enter|return)|(?:pick|choose|select)(?= "# + aResult + #")|rewind|fast forward|unmute|unpause|tell|open|go|click|play|search|scroll|refresh|reload|pause|read|write|close|quit|show|find|type|press|turn|what|give|like|check|look|summarize|explain|mute|skip|drag|move|switch|let me know|see|describe|full ?screen|maximize|minimize|put|make|set|start|post|send|reply|delete|buy|follow)\b)"#, .caseInsensitive)
     private static let sentence = Rule(#"[.!;]+\s+(?=(?:(?:can|could) you |please |also |just |then |now )*(open|go to|click|play|pause|search|scroll|close|switch|mute|refresh|reload|tell me|read|show me|press)\b)"#, .caseInsensitive)
@@ -365,7 +457,7 @@ public enum Reflexes {
     // Two speech segments can arrive in one receipt. Keep the entire tail for
     // verification instead of splitting "shut" out of searches or dictation.
     private static let openAndShut = Rule(
-        #"(?:(?:please|can you|could you|would you|i want you to),? )*((?:go to|open|launch) [\p{L}\p{N}]+(?:[ -][\p{L}\p{N}]+){0,4}?)(?:[,.!;]? (?:and then|and|then),? |[,.!;]? )((?:please )?shut it down\b.*)"#, .caseInsensitive)
+        #"(?:(?:please|can you|could you|would you|i want you to),? )*((?:go to|open|launch) [\p{L}\p{N}]+(?:[ -][\p{L}\p{N}]+){0,4}?)(?:[,.!;]? | *(?:…|\.{3}|[—–]) *)(?:(?:and then|and|then),? )?((?:please )?shut it down\b.*)"#, .caseInsensitive)
     static func openThenQuit(_ text: String) -> (command: String, tail: String)? {
         guard let pair = openAndShut.full(text.flat), let command = pair[1], let tail = pair[2] else { return nil }
         return (command, tail)
@@ -373,29 +465,45 @@ public enum Reflexes {
 
     /// Bind "it" to the whole named subject. Ordinary navigation can drop
     /// "in Chrome" or restart at a second "open". Neither is safe for a quit.
-    static func appForQuit(_ command: String, screen: Screen?, desktop: Desktop, rows: () -> [Row]) -> String? {
-        let said = civil(command)
+    static func appForQuit(_ command: String, screen: Screen?, desktop: Desktop, selectApp: (String) -> Bool, rows: () -> [Row]) -> String? {
+        let original = Words.targetName(command)
+        let said = withoutTrailingCourtesy(start.replace(original, ""))
         guard let want = aim.full(said)?[2], !joinedUp.has(want),
-              let full = aim.full(Words.joined(command))?[2] else { return nil }
+              let full = aim.full(original)?[2] else { return nil }
         let explicit = want.hasSuffix(" app")
         let subject = explicit ? String(want.dropLast(4)) : want
         guard !itself.contains(subject), !subject.hasSuffix(" folder"), !subject.hasSuffix(" app") else { return nil }
         // Courtesy words can be part of a real name ("Music Now, please").
         // Check each longer subject before using a shorter name or an alias.
         let name = subject == "apple music" ? "music" : subject
+        guard matchesApp(name, subject: subject, full: full, desktop: desktop) else { return nil }
+        // "Home" can mean a control. "The Home app" explicitly names an app.
+        if explicit, same.contains(where: { $0.contains(subject) }) {
+            return selectApp(subject) ? subject : nil
+        }
+        return find(command, screen: screen, desktop: desktop, rolling: false, selectApp: selectApp, rows: rows) == .app(name) ? name : nil
+    }
+
+    // A separate follow-up must use the same whole-name check as a joined quit.
+    static func conflictingMusicApp(_ text: String, desktop: Desktop) -> Bool {
+        let (command, tail) = shortened(text)
+        guard !destination.has(tail), let match = aim.full(command), match[1] == nil,
+              let want = match[2], ["music", "apple music", "music app", "apple music app"].contains(want),
+              let full = aim.full(start.replace(Words.joined(text), ""))?[2] else { return false }
+        let subject = want.hasSuffix(" app") ? String(want.dropLast(4)) : want
+        return !matchesApp("music", subject: subject, full: full, desktop: desktop)
+    }
+
+    private static func matchesApp(_ name: String, subject: String, full: String, desktop: Desktop) -> Bool {
         let words = full.split(separator: " ")
         let start = subject.split(separator: " ").count
-        guard start > 0, start <= words.count else { return nil }
+        guard start > 0, start <= words.count else { return false }
         for n in start...words.count {
             let exact = words.prefix(n).joined(separator: " ")
             if exact != name, let alternative = desktop.named(exact),
-               alternative.bundle != desktop.named(name)?.bundle { return nil }
+               alternative.bundle != desktop.named(name)?.bundle { return false }
         }
-        // "Home" can mean a control. "The Home app" explicitly names an app.
-        if explicit, same.contains(where: { $0.contains(subject) }) {
-            return desktop.has(subject) ? subject : nil
-        }
-        return find(command, screen: screen, desktop: desktop, rows: rows) == .app(name) ? name : nil
+        return true
     }
 
     static func outsideQuotes(_ text: String) -> String {
@@ -472,6 +580,12 @@ public enum Reflexes {
         return aim.full(said) != nil || point.full(said) != nil || close.full(said) != nil
     }
 
+    /// An exact installed name can still be the first syllable of a different app.
+    static func mayLaunchApp(_ text: String) -> Bool {
+        guard let match = aim.full(plain(text)) else { return false }
+        return match[1] == nil      // click, press, tap, hit and push target controls
+    }
+
     // MARK: things to keep
 
     private static let note = Rule(#"^(?:(?:hey|ok|okay|please|terp|and|also),? )*(?:remember|keep in mind|don['’]t forget|make a note)(?: that|:|,)? (?!to\b|me\b|when\b|how\b|what\b|where\b|who\b|the time\b)(.+?)[.!]*$"#, .caseInsensitive)
@@ -502,11 +616,25 @@ public enum Reflexes {
         let sure = m[1] != nil || n.hasPrefix("this") || Shut.isSite(n) || Rule(#"\b(?:again|any ?more|ever|from now on)\b"#, .caseInsensitive).has(m[3] ?? "") || Rule(#" (?:app|website|site)$"#, .caseInsensitive).has(m[2] ?? "")
         return Step(["do": "private", "name": n, "sure": sure])
     }
+    public static func sensitiveMemory(_ text: String) -> Bool {
+        guard let value = note.full(text.flat)?[1] else { return false }
+        return secretNote(value)
+    }
+
+    private static let credential = Rule(#"\b(?:password|passcode|passphrase|pin|secret key|api key|access token)\s*(?:is\b|:|=)\s*\S+"#, .caseInsensitive)
+    static func secretNote(_ value: String) -> Bool {
+        credential.has(value) || ListsWords.isSecret(value) || SnippetsKnack.secret(value) != nil
+    }
+
     /// "Remember that ..." and "when I say ..., do ...": both have a fixed shape, so they need no model. Only for finished sentences.
     public static func kept(_ text: String) -> Step? {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let p = privacy(t) { return p }
         if let m = phrase.full(t), let name = m[1].map({ Words.joined($0) }), let rest = m[2] {
+            // An explanation rejected by the vocabulary editor is still
+            // an explanation, not a request to install a routine.
+            let meaning = Words.joined(rest)
+            guard meaning != "i mean", !meaning.hasPrefix("i mean ") else { return nil }
             guard !name.isEmpty, name.split(separator: " ").count <= 5, !Words.isStop(name), Words.verdict(name) == nil else { return nil }
             let goals = between.split(rest).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             return goals.isEmpty ? nil : Step(["do": "routine", "name": name, "goals": goals])
@@ -519,8 +647,23 @@ public enum Reflexes {
 
     /// What to do for these words in this window, or nothing. `rows` is only asked for when the words are about something in it.
     static func isErase(_ text: String) -> Bool { fixed.contains { $0.1 == .erase && $0.0.full(plain(text)) != nil } }
-    private static let anySong = Rule(#"(?:(?:hey|terp ?pilot|terp|please|now|and|can you|could you|would you|i want you to|how about) )*(?:play|put on)(?: me)? (?:a song|a track|some music|any song)(?: (?:on|in|from) (?:apple )?music)?(?: (?:please|for me|now))*"#)
-    static func wantsSong(_ text: String) -> Bool { anySong.full(Words.joined(text)) != nil }
+    private static let anySong = Rule(#"(?:(?:hey|terp ?pilot|terp|please|now|and|can you|could you|would you|i want you to) )*(?:(?:how about )?(?:play|put on)|(?:how|what) about (?:playing|putting on))(?: me)? (?:a song|a track|some music|any song)(?: (?:on|in|from) (?:apple )?music)?(?: (?:please|for me|now))*"#)
+    // Preserve titles before normalization turns “A Song” into a request for anything.
+    // An apostrophe within a word is not a quotation mark.
+    static let songQuotes = Rule(#"["“”„‟‘‚‛«»‹›「」『』｢｣《》〈〉〝〞〟`＂]|(?<!\p{L})['’]|['’](?!\p{L})"#)
+    // Only the player can lose its quotes. A title may itself be called “Music”.
+    private static let player = Rule(#"(?i)\b((?:on|in|from|with|using|resume|unpause|continue)\s+(?:the\s+)?)(\S)(apple music|spotify|music app|music)(\S)(?=\s|[.,!?]|$)"#)
+    private static let playerQuotes: Set<String> = ["\"\"", "''", "“”", "‘’", "„“", "‚‘", "«»", "‹›", "「」", "『』", "｢｣", "《》", "〈〉", "〝〞", "〝〟", "＂＂", "``"]
+    static func unquotePlayer(_ text: String) -> String {
+        guard songQuotes.has(text), let m = player.find(text),
+              let lead = m[1], let open = m[2], let name = m[3], let close = m[4],
+              playerQuotes.contains(open + close) else { return text }
+        return text.replacingCharacters(in: m.range, with: lead + name)
+    }
+    static func wantsSong(_ text: String) -> Bool {
+        let command = unquotePlayer(text)
+        return anySong.full(Words.joined(command)) != nil && !songQuotes.has(command)
+    }
 
     // plain() drops "in Chrome" and leading "no". Match the complete request before either is lost.
     private static let chromeTab = Rule(#"(?:(?:hey|terp ?pilot|terp|please|can you|could you|would you),?\s+)*(?:open\s+(?:a\s+)?)?new\s+(?:(?:google\s+)?chrome\s+tab|tab\s+(?:in|on)\s+(?:google\s+)?chrome)(?:,?\s+please)?[.!?]?"#, .caseInsensitive)
@@ -736,7 +879,11 @@ public enum Reflexes {
     }
 
     public static func find(_ text: String, screen: Screen?, desktop: Desktop?, rolling: Bool = false, rows look: () -> [Row]) -> Reflex? {
-        let (said, tail) = shortened(text)
+        find(text, screen: screen, desktop: desktop, rolling: rolling, selectApp: { desktop?.has($0) == true }, rows: look)
+    }
+
+    static func find(_ text: String, screen: Screen?, desktop: Desktop?, rolling: Bool, selectApp: (String) -> Bool, rows look: () -> [Row]) -> Reflex? {
+        var (said, tail) = shortened(text)
         let w = said.split(separator: " ").map(String.init)
         if said.isEmpty { return nil }
         if wantsChromeTab(text) { return .chromeTab }
@@ -762,19 +909,21 @@ public enum Reflexes {
             if Film.isOpen(s.url) { return .film(f) }
             if f == .ad, let r = Film.skipButton(rows) { return .click(r) }
         }
-        let quotes = quoted.all(text)
-        if quotes.count == 1, let q = quotes[0][1], let m = hunt.full(plain(quoted.replace(text, " \(stand) "))), m.groups.contains(stand) { return hunting(m, text, screen, look, exactly: q) }
+        let quotes = searchLiteral.all(text)
+        if quotes.count == 1, let q = quotes[0][1] ?? quotes[0][2], let m = hunt.full(plain(searchLiteral.replace(text, " \(stand) "))), m.groups.contains(stand) { return hunting(m, text, screen, look, exactly: q) }
         if let m = hunt.full(said) { return hunting(m, text, screen, look) }
         if let (seconds, what) = clock(said) { return .step(["do": "timer", "seconds": String(seconds), "for": what]) }
         if screen != nil, rolls(said) { return .roll(Rule(#"\bup\b"#).has(said) ? "up" : "down", said.contains("slow")) }
         if w.count > 9 || joinedUp.has(said) { return nil }
         if paces.full(said) != nil { return rolling ? .pace(!said.contains("slow")) : nil }
         for (rule, what) in fixed where rule.full(said) != nil {
+            if what == pc("play"), songQuotes.has(text) { return nil }
             if case .page = what, screen?.isBrowser != true { return screen.flatMap { menuMatch(said, $0) } }
             if case .scroll(let way) = what { return screen == nil ? nil : rolling && ["up", "down"].contains(way) ? .roll(way, false) : what }
             return what
         }
         if let l = level.full(said)?.first, let n = number(l) { return .step(["do": "pc", "act": "volume", "to": String(n)]) }
+        if !said.utf8.allSatisfy({ $0 < 128 }) { said = shortened(text, matchingName: true).0 }
         if let want = point.full(said)?[1] {
             let rows = look()
             if let r = named(want, rows, any: true) ?? named(kindWord.replace(want, ""), rows, any: true) { return .mark(r) }
@@ -782,9 +931,10 @@ public enum Reflexes {
         }
         if let m = close.full(said), let name = m[1], !itself.contains(name) {
             let app = name == "apple music" ? "music" : name
+            if app == "music", destination.has(tail) { return nil }
             if let d = desktop, d.isRunning(app) {
                 if !said.hasSuffix(" window") { return .quit(app) }
-                return screen.map { Words.joined($0.app) == app || Words.joined($0.app) == MacDesktop.plain(app) } == true ? pc("close") : nil          // one window, not the whole app
+                return screen.map { Words.targetName($0.app) == app || Words.targetName($0.app) == MacDesktop.plain(app) } == true ? pc("close") : nil          // one window, not the whole app
             }
             if said.hasPrefix("close "), let r = named(said, look()) { return .click(r) }
             return screen.flatMap { menuMatch(said, $0) }
@@ -803,8 +953,15 @@ public enum Reflexes {
             let name = Rule(#" (?:app|website|site|tab)$"#).replace(want, "")
             if let s = screen, homes[name] != nil || want.hasSuffix(" tab"), s.isBrowser, case _ = look(), let t = tab(name, s.tabs) { return .click(t) }
             let local = same.contains { $0.contains(name) }
-            if let d = desktop, name == "apple music", d.has("music") { return .app("music") }
-            if let d = desktop, !local, d.has(name) { return .app(name) }
+            if let desktop, name == "apple music" || name == "music" {
+                guard !conflictingMusicApp(text, desktop: desktop) else { return nil }
+                guard !destination.has(tail), !want.hasSuffix(" tab"), !want.hasSuffix(" site"), !want.hasSuffix(" website") else { return nil }
+                // Capture the system player too. Keep an unavailable player on the
+                // explicit clarification path instead of sending it to the planner.
+                _ = selectApp("music")
+                return .app("music")
+            }
+            if !local, selectApp(name) { return .app(name) }
             if !local, let url = homes[name] { return .go(url, name) }
         }
         if theirs { return nil }
@@ -840,6 +997,15 @@ public enum Reflexes {
         if parts(text).count > 1 || exactly == nil && (odd.has(text) || trails.has(text)) { return nil }          // "search for some...": the rest is still to come
         guard let what = exactly ?? [m[2], m[4], m[6], m[9]].compactMap({ $0 }).first.map({ hums.replace(Words.original(entered.replace($0, ""), in: text), "").trimmingCharacters(in: .whitespaces) }), !what.isEmpty else { return nil }
         let site = [m[1], m[3], m[5], m[7], m[8]].compactMap { $0 }.first
+        if exactly == nil, privateTopic(Words.joined(what)) { return nil }
+        if exactly == nil, m[1] == nil, m[8] == nil {
+            let topic = Words.joined(what)
+            // Only a bare category can use this shortcut. Keep "in my notebooks" local.
+            let inBox = boxed.has(Words.joined(text)) && category.full(topic) != nil
+            let title = site != nil && mediaTitle.full(topic) != nil
+            if !inBox && !title && appLesson.full(topic) == nil,
+               localQuery.has(topic) || (site == nil && unspecifiedScope.has(topic)) || m[4] != nil && searchWithin.has(topic) { return nil }
+        }
         if exactly == nil, question.has(Words.joined(what)) || what.split(separator: " ").count > 12 || itself.contains(Words.joined(what)) { return nil }      // an answer is wanted, not results
         let rows = screen == nil ? [] : look()               // first, or the address is the one of the tab before
         let host = screen.flatMap { URL(string: $0.url)?.host } ?? ""

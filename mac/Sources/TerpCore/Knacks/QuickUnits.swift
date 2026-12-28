@@ -46,9 +46,28 @@ enum QuickUnits {
     private static let many = Rule(#"how many (.+?) (?:(?:is|are)(?: there)?(?: in)?|in|make(?: up)?) (.+)"#)
     private static let turned = Rule(#"(.+) (?:in|to|into) (.+)"#)
 
+    private static let deUnitNames: [String: (one: String, many: String)] = [
+        "milligram": ("Milligramm", "Milligramm"), "gram": ("Gramm", "Gramm"), "kilo": ("Kilo", "Kilo"), "kilogram": ("Kilogramm", "Kilogramm"),
+        "metric ton": ("Tonne", "Tonnen"), "ounce": ("Unze", "Unzen"), "pound": ("Pfund", "Pfund"), "millimeter": ("Millimeter", "Millimeter"),
+        "centimeter": ("Zentimeter", "Zentimeter"), "meter": ("Meter", "Meter"), "kilometer": ("Kilometer", "Kilometer"),
+        "inch": ("Zoll", "Zoll"), "foot": ("Fuß", "Fuß"), "yard": ("Yard", "Yards"), "mile": ("Meile", "Meilen"),
+        "nautical mile": ("Seemeile", "Seemeilen"), "milliliter": ("Milliliter", "Milliliter"), "centiliter": ("Zentiliter", "Zentiliter"),
+        "deciliter": ("Deziliter", "Deziliter"), "liter": ("Liter", "Liter"),
+        "kilometer per hour": ("Kilometer pro Stunde", "Kilometer pro Stunde"), "mile per hour": ("Meile pro Stunde", "Meilen pro Stunde"),
+        "knot": ("Knoten", "Knoten"), "meter per second": ("Meter pro Sekunde", "Meter pro Sekunde"),
+        "second": ("Sekunde", "Sekunden"), "minute": ("Minute", "Minuten"), "hour": ("Stunde", "Stunden"), "day": ("Tag", "Tage"), "week": ("Woche", "Wochen"),
+        "square meter": ("Quadratmeter", "Quadratmeter"), "square foot": ("Quadratfuß", "Quadratfuß"), "square yard": ("Quadratyard", "Quadratyards"),
+        "acre": ("Acre", "Acres"), "hectare": ("Hektar", "Hektar"), "square kilometer": ("Quadratkilometer", "Quadratkilometer"), "square mile": ("Quadratmeile", "Quadratmeilen"),
+        "degree Celsius": ("Grad Celsius", "Grad Celsius"), "degree Fahrenheit": ("Grad Fahrenheit", "Grad Fahrenheit"), "kelvin": ("Kelvin", "Kelvin"),
+    ]
+    private static func unitLabel(_ u: Unit, plural: Bool, german: Bool) -> String {
+        if german, let de = deUnitNames[u.one] { return plural ? de.many : de.one }
+        return plural ? u.many : u.one
+    }
+
     /// `said` is without "what is".
-    static func answer(_ said: String, region: String) -> String? {
-        let here = local(region)
+    static func answer(_ said: String, region: String, tongue: Tongue = .en) -> String? {
+        let here = local(region), de = tongue == .de
         func unit(_ n: String) -> Unit? { common[n] ?? here[n] }
         guard let m = many.full(said) ?? turned.full(said), let a = m[1], let b = m[2] else { return nil }
         let asks = said.hasPrefix("how many "), target = asks ? a : b, w = (asks ? b : a).split(separator: " ").map(String.init)
@@ -59,20 +78,24 @@ enum QuickUnits {
         if from.one == "ounce", to.kind == .volume { guard let f = here["fluid ounce"] else { return nil }; from = f }
         if to.one == "ounce", from.kind == .volume { guard let f = here["fluid ounce"] else { return nil }; to = f }
         guard from != to, from.kind == to.kind, inches == nil || from.one == "foot", n >= 0 || from.kind == .heat else { return nil }
-        guard let given = QuickSums.said(n) else { return nil }
-        var start = given.text + " " + (n == 1 ? from.one : from.many)
+        guard let given = QuickSums.said(n, german: de) else { return nil }
+        var start = given.text + " " + unitLabel(from, plural: n != 1, german: de)
         if to.kind == .heat {
-            guard let v = heat(n, from, to), let r = QuickSums.said(v, places: 1) else { return nil }
-            return "\(start) is \(r.exact ? "" : "about ")\(r.text) \(v == 1 ? to.one : to.many).".capital
+            guard let v = heat(n, from, to), let r = QuickSums.said(v, places: 1, german: de) else { return nil }
+            let toName = unitLabel(to, plural: v != 1, german: de)
+            if de { return "\(start) sind \(r.exact ? "" : "ungefähr ")\(r.text) \(toName).".capital }
+            return "\(start) is \(r.exact ? "" : "about ")\(r.text) \(toName).".capital
         }
         var base = n * from.size
         if let inches {
-            guard inches < 12, let i = QuickSums.said(inches) else { return nil }
-            base += inches * Decimal(254) / 10000; start += " \(i.text) \(inches == 1 ? "inch" : "inches")"
+            guard inches < 12, let i = QuickSums.said(inches, german: de) else { return nil }
+            base += inches * Decimal(254) / 10000; start += " \(i.text) \(de ? "Zoll" : inches == 1 ? "inch" : "inches")"
         }
         let v = base / to.size
-        guard let r = QuickSums.said(v) else { return nil }
-        return "\(start) is \(r.exact ? "" : "about ")\(r.text) \(r.text == "1" ? to.one : to.many)\(to.one == "foot" ? tall(v) : "").".capital
+        guard let r = QuickSums.said(v, german: de) else { return nil }
+        let toName = unitLabel(to, plural: r.text != "1", german: de)
+        if de { return "\(start) sind \(r.exact ? "" : "ungefähr ")\(r.text) \(toName).".capital }
+        return "\(start) is \(r.exact ? "" : "about ")\(r.text) \(toName)\(to.one == "foot" ? tall(v) : "").".capital
     }
 
     /// People are 5 feet 11, not 5.91 feet.

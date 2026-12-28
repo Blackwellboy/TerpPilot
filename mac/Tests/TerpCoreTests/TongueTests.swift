@@ -95,6 +95,8 @@ private func tongueBar(_ s: String) -> [String] { s.components(separatedBy: "|")
             ("Kannst du mir", "die Uhrzeit sagen", "Kannst du mir die Uhrzeit sagen"),
             ("Ich möchte", "Safari öffnen", "Ich möchte Safari öffnen"),
             ("Öffne", "Zeig mir das Wetter", "Zeig mir das Wetter"),
+            ("Öffne", "Wieso ist der Himmel blau?", "Wieso ist der Himmel blau?"),
+            ("Öffne", "Weshalb kommt der Zug nicht?", "Weshalb kommt der Zug nicht?"),
             ("Öffne", "Öffne Safari", "Öffne Safari")
         ] {
             var phrase = Words.Beginning()
@@ -118,6 +120,27 @@ private func tongueBar(_ s: String) -> [String] { s.components(separatedBy: "|")
         #expect(Tongue.de.verdict("Genau") == nil)
     }
 
+    @Test func aSecondGermanCommandWaitsForItsObject() {
+        #expect(Tongue.de.stump("Tippe Hallo und warum") == nil)
+        for (start, end) in [("Öffne YouTube und suche nach", "Katzen"),
+                             ("Öffne YouTube und dann öffne", "Safari")] {
+            var pending = Words.Beginning()
+            #expect(Tongue.de.settles(start) == 1.8)
+            #expect(pending.take(start, listening: true, tongue: .de) == nil)
+            #expect(pending.take(end, listening: true, tongue: .de) == start + " " + end)
+            #expect(!pending.waiting())
+        }
+        for fresh in ["Stopp", "Nein", "Öffne Mail"] {
+            var pending = Words.Beginning()
+            _ = pending.take("Öffne YouTube und suche", listening: true, tongue: .de)
+            #expect(pending.take(fresh, listening: true, tongue: .de) == fresh)
+        }
+        for complete in ["Öffne YouTube und suche nach Katzen", "Schreib Öffne YouTube und suche", "Öffne YouTube und dann öffne Safari"] {
+            var pending = Words.Beginning()
+            #expect(pending.take(complete, listening: true, tongue: .de) == complete)
+        }
+    }
+
     @Test func speakingDelaysEvenTheEarlyPath() {
         var pause = Levels.Pause()
         let at = Date()
@@ -134,6 +157,20 @@ private func tongueBar(_ s: String) -> [String] { s.components(separatedBy: "|")
 }
 
 @Suite struct TongueAnswers {
+    @Test func punctuationCannotTurnQuestionsOrQuotationsIntoConsent() {
+        for (t, yes) in [(Tongue.en, "yes"), (.fr, "oui"), (.de, "ja"), (.it, "sì"), (.pt, "sim"), (.es, "sí")] {
+            #expect(t.verdict(yes + ".", to: "Send") == true)
+            for q in "?\u{037E}¿՞؟፧᥅‽⁇⁈⁉❓❔⳺⳻⸘⸮⹔꘏꛷︖﹖？𑅃𞥟🙹🙺🙻🯄" {
+                #expect(t.verdict(yes + String(q), to: "Send") != true)
+                #expect(t.verdict(String(q) + yes, to: "Send") != true)
+            }
+            for reply in [yes + "？", yes + "?", "« \(yes) »", "\"\(yes)\"", yes + "…", yes + "..."] {
+                #expect(t.verdict(reply, to: "Send") != true)
+            }
+        }
+        #expect(Tongue.fr.verdict("Oui, pourquoi pas ?") == true)
+        #expect(Tongue.fr.verdict("Non, ouvre le dossier") == false)
+    }
     @Test(arguments: [
         (Tongue.es, "sí|Sí, hazlo.|Sí, bórralo.|Vale, hazlo|sí por favor|Sí, por qué no.|Sí, ¿por qué no?", "si|Vale.|Claro.|¿sí o qué?|sí, el de la izquierda está abierto|Si quieres|gracias|¿Sí?|Sí, y...|Bórralo.|Claro, por qué no.|¿Por qué no?|¿Estás seguro?", "No.|No, déjalo|sí, pero espera|No, no hay problema."),
         (.de, "Ja.|Ja, bitte.|Okay, mach das.|Ja, warum nicht.|Ja, kein Problem.", "Okay.|Gut.|Klar?|Ja und das andere auch|ja sagen|Genau|Ja?|Ja, und|Lösch es!|Klar, warum nicht.|Warum nicht?|Bist du sicher?", "Nein.|Nee, lass mal|Ja, aber noch nicht|Bloß nicht|Nein, kein Problem.|Nein, schick es stattdessen bitte an Anna und an den Chef"),
@@ -195,6 +232,19 @@ private func tongueBar(_ s: String) -> [String] { s.components(separatedBy: "|")
 }
 
 @Suite struct TonguePilot {
+    @Test(arguments: ["Mets le volume à −30", "Mets le volume à +30", "Lance un minuteur de -10 minutes",
+                      "Clique sur Enregistrer ?", "Ouvre Calculette？", "« Ouvre Calculette »", "Pause ?", "Dictée ?", "Terminé ?"])
+    func ambiguousFrenchRequestsCannotBecomeCommands(_ goal: String) async {
+        let screen = Fake(form), desk = Desk(screen)
+        let (p, b) = pilot(desk, [])
+        p.tongue = .fr
+        #expect(Tongue.fr.command(goal) == goal && Tongue.fr.parts(goal) == [goal])
+        let preview = await p.run(goal, quick: true)
+        #expect(preview == nil)
+        let result = await p.run(goal, direct: true)
+        #expect(result?.status == .ask && result?.say.contains("préciser") == true)
+        #expect(b.asked.isEmpty && desk.did.isEmpty && screen.did.isEmpty && screen.touched.isEmpty)
+    }
     @Test func aShortCommandNeedsNoBrain() async {
         let d = Desk(Fake(form)), (p, b) = pilot(d, []); p.tongue = .de
         let o = await p.run("Kannst du bitte den Calculator öffnen?")

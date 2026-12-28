@@ -48,7 +48,7 @@ public enum LiveVoice {
     public static func hearing(_ text: String, tongue: Tongue, rolling: Bool, speaking: Bool) -> Hearing {
         if tongue.isStop(text) || rolling && tongue.isEnough(text) { return .stop }
         if speaking {
-            let command = tongue.command(text)
+            let command = tongue.command(Sayings.resolve(text, language: tongue))
             if Words.mode(command) != .hush && !Words.isGoodbye(command) { return .ignore }
         }
         return .request

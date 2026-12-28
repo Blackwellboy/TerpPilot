@@ -150,13 +150,19 @@ struct WeatherKnack: Knack {
 
     func serve(_ step: Step, _ m: Moment) throws -> String {
         try m.check()
+        let de = m.tongue == .de
         var kept = m.store.load(Self.file, Kept())
         if step.string("forget") != nil {
-            guard !kept.home.isEmpty else { return "I don't know your town." }
+            guard !kept.home.isEmpty else { return de ? "Ich kenne deinen Wohnort nicht." : "I don't know your town." }
             try save(Kept(), was: kept, m)
-            return "Okay, I forgot your town."
+            return de ? "Okay, ich habe deinen Wohnort vergessen." : "Okay, I forgot your town."
         }
-        if step.string("which") != nil { return kept.home.isEmpty ? "I don't know your town. Say, for example, “I live in Oslo”." : "Your town is \(kept.place?.full ?? kept.home)." }
+        if step.string("which") != nil {
+            if kept.home.isEmpty {
+                return de ? "Ich kenne deinen Wohnort noch nicht. Sag zum Beispiel: „Ich wohne in Berlin“." : "I don't know your town. Say, for example, “I live in Oslo”."
+            }
+            return de ? "Dein Wohnort ist \(kept.place?.full ?? kept.home)." : "Your town is \(kept.place?.full ?? kept.home)."
+        }
         if let home = step.string("home")?.flat, !home.isEmpty {
             guard home.count <= 60 else { throw Trouble("that is too long for the name of a town") }
             if let wide = Self.state(home) { throw wide }
@@ -164,7 +170,7 @@ struct WeatherKnack: Knack {
             let name = Words.joined(home) == home ? home.capitalized : home                 // speech recognition may write it small
             let new = Kept(home: name)
             try save(new, was: kept, m)
-            let okay = "Okay, your town is \(name)."
+            let okay = de ? "Okay, dein Wohnort ist \(name)." : "Okay, your town is \(name)."
             // Nothing is sent for this, unless they were asked for the town because they wanted the weather.
             return waits ? okay + " " + (try tell(want, new, m)) : okay
         }
@@ -173,7 +179,7 @@ struct WeatherKnack: Knack {
         if want["town"] == nil, kept.home.isEmpty {
             kept.want = want; kept.asked = clock()
             m.store.save(Self.file, kept)                    // if that fails, they only have to ask once more
-            return "Which town do you live in? Say, for example, “I live in Oslo”."
+            return de ? "In welchem Ort wohnst du? Sag zum Beispiel: „Ich wohne in Berlin“." : "Which town do you live in? Say, for example, “I live in Oslo”."
         }
         return try tell(want, kept, m)
     }
@@ -197,7 +203,7 @@ struct WeatherKnack: Knack {
         var units = self.units()
         if let u = want["unit"]?.lowercased() { units.fahrenheit = u.hasPrefix("f") }
         let sky = try service.sky(place, units, m)
-        return try sky.say(want["day"] ?? "", want["about"]?.lowercased() ?? "", at: clock(), full: want["town"] != nil && place.rare)
+        return try sky.say(want["day"] ?? "", want["about"]?.lowercased() ?? "", at: clock(), full: want["town"] != nil && place.rare, tongue: m.tongue)
     }
 
     /// The service does not know them, only hamlets of that name.

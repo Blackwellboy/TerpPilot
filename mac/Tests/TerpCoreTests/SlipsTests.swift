@@ -103,6 +103,8 @@ private func fixed(_ said: String, _ last: String) -> String? { Slips.merged(sai
     }
     @Test func aShortOneNeedsNoBrain() async {
         let d = Desk(Fake(form)), (p, b) = pilot(d, [])
+        let music = Fake([]); music.app = "Music"; music.bundle = "com.apple.Music"
+        d.onOpen = { _ in music }
         let o = await p.run("open music", fix: Slips.fix("open calculator", steps: ["Opened Calculator"], granted: [], over: true, exact: true))
         #expect(o?.status == .done && d.did == ["open music"] && b.asked.isEmpty)
     }

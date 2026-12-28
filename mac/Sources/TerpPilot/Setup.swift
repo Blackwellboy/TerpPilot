@@ -8,24 +8,24 @@ import TerpCore
 enum BrainKind: String, Codable, CaseIterable, Identifiable {
     case apple, chatgpt, claude, antigravity, anthropic, server
     var id: String { rawValue }
-    var title: String { switch self { case .apple: "On this Mac"; case .chatgpt: "ChatGPT"; case .claude: "Claude Code"; case .antigravity: "Gemini, through Antigravity"; case .anthropic: "Claude API key"; case .server: "Local or cloud model" } }
+    var title: String { switch self { case .apple: interfaceText("On this Mac", "Sur ce Mac"); case .chatgpt: "ChatGPT"; case .claude: "Claude Code"; case .antigravity: interfaceText("Gemini, through Antigravity", "Gemini via Antigravity"); case .anthropic: interfaceText("Claude API key", "Clé API Claude"); case .server: interfaceText("Local or cloud model", "Modèle local ou distant") } }
     var about: String {
         switch self {
-        case .apple: "Apple Intelligence. Free, and nothing leaves your Mac. Best for short jobs in one window."
-        case .chatgpt: "Use your ChatGPT subscription. Best for longer jobs. What you ask, that window's text, other windows' titles and your notes go to OpenAI."
-        case .claude: "Use your Claude subscription. Best for longer jobs. What you ask, that window's text, other windows' titles and your notes go to Anthropic."
-        case .antigravity: "Your Google plan, through Antigravity. Best for longer jobs. What you ask, that window's text, other windows' titles and your notes go to Google. Terp deletes its own conversations from Antigravity's history after each job."
-        case .anthropic: "Billed per use. What you ask, that window's text, other windows' titles and your notes go to Anthropic."
-        case .server: "Use a compatible API or a local server like Ollama. What you ask, that window's text, other windows' titles and your notes go to the address you enter. One in your own network reads the window in front while you speak, so that it answers sooner."
+        case .apple: interfaceText("Apple Intelligence. Free, and nothing leaves your Mac. Best for short jobs in one window.", "Apple Intelligence. Gratuit. Rien ne quitte votre Mac. Convient aux tâches courtes dans une seule fenêtre.")
+        case .chatgpt: interfaceText("Use your ChatGPT subscription. Best for longer jobs. What you ask, that window's text, other windows' titles and your notes go to OpenAI.", "Utilise votre abonnement ChatGPT. Adapté aux tâches longues. OpenAI reçoit votre demande, le texte de la fenêtre active, les titres des autres fenêtres et vos notes.")
+        case .claude: interfaceText("Use your Claude subscription. Best for longer jobs. What you ask, that window's text, other windows' titles and your notes go to Anthropic.", "Utilise votre abonnement Claude. Adapté aux tâches longues. Anthropic reçoit votre demande, le texte de la fenêtre active, les titres des autres fenêtres et vos notes.")
+        case .antigravity: interfaceText("Your Google plan, through Antigravity. Best for longer jobs. What you ask, that window's text, other windows' titles and your notes go to Google. Terp deletes its own conversations from Antigravity's history after each job.", "Utilise votre forfait Google via Antigravity. Adapté aux tâches longues. Google reçoit votre demande, le texte de la fenêtre active, les titres des autres fenêtres et vos notes. Terp efface ses conversations de l’historique d’Antigravity après chaque tâche.")
+        case .anthropic: interfaceText("Billed per use. What you ask, that window's text, other windows' titles and your notes go to Anthropic.", "Facturation à l’usage. Anthropic reçoit votre demande, le texte de la fenêtre active, les titres des autres fenêtres et vos notes.")
+        case .server: interfaceText("Use a compatible API or a local server like Ollama. What you ask, that window's text, other windows' titles and your notes go to the address you enter. One in your own network reads the window in front while you speak, so that it answers sooner.", "Utilisez une API compatible ou un serveur local comme Ollama. Votre demande, le texte de la fenêtre active, les titres des autres fenêtres et vos notes sont envoyés à l’adresse indiquée. Un serveur sur votre réseau lit la fenêtre active pendant que vous parlez pour répondre plus vite.")
         }
     }
     /// Why it cannot be chosen right now, or nothing.
     var missing: String? {
         switch self {
         case .apple: AppleBrain.trouble
-        case .chatgpt: CodexBrain.installed ? nil : "Install or update ChatGPT in Applications, then choose Check again."
-        case .claude: ClaudeBrain.installed ? nil : "Open the Claude desktop app and select its Code tab once. Then choose Check again."
-        case .antigravity: AntigravityBrain.installed ? nil : "Needs agy, the command line program of Google's Antigravity, from antigravity.google."
+        case .chatgpt: CodexBrain.installed ? nil : interfaceText("Install or update ChatGPT in Applications, then choose Check again.", "Installez ou mettez à jour ChatGPT dans Applications, puis relancez la vérification.")
+        case .claude: ClaudeBrain.installed ? nil : interfaceText("Open the Claude desktop app and select its Code tab once. Then choose Check again.", "Ouvrez l’app Claude et sélectionnez une fois l’onglet Code. Relancez ensuite la vérification.")
+        case .antigravity: AntigravityBrain.installed ? nil : interfaceText("Needs agy, the command line program of Google's Antigravity, from antigravity.google.", "Nécessite agy, l’outil en ligne de commande de Google Antigravity, disponible sur antigravity.google.")
         default: nil
         }
     }
@@ -44,11 +44,12 @@ struct Preferences: Codable, Equatable {
     var brain = BrainKind.apple
     var chatgptModel = "", claudeModel = "claude-sonnet-5-6", thinkerModel = "claude-opus-5-6", geminiModel = "gemini-4-hydrogen-low", geminiThinker = "gemini-4-neon-medium", serverAddress = "http://127.0.0.1:11434/v1", serverModel = "", serverSees = false, serverThinks = false
     var liveVoice = false
-    var speaks = true, voice = "", voiceSpeed = 1.0
+    var speaks = true, voice = "", voiceSpeed = 1.0, voiceProcessing = false
     var language = Tongue.en            // what the user speaks, and what the brains answer in
     var speechServer = SpeechServerConfig()
     var shortcut = 0
     var penShortcut: Int? = nil         // nil: first free key in Shortcut.pens (⌃⌥D first)
+    var vocabulary = DictationVocabulary()
     var bar = false                     // stays on screen while Terp is asleep
     var spot: Spot?                     // where the user dragged it
     var wake = false                    // waits for "Hey Terp", with the microphone open
@@ -73,9 +74,12 @@ struct Preferences: Codable, Equatable {
         func get<T: Decodable>(_ k: CodingKeys, _ v: inout T) { if let x = try? c.decode(T.self, forKey: k) { v = x } }
         get(.ready, &ready); get(.brain, &brain); get(.chatgptModel, &chatgptModel); get(.claudeModel, &claudeModel); get(.thinkerModel, &thinkerModel); get(.geminiModel, &geminiModel); get(.geminiThinker, &geminiThinker); get(.serverAddress, &serverAddress); get(.serverModel, &serverModel); get(.serverSees, &serverSees); get(.serverThinks, &serverThinks)
         get(.liveVoice, &liveVoice)
-        get(.speaks, &speaks); get(.voice, &voice); get(.speechServer, &speechServer); get(.voiceSpeed, &voiceSpeed); get(.language, &language); get(.shortcut, &shortcut); get(.bar, &bar); get(.wake, &wake); get(.spot, &spot); get(.pointer, &pointer); get(.recorded, &recorded); get(.pictures, &pictures); get(.outside, &outside)
+        get(.speaks, &speaks); get(.voice, &voice); get(.speechServer, &speechServer); get(.voiceSpeed, &voiceSpeed); get(.voiceProcessing, &voiceProcessing); get(.language, &language); get(.bar, &bar); get(.wake, &wake); get(.spot, &spot); get(.pointer, &pointer); get(.recorded, &recorded); get(.pictures, &pictures); get(.outside, &outside)
         get(.buttonApprovals, &buttonApprovals)
-        // A missing preference keeps Automatic. A malformed choice must not claim a different microphone key.
+        get(.vocabulary, &vocabulary)
+        // Keep the defaults on upgrade, but don't bind a new microphone
+        // key when the saved value is present and unreadable.
+        if c.contains(.shortcut) { shortcut = (try? c.decode(Int.self, forKey: .shortcut)) ?? -1 }
         do { penShortcut = try c.decodeIfPresent(Int.self, forKey: .penShortcut) }
         catch { penShortcut = -1 }
     }
@@ -221,7 +225,9 @@ final class Shortcut {
         let success = binding.select(index, refresh: refresh) {
             var key: EventHotKeyRef?
             let hotKey = EventHotKeyID(signature: 0x54455250, id: candidate)
-            guard handler != nil, RegisterEventHotKey(UInt32(c.code), UInt32(c.mods), hotKey, GetApplicationEventTarget(), 0, &key) == noErr else { return nil }
+            // Carbon otherwise lets another app share the microphone shortcut.
+            // An occupied chord must fail before we give up the previous one.
+            guard handler != nil, RegisterEventHotKey(UInt32(c.code), UInt32(c.mods), hotKey, GetApplicationEventTarget(), UInt32(kEventHotKeyExclusive), &key) == noErr else { return nil }
             return key
         }
         if success { listening = candidate }
@@ -277,9 +283,18 @@ final class Shortcut {
         hush()
     }
 
-    func currentNotices(_ notices: [(text: String, voice: UUID?)]) -> String {
-        let current = replyID
-        return notices.compactMap { $0.voice == current ? $0.text : nil }.joined(separator: ". ")
+    // Keep the language of the words as written, even across a change of settings.
+    struct Notice {
+        let text: String
+        let language: Tongue
+        let reply: UUID?
+        var helper: Helpers.Completion? = nil
+    }
+
+    func sayNotices(_ notices: [Notice], voice: String, speed: Double) {
+        for notice in notices where notice.reply == replyID {
+            say(notice.text, voice: voice, notice.language, speed: speed)
+        }
     }
 
     func result(_ text: String, from captured: UUID?, voice: String, _ t: Tongue, speed: Double,
@@ -337,7 +352,7 @@ final class Shortcut {
         let clean = Self.marks.replace(Self.links.replace(text, t == .de ? "ein Link" : "a link"), "")
         guard !clean.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         if local { discardRemote() }
-        if !local, speechConfig.ttsEnabled, !speechConfig.effectiveTTSAddress.isEmpty, Date() >= ttsCooldownUntil {
+        if !local, speechConfig.ttsEnabled, !speechConfig.effectiveTTSAddress.isEmpty, currentTime >= ttsCooldownUntil {
             remoteQueue.append(RemoteItem(clean: clean, voice: voice, tongue: t, speed: speed))
             playNext()
         } else {
@@ -351,7 +366,7 @@ final class Shortcut {
 
     private func speakLocal(_ clean: String, voice: String, _ t: Tongue, speed: Double) {
         #if DEBUG
-        if let localForTest { localForTest(clean); return }
+        if let localForTest { localForTest(clean, t); return }
         #endif
         let u = AVSpeechUtterance(string: clean)
         u.voice = Self.best(voice, t)
@@ -406,9 +421,17 @@ final class Shortcut {
     }
 
     #if DEBUG
-    var localForTest: ((String) -> Void)?
+    var localForTest: ((String, Tongue) -> Void)?
     var playbackForTest: ((String, String, String, @escaping (Bool) -> Void) -> Task<Void, Never>)?
+    var nowForTest: (() -> Date)?
     #endif
+
+    private var currentTime: Date {
+        #if DEBUG
+        if let nowForTest { return nowForTest() }
+        #endif
+        return Date()
+    }
 
     private func playNext() {
         guard playing == nil, queued.isEmpty, !remoteQueue.isEmpty else { return }
@@ -418,7 +441,7 @@ final class Shortcut {
             self.playing = nil
             clip.cancel()
             if !success {
-                self.ttsCooldownUntil = Date().addingTimeInterval(SpeechServer.retryCooldown)
+                self.ttsCooldownUntil = self.currentTime.addingTimeInterval(SpeechServer.retryCooldown)
                 let fallback = [item] + self.remoteQueue
                 self.remoteQueue.removeAll()
                 for line in fallback {
@@ -511,7 +534,8 @@ final class Shortcut {
         }
     }
     var recovery: HandsPane.Recovery {
-        HandsPane.Recovery(Bundle.main.bundleURL, named: appName, reach: reach, asked: askedHands, readOnly: readOnlyVolume)
+        HandsPane.Recovery(Bundle.main.bundleURL, named: appName, reach: reach, asked: askedHands,
+                           readOnly: readOnlyVolume, language: InterfaceLanguage.shared.language)
     }
     var handsLabel: String { recovery.label }
 

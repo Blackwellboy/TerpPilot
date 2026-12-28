@@ -44,6 +44,62 @@ private func trouble(_ f: () throws -> Void) -> String { do { try f(); return ""
 @Suite struct MusicKnackTests {
     private func run(_ s: [String: String], _ j: Jukebox, _ m: Moment? = nil) throws -> String { try MusicKnack().serve(Step(s), m ?? Moment(store: temporary(), practice: false), j.box) }
 
+    @Test func aQuotedTitleCannotTurnIntoGenericPlayback() {
+        for title in [#""A Song""#, "“Some Music”", "«A Track»", "„A Song“", "`Some Music`"] {
+            for goal in ["Play \(title)", "Play \(title) on Spotify", "Play \(title) on “Spotify”"] {
+                if let step = heard(goal) {
+                    #expect(step["act"] == "play" && step["what"]?.isEmpty == false)
+                }
+            }
+        }
+        for goal in ["Resume “Spotify”", "Resume 'Spotify'", "Unpause «Spotify»", "Continue 「Spotify」"] {
+            #expect(heard(goal) == ["do": "music", "act": "resume", "on": "spotify"])
+        }
+        #expect(heard("Play a song on “Spotify”") == heard("Play a song on Spotify"))
+        #expect(heard("Play a song on “Spotify”")?["on"] == "spotify")
+        #expect(heard("Play “Spotify”")?["act"] != "resume")
+        #expect(heard("Resume «Spotify”") == nil)
+        #expect(heard("Play some music")?["act"] == "play")
+        #expect(heard("Play “Silver River” on Spotify")?["what"] == "Silver River")
+    }
+
+    @Test func quotedTitlesStayTitles() {
+        #expect(heard("Play “Video Games” on Spotify")?["what"] == "Video Games")
+        #expect(heard("Play “Next Song” on Spotify")?["act"] == "play")
+        #expect(heard("Play “Some Music” on Spotify")?["what"] == "Some Music")
+        #expect(heard("Play “By the Way” on Spotify")?["what"] == "By the Way")
+        #expect(heard("Play “Stand by Me” on Spotify")?["what"] == "Stand by Me")
+        #expect(heard("Play “Stand by Me” on Spotify")?["by"] == nil)
+        #expect(heard("Play “Stand by Me” by Ben on Spotify")?["by"] == "Ben")
+    }
+
+    @Test func onlyAnExplicitPlayerOutsideTheTitleCanChooseTheApp() {
+        for title in ["Spotify", "Apple Music", "A Song on Apple Music", "A Song on Spotify"] {
+            let request = "Play “\(title)”"
+            let expected = ["do": "music", "act": "play", "what": title]
+            #expect(heard(request) == expected)
+            #expect(reflex(request) == .step(expected))
+        }
+        #expect(heard("Play “Spotify” on “Apple Music”") == ["do":"music", "act":"play", "what":"Spotify", "on":"music"])
+        #expect(heard("Play “Apple Music” on Spotify") == ["do":"music", "act":"play", "what":"Apple Music", "on":"spotify"])
+        #expect(heard("Play “A Song on Spotify” by “Ben” on Apple Music") == ["do":"music", "act":"play", "what":"A Song on Spotify", "by":"Ben", "on":"music"])
+    }
+
+    @Test func pairedTitlesKeepTheirSpellingAndInternalArtistWords() {
+        for pair in ["\"\"", "''", "“”", "‘’", "„“", "‚‘", "«»", "‹›", "「」", "『』", "｢｣", "《》", "〈〉", "〝〞", "〝〟", "＂＂", "``"] {
+            let title = "Stand by Me"
+            let request = "Play \(pair.prefix(1))\(title)\(pair.suffix(1)) on Spotify"
+            #expect(heard(request) == ["do":"music", "act":"play", "what":title, "on":"spotify"])
+        }
+        for title in ["Don’t Stand by Me", "Don't Stand by Me", "Stand by Me", "By the Way"] {
+            #expect(heard("Play “\(title)” on Spotify") == ["do":"music", "act":"play", "what":title, "on":"spotify"])
+        }
+        for request in ["Play “Stand by Me» on Spotify", "Play «Stand by Me”", "Play `Stand by Me", "Play “” on Spotify",
+                        "Play “A Song” on «Apple Music”", "Resume «Spotify”"] {
+            #expect(heard(request) == nil)
+        }
+    }
+
     @Test(arguments: [("What song is this?", "now", ""), ("what's playing right now", "now", ""), ("who sings this", "now", ""), ("what's the name of this song", "now", ""), ("What's playing on Spotify?", "now", ""),
                       ("shuffle on", "shuffle", "on"), ("turn off shuffle", "shuffle", "off"), ("turn shuffle on on Spotify", "shuffle", "on"), ("repeat this song", "repeat", "one"), ("turn repeat off", "repeat", "off"),
                       ("Like this song", "like", ""), ("add this song to my favorites", "like", ""), ("unlike this song", "unlike", ""),

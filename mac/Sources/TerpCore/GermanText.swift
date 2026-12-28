@@ -17,6 +17,7 @@ public enum GermanText {
         "I couldn't confirm the original window. I didn't write anything.": "Ich konnte das ursprüngliche Fenster nicht bestätigen. Ich habe nichts geschrieben.",
         "Dictating": "Diktat läuft",
         "Say “done” to end": "Sag „fertig“ zum Beenden",
+        "Finish dictating before sending.": "Erst das Diktat beenden, dann senden.",
         "Working": "Ich arbeite",
         "Listening…": "Ich höre zu …",
         "What should I do?": "Was soll ich tun?",
@@ -24,6 +25,11 @@ public enum GermanText {
         "Listening for your answer…": "Ich warte auf deine Antwort …",
         "Use the buttons to answer": "Antworte mit den Schaltflächen",
         "Click Yes to approve": "Zum Bestätigen auf „Ja“ klicken",
+        "TerpPilot asks: ": "TerpPilot fragt: ",
+        " Should I?": " Soll ich das tun?",
+        " There is more on the screen.": " Auf dem Bildschirm steht noch mehr.",
+        "Review the local guide request on screen.": "Freigabe der lokalen Anleitung auf dem Bildschirm prüfen.",
+        "Review the MCP tool on screen.": "MCP-Tool auf dem Bildschirm prüfen.",
         "I couldn't hear that. Use the buttons to answer.": "Ich habe dich nicht verstanden. Antworte mit den Schaltflächen.",
         "Let go to write it": "Zum Schreiben loslassen",
         "Scroll to read all of it": "Scrolle, um alles zu lesen",
@@ -33,9 +39,113 @@ public enum GermanText {
         "Tell Terp what to do": "Sag Terp, was zu tun ist",
     ]
 
+    private static let french: [String: String] = [
+        "One moment": "Un instant",
+        "Listening": "À l’écoute",
+        "Muted": "Micro coupé",
+        "Stopped": "Arrêté",
+        "Stopping": "Arrêt en cours",
+        "Dictation is off": "Dictée désactivée",
+        "Hold the key until Dictating appears, then speak and release.": "Maintenez la touche jusqu’à l’affichage de « Dictée en cours », parlez, puis relâchez-la.",
+        "I heard nothing": "Je n’ai rien entendu",
+        "Click in a text box and try dictating again.": "Cliquez dans un champ de texte et réessayez de dicter.",
+        "Another task started. I didn't write anything.": "Une autre tâche a démarré. Je n’ai rien écrit.",
+        "I couldn't confirm the original window. I didn't write anything.": "Je n’ai pas pu vérifier la fenêtre d’origine. Je n’ai rien écrit.",
+        "Dictating": "Dictée en cours",
+        "Say “done” to end": "Dites « terminé » pour finir",
+        "Finish dictating before sending.": "Terminez la dictée avant d’envoyer.",
+        "Working": "En cours",
+        "Listening…": "À l’écoute…",
+        "What should I do?": "Que dois-je faire ?",
+        "Should I do this?": "Confirmez-vous cette action ?",
+        "Listening for your answer…": "J’attends votre réponse…",
+        "Use the buttons to answer": "Utilisez les boutons pour répondre",
+        "Click Yes to approve": "Cliquez sur Oui pour confirmer",
+        "TerpPilot asks: ": "TerpPilot demande : ",
+        " Should I?": " Dois-je le faire ?",
+        " There is more on the screen.": " La suite est à l’écran.",
+        "Review the local guide request on screen.": "Vérifiez la demande de guide local à l’écran.",
+        "Review the MCP tool on screen.": "Vérifiez l’outil MCP à l’écran.",
+        "I couldn't hear that. Use the buttons to answer.": "Je n’ai pas compris. Utilisez les boutons pour répondre.",
+        "Let go to write it": "Relâchez pour insérer le texte",
+        "Scroll to read all of it": "Faites défiler pour tout lire",
+        "Go on, or pause and I start": "Continuez ou faites une pause pour lancer l’action",
+        "Terp hears nothing until you unmute it": "Réactivez le micro pour que Terp vous entende",
+        "Say it in your own words": "Utilisez vos propres mots",
+        "Tell Terp what to do": "Indiquez à Terp ce qu’il doit faire",
+    ]
+
+    // Only the fixed microphone and recognition notices emitted by Ears.
+    private static let frenchSpeech: [String: String] = [
+        "Allow the microphone in System Settings, Privacy & Security, then try again.": "Dans Réglages Système, ouvrez Confidentialité et sécurité, puis Microphone. Autorisez TerpPilot à utiliser le micro et réessayez.",
+        "No microphone found. Plug one in, then try again.": "Aucun micro détecté. Branchez-en un et réessayez.",
+        "The microphone could not be opened.": "Impossible d’activer le micro.",
+        "I couldn't read the microphone. Try again.": "Impossible de capter le son du micro. Réessayez.",
+        "I stopped hearing you. Try again.": "Je ne vous entends plus. Réessayez.",
+        "I couldn't finish hearing that. Please try again.": "Je n’ai pas entendu la fin de votre demande. Réessayez.",
+        "Speech took too long to start. I couldn't keep the whole phrase. Please try again.": "La reconnaissance vocale a mis trop de temps à démarrer. Je n’ai pas pu garder toute la phrase. Réessayez.",
+        "I couldn't clear the previous window's speech hints. Please start a new call.": "Impossible d’effacer les suggestions de reconnaissance vocale de la fenêtre précédente. Relancez l’appel.",
+        "This Mac cannot turn speech into text by itself. You can still type.": "Ce Mac ne peut pas transcrire votre voix en local. Vous pouvez toujours écrire au clavier.",
+        "macOS cannot turn spoken French into text on this Mac. You can still type, or choose another language in Settings.": "Sur ce Mac, macOS ne peut pas transcrire le français. Vous pouvez écrire au clavier ou choisir une autre langue dans les réglages.",
+        "macOS couldn't prepare the French speech model. Check your internet connection and start Talk again. You can still type.": "macOS n’a pas pu préparer la reconnaissance vocale en français. Vérifiez votre connexion Internet et relancez « Parler ». Vous pouvez toujours écrire au clavier.",
+        "French speech is not available on this Mac.": "La reconnaissance vocale en français n’est pas disponible sur ce Mac.",
+        "The speech model did not load.": "Le modèle de reconnaissance vocale n’a pas pu se charger.",
+        "Apple speech recognition is unavailable.": "La reconnaissance vocale d’Apple n’est pas disponible.",
+        "Too much speech was waiting. Please repeat the request.": "Trop de paroles étaient en attente de transcription. Répétez votre demande.",
+        "The speech server failed. Using Apple speech recognition for now.": "Le serveur de transcription ne répond plus. J’utilise la reconnaissance vocale d’Apple pour le moment.",
+        "Apple could not transcribe that speech. Please repeat the request.": "Apple n’a pas pu transcrire vos paroles. Répétez votre demande.",
+    ]
+
+    public static func speechNotice(_ text: String, language: Tongue) -> (text: String, voice: Tongue) {
+        guard language == .fr, let translated = frenchSpeech[text] else { return (text, .en) }
+        return (translated, .fr)
+    }
+
     /// The caller supplies a fixed UI string. Never pass a transcript or a model reply here.
     public static func localize(_ text: String, language: Tongue) -> String {
-        language == .de ? exact[text] ?? text : text
+        if language == .fr { return french[text] ?? text }
+        return language == .de ? exact[text] ?? text : text
+    }
+
+    public static func answerHint(language: Tongue, holding shortcut: String? = nil) -> String {
+        let choice = language == .fr ? "Dites « oui » ou « non »" : language.choice
+        guard let shortcut else { return choice }
+        switch language {
+        case .de: return "\(shortcut) gedrückt halten. \(choice)"
+        case .fr: return "Maintenez \(shortcut) appuyé. \(choice)"
+        default: return "Hold \(shortcut). \(choice)"
+        }
+    }
+
+    public enum Prompt { case standard, click, skill, mcp, creation }
+
+    /// Presentation only. Never look up the action, guest name or tool arguments
+    /// as UI strings. Manual tools announce only an instruction to read the card.
+    public static func approval(_ action: String, caption: String?, guest: String?, language: Tongue, prompt: Prompt)
+        -> (display: String, announcement: String, spoken: String?, voice: Tongue) {
+        func ui(_ fixed: String) -> String { localize(fixed, language: language) }
+        let body = language == .de ? caption ?? action : action
+        let display = guest.map { name in
+            switch language {
+            case .de: return "Für \(name): \(body)"
+            case .fr: return "Pour \(name) : \(body)"
+            default: return "For \(name): \(body)"
+            }
+        } ?? body
+        let voice: Tongue = language == .de || language == .fr ? language : .en
+        let more = ui(" There is more on the screen.")
+        let guidance = prompt == .standard ? "" : " " + ui("Click Yes to approve") + "."
+        let announcement: String, spoken: String?
+        switch prompt {
+        case .creation: announcement = display; spoken = nil
+        case .skill: announcement = ui("Review the local guide request on screen."); spoken = nil
+        case .mcp: announcement = ui("Review the MCP tool on screen."); spoken = nil
+        case .standard, .click:
+            announcement = display.count > 300 ? display.cut(300) + more : display
+            let words = display.count > 240 ? display.flat.cut(200) + more : display.flat + "."
+            spoken = words + (prompt == .standard ? ui(" Should I?") : guidance)
+        }
+        return (display, ui("TerpPilot asks: ") + announcement + guidance, spoken, voice)
     }
 
     // Only the app may choose a template. Never infer where a message ends by

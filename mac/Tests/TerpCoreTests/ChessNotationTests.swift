@@ -408,4 +408,15 @@ func splitChessRows(_ frame: CGRect, moves: [String] = ["1.", "e4", "e5", "2.", 
         let white = Sight(image: nil, lines: [line("White to move"), line("1.e4")], frame: frame)
         #expect(ChessMatch.Board(white, [], goal: "Play chess as White").notation.isEmpty)
     }
+
+    @Test func aPendingMoveNeedsAComparableUnchangedHistory() {
+        let before = board(["1. e4 e5"])
+        let unchanged = board(["1. e4 e5"])
+        #expect(!before.changedHistory(from: unchanged))
+        #expect(board(["1. d4 d5"]).changedHistory(from: before))
+        #expect(board([], side: ["1. e4 e5"]).changedHistory(from: before))
+        #expect(board([]).changedHistory(from: before))
+        #expect(before.changedHistory(from: board([])))
+        #expect(!board([]).changedHistory(from: board([])))
+    }
 }

@@ -196,7 +196,7 @@ public enum SpeechServer {
     }
 
     /// Builds a standard `multipart/form-data` payload for OpenAI's `/v1/audio/transcriptions`.
-    public static func multipartBody(wav: Data, model: String, boundary: String) -> Data {
+    public static func multipartBody(wav: Data, model: String, language: Tongue? = nil, boundary: String) -> Data {
         var body = Data()
         func addField(_ name: String, _ value: String) {
             body.append(contentsOf: "--\(boundary)\r\n".utf8)
@@ -212,6 +212,7 @@ public enum SpeechServer {
         let cleanModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
         addField("model", cleanModel.isEmpty ? "whisper-1" : cleanModel)
         addField("response_format", "json")
+        if let language { addField("language", language.rawValue) }
         body.append(contentsOf: "--\(boundary)--\r\n".utf8)
         return body
     }
@@ -350,10 +351,60 @@ public enum SpeechServer {
             }
             return data
         }
-        guard data.count > 44, data.starts(with: "RIFF".utf8), data.dropFirst(8).starts(with: "WAVE".utf8) else {
-            throw Down("The speech server did not return WAV audio.")
+        // We never request a byte range. A partial response can end on a
+        // complete frame while leaving both WAV sizes unknown.
+        guard status != 206, hasWAVAudio(data) else {
+            throw Down("The speech server did not return complete WAV audio.")
         }
         return data
+    }
+
+    // AVAudioPlayer can play a truncated response as a successful shorter
+    // clip. Check both declared lengths before handing it the reply.
+    private static func hasWAVAudio(_ data: Data) -> Bool {
+        guard data.count > 44, data.starts(with: "RIFF".utf8), data.dropFirst(8).starts(with: "WAVE".utf8) else { return false }
+        // A streaming writer can use all ones until the final size is known.
+        func size(_ chunk: Data) -> Int? {
+            let length = chunk.dropFirst(4).prefix(4).reversed().reduce(0) { ($0 << 8) | Int($1) }
+            return length == Int(UInt32.max) ? nil : length
+        }
+        let length = size(data) ?? (data.count - 8)
+        guard length >= 4, length <= data.count - 8 else { return false }
+        var chunks = data.dropFirst(12).prefix(length - 4)
+        var frameBytes: Int?
+        while chunks.count >= 8 {
+            let payload = chunks.dropFirst(8)
+            if chunks.starts(with: "data".utf8) {
+                let count = size(chunks) ?? payload.count
+                guard let frameBytes, count > 0, count <= payload.count else { return false }
+                return count.isMultiple(of: frameBytes)
+            }
+            // Metadata can precede the samples. Odd-sized chunks have a pad byte.
+            guard let count = size(chunks), count <= payload.count else { return false }
+            if chunks.starts(with: "fmt ".utf8) {
+                guard frameBytes == nil, count >= 16 else { return false }
+                func word(_ offset: Int) -> Int {
+                    payload.dropFirst(offset).prefix(2).reversed().reduce(0) { ($0 << 8) | Int($1) }
+                }
+                let channels = word(2), alignment = word(12), bits = word(14)
+                guard channels > 0, alignment > 0, word(4) != 0 || word(6) != 0 else { return false }
+                var format = word(0)
+                if format == 0xfffe { // WAVEFORMATEXTENSIBLE carries the subtype at offset 24.
+                    guard count >= 40, word(16) >= 22, word(16) <= count - 18 else { return false }
+                    format = word(24)
+                }
+                // Uncompressed PCM and float must end on a whole frame. A pad
+                // byte after an odd payload is never part of the final sample.
+                if format == 1 || format == 3 {
+                    guard bits > 0, alignment == channels * ((bits + 7) / 8) else { return false }
+                    frameBytes = alignment
+                } else {
+                    frameBytes = 1 // Leave compressed packet validation to the decoder.
+                }
+            }
+            chunks = payload.dropFirst(count + count % 2)
+        }
+        return false
     }
 
     // A server can echo the input or its Authorization header in an error body.
@@ -369,13 +420,14 @@ public enum SpeechServer {
         sampleRate: Int = SpeechServer.sampleRate,
         config: SpeechServerConfig,
         apiKey: String = "",
+        language: Tongue? = nil,
         send: Sender? = nil
     ) async throws -> String {
         guard !samples.isEmpty else { return "" }
         var req = try request(config.address, path: "audio/transcriptions", key: apiKey, timeout: 10)
         let boundary = "TerpPilot-\(UUID().uuidString)"
         let wav = encodeWAV(samples: samples, sampleRate: sampleRate)
-        let body = multipartBody(wav: wav, model: config.model, boundary: boundary)
+        let body = multipartBody(wav: wav, model: config.model, language: language, boundary: boundary)
 
         req.httpMethod = "POST"
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
@@ -492,11 +544,16 @@ public final class ServerSpeechBuffer: @unchecked Sendable {
     private let preRollSamples: Int
     private let minSpeechSamples: Int
     private let maxUtteranceSamples: Int
+    private let adaptiveNoiseFloor: Bool
+    private let noiseMultiplier: Float
+    private let tailPadSamples: Int?
 
     private var preRoll: [Float] = []
     private var active: [Float] = []
     private var inSpeech = false
     private var trailingQuiet = 0
+    private var voicedSamples = 0
+    private var noiseFloor: Float = 0
     private var cooldownUntil = Date.distantPast
 
     public init(
@@ -504,7 +561,10 @@ public final class ServerSpeechBuffer: @unchecked Sendable {
         silenceSeconds: Double = 0.38,
         preRollSeconds: Double = 0.25,
         minSpeechSeconds: Double = 0.18,
-        maxUtteranceSeconds: Double = 25.0
+        maxUtteranceSeconds: Double = 25.0,
+        adaptiveNoiseFloor: Bool = true,
+        noiseMultiplier: Float = 2.2,
+        tailPadSeconds: Double? = nil
     ) {
         self.speechThreshold = speechThreshold
         let rate = Double(SpeechServer.sampleRate)
@@ -512,6 +572,9 @@ public final class ServerSpeechBuffer: @unchecked Sendable {
         self.preRollSamples = max(1, Int(preRollSeconds * rate))
         self.minSpeechSamples = max(1, Int(minSpeechSeconds * rate))
         self.maxUtteranceSamples = max(1, Int(maxUtteranceSeconds * rate))
+        self.adaptiveNoiseFloor = adaptiveNoiseFloor
+        self.noiseMultiplier = noiseMultiplier
+        self.tailPadSamples = tailPadSeconds.map { max(0, Int($0 * rate)) }
     }
 
     /// Returns true while the speech server is in fallback cooldown after an error.
@@ -533,10 +596,11 @@ public final class ServerSpeechBuffer: @unchecked Sendable {
         lock.withLock { cooldownUntil = .distantPast }
     }
 
-    /// Drops any buffered audio (e.g. on `Ears.cut()` or mute).
-    public func reset() {
+    /// Discard audio at a cut. Relearn the room when the input session changes.
+    public func reset(keepingNoiseFloor: Bool = true) {
         lock.withLock {
-            preRoll = []; active = []; inSpeech = false; trailingQuiet = 0
+            preRoll = []; active = []; inSpeech = false; trailingQuiet = 0; voicedSamples = 0
+            if !keepingNoiseFloor { noiseFloor = 0 }
         }
     }
 
@@ -545,13 +609,22 @@ public final class ServerSpeechBuffer: @unchecked Sendable {
         guard !samples.isEmpty else { return nil }
         let rms = vDSP.rootMeanSquare(samples)
         return lock.withLock {
+            let threshold = adaptiveNoiseFloor && noiseFloor > 0
+                ? max(speechThreshold, noiseFloor * noiseMultiplier)
+                : speechThreshold
+            let voiced = rms >= threshold
             if !inSpeech {
-                if rms >= speechThreshold {
+                if voiced {
                     inSpeech = true
                     trailingQuiet = 0
+                    voicedSamples = samples.count
                     active = preRoll + samples
                     preRoll = []
                 } else {
+                    // Learn room noise only while idle. A sustained voice must never raise its own threshold.
+                    if adaptiveNoiseFloor {
+                        noiseFloor = noiseFloor == 0 ? rms : min(0.15, noiseFloor * 0.88 + rms * 0.12)
+                    }
                     preRoll.append(contentsOf: samples)
                     if preRoll.count > preRollSamples {
                         preRoll.removeFirst(preRoll.count - preRollSamples)
@@ -560,17 +633,19 @@ public final class ServerSpeechBuffer: @unchecked Sendable {
                 }
             } else {
                 active.append(contentsOf: samples)
-                if rms >= speechThreshold {
+                if voiced {
                     trailingQuiet = 0
+                    voicedSamples += samples.count
                 } else {
                     trailingQuiet += samples.count
                 }
             }
 
             if active.count >= maxUtteranceSamples || trailingQuiet >= silenceSamples {
-                let captured = active
-                active = []; inSpeech = false; trailingQuiet = 0
-                return captured.count >= minSpeechSamples ? captured : nil
+                let captured = trimTrailingSilence()
+                let enough = voicedSamples >= minSpeechSamples
+                active = []; preRoll = []; inSpeech = false; trailingQuiet = 0; voicedSamples = 0
+                return enough ? captured : nil
             }
             return nil
         }
@@ -579,13 +654,19 @@ public final class ServerSpeechBuffer: @unchecked Sendable {
     /// Forces any in-progress spoken audio to flush immediately.
     public func flush() -> [Float]? {
         lock.withLock {
-            guard inSpeech, active.count >= minSpeechSamples else {
-                active = []; inSpeech = false; trailingQuiet = 0
-                return nil
-            }
-            let captured = active
-            active = []; inSpeech = false; trailingQuiet = 0
+            // Only an automatic endpoint has a full silence interval.
+            // At key-up a soft last syllable may still be in a quiet block.
+            let enough = inSpeech && voicedSamples >= minSpeechSamples
+            let captured = enough ? active : nil
+            active = []; preRoll = []; inSpeech = false; trailingQuiet = 0; voicedSamples = 0
             return captured
         }
+    }
+
+    private func trimTrailingSilence() -> [Float] {
+        guard let tailPadSamples else { return active }
+        let excess = max(0, trailingQuiet - tailPadSamples)
+        guard excess > 0, active.count > excess else { return active }
+        return Array(active.dropLast(excess))
     }
 }

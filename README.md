@@ -18,7 +18,7 @@
 
 TerpPilot is an open source voice assistant for Windows that uses your PC with you. Say what you want: it answers, presses the real buttons in the apps and tabs you have open, draws on your screen, and passes work on to your other AI agents. It does this in the background, so your mouse stays yours.
 
-**On a Mac?** [Download the Mac disk image](https://github.com/OnlyTerp/TerpPilot/releases/tag/mac-v0.1.1) for Apple silicon and macOS 26 or later. [Mac setup and permissions](mac/README.md#install) explains the first launch. Xcode is only needed to build from source.
+**On a Mac?** [Download the Mac disk image](https://github.com/OnlyTerp/TerpPilot/releases/tag/mac-v0.2.0) for Apple silicon and macOS 26 or later. [Mac setup and permissions](mac/README.md#install) explains the first launch. Xcode is only needed to build from source.
 
 **On Linux?** [Start with the Linux preview on `next`](https://github.com/OnlyTerp/TerpPilot/blob/next/linux/README.md#install). The [desktop guide](https://github.com/OnlyTerp/TerpPilot/blob/next/linux/README.md#your-desktop) covers X11 and Wayland. Each platform has its own installer and feature set. The steps below are for Windows.
 

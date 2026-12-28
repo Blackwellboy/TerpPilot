@@ -20,6 +20,37 @@ private func at(_ x: CGFloat, _ y: CGFloat) -> CGRect { CGRect(x: x, y: y, width
 private let twice = [Row(id: 1, kind: .button, label: "Remove", frame: at(300, 20)), Row(id: 2, kind: .button, label: "Edit", frame: at(10, 20)), Row(id: 3, kind: .button, label: "Edit", frame: at(10, 80)), Row(id: 4, kind: .button, label: "Remove", frame: at(300, 80))]
 
 @Suite struct Numbers {
+    @Test(arguments: ["before", "recapture", "highlight"], ["unchanged", "hint", "url", "window", "bundle", "page", "action"])
+    func duplicateOpenButtonsKeepTheirMeaning(_ when: String, _ change: String) async {
+        let s = Fake([Row(id: 1, kind: .button, label: "Open", frame: at(10, 20)),
+                      Row(id: 2, kind: .button, label: "Open", hint: "First", frame: at(10, 80), url: "https://one.invalid/")])
+        if change == "page" { s.isBrowser = true; s.url = "https://example.invalid/first" }
+        let desk = Desk(s), (p, b) = pilot(desk, [])
+        #expect(await p.run("click open", quick: true)?.status == .ask)
+        func changeTarget() {
+            switch change {
+            case "hint": s.rows[1].hint = "Second"
+            case "url": s.rows[1].url = "https://two.invalid/"
+            case "window": desk.front = Fake([]); desk.front?.key = 2
+            case "bundle": desk.front = Fake([]); desk.front?.bundle = "different.owner"
+            case "page": s.livePage = "https://example.invalid/second"
+            case "action": s.rows[1].noteButtonAction(description: "Open other", help: "", value: nil)
+            default: break
+            }
+        }
+        if when == "before" { changeTarget() }
+        if when == "recapture" { s.onRead = { _ in changeTarget() } }
+        if when == "highlight" { p.emit = { if case .touch(_, false) = $0 { changeTarget() } } }
+        let result = await p.run("the second one", quick: true)
+        s.onRead = { _ in }; p.emit = { _ in }
+        #expect(b.asked.isEmpty)
+        if change == "unchanged" {
+            #expect(result?.status == .done && s.pressed == [2])
+        } else {
+            #expect(result?.status == .fail && s.did.isEmpty && s.touched.isEmpty)
+        }
+    }
+
     @Test(arguments: [("three", 2), ("number three", 2), ("the third one", 2), ("click three", 2), ("3", 2), ("the last one", 4), ("the first", 0), ("option two", 1), ("two", 1), ("to", 1), ("number five please", 4)]) func pick(_ t: String, _ i: Int) { #expect(Reflexes.pick(t, of: 5) == i) }
     @Test(arguments: ["six", "zero", "yes", "scroll down", "three hundred", "open mail", ""]) func noPick(_ t: String) { #expect(Reflexes.pick(t, of: 5) == nil) }
 
@@ -217,6 +248,31 @@ private let twice = [Row(id: 1, kind: .button, label: "Remove", frame: at(300, 2
         #expect(o.resultSpeech(redirected: true) == nil)
         o.status = .stopped
         #expect(o.resultSpeech(redirected: false) == nil)
+    }
+
+    @Test func anOldStreamCannotSpeakThroughTheNextJob() async {
+        final class Late: Brain, @unchecked Sendable {
+            let name = "late", room = 48_000, sees = false
+            private let lock = NSLock()
+            private var previous: (@Sendable (String) -> Void)?
+            func ask(_ t: String, picture: Data?, onText: @escaping @Sendable (String) -> Void) async throws -> String {
+                let old = lock.withLock { let saved = previous; previous = onText; return saved }
+                if let old {
+                    onText("Current reply. More")
+                    old("Retired reply. More")
+                }
+                return old == nil ? "First" : "Current reply. More"
+            }
+            func stop() {}
+            func fresh() {}
+        }
+        let planner = Script([#"{"do":"think"}"#, #"{"do":"think"}"#]), thinker = Late()
+        let p = Pilot(desktop: Desk(Fake(form)), services: nil, planner: { planner }, thinker: { _ in thinker })
+        let log = Log(p)
+        #expect(await p.run("what is this window for?")?.say == "First")
+        p.halt()
+        #expect(await p.run("what does the form mean?")?.say == "Current reply. More")
+        #expect(log.said == ["Current reply."])
     }
 
     @Test func onlyTheRestIsLeftToSay() async {

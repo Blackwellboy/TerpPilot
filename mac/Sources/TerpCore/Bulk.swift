@@ -354,7 +354,9 @@ enum Bulk {
             guard f.on != nil || !pressed.contains(x.mark) else { t.left.append((x.name, "was pressed already")); continue }
             try h.check()
             let before = Press(step, row, s)
-            h.begins(row); t.half = x.name; pressed.insert(x.mark)
+            h.begins(row)
+            try h.check()     // Stop can arrive during the highlight.
+            t.half = x.name; pressed.insert(x.mark)
             do { try s.press(row) } catch let e as Unsure { if risky { h.seal(f.press) }; throw e } catch let e as Halt { throw e } catch {
                 t.half = nil; pressed.remove(x.mark); t.left.append((x.name, "could not be pressed")); wrong += 1
                 if wrong == 2 { return rest("were not tried, because the last two did not work", from: n + 1) }

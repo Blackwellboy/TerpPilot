@@ -47,6 +47,15 @@ public struct Row: Sendable, Equatable {
 
     public var name: String { !label.isEmpty ? label : !hint.isEmpty ? hint : value.cut(60) }
 
+    // An AX title can hide the consequence in a secondary attribute. Keep
+    // these local to the gate, out of line() and the planner's screen text.
+    private var buttonAttributes: [String] = []
+    mutating func noteButtonAction(description: String, help: String, value: String?) {
+        guard kind == .button else { return }
+        buttonAttributes = [description, help, value ?? ""]
+    }
+    var buttonDetails: [String] { kind == .button ? [hint, value] + buttonAttributes : [] }
+
     private static let digits = Rule(#"\d+"#)
     /// A button's words without its numbers: a like count may move on, "Save draft" may not turn into "Publish".
     var wording: String { kind.rawValue + "|" + Row.plain(label) }
@@ -257,9 +266,12 @@ public protocol Desktop: AnyObject {
     func window(of app: String) throws -> Screen
     /// A whole display, the first or another one.
     func whole(_ number: Int) throws -> Screen
+    /// Whether this screen is still visible on a desktop the user is viewing.
+    func isShowing(_ screen: Screen) -> Bool
 }
 public extension Desktop {
     func named(_ name: String) -> (name: String, bundle: String)? { nil }
+    func isShowing(_ screen: Screen) -> Bool { screen.display || current()?.key == screen.key }
     func openChrome() throws -> Screen { throw Trouble("I cannot open Google Chrome here") }
     func peek(_ number: Int) throws -> Screen { throw Trouble("I can only read the window in front here") }
     func quitOpened(_ target: Screen) throws {

@@ -157,20 +157,22 @@ struct HealthKnack: Knack {
         case "memory": return try memory(m)
         case "slow": return try slowness(m)
         case "battery":
-            guard let b = HealthReads.battery(try print("/usr/bin/pmset", ["-g", "batt"], m.stopped)) else { return "This Mac has no battery that I can see." }
-            return Self.charge(b)
-        case "battery health": return Self.wear(try print("/usr/sbin/system_profiler", ["SPPowerDataType"], m.stopped, 12))
+            guard let b = HealthReads.battery(try print("/usr/bin/pmset", ["-g", "batt"], m.stopped)) else {
+                return m.tongue == .de ? "Dieser Mac hat keinen sichtbaren Akku." : "This Mac has no battery that I can see."
+            }
+            return Self.charge(b, tongue: m.tongue)
+        case "battery health": return Self.wear(try print("/usr/sbin/system_profiler", ["SPPowerDataType"], m.stopped, 12), tongue: m.tongue)
         case "disk":
             guard let d = HealthReads.disk(try print("/bin/df", ["-kP", "/System/Volumes/Data"], m.stopped)) else { throw Trouble("macOS did not say how full the disk is") }
-            return Self.space(d.all, d.free, tools.room())
+            return Self.space(d.all, d.free, tools.room(), tongue: m.tongue)
         case "uptime":
             guard let at = HealthReads.booted(HealthReads.sysctl(try print("/usr/sbin/sysctl", ["kern.boottime"], m.stopped))["kern.boottime"]) else { throw Trouble("macOS did not say when it was started") }
-            return Self.since(at, Date())
-        case "version": return try Self.version(print("/usr/bin/sw_vers", [], m.stopped))
-        case "model": return try Self.model(print("/usr/sbin/system_profiler", ["SPHardwareDataType"], m.stopped, 12))
-        case "ip": return try address(m.stopped)
-        case "wifi": return try network(m.stopped)
-        case "internet": return try internet(m.stopped)
+            return Self.since(at, Date(), tongue: m.tongue)
+        case "version": return try Self.version(print("/usr/bin/sw_vers", [], m.stopped), tongue: m.tongue)
+        case "model": return try Self.model(print("/usr/sbin/system_profiler", ["SPHardwareDataType"], m.stopped, 12), tongue: m.tongue)
+        case "ip": return try address(m.stopped, tongue: m.tongue)
+        case "wifi": return try network(m.stopped, tongue: m.tongue)
+        case "internet": return try internet(m.stopped, tongue: m.tongue)
         case "sound": return try noise(m)
         case "printer":
             if case .resume(let p)? = agreed { return try resume(p, m) }
@@ -222,24 +224,54 @@ struct HealthKnack: Knack {
         let gb = bytes / 1_073_741_824
         return gb == gb.rounded() || gb >= 20 ? "\(Int(gb.rounded())) GB" : gb >= 1 ? String(format: "%.1f GB", gb) : "\(Int((bytes / 1_048_576).rounded())) MB"
     }
-    static func listed(_ all: [String]) -> String { all.count > 1 ? all.dropLast().joined(separator: ", ") + " and " + all.last! : all.first ?? "" }
+    static func listed(_ all: [String], tongue: Tongue = .en) -> String {
+        all.count > 1 ? all.dropLast().joined(separator: ", ") + (tongue == .de ? " und " : " and ") + all.last! : all.first ?? ""
+    }
 
     private func cpu(_ m: Moment) throws -> String {
-        let s = try state(m.stopped), top = s.loads.filter { $0.cpu / s.cores >= 1 }.prefix(3)
+        let s = try state(m.stopped), top = s.loads.filter { $0.cpu / s.cores >= 1 }.prefix(3), de = m.tongue == .de
+        if de {
+            guard let first = top.first else { return "Der Prozessor hat kaum etwas zu tun und liegt bei \(Int(s.cpu.rounded())) Prozent." }
+            let rest = top.dropFirst().map { "\(called($0, m)) mit \(Int(($0.cpu / s.cores).rounded())) Prozent" }
+            return "Der Prozessor liegt bei \(Int(s.cpu.rounded())) Prozent. Am meisten braucht \(called(first, m)) mit \(Int((first.cpu / s.cores).rounded())) Prozent" + (rest.isEmpty ? "" : ", danach \(Self.listed(rest, tongue: .de))") + "."
+        }
         guard let first = top.first else { return "The processor has almost nothing to do: it is at \(Int(s.cpu.rounded())) percent." }
         let rest = top.dropFirst().map { "\(called($0, m)) with \(Int(($0.cpu / s.cores).rounded()))" }
         let more = Self.known(first.name).map { " It is \($0)." } ?? ""
         return "The processor is at \(Int(s.cpu.rounded())) percent. \(called(first, m).capital) takes the most, \(Int((first.cpu / s.cores).rounded()))" + (rest.isEmpty ? "" : ", then \(Self.listed(rest))") + "." + more
     }
     private func memory(_ m: Moment) throws -> String {
-        let s = try state(m.stopped), top = s.loads.sorted { $0.kb > $1.kb }.prefix(3).map { "\(called($0, m)) with about \(Self.ram($0.kb * 1024))" }
+        let de = m.tongue == .de
+        let s = try state(m.stopped), top = s.loads.sorted { $0.kb > $1.kb }.prefix(3).map { "\(called($0, m)) mit etwa \(Self.ram($0.kb * 1024))" }
+        let topEn = s.loads.sorted { $0.kb > $1.kb }.prefix(3).map { "\(called($0, m)) with about \(Self.ram($0.kb * 1024))" }
         guard let ram = s.ram, let used = s.used else { throw Trouble("macOS did not say how much memory is in use") }
+        if de {
+            let how = s.tight >= 4 ? " Der Speicher ist sehr knapp, am besten etwas schließen." : s.tight >= 2 ? " Das wird langsam knapp." : ""
+            return "Es sind \(Self.ram(used)) von \(Self.ram(ram)) Arbeitsspeicher belegt.\(how) Am meisten braucht \(Self.listed(top, tongue: .de))."
+        }
         let how = s.tight >= 4 ? " It is very short of memory, so close something." : s.tight >= 2 ? " That is getting tight." : ""
-        return "\(Self.ram(used)) of \(Self.ram(ram)) of memory are in use.\(how) The most is taken by \(Self.listed(top))."
+        return "\(Self.ram(used)) of \(Self.ram(ram)) of memory are in use.\(how) The most is taken by \(Self.listed(topEn))."
     }
 
     private func slowness(_ m: Moment) throws -> String {
         let s = try state(m.stopped)
+        if m.tongue == .de {
+            var out: [String] = []
+            if let top = s.loads.first, s.cpu >= 70 {
+                let much = Int((top.cpu / s.cores).rounded())
+                out.append("\(called(top, m)) braucht \(much) Prozent des Prozessors")
+            }
+            if s.tight >= 2, let big = s.loads.max(by: { $0.kb < $1.kb }) {
+                out.append("Der Arbeitsspeicher ist \(s.tight >= 4 ? "voll" : "fast voll"), am meisten belegt \(called(big, m)) mit etwa \(Self.ram(big.kb * 1024))")
+            }
+            if let d = HealthReads.disk(try print("/bin/df", ["-kP", "/System/Volumes/Data"], m.stopped)), case let free = max(d.free, tools.room() ?? 0), free < 5e9 || free < d.all * 0.03 {
+                out.append("Auf der Festplatte sind nur noch \(Self.size(free)) frei")
+            }
+            if tools.hot() { out.append("Der Mac ist warm, daher drosselt macOS ihn etwas") }
+            if Self.saves(try print("/usr/bin/pmset", ["-g"], m.stopped)) { out.append("Der Stromsparmodus ist eingeschaltet") }
+            if !out.isEmpty { return out.prefix(3).joined(separator: ". ") + "." }
+            return "Gerade bremst nichts sichtbar: Der Prozessor liegt bei \(Int(s.cpu.rounded())) Prozent, und Speicher sowie Festplatte haben genug Platz."
+        }
         var out: [String] = []
         if let top = s.loads.first, s.cpu >= 70 {
             let much = Int((top.cpu / s.cores).rounded()), name = called(top, m).capital
@@ -298,13 +330,28 @@ struct HealthKnack: Knack {
     // MARK: battery, disk, the Mac
 
     /// Roughly, as one says it.
-    static func lasting(_ minutes: Int) -> String {
+    static func lasting(_ minutes: Int, tongue: Tongue = .en) -> String {
+        if tongue == .de {
+            func some(_ n: Int, _ one: String, _ more: String) -> String { "\(n) \(n == 1 ? one : more)" }
+            if minutes < 60 { return some(max(1, minutes), "Minute", "Minuten") }
+            if minutes >= 2880 { return some(minutes / 1440, "Tag", "Tagen") }
+            return some(minutes / 60, "Stunde", "Stunden") + (minutes % 60 == 0 ? "" : " und " + some(minutes % 60, "Minute", "Minuten"))
+        }
         func some(_ n: Int, _ one: String) -> String { "\(n) \(one)\(n == 1 ? "" : "s")" }
         if minutes < 60 { return some(max(1, minutes), "minute") }
         if minutes >= 2880 { return some(minutes / 1440, "day") }
         return some(minutes / 60, "hour") + (minutes % 60 == 0 ? "" : " " + some(minutes % 60, "minute"))
     }
-    static func charge(_ b: HealthReads.Battery) -> String {
+    static func charge(_ b: HealthReads.Battery, tongue: Tongue = .en) -> String {
+        if tongue == .de {
+            let at = "Der Akku ist bei \(b.percent) Prozent"
+            switch b.state {
+            case "discharging": return at + ". " + (b.minutes.map { "Das reicht noch etwa \(lasting($0, tongue: .de))." } ?? "Die Restlaufzeit steht noch nicht fest.")
+            case "charging", "finishing charge": return at + " und lädt" + (b.minutes.map { ". Voll in etwa \(lasting($0, tongue: .de))." } ?? ".")
+            case "charged": return at + " und hängt am Ladegerät."
+            default: return at + (b.plugged ? ". Das Ladegerät ist angeschlossen, der Akku lädt aber gerade nicht." : ".")
+            }
+        }
         let at = "The battery is at \(b.percent) percent"
         switch b.state {
         case "discharging": return at + ". " + (b.minutes.map { "At this pace it lasts about \(lasting($0)) more." } ?? "macOS has not worked out yet how long it lasts. Ask me again in a few minutes.")
@@ -313,79 +360,112 @@ struct HealthKnack: Knack {
         default: return at + (b.plugged ? ". The charger is connected, but the battery is not charging right now. macOS often waits, to protect it." : ".")
         }
     }
-    static func wear(_ text: String) -> String {
+    static func wear(_ text: String, tongue: Tongue = .en) -> String {
+        let de = tongue == .de
         guard let cycles = HealthReads.profile(text, "Cycle Count") else {
-            // In another language, or nothing at all: that does not mean that there is none.
+            if de { return text.contains("Power:") && !text.contains("Battery Information") ? "Dieser Mac hat keinen sichtbaren Akku." : "Den Akkuzustand konnte ich nicht lesen. Er steht in den Systemeinstellungen unter Batterie." }
             return text.contains("Power:") && !text.contains("Battery Information") ? "This Mac has no battery that I can see." : "macOS did not tell me how the battery is. It is in System Settings, Battery."
         }
         let state = HealthReads.profile(text, "Condition"), most = HealthReads.profile(text, "Maximum Capacity")
+        if de {
+            let cap = most.map { "Der Akku hat noch \($0.replacingOccurrences(of: "%", with: " Prozent")) seiner ursprünglichen Kapazität" } ?? "Die genaue Restkapazität wird nicht gemeldet"
+            let cond = state.map { $0 == "Normal" ? " Der Zustand ist normal." : " macOS meldet: \($0)." } ?? ""
+            return "\(cap), nach \(cycles) Ladezyklen.\(cond)"
+        }
         return (most.map { "The battery still holds \($0.replacingOccurrences(of: "%", with: " percent")) of what it held when it was new" } ?? "macOS does not say how much the battery still holds") + ", after \(cycles) charge cycle\(cycles == "1" ? "" : "s")."
             + (state.map { $0 == "Normal" ? " macOS calls its condition normal." : " macOS says: \($0)." } ?? "")
     }
-    static func space(_ all: Double, _ free: Double, _ room: Double?) -> String {
+    static func space(_ all: Double, _ free: Double, _ room: Double?, tongue: Tongue = .en) -> String {
         let spare = (room ?? 0) - free, low = max(free, room ?? 0)
+        if tongue == .de {
+            return "Es sind \(size(free)) von \(size(all)) frei." + (spare > 5e9 ? " macOS kann bei Bedarf noch \(size(spare)) freigeben." : "") + (low < 10e9 || low < all * 0.05 ? " Das wird knapp." : "")
+        }
         return "\(size(free)) of \(size(all)) are free on this Mac." + (spare > 5e9 ? " macOS can clear \(size(spare)) more by itself when it needs the room." : "") + (low < 10e9 || low < all * 0.05 ? " That is little, so it is time to clean up." : "")
     }
-    static func since(_ at: Date, _ now: Date, _ zone: TimeZone = .current) -> String {
+    static func since(_ at: Date, _ now: Date, _ zone: TimeZone = .current, tongue: Tongue = .en) -> String {
+        let gone = now.timeIntervalSince(at)
+        if tongue == .de {
+            let f = DateFormatter(); f.locale = Locale(identifier: "de_DE"); f.timeZone = zone
+            f.dateFormat = gone < 6 * 86400 ? "EEEE 'um' HH:mm 'Uhr'" : "d. MMMM"
+            return "Dieser Mac läuft seit \(lasting(Int(gone / 60), tongue: .de)), gestartet am \(f.string(from: at))." + (gone >= 14 * 86400 ? " Ein Neustart tut ihm gelegentlich gut." : "")
+        }
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = zone
-        let gone = now.timeIntervalSince(at); f.dateFormat = gone < 6 * 86400 ? "EEEE 'at' HH:mm" : "d MMMM"
+        f.dateFormat = gone < 6 * 86400 ? "EEEE 'at' HH:mm" : "d MMMM"
         return "This Mac was last started \(lasting(Int(gone / 60))) ago, on \(f.string(from: at))." + (gone >= 14 * 86400 ? " A restart now and then does it good." : "")
     }
-    static func version(_ text: String) throws -> String {
+    static func version(_ text: String, tongue: Tongue = .en) throws -> String {
         var all: [String: String] = [:]
         for l in text.split(separator: "\n") { let p = l.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }; if p.count == 2 { all[p[0]] = p[1] } }
         guard let v = all["ProductVersion"] else { throw Trouble("macOS did not say its version") }
         let name = ["26": "Tahoe "][v.split(separator: ".").first.map(String.init) ?? ""] ?? ""
+        if tongue == .de { return "Hier läuft macOS \(name)\(v)" + (all["BuildVersion"].map { ", Build \($0)." } ?? ".") }
         return "This is macOS \(name)\(v)" + (all["BuildVersion"].map { ", build \($0)." } ?? ".")
     }
-    static func model(_ text: String) throws -> String {
+    static func model(_ text: String, tongue: Tongue = .en) throws -> String {
         guard let name = HealthReads.profile(text, "Model Name") else { throw Trouble("macOS did not say which Mac this is") }
         let chip = HealthReads.profile(text, "Chip") ?? HealthReads.profile(text, "Processor Name"), ram = HealthReads.profile(text, "Memory")
+        if tongue == .de {
+            return "Das ist ein \(name)" + (chip.map { " mit dem Chip \($0)" } ?? "") + (ram.map { " und \($0) Arbeitsspeicher" } ?? "") + "."
+        }
         return "This is a \(name)" + (chip.map { " with the \($0) chip" } ?? "") + (ram.map { "\(chip == nil ? " with" : " and") \($0) of memory" } ?? "") + "."
     }
 
     // MARK: the network
 
     private func ports(_ stopped: () -> Bool) throws -> [String: String] { HealthReads.ports(try print("/usr/sbin/networksetup", ["-listallhardwareports"], stopped)) }
-    private func address(_ stopped: () -> Bool) throws -> String {
+    private func address(_ stopped: () -> Bool, tongue: Tongue = .en) throws -> String {
         let cards = HealthReads.cards(try print("/sbin/ifconfig", [], stopped)), ports = try ports(stopped), way = HealthReads.way(try print("/sbin/route", ["-n", "get", "default"], stopped))
-        // A VPN is no card of this Mac. What it is reached by in its own network is asked for.
         let mine = cards.filter { $0.up && $0.address != nil && ports[$0.name] != nil }.sorted { $0.name == way && $1.name != way }
+        if tongue == .de {
+            guard let first = mine.first, let a = first.address else { return "Dieser Mac hat gerade keine IP-Adresse, weil keine Netzwerkverbindung besteht." }
+            let vpn = way.map { $0.hasPrefix("utun") || $0.hasPrefix("ppp") || $0.hasPrefix("ipsec") } ?? false
+            return "Im lokalen Netzwerk hat dieser Mac die IP \(a) über \(ports[first.name] ?? first.name)." + (vpn ? " Ein VPN ist aktiv." : "")
+        }
         guard let first = mine.first, let a = first.address else { return "This Mac has no IP address right now, because it is not connected to a network." }
         let vpn = way.map { $0.hasPrefix("utun") || $0.hasPrefix("ppp") || $0.hasPrefix("ipsec") } ?? false
         return "In your own network this Mac is \(a), over \(ports[first.name] ?? first.name)." + (vpn ? " A VPN is on, so websites see another address." : " Websites see the address of your router instead.")
     }
-    private func network(_ stopped: () -> Bool) throws -> String {
-        guard let d = try ports(stopped).first(where: { HealthReads.isWifi($0.value) })?.key else { return "This Mac has no Wi-Fi." }
-        if try print("/usr/sbin/networksetup", ["-getairportpower", d], stopped).contains("): Off") { return "Wi-Fi is off." }
-        guard let card = HealthReads.cards(try print("/sbin/ifconfig", [d], stopped)).first, card.up, card.address != nil else { return "Wi-Fi is on, but this Mac is not connected to a network." }
-        if case .known(let name) = HealthReads.network(try print("/usr/sbin/ipconfig", ["getsummary", d], stopped)) { return "This Mac is on the Wi-Fi “\(name.cut(60))”." }
-        return "This Mac is connected to a Wi-Fi, but macOS only tells its name to apps that may know your location, and I don't ask for that. The Wi-Fi symbol in the menu bar shows it."
-    }
-    private func internet(_ stopped: () -> Bool) throws -> String {
-        guard HealthReads.way(try print("/sbin/route", ["-n", "get", "default"], stopped)) != nil else {
-            if let d = try ports(stopped).first(where: { HealthReads.isWifi($0.value) })?.key, try print("/usr/sbin/networksetup", ["-getairportpower", d], stopped).contains("): Off") { return "No, this Mac is not connected to any network. Wi-Fi is off." }
-            return "No, this Mac is not connected to any network. Choose one in the Wi-Fi menu, or plug in a cable."
+    private func network(_ stopped: () -> Bool, tongue: Tongue = .en) throws -> String {
+        let de = tongue == .de
+        guard let d = try ports(stopped).first(where: { HealthReads.isWifi($0.value) })?.key else { return de ? "Dieser Mac hat kein WLAN." : "This Mac has no Wi-Fi." }
+        if try print("/usr/sbin/networksetup", ["-getairportpower", d], stopped).contains("): Off") { return de ? "WLAN ist ausgeschaltet." : "Wi-Fi is off." }
+        guard let card = HealthReads.cards(try print("/sbin/ifconfig", [d], stopped)).first, card.up, card.address != nil else { return de ? "WLAN ist an, aber der Mac ist nicht verbunden." : "Wi-Fi is on, but this Mac is not connected to a network." }
+        if case .known(let name) = HealthReads.network(try print("/usr/sbin/ipconfig", ["getsummary", d], stopped)) {
+            return de ? "Dieser Mac ist mit dem WLAN „\(name.cut(60))“ verbunden." : "This Mac is on the Wi-Fi “\(name.cut(60))”."
         }
-        // The page macOS itself uses for this. -q: whatever the user has set for curl does not count here.
+        return de ? "Der Mac ist mit einem WLAN verbunden, macOS gibt den Namen ohne Standortfreigabe aber nicht heraus." : "This Mac is connected to a Wi-Fi, but macOS only tells its name to apps that may know your location, and I don't ask for that. The Wi-Fi symbol in the menu bar shows it."
+    }
+    private func internet(_ stopped: () -> Bool, tongue: Tongue = .en) throws -> String {
+        let de = tongue == .de
+        guard HealthReads.way(try print("/sbin/route", ["-n", "get", "default"], stopped)) != nil else {
+            if let d = try ports(stopped).first(where: { HealthReads.isWifi($0.value) })?.key, try print("/usr/sbin/networksetup", ["-getairportpower", d], stopped).contains("): Off") {
+                return de ? "Nein, keine Verbindung. WLAN ist ausgeschaltet." : "No, this Mac is not connected to any network. Wi-Fi is off."
+            }
+            return de ? "Nein, dieser Mac ist nicht mit einem Netzwerk verbunden." : "No, this Mac is not connected to any network. Choose one in the Wi-Fi menu, or plug in a cable."
+        }
         let r = try tools.run("/usr/bin/curl", ["-q", "-s", "-m", "6", "-w", "\n%{http_code} %{time_total}", "http://captive.apple.com/hotspot-detect.html"], seconds: 8, stopped: stopped)
         switch HealthReads.reach(r.code, r.text) {
-        case .works(let t): return "Yes, the internet works." + (t.map { $0 > 2 ? " But it is slow: Apple's server took \(String(format: "%.0f", $0)) seconds to answer." : "" } ?? "")
-        case .door: return "This network wants something from you first, such as a sign-in. Open any page in the browser, and it should show."
+        case .works(let t):
+            if de { return "Ja, das Internet funktioniert." + (t.map { $0 > 2 ? " Es ist allerdings langsam." : "" } ?? "") }
+            return "Yes, the internet works." + (t.map { $0 > 2 ? " But it is slow: Apple's server took \(String(format: "%.0f", $0)) seconds to answer." : "" } ?? "")
+        case .door: return de ? "Dieses Netzwerk verlangt zuerst eine Anmeldung im Browser." : "This network wants something from you first, such as a sign-in. Open any page in the browser, and it should show."
         case .names:
             let there = try tools.run("/sbin/ping", ["-c", "1", "-t", "2", "1.1.1.1"], seconds: 4, stopped: stopped).code == 0
+            if de { return there ? "Nur halb: Das Internet ist erreichbar, aber DNS-Namen werden nicht aufgelöst." : "Nein, es besteht keine Verbindung ins Internet." }
             return there ? "Only half: the internet can be reached, but the names of websites are not found. That is the DNS server. Restarting the router often helps." : "No, this Mac is connected to a network, but the internet can't be reached from it. Restarting the router often helps."
-        case .none: return "No, this Mac is connected to a network, but the internet can't be reached from it. Restarting the router often helps."
+        case .none: return de ? "Nein, dieser Mac ist im Netzwerk, erreicht aber kein Internet." : "No, this Mac is connected to a network, but the internet can't be reached from it. Restarting the router often helps."
         }
     }
 
     // MARK: sound
 
     private func noise(_ m: Moment) throws -> String {
+        let de = m.tongue == .de
         guard let on = tools.sounding() else { throw Trouble("macOS does not say which app plays sound") }
         let procs = HealthReads.procs(try print("/bin/ps", ["-Awwxo", "pid=,pcpu=,rss=,comm="], m.stopped)).filter { on.contains($0.pid) && $0.pid != tools.me }
         let names = HealthReads.loads(procs).map { called($0, m) }
-        guard !names.isEmpty else { return "No app plays sound right now. If it is a hum from the Mac itself, that is the fan. Ask me what uses the processor." }
+        guard !names.isEmpty else { return de ? "Gerade gibt keine App Ton aus." : "No app plays sound right now. If it is a hum from the Mac itself, that is the fan. Ask me what uses the processor." }
+        if de { return names.count == 1 ? "Gerade spielt \(names[0]) Ton ab." : "Ton geben gerade aus: \(Self.listed(Array(names.sorted().prefix(4)), tongue: .de))." }
         return names.count == 1 ? "It is \(names[0]) that has its sound on." : "These have their sound on: \(Self.listed(Array(names.sorted().prefix(4))))."
     }
 

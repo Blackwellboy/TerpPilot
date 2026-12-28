@@ -161,9 +161,9 @@ struct SearchBox: View {
     @FocusState private var on: Bool
     var body: some View {
         HStack(spacing: 7) {
-            Button { on = true } label: { Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(Look.dim) }.buttonStyle(.plain).keyboardShortcut("f", modifiers: .command).help("Search (⌘F)").accessibilityHidden(true)
-            TextField("Search", text: $text).textFieldStyle(.plain).font(.system(size: 14)).focused($on).onExitCommand { text = "" }.accessibilityLabel(name)
-            if !text.isEmpty { Button { text = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 12)).foregroundStyle(Look.dim) }.buttonStyle(.plain).accessibilityLabel("Clear the search") }
+            Button { on = true } label: { Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(Look.dim) }.buttonStyle(.plain).keyboardShortcut("f", modifiers: .command).help(ui("Search (⌘F)", "Rechercher (⌘F)")).accessibilityHidden(true)
+            TextField(ui("Search", "Rechercher"), text: $text).textFieldStyle(.plain).font(.system(size: 14)).focused($on).onExitCommand { text = "" }.accessibilityLabel(name)
+            if !text.isEmpty { Button { text = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 12)).foregroundStyle(Look.dim) }.buttonStyle(.plain).accessibilityLabel(ui("Clear the search", "Effacer la recherche")) }
         }
         .padding(.horizontal, 12).frame(width: 210, height: 32).background(Look.softer, in: .capsule).overlay(Capsule().strokeBorder(on ? .white.opacity(0.28) : Look.hair))
     }

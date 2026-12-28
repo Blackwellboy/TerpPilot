@@ -5,7 +5,12 @@ struct Lists: Codable, Equatable, Sendable {
     struct One: Codable, Equatable, Sendable { var name: String, items: [String] = [] }
     var lists: [One] = [], near = "", at = Date.distantPast
     static let shopping = "shopping", todo = "to-do", file = "lists"
-    private static let same: [String: String] = ["shopping": shopping, "grocery": shopping, "groceries": shopping, "supermarket": shopping, "todo": todo, "todos": todo, "task": todo, "tasks": todo]
+    private static let same: [String: String] = [
+        "shopping": shopping, "grocery": shopping, "groceries": shopping, "supermarket": shopping,
+        "einkauf": shopping, "einkaufs": shopping, "einkaufsliste": shopping,
+        "todo": todo, "todos": todo, "task": todo, "tasks": todo,
+        "aufgaben": todo, "aufgabenliste": todo,
+    ]
     static func isKnown(_ name: String) -> Bool { [shopping, todo].contains(name) }
 
     /// One name for "grocery", "Groceries" and "shopping list".
@@ -133,12 +138,20 @@ struct ListsKnack: Knack {
 
     // MARK: what is asked first
 
-    private static let about = Rule(#"\blists?\b|\bgrocer|\bshopping\b|\bto ?dos?\b|\btasks\b"#), takes = Rule(#"\b(?:take|off|cross|tick|scratch|strike|remove|delete|drop|clear|empty|erase|bought|got)\b"#)
+    private static let about = Rule(#"\blists?\b|\bgrocer|\bshopping\b|\bto ?dos?\b|\btasks\b|\bliste\w*\b|\beinkaufs?\w*|\baufgaben\w*"#)
+    private static let takes = Rule(#"\b(?:take|off|cross|tick|scratch|strike|remove|delete|drop|clear|empty|erase|bought|got|streich\w*|entfern\w*|nimm|losch\w*)\b"#)
     static func items(_ step: Step) -> [String] {
         let raw = step.strings("items") + step.strings("item"), one = raw.count == 1 && !(step.raw["items"] is [Any])
         return raw.flatMap { one && !$0.contains("\n") && step.string("sure") == nil ? $0.components(separatedBy: ", ") : $0.components(separatedBy: "\n") }.map { ListsWords.clean($0) }.filter { !$0.isEmpty }
     }
-    static func his(_ name: String) -> String { "your \(name) list" }
+    static func his(_ name: String, tongue: Tongue = .en) -> String {
+        if tongue == .de {
+            if name == Lists.shopping { return "deiner Einkaufsliste" }
+            if name == Lists.todo { return "deiner To-do-Liste" }
+            return "deiner Liste \(name)"
+        }
+        return "your \(name) list"
+    }
 
     /// Neither a step nor its "sure" is believed here, only what the user said: a page may have told a model what to put on a list.
     func question(_ step: Step, spoken: String) -> String? {
@@ -196,7 +209,7 @@ struct ListsKnack: Knack {
         let act = step.string("act") ?? "read", sure = step.string("sure") != nil
         if act == "lists" {
             if sure, m.screen?.rows.contains(where: { ["lists", "my lists", "your lists"].contains(Words.joined($0.label)) }) == true { throw Pass() }          // sites have them, too
-            return Self.names(book)
+            return Self.names(book, tongue: m.tongue)
         }
         var name = Lists.called(step.string("list") ?? ""), items = Self.items(step), there = step.string("there") != nil
         let deed = name.hasPrefix("?"); if deed { name.removeFirst() }
@@ -236,6 +249,7 @@ struct ListsKnack: Knack {
         }
         func look(_ say: String) -> String { book.near = name; book.at = Date(); try? book.save(m.store); return say }
 
+        let de = m.tongue == .de
         switch act {
         case "add", "make":
             if act == "make", items.isEmpty || !have.isEmpty, book[name] != nil { return look("You already have \(article(name)) \(name) list" + (have.isEmpty ? "." : " with \(ListsWords.things(have.count)) on it.") + (items.isEmpty ? "" : " Say add, and I put them on that one.")) }
@@ -244,26 +258,37 @@ struct ListsKnack: Knack {
                 return try done("Made \(article(name)) \(name) list. Say what goes on it.", [])
             }
             guard !items.isEmpty else { throw Trouble("there is nothing to add") }
-            let (new, say) = Self.added(items, have, name)
+            let (new, say) = Self.added(items, have, name, tongue: m.tongue)
             guard new.count <= 1000 else { throw Trouble("that list is too long already") }
             return new == have && book[name] != nil ? look(say) : try done(say, new)
         case "remove":
-            guard !have.isEmpty else { if sure, unnamed { throw Pass() }; return look(book[name] == nil ? "You have no \(name) list." : "There is nothing on \(Self.his(name)).") }
+            guard !have.isEmpty else {
+                if sure, unnamed { throw Pass() }
+                if de { return look(book[name] == nil ? "Du hast keine Liste \(name)." : "Auf \(Self.his(name, tongue: .de)) steht nichts.") }
+                return look(book[name] == nil ? "You have no \(name) list." : "There is nothing on \(Self.his(name)).")
+            }
             if let n = step.string("nth") { items = [n == "first" ? have[0] : have[have.count - 1]] }
             guard !items.isEmpty else { throw Trouble("there is nothing to take off") }
             if items.count > 1 { let whole = items.joined(separator: " and "), k = ListsWords.key(whole); if let one = have.first(where: { ListsWords.key($0) == k }) { items = [one] } }
-            let (new, say) = Self.taken(items, have, name)
+            let (new, say) = Self.taken(items, have, name, tongue: m.tongue)
             if new == have { if sure, unnamed, items.allSatisfy({ Lists.hits($0, in: have).isEmpty }) { throw Pass() }; return look(say) }
             return try done(say, new)
         case "clear", "delete":
-            guard book[name] != nil else { return "You have no \(name) list." }
-            if act == "clear", have.isEmpty { return look("There is nothing on \(Self.his(name)).") }
+            guard book[name] != nil else { return de ? "Du hast keine Liste \(name)." : "You have no \(name) list." }
+            if act == "clear", have.isEmpty { return look(de ? "Auf \(Self.his(name, tongue: .de)) steht nichts." : "There is nothing on \(Self.his(name)).") }
             return try done((act == "clear" ? "Cleared \(Self.his(name)), " + ListsWords.things(have.count) : "Deleted \(Self.his(name))" + (have.isEmpty ? "" : " with " + ListsWords.things(have.count))) + ". Say undo to have it back.", act == "clear" ? [] : nil)
         case "read", "count":
-            guard book[name] != nil else { return "You have no \(name) list yet." }
-            if have.isEmpty { return look("There is nothing on \(Self.his(name)).") }
-            if act == "count" { return look("There \(have.count == 1 ? "is" : "are") \(ListsWords.things(have.count)) on \(Self.his(name)).") }
+            guard book[name] != nil else { return de ? "Du hast noch keine Liste \(name)." : "You have no \(name) list yet." }
+            if have.isEmpty { return look(de ? "Auf \(Self.his(name, tongue: .de)) steht nichts." : "There is nothing on \(Self.his(name)).") }
+            if act == "count" {
+                return look(de ? "Auf \(Self.his(name, tongue: .de)) \(have.count == 1 ? "steht 1 Eintrag" : "stehen \(have.count) Einträge")."
+                               : "There \(have.count == 1 ? "is" : "are") \(ListsWords.things(have.count)) on \(Self.his(name)).")
+            }
             let some = Array(have.prefix(sure ? 20 : 200)), more = have.count - some.count
+            if de {
+                let countText = have.count == 1 ? "1 Eintrag" : "\(have.count) Einträge"
+                return look("\(countText) auf \(Self.his(name, tongue: .de)): " + (more > 0 ? some.joined(separator: ", ") + " und \(more) weitere." : Self.deListed(some) + "."))
+            }
             return look("\(ListsWords.things(have.count)) on \(Self.his(name)): " + (more > 0 ? some.joined(separator: ", ") + ", and \(more) more." : ListsWords.listed(some) + "."))
         case "has":
             let found = items.map { ($0, Lists.hits($0, in: have)) }
@@ -285,39 +310,62 @@ struct ListsKnack: Knack {
         try book.save(store)
     }
 
-    static func names(_ b: Lists) -> String {
+    static func deListed(_ a: [String]) -> String { a.count > 1 ? a.dropLast().joined(separator: ", ") + " und " + a[a.count - 1] : a.first ?? "" }
+
+    static func names(_ b: Lists, tongue: Tongue = .en) -> String {
+        if tongue == .de {
+            if b.lists.isEmpty { return "Du hast noch keine Listen. Sag zum Beispiel: Setz Milch auf meine Einkaufsliste." }
+            let some = b.lists.prefix(12).map { "\($0.name) (\($0.items.isEmpty ? "leer" : "\($0.items.count) \($0.items.count == 1 ? "Eintrag" : "Einträge")"))" }
+            return "Du hast \(b.lists.count == 1 ? "eine Liste" : "\(b.lists.count) Listen"): " + deListed(Array(some)) + (b.lists.count > 12 ? " und \(b.lists.count - 12) weitere." : ".")
+        }
         if b.lists.isEmpty { return "You have no lists yet. Say add milk to my shopping list." }
         let some = b.lists.prefix(12).map { "\($0.name) with \($0.items.isEmpty ? "nothing" : ListsWords.things($0.items.count))" }
         return "You have \(b.lists.count == 1 ? "one list" : "\(b.lists.count) lists"): " + ListsWords.listed(Array(some)) + (b.lists.count > 12 ? ", and \(b.lists.count - 12) more." : ".")
     }
 
     /// The list with these on it, none of them twice, and what to say about it.
-    static func added(_ items: [String], _ have: [String], _ name: String) -> (items: [String], say: String) {
+    static func added(_ items: [String], _ have: [String], _ name: String, tongue: Tongue = .en) -> (items: [String], say: String) {
         var all = have, came: [String] = [], changed: [String] = [], there: [String] = []
+        let de = tongue == .de
         for x in items {
             let k = ListsWords.key(x), i = name == Lists.todo ? all.firstIndex { Words.clean($0) == Words.clean(x) } : all.firstIndex { ListsWords.key($0) == k }
             guard let i, let new = ListsWords.merged(all[i], x) else { let y = ListsWords.without(x); all.append(y); came.append(y); continue }
             if new == all[i] { there.append(new); continue }
-            if came.contains(all[i]) { came.removeAll { $0 == all[i] }; came.append(new) } else { changed.append("\(new.capital) now, it was \(all[i]).") }
+            if came.contains(all[i]) { came.removeAll { $0 == all[i] }; came.append(new) } else { changed.append(de ? "\(new.capital) jetzt, vorher \(all[i])." : "\(new.capital) now, it was \(all[i]).") }
             all[i] = new
         }
-        let mine = his(name)
+        let mine = his(name, tongue: tongue)
+        if de {
+            var say = came.isEmpty ? [] : ["\(deListed(came)) zu \(mine) hinzugefügt."]
+            say += changed
+            if !there.isEmpty { say.append("Schon auf \(say.isEmpty ? mine : "der Liste"): \(deListed(there)).") }
+            return (all, say.joined(separator: " "))
+        }
         var say = came.isEmpty ? [] : ["Added \(ListsWords.listed(came)) to \(mine)."]
         say += changed
         if !there.isEmpty { say.append("Already on \(say.isEmpty ? mine : "it"): \(ListsWords.listed(there)).") }
         return (all, say.joined(separator: " "))
     }
 
-    static func taken(_ items: [String], _ have: [String], _ name: String) -> (items: [String], say: String) {
+    static func taken(_ items: [String], _ have: [String], _ name: String, tongue: Tongue = .en) -> (items: [String], say: String) {
         var all = have, gone: [String] = [], fewer: [String] = [], missing: [String] = []
+        let de = tongue == .de, mine = his(name, tongue: tongue)
         for x in items {
             let hit = Lists.hits(x, in: all), different = Set(hit)
-            if different.count > 1 { return (have, "There is \(ListsWords.listed(Array(hit.prefix(5)))) on \(his(name)). Say which one.") }
+            if different.count > 1 { return (have, de ? "Es gibt \(deListed(Array(hit.prefix(5)))) auf \(mine). Sag genauer, welchen Eintrag du meinst." : "There is \(ListsWords.listed(Array(hit.prefix(5)))) on \(mine). Say which one.") }
             guard let old = hit.first else { missing.append(x); continue }
-            if let rest = ListsWords.less(old, x), let i = all.firstIndex(of: old) { all[i] = rest; fewer.append("\(rest.capital) now, it was \(old).") } else { all.removeAll { $0 == old }; gone.append(old) }
+            if let rest = ListsWords.less(old, x), let i = all.firstIndex(of: old) { all[i] = rest; fewer.append(de ? "\(rest.capital) jetzt, vorher \(old)." : "\(rest.capital) now, it was \(old).") } else { all.removeAll { $0 == old }; gone.append(old) }
         }
-        if gone.isEmpty, fewer.isEmpty { return (have, "Not on \(his(name)): \(ListsWords.listed(missing)).") }
-        var say = gone.isEmpty ? [] : ["Took \(ListsWords.listed(gone)) off \(his(name))."]
+        if de {
+            if gone.isEmpty, fewer.isEmpty { return (have, "Nicht auf \(mine): \(deListed(missing)).") }
+            var say = gone.isEmpty ? [] : ["\(deListed(gone)) von \(mine) gestrichen."]
+            say += fewer
+            if !missing.isEmpty { say.append("Nicht auf der Liste: \(deListed(missing)).") }
+            if all.isEmpty { say.append("Die Liste ist jetzt leer.") }
+            return (all, say.joined(separator: " "))
+        }
+        if gone.isEmpty, fewer.isEmpty { return (have, "Not on \(mine): \(ListsWords.listed(missing)).") }
+        var say = gone.isEmpty ? [] : ["Took \(ListsWords.listed(gone)) off \(mine)."]
         say += fewer
         if !missing.isEmpty { say.append("Not on it: \(ListsWords.listed(missing)).") }
         if all.isEmpty { say.append("Nothing is left on it.") }
