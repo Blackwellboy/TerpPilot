@@ -871,6 +871,24 @@ import TerpCore
                 let accepted = await pending
                 check("approval result for \(route)", accepted == (route == "default" || route == "click"))
             }
+            // Releasing a press must not turn a final prefix into a click.
+            // No microphone or action. The answer goes to the real continuation.
+            t.prefs.buttonApprovals = false
+            for correction in ["Yes, cancel that", "Yeah, no.", ""] {
+                t.pretend(.listening, open: true, "")
+                async let pending = t.pretendAsk("Send: “Hi”")
+                await wait(1) { t.phase == .holding }
+                t.demoHear("Yes")
+                t.demoCommit(finishing: true)
+                let held = t.phase == .holding
+                if held, !correction.isEmpty { t.demoHear(correction) }
+                if held { t.demoPause() }
+                let resolved = t.phase != .holding
+                if !resolved { t.reply(false) }
+                let accepted = await pending
+                check("release waits for a settled answer (\(correction))",
+                      held && resolved && accepted == correction.isEmpty && t.waiting.isEmpty)
+            }
             // Exercise the approval timer itself. A refusal that starts a new
             // job with the same words is not a successful interruption.
             for route in ["voice", "buttons", "typed", "revised"] {
