@@ -430,7 +430,7 @@ After these, end with done and no expect.'''
         self.state = dict(routines={}, watchers=[], schedules=[], missed=[], late=[], next=1)
         self.names, self.recent, self.touched, self.turn, self.running, self.runs, self.closed = {}, [], False, 0, set(), 0, False
         self.going, self.slow = {}, set()       # what repeats and is on its way right now: [how often it came up again, was a question open then]; which of them were too slow for their own clock, as he was told
-        self.unread, self.missing = False, ""   # unread: another program held the file at the start. missing: what he should know about that, see Server.prepare
+        self.unread = False                     # another program held the file at the start
         self.begun()
         self.load()
         if self.timers:
@@ -449,6 +449,7 @@ After these, end with done and no expect.'''
 
     # ---- the file ----------------------------------------------------------
     def load(self):
+        self.missing = ""                       # what he should know about it, see Server.prepare
         try:
             if (raw := bytes_of(self.path, 30)) is None:        # tries for a moment: a virus scanner looks at it just when the PC starts
                 raise FileNotFoundError
@@ -465,7 +466,12 @@ After these, end with done and no expect.'''
             if odd := [k for k, v in self.state.items() if type(kept.get(k, v)) is not type(v)] if isinstance(kept, dict) else ["all of it"]:
                 raise ValueError(f"not what belongs there: {', '.join(odd)}")
             self.state.update(kept)
-            whole = lambda x: isinstance(x, dict) and isinstance(x.get("request"), str) and "id" in x and isinstance(x.get("next"), (int, float))
+
+            def whole(x):                       # also when it comes back: an interval or a day that nobody can count with stops all the others, see due
+                try:
+                    return isinstance(x["request"], str) and "id" in x and isinstance(x["next"], (int, float)) and bool(when.sound(dict(at=x["next"], what=x["request"], days=x.get("days"), every=x.get("every"), clock=x.get("at"))))
+                except (OSError, ValueError, TypeError, LookupError, AttributeError, OverflowError, StopIteration):
+                    return False
             if lame := [x for x in self.state["schedules"] if not whole(x)]:            # one row that he or a tool broke, and none of the others would ever run
                 self.state["schedules"] = [x for x in self.state["schedules"] if whole(x)]
                 self.host.log("habit", trouble=f"habits.json has {len(lame)} planned things that cannot be read; the file as it was is habits.unreadable.json")

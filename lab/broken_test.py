@@ -297,6 +297,12 @@ def missing_plans():
         note = told(held=name + ".json"); check(f"{name}.json is held by another program: he hears that, and it stays as it is", "Another program" in note and word in note and json.loads((data / f"{name}.json").read_text("utf-8")) == whole[name + ".json"], note)
     note = told(habits="{", timers="{", settings="{"); check("all three are damaged: he hears of each", all(x in note for x in ("Your settings", "Your timers", "Your routines")), note)
     spoiled = whole["habits.json"]; note = told(habits=json.dumps(dict(spoiled, routines=dict(spoiled["routines"], **{"work mode": 5}), schedules=[plan, dict(id=9)]))); check("one routine and one plan are spoiled: he hears of both, without their names", "1 of your routines and 1 of your plans" in note and "work mode" not in note, note)
+    import habits; past = time.time() - 2; once, often = dict(plan, next=past), dict(id=2, request="open my mail", next=past + 1, every=15.0)
+    for name, wrong in ("minutes as a text", dict(every="15")), ("minutes below nothing", dict(every=-15)), ("days as a word", dict(every=None, days="mon", at="09:00")), ("days without a time", dict(every=None, days=[0])), ("nothing odd", {}):
+        h, ran = bare("habits"), []; h.do = lambda text, **k: ran.append(text) or dict(status="done", say=""); (h.data / "habits.json").write_text(json.dumps(dict(spoiled, schedules=[once, dict(often, **wrong)])), "utf-8")
+        x = within(20, lambda: habits.Habits(h)); end = time.monotonic() + 10
+        while time.monotonic() < end and len(ran) < 2 - bool(wrong): time.sleep(.02)
+        x.close(); check(f"{name} in one plan that is due: the other one runs{', and it does too' * (not wrong)}", (ran, "1 of your plans" in x.missing) == (["open my calendar"] + ["open my mail"] * (not wrong), bool(wrong)), (ran, x.missing))
     note = told(timers=json.dumps([reminder, dict(what="no time")])); check("one reminder is spoiled: he hears that too", "will not ring" in note, note)
     note = told(timers=json.dumps([dict(reminder, listed="?")])); check("only what Windows was told of it is spoiled: it still rings, so not a word", note == "" and (data / "timers.unreadable.json").exists(), note)
 
