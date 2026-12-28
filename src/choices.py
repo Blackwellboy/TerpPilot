@@ -917,13 +917,17 @@ class Choices:
     def rows(self, s):
         """Every brain he could have, as the page shows it."""
         f, out = self.found, []
-        usual = lambda id, kind: {r: parts.called(s[r]["model"] if source(s[r]) == id else parts.MODELS[kind][i]) for i, r in enumerate(("brain", "thinker"))}
+        def usual(id, kind):
+            # Without a model box, Try and Use must submit exactly what the row names.
+            model = {r: s[r]["model"] if source(s[r]) == id else parts.MODELS[kind][i] for i, r in enumerate(("brain", "thinker"))}
+            return dict(model=model, usual={r: parts.called(m) for r, m in model.items()})
+
         for who, sub in (("claude", "Checks your Claude subscription before use"), ("chatgpt", "Goes to OpenAI, on your plan")):
             if s["brain"]["use"] == who or s["thinker"]["use"] == who or f:
                 how = f and f[who]
                 conflict = welcome.override(who) if who == "claude" else ""
                 fix = accounts.words(who, how)[0] if how in ("out", "key") else f"{accounts.PROGRAMS[who]} is not on this PC" if how == "missing" else ""
-                out.append(dict(id=who, name=f"{accounts.NAMES[who]} plan", about=conflict or sub, usual=usual(who, who),
+                out.append(dict(id=who, name=f"{accounts.NAMES[who]} plan", about=conflict or sub, **usual(who, who),
                                 fix="Claude plan unavailable" if conflict else fix))
         for address, name in (f["places"] if f else {}).items():
             have, id, u = f[address], "at " + address, urlsplit(address)
@@ -944,8 +948,8 @@ class Choices:
             if there or m.get("model"):          # the others are named in one line below, see `keys`
                 name = configure.display_name(m) or key
                 out.append(dict(id=id, roles=[r for r in available if id in available[r]], name=name, about=f"Goes to {parts.goes(m)}. Costs per use. Key in {key}" + (id == ROUTED) * (". It gets pictures of your windows, too" if any(source(s[r]) == id and s[r].get("sees") for r in ("brain", "thinker")) else ". It gets no pictures of your windows, unless data/setup.toml says sees = true"), types=types,
-                                models=self.lists.get((key, configure.asked_at(m)), []), model=self.model(s, id),
-                                fix="" if there else f"No key in {key}", **({} if types else dict(usual=usual(id, "anthropic")))))
+                                models=self.lists.get((key, configure.asked_at(m)), []),
+                                fix="" if there else f"No key in {key}", **(dict(model=self.model(s, id)) if types else usual(id, "anthropic"))))
         return out
 
     def served(self, s):
