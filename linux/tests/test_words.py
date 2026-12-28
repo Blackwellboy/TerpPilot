@@ -1,12 +1,14 @@
+import datetime as dt
 import sys
 import time
+import types
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from terp import words  # noqa: E402
+from terp import when, words  # noqa: E402
 from terp.core import Rect, Row  # noqa: E402
 
 
@@ -290,6 +292,29 @@ def test_a_negative_search_qualifier_is_not_a_refusal(description):
     assert words.verdict(description) == "no"  # approval rules stay conservative
     goal = words.whole(lead, description)
     assert goal == lead + " " + description and not words.continuable(goal)
+
+
+@pytest.mark.parametrize("hour", range(24))
+def test_a_reminder_with_a_pause_is_joined_at_any_hour(hour, monkeypatch):
+    class Clock(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2027, 3, 10, hour, 40)
+
+    for module in (words, when):
+        monkeypatch.setattr(module, "dt", types.SimpleNamespace(datetime=Clock, date=dt.date, time=dt.time, timedelta=dt.timedelta))
+    tomorrow = words.whole("Remind me tomorrow.", "feed the cat at noon")
+    assert tomorrow == "Remind me tomorrow to feed the cat at noon"
+    step = when.asked(words.clean(tomorrow))
+    if hour < 4:
+        assert step is None  # the date is still ambiguous when scheduling
+    else:
+        assert (step["on"], step["at"]) == ("2027-03-11", "12:00")
+    if hour < 12:
+        today = words.whole("Remind me today.", "feed the cat at noon")
+        assert today == "Remind me today to feed the cat at noon"
+        step = when.asked(words.clean(today))
+        assert (step["on"], step["at"]) == ("2027-03-10", "12:00")
 
 
 def test_a_search_still_accepts_a_separate_refusal_or_new_command():

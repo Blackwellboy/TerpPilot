@@ -1,6 +1,7 @@
 """What counts as a spoken yes, no or stop, and small things about words. Decided here, never by a model."""
 from __future__ import annotations
 
+import datetime as dt
 import difflib
 import functools
 import re
@@ -440,8 +441,13 @@ def whole(begun: str, rest: str) -> str:
             # A mode can be the subject of a reminder. For other unfamiliar
             # verbs, only supply "to" if that makes a local reminder parse.
             from . import when
-            if mode(rest) or (not before.endswith(" to") and not when.asked(before + " " + after)
-                              and (when.asked(before + " to " + after) or when.clock(before + " to " + after))):
+            # Only the join needs a daytime reading of "tomorrow". Keep the
+            # real time for "today", or a future morning can look overdue.
+            probe = dt.datetime.now()
+            if probe.hour < 4 and "tomorrow" in before.split():
+                probe = probe.replace(hour=4)
+            if mode(rest) or (not before.endswith(" to") and not when.asked(before + " " + after, probe)
+                              and (when.asked(before + " to " + after, probe) or when.clock(before + " to " + after))):
                 return first + link + rest.strip()
         # Supply a missing "to" only before an action, never before a literal or an answer.
         bare = re.fullmatch(r"i(?: (?:want|need|would like)|['’]d like)", before)
