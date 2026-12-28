@@ -1159,8 +1159,31 @@ def refresh_vault():
         files.dirty.add(changed)
         rows = [folder("Sub", 8, 9)]            # a replaced folder keeps a different creation time
         assert "full path" in said(find) and files.dirty
+        # The folder that lies deepest is looked at first, because that look changes the date of the one above it.
+        class TopFirst(set):
+            def __iter__(self): return iter(sorted(set.__iter__(self), key=len))
+        files.dirs[changed], files.dirs[str(sub)] = [("Sub", "folder", 0, 1, 2)], []
+        files.dirty, sub_rows, rows = TopFirst((changed, str(sub))), [saved], [folder("Sub", 1, 9)]
+        visits.clear()
+        assert find() == ["Budget.md"] and visits.index(sub) < visits.index(downloads), visits
     return True
 check("a small local file change refreshes a short vault name without following links or losing changes", refresh_vault)
+
+def watched_changes():
+    """Obsidian writes its own files in .obsidian all the time. Nothing in there is ever looked through, so it says nothing about the notes."""
+    import win32file
+    files = object.__new__(system.Files)
+    files.handles, files.dirty, files.blind, files.halt = [], set(), {}, False
+    told = iter(([(3, r"Work\.obsidian\workspace.json"), (3, r"Code\.git\refs\main"), (3, r"Work\Projects\Plan.md")], [(1, ".hidden.md"), (3, r"Work\.trash")], []))
+    def changes(*a):
+        got = next(told)
+        files.halt = not got
+        return got
+    with patch.object(win32file, "CreateFile", return_value=1), patch.object(win32file, "ReadDirectoryChangesW", changes):
+        files.watch(r"C:\Docs")
+    assert files.dirty == {r"C:\Docs\Work\Projects", r"C:\Docs", r"C:\Docs\Work", r"C:\Docs\*"}, files.dirty
+    return True
+check("a change in a folder that starts with a dot does not count, one beside it does", watched_changes)
 
 def folder_of(name):
     f = object.__new__(system.Files); f.places, f.dirs = {}, {}

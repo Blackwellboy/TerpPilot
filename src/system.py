@@ -806,6 +806,8 @@ class Files:
             self.handles.append(h)
             while not self.halt:
                 for _, name in win32file.ReadDirectoryChangesW(h, 65536, True, 0x53) or [(0, None)]:
+                    if name and any(x.startswith(".") for x in name.split("\\")[:-1]):
+                        continue                # .obsidian, .git: nothing in there is ever looked through
                     self.dirty.add(os.path.dirname(os.path.join(root, name)) if name else root + "\\*")     # too much at once: everything there again
         except pywintypes.error:
             self.halt or self.blind.setdefault(root, 0)
@@ -1092,7 +1094,7 @@ class Files:
         """A file save need not invalidate a vault name. Leave tree changes for fresh()."""
         left, end, seen = 2_048, time.perf_counter() + .25, set()
         while self.dirty:
-            changed = [d for d in itertools.islice(self.dirty, 5) if d not in seen]
+            changed = sorted((d for d in tuple(self.dirty)[:5] if d not in seen), key=len, reverse=True)     # what lies deepest first: looking there changes the date of the folder above
             if not changed or len(seen) + len(self.dirty) > 4:
                 return
             for d in changed:
