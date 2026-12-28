@@ -721,7 +721,7 @@ more = { "un" = 1, "una" = 1, "veinticinco" = 25, "treinta" = 30, "cuarenta" = 4
 "i don't know" = ["no lo sé", "no sé", "ni idea"]
 
 [es.when]          # "mañana a las siete y media" is "tomorrow at 7:30". The clock: the minutes to add, m for those that he says
-at = ["a para", "a", "para", "las", "la"]
+at = ["a para", "a para las", "a para la", "a", "para", "a las", "a la", "para las", "para la"]         # not "las" alone: "las 3 cosas" are no three o'clock
 left = ["del", "o", "día", "el día", "el próximo", "viene", "noche", "madrugada", "en la", "por la", "con"]        # may be left out: what stands behind a time and still belongs to it, so that the planner has to take it. A date does too
 months = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
 am = ["de la mañana", "de la madrugada", "am"]
