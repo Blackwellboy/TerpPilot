@@ -34,7 +34,8 @@ WHOLE, ROOM, FEW = 30_000, 16_000, 6000                 # letters that go to the
 SHELF = 300_000_000                                     # letters that are kept in all, the newest files first
 WAIT = 7                                                # seconds the first question waits for the reading
 TEXT = 5600                                             # letters of a document that the planner gets at once
-VERSION = 10
+LONG = "it is very long"                                # noted for a file of which only the first part was read
+VERSION = 11
 VAGUE = STOPS | set("my our mine his her me us we i am be been being if or not no yes of on in at to by do so as up it's i'm look looking search find check tell according much many long often big ever still have's let know need want files documents paper papers paperwork "
                     "folder folders pc computer anything something mention mentions mentioned state states written stand stands somewhere please just really exactly under will again then than also more most other some them they he she s ll ve re m t".split())
 JOINED = str.maketrans({"\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi", "\ufb04": "ffl", "\u00a0": " ", "\u00ad": None, "\u200b": None, "\ufeff": None, "\ufff9": None, "\ufffa": None, "\ufffb": None, "\x07": " | "})
@@ -117,6 +118,24 @@ def written(top):
     return out
 
 
+def celled(cell):
+    """The words of one cell of a table, cut where a page ends."""
+    out = [""]
+
+    def go(e):
+        for x in e:
+            if tag(x) in ("p", "h"):
+                first, *more = (t.strip() for t in written(x))
+                out[-1] = f"{out[-1]} {first}".strip()
+                out.extend(more)
+            elif tag(x) in BREAKS:
+                out.append("")
+            elif tag(x) not in GONE:
+                go(x)
+    go(cell)
+    return out
+
+
 def running(body, heads):
     """A Word or LibreOffice text from top to bottom: by its pages if the file knows them, else by its headings."""
     out, page, head = [], 1, ""
@@ -133,10 +152,15 @@ def running(body, heads):
                             head = safe(" ".join(text.split()))[:80]
                         out.append((page, head, text.strip()))
             elif kind in ("tr", "table-row"):
-                cells = [" ".join(filter(None, (" ".join(written(p)).strip() for p in cell.iter() if tag(p) in ("p", "h")))) for cell in x if tag(cell) in ("tc", "table-cell")]
-                if any(cells):
-                    out.append((page, head, " | ".join(cells)))
-                page += sum(tag(s) in BREAKS for s in x.iter())
+                cells = [celled(c) for c in x if tag(c) in ("tc", "table-cell")]
+                before = [next((n for n, t in enumerate(c) if t), 0) for c in cells]
+                late = next((n for n, c in zip(before, cells) if any(c)), 0)           # its first words come behind the end of a page: all of the row stands on the next one
+                cells = [[""] * (late - min(n, late)) + c for n, c in zip(before, cells)]
+                for n in range(max(map(len, cells), default=1)):                       # a row can go on over several pages
+                    page += n > 0
+                    if any(line := [c[n] if n < len(c) else "" for c in cells]):
+                        out.append((page, head, " | ".join(line)))
+                page += sum(tag(s) in BREAKS for c in x if tag(c) not in ("tc", "table-cell") for s in c.iter())
             elif kind in BREAKS:
                 page += 1
             elif kind not in GONE:
@@ -280,8 +304,8 @@ def plain(path, ext):
         yield under(head), line.strip(), ""
 
 
-def read(path):
-    """What a document says, from top to bottom: [(place, text, names of the columns)]. Unread says why there is none, OSError that it is only busy."""
+def read(path, cut=None):
+    """What a document says, from top to bottom: [(place, text, names of the columns)]. Unread says why there is none, OSError that it is only busy. cut: a list that gets LONG when this is only the first part."""
     ext, out, size = os.path.splitext(path)[1][1:].casefold(), [], 0
     if ext not in KINDS:
         raise Unread("that is no kind of document I can read")
@@ -292,13 +316,17 @@ def read(path):
             texts = tidy.pages(path, MOST)
             if texts and sum(len(t.strip()) for t in texts) < 10 * len(texts):
                 raise Unread("it is a scan, only pictures of pages")
+            if cut is not None and sum(map(len, texts)) >= MOST:
+                cut.append(LONG)
             out = [(f"page {n}" if ext == "pdf" else "", t.replace("\r", "\n"), "") for n, t in enumerate(texts, 1)]
         else:
             for row in packed(path, ext) if ext not in LOOSE else plain(path, ext):
+                if size > MOST:
+                    if cut is not None:
+                        cut.append(LONG)
+                    break
                 out.append(row)
                 size += len(row[1])
-                if size > MOST:
-                    break
     except OSError as e:
         if isinstance(e, PermissionError) or getattr(e, "winerror", 0) in LOCKED:
             raise
@@ -505,7 +533,9 @@ class Shelf:
             db.execute("update files set size=-1 where " + " or ".join(f"path like '%.{x}'" for x in ("csv", "tsv", "xlsx", "ods")))
         if was in (1, 2, 3):                     # a number split in two or in a heading could still be in the copy
             self.out([p for p, in db.execute("select path from files where first < last or exists(select 1 from bits where rowid=files.first and (place like 'under %' or place like 'sheet %'))")])
-        if 0 < was < VERSION:
+        if 0 < was < 11:                        # a page that ended inside a table was counted behind it, and of a long file it was not kept that only its first part was read
+            db.execute("update files set size=-1 where letters > 1000000 or (path like '%.docx' or path like '%.odt') and exists(select 1 from bits where rowid between files.first and files.last and place like 'page %')")
+        if 0 < was < 10:
             # A previous index may have cut through a number or a credential.
             # Keep unrelated single-piece documents, including ordinary tables.
             stale = {p for p, in db.execute("select distinct path from bits where bits match 'authorization OR bearer'")}
@@ -569,7 +599,7 @@ class Shelf:
             mine = self.open()
             mine.execute("insert into files(path, size, time, tries, note) values(?, ?, ?, 1, 'something in it is odd') on conflict(path) do update set tries=tries+1, size=excluded.size, time=excluded.time", (path, size, t))
         try:
-            got, note = bits(read(path)), ""
+            got, note = bits(read(path, cut := [])), "".join(cut)
         except OSError:                         # somebody is writing it: what was read before still counts, and next time it is looked at again
             got = None
         except Unread as e:
@@ -578,7 +608,7 @@ class Shelf:
             if self.db is not mine:             # thrown away meanwhile
                 return 0
             if got is None:
-                self.db.execute("update files set time=0, tries=0, note=iif(letters, '', ?) where path=?", (BUSY, path))
+                self.db.execute("update files set time=0, tries=0, note=iif(letters, note, ?) where path=?", (BUSY, path))
                 return 0
             self.db.execute("begin")
             try:
@@ -778,7 +808,7 @@ class Papers(Reader):
             return found[at - 1]
         want = [x for x in tokens(name) if x not in KINDS and x not in VAGUE] or tokens(name)
         files = self.look_round(want, turn)
-        same = [p for p in files if name.casefold() in (os.path.basename(p).casefold(), stem(p).casefold())] or self.named(files, want)
+        same = sorted((p for p in files if name.casefold() in (os.path.basename(p).casefold(), stem(p).casefold())), key=lambda p: -files[p].time) or self.named(files, want)
         if not same and not re.search(r"\d", name):
             same = list(dict.fromkeys(b.path for b in self.shelf.search(want, 20) if b.path in files))[:1]
         if not same:
@@ -787,17 +817,19 @@ class Papers(Reader):
 
     def single(self, paths):
         """One of them if the others are only copies of it, else all."""
-        texts, out = set(), []
+        text, alike, out = lambda p, most=None: "\n".join(b.text for b in self.shelf.of(p)[:most]), {}, []
+        copy = lambda a, b: a == b or flat(a) == flat(b)
         for p in paths[:9]:
-            text = flat("".join(b.text for b in self.shelf.of(p)[:6]))
-            if not text or text not in texts:
+            others = alike.setdefault(begin := flat(text(p, 6)), [])         # only those that begin alike are compared to their end
+            if not begin or not any(copy(text(p), text(x)) for x in others):
                 out.append(p)
-            texts.add(text)
+                others.append(p)
         self.offer(out)
         return out[0] if len(out) == 1 else out
 
     def several(self, paths):
-        return f"{len(paths)} files fit: " + ", ".join(os.path.basename(p) for p in paths[:5]) + (" and more" if len(paths) > 5 else "") + ". Which one?"
+        names = [os.path.basename(p) for p in paths]
+        return f"{len(paths)} files fit: " + ", ".join(x + f" in {os.path.basename(os.path.dirname(p))}" * (names.count(x) > 1) for x, p in zip(names[:5], paths)) + (" and more" if len(paths) > 5 else "") + ". Which one?"
 
     def offer(self, paths):
         """"Open it" and "the second one" are about these now."""
@@ -878,11 +910,11 @@ class Papers(Reader):
 
     def gaps(self, ask, files, every):
         """What was looked at when nothing was found, and what was not."""
-        left, dark = {p for p, *_ in list(self.todo)}, [p for p, f in files.items() if f.note]
+        left, dark = {p for p, *_ in list(self.todo)}, [p for p, f in files.items() if f.note and not f.letters]
         if len(files) == 1:
             p = next(iter(files))
-            part = files[p].letters > .9 * MOST or files[p].size > MOST and os.path.splitext(p)[1][1:].casefold() in LOOSE           # read() and plain() stop there
-            return f"{stem(p)} I could not read, because {files[p].note}." if dark else f"I read only the first part of {stem(p)}, because it is very long." if part else f"I read all of {stem(p)}."
+            part = files[p].note == LONG or files[p].letters > .9 * MOST or files[p].size > MOST and os.path.splitext(p)[1][1:].casefold() in LOOSE           # read() and plain() stop there
+            return f"{stem(p)} I could not read, because {files[p].note}." if dark else f"I read only the first part of {stem(p)}, because {LONG}." if part else f"I read all of {stem(p)}."
         n = sum(1 for p, f in every.items() if f.letters)
         mine = self.named({p: files[p] for p in dark}, [x for x in tidy.wanted(ask) if x not in VAGUE])
         out = f"I looked through {n} of your documents."

@@ -96,6 +96,16 @@ def plain():
     def text(name): return papers.bits(papers.read(str(D / "Documents" / name)))
     check("a PDF by its pages, an empty one counts too", lambda: [p for p, _ in text("Lease 2024.pdf")] == ["page 1", "page 3"] and "One cat is allowed" in text("Lease 2024.pdf")[1][1])
     check("a Word file by its pages, with its tables", lambda: [p for p, _ in text("Work contract.docx")] == ["page 1", "page 2"] and "Bonus | 2,000 dollars" in text("Work contract.docx")[0][1])
+    import xml.etree.ElementTree as tree          # "^" is where a page ends, one string is one cell
+    def laid(*rows): return [(p, t) for p, t, _ in papers.running(tree.fromstring("<body><p><t>Top</t></p>" + "".join("<tbl><tr>" + "".join("<tc>" + "".join("<p><r><t>" + x.replace("^", "</t><lastRenderedPageBreak/><t>") + "</t></r></p>" for x in c.split("/")) + "</tc>" for c in row) + "</tr></tbl>" for row in rows) + "<p><t>End</t></p></body>"), set())][1:]
+    for what, row, want in (("inside a cell", ["The blue trail starts here./^The violet trail ends here."], [("page 1", "The blue trail starts here."), ("page 2", "The violet trail ends here."), ("page 2", "End")]),
+                            ("inside both cells of a row", ["Walks^and trails", "Two^hours"], [("page 1", "Walks | Two"), ("page 2", "and trails | hours"), ("page 2", "End")]),
+                            ("in front of a row", ["^Boiler", "2,000 dollars"], [("page 2", "Boiler | 2,000 dollars"), ("page 2", "End")]), ("in front of a row whose first cell is empty", ["", "^Boiler", "ok"], [("page 2", " | Boiler | ok"), ("page 2", "End")]),
+                            ("in front of a row and inside it", ["^Boiler", "Old^and loud"], [("page 2", "Boiler | Old"), ("page 3", " | and loud"), ("page 3", "End")]), ("in the second cell only", ["Boiler", "^loud"], [("page 1", "Boiler | "), ("page 2", " | loud"), ("page 2", "End")]),
+                            ("nowhere", ["Boiler", "", "Old/loud"], [("", "Boiler |  | Old loud"), ("", "End")])):
+        check(f"a page that ends {what}", lambda: laid(row) == want or print(laid(row)))
+    check("and each of several such rows", lambda: laid(["^One", "1"], ["Two", "2"], ["Three^more", "3"]) == [("page 2", "One | 1"), ("page 2", "Two | 2"), ("page 2", "Three | 3"), ("page 3", "more | "), ("page 3", "End")] or print(laid(["^One", "1"], ["Two", "2"], ["Three^more", "3"])))
+    odf = '<o:text xmlns:o="urn:oasis:names:tc:opendocument"><o:table-row><o:table-cell><o:p>One<o:soft-page-break/>Two</o:p></o:table-cell></o:table-row></o:text>'; check("the same in LibreOffice", lambda: papers.running(tree.fromstring(odf), set()) == [("page 1", "One", ""), ("page 2", "Two", "")])
     check("a Word file that does not know its pages, by its headings", lambda: text("Club rules.docx") == [('under "Guests"', "Guests\nGuests pay seven dollars.")])
     check("LibreOffice, slides in the order of the show", lambda: text("Loan.odt")[0] == ('under "Interest"', "Interest\nThe interest rate is 3.9 percent & fixed.") and text("Kickoff.pptx")[1] == ("slide 2", "Launch day is September 14"))
     check("a sheet with dates as dates, and the names of the columns on top", lambda: text("Shots.xlsx") == [("sheet Family", "Vaccine | Date | Price\nrow 2: Tetanus | 2022-05-08 | 12.3\nrow 3: Polio | 2009-07-06 | 0.3")] or print(text("Shots.xlsx")))
@@ -225,6 +235,19 @@ def plain():
     check("a table of 25,000 rows is read to its end", lambda: all("Rossi Garage" in papers.read(str(ROOT / x))[-1][1] for x in ("bank.csv", "bank.xlsx")))
     p = papers.Papers.__new__(papers.Papers); p.todo = (); told = lambda size, letters: (lambda f: p.gaps("x", f, f))({str(long): papers.File(size, 0, 0, letters, "")})
     check("one that is longer than I read is not told as read", lambda: (told(800_000, 1_100_000), told(9_000_000, 1_500_000), told(2_000_000, 3_000_000)) == ("I read all of bank.", *["I read only the first part of bank, because it is very long."] * 2) or print(told(800_000, 1_100_000), told(9_000_000, 1_500_000), told(2_000_000, 3_000_000)))
+    gappy, last = "Norway     spruce     " * 9, "Marmalade is orange."; made.docx(ROOT / "Manual.docx", [[gappy] * 20 + [last]]); made.docx(ROOT / "Leaflet.docx", [[gappy, last]]); (ROOT / "Atlas.pdf").write_bytes(b"x")
+    def kept(name, most=3000):
+        shelf = papers.Shelf(ROOT / "cut.db"); path, done = str(ROOT / name), patch.object(papers, "MOST", most); done.start(); fake = patch.object(papers.tidy, "pages", lambda path, most: ["Norway     spruce     " * 200][:1]); fake.start()
+        try:
+            shelf.take(path, 1, 1); f = shelf.files(); told = p.gaps("x", f, f), any(last in b.text for b in shelf.of(path))
+            with patch.object(papers, "read", side_effect=PermissionError): shelf.take(path, 1, 2)
+            f = shelf.files(); return *told, p.gaps("x", f, f) == told[0], f[path].letters < .9 * most
+        finally: done.stop(); fake.stop(); shelf.drop()
+    check("a file with many spaces that was cut: it says that this is only the first part, also while another program holds it", lambda: kept("Manual.docx") == ("I read only the first part of Manual, because it is very long.", False, True, True) or print(kept("Manual.docx")))
+    check("     a PDF too", lambda: kept("Atlas.pdf")[::2] == ("I read only the first part of Atlas, because it is very long.", True) or print(kept("Atlas.pdf")))
+    check("     and one that was read to its end is told as read", lambda: kept("Leaflet.docx")[:3] == ("I read all of Leaflet.", True, True) and kept("Manual.docx", 9000)[:3] == ("I read all of Manual.", True, True) or print(kept("Leaflet.docx"), kept("Manual.docx", 9000)))
+    paged = ROOT / "paged.docx"; made.docx(paged, [["One"], ["Two"]]); s = papers.Shelf(ROOT / "pages.db"); stamp = lambda x: (os.stat(x).st_size, os.stat(x).st_mtime); [s.take(str(x), *stamp(x)) for x in (few, paged, ROOT / "Leaflet.docx")]; s.db.execute("pragma user_version=10"); s.close()
+    check("a copy from the version before: only what knows its pages is read once more, and stays there until then", lambda: [s.files()[str(x)].size == stamp(x)[0] for x in (few, paged, ROOT / "Leaflet.docx")] == [True, False, True] and len(s.of(str(paged))) == 2); s.drop()
     s, was = papers.Shelf(ROOT / "before.db"), lambda x: (os.stat(x).st_size, os.stat(x).st_mtime); s.open(); [s.take(str(x), *was(x)) for x in (few, D / "Documents/old.txt")]; s.db.execute("pragma user_version=1"); s.close(); sizes = lambda: [s.files()[str(x)].size == was(x)[0] for x in (few, D / "Documents/old.txt")]
     check("a copy from the version before: only the tables are read once more, and only once", lambda: sizes() == [False, True] and s.search(["milk"]) and s.take(str(few), *was(few)) and (s.close(), sizes())[1] == [True, True] or print(sizes())); s.close()
 
@@ -294,6 +317,13 @@ def plain():
     check("summed up, with the file named in the request itself", lambda: H.ask("Sum up Lease 2024.pdf", "It is about a flat. One cat is fine.") == "It is about a flat. One cat is fine." and "1,480" in H.mind.asked[0] and "Guitar" not in H.mind.asked[0])
     put("Documents/Lease 2019.txt", "The old flat, 900 dollars, no pets at all.", 9999); check("two that fit equally: which one?", lambda: H.ask("sum up", file="lease") == "2 files fit: Lease 2024.pdf, Lease 2019.txt. Which one?" and not H.mind.asked or print(H.papers.outcome))
     put("Downloads/Lease 2024 (1).pdf", (D / "Documents/Lease 2024.pdf").read_bytes()); (D / "Documents/Lease 2019.txt").unlink(); check("the same file twice is one file", lambda: "page 3" in H.ask("Are pets allowed?", cat, file="lease")); (D / "Downloads/Lease 2024 (1).pdf").unlink()
+    (D / "Documents/Old").mkdir(); (D / "Downloads/New").mkdir(); weeks = lambda day, n=9: [[f"Workshop session {i}."] for i in range(1, n)] + [[f"The hall opens {day}."]]; program = [D / x / "Program.docx" for x in ("Documents/Old", "Downloads/New")]
+    def versions(old, new, open_="Program.docx"):
+        for path, pages, age in zip(program, (old, new), (9999, 5)): made.docx(path, pages); os.utime(path, (time.time() - age,) * 2)
+        H.system.files.dirty |= {str(x.parent) for x in program}; until(lambda: [H.papers.look_round([], H.papers.turn).get(str(x), F(time=0)).time for x in program] == [os.stat(x).st_mtime for x in program]); return H.ask("When does the hall open?", lambda t: f'{number(t, "The hall opens")} "The hall opens Friday"\nIt opens on Friday.', file=open_)
+    check("two versions that only differ on page 9: which one? The newer one first, and where each one is", lambda: versions(weeks("Monday"), weeks("Friday")) == "2 files fit: Program.docx in New, Program.docx in Old. Which one?" and not H.mind.asked and H.system.found == [str(x) for x in program[::-1]] or print(H.papers.outcome))
+    check('     and "the second one" is the older one', lambda: H.ask("When does the hall open?", lambda t: f'{number(t, "The hall opens")} "The hall opens Monday"\nOn Monday.', n=2) == "On Monday. That is in Program, page 9." or print(H.papers.outcome))
+    check("the same long file twice is one file, the newer one", lambda: versions(weeks("Friday"), weeks("Friday")) == "It opens on Friday. That is in Program, page 9." and H.system.found == [str(program[1])] or print(H.papers.outcome, H.system.found)); [shutil.rmtree(x.parent) for x in program]
     check("no such file", lambda: refuses(lambda: H.papers.serve(dict(do="papers", file="zeppelin blueprints"), None), "no document like"))
 
     # ---- what changes, what cannot be read, what is none of its business
