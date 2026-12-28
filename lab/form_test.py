@@ -63,10 +63,24 @@ w = form(); t = lambda id, value: small.ticked(dict(do="set", id=id, value=value
 check("a box that is told is clicked", t(5, "off") == dict(do="click", id=5) and t(3, "Monday") == t(3, "true") == dict(do="click", id=3), (t(5, "off"), t(3, "Monday")))
 check("but not if it is like that already", t(5, True) is None and t(4, "Friday") is None)
 check("and nothing else is changed", t(2, "off")["do"] == "set" and t(3, "Tuesday")["do"] == "set" and t(4, "off")["do"] == "set")
+w.rows[5]["selected"] = None
+check("a half-ticked box is still clicked when told off", t(5, "off") == dict(do="click", id=5) and t(5, "on") == dict(do="click", id=5), (t(5, "off"), t(5, "on")))
 listed = Fake(text="", rows={0: dict(role="ListItem", label="Harbour lights"), 1: dict(role="Edit", label="Text", value="a\r\nb"), 2: dict(role="Edit", label="Name")})
 holds = lambda x: pilot.Window.holds(listed, x)
 check("a row of a list is what it says, and a line break is a line break", holds(dict(id=0, value="Harbour lights")) and holds(dict(id=1, value="a\nb")) and not holds(dict(id=2, value="Name")) and not holds(dict(id=0, value="Slow river")))
 def held(check, *text, url="", **row): return pilot.Window.holds(Fake(text="\n".join(text), url=url, rows={1: dict(dict(role="Edit", label="Amount"), **row)}), check)
+check("a half-ticked box does not count as off", not held(dict(id=1, selected=False), role="CheckBox", label="All", selected=None) and not held(dict(id=1, shows="All", selected=False), role="CheckBox", label="All", selected=None) and held(dict(id=1, selected=False), role="CheckBox", label="All", selected=False))
+w_desc = pilot.Window(None, 1, 1); w_desc.title, w_desc.labels, w_desc.options, w_desc.rows = "Desk", [], {}, {1: dict(role="CheckBox", label="All", selected=None), 2: dict(role="CheckBox", label="Painted", selected=None, seen=True)}
+check("a half-ticked box is described as mixed, not painted ones", '"selected":"mixed"' in w_desc.describe().splitlines()[2] and '"selected":"mixed"' not in w_desc.describe().splitlines()[3], w_desc.describe())
+import page as page_mod
+p_desc = object.__new__(page_mod.Page); p_desc.__dict__.update(blind=False, title="Form", tabs=[], url="", body=[dict(id=1, role="CheckBox", label="All", value="", selected=None, enabled=True, focused=False, hint="", wrong=False), dict(id=2, role="CheckBox", label="Done", value="", selected=False, enabled=True, focused=False, hint="", wrong=False)], options={}, painted={})
+check("a half-ticked box on a page is described as mixed", "[1] checkbox \"All\" (mixed)" in p_desc.describe() and "[2] checkbox \"Done\" (off)" in p_desc.describe(), p_desc.describe())
+w_ref = Fake(at=dict(window_id=7, pid=1), title="Print", app="app.exe", text="Watermark", options={}, blind=False, rows={1: dict(id=1, role="CheckBox", label="Watermark", selected=True, enabled=True)})
+w_ref.read = lambda: w_ref
+L_ref = pilot.TerpPilot(None, None, lambda *a: False); L_ref.steps, L_ref.waited, L_ref.served, L_ref.first, L_ref.began, L_ref.halted, L_ref.window = [], 0, 0, None, 0, False, w_ref; L_ref.past.begin()
+L_ref.act = lambda step, window, *a: (window.rows[1].update(selected=None), L_ref.steps.append(step))
+got_ref = L_ref.reflex("Uncheck the watermark box", 0, w_ref)
+check("unchecking a 3-state box that lands half-ticked does not say off", isinstance(got_ref, dict) and got_ref.get("status") == "fail" and "did not change" in got_ref.get("say", ""), got_ref)
 shows, gone, at = lambda x, *t: held(dict(shows=x), *t), lambda x, *t: held(dict(gone=x), *t), lambda x, url: held(dict(address=x), url=url)
 check("curly quotes, long dashes and signs nobody sees are the same text", shows("Don't forget - milk...", "Don\u2019t forget \u2013 milk\u2026") and shows("25.12.2026", "\u200e25.\u200e12.\u200e2026") and shows("Zu\u0308rich", "Z\u00fcrich"))
 check("and a line written so is not gone", not gone("Ada's list", "Ada\u2019s list") and not gone("25.12.2026", "\u200e25.\u200e12.\u200e2026"))

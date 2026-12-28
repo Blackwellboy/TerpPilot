@@ -1657,6 +1657,8 @@ class Page(Window):
                 line += f" = {q(str(r['value']), 300)}"
             if r["selected"] is not None:
                 line += " (on)" if r["selected"] else " (off)" if r["role"] in ("CheckBox", "RadioButton", "Button") else ""
+            elif r["role"] == "CheckBox":
+                line += " (mixed)"
             if r.get("open") in (0, 1):         # set opens and closes it
                 line += " (open)" if r["open"] else " (closed)"
             if r["focused"]:

@@ -315,6 +315,7 @@ def second():
     got = looked("Maya wants nine", click(1), put(10, "nine"), now=maya); check("a number field gets a number", got[1] == put(10, "9"), got)
     got = looked("Maya wants nine", click(1), put(14, "nine"), now=maya); check("and a text field the word", got[1] == put(14, "nine"), got)
     got = looked("Gift wrap it", put(13, True), put(13, "false"), now={13: dict(selected=False)}); check("a box is ticked by clicking it, and only if needed", got == [click(13), "so already"], got)
+    got = looked("Uncheck gift wrap", put(13, "false"), put(13, True), now={13: dict(selected=None)}); check("a half-ticked box is still clicked when told off", got == [click(13), click(13)], got)
     got = looked("Save it", click(14, name="Save order")); check("the wrong number for the right name", got == [click(15, name="Save order")], got)
     for want, has in (("Save as...", "Save"), ("Save", "Don't save"), ("Save as", "Don't save"), ("Don't save", "Save as"), ("Speichern unter", "Speichern")):
         got = looked(want, click(0, name=want), window=SimpleWin((B, has, None)))

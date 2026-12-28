@@ -143,6 +143,8 @@ check("lists and links", "a link to /logout", risk(Web(("Hyperlink", "Bye", dict
 check("lists and links", "Apply, with Delete chosen beside it", risk(Web(("ComboBox", "Bulk actions", dict(value="Move to Trash")), B("Apply")), press(2)))
 check("lists and links", "Continue under his address", risk(Web(("Edit", "Email address", dict(value="ada@practice.test")), B("Continue")), press(2)))
 check("lists and links", "a switch for the firewall", risk(Web(("CheckBox", "Firewall", dict(selected=True))), press()))
+check("lists and links", "a half-ticked switch for the firewall", risk(Web(("CheckBox", "Firewall", dict(selected=None))), press()))
+check("lists and links", "a half-ticked switch for public view", risk(Web(("CheckBox", "Public view", dict(selected=None))), press()))
 check("lists and links", "File > Löschen", risk(Native(B("x")), dict(do="menu", path=["Datei", "Löschen"])))
 def drag(w, a, b):
     import strokes

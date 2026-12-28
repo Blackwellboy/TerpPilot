@@ -282,9 +282,9 @@ class Form:
         return f.must or any(asked(r, REQUIRED) is True for r in f.rows[:1])
 
     def ticked(self, f):
-        """Is the box ticked? None: partly, as the box over a list is when only some of the list are. Only a page tells that from an empty one."""
+        """Is the box ticked? None: partly, as the box over a list is when only some of the list are."""
         on = f.row.get("selected")
-        return None if on is None and self.page else bool(on)
+        return None if on is None else bool(on)
 
     def value(self, f):
         """What stands in it, for him to hear. Never of a box that is his."""
@@ -737,11 +737,11 @@ def put(host, form, f, value, ask=None):
     now = form.later(f.key, want, 1.2 if f.kind in ("tick", "choice") else .4)
     if now is None and alone and len(anew := alike()) == 1:         # the page drew it anew, and there is only one of that name
         now = form.later(anew[0].key, want)
-    if partly and now and form.ticked(now) is (not value):         # the first press went the other way, so one more
+    if now and (partly and form.ticked(now) is (not value) or not partly and f.kind == "tick" and form.ticked(now) is None):         # the first press went the other way or into partly ticked, so one more
         if now.key != f.key and not (others and rest(now) == others):       # a box of that name among other fields can be of the next list
             raise Trouble("the form changed when that went in, so look at it again")
         f = form.bring(now)
-        if form.ticked(f) is (not value):
+        if form.ticked(f) is (not value if partly else None):
             L.act(step_for(form, f, value), form.window)
         now = form.later(f.key, want, 1.2) or next((g for g in alike() if alone and len(alike()) == 1), None)
     if now is None:

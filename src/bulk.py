@@ -1099,10 +1099,10 @@ More: certain ids, a second button after each, columns by hand, rows he did hims
         if value is None:                   # it stays as the form has it
             return True
         if row["role"] == "CheckBox":
-            on = row["el"].GetCurrentPropertyValue(page.TOGGLE) == 1 if self.web else bool(row.get("selected"))
+            on = {0: False, 1: True}.get(row["el"].GetCurrentPropertyValue(page.TOGGLE)) if self.web else row.get("selected")
             if flat(value) not in YES | NO:
                 raise pilot.Stop(f"{value[:40]!r} is neither yes nor no for {row['label'][:40] or 'a box to tick'}")
-            return on == (flat(value) in YES)
+            return on is (flat(value) in YES)
         got, (typed, shown) = self.text_in(row), self.took.get(self.key_of(row), (None, ""))
         return flat(got) == flat(value) or bool(got) and typed == value and (got == shown or rewritten(value, got) and rewritten(shown, got))
 
@@ -1123,6 +1123,8 @@ More: certain ids, a second button after each, columns by hand, rows he did hims
             what = self.terppilot.risk(step, w, value)         # his address stood on the card, so it had its yes
         if what:
             raise pilot.Stop("it has the address of your Claude account in it, and the card had no room for that" if what.endswith("Claude account in it") else f"I do not put {value[:40]!r} in from a list")
+        tick = lambda r: {0: False, 1: True}.get(r["el"].GetCurrentPropertyValue(page.TOGGLE)) if self.web else r.get("selected")
+        was, retapped = tick(row) if row["role"] == "CheckBox" else None, False
         old = "" if row["role"] == "CheckBox" else self.text_in(row)
         if row["role"] == "CheckBox":
             self.tap(row)
@@ -1139,6 +1141,10 @@ More: certain ids, a second button after each, columns by hand, rows he did hims
                     raise
         end = time.perf_counter() + 1
         while not self.shows(here := row if self.web else self.now(row) or row, value, old):
+            if row["role"] == "CheckBox" and not retapped and (now := tick(here)) is not was:       # a half-ticked box may step to the other state first
+                was, retapped, end = now, True, time.perf_counter() + 1
+                self.tap(here)
+                continue
             if time.perf_counter() > end:
                 raise pilot.Stop(f"{row['label'] or 'a field'} did not take {value[:40]!r}" + (f" and shows {got[:40]!r}" if row["role"] != "CheckBox" and (got := self.text_in(here)) else ""))
             time.sleep(.03)

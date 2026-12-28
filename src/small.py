@@ -350,7 +350,7 @@ def ticked(step, window, meant=None):
     window.recent() if hasattr(window, "tap") else window.read() if getattr(window, "old", False) else None
     hits = [i for i, r in window.rows.items() if (r["role"], r.get("label")) == (role, name)]
     i = step["id"] if step["id"] in hits else hits[0] if len(hits) == 1 else None
-    return step if i is None else None if bool(window.rows[i].get("selected")) == on else dict(do="click", id=i, **{k: v for k, v in step.items() if k == "called"})
+    return step if i is None else None if window.rows[i].get("selected") is on else dict(do="click", id=i, **{k: v for k, v in step.items() if k == "called"})
 
 
 INTO = re.compile(r"(?i)\b(?:to|into|as|with|by|says?|reads?|called)\b|[=:\u2192]")          # behind it stands what is to be written
@@ -567,7 +567,7 @@ class Guard:
             now = self.fresh(window, step["id"]) if app else row
             step.pop("value")
             step["do"] = "click"
-            return bool(now.get("selected")) != (text.casefold() in ON)
+            return now.get("selected") is not (text.casefold() in ON)
         from pilot import SEARCHY
         if len(goal.split()) > 4 and not self.text and not SEARCHY.search(row.get("label") or "") and (flat(goal) in flat(text) or type(value) is not str and flat(text) and flat(goal).startswith(flat(text))):
             self.leave(f"left {name} alone: that was the request itself")

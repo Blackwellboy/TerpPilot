@@ -171,6 +171,22 @@ def classic():
     key = form.all[1].key; check("the same field after another look", form.read().find(key).name == "Name" and form.find(key).row["id"] == 23, form.find(key))
     f, s, L = desk(w); L.act = lambda step, window: w.done.append((step["do"], window.rows[step["id"]]["label"]))
     said = ask(f, w, "next field"), ask(f, w, "next field"), ask(f, w, "next field"); check("it remembers where he is when the window does not say", [x.split(",")[0] for x in said] == ["Size", "Name", "Course"] and "It says: Ada." in said[1], said); check("only a text box is clicked for it", w.done == [("click", "Name:")], w.done)
+    w.kept[-1]["selected"] = None
+    said = ask(f, w, "next field"); check("a half-ticked box in a classic window says partly ticked", "partly ticked" in said, said)
+    w.done.clear()
+    def flip_classic(step, window):
+        r = window.rows[step["id"]]; w.done.append((step["do"], r["label"]))
+        for k in w.kept:
+            if k["label"] == r["label"]: k["selected"] = {None: True, True: False, False: None}[k["selected"]]
+    L.act = flip_classic
+    said = ask(f, w, "untick the lunch box"); check("a half-ticked box in a classic window is clicked off, not skipped", said == "Lunch is not ticked now." and w.kept[-1]["selected"] is False and len(w.done) == 2, (said, w.kept[-1]["selected"], w.done))
+    w.kept[-1]["selected"] = True; w.done.clear()
+    def flip_three(step, window):
+        r = window.rows[step["id"]]; w.done.append((step["do"], r["label"]))
+        for k in w.kept:
+            if k["label"] == r["label"]: k["selected"] = {True: None, None: False, False: True}[k["selected"]]
+    L.act = flip_three
+    said = ask(f, w, "untick the lunch box"); check("a 3-state box going through partly ticked finishes unticking", said == "Lunch is not ticked now." and w.kept[-1]["selected"] is False and len(w.done) == 2, (said, w.kept[-1]["selected"], w.done))
 
 
 def his_alone():

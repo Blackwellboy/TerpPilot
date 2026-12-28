@@ -2414,6 +2414,12 @@ def a_project_yes_is_for_one_waiting_question():
 def a_project_reply_waits_for_a_clear_yes():
     return project_reply("No.") and project_reply("Stop.")
 
+def a_half_ticked_risky_box_still_asks():
+    from pilot import TerpPilot
+    L = TerpPilot(None, None, None); L.spoken = L.order = L.goal = "turn that on"
+    box = lambda name: Fake(at=dict(window_id=1, pid=1), app="chrome.exe", title="Settings", url="https://settings.example/", text=name, blind=False, tap=1, rows={1: dict(id=1, role="CheckBox", label=name, selected=None, enabled=True)})
+    return bool(L.risk(dict(do="click", id=1), box("Firewall"))) and bool(L.risk(dict(do="click", id=1), box("Public view"))) and not L.risk(dict(do="click", id=1), box("Gift wrap"))
+
 bad = 0
 came = {}
 CALLS = (swallowed_answer_is_told_again, heard_answer_is_not_told_again, question_after_an_order_is_what_runs, words_after_a_pause_do_not_run_the_first_ones_again, order_is_pressed_once_with_the_real_planner, cancel_reaches_the_real_planner, new_order_ends_the_old_one, cancel_and_the_new_order_in_two_breaths, order_without_a_cancel_waits_its_turn)
@@ -2446,6 +2452,7 @@ TESTS += (a_spent_command_can_be_spoken_again,)
 TESTS += (live_feedback_is_not_a_job, live_feedback_without_a_local_preview, offline_steering_does_not_widen_consent, new_command_takes_the_hands)
 TESTS += (steering_replay_keeps_only_the_new_command, a_final_hint_belongs_only_to_the_task_that_heard_it)
 TESTS += (switch_during_a_slow_answer, live_switches_and_side_commands)
+TESTS += (a_half_ticked_risky_box_still_asks,)
 TESTS = [f for f in TESTS if not HALF or ("Paint" in f.__code__.co_names) == (HALF == "paint")]
 TESTS = TESTS[int(HALF[-1]) - 1::2] if HALF[-1:].isdigit() else TESTS         # talk1 and talk2: every other one of them, because all of them together take longer than one test may
 if __name__ == "__main__":

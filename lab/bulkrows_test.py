@@ -211,6 +211,21 @@ def ticks():
     check("yes and no in his own language tick the box or leave it", r.form.saved == [("Ada", True), ("Bo", False), ("Cy", True), ("Dee", False), ("Eva", True)], r.form.saved)
     r = Room(form()); a = r.go([["Name", "Member"], ["Ada", "since May"], ["Bo", "yes"]])
     check("what is neither yes nor no is not taken for a no: that row is left out and named", r.form.saved == [("Bo", True)] and "since May" in a, (r.form.saved, a))
+    # half-ticked (3-state) boxes on both native and web forms
+    f = form(); f.now["Member"] = f.start["Member"] = None; f.read()
+    order = {None: True, True: False, False: None}
+    orig = f.call
+    f.call = lambda what, element_token, value=None, **at: (f.now.__setitem__("Member", order[f.now["Member"]]), dict(ok=True, text=""))[1] if what == "click" and f.rows[int(element_token.split(":")[1])]["label"] == "Member" else orig(what, element_token, value, **at)
+    r = Room(f); a = r.go([["Name", "Member"], ["Ada", "no"], ["Bo", "yes"]])
+    check("a half-ticked box is clicked off instead of skipped", r.form.saved == [("Ada", False), ("Bo", True)] and "all 2" in a, (r.form.saved, a))
+    f = form(); f.now["Member"] = f.start["Member"] = None; f.read()
+    orig2 = f.call
+    f.call = lambda what, element_token, value=None, **at: dict(ok=True, text="") if what == "click" and f.rows[int(element_token.split(":")[1])]["label"] == "Member" else orig2(what, element_token, value, **at)
+    r = Room(f); a = r.go([["Name", "Member"], ["Ada", "no"]])
+    check("a half-ticked box that never changes is not saved as off", r.form.saved == [] and "did not take" in a, (r.form.saved, a))
+    b = object.__new__(bulk.Bulk); b.web = True
+    row_of = lambda state: dict(role="CheckBox", label="Member", el=Fake(GetCurrentPropertyValue=lambda prop: state))
+    check("on a web page toggle state 2 is neither yes nor no", not b.holds(row_of(2), "no") and not b.holds(row_of(2), "yes") and b.holds(row_of(0), "no") and b.holds(row_of(1), "yes"))
 
 
 if __name__ == "__main__":
