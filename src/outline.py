@@ -374,6 +374,7 @@ def laid(text, lead="", before="", many=True, sort=""):
         if first and re.fullmatch(rf"\s*(?:{MARK}|\u2022|\d+\))\s*", before):         # the program has begun the item already
             lines[0] = first[2]
             lines[1:] = going_on(lines[1:], before.strip())
+            deep = " " * (len(before.strip()) + 1) if before.strip()[0].isdigit() else deep          # what is below "10." stands four letters in: with less it is a list of its own in Markdown
             round, dot = round or before.strip()[-1] == ")", dot or before.strip() == "\u2022"
         else:
             lead = lead.rstrip(" ") + "\n"
