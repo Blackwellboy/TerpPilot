@@ -321,6 +321,57 @@ def tick_after_edits():
           and [x[2] for x in pc.log if x[1] == "click"] == ["Cot"], (result["say"], pc.log))
 
 
+def choices_then_press():
+    """Dropdown writes arrive together. A read before the click must not adopt a different account."""
+    global pc
+    for target in ("Pack", "Fast"):
+        for changed in ("", "account", "option", "checked"):
+            pc = PC(12, restless=False)
+            account = Control("Text", "Account A")
+            route = Control("ComboBox", "Route", options=["Local", "Express"], value="Local")
+            colour = Control("ComboBox", "Colour", options=["Blue", "Green"], value="Blue")
+            pack = Control("CheckBox", "Pack", selected=False)
+            slow = Control("RadioButton", "Slow", selected=True)
+            fast = Control("RadioButton", "Fast", selected=False)
+            def update():
+                if changed == "account":
+                    account.is_["label"] = "Account B"
+                if changed == "option":
+                    route.is_["value"] = "Local"
+                if changed == "checked":
+                    pack.is_["selected"] = True
+            colour.on = update
+            pack.on = lambda: pack.is_.update(selected=not pack.selected)
+            def switch():
+                slow.is_["selected"], fast.is_["selected"] = False, True
+            fast.on = switch
+            handle = pc.open(Win("Delivery", account, route, colour, pack, slow, fast))
+            def plan(m, text):
+                if m.turn > 1:
+                    return [dict(do="fail", say="No more steps.")]
+                return [put(m.id("Route"), "Express"), put(m.id("Colour"), "Green"), click(m.id(target)), dict(do="look")]
+            result, _ = job(pc, "Choose Express and Green, then select " + target, handle, plan)
+            check(f"two dropdowns then {target}, change: {changed or 'none'}",
+                  [x[2] for x in pc.log if x[1] == "set_value"] == ["Route", "Colour"]
+                  and [x[2] for x in pc.log if x[1] == "click"] == ([] if changed else [target])
+                  and (not changed or result["status"] == "unproven"), pc.log)
+    for first, last in (("Pack", "Fast"), ("Fast", "Pack")):
+        for lost in (False, True):
+            pc = PC(13, restless=False)
+            pack.is_["selected"], fast.is_["selected"], slow.is_["selected"] = False, False, True
+            route.is_["value"] = "Local"
+            pc.lose = int(lost)
+            handle = pc.open(Win("Dispatch", pack, route, slow, fast))
+            def between(m, text):
+                if m.turn > 1:
+                    return [dict(do="fail", say="No retries.")]
+                return [click(m.id(first)), put(m.id("Route"), "Express"), click(m.id(last)), dict(do="look")]
+            result, _ = job(pc, "Choose Pack, Express and Fast", handle, between)
+            check(f"edit between two presses, first {first}, lost {lost}",
+                  [x[2] for x in pc.log if x[1] == "click"] == ([first] if lost else [first, last])
+                  and route.value == "Express" and (not lost or result["status"] == "unproven"), pc.log)
+
+
 def checkbox_identity():
     for parent in (None, 9):
         rows = {i: dict(role="RadioButton", selected=i in (0, 3), parent_index=parent)
@@ -437,6 +488,7 @@ if __name__ == "__main__":
         sys.exit()
     begun = real.perf_counter()
     checkbox_identity()
+    choices_then_press()
     tick_after_edits()
     for name, (do, bads) in CASES.items():
         for bad in bads:

@@ -426,6 +426,8 @@ class Window(Fresh):
         self.hands, self.at = hands, dict(pid=pid, window_id=window_id)
         self.painted, self.ocr = {}, ""       # what was found in its picture, see sight.py
         self.rows, self.snapshot, self.text = {}, None, ""
+        self.pending_choices = {}  # successful dropdown writes since this snapshot
+        self.pending_press = None
         self.tree, self.old = "", False         # old: something was pressed here since it was read
         self.memory, self.app, self.menus = Path(memory) if memory else None, "", []
         self.eyes, self.blind = eyes, False
@@ -433,6 +435,8 @@ class Window(Fresh):
 
     def read(self):
         begun, self.cut = self.now(), (0, 0, False)
+        self.pending_choices.clear()
+        self.pending_press = None
         if self.eyes and native.table(self.at["window_id"]) > TABLE:
             name = native.c.create_unicode_buffer(300)
             native.u.GetWindowTextW(native.w.HWND(self.at["window_id"]), name, 300)
@@ -963,6 +967,9 @@ def checkbox_form(window, index, *, planned=None, pressed=None, previous=None):
         first += 1
     ids = ids[first:]
     positions = {i: n for n, i in enumerate(ids)}
+    pending = getattr(window, "pending_press", None)
+    if planned is not None and pressed is None and pending and pending[0] == window.snapshot:
+        pressed = pending[1]  # an intervening set does not read the result of the click
     radio = radio_change(window.rows, pressed)
     form = []
     for i in ids:
@@ -979,16 +986,16 @@ def checkbox_form(window, index, *, planned=None, pressed=None, previous=None):
             item["selected"] = radio[i]
         # A preceding set can still be taking effect in a table. Only
         # accept the exact value written to the same numbered, named cell.
-        # A dropdown may have just been set. Only project that single
-        # named option from the immediately preceding step. A set can
-        # leave the original value in the snapshot without setting old.
-        choice = (r["role"] == "ComboBox" and previous and previous.get("do") == "set"
-                  and previous.get("id") == i
-                  and previous.get("value") in (r.get("options") or getattr(window, "options", {}).get(i) or ()))
+        # Multiple dropdowns may have been set without a read in between.
+        # Never infer a pending choice from an earlier form's filled history.
+        option = (previous.get("value") if previous and previous.get("do") == "set"
+                  and previous.get("id") == i else getattr(window, "pending_choices", {}).get((window.snapshot, i)))
+        choice = (r["role"] == "ComboBox" and option is not None and twins(window, r) == [i]
+                  and option in (r.get("options") or getattr(window, "options", {}).get(i) or ()))
         if planned and (r["role"] in ("Edit", "DataItem") or choice) and not r.get("is_password"):
             filled = planned.get((window.at["window_id"], i))
             if (filled and filled[0] == "set" and filled[2] and filled[2] == r.get("label")
-                    and (not choice or previous["value"] == filled[1])):
+                    and (not choice or option == filled[1])):
                 item["value"] = filled[1]
         parent = item.get("parent_index")
         if parent is not None:
@@ -2618,6 +2625,12 @@ class TerpPilot:
             self.switches.chosen(window, step["path"], had)
             press.switches = self.switches
         window.old = do not in ("set", "scroll")
+        if (do == "click" and isinstance(window, Window) and not page and row
+                and row.get("role") in ("CheckBox", "RadioButton")):
+            window.pending_press = window.snapshot, step["id"]
+        if (do == "set" and isinstance(window, Window) and not page and row and row.get("role") == "ComboBox"
+                and not step.get("add") and not row.get("is_password")):
+            window.pending_choices[window.snapshot, step["id"]] = step["value"]
         if do in ("set", "type"):
             self.typed = ("" if painted else name or "", str(step.get("value", step.get("text"))))
             box = (window.rows.get(step["id"]) if do == "set" else window.read().cursor()) if page and not window.blind else None
@@ -4419,8 +4432,24 @@ class TerpPilot:
                                 return finish("unproven", "The form changed before I could choose that option.")
                         if not step:
                             continue            # it is on, or off, already
+                        # Form.before can read the form again after a choice.
+                        # Bind the box before that read, not to whatever account
+                        # or toggle state happens to be there afterwards.
+                        before_box = None
+                        if (step["do"] == "click" and meant and meant[0] == "CheckBox"
+                                and isinstance(self.window, Window) and not hasattr(self.window, "tap") and self.form.chose
+                                and not (self.window.rows.get(step.get("id")) or {}).get("seen")):
+                            last = self.steps[-1] if self.steps and self.window.old else {}
+                            before_box = checkbox_form(self.window, step.get("id"), planned=self.filled,
+                                                       pressed=last.get("id") if last.get("do") == "click" else None)
+                            before_target = horizon.target(self.window)
+                            if not before_box:
+                                return finish("unproven", "I couldn't identify the checkbox before refreshing the form.")
                         if why := self.form.before(step, self.window, meant, self.keeps(step, self.window, meant)):
                             raise Stop(why)
+                        if before_box and (before_target != horizon.target(self.window)
+                                           or checkbox_form(self.window, step.get("id")) != before_box):
+                            return finish("unproven", "The checkbox changed when I refreshed the form.")
                         if why := self.heed.before(step, self.window, meant, self.form, self.goal, prompt):        # once in a job, so it costs neither a turn nor a repair
                             trouble, fault, turns = why, False, turns + 1
                             continue
@@ -4546,6 +4575,9 @@ class TerpPilot:
                             # behind. Expect only that sibling to have flipped.
                             last = self.steps[-1] if self.steps and getattr(self.window, "old", False) else {}
                             pressed = last.get("id") if last.get("do") == "click" else None
+                            pending = getattr(self.window, "pending_press", None)
+                            if pressed is None and pending and pending[0] == self.window.snapshot:
+                                pressed = pending[1]
                             box_form = checkbox_form(self.window, index, planned=self.filled, pressed=pressed,
                                                      previous=self.steps[-1] if self.steps else None)
                             if box_form and original["role"] == "RadioButton" and pressed is not None:
