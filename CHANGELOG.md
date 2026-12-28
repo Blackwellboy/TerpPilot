@@ -2,6 +2,16 @@
 
 Every release, the newest first. To get it, say "update yourself", or close TerpPilot and run `update.cmd` (before 0.5.0 only that): your settings and history stay. `.venv\Scripts\python src\doctor.py --report` says which one you have.
 
+### Windows updates since 0.5.0
+
+- **Plan A is not plan B in what TerpPilot remembers.** Asking about one, or having it forgotten, took the other along. The same goes for version 2.0 and 2.0.1.
+- **What you planned keeps its time when the clocks change.** Asked for the day before the clocks go forward, "open my calendar every day at 2:30, even when you are closed" was shown as 3:30, and Windows was told to start TerpPilot for it at 3:28 on all the days after, too. And in the hour that comes twice in autumn, "every day at 1:30" begins with the 1:30 that is still ahead, not on the next day.
+- **Your latest Claude chats are in the list.** With many closed chats in the Claude app, the newest could be missing and old ones stood in their place.
+- **An address that only looks like the one you named is noticed with a 3 or a 5 in it, too.** "Open the Netflix link in this mail" could go to n3tflix.com without a question. It already asked for a 0 in place of an o and a 1 in place of an l.
+- **A search on Google no longer replaces your mail, your document or your call.** "Google the best pizza in Miami" went into the same tab when Gmail, Google Docs or Google Meet was in front. Now each of Google's sites gets a tab of its own, and so do YouTube Studio and YouTube Music.
+- **"What changed since I last looked" keeps your inbox and a mail apart.** After you had opened a mail in Gmail, every mail in the inbox could be told as new.
+- **"Tomorrow at 12 noon" is tomorrow.** At the end of a reminder only "noon" was understood, so it rang at the next noon. A date in short or in numbers, such as "on Feb 29 at 6:30 PM" or "on 2/29", was lost the same way: now your AI model reads it. "06:30 PM" is set without the model.
+
 ### Linux updates since 0.5.0
 
 - **Stopping a ringing alarm leaves tomorrow's alarm alone.** Say “stop the alarm” while it rings. When you correct a timer, TerpPilot checks that the original is still there before replacing it.
