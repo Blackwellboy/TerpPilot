@@ -105,10 +105,10 @@ def defer_notes(goal):
 
 def file_note(goal):
     """An exact filename lookup belongs to Files, even when no notes app is open."""
-    if reflex.VAULT_SEARCH.match(goal.strip()):
+    from system import named_note, vault_clause
+    if reflex.VAULT_SEARCH.match(vault_clause(goal)):
         return True
     if re.search(r"\b(?:obsidian|markdown) note\b", goal, re.I):
-        from system import named_note
         return bool(named_note(goal))
     return False
 

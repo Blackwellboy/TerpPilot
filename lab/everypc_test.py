@@ -974,6 +974,9 @@ def named_markdown():
         hit = ask('Find my Obsidian note named "Roadmap 42" in my Work vault.')
         assert r"Projects\Roadmap 42.md" in hit and "142" not in hit and "private text" not in hit
         assert ask("Search my Work vault for Roadmap 42.") == hit
+        for polite in ("Search in my Obsidian Work vault for Roadmap 42", "Can you search in my Obsidian Work vault for Roadmap 42?", "Hey Terp, could you search in my Obsidian Work vault for Roadmap 42, please?"):
+            assert across.file_note(polite), polite            # it is about a file, so it is not asked which open note is meant
+        assert not across.file_note("Can you use my shopping list from the Obsidian vault?")
         assert ask('Search my Work vault for "Roadmap 42".') == hit
         assert ask('Search my Work vault for Roadmap 42.md') == hit
         files.dirs[str(docs / "Work Vault")] = []
