@@ -36,7 +36,7 @@ his.write_text("[texts]\n" + f'"the terms" = "{long}"\n' + "".join(f'"text numbe
 kept = styles.Kept(his); kept.write(texts=dict(kept.look().texts, greeting="hello")); there = styles.Kept(his).look().texts
 check("saving one text leaves a long one, and the two hundredth, as he wrote them in the file", there.get("the terms") == long and len(there) == styles.MOST + 7, (len(there), len(there.get("the terms", ""))))
 his.write_text('[texts]\ngreeting = "hello"\n', "utf-8"); kept = styles.Kept(his).look(); was, styles.kept = styles.kept, kept
-s = styles.Styles.__new__(styles.Styles); s.change = lambda said, **new: kept.write(**new); his.write_text(his.read_text("utf-8") + '"by hand" = "written while he was asked"\n', "utf-8")
+s = styles.Styles.__new__(styles.Styles); s.change = lambda revision, said, **new: kept.write(**new, revision=revision); his.write_text(his.read_text("utf-8") + '"by hand" = "written while he was asked"\n', "utf-8")
 s.save("goodbye", "so long"); there = styles.Kept(his).look().texts; styles.kept = was
 check("what he wrote in the file himself meanwhile stays", {"by hand", "goodbye"} <= there.keys(), sorted(there)[:4])
 

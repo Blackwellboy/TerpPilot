@@ -305,8 +305,32 @@ def tick_after_edits():
           nights.value == "4" and cot.selected and parking.selected and
           [x[2] for x in pc.log if x[1] == "click"] == ["Cot", "Parking"], (result["say"], pc.log))
 
+    pc = PC(0, restless=False)
+    nights = Control("Edit", "Nights", value="1")
+    rooms = Control("Edit", "Rooms", value="2")
+    cot = Control("CheckBox", "Cot", selected=False)
+    cot.on = lambda: cot.is_.update(selected=not cot.selected)
+    handle = pc.open(Win("Room", nights, rooms, cot))
+    def reversed_fields(m, text):
+        if m.turn > 1:
+            return [dict(do="fail", say="No more steps.")]
+        return [put(m.id("Rooms"), "3"), put(m.id("Nights"), "4"), click(m.id("Cot")), dict(do="look")]
+    result, model = job(pc, "Three rooms for four nights with a cot", handle, reversed_fields)
+    check("field zero keeps its own edit even when changed second",
+          cot.selected and {i: text for (_, i), (_, text, _) in model.job.filled.items()} == {0: "4", 1: "3"}
+          and [x[2] for x in pc.log if x[1] == "click"] == ["Cot"], (result["say"], pc.log))
+
 
 def checkbox_identity():
+    for parent in (None, 9):
+        rows = {i: dict(role="RadioButton", selected=i in (0, 3), parent_index=parent)
+                for i in range(5)}
+        rows[2] = dict(role="Text", label="Another group")
+        check(f"independent options sharing parent {parent}",
+              pilot.radio_change(rows, 1) == {0: False, 1: True}
+              and pilot.radio_change(rows, 4) == {3: False, 4: True})
+        rows[1]["selected"] = True
+        check(f"pressing an active option changes nothing under {parent}", not pilot.radio_change(rows, 1))
     w = pilot.Window(None, 1, 1)
     w.title = "Settings"
     def form(*labels, hint="Home", duplicate=False):
@@ -329,6 +353,14 @@ def checkbox_identity():
     before = pilot.checkbox_form(w, 1)
     w.rows[0]["value"] = "Bob"
     check("an account selector changing value invalidates the choice", before != pilot.checkbox_form(w, 1))
+    w.rows[0] = dict(role="ComboBox", label="Course", value="Math", options=["Math", "Art", "Music"])
+    written = {(1, 0): ("set", "Art", "Course")}
+    expected = pilot.checkbox_form(w, 1, planned=written, previous=put(0, "Art"))
+    stale = pilot.checkbox_form(w, 1, planned=written, previous=put(2, "Art"))
+    w.rows[0]["value"] = "Art"
+    check("only the last named dropdown edit may land", expected == pilot.checkbox_form(w, 1) != stale)
+    w.rows[0]["value"] = "Music"
+    check("another dropdown value blocks the click", expected != pilot.checkbox_form(w, 1))
     w.rows[0] = dict(role="DataItem", label="Hours Row 3", value="4.0")
     expected = pilot.checkbox_form(w, 1, planned={(1, 0): ("set", "7.5", "Hours Row 3")})
     w.rows[0]["value"] = "7.5"
