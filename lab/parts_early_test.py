@@ -187,7 +187,8 @@ class Call:
         t = c.terppilot = pilot.TerpPilot(Fake(call=lambda *a, **k: dict(ok=True, data={}, image=None)), Brain(), lambda *a: False)
         c.desktop, t.pointed = Desktop(c), lambda g: ""; c.desktop.slow = slow
         s.push, s.log, s.terppilot, s.desktop = (lambda **m: c.shown.append(m)), (lambda k, **f: c.log.append((c.now(), k, f))), t, c.desktop
-        s.voice = Fake(say=lambda x: None, know=lambda x: None, hush=lambda: False, kind=kind, sure=True); s.alone = kind == "local"; s.speak = c.spoken.append
+        s.voice = Fake(say=lambda x: None, know=lambda x: None, hush=lambda: False, kind=kind, sure=True); s.alone = kind == "local"
+        s.speak = lambda text, *, retry=None: c.spoken.append(text)
         s.jobs, s.pending, s.answered, s.active, s.state, s.epoch, s.goals, s.thinker = queue.Queue(), None, 0.0, None, "live", 1, 0, None
         s.ears = Fake(talking=False, since=0.0, level=.08, peak=.08, model=True, far=far); s.lane, s.asking, s.outcome, s.asked = threading.RLock(), threading.Lock(), None, (0.0, 0.0)
         s.host = Fake(stop=lambda *a, **k: None, busy=lambda: False, heard=lambda x: None, noted=lambda g, r: c.noted.append((g, r)), shown=0, doing=lambda x: False, awaits=lambda x: False, addons={}, around=lambda: "", owner=lambda do: None, terppilot=t)
@@ -380,6 +381,13 @@ def against():
 
 
 if __name__ == "__main__":
+    # An exception in a speech fixture otherwise skips its remaining checks
+    # while the main thread reports all the other checks as passing.
+    def failed_thread(args):
+        good.append(False)
+        threading.__excepthook__(args)
+
+    threading.excepthook = failed_thread
     sentences(); quick(); bounded(); against(); kinds(); holds()
     crew = [threading.Thread(target=f) for f in (goes_ahead, slowly, shorter, without_a_brain, changed, stop)]; [t.start() for t in crew]; [t.join() for t in crew]; another()
     print(f"{sum(good)} of {len(good)}", "early parts: all good" if all(good) else "good"); sys.stdout.flush(); os._exit(not all(good))
