@@ -1585,6 +1585,8 @@ def named_answers():
         a.arrived(billing, "Invoice ready. Please check the currency and the total before sending.", "Invoice ready.")
         assert not a.quick("what did the login thread in codex say")
         assert not a.quick("what else did the login thread in codex say")
+        for plain in ("what did codex say", "what did codex actually say", "did codex already answer", "what did codex in t3 code say"):
+            assert a.quick(plain), plain            # a word that names no chat changes nothing
         rest = a.quick("what else did the billing thread in codex say")
         a.arrived(login, "Login works.", "Login works.")
         assert rest and "check the currency" in a.serve(rest)
@@ -1599,6 +1601,11 @@ def named_answers():
         for name in ("codex", "claude"):
             step = a.quick(f"what did the {name} migration thread in codex say")
             assert step and a.serve(step).lower().endswith(name + " migration"), step
+        # He says a part of a long title
+        a.arrived(dict(billing, id="long", title="Fix login redirect on mobile"), "The redirect works.", "The redirect works.")
+        step = a.quick("what did the redirect thread in codex say")
+        assert step and "The redirect works." in a.serve(step), step
+        assert not a.quick("what did the redirect tablet thread in codex say")
     finally:
         a.close()
 

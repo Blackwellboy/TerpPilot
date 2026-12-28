@@ -3219,13 +3219,13 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
             return [], []
         want, apps = [w for w in spelled(name) if w not in FILLER], [a for a, how in CALLED.items() if re.search(rf"\b(?:{how})\b", name)]
         title, app = self.digest_target(name)       # "the claude migration thread in codex" is in Codex
-        if app:
+        if app and not (app == "t3" and any(re.search(rf"\b(?:{CALLED[a]})\b", title) for a in apps)):         # "claude in t3 code" names two programs and no chat
             apps = [app]
         else:
             title = name
             for app in apps:
                 title = re.sub(rf"\b(?:{CALLED[app]})\b", " ", title, count=1)
-        title = [w for w in spelled(title) if w not in FILLER]
+        title = [w for w in spelled(agentlog.T3.sub(" ", title)) if w not in FILLER and w not in ("actually", "already", "really", "exactly", "finally")]
         loose = re.search(r"\b(?:one|agent|chat|bot|session)\b", name)          # "what did the video say" is not about a chat called Video edit
         destination, hosted = agentlog.destination(name)
         required = None
@@ -3243,7 +3243,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
                         and required <= Counter(spelled(c["title"])) and not self.veiled(c))
             if apps:
                 # A chat that is named must match too, even if only one answer from that app has come in.
-                return c["app"] in apps and (not title or title == [w for w in spelled(c["title"]) if w not in FILLER])
+                return c["app"] in apps and Counter(title) <= Counter(spelled(c["title"]))
             return bool(want) and (want == [w for w in spelled(c["title"]) if w not in FILLER]
                                                                 or bool(loose and self.fit(want, [c])))
 
