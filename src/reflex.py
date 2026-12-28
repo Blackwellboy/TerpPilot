@@ -395,7 +395,9 @@ def lasting(seconds):
 # "Install, uh, install VLC", "add an event... add an event called dinner": he began, stopped and began again with the same words. Only with an "uh" or dots between them and with more behind it, so "skip... skip" is two
 LEFT_OFF = re.compile(r"(?i)^(\W*)([a-z][\w']*(?: [\w']+){0,5})(?:,? (?:uh|um|uhm|erm),?|\.\.\.|\u2026) (?=\2 \w)")
 # The whole of it is taken back at its end: "watch me do this, never mind", "switch the sound to my headphones, no, don't". No part of a name, a title or a question
-TAKES_BACK = re.compile(r"(?i)\w[^\w'\"\u201d]*[,.;!?\u2026][\s.]*(?:(?:oh|uh|um|okay|ok)[\s,]+)*(?:no,? wait|wait,? no|never ?mind|scratch that|forget it|actually,? no|no,? (?:don['\u2019]t|stop)|no\. stop)[\s.!]*$")
+# Only dots and whitespace may follow the final separator before the next word.
+# Backtracking to an earlier dot just rescans the same gap on long pauses.
+TAKES_BACK = re.compile(r"(?i)\w(?>[^\w'\"\u201d]*[,.;!?\u2026])[\s.]*(?:(?:oh|uh|um|okay|ok)[\s,]+)*(?:no,? wait|wait,? no|never ?mind|scratch that|forget it|actually,? no|no,? (?:don['\u2019]t|stop)|no\. stop)[\s.!]*$")
 
 
 def smooth(text):
