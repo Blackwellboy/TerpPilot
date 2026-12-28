@@ -77,6 +77,13 @@ FOR_THE_BRAIN += ["mark that: great fight", "mark that as read"]           # a c
 # where one request ends and the next begins, to the word: what is cut wrongly is searched for, pressed or left out
 SPLITS = {"Search for running shoes and then close the other tab": ["Search for running shoes and then close the other tab"], "Search for shoes on Amazon and show me the cheapest one": ["Search for shoes on Amazon and show me the cheapest one"],
           "Search YouTube for cat videos, click the second one.": ["Search YouTube for cat videos", "click the second one."], "Search for Adele and turn it up": ["Search for Adele and turn it up"],
+          "Minimize the active window and then " + "please, uh, " * 22 + "look for how to paint and close the window":
+              ["Minimize the active window", "please, uh, " * 22 + "look for how to paint and close the window"],
+          "Make my screen brighter and then please" + " " * 200 + "search for how to paint and close the window":
+              ["Make my screen brighter", "please" + " " * 200 + "search for how to paint and close the window"],
+          "Open Notes and then please" + " " * 200 + "search for paint and open the first result":
+              ["Open Notes", "please" + " " * 200 + "search for paint", "open the first result"],
+          "Open Notes and then google how to paint and close the window": ["Open Notes", "google how to paint and close the window"],
           "Open YouTube and uh, search for lofi": ["Open YouTube", "uh, search for lofi"], "Open Discord, and after that mute it": ["Open Discord", "mute it"], "Can you go ahead and mute it": ["Can you go ahead and mute it"], "do me a favor and open Discord": ["open Discord"],
           "Go to YouTube and search for stop and start driving": ["Go to YouTube", "search for stop and start driving"], "Search for point and click": ["Search for point and click"], "Search for plug and play webcams": ["Search for plug and play webcams"],
           "Search for cats and what they eat": ["Search for cats and what they eat"], "Search for books to buy and read": ["Search for books to buy and read"], "Search for tips to grow and make it last": ["Search for tips to grow and make it last"],
