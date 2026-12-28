@@ -17,7 +17,7 @@ If a step does not work, a routine does the others and tells you at the end. "Tr
 It remembers how far it got. For the first ten minutes short words are enough. After that, or once you asked for something else, say its name, for up to twelve hours. Only the last run is kept.
 
 - "Where did you stop?" "Try again." "Skip it." "Start over."
-- "Go on from step three." "Redo only step three." "Go on with stream mode."
+- "Go on from step three." "Go on with stream mode."
 - "Pause the routine." The step it is at ends first, and one more may still run. "Stop" ends it at once.
 
 The panel shows the last run under **Routines**, step by step, with buttons to go on, skip, start over or pause. If a step may have been done halfway, have a look before you say "try again".
