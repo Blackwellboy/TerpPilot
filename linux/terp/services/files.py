@@ -77,12 +77,12 @@ def ranked(paths: list[str], words: list[str]) -> tuple[list[str], int]:
     """What is called exactly that comes first, then the newest: "harbor" is Harbor, not a newer harbor_old. And how many are called exactly that."""
     want = " ".join(words)
     loose = re.sub(r"\ba (?=.)", "", want)          # "notes for a trip" may be Notes for trip, if nothing has the "a" as well. Plan A is not Plan
-    def same(p: str) -> int:
+    def same(p: str) -> float:
         n = os.path.basename(p)
         full, stem = (" ".join(split(x)) for x in (n, os.path.splitext(n)[0]))
         if stem in (want, loose) and stem != full and os.path.isdir(p):
-            stem = full                             # only a file has an ending: the folder Dock.v2 is not called Dock
-        return 2 if want in (full, stem) else int(loose == stem)
+            return .5                               # only a file has an ending: the folder Dock.v2 comes after one that is called Dock
+        return 2 if want in (full, stem) else int(loose == stem or re.sub(r"\ba (?=\S+ )", "", want) == full)      # "notes for a trip pdf", but Plan A.pdf is not Plan.pdf
     def at(p: str) -> float:
         try:
             return os.stat(p).st_mtime
@@ -97,7 +97,7 @@ def find(said: str, kind: str, show: Callable[[str, bool], bool], home: Path | N
     home = home or Path.home()
     words = [w for w in split(re.sub(r"^\s*a\s", "", said, flags=re.I)) if w not in ("the", "my", "file", "files")]
     folder = kind == "folder" or len(words) > 1 and words[-1] in ("folder", "folders")      # "the harbor folder" is a folder called Harbor
-    if folder and len(words) > 1:
+    if folder and len(set(words) - {"a"}) > 1:              # but "folder A" may be called just that
         words = [w for w in words if w not in ("folder", "folders")]
     sought = [w for w in words if w != "a"][:6]         # an "a" only tells which of them it is
     if not sought:

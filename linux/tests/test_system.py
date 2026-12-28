@@ -557,7 +557,7 @@ def test_find(pc, monkeypatch):
 
 def test_find_what_is_called_exactly_that(pc):
     home, shown = Path.home(), []
-    for i, p in enumerate(("Dock", "Plan A", "Plan B", "Notes for trip", "Notes for trip old", "Plan", "Dock.v2", "Plan A.pdf", "Plan.pdf", "Team.d", "Team.old")):      # the newest last
+    for i, p in enumerate(("Dock", "Plan A", "Plan B", "Notes for trip", "Notes for trip old", "Plan", "Dock.v2", "Plan A.pdf", "Plan.pdf", "Team.d", "Team.old", "Harbor.2026", "harbor_old", "Budget for trip.pdf", "Budget for trip old.pdf")):      # the newest last
         (home / p).write_text("x") if p.endswith(".pdf") else (home / p).mkdir()
         os.utime(home / p, (100 + i, 100 + i))
     pc.show = lambda p, inside=False: shown.append((os.path.basename(p), inside)) or True
@@ -572,9 +572,16 @@ def test_find_what_is_called_exactly_that(pc):
     said, got = find("Plan A.pdf")
     assert got == ("Plan.pdf", False) and "exactly" not in said
     assert find("Dock", "folder")[1] == ("Dock", True) and find("Dock v2", "folder")[1] == ("Dock.v2", True)       # only a file has an ending
-    assert "exactly" not in find("team")[0] and find("the team folder")[1] == ("Team.old", False)
+    assert find("the harbor folder")[1] == ("Harbor.2026", True) and find("the team folder")[1] == ("Team.old", False)      # if nothing else is called that, and only one
+    (home / "Notes for trip.old").mkdir()
+    assert find("notes for a trip", "folder")[1] == ("Notes for trip", True)        # not the newer one, which is only called that without its ending
+    for as_said in ("budget for a trip.pdf", "the budget for a trip pdf", "budget for a trip"):
+        said, got = find(as_said)
+        assert got == ("Budget for trip.pdf", False) and "The first has exactly that name" in said
     (home / "Notes for a trip").mkdir()
     assert find("notes for a trip", "folder")[1] == ("Notes for a trip", True)
+    (home / "Folder A").mkdir()
+    assert find("Folder A", "folder")[1] == ("Folder A", True)
     for nothing in ("a file", "file a"):
         with pytest.raises(Trouble):
             pc.find({"words": nothing})

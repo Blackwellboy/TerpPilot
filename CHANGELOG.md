@@ -50,7 +50,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 
 ### Fixed
 
-- **Linux: "Plan A" finds Plan A,** also when there is a Plan, and "the Dock folder" is no longer the folder Dock.v2.
+- **Linux: "Plan A" finds Plan A,** also when there is a Plan, and "the Dock folder" is Dock, not a newer Dock.v2 beside it.
 - **"That's wrong" goes back a field.** On the way through a form, "undo", "take that back" and "that's wrong" were typed into the next field. Now TerpPilot goes back to the field before. If something stands in the field you are at, it asks what it should say.
 - **What you look for in your own notes or mails is not typed into the page in front.** In English that was so already. Now it also holds for more places in German, Spanish, French, Portuguese and Italian, and for Polish, Turkish, Hindi and Chinese. "Busca contraseñas en Notas" went into the search box of the website you had open.
 - **A mistake in your setup file no longer moves you to Claude and ChatGPT.** Everything ran on your PC, `data/setup.toml` had a mistake when TerpPilot started, and one click in the settings wrote a new file with Claude's model and ChatGPT's voice. Now you are asked to choose the model first, and the voice stays on your PC.
