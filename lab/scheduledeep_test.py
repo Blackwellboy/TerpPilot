@@ -78,7 +78,7 @@ class Today(dt.date):
 
 
 clock = Clock(); habits.time = late.time = scheduler.time = pc.time = clock
-habits.dt = types.SimpleNamespace(datetime=dt.datetime, timedelta=dt.timedelta, time=dt.time, date=Today)
+habits.dt = types.SimpleNamespace(datetime=dt.datetime, timedelta=dt.timedelta, time=dt.time, date=Today, timezone=dt.timezone)
 class AtOnce:
     """What would run beside the rest runs right here."""
     def __init__(self, target, args=(), **_): self.do = lambda: target(*args)

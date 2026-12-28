@@ -139,6 +139,13 @@ def own(window, row, kind=""):
     return next((h for h in children(window.at["window_id"]) if f and kind in native.kind(h).casefold() and u.IsWindowVisible(h) and near(rect(h), f)), None)
 
 
+def number_edit(window, row):
+    """The edit inside a native number picker, not just text containing digits."""
+    if row["role"] in ("Edit", "Spinner") and (h := own(window, row, "edit")):
+        if uia()[0].ElementFromHandle(u.GetParent(h)).CurrentControlType == SPINNER:
+            return h
+
+
 def under(hwnd, x, y):
     """The innermost visible part of this window at a point, whatever lies over the window."""
     best, bounds, area = hwnd, None, None
@@ -427,7 +434,7 @@ def put(window, row, value):
     if row["role"] in ("ComboBox", "Edit", "Pane", "DatePicker", "DateTimePicker", "Custom") and (h := own(window, row, "datetimepick")):
         date(h, value)
         return True
-    if row["role"] in ("Edit", "Spinner") and (h := own(window, row, "edit")) and uia()[0].ElementFromHandle(u.GetParent(h)).CurrentControlType == SPINNER:
+    if h := number_edit(window, row):
         def write(text):
             r = window.hands.call("set_value", **window.at, element_token=f"{window.snapshot}:{row['element_index']}", value=text)
             if not r["ok"]:
