@@ -1926,7 +1926,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
             report = self.status if act == "status" else self.waiting
             return report(app=app, observe=getattr(step, "observe", None))
         if act == "doing":
-            return self.works(step)
+            return self.works(step, window)
         if act in ("told", "day"):
             return agentlog.answer(step, self.host, [dict(key=self.key(r), name=self.name(r), at=when(r.get("updated"))) for a in self.known for r in sorted(a["rows"], key=lambda r: -when(r.get("updated"))) if not self.veiled(r)])
         if act == "go":
@@ -3085,12 +3085,14 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         answer = f"{head}{' in ' + APPS[rows[0]['app']] if same else ''}: {', '.join(names)}{f' and {len(rows) - 4} more' if len(rows) > 4 else ''}."
         return f"{answer} {warning}" if warning else answer
 
-    def works(self, step):
+    def works(self, step, window=None):
         """"What is Claude working on": by name, with what each one was asked last."""
         app, name, warnings = step["app"], step["name"], []
-        if [w for w in spelled(re.sub(rf"\b(?:{CALLED[app]})\b", " ", name)) if w not in FILLER]:
+        said = spelled(re.sub(rf"\b(?:{CALLED[app]})\b", " ", name))
+        one = app == "t3" and re.search(rf"\b(?:this|that) {CHAT}\b", " ".join(said))         # "this thread" is just one, whatever the others do
+        if one or [w for w in said if w not in FILLER]:
             try:
-                r = self.find(name, newest=True, only=[app], complete=True)
+                r = self.find(name, newest=True, only=[app], complete=True, window=window)
             except pc.Trouble:
                 self.about_these([])
                 raise
