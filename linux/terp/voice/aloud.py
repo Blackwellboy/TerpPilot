@@ -216,6 +216,13 @@ def unit(m):
     return f"{m[1]} {word}"
 
 
+def reckoned(m):
+    """A sum: "10 - 7 = 3" is not "10, 7 equals 3". But in "1 - 10 = 5 points" it is from 1 to 10: a sum that takes away more than there is ends below nothing."""
+    if (two := re.fullmatch(rf"\D?({NUM})%? ?[-−–] ?\D?({NUM})%?", m[0])) and not m[1] and float(two[1].replace(",", "")) < float(two[2].replace(",", "")):
+        return m[0]
+    return re.sub(r" ([+*×x/÷]) | ?[-−–] ?", lambda s: {None: " minus ", "+": " plus ", "/": " divided by ", "÷": " divided by "}.get(s[1], " times "), m[0])
+
+
 def spoken(text, whole=False):
     """For an English voice."""
     text = " ".join(text.split())
@@ -237,6 +244,7 @@ def spoken(text, whole=False):
     sub(r"\b([A-Za-z_]\w*)\(\)", r"\1")
     sub(r"(?<![\w-])--?(?=[A-Za-z][\w-]*)" if whole else r"(?<![\w-])--?(?=[A-Za-z][\w-]+)", "dash " if whole else "")
     sub(r"(?<!\w)_*[A-Za-z0-9]+(?:_+[A-Za-z0-9]+)+_*(?!\w)|(?<!\w)__\w+__(?!\w)|\b(?!mac[A-Z])[a-z]{2,}(?:[A-Z][a-z0-9]+)+\b", lambda m: name(m[0]))
+    sub(r"(?<![\w.,/$€£-])[$€£]?\d[\d.,]*%?(?:(?: [-−–+*×x/÷] [$€£]?\d[\d.,]*%?)+|[-−–][$€£]?\d[\d.,]*%?)(?= ?= ?([-−]?)[$€£]?\d)", reckoned)
     # money, dates, times
     sub(rf"({NUM})\s?([€£])(?!\d)", r"\2\1")
     sub(rf"([$€£])({NUM})(\s?[kKmMbB])?\s?[-–]\s?\1?(?={NUM})", r"\2\3 to \1")
@@ -245,7 +253,7 @@ def spoken(text, whole=False):
     sub(r"\$(?=[A-Z]{2,12}\b)", "")
     sub(r"\b((?:19|20)\d\d)-(\d\d)-(\d\d)(?:T(?=\d\d:\d\d))?", lambda m: (day(m[1], int(m[2]), int(m[3])) or m[0]) + (" at " if m[0].endswith("T") else ""))
     sub(r"(?<![\d/])(\d{1,2})/(\d{1,2})/(\d{4}|\d\d)(?![\d/])", slashed)
-    sub(r"(?i)(?<=\b(?:on|by) )(\d{1,2})/(\d{1,2})()(?![\d/])", slashed)
+    sub(r"(?i)(?:(?<=\b(?:on|by) )|(?<=\bdate is )|(?<=\bdate was )|(?<=\bdate: ))(\d{1,2})/(\d{1,2})()(?![\d/])", slashed)
     sub(r"(?<=\d)\s?[-–]\s?(?=\d{1,2}:\d\d)", " to ")
     sub(r"(?i)(?<![\d:.])([01]?\d|2[0-3]):([0-5]\d)(?!:?\d)(?:\s?([ap])\.?m\b\.?)?", clock)
     sub(r"(?i)(?<![\d:.])(1[0-2]|0?[1-9])()\s?([ap])\.?m\b\.?", lambda m: f"{int(m[1])} {m[3].upper()} M" + ("." if m[0].endswith(".") and not re.match(r"\s*[a-z,;:.]", m.string[m.end():]) else ""))

@@ -1989,6 +1989,23 @@ def test_read_out():
     assert aloud.spoken("It is $5.50 at 9:30.") == "It is 5 dollars and 50 cents at 9 30."
 
 
+@pytest.mark.parametrize("text, said", [
+    ("17 - 4 = 13.", "17 minus 4 equals 13."), ("4 - 17 = -13.", "4 minus 17 equals minus 13."), ("9.5 – 2.5 = 7.", "9.5 minus 2.5 equals 7."), ("2-8 = -6.", "2 minus 8 equals minus 6."), ("1,200-300 = 900.", "1,200 minus 300 equals 900."), ("8 -2 = 6.", "8 minus 2 equals 6."),
+    ("$20 - $5 = $15.", "20 dollars minus 5 dollars equals 15 dollars."), ("10 + 5 - 3 = 12.", "10 plus 5 minus 3 equals 12."), ("3 × 4 = 12 and 100 / 4 = 25.", "3 times 4 equals 12 and 100 divided by 4 equals 25."),
+    ("Pages 2-8.", "Pages 2 to 8."), ("1-10 = 5 points, 11 - 20 = 10 points.", "1 to 10 equals 5 points, 11 to 20 equals 10 points."), ("It costs $10-20.", "It costs 10 to 20 dollars."), ("Room 12 - 4 people.", "Room 12, 4 people."), ("2026-12-29 = 5.", "December 29, 2026 equals 5.")])
+def test_a_sum_is_read_as_one(text, said):
+    assert aloud.spoken(text) == said == aloud.spoken(text, True)
+
+
+@pytest.mark.parametrize("text, first, second", [
+    ("The closing date is 07/11.", "The closing date is July 11.", "The closing date is November 7."), ("Due date: 3/4", "Due date: March 4", "Due date: April 3"), ("The date was 5/24.", "The date was May 24.", "The date was May 24."), ("Finish by 07/11.", "Finish by July 11.", "Finish by November 7."),
+    ("I answered 7/11 correctly.", *["I answered 7 out of 11 correctly."] * 2), ("Update: 3/4 are done.", *["Update: three quarters are done."] * 2)])
+def test_a_date_is_no_fraction(monkeypatch, text, first, second):
+    for month_first, said in ((True, first), (False, second)):
+        monkeypatch.setattr(aloud, "month_first", lambda: month_first)
+        assert aloud.spoken(text) == said
+
+
 # ---- "stop", heard by a model of its own ----
 
 class Spots:
