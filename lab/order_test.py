@@ -78,14 +78,14 @@ check("one file, one scene, one name: told as one", one_of_them)
 def only_in_the_cloud():
     """OneDrive has "freed up space" on his desktop: those files are sorted like the others, and put back, without being fetched."""
     import ctypes
-    folder = OUT / "Desktop"; far = [put("Desktop/IMG_20240712.jpg"), put("Desktop/plan.pdf")]; put("Desktop/here.txt"); real = os.scandir
+    folder = OUT / "Desktop"; far = [put("Desktop/IMG_20240712.jpg"), put("Desktop/plan.pdf")]; put("Desktop/here.txt"); real, limits = os.scandir, tidy.off_limits
     s = system.System.__new__(system.System); s.home, s.kept, s.found, s.every, s.halt, s.host = None, dict(done=[]), [], [], False, Fake(said="tidy my desktop", approve=lambda *a: True)
     s.files, s.save = Fake(dirty=set(), places=dict(desktop=[folder]), where=lambda name: [folder]), lambda: None
     def cloud(p, how): ctypes.windll.kernel32.SetFileAttributesW(str(p), how)
     for p in far: cloud(p, 0x1000)
-    os.scandir = lambda d: [Row(e) for e in real(d)] if Path(d) == folder else real(d)
+    os.scandir, tidy.off_limits = lambda d: [Row(e) for e in real(d)] if Path(d) == folder else real(d), lambda *a: None         # check.py puts this folder inside the project, and a project is not tidied
     try: said = s.do_tidy({"in": "desktop"}, None)
-    finally: os.scandir = real
+    finally: os.scandir, tidy.off_limits = real, limits
     if "stayed" in said: return print("     it said:", said)
     sorted_ = sorted(str(p.relative_to(folder)) for p in folder.rglob("*.*")); back = s.do_put_back({}, None)
     def later(change):              # what happens to one of them while the question stands there
