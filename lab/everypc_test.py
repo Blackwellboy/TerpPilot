@@ -3,7 +3,7 @@
     python lab/everypc_test.py          stand-ins for the hardware, files only in a folder of its own. Opens nothing, changes nothing on this PC
 """
 from here import LAB, ROOT, SCRATCH
-import contextlib, errno, os, shutil, stat, sys, tempfile, time, zipfile
+import contextlib, errno, os, shutil, stat, sys, tempfile, threading, time, zipfile
 from pathlib import Path
 from types import SimpleNamespace as Fake
 from unittest.mock import patch
@@ -46,6 +46,7 @@ HOME = Path(tempfile.mkdtemp(prefix="everypc-")); A, B = HOME / "one", HOME / "t
 def mine(**more):
     """The part itself, without its threads."""
     s = object.__new__(system.System)
+    s.store_lock = threading.RLock()
     s.__dict__.update(dict(host=Host(), clip=Fake(image=lambda im: None), sound=system.Sound(), files=Fake(dirty=set(), places=dict(screenshots=[HOME / "shots"])), halt=False, found=[], every=[], fresh=0, layouts=[], kept=dict(layouts={}, done=[]), home=None), **more)
     return s
 
@@ -173,6 +174,7 @@ def dragged_back(change):
         return contextlib.nullcontext(names)
 
     s = object.__new__(system.System)
+    s.store_lock = threading.RLock()
     s.host, s.files, s.kept, s.home, s.found, s.halt = Fake(), Fake(dirty=set()), dict(done=[]), None, [], False
 
     @contextlib.contextmanager
@@ -375,6 +377,7 @@ def dragged_forward(change):
     after = {"same": approved, "replaced": (b"other", 10, 20), "edited": (b"photo", 11, 21)}[change]
     files, attempts, recycled, step = {a: approved, b: old}, [], {}, {}
     s = object.__new__(system.System)
+    s.store_lock = threading.RLock()
     s.host, s.files, s.kept, s.home, s.found, s.halt = Host(), Fake(dirty=set()), dict(done=[]), None, [], False
 
     def recycle(path, notes):
@@ -1356,6 +1359,26 @@ check("Windows 10 writes down elsewhere which one is showing", lambda: desks({r"
 def switched(to, *names):
     now = ["0"]; s = mine(sound=Fake(all=lambda flow=0: [(str(i), n, str(i) == now[0]) for i, n in enumerate(names)], use=lambda id: now.__setitem__(0, id)))
     return s.do_output(dict(to=to), None), int(now[0])
+def missing_output(to, *names):
+    used = []
+    sound = Fake(all=lambda flow=0: [(str(i), n, not i) for i, n in enumerate(names)], use=used.append)
+    try:
+        mine(sound=sound).do_output(dict(to=to), None)
+    except pc.Trouble:
+        return not used
+    return False
+
+for request, neighbor in (("Studio 2.2", "Studio 2.3"), ("Studio 42", "Studio 142"),
+                          ("Studio 2.2", "Studio 22"), ("Studio 2.12", "Studio 21.2"),
+                          ("Studio 2.3", "Studio 3.2"), ("Studio 2.2", "Studio 2.2.1")):
+    check("missing output version " + request, lambda: missing_output(request, "Other", neighbor))
+
+for speaker, other in (("\u4f1a\u8b70", "\u4f1a\u793e"), ("\u041c\u0438\u0440", "\u0414\u043e\u043c"), ("\u30d8\u30c3\u30c9\u30db\u30f3", "\u30b9\u30d4\u30fc\u30ab\u30fc"), ("\u0646\u0648\u0631", "\u0642\u0645\u0631")):
+    check("missing device despite shared USB: " + speaker, lambda: missing_output(speaker + " USB", "Other", other + " USB"))
+    check("no base model for a missing edition: " + speaker, lambda: missing_output(speaker + " Pro", other, speaker))
+    check("prefer the exact device: " + speaker, lambda: switched(speaker, speaker + " Pro", speaker) == (None, 1))
+    check("a duplicated name needs clarification: " + speaker, lambda: missing_output(speaker, other, speaker, speaker))
+
 check("an output with a Japanese name is taken by it", lambda: switched("\u30d8\u30c3\u30c9\u30db\u30f3", "\u30b9\u30d4\u30fc\u30ab\u30fc (Realtek)", "\u30d8\u30c3\u30c9\u30db\u30f3 (Arctis)") == (None, 1))
 check("  a German one too, and an English one as before", lambda: switched("Kopfh\u00f6rer", "Lautsprecher (Realtek)", "Kopfh\u00f6rer (Arctis)") == (None, 1) and switched("headphones", "Speakers (Realtek)", "Headphones (Arctis)") == (None, 1))
 

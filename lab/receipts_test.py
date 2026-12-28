@@ -137,6 +137,54 @@ def mixed_up():
     html = (Path(ROOT) / "ui" / "panel.html").read_text("utf-8"); check("an open page looks again after each request, so what was forgotten goes from it", "if(m.t==='result'){if(page==='history')ask();else{rows=null;asks=[]}}" in html)
 
 
-kept(); private(); said(); mixed_up()
+def damaged_history():
+    """Broken records in the middle of yesterday's file must not hide intact requests."""
+    logs = OUT / "damaged"; logs.mkdir()
+    at = time.time() - 300
+    def pair(t, name):
+        return [dict(kind="result", at=t, say=name, ms=2, status="done"),
+                dict(kind="trace", at=t, goal=name, way="here")]
+    bad_rows = [None, [], {}, dict(kind="hold", at="yesterday"), dict(kind="step", at=at, text=None, ok=True),
+                dict(kind="result", at=at, say=True, ms="0", status="done"),
+                dict(kind="trace", at=at, goal=None, way="here"), dict(kind="trace", at=float("inf"), goal="bad", way="here")]
+    for i, row in enumerate(bad_rows):
+        entries = [*pair(at - 1, "one"), row, *pair(at + 1, "two")]
+        (logs / "calls.jsonl").write_text("".join(json.dumps(x) + "\n" for x in entries) + '{"kind":', "utf-8")
+        try:
+            got = [(x["goal"], x["say"], x["steps"]) for x in app.Server.history(Fake(logs=logs))]
+        except Exception as e:
+            got = repr(e)
+        check(f"intact neighbors of damaged row {i}", got == [("two", "two", []), ("one", "one", [])], got)
+    lines = [dict(kind="hold", at=at, what="Press Test"), dict(kind="answer", at=at, yes="false"), *pair(at, "three")]
+    (logs / "calls.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines), "utf-8")
+    check("a malformed answer is never a yes", receipts.page(logs)[0]["yes"] is None)
+    stale = logs / "z.jsonl"
+    stale.write_text("\n".join(json.dumps(x) for x in pair(at, "old")), "utf-8")
+    import os
+    os.utime(stale, (at - 10 * 86400,) * 2)
+    check("a stale file sorted first does not hide another call",
+          [x["goal"] for x in app.Server.history(Fake(logs=logs))] == ["three"])
+
+
+def guest_task():
+    """A live approval shows the requested text. Only a yes can put it into History."""
+    s = Asker()
+    s.worker = threading.current_thread()
+    s.outside.now = Fake(verb="task", who="Practice")
+    s.terppilot.guest = s.outside
+    before = lambda: "".join(p.read_text("utf-8") for p in LOGS.glob("*.jsonl"))
+    for answer, how, mark in ((False, "click", "Juniper"), (False, "stop", "Maple"), (True, "click", "Orchid")):
+        def respond(question, p):
+            check("the guest card is complete", mark in p["card"]["what"] and mark in p["card"]["item"])
+            check("nothing unapproved in the log", mark not in before())
+            s.answer(answer, how, p)
+        s.put_aloud = respond
+        got = s.approve("Send " + mark, mark + " details", "Practice")
+        receipt = page()[0]
+        check("guest decision and caller remain visible", got is answer and receipt["yes"] is answer and "Practice" in flat(receipt), receipt)
+        check("guest content is recorded only with a yes", (mark in before()) is answer and (mark in flat(receipt)) is answer, receipt)
+
+
+kept(); private(); said(); mixed_up(); damaged_history(); guest_task()
 shutil.rmtree(OUT, ignore_errors=True)
 print(f"{good} good, {bad} bad"); sys.exit(bool(bad))

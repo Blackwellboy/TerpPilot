@@ -49,6 +49,8 @@ def read(keys):
     """ "Strg+Umschalt+S" as the keys that are held and the last one: ({"ctrl", "shift"}, "s"). Nothing if it is no such thing."""
     *held, last = [SAME.get(x, x) for x in re.split(r"\s*\+\s*(?=.)", DASHED.sub(r"\1+", re.sub(r"\s+", " ", str(keys)).strip()).casefold())]
     last = SAME.get(re.sub(r"[ _]|arrow", "", last), last)
+    if len(set(held)) != len(held):
+        return None
     return (frozenset(held), last) if set(held) <= {"ctrl", "shift", "alt", "win"} and (last in CODES or len(last) == 1 and last.isprintable()) else None
 
 

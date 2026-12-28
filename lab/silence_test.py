@@ -21,6 +21,12 @@ def rules():
                            (False, "be silent", None), (False, "be quiet from now on", None), (False, "tell Ada to be silent from now on", None), (False, "turn on Silent Hill from now on", None), (False, "talk to me again", None),
                            (True, "Talk to me again.", False), (True, "you can talk again", False), (True, "turn silent off", False), (True, "talk to me about Rome", None), (True, "you can talk to my sister", None), (True, "turn off the silent alarm", None)):
         silent.on = on; check(f"{said!r} while it is {'on' if on else 'off'}: {want}", silent.wish(said) is want, silent.wish(said))
+    silent.on = True
+    for text in ('"Talk to me again"', "“You can talk again”", "Turn off silent mode?", "Talk to me again？", "Talk to me again…", "Talk to me again..."):
+        check(f"{text!r} leaves Silent on", silent.wish(text, live=False) is None)
+    check("an explicit question can be a request", silent.wish("Can you turn off silent mode?", live=False) is False)
+    silent.on = False
+    check("a quoted example does not switch Silent on", silent.wish('“Be silent from now on”') is None)
     silent.on = False; check("typed without a call, \"be silent\" can only mean all of it", silent.wish("be silent", live=False) is True and silent.wish("be quiet", live=False) is None)
     tongue.use("de"); got = silent.wish("Sei ab jetzt still"); silent.on = True; got = got, silent.wish("Sprich wieder"), silent.told("Strg + Alt + K"); tongue.use("en"); check("in another language", got[:2] == (True, False) and "schreib" in got[2], got)
     for c, ein, aus in (("de", "Schalte den stillen Modus ein", "Schalte den stillen Modus aus"), ("es", "Activa el modo silencioso", "Desactiva el modo silencioso"), ("fr", "Active le mode silencieux", "Désactive le mode silencieux"), ("pt", "Ativa o modo silencioso", "Desativa o modo silencioso"), ("it", "Attiva la modalità silenziosa", "Disattiva la modalità silenziosa")):
@@ -34,13 +40,17 @@ def rules():
     toast = [bell.looks("a", "b", stay, q) for q in (True, False) for stay in ("", True, "alarm")]; check("Windows shows it without a sound", all('<audio silent="true"/>' in x and "event" not in x for x in toast[:3]) and "Looping.Alarm" in toast[5], toast)
     names = [bell.Bell(S.OUT / "data", kind).group + bell.QUIET for kind in ("timer", "plan", "backup")]; check("the name of the quiet ones is no longer than an older Windows takes", max(map(len, names)) <= 16, names)
     # a call is open, and he says the sentence. Then nothing of a call, a dictation or his phrase begins any more
-    s = S.session("chatgpt"); s.ears.close(); fed = []; s.ears = Fake(model="m", up=Fake(is_set=lambda: True, wait=lambda *_: True), feed=fed.append, talking=False, close=lambda: None, sound=Fake(qsize=lambda: 0), level=1, peak=0); s.names.look = lambda: None
+    s = S.session("chatgpt"); s.ears.close(); fed = []; s.ears = Fake(want=s.ears.want, model="m", up=Fake(is_set=lambda: True, wait=lambda *_: True), feed=fed.append, talking=False, close=lambda: None, sound=Fake(qsize=lambda: 0), level=1, peak=0); s.names.look = lambda: None
     sv = app.Server(port=S.free(), logs=S.OUT / "data/calls"); sv.session, sent = s, []; real = sv.push; sv.push = lambda **m: (sent.append(dict(m)), real(**m)); s.push = s.host.push = sv.push; sv.set(wake=True, talk=True); app.access.beside.write = "Ctrl + Alt + K"
     check("(his phrase is waited for, and a call opens)", s.wake.phrase == "Hey Terp" and s.start("v=0", None) and s.state == "live"); s.timers.set(dict(at="7:00", alarm=True))
     s.state, s.errand, real_errand = "idle", lambda text, *_, **k: got.append(text) or dict(status="done"), s.errand; got = []; s.wake.hand("be silent"); until(lambda: got and not s.wake.spoken); s.state, s.errand = "live", real_errand; check("\"Hey Terp, be silent\", while the call is still coming up, is for that call only", got == ["be silent"] and not silent.on, got)
     check("he says it in the call", s.moded("Be silent from now on.", "here")); check("the call is over, and what he asked for is not", until(lambda: [m["kept"] for m in sent if m["t"] == "ended"][-1:] == [True]) and s.state == "idle", sent[-4:])
     told = next(m["text"] for m in sent if m["t"] == "silent"); check("he reads how it goes on, how it ends, and that no alarm will wake him", all(x in told for x in ("Ctrl + Alt + K", "Talk to me again", "Alarms")), told)
     check("it is kept", json.loads((S.OUT / "data/settings.json").read_text("utf-8"))["silent"] is True and silent.kept(S.OUT / "data")); check("nobody waits for his phrase", s.wake.phrase == "" and not s.wake.listens())
+    for invalid in ("true", "false", 1, 0, 1.0, "", None):
+        sv.set(silent=invalid)
+        check(f"only a boolean can switch silent off, ignoring {invalid!r}",
+              silent.on and not s.wake.listens() and sv.settings["silent"] is True and silent.kept(S.OUT / "data"))
     try: s.start("v=0", None); shut = False
     except RuntimeError: shut = s.state == "idle"
     check("no call opens, whoever asks for it", shut); check("the held key is none", sv.talk(True) is False); s.key_held(True); check("nor does the key for dictation", not s.dictation.on and "Ctrl + Alt + K" in sent[-1].get("text", ""), sent[-1])

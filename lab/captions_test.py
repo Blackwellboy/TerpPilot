@@ -234,6 +234,43 @@ def forgotten():
             captions.habits.Habits.downloads = staticmethod(downloads)
 
 
+def revoked():
+    """The switch can go off between two polls, or while a local translation is in progress."""
+    from unittest.mock import patch
+    for when in ("before", "during", "allowed"):
+        h = Host()
+        c, ring, calls = h.c, h.listen.ring, []
+        switch = lambda: (h.data / "settings.json").write_text('{"listen":false}')
+        sound = np.r_[np.full(20 * captions.FRAME, .3, np.float32), np.zeros(15 * captions.FRAME, np.float32)]
+        since = ring.since
+        def receive(at):
+            ring.since = since
+            if when == "before":
+                switch()
+            ring.put(sound)
+            return since(at)
+        def transcribe(*a, **kw):
+            calls.append(kw["task"])
+            if when == "during":
+                switch()
+            return [Fake(text="Translated line", no_speech_prob=0, avg_logprob=0, compression_ratio=1)], None
+        ring.since = receive
+        with patch.object(ears, "voices", return_value=lambda frame: float(abs(frame).max() > .1)), \
+                patch.object(c, "model", return_value=Fake(transcribe=transcribe)):
+            try:
+                c.serve({"act": "on", "from": "es", "to": "en"}, None)
+                if when == "allowed":
+                    check("translation while listening is on", until(lambda: h.lines == ["Translated line"]) and calls == ["translate"])
+                else:
+                    stopped = until(lambda: not c.on and not h.listen.also, 4)
+                    check(f"switch off {when} translation: no new lines on screen or to save",
+                          stopped and calls == ([] if when == "before" else ["translate"])
+                          and not any(m["lines"] for _, m in h.sent if m["t"] == "captions")
+                          and not any(b.kept or b.queue for b in c.boards.values()) and not h.notes)
+            finally:
+                c.close()
+
+
 def runs():
     """From his words to the screen, with a pretend model and sound that is put into the ring."""
     ears.voices = lambda: lambda frame: float(abs(frame).max() > .1)
@@ -408,5 +445,5 @@ def look():
 if __name__ == "__main__":
     kind = sys.argv[1] if len(sys.argv) > 1 else ""
     if kind: dict(say=say, look=look)[kind]()
-    else: says(); lines(); forgotten(); runs(); app_()
+    else: says(); lines(); forgotten(); revoked(); runs(); app_()
     over()

@@ -31,7 +31,7 @@ import webstate
 import words
 from fresh import changes, owner
 from hands import Handless
-from pilot import TABLE, Private, Stop, Window, web_address
+from pilot import APP_EDITION, TABLE, AppChanged, Private, Stop, Window, web_address
 
 BROWSERS = reflex.BROWSERS
 # How each browser is told to open an address in a private window: in the one that is open, or in another private one. Arc is not known to have a word for it, and Tor Browser takes no address from outside
@@ -90,6 +90,19 @@ def arguments(pid):
         return psutil.Process(pid).cmdline()[1:]
     except (psutil.Error, OSError):
         return []
+
+
+def profile_args(argv):
+    """Keep only explicit profile choices. Accept both --option=value and --option value."""
+    choices = []
+    for i, word in enumerate(argv):
+        if not PROFILE.fullmatch(word):
+            continue
+        key, sep, value = word.partition("=")
+        if not sep:
+            value = argv[i + 1] if i + 1 < len(argv) and not argv[i + 1].startswith("-") else ""
+        choices.append((key.casefold(), value))
+    return sorted(choices)
 
 
 def site(host):
@@ -545,16 +558,23 @@ class Desktop:
                     return it
         raise Stop(f"the {name} folder did not open")
 
-    def installed(self, hands=None):
+    def installed(self, hands=None, *, fresh=False):
         """hands: a driver of its own for this, because it takes a second and the usual one does one thing at a time."""
-        if (known := self.apps) is None:
+        if fresh or (known := self.apps) is None:
             r = (hands or self.hands).call("list_apps")
             if not r["ok"]:
                 raise Stop("cannot list the apps: " + r["text"][:200])
             found = {}
             for a in r["data"].get("apps", []):         # what runs comes first, then the newest. Of two with one name an old entry can point to a program that is gone
-                if a.get("name") and a.get("launch_path") and (k := plain(a["name"])) and (k not in found or self.removed(found[k]) and not self.removed(a)):
+                if not a.get("name") or not a.get("launch_path") or not (k := plain(a["name"])):
+                    continue
+                prev = found.get(k)
+                if not prev:
                     found[k] = a
+                elif self.app_id(prev) != self.app_id(a):
+                    # Ordinary launches keep their preferred shortcut. A saved name or approval must not guess.
+                    first = a if self.removed(prev) and not self.removed(a) else prev
+                    found[k] = dict(first, ambiguous=True)
             self.apps = found
             return found                        # another thread may want them anew by now
         return known
@@ -576,12 +596,19 @@ class Desktop:
         if own := next((k for k, a in apps.items() if want in OWN.get(program_of(a), "").split("|")), None):
             return own
         fair = [k for k in apps if self.fair(k, want)]
-        if near := [k for k in fair if f" {want} " in f" {k} "]:            # also in the middle: Adobe Photoshop 2025. The one with the fewest words that are not his; of two versions the newer one
+        if near := [k for k in fair if f" {want} " in f" {k} " and words.label_numbers(want, k)]:            # also in the middle: Adobe Photoshop 2025. The one with the fewest words that are not his; of two versions the newer one
             more = lambda k: [x for x in f" {k} ".replace(f" {want} ", " ", 1).split() if not x.isdecimal() and x not in ("x64", "x86", "bit")]
             return min(near, key=lambda k: (len(more(k)), sum(map(len, more(k))), [-int(x) for x in k.split() if x.isdecimal()]))
         if own := next((k for k in fair if want not in SHARED and want == plain(program_of(apps[k]))), None):        # a window layout only knows the program: devenv, idea64
             return own
-        return next(iter(difflib.get_close_matches(want, [k for k in fair if k[0] == want[0] and words.same_numbers(want, k)], 1, .8)), None)         # Steam is not a misheard Teams
+        # Fuzzy similarity can turn a missing name into a different application.
+        # Exact names, aliases and whole-word matches have already been tried.
+        if not want.isascii():
+            return None
+        # An explicit edition is part of the name, never a typo to discard.
+        if re.search(rf" {APP_EDITION}(?: app)?$", want):
+            return None
+        return next(iter(difflib.get_close_matches(want, [k for k in fair if k.isascii() and k[0] == want[0] and words.same_numbers(want, k)], 1, .8)), None)         # Steam is not a misheard Teams
 
     @staticmethod
     def starts(name, app, apps, want=""):
@@ -603,7 +630,10 @@ class Desktop:
     def shows(self, x, want, name, app, starts):
         """Did this new window come from the app that was started?"""
         title, prog = plain(x["title"]), plain(x["app_name"])
-        return want in title or want in prog or name in title or bool(starts) and prog == starts and prog not in SHARED - {"explorer"} or self.of_app(x, name, app, starts)
+        def mentions(label, text):
+            return label in text and words.label_numbers(label, text)
+        return (mentions(want, title) or mentions(want, prog) or mentions(name, title)
+                or bool(starts) and prog == starts and prog not in SHARED - {"explorer"} or self.of_app(x, name, app, starts))
 
     def elsewhere(self, pick, here=None):
         """A tab in another browser window, as (window number, tab). With several, the window that was used last."""
@@ -635,12 +665,86 @@ class Desktop:
         apps = self.installed()                 # and not self.apps: another thread may want the list anew just now
         return bool(want) and (want in apps or any(want in OWN.get(program_of(a), "").split("|") for a in apps.values()) or sum(k.endswith(" " + want) and self.fair(k, want) for k in apps) == 1)
 
-    def open(self, name):
+    @staticmethod
+    def app_id(app):
+        # The complete command matters, including arguments and Store launch ID.
+        return app.get("bundle_id"), app["launch_path"]
+
+    @staticmethod
+    def chosen_window(x, app, starts):
+        """A matching document title alone is never enough to stand for the chosen app."""
+        prog = x["app_name"].casefold()
+        if str(app["launch_path"]).casefold().startswith("shell:"):
+            names = OWN.get(program_of(app), "").split("|")
+            if prog == "applicationframehost.exe":
+                return bool(plain(x["title"])) and plain(x["title"]) in (plain(app["name"]), *names)
+            if names[0] and plain(prog) == names[0]:
+                return True
+        if not starts or plain(prog) != starts or starts in SHARED:
+            return False
+        path = str(app.get("bundle_id") or "")
+        if os.path.isabs(path) and os.path.basename(path).casefold() == prog and os.path.normcase(privacy.file(x["pid"])) != os.path.normcase(path):
+            return False
+        # A profile shortcut can have a sibling window from the very same executable.
+        launch = str(app["launch_path"])
+        parts = [s.replace('"', "") for s in re.findall(r'(?:[^\s"]|"[^"]*")+', launch)]
+        if profile := profile_args(parts):
+            if any(not value for _, value in profile) or launch.count('"') % 2:
+                return False
+            return profile_args(arguments(x["pid"])) == profile
+        return True
+
+    def app_choice(self, name, *, fresh=False):
+        """Resolve a preference or approval without correction by spelling or first-match tie breaks."""
+        want = plain(name)
+        if not want or re.search(r"[\\/:]", name):
+            raise AppChanged("that is not the name of an app")
+        try:
+            apps = self.installed(fresh=fresh)
+            there = self.windows(0)
+        except (Stop, OSError, RuntimeError) as e:
+            raise AppChanged(f"I couldn't verify the app and window for {name!r}. Please choose again") from e
+        if want in apps:
+            matches = [want]
+        else:
+            matches = [k for k, a in apps.items() if want in OWN.get(program_of(a), "").split("|")]
+            if not matches:
+                matches = [k for k in apps if (k.endswith(" " + want) or k.startswith(want + " ")) and self.fair(k, want)]
+        if not matches:
+            raise AppChanged(f"no installed app is called {name!r}")
+        near = matches[0]
+        app = apps[near]
+        if len(matches) != 1 or app.get("ambiguous"):
+            raise AppChanged(f"more than one app is called {name!r}. Please choose which one to open")
+        starts = self.starts(near, app, apps, want)
+        up = [x for x in there if self.chosen_window(x, app, starts) and (not native.LATE.search(x["title"]) or native.LATE.search(near))]
+        if len(up) > 1:
+            raise AppChanged(f"more than one window belongs to {name!r}. Please choose which one to show")
+        window = tuple(up[0][k] for k in ("window_id", "pid", "app_name", "title")) if up else None
+        return (want, near, self.app_id(app), window), there, app, starts, up
+
+    def bind_app(self, name):
+        """Keep the selected command and window local to this one request."""
+        if not hasattr(self, "hands") and type(self).open is not Desktop.open:
+            return None
+        if plain(name).removeprefix("my ").removesuffix(" folder") in FOLDERS:
+            return None
+        return self.app_choice(name)[0]
+
+    def open(self, name, *, target=None):
         over = self.quit()                      # a stop from before is not about this
 
         def go_on():
             if self.quit() and not over:        # what was started may still come up, but nothing brings it to the front
                 raise Stop(f"he said stop while {name} was being opened")
+        if target is not None:
+            choice, there, app, starts, up = self.app_choice(name, fresh=True)
+            go_on()
+            if choice != target:
+                raise AppChanged(f"the app or window for {name!r} changed. Please choose again")
+            if up:
+                return self.front_of(up[0])
+            return self.start_app(choice[0], choice[1], app, starts, there, go_on, bound=True)
         want, own = plain(name), self.titled(name)
         if not (want or own) or re.search(r"[\\/:]", name):
             raise Stop("that is not the name of an app")
@@ -667,10 +771,15 @@ class Desktop:
         go_on()                                 # the list of apps can take seconds
         if up := [x for x in there if self.of_app(x, near, app, starts) and (not native.LATE.search(x["title"]) or native.LATE.search(near))]:       # open under another name than his: "VS Code", or Calculator where Windows calls it Rechner
             return self.front_of(up[0])
+        return self.start_app(want, near, app, starts, there, go_on)
+
+    def start_app(self, want, near, app, starts, there, go_on, *, bound=False):
         before, since = {x["window_id"] for x in there}, time.time()
         try:
             self.start(app["launch_path"])           # five times faster than the driver, which waits for the app to settle
-        except OSError:                         # an update may have moved it since the list was made
+        except OSError as e:                    # an update may have moved it since the list was made
+            if bound:
+                raise AppChanged(f"I couldn't start {app['name']!r}. Please choose again") from e
             self.apps, was = None, app["launch_path"]
             app = self.installed().get(near)
             if not app or app["launch_path"] == was:
@@ -680,7 +789,7 @@ class Desktop:
         for some in self.arriving(before, 12, since, lambda: time.perf_counter() < splash + 3):           # while it shows that it is starting, it gets longer
             go_on()
             for x in some:
-                if x["window_id"] in before or not self.shows(x, want, near, app, starts):
+                if x["window_id"] in before or not (self.chosen_window(x, app, starts) if bound else self.shows(x, want, near, app, starts)):
                     continue
                 late = not native.LATE.search(near) and native.passing(x["window_id"], x["title"])
                 if late and (late == "says so" or time.perf_counter() < begun + 8):     # the real one comes after it

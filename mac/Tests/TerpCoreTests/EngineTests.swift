@@ -1,5 +1,8 @@
 import CoreGraphics
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#endif
 import Testing
 @testable import TerpCore
 
@@ -7,6 +10,9 @@ import Testing
 
 final class Fake: Screen {
     var ownerPID: pid_t? = 1
+    // AX can already see a navigation while the captured rows still belong to the previous page.
+    var livePage: String?
+    var currentPage: String { isBrowser ? (livePage ?? url) : "" }
     var app = "Notes", bundle = "test.notes", title = "Draft", url = "", key = 1, rows: [Row], isBrowser = false, frame = CGRect(x: 0, y: 0, width: 800, height: 600)
     var did: [String] = [], at: Int?, menus: [[String]] = [], commands: [String: String] = [:], dialog: [String]?, partial = false
     func command(_ c: Chord) -> [String]? { commands.first { Chord($0.key) == c }?.value.components(separatedBy: "/") }
@@ -577,10 +583,27 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
         #expect(s.pressed.isEmpty && d.did.isEmpty && brain.asked.isEmpty)
     }
 
+    @Test(arguments: ["?", "？", "❓", "‽", "…", "..."])
+    func anUncertainFollowUpDoesNotQuitThePlayer(_ punctuation: String) async {
+        let s = Fake([]); s.app = "Music"; s.bundle = "com.apple.Music"
+        let d = Desk(s), (p, brain) = pilot(d, [])
+        _ = await p.run("Go to Apple Music.", direct: true)
+        var start = Words.Beginning()
+        let first = start.take("and shut it", listening: true)
+        let rest = start.take("down" + punctuation, listening: true)
+        #expect(first == nil && rest == "and shut it down" + punctuation)
+        let result = await p.run(rest ?? "", direct: true)
+        #expect(result?.status == .ask && d.did == ["open music"] && brain.asked.isEmpty)
+    }
+
     @Test func aLongerInstalledNameCannotBeDiscardedAsPoliteness() async {
         let s = Fake([]); s.app = "Music"; s.bundle = "com.apple.Music"
         let d = Desk(s), (p, brain) = pilot(d, [])
         d.apps.formUnion(["music now", "apple music"])
+        for goal in ["Open Music Now", "Open Music Now please", "Open Apple Music"] {
+            let request = await p.run(goal, direct: true)
+            #expect(request?.status == .ask && d.did.isEmpty && brain.asked.isEmpty)
+        }
         for goal in ["Open Music Now and shut it down", "Open Music Now please, then shut it down",
                      "Open Apple Music and shut it down"] {
             let result = await p.run(goal, direct: true)
@@ -782,6 +805,22 @@ func temporary() -> Store { Store(folder: FileManager.default.temporaryDirectory
         #expect(Reflexes.kept("when I say tea, write salt and pepper")?.strings("goals") == ["write salt and pepper"])
     }
     @Test(arguments: ["when I say stop, open mail", "when I say yes, open mail", "when I say it is time I mean it"]) func neverTheseNames(_ t: String) { #expect(Reflexes.kept(t) == nil) }
+    @Test func sensitiveNotesDoNotBecomeFacts() async throws {
+        let store = temporary(), value = "My password is example619"
+        let service = MacServices(store: store, practice: true)
+        let (p, brain) = pilot(Desk(Fake(form)), [], service)
+        let result = await p.run("Remember that " + value, direct: true)
+        #expect(result?.status == .declined && result?.kept != nil && brain.asked.isEmpty)
+        #expect(throws: Trouble.self) {
+            _ = try service.serve(Step(["do": "remember", "note": value]), nil)
+        }
+        #expect(store.load("memory", [String]()).isEmpty)
+        #expect(store.save("memory", [value, "Ada likes tea"]))
+        let reopened = MacServices(store: store, practice: true)
+        #expect(reopened.notes.count == 2)
+        let facts = reopened.facts()
+        #expect(!facts.contains(value) && facts.contains("Ada likes tea"))
+    }
     @Test func stored() throws {
         let store = temporary(), a = MacServices(store: store)
         _ = try a.serve(Step(["do": "remember", "note": "Ada likes tea"]), nil)
@@ -1391,6 +1430,124 @@ extension Pilot.Outcome: @retroactive Equatable { public static func == (a: Self
     }
 }
 
+@Suite struct ButtonEvidence {
+    private let click = Step(["do": "click", "id": 1])
+    private let enter = Step(["do": "key", "keys": "return"])
+    private let space = Step(["do": "key", "keys": "space"])
+
+    @Test(arguments: ["btnsend", "sendbutton", "btnSend", "sendButton"])
+    func sendControlDoesNotBecomeSearch(_ marker: String) {
+        for (label, hint) in [(marker, ""), (marker, "Search"), ("Search", marker)] {
+            let s = Fake([Row(id: 1, kind: .field, label: label, value: "note", hint: hint)])
+            s.at = 1
+            #expect(Gate.risk(enter, s, typed: nil) != nil, "\(label) / \(hint)")
+        }
+    }
+
+    @Test(arguments: ["Search", "Search messages", "Search sent mail", "Search #sendbutton"])
+    func ordinarySearchIsStillImmediate(_ label: String) {
+        let s = Fake([Row(id: 1, kind: .field, label: label, value: "btnsend delete note")])
+        s.at = 1
+        #expect(Gate.risk(enter, s, typed: nil) == nil)
+    }
+
+    @Test(arguments: ["hint", "value"])
+    func buttonDetailsAreNotHiddenByTheTitle(_ source: String) async {
+        let s = Fake([Row(id: 1, kind: .button, label: "Options",
+                          value: source == "value" ? "Delete note" : "", hint: source == "hint" ? "Delete note" : "")])
+        s.at = 1
+        let goal = "Review this note, but don’t delete it"
+        for step in [click, enter, space] {
+            #expect(Gate.ruledOut(step, s, goal: goal) != nil)
+            #expect(Gate.risk(step, s, typed: nil)?.contains("Delete note") == true)
+        }
+        let (p, _) = pilot(Desk(s), [#"{"do":"click","id":1,"on":"Options"}"#])
+        var asked = false
+        p.approve = { _ in asked = true; return true }
+        _ = await p.run(goal, direct: true)
+        #expect(!asked && s.did.isEmpty)
+    }
+
+    @Test(arguments: ["dialog", "hint", "value", "sibling"])
+    func cancellationCanBeTheConsequence(_ source: String) async {
+        let s = Fake([Row(id: 1, kind: .button, label: "Cancel",
+                          value: source == "value" ? "Cancel subscription" : "",
+                          hint: source == "hint" ? "Cancel subscription" : "")])
+        s.at = 1
+        s.dialog = source == "dialog" ? ["Cancel your subscription?"] : ["Review your subscription"]
+        if source == "sibling" { s.rows.append(Row(id: 2, kind: .button, label: "Keep subscription")) }
+        for step in [click, enter, space] {
+            #expect(Gate.risk(step, s, typed: nil)?.lowercased().contains("subscription") == true)
+        }
+        let (p, _) = pilot(Desk(s), [#"{"do":"click","id":1,"on":"Cancel"}"#])
+        var asked = false
+        p.approve = { _ in asked = true; return false }
+        _ = await p.run("Review my subscription options", direct: true)
+        #expect(asked && s.did.isEmpty)
+    }
+
+    @Test(arguments: ["description", "help", "value"])
+    func secondaryAXAttributesStayLocal(_ source: String) {
+        var row = Row(id: 1, kind: .button, label: "Options")
+        row.noteButtonAction(description: source == "description" ? "Delete note" : "",
+                             help: source == "help" ? "Delete note" : "",
+                             value: source == "value" ? "Delete note" : nil)
+        let s = Fake([row])
+        #expect(!row.line().contains("Delete note"))
+        #expect(Gate.ruledOut(click, s, goal: "Review it but don’t delete it") != nil)
+        #expect(Gate.risk(click, s, typed: nil)?.contains("Delete note") == true)
+    }
+
+    @Test func returnOnASearchNamedButtonIsNotAQuery() {
+        let s = Fake([Row(id: 1, kind: .button, label: "Search", hint: "Delete note")])
+        s.at = 1
+        let command = Step(["do": "key", "keys": "cmd+return"])
+        #expect(Gate.risk(command, s, typed: nil) != nil)
+        #expect(Gate.ruledOut(command, s, goal: "Review it but don't delete it") != nil)
+    }
+
+    @Test func underlyingSubscriptionButtonDoesNotOverrideKeepChoice() {
+        let s = Fake([Row(id: 1, kind: .button, label: "Cancel"),
+                      Row(id: 2, kind: .button, label: "Keep subscription"),
+                      Row(id: 3, kind: .button, label: "Cancel subscription", web: true)])
+        s.dialog = ["Review your subscription"]
+        #expect(Gate.risk(click, s, typed: nil)?.contains("subscription") == true)
+    }
+
+    @Test func cancellationQuestionInTheDialogTitle() {
+        let s = Fake([Row(id: 1, kind: .button, label: "Cancel")])
+        s.dialog = ["You will lose access at the end of this month."]
+        s.title = "Cancel your subscription?"
+        s.at = 1
+        for step in [click, enter, space] {
+            #expect(Gate.risk(step, s, typed: nil)?.lowercased().contains("subscription") == true)
+        }
+    }
+
+    @Test func ordinaryDismissalsStayImmediate() {
+        for (message, other) in [("Delete note?", "Delete"), ("Upgrade subscription?", "Subscribe"),
+                                 ("Cancel subscription?", "Cancel subscription"), ("Save changes?", "Save")] {
+            let s = Fake([Row(id: 1, kind: .button, label: "Cancel"), Row(id: 2, kind: .button, label: other)])
+            s.dialog = [message]; s.at = 1; s.isBrowser = true
+            for step in [click, enter, space] { #expect(Gate.risk(step, s, typed: nil) == nil, "\(message)") }
+        }
+    }
+
+    @Test(arguments: ["hint", "value"])
+    func changingButtonMeaningDropsApproval(_ source: String) async {
+        let s = Fake([Row(id: 1, kind: .button, label: "Delete", value: "Note A", hint: "Delete note A")])
+        let (p, _) = pilot(Desk(s), [#"{"do":"click","id":1,"on":"Delete"}"#])
+        var asked = false
+        p.approve = { _ in
+            asked = true
+            if source == "hint" { s.rows[0].hint = "Delete note B" } else { s.rows[0].value = "Note B" }
+            return true
+        }
+        _ = await p.run("Clean up the note", direct: true)
+        #expect(asked && s.did.isEmpty)
+    }
+}
+
 @Suite struct TheYes {
     private func buy(_ change: @escaping (Fake) -> Void) async -> Fake {
         let s = Fake([Row(id: 1, kind: .text, label: "Total $10"), Row(id: 2, kind: .button, label: "Buy now"), Row(id: 3, kind: .popup, label: "Size", value: "Small")]), (p, _) = pilot(Desk(s), [#"{"do":"click","id":2}"#])
@@ -1544,6 +1701,56 @@ extension Pilot.Outcome: @retroactive Equatable { public static func == (a: Self
 }
 
 @Suite struct Reading {
+    @Test(arguments: ["settings", "memory"])
+    func failedRecoveryDoesNotPermitReplacingTheOriginal(_ name: String) throws {
+        let s = temporary(), file = s.folder.appendingPathComponent(name + ".json")
+        defer { try? FileManager.default.removeItem(at: s.folder) }
+        let bad = Data("[{]".utf8)
+        try bad.write(to: file)
+        let fd = open(s.folder.path, O_DIRECTORY | O_RDONLY | O_CLOEXEC)
+        try #require(fd >= 0)
+        defer { _ = close(fd) }
+        try #require(flock(fd, LOCK_EX | LOCK_NB) == 0)
+        #expect(s.load(name, [String]()).isEmpty)
+        try #require(flock(fd, LOCK_UN) == 0)
+        #expect(!s.save(name, ["stale"]))
+        #expect(try Data(contentsOf: file) == bad)
+        #expect(s.load(name, [String]()).isEmpty)
+        #expect(try Data(contentsOf: s.folder.appendingPathComponent(name + ".unreadable.json")) == bad)
+        #expect(s.save(name, ["new"]))
+        let second = s.editor()
+        #expect(second.load(name, [String]()) == ["new"])
+        #expect(second.save(name, ["newer"]))
+        #expect(!s.save(name, ["stale"]))
+        #expect(s.load(name, [String]()) == ["newer"])
+    }
+
+    @Test func failedNoteRetryAndUndoKeepTheOtherEditorsChange() throws {
+        let store = temporary()
+        defer { try? FileManager.default.removeItem(at: store.folder) }
+        let a = MacServices(store: store, practice: true), b = MacServices(store: store, practice: true)
+        var undo: (() throws -> Void)?
+        a.keep = { undo = $0 }
+        let note = Step(["do": "remember", "note": "First"])
+        let fd = open(store.folder.path, O_DIRECTORY | O_RDONLY | O_CLOEXEC)
+        try #require(fd >= 0)
+        defer { _ = close(fd) }
+        try #require(flock(fd, LOCK_EX | LOCK_NB) == 0)
+        #expect(throws: Trouble.self) { _ = try a.serve(note, nil) }
+        #expect(a.notes.isEmpty && undo == nil)
+        try #require(flock(fd, LOCK_UN) == 0)
+        _ = try b.serve(Step(["do": "remember", "note": "Other"]), nil)
+        a.put(Routine(name: "sample", goals: ["open example"]))
+        #expect(store.load("memory", [String]()) == ["Other"])
+        _ = try a.serve(note, nil)
+        #expect(a.notes == ["Other", "First"])
+        _ = try b.serve(Step(["do": "remember", "note": "Later"]), nil)
+        let restore = try #require(undo)
+        try restore()
+        #expect(a.notes == ["Other", "Later"])
+        #expect(store.load("memory", [String]()) == a.notes)
+    }
+
     @Test func whatIsMissingProvesNothing() async {
         let l = #"{"do":"click","id":3}"# + "\n" + #"{"do":"done","say":"Gone","expect":[{"gone":"Notifications"}]}"#
         let s = Fake(form), (p, _) = pilot(Desk(s), [l, l, l, l]); s.partial = true; s.onPress = { s, _ in s.rows.removeLast() }

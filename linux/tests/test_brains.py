@@ -533,6 +533,8 @@ class Server:
                 if self.path == "/api/version" and me.kind == "ollama":
                     return self.reply(200, dict(version="0.9"))
                 if self.path == "/v1/models":
+                    if me.mode == "architectures":
+                        return self.reply(200, dict(data=me.entries))
                     return self.reply(200, dict(data=[dict(id=m) for m in me.models])) if me.mode != "401" else self.reply(401, {})
                 self.reply(404, {})
 
@@ -555,6 +557,9 @@ class Server:
                     return self.reply(int(mode), dict(error=dict(message=f"model? you sent {SECRET}")), Retry_After="60")
                 if mode == "html":
                     return self.reply(200, b"<html>hello</html>", Content_Type="text/html")
+                if mode == "probe":
+                    content, finish = me.probe
+                    return self.reply(200, dict(choices=[dict(message=dict(content=content), finish_reason=finish)]))
                 if mode == "whole":
                     return self.reply(200, dict(choices=[dict(message=dict(content="all at once"), finish_reason="stop")]))
                 self.stream(body, mode)
@@ -655,6 +660,85 @@ def local(srv, **more):
 
 def anth(srv, **more):
     return web.AnthropicBrain("claude-sonnet-5-6", "THE RULES", SECRET, address=f"http://127.0.0.1:{srv.port}", **more)
+
+
+@pytest.mark.parametrize("reply,finish,success", [
+    ("ready", "stop", True), (" READY. ", "stop", True), ("Ready!", "stop", True),
+    ("credentials required", "stop", False), ("not ready", "stop", False),
+    ("ready", "length", False), ("ready: " + SECRET, "stop", False),
+])
+def test_try_brain_needs_the_requested_answer(srv, reply, finish, success):
+    from types import SimpleNamespace
+    from terp.face import Face
+
+    srv.mode, srv.probe = "probe", (reply, finish)
+    brain = local(srv, rules="")
+    face = SimpleNamespace(app=SimpleNamespace(parts=SimpleNamespace(_brain=lambda *_: brain)))
+    result = Face.try_brain(face)
+    assert bool(result) != success
+    assert SECRET not in result
+    assert len(srv.got) == 1
+
+
+@pytest.mark.parametrize("ollama,metadata", [
+    (True, {"capabilities": "no vision"}),
+    (True, {"capabilities": {"vision": False}}),
+    (False, {"modalities": {"vision": "false"}}),
+    (False, {"modalities": "no vision"}),
+])
+def test_malformed_vision_metadata_does_not_enable_pictures(srv, monkeypatch, ollama, metadata):
+    b = local(srv)
+    b.ollama = ollama
+    monkeypatch.setattr(b, "_get", lambda *a: metadata)
+    b.learn()
+    assert not b.sees
+    b.ask("one", PNG)
+    message = srv.got[-1][1]["messages"][-1]
+    assert isinstance(message["content"], str) and "images" not in message
+
+
+@pytest.mark.parametrize("ollama", [True, False])
+def test_unknown_vision_can_recover_but_explicit_choices_win(srv, monkeypatch, ollama):
+    b = local(srv)
+    b.ollama = ollama
+    replies = iter([{}, {"capabilities": ["vision"]} if ollama else {"modalities": {"vision": True}}])
+    monkeypatch.setattr(b, "_get", lambda path, *a: {} if path == "/api/v0/models" else next(replies))
+    b.learn()
+    assert not b.sees
+    b.learn()
+    assert b.sees
+    for chosen in (True, False):
+        explicit = local(srv, sees=chosen)
+        explicit.ollama = ollama
+        monkeypatch.setattr(explicit, "_get", lambda *a: pytest.fail("unexpected capability probe"))
+        explicit.learn()
+        assert explicit.sees is chosen
+
+
+def test_model_discovery_requires_a_list_of_modalities(srv):
+    srv.mode = "architectures"
+    srv.entries = [dict(id="bad", architecture="unknown"),
+                   dict(id="text", architecture=dict(input_modalities="no image")),
+                   dict(id="photo", architecture=dict(input_modalities=["image", "text"])),
+                   dict(id="plain", architecture=dict(input_modalities=["text"]))]
+    _, found = web.models(f"http://127.0.0.1:{srv.port}/v1")
+    assert [m["sees"] for m in found] == [None, None, True, False]
+
+
+def test_model_probe_reports_certificate_failure_without_caching_it(srv, monkeypatch):
+    import ssl
+
+    b = local(srv)
+    b.ollama = True
+    def bad_cert(*a):
+        raise ssl.SSLCertVerificationError(SECRET)
+    monkeypatch.setattr(b, "_dial", bad_cert)
+    with pytest.raises(core.Down, match="could not prove") as error:
+        b.learn()
+    assert SECRET not in str(error.value) and not b.sees
+    monkeypatch.setattr(b, "_get", lambda *a: {"capabilities": ["vision"]})
+    b.learn()
+    assert b.sees and not srv.got
 
 
 def test_local_answers_and_remembers(srv):

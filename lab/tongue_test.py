@@ -326,6 +326,12 @@ for said, at in {"Me acorda às vinte e duas": "22:00", "Coloca um alarme para a
 for said, *want in (("Recuérdame a las ocho una reunión",), ("Recuérdame mañana a las ocho una cita con Ana",), ("Recuérdame a las ocho diez minutos de estiramientos",), ("Recuérdame a las 8 10 minutos de yoga",), ("Recuérdame a las 8:30 llamar a Ana", "20:30", "to llamar a ana"),
                     ("Recuérdame a las ocho y diez llamar a Ana", "20:10", "to llamar a ana"), ("Recuérdame a las ocho diez que llame a Ana", "20:10", "to llame a ana"), ("Recuérdame a las ocho llamar a Ana", "20:00", "to llamar a ana")):
     got = rings("es", said); ok(f"es: {said!r} rings {got}", [x and [x[0], x[2]] for x in got] == [want or None])
+for said in ("Recuérdame a las ocho treinta y cinco minutos de yoga", "Recuérdame a las 8 cuarenta y cinco minutos de descanso"):
+    ok(f"es: keep the whole request {said!r}", rings("es", said) == [None] and tongue.parts(said) == [said])
+ok("es: 'que' separates the time from the reminder", rings("es", "Recuérdame a las ocho treinta y cinco que llame a Ana") == [("20:35", "2026-12-24", "to llame a ana")])
+for said, at in (("Define um alarme para amanhã às 7:30, por favor.", "07:30"), ("Define um alarme para amanhã às 10:20.", "10:20")):
+    ok(f"pt: {said!r} rings at {at}", rings("pt", said) == [(at, "2026-12-25", None)])
+ok("pt: a refusal sets no alarm", rings("pt", "Não define um alarme para amanhã às 7:30") == [None])
 # alarms set in the afternoon, at three: where the evening is "18 Uhr 45" a bare 6:45 is the next morning and 12 is noon. English says 6:45 for both and stays as it was
 for c, some in dict(de={"Stell den Wecker auf 6 Uhr 45": "06:45", "Stell einen Wecker auf 7 Uhr": "07:00", "Weck mich um 6 Uhr 45": "06:45", "Wecker auf 11 Uhr": "11:00", "Wecker auf 12 Uhr 30": "12:30", "Stell den Wecker für morgen früh auf 6 Uhr 45": "06:45"}, es={"Pon la alarma a las 6:45": "06:45", "Pon la alarma a las 12": "12:00"},
                     fr={"Mets le réveil à 6h45": "06:45", "Mets un réveil pour le matin à 6h45": "06:45"}, pt={"Coloca o despertador para as 6h45": "06:45"}, it={"Metti la sveglia alle 7": "07:00"}).items():

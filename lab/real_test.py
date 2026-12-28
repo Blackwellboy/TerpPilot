@@ -55,7 +55,7 @@ def picture(at):
 
 # ---- one part on the real Windows --------------------------------------------------------------------
 TRY = """<!doctype html><meta charset=utf-8><title>Practice NAME</title><style>body{font:18px sans-serif;margin:20px} p{margin:14px 0}</style><h1>Practice NAME</h1><p>The word of this page is WORD
-<p><button onclick="saw('pressed Order')">Order</button> <button onclick="file.click()">Choose a file</button> <a href="/Next">Next page</a>
+<p><button onclick="saw('pressed Order').then(r=>{if(r.ok) document.querySelector('#receipt').textContent='Order received'})">Order</button> <button onclick="file.click()">Choose a file</button> <a href="/Next">Next page</a> <span id=receipt role=status></span>
 <p><label>Your name <input id=who autocomplete=off></label> <label>Colour <select id=colour><option>red<option>green<option>blue</select></label>
 <div id=letter contenteditable role=textbox aria-multiline=true aria-label=Letter style="border:1px solid;min-height:80px"></div><input type=file id=file hidden><div id=long></div>
 <script>const saw=x=>fetch('/saw',{method:'POST',keepalive:true,body:'NAME: '+x}), late=(f,t)=>()=>{clearTimeout(f.t);f.t=setTimeout(f,t||500)}, shown=()=>document.visibilityState=='visible'&&saw('shown')
@@ -150,12 +150,16 @@ $null = Register-ScheduledTask -Force -TaskName 'real test' -Action $a -Principa
         if got.get("wrong"): raise RuntimeError(got["wrong"])
         return got
 
-    def ask(self, text, no=False, leave=False, steps=None):
+    def ask(self, text, no=False, leave=False, steps=None, expect=None):
         self.asked, self.at = text + ", No" * no, time.time()
         self.told = self.planner()
         if self.server: self.server.saw.clear()
         got = self.call(300, do="ask", text=text, yes=not no, leave=leave, steps=steps or [])
         self.said = str(got["say"] or "")
+        if expect or self.said == "The script has no more steps.":
+            status = got.get("status")
+            self.row("what TerpPilot reported", f"{status} (expected {expect or 'a complete script'}): {self.said}",
+                     bool(expect and status == expect and self.said != "The script has no more steps."))
         self.log("asked:", json.dumps(got, ensure_ascii=False))
         if no and not got["questions"]: self.row("before that", "TerpPilot asked nothing, so nobody could say No", False)
 
@@ -292,6 +296,8 @@ class Script(http.server.BaseHTTPRequestHandler):
         return out
 
     def do_POST(self):
+        if self.path != "/v1/chat/completions":
+            return self.send_error(404)  # metadata probes such as /api/show have no messages
         asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["messages"][-1]["content"]
         asked = asked if isinstance(asked, str) else asked[-1]["text"]
         said = "\n".join(map(json.dumps, self.steps(asked))) + "\n"
@@ -343,7 +349,8 @@ class Hands:
                 if m["leave"]: over.set()
 
     def ask(self, m):
-        Script.left, got, questions, over = m["steps"], {}, [], threading.Event()
+        # The in-process tour reuses its page-reading script. Pop only from this request's copy.
+        Script.left, got, questions, over = list(m["steps"]), {}, [], threading.Event()
         threading.Thread(target=self.cards, args=(m, over, questions), daemon=True).start()
         def errand():
             try: got.update(self.s.errand(m["text"], 240))
@@ -385,8 +392,14 @@ class Hands:
         if m.get("loud"):
             import gaming
             fixit.com()
-            quiet = gaming.Quiet()
-            quiet.put(quiet.OFF)
+            from comtypes import COMError
+            try:
+                gaming.Quiet().put(gaming.Quiet.OFF)
+            except COMError as e:
+                if e.hresult != -2147023170: raise  # RPC_S_CALL_FAILED during fixture setup
+                # The old server may have applied it. Read a fresh instance before writing.
+                quiet = gaming.Quiet()
+                if quiet.get() != quiet.OFF: quiet.put(quiet.OFF)
             return {}
 
         class Pc(fixit.Pc):

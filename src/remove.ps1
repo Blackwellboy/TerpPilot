@@ -13,10 +13,11 @@ function Say($text) { Write-Host ''; Write-Host "  $text" -ForegroundColor Green
 function Note($text) { Write-Host "    $text" -ForegroundColor DarkGray }
 function Stop-Here($text) { Write-Host ''; Write-Host "  $text" -ForegroundColor Yellow; Write-Host ''; exit 1 }
 function Ask-Yes($text) {       # only a clear yes
-    if (-not [Console]::IsInputRedirected) { return (Read-Host "    $text [y/N]") -match '^\s*y' }
-    $said = [Console]::In.ReadLine()
-    Write-Host "    $text [y/N] $said"
-    return "$said" -match '^\s*y'
+    if ([Console]::IsInputRedirected) {
+        $said = [Console]::In.ReadLine()
+        Write-Host "    $text [y/N] $said"
+    } else { $said = Read-Host "    $text [y/N]" }
+    return "$said" -match '^\s*(y|yes)\s*$'
 }
 function Test-In($name) { Test-Path -LiteralPath (Join-Path $Root $name) }
 function Set-Writable($folder) {        # some files are read-only, all of git's for one. What a link leads to is not touched

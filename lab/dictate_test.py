@@ -144,6 +144,109 @@ WRITTEN |= {        # and these are still commands
     "So I, I think we should go.": "So I think we should go.", "And we, we went for for a walk with with Tom.": "And we went for a walk with Tom.", "I want to to go.": "I want to go.", "We need to, to go.": "We need to go.", "Open grok but.": "Open Grokbot.", "Open grok but please.": "Open Grokbot please.", "Start o b s now.": "Start OBS now.",
 }
 
+def late_correction():
+    """The browser applies Select asynchronously while the old caret is still visible."""
+    from comtypes import COMError
+    from unittest.mock import patch
+
+    def trial(delay, change=""):
+        tick, requests, sent = [0], [], []
+        def wait(seconds):
+            tick[0] += round(seconds * 1000)
+
+        class Range:
+            def __init__(self, a, b): self.ends = [a, b]
+            def Compare(self, other): return self.ends == other.ends
+            def CompareEndpoints(self, a, other, b): return self.ends[a] - other.ends[b]
+            def Clone(self): return Range(*self.ends)
+            def MoveEndpointByUnit(self, a, unit, count): self.ends[a] = max(0, self.ends[a] + count)
+            def MoveEndpointByRange(self, a, other, b): self.ends[a] = other.ends[b]
+            def GetEnclosingElement(self): return Fake(CurrentFrameworkId="Win32")
+            def GetText(self, n):
+                text = state.text[self.ends[0]:self.ends[1]]
+                return text if n < 0 else text[:n]
+            def Select(self):
+                requests.append((tick[0], self))
+
+        state = Fake(text="", selected=Range(0, 0), applied=False)
+        def current():
+            if requests and not state.applied:
+                elapsed = tick[0] - requests[0][0]
+                if change == "busy" and elapsed < 100:
+                    raise COMError(-2147467259, "busy", None)
+                if elapsed >= delay:
+                    state.selected, state.applied = requests[0][1], True
+                elif elapsed >= 200 and change in ("other", "returned"):
+                    state.selected = Range(0, 4)
+                elif elapsed >= 200 and change == "caret":
+                    state.selected = Range(4, 4)
+                elif elapsed >= 200 and change == "prefix":
+                    state.text = "Mine" + state.text[4:]
+            return state.selected.Clone()
+        def changed(what):
+            return requests and change == what and tick[0] - requests[0][0] >= 200
+        def chars(text, sure, stay, between):
+            stay()
+            for i, letter in enumerate(text):
+                if i: between()
+                a, b = current().ends
+                state.text = state.text[:a] + letter + state.text[b:]
+                state.selected = Range(a + 1, a + 1)
+                sent.append(letter)
+
+        session = Fake(desktop=Fake(front=None), push=lambda **kw: None, log=lambda *a, **k: None)
+        d = dictate.Dictation(session)
+        d.on, session.dictation = True, d
+        box = d.box = dictate.Box.__new__(dictate.Box)
+        box.window = Fake(at=dict(window_id=1), aimed=lambda: None, quit=lambda: bool(changed("stop")),
+                          write=lambda text, many, send: send(text), chars=chars,
+                          chord=lambda key, stay: chars("\n", True, stay, None))
+        box.session, box.page, box.el, box.reads, box.many = session, True, True, True, True
+        box.fit = lambda text, **kw: text
+        box.password, box.here = lambda: bool(changed("private")), lambda s: not changed("focus")
+        box.due, box.sent, box.initial, box.broke, box.changed = None, None, None, None, False
+        box.typed = box.whole = box.sort = box.original_prefix = ""
+        box.caret, box.stand = current(), dictate.place("")
+        class Pattern:
+            DocumentRange = property(lambda self: Range(0, len(state.text)))
+            def GetSelection(self): return Fake(Length=1, GetElement=lambda i: current())
+        box.selection = lambda: (Pattern(), current())
+        clock = Fake(perf_counter=lambda: tick[0]/1000, sleep=wait)
+        with patch.object(dictate, "time", clock), patch.object(dictate.undo, "time", clock), patch.object(dictate.Box, "latest", ()):
+            d.add("Dear Ada, new line, the lamp is here. New line. Call me on Tuesday.")
+            assert state.text == prior, (state.text, d.wrong)
+            sent.clear()
+            if change in ("returned", "continuation"):
+                # A new selection interrupts dictation. Returning the caret before
+                # Done must not replay the rejected edit or overwrite the selection.
+                copied = []
+                session.host = Fake(system=Fake(clip=Fake(text=copied.append)))
+                session.dictated = lambda *a: None
+                box.style, box.cutoff = "plain", None
+                if change == "continuation":
+                    state.selected = Range(0, 4)
+                    d.add("Second.")
+                else:
+                    d.add("No, make that Friday.")
+                assert d.wrong == dictate.STAYS
+                state.selected, state.applied = Range(len(prior), len(prior)), True
+                with patch.object(dictate.lastsaid, "keep", lambda *a: False):
+                    d.finish()
+                return state.text, "".join(sent), len(requests), copied
+            d.add("No, make that Friday.")
+        return state.text, "".join(sent), len(requests), bool(d.wrong)
+
+    prior = "Dear Ada,\nthe lamp is here.\nCall me on Tuesday."
+    for delay in (0, 490, 530, 720):
+        check(f"one spoken correction, selection arrives after {delay} ms", trial(delay), (prior.replace("Tuesday", "Friday"), "Friday.", 1, False))
+    check("Done never replays a correction after reselection", trial(720, "returned"), (prior, "", 1, [prior.replace("Tuesday", "Friday")]))
+    check("Done offers only the refused continuation", trial(0, "continuation"), (prior, "", 0, ["Second."]))
+    check("the browser cannot report a selection yet", trial(300, "busy"), (prior.replace("Tuesday", "Friday"), "Friday.", 1, False))
+    check("his edit while waiting stays", trial(720, "prefix"), ("Mine" + prior[4:], "", 1, True))
+    for delay, change in ((3000, ""), (530, "focus"), (530, "private"), (530, "other"), (530, "caret"), (720, "stop")):
+        check(f"no write after {change or 'timeout'} while waiting for the selection", trial(delay, change), (prior, "", 1, True))
+
+
 def interrupted():
     """The second or forty-second letter makes the page move focus, hide the text or select another word."""
     import page
@@ -218,9 +321,39 @@ def spelling_preview():
     check("a full sample still works", dictate.try_words("a" * 300, "", File()), dict(text="a" * 300, note=""))
 
 
+def undo_focus():
+    """A duplicate and a later edit force a copy. Focus can move during the read."""
+    from unittest.mock import patch
+    import page, rewrite, undo
+
+    for private in (False, True):
+        copied = []
+        me = Fake(past=undo.Past(), check=lambda: None)
+        mark = rewrite.Marked.__new__(rewrite.Marked)
+        mark.s = Fake(host=Fake(terppilot=me, system=Fake(clip=Fake(text=copied.append))))
+        mark.held, mark.edges = "Hello", ("Reply Hello ", " Right")
+        box = mark.box = dictate.Box.__new__(dictate.Box)
+        box.page, box.at_once, box.el = True, False, Fake(CurrentIsPassword=False)
+        focus = Fake(current=box.el)
+        box.here = lambda s: focus.current is box.el
+        def read(limit):
+            focus.current = Fake(CurrentIsPassword=private)
+            return "Reply Hello Reply Right manually"
+        doc = Fake(GetText=read, GetEnclosingElement=lambda: Fake(CurrentFrameworkId="Win32"))
+        box.selection = lambda: (Fake(DocumentRange=doc), None)
+        with patch.object(page, "client", lambda: Fake(GetFocusedElement=lambda: focus.current)):
+            mark.keep("Reply")
+            result = undo.take(me, dict(do="undo"))
+        check(f"undo fallback after focus moves, password={private}",
+              (result[0], focus.current is box.el, copied, "Nothing was copied" in result[1]),
+              (False, False, [] if private else ["Hello"], private))
+
+
 def rules():
     spelling_preview()
     interrupted()
+    late_correction()
+    undo_focus()
     check("the first letter goes alone, then more and more at a time, and each line break for itself", [len(x) for x in dictate.at_once("a" * 300 + "\n\nHi")], [1, 40, 120, 120, 19, 1, 1, 2])
     own = (("- milk", "milk"), ('"Hi" -- Ada', "\u201cHi\u201d \u2014 Ada"), ("a 1/2 cup", "a \u00bd cup"), ("so...", "so\u2026"), ("fine :)", "fine \U0001f642"), ("-> \U0001f642 go", "\u2192 \U0001f642 go"))
     late = (("Draft [\U0001f468\u200d\U0001f469", "Draft ["), ("call 12", "call "), ("a -- b \U0001f642", "a \u2014 b "), ("room 12 -- 4", "room 12 \u2014 "), ("Hi Ada", "Hi Bob"), ("Hi", "Hi there"), ("$5 -- $6", "$5 \u2014 "))

@@ -314,6 +314,8 @@ def gather(rows):
     out, seen = {}, set()
     for r in sorted(rows, key=lambda r: -when(r.get("updated"))):
         for p in r.get("pulls") or []:
+            if not p.get("host") or not p.get("repo"):
+                continue  # Numbers alone cannot identify a PR across projects.
             key = p["host"], p["repo"].casefold(), p["n"]
             had = out.setdefault(key, dict(p, of=[], **{"in": []}))
             # A helper can link the same PR as its parent. Keep all privacy

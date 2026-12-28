@@ -254,6 +254,43 @@ import Testing
         #expect(try journal.pending(on: site, resource: .compute) == pending)
     }
 
+    @Test(arguments: ["same", "different", "removed", "case", "fragment", "nested", "same fragment"])
+    func aReceiptCannotMoveToAnotherProjectWithinTheSameTab(_ change: String) async throws {
+        let store = temporary()
+        defer { try? FileManager.default.removeItem(at: store.folder) }
+        let s = wizard(button: "Create instance")
+        let site = "https://console.example.test"
+        let root = site + (change.contains("fragment") ? "/console#" : "")
+        let tenant = change == "nested" ? "/tenants/first" : ""
+        s.url = root + tenant + "/projects/alpha/instances/new"
+        s.rows.append(Row(id: 5, kind: .tab, label: "Console", selected: true))
+        s.onPress = { page, _ in
+            let project = change == "case" ? "Alpha" : ["different", "fragment"].contains(change) ? "beta" : "alpha"
+            let scope = change == "removed" ? "" : "/projects/" + project
+            page.url = root + (change == "nested" ? "/tenants/other" : "") + scope + "/instances/42"
+            page.rows = page.tabs + [Row(id: 26, kind: .text, label: "Instance created", web: true)]
+        }
+        let (p, _) = pilot(Desk(s), [click + "\n" + confirmed, confirmed, confirmed])
+        p.creationJournal = CreationJournal(store: store)
+        var approvals = 0
+        p.approve = { _ in approvals += 1; return true }
+        let result = await p.run(goal, direct: true)
+        #expect(approvals == 1 && s.pressed == [3])
+        let journal = CreationJournal(store: Store(folder: store.folder))
+        let pending = try journal.pending(on: site + ":443", resource: .compute)
+        if change.hasPrefix("same") {
+            #expect(result?.status == .done && pending == nil)
+            return
+        }
+        #expect(result?.status == .unproven || result?.status == .ask)
+        #expect(pending != nil)
+        let (other, retry) = launch(store, window: 2, receipt: true)
+        retry.approve = { _ in approvals += 1; return true }
+        let retried = await retry.run(goal, direct: true)
+        #expect(retried?.status != .done && approvals == 1 && other.did.isEmpty)
+        #expect(try journal.pending(on: site + ":443", resource: .compute) == pending)
+    }
+
     @Test func aChangedReviewTabCannotClearTheEarlierWarning() async {
         let store = temporary()
         defer { try? FileManager.default.removeItem(at: store.folder) }
@@ -350,7 +387,7 @@ import Testing
         #expect(remaining == pending)
     }
 
-    @Test(arguments: ["Create new instance", "Create a new instance"])
+    @Test(arguments: ["Create new instance", "Create a new instance", "Create compute instance", "Create a new compute instance"])
     func aRenamedCreateCannotBypassAnEarlierWarning(_ label: String) async throws {
         let store = temporary()
         defer { try? FileManager.default.removeItem(at: store.folder) }
@@ -555,6 +592,86 @@ import Testing
         let result = await p.run(goal, direct: true)
         #expect(s.pressed == [3])
         #expect(result?.status == .unproven || result?.status == .ask)
+    }
+
+    @Test func splitLabelsStayBoundToTheirValuesAfterCreate() throws {
+        let s = wizard(button: "Create instance")
+        for value in ["Project", "Alpha", "Region", "North"] {
+            s.rows.append(Row(id: s.rows.count + 1, kind: .text, label: value, web: true))
+        }
+        let submission = WebCreation(s, button: "Create instance", goal: goal, tab: .standalone)
+        let destination = WebCreation.destination(s)
+        s.rows[3].label = "Instance created"
+        #expect(try submission.confirmed(on: s))
+        s.rows[5].label = "Beta"
+        #expect(WebCreation.destination(s) != destination)
+        #expect(try !submission.confirmed(on: s))
+        s.rows[5].label = "Alpha"
+        s.rows[7].label = "South"
+        #expect(try !submission.confirmed(on: s))
+    }
+
+    @Test func creationScopeInFragmentQueriesAndPaths() throws {
+        for (before, after, accepted) in [
+            ("/console#/new?tenant=North", "/console#/done?tenant=South", false),
+            ("/console#!/create?tenant=North", "/console#!/done?tenant=North&notice=42", true),
+            ("/console#/create?tenant=North", "/console#/done", false),
+            ("/orgs/a/projects/b/new", "/orgs/a/projects/b/view", true),
+            ("/orgs/a/projects/b/new", "/orgs/b/projects/a/view", false),
+            ("/projects/Alpha%2FBeta/new", "/projects/Alpha/Beta/view", false),
+            ("/projects/Alpha/new", "/projects/Alpha/42#receipt", true)
+        ] {
+            let s = wizard(button: "Create compute instance")
+            let site = "https://console.example.test"
+            s.url = site + before
+            let submission = WebCreation(s, button: "Create compute instance", goal: goal, tab: .standalone)
+            s.url = site + after
+            s.rows = [Row(id: 30, kind: .text, label: "Instance created", web: true)]
+            #expect(try submission.confirmed(on: s) == accepted, "\(before) → \(after)")
+        }
+        let guide = wizard(button: "Create compute instance guide")
+        #expect(Gate.webCreation(Step(["do": "click", "id": 3]), guide) == nil)
+    }
+
+    @Test func fragmentedSuccessCannotHideAContradiction() throws {
+        let s = wizard(button: "Create instance")
+        let original = s.rows
+        let submission = WebCreation(s, button: "Create instance", goal: goal, tab: .standalone)
+        for (parts, accepted) in [
+            (["No", "Instance created"], false),
+            (["Not yet", "Instance created"], false),
+            (["Instance created", "Instance creation", " ", "failed"], false),
+            (["Instance created", "Instance creation", "has", "failed"], false),
+            (["Instance created", "Instance creation", "is still", "pending"], false),
+            (["Instance created", "Database creation", "is still", "pending"], true),
+            (["Instance created", "Instance creation pending"], false),
+            (["Instance created", "Database creation", "failed"], true),
+            (["Instance created", "Database failure"], true),
+            (["Instance created", "0 errors"], true)
+        ] {
+            s.rows = original + parts.enumerated().map {
+                Row(id: 10 + $0.offset, kind: .text, label: $0.element, web: true)
+            }
+            #expect(try submission.confirmed(on: s) == accepted, "\(parts)")
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func anUntitledPlanIsPartOfCreateApproval(_ changes: Bool) async {
+        let s = wizard(button: "Create instance")
+        s.rows.append(Row(id: 5, kind: .text, label: "Selected plan", web: true))
+        s.rows.append(Row(id: 6, kind: .text, label: "Small", web: true))
+        let (p, _) = pilot(Desk(s), [click])
+        var asked = false
+        p.approve = { _ in
+            asked = true
+            s.rows[3].label = "Clock 12:01"
+            if changes { s.rows[5].label = "Large" }
+            return true
+        }
+        _ = await p.run(goal, direct: true)
+        #expect(asked)
+        #expect(s.pressed == (changes ? [] : [3]))
     }
 
     @Test func aFreshConfirmationWorksAfterAnotherLook() async {
@@ -821,5 +938,18 @@ import Testing
         let (p, _) = pilot(Desk(s), [click + "\n" + #"{"do":"done","expect":[{"changed":0}]}"#])
         let result = await p.run(web ? "Update the information in this form." : goal, direct: true)
         #expect(s.pressed == [3] && result?.status == .done)
+    }
+
+    @Test func aPartialReadbackCannotConfirmCreation() async {
+        let s = wizard()
+        s.onPress = { page, _ in
+            page.rows[3].label = "Instance created"
+            page.partial = true
+        }
+        let (p, _) = pilot(Desk(s), [click + "\n" + confirmed])
+        p.approve = { _ in true }
+        let result = await p.run(goal, direct: true)
+        #expect(s.pressed == [3])
+        #expect(result?.status == .unproven || result?.status == .ask)
     }
 }

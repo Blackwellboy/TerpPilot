@@ -138,6 +138,12 @@ def _hypr_event(b: dict) -> str:
     return event
 
 
+def _hypr_mask(mask: Any) -> int | None:
+    if isinstance(mask, str) and re.fullmatch(r"[0-9]{1,3}", mask):
+        mask = int(mask)
+    return mask if type(mask) is int and mask >= 0 else None
+
+
 def _hypr_used() -> tuple[dict[str, str], str]:
     """Keep known shortcuts even when some bindings can't be read."""
     try:
@@ -155,10 +161,8 @@ def _hypr_used() -> tuple[dict[str, str], str]:
             continue
         if _hypr_event(b):
             continue
-        mask, key = b.get("modmask"), b.get("key")
-        if isinstance(mask, str) and re.fullmatch(r"[0-9]{1,3}", mask):
-            mask = int(mask)
-        if type(mask) is not int or mask < 0 or not isinstance(key, str) or not key.strip():
+        mask, key = _hypr_mask(b.get("modmask")), b.get("key")
+        if mask is None or not isinstance(key, str) or not key.strip():
             incomplete = True
             continue
         if mask & ~sum(HyprKeys.MASK.values()):
@@ -395,7 +399,15 @@ class HyprKeys:
             binds = json.loads(_out(["hyprctl", "binds", "-j"]))
             if not isinstance(binds, list):
                 raise ValueError
-            here = [b for b in binds if b.get("modmask") == mask and str(b.get("key")).lower() == _xkb(key).lower()]
+            here = []
+            for b in binds:
+                if str(b.get("key")).strip().lower() != _xkb(key).lower():
+                    continue
+                other = _hypr_mask(b.get("modmask"))
+                if other is None:
+                    raise ValueError       # could share this key, so don't unbind it
+                if other == mask:
+                    here.append(b)
         except (ValueError, TypeError, AttributeError):
             raise Trouble("Hyprland did not list its shortcuts") from None
         events = [_hypr_event(b) for b in here]

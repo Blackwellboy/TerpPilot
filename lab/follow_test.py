@@ -82,8 +82,105 @@ def fullscreen():
         page.client, page.showing, page.tabs = was
 
 
+def changed_lesson():
+    """The duplicate has the same title, address and length. Switch at the last possible moment."""
+    from types import SimpleNamespace as Fake
+    from unittest.mock import patch
+    key = "a" * 11
+    url = "https://www.youtube.com/watch?v=" + key
+    step = '{"from":"0:01","to":"0:08","say":"Fold the paper."}\n'
+    live = Fake(tab=7, url=url, events=[])
+    window = Fake(at=dict(window_id=5), doc=Fake(GetCurrentPropertyValue=lambda _: url), url=url,
+                  title="Origami", fox=False, open_tab=lambda: live.tab)
+    def lesson():
+        live.tab, live.url, live.events = 7, url, []
+        t = follow.Together.__new__(follow.Together)
+        t.window, t.hwnd, t.tab, t.key, t.origin = window, 5, 7, key, None
+        t.on, t.planning, t.why, t.steps, t.n = True, True, "", [], 0
+        t.place, t.app, t.orders, t.at, t.spoken = None, None, [], 0, []
+        t.windows = lambda: {}
+        t.host = Fake(log=lambda *a, **k: None, desktop=Fake(known=lambda _: None), addons={},
+                      push=lambda **kw: live.events.append(kw["say"]), say=live.events.append)
+        t.host.listen = Fake(captions=lambda w, n: [(0, "fold"), (20, "end")], script=lambda w, n: "fold")
+        return t
+    def try_it(action):
+        try: return action()
+        except follow.Stop: return None
+    with patch.object(follow.page, "client", lambda: None), patch.object(follow.page, "address", lambda h: live.url), \
+         patch.object(follow.page, "tabs", lambda h: [dict(id=live.tab, selected=True)]):
+        for when in ("captions", "words", "brain", "reply", "unchanged"):
+            t = lesson()
+            def ask(text, feed, *, before=None):
+                if when == "brain": live.tab = 8       # the model was still warming up
+                if before: before()
+                live.events.append("asked")
+                if when == "reply": live.url = url.replace(key, "b" * 11)
+                feed('{}\n' + step)
+            t.host.brain = lambda name: Fake(ask=ask)
+            def captions(w, n):
+                if when == "captions" or when == "words" and not n: live.tab = 8
+                return [(0, "fold"), (20, "end")]
+            t.host.listen.captions = captions
+            t.plan()
+            check("plan interrupted at " + when if when != "unchanged" else "unchanged lesson gets its plan",
+                  (live.events == (["asked"] if when in ("unchanged", "reply") else [])
+                   and bool(t.steps) == (when == "unchanged") and bool(t.why) == (when != "unchanged")
+                   and (when != "words" or not t.spoken)),
+                  (live.events, t.steps, t.why, t.spoken))
+        f = follow.Follow(t.host)
+        f.video = t
+        check("current lesson can give its step", "Fold the paper." in f.around() and "Fold the paper." in f.serve(dict(act="where"), window))
+        live.tab = 8
+        check("a paused lesson on the old tab cannot supply the current step",
+              not f.around() and not try_it(lambda: f.serve(dict(act="where"), window)))
+        t.orders = follow.deque(["next"])
+        live.events.clear()
+        t.told = True
+        try_it(lambda: t.wait(t.steps[0]))
+        check("a queued next cannot show the old step after the tab changes", not live.events, live.events)
+        live.events.clear()
+        live.tab = 7
+        t.orders.clear()
+        t.player = Fake(look=lambda fully: True, playing=False)
+        def switched(_):
+            if live.tab == 8: t.orders.append("next")       # no loop if it misses the change
+            live.tab = 8
+        with patch.object(follow, "time", Fake(perf_counter=lambda: 1, sleep=switched)), \
+             patch.object(follow.page, "u", Fake(IsWindow=lambda h: True)):
+            order = try_it(lambda: t.wait(t.steps[0]))
+        check("a tab change while paused ends the wait before the next command",
+              order is None and live.events == ["Fold the paper."], (order, live.events))
+        f.host.addons = dict(listen=1)
+        f.find = lambda w: w
+        with patch.object(follow, "Player", lambda w: Fake(look=lambda: True)), \
+             patch.object(follow, "Together", lambda host, w: w):
+            for owner, tab in ((5, 7), (5, 8), (6, 7)):
+                live.tab, f.video, t.on = tab, t, True
+                found = Fake(at=dict(window_id=owner), url=url, open_tab=lambda: tab)
+                result = f.serve({}, found)
+                same = owner == 5 and tab == 7
+                check(f"repeat follow on window {owner}, tab {tab}",
+                      (f.video is t and result and t.on) if same else (f.video is found and not result and not t.on))
+        for when in ("unchanged", "tab", "stop"):
+            t = lesson()
+            t.player = Fake(press=lambda play: live.events.append("play" if play else "pause"))
+            t.certain = lambda: None
+            box = Fake(left=0, right=200, top=0, bottom=10)
+            bar = Fake(CurrentBoundingRectangle=box), Fake(CurrentMinimum=0, CurrentMaximum=20)
+            def hover(*xy):
+                if xy and when == "tab": live.tab = 8
+                if xy and when == "stop": t.stop()
+            window.hover, window.tap = hover, lambda x, y: live.events.append((live.tab, x, y))
+            t.host.listen.seek = listen.Listen.seek.__get__(t.host.listen)
+            t.host.listen.bar, t.host.listen.arrived = lambda w: bar, lambda *args: True
+            try_it(lambda: t.jump(5))
+            expected = ["pause", (7, 50, 5)] if when == "unchanged" else ["pause"]
+            check("seek after hover: " + when, live.events == expected, live.events)
+
+
 def plain():
     fullscreen()
+    changed_lesson()
     f = follow.Follow(type("H", (), dict(addons={}))())
     act = lambda x: (f.quick(x, None) or {}).get("act")
     starts = ("follow this video with me", "follow along with this tutorial with me", "let's do this tutorial together", "go through this video with me step by step", "pause the video after each step", "walk me through this recipe step by step", "help me follow this lesson one step at a time")
@@ -180,7 +277,13 @@ if not os.environ.get("TERPPILOT_LAB"):
 import http.server
 import guide, guide_test as gt, guide_words_test as gw, lab_chrome as lc, native, page
 from desktop import Desktop; from hands import Hands; from listen import Listen
-Brain, lines, one = gw.Brain, gw.lines, gw.one
+lines, one = gw.lines, gw.one
+
+
+class Brain(gw.Brain):
+    def ask(self, *args, before=None, **kwargs):
+        if before: before()
+        return super().ask(*args, **kwargs)
 DESK = [(0, "hi and welcome, in this video we take an order with the order desk"), (5, "first press new order at the bottom left"), (10, "and the form on the right is empty now"), (13, "click customer and type Maya Chen"), (17, "then the item, that is a desk lamp"), (21, "she wants three so quantity is three"),
         (25, "tick gift wrap because it is a present"), (29, "now press print label at the bottom"), (33, "in the notes write call first"), (37, "and press save order"), (41, "that is it, thanks for watching")]
 SOUP = [(0, "today we cook a tomato soup"), (3, "cut two onions into small cubes"), (18, "fry them in butter for five minutes"), (24, "add the tomatoes and a glass of water"), (30, "enjoy and see you next week")]

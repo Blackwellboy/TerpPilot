@@ -60,6 +60,23 @@ def test_dry_run_shows_the_packages_and_changes_nothing(pc, manager, line):
     assert not list(r.home.iterdir())
 
 
+def test_setup_refuses_a_zip_without_execute_permission(tmp_path):
+    home = tmp_path / "private home"
+    folder = tmp_path / "unpacked"
+    home.mkdir()
+    folder.mkdir()
+    for name in ("install.sh", "packages.txt", "VERSION", "terppilot"):
+        shutil.copyfile(TOP / name, folder / name)
+    launcher = folder / "terppilot"
+    launcher.chmod(0o644)
+    r = subprocess.run(["bash", "install.sh", "--no-system", "--brain", "none", "--voice", "none", "--yes"],
+                       cwd=folder, env=dict(HOME=str(home), PATH="/usr/bin:/bin", LANG="C"),
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+    assert r.returncode == 1 and "terppilot launcher" in r.stderr and "unzip" in r.stderr, r
+    assert not list(home.iterdir())
+    assert stat.S_IMODE(launcher.stat().st_mode) == 0o644
+
+
 def test_the_list_fits_the_desktop(pc):
     gnome = pc("dnf", "--dry-run", "--brain", "none", "--voice", "none").stdout
     sway = pc("dnf", "--dry-run", "--brain", "none", "--voice", "none", desktop="sway").stdout
@@ -468,6 +485,90 @@ def test_remove_only_our_timer_units(pc, tmp_path, monkeypatch):
     assert [line for line in r.log.splitlines() if " stop " in line or "disable" in line] == [f"systemctl --user stop {own}.timer"]
 
 
+@pytest.mark.parametrize("record", ["missing", "checkout", "linked"])
+def test_remove_checks_an_overridden_python(pc, tmp_path, record):
+    """A generic Python environment is not proof that TerpPilot installed it."""
+    env = tmp_path / "custom python"
+    subprocess.run([sys.executable, "-I", "-m", "venv", "--without-pip", str(env)], check=True, timeout=30)
+    marker = env / "keep.txt"
+    marker.write_text("untouched")
+    if record == "linked":
+        other = tmp_path / "elsewhere"
+        other.write_text("Created by TerpPilot\n")
+        (env / ".terppilot-owned").symlink_to(other)
+    elif record == "checkout":
+        package, = env.glob("lib/python*/site-packages")
+        (package / "terppilot.pth").write_text(f"{TOP}\n")
+    r = pc("pacman", "--yes", "--mine", script="remove.sh", extra={"TERPPILOT_VENV": str(env)})
+    assert marker.read_text() == "untouched"
+    assert r.returncode != 0 and "TERPPILOT_VENV" in r.stderr, r.all
+
+
+@pytest.mark.parametrize("location", ["default", "custom", "trailing", "dot"])
+@pytest.mark.parametrize("script", ["install.sh", "remove.sh"])
+def test_no_repair_or_removal_through_a_link(pc, tmp_path, location, script):
+    home = tmp_path / "home with a space"
+    env = home / ".local/share/terppilot/venv" if location == "default" else home / "custom"
+    env.parent.mkdir(parents=True, exist_ok=True)
+    target = tmp_path / "other venv"
+    target.mkdir()
+    (target / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    (target / ".terppilot-owned").write_text("Created by TerpPilot\n")
+    (target / "unfinished").touch()
+    env.symlink_to(target)
+    suffix = {"trailing": "/", "dot": "/./"}.get(location, "")
+    extra = {} if location == "default" else {"TERPPILOT_VENV": str(env) + suffix}
+    calls = tmp_path / "calls"
+    def python(root, _):
+        py = root / "usr/bin/python3"
+        py.write_text(f'#!/bin/bash\nif [[ $* == *"-m venv --clear"* ]]; then echo clear >>"{calls}"; exit 1; fi\nexit 0\n')
+        py.chmod(0o755)
+
+    args = ["--keep", "--no-system", "--voice", "none"] if script == "install.sh" else ["--mine"]
+    r = pc("pacman", "--yes", *args, script=script, before=python, desktop="Hyprland", extra=extra)
+    assert not calls.exists() and env.is_symlink() and (target / "unfinished").exists(), r.all
+    assert r.returncode != 0 and "link" in r.stderr, r.all
+
+
+@pytest.mark.parametrize("existing", [None, "directory", "partial"])
+def test_keep_rebuilds_only_a_custom_environment_it_created(pc, tmp_path, existing):
+    env = tmp_path / "custom python"
+    if existing:
+        env.mkdir()
+        (env / "keep.txt").write_text("untouched")
+        if existing == "partial":
+            (env / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    def python(root, _):
+        py = root / "usr/bin/python3"
+        py.write_text('''#!/bin/bash
+if [[ $* == *"-m venv --clear"* ]]; then
+    echo clear >>"$CALLS"
+    rm -f "$TERPPILOT_VENV/.terppilot-owned"
+    mkdir -p "$TERPPILOT_VENV/bin"
+    echo "home = /usr/bin" >"$TERPPILOT_VENV/pyvenv.cfg"
+    cp "$0" "$TERPPILOT_VENV/bin/python"
+fi
+exit 0
+''')
+        py.chmod(0o755)
+
+    calls = tmp_path / "calls"
+    extra = {"TERPPILOT_VENV": str(env), "CALLS": str(calls)}
+    args = ["pacman", "--no-system", "--yes", "--keep", "--voice", "none"]
+    r = pc(*args, before=python, desktop="Hyprland", extra=extra)
+    if existing:
+        assert r.returncode != 0 and "TERPPILOT_VENV" in r.stderr and not calls.exists(), r.all
+        r = pc("pacman", "--yes", "--mine", script="remove.sh", extra=extra)
+        assert r.returncode != 0 and (env / "keep.txt").read_text() == "untouched", r.all
+    else:
+        assert r.returncode == 0 and calls.read_text() == "clear\n", r.all
+        (env / "unfinished").touch()
+        r = pc(*args, before=python, desktop="Hyprland", extra=extra)
+        assert r.returncode == 0 and calls.read_text() == "clear\nclear\n", r.all
+        r = pc("pacman", "--yes", script="remove.sh", extra=extra)
+        assert r.returncode == 0 and not env.exists(), r.all
+
+
 def test_somebody_elses_files_stay(tmp_path):
     from terp import login
     os.environ.pop("XDG_CONFIG_HOME", None)
@@ -873,7 +974,46 @@ def test_login_rejects_mixed_owners(linked_login, monkeypatch, mismatch):
     assert dest.read_text() == old
 
 
-def test_update(tmp_path):
+@pytest.mark.parametrize("stage", ["program", "personal"])
+def test_remove_reports_unfinished_cleanup(pc, tmp_path, stage):
+    home = tmp_path / "home with a space"
+    venv = home / ".local/share/terppilot/venv"
+    venv.mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    profile = home / ".config/terppilot"
+    profile.mkdir(parents=True)
+    settings = profile / "settings.json"
+    settings.write_text("{}")
+
+    def denied(_, stand_in):
+        (tmp_path / "bin/rm").unlink()
+        stand_in("rm", 'for path; do [[ $path != "$DENIED" ]] || exit 1; done\nexec /bin/rm "$@"')
+
+    blocked = venv if stage == "program" else profile
+    r = pc("pacman", "--yes", "--mine", script="remove.sh", before=denied, extra={"DENIED": str(blocked)})
+    assert r.returncode != 0 and "Removal did not finish" in r.stderr and "TerpPilot is off" not in r.stdout, r.all
+    assert blocked.exists() and settings.read_text() == "{}"
+    retry = pc("pacman", "--yes", "--mine", script="remove.sh")
+    assert retry.returncode == 0 and not settings.exists() and not venv.exists(), retry.all
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can remove read-only files")
+def test_remove_read_only_menu(pc, tmp_path):
+    menu = tmp_path / "home with a space/.local/share/applications/org.onlyterp.TerpPilot.desktop"
+    menu.parent.mkdir(parents=True)
+    menu.write_text("X-TerpPilot=yes\n")
+    menu.parent.chmod(0o500)
+    try:
+        r = pc("pacman", "--yes", script="remove.sh")
+        assert r.returncode != 0 and menu.exists() and "TerpPilot is off" not in r.stdout, r.all
+    finally:
+        menu.parent.chmod(0o700)
+    retry = pc("pacman", "--yes", script="remove.sh")
+    assert retry.returncode == 0 and not menu.exists(), retry.all
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_update(tmp_path, interrupted):
     """A copy made with git gets what is new, and one with changes of its own is left alone."""
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"]
     env = {**os.environ, "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
@@ -885,7 +1025,7 @@ def test_update(tmp_path):
     shutil.copy(TOP / "update.sh", far / "linux")
     (far / "linux/VERSION").write_text("1.0\n")
     ran = tmp_path / "ran"
-    (far / "linux/install.sh").write_text(f"#!/bin/sh\necho \"$@\" >{ran}\n")
+    (far / "linux/install.sh").write_text(f'#!/bin/sh\necho "$@" >>"{ran}"\ntest ! -f "$HOME/fail"\n')
     (far / "linux/install.sh").chmod(0o755)
     g(far, "init")
     g(far, "add", ".")
@@ -903,8 +1043,39 @@ def test_update(tmp_path):
     r = update()
     assert r.returncode == 1 and "You changed files" in r.stderr and (near / "linux/VERSION").read_text() == "mine\n"
     (near / "linux/VERSION").write_text("1.0\n")
+    fail = tmp_path / "fail"
+    if interrupted:
+        fail.touch()
     r = update()
-    assert r.returncode == 0 and "Something new" in r.stdout and ran.read_text().strip() == "--keep" and (near / "linux/new").exists()
+    assert r.returncode == int(interrupted) and "Something new" in r.stdout and (near / "linux/new").exists()
+    assert ran.read_text().splitlines() == ["--keep"]
+    if interrupted:
+        fail.unlink()
+        (near / "linux/new").write_text("mine")
+        assert update().returncode == 1 and ran.read_text().splitlines() == ["--keep"]
+        (near / "linux/new").write_text("x")
+        r = update()
+        assert r.returncode == 0 and ran.read_text().splitlines() == ["--keep", "--keep"], r.stdout + r.stderr
+    assert "newest version already" in update().stdout and len(ran.read_text().splitlines()) == 1 + interrupted
+    if not interrupted:
+        # An older updater could be killed after the pull and before recording anything in .git.
+        venv = tmp_path / "data/terppilot/venv"
+        env.update(XDG_DATA_HOME=str(tmp_path / "data"), TERPPILOT_VENV="")
+        record = venv / "lib/python3.12/site-packages/terppilot.pth"
+        record.parent.mkdir(parents=True)
+        (venv / "pyvenv.cfg").touch()
+        (venv / "unfinished").touch()
+        link = tmp_path / ".local/bin/terppilot"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(near / "linux/terppilot")
+        record.write_text(f"{far}/linux\n")
+        assert update().returncode == 0 and ran.read_text().splitlines() == ["--keep"]
+        record.write_text(f"{near}/linux\n")
+        r = update()
+        assert r.returncode == 0 and "Retrying unfinished" in r.stdout
+        assert ran.read_text().splitlines() == ["--keep", "--keep"]
+        (venv / "unfinished").unlink()  # The stand-in installer does not clear it.
+        assert "newest version already" in update().stdout and len(ran.read_text().splitlines()) == 2
 
 
 def test_a_word_for_the_running_program_is_not_held_up(tmp_path):
