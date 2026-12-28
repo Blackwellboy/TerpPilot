@@ -49,6 +49,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 
 ### Fixed
 
+- **Saving a text no longer costs you the others.** If another program held the file with your saved texts for a moment, only the new one could be left in it. Now the file stays as it is, and you are told to try again.
 - **A reminder can name a notes app.** The notes are not read for that any more. Try this: "Remind me in ten minutes to check my Obsidian notes."
 - **Linux checks the original window before filling in a form.** If you ask Copilot to find Sam’s number in your contacts and put it in the open form, switching back to the form no longer counts as finishing the job. If the tab or record changes, Copilot stops before typing.
 - **Linux resumes unfinished setup.** If you press Talk or reopen TerpPilot before clicking Done, you return to your place in setup. Click Done, then press Talk to start listening.

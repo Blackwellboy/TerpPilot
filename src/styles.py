@@ -277,6 +277,7 @@ class Kept:
     def __init__(self, path=None, clip=lambda: ""):
         self.path, self.clip, self.lock, self.stamp = path and Path(path), clip, threading.RLock(), None
         self.programs, self.texts, self.wrong, self.rule, self.writing = {}, {}, "", None, dict.fromkeys(WRITING, True)
+        self.behind = False                     # the file is another one by now, and could not be read when it was last looked at
 
     def look(self):
         """As it is now. A slip in the file costs him nothing: what was good before it still counts, and he is told where it is."""
@@ -286,6 +287,7 @@ class Kept:
         except OSError:
             stamp = None
         with self.lock:
+            self.behind = False
             if stamp == self.stamp:
                 return self
             try:
@@ -299,6 +301,7 @@ class Kept:
                 self.writing = {n: writing.get(n) is not False for n in WRITING}
                 self.wrong = f"In dictation.toml I do not understand {', '.join(odd[:3])}" if odd else ""
             except OSError:                     # an editor has it open right now
+                self.behind = True
                 return self
             except ValueError as e:             # tomllib's own mistake is one, and so is a file in another writing
                 self.wrong = f"dictation.toml has a mistake: {e}"[:200]
@@ -307,7 +310,9 @@ class Kept:
 
     def write(self, programs=None, texts=None, writing=None):
         with self.lock:
-            self.look()
+            behind = self.behind                # what is to be written was put together from what was known until then
+            if self.look().behind or behind:    # and without the texts in the file, those would be gone from it
+                raise Trouble("another program holds dictation.toml, so I could not read what is in it and left it as it is. Try it again in a moment")
             if self.wrong:                      # writing it anew would throw away what he wrote there
                 raise Trouble(f"{self.wrong}. Mend that first")
             programs, texts = self.programs if programs is None else programs, self.texts if texts is None else texts

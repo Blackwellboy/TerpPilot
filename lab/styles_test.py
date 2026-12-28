@@ -6,7 +6,7 @@
     TERPPILOT_LAB=styles python lab/aside.py lab/styles_test.py panel      the settings page
 """
 from here import LAB, ROOT, SCRATCH
-import ctypes, ctypes.wintypes, json, os, shutil, sys, tempfile, threading, time
+import ctypes, ctypes.wintypes, json, msvcrt, os, shutil, sys, tempfile, threading, time
 from pathlib import Path
 from types import SimpleNamespace as Fake
 sys.path[:0] = [ROOT, LAB]; sys.stdout.reconfigure(encoding="utf-8")
@@ -204,6 +204,14 @@ def file():
     try: kept.write(texts={}); told = ""
     except pc.Trouble as e: told = str(e)
     held.close(); check("another program holds the file: said, and nothing is lost", ("cannot be written" in told, kept.look().texts, [p.name for p in kept.path.parent.glob("file.toml.*")]), (True, {"my mail": "a"}, []))
+    whole = '[programs]\nslack = "casual"\n[texts]\n"my mail" = "a"\n"my address" = "12 Oak Street"\n'
+    for name, known in ("since the start", ""), ("since he wrote in it himself", '[texts]\n"my mail" = "a"\n'):
+        late = styles.Kept(kept.path); kept.path.write_text(known or whole, "utf-8"); known and late.look(); kept.path.write_text(whole, "utf-8")
+        with open(kept.path, "rb+") as f: msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1 << 20); texts = {**late.look().texts, "my phone": "555"}          # another program lets go of it before it is written
+        try: late.write(texts=texts); told = "written"
+        except pc.Trouble as e: told = str(e)
+        check(f"not read {name}, because another program held it: said, and no saved text is lost", ("another program" in told, kept.path.read_text("utf-8")), (True, whole))
+        late.write(texts={**late.look().texts, "my phone": "555"}); check("  the next time it is written, with the others", (late.programs, list(late.texts)), ({"slack": "casual"}, ["my mail", "my address", "my phone"]))
     kept.write(texts={f"text number {i}": "x" for i in range(styles.MOST)}); check("a full list is found from the first to the last", (kept.filled("Insert text number 0.", {}), kept.filled(f"Insert text number {styles.MOST - 1}.", {})), ("x", "x"))
     kept.path.unlink(); check("the file is gone: so is what was in it", (kept.look().texts, kept.programs, kept.wrong), ({}, {}, ""))
 
