@@ -180,7 +180,9 @@ def test_by_the_clock(text, want):
     ("remind me to call Ana tomorrow at 12 noon", {"at": "12:00", "on": "2026-12-26", "for": "to call Ana"}), ("remind me to call Ana on Sunday at noon", {"at": "12:00", "on": "2026-12-27", "for": "to call Ana"}), ("set an alarm for 12 noon", dict(at="12:00", on="2026-12-26", alarm=True)),
     ("remind me at twelve midnight to sleep", {"at": "00:00", "on": "2026-12-26", "for": "to sleep"}), ("remind me at ten to midnight to sleep", {"at": "23:50", "on": "2026-12-25", "for": "to sleep"}), ("remind me at ten to noon to leave", {"at": "11:50", "on": "2026-12-26", "for": "to leave"}),
     ("remind me to call at half past nine", {"at": "21:30", "for": "to call"}), ("remind me to buy a ticket for Friday at 5", {"at": "17:00", "on": "2026-12-25", "for": "to buy a ticket for Friday"}), ("remind me at 9 to pay rent by Friday", {"at": "21:00", "on": "2026-12-25", "for": "to pay rent by Friday"}),
-    ("remind me to enjoy the sun at 9", {"at": "21:00", "for": "to enjoy the sun"}), ("remind me to plan the week at 9", {"at": "21:00", "for": "to plan the week"})])
+    ("remind me to enjoy the sun at 9", {"at": "21:00", "for": "to enjoy the sun"}), ("remind me to plan the week at 9", {"at": "21:00", "for": "to plan the week"}),
+    ("remind me to pay rent on the first of January at 9", {"at": "09:00", "on": "2027-01-01", "for": "to pay rent"}), ("remind me at 5 to answer the mail from last Friday", {"at": "17:00", "on": "2026-12-25", "for": "to answer the mail from last Friday"}), ("remind me to look at the 2027 budget at 5", {"at": "17:00", "for": "to look at the 2027 budget"}),
+    ("remind me to buy the second sun cream at 5", {"at": "17:00", "for": "to buy the second sun cream"})])
 def test_noon_and_words_that_are_no_day(text, want):
     got = do(text)
     assert got and len(got) == 1 and {k: got[0].get(k) for k in want} == want
@@ -190,7 +192,8 @@ def test_noon_and_words_that_are_no_day(text, want):
     "remind me to pay rent on Feb 3 at 9", "remind me to pay rent on Jan 2nd at 9", "remind me to pay rent on the 3rd of Jan at 9", "remind me at 9 to pay rent on Feb 3", "remind me to pay on 2027-02-03 at 9", "remind me to call Ana on Tue at 9", "set an alarm for Feb 3 at 9",
     "set an alarm at 9 for Feb 3", "remind me to call Ana by Friday at 9", "remind me to call Ana on Christmas day at 9", "remind me to call Ana on Monday the 4th at 9", "remind me to call Ana at the end of the month at 9", "remind me to call Ana on my birthday at 9",
     "remind me to call Ana before Friday at noon", "remind me to call Ana in the mornings at 9", "remind me to call Ana on weeknights at 9", "remind me to pay rent Friday week at noon", "remind me about Black Friday at 9", "remind me to call Ana in two business days at 9",
-    "remind me to call mom at half seven tonight"])
+    "remind me to call mom at half seven tonight", "remind me to pay rent on the first Monday of January at 9", "remind me at 9 to pay rent on the last Friday of the month", "remind me to pay rent on the first Monday at 9", "remind me to pay rent on the first weekday of January at 9", "remind me to pay rent on the 2nd Tue of March at 9",
+    "remind me to call Ana on New Year's Day 2027 at 9", "remind me to call Ana on Christmas 2027 at 9", "set an alarm for Christmas Day 2027 at 7", "remind me to pay rent in March 2027 at 9", "remind me to call Ana on Australia Day at 9", "remind me to call Ana on Weds at 6 pm", "remind me at 9 to call Ana on Weds", "set an alarm for Weds at 7"])
 def test_a_day_that_is_not_understood_is_not_today(text):
     assert do(text) is None
 

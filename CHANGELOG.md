@@ -50,7 +50,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 
 ### Fixed
 
-- **Linux: a reminder no longer rings today because its day was not understood.** "Remind me to pay rent on Feb 3 at 9" rang the same evening, and "wake me tomorrow at 8", said after midnight, a day too late. Such requests now go to your AI model. "Tomorrow at 12 noon" and "ten to noon" need no model.
+- **Linux: a reminder for Feb 3 no longer rings today.** "Remind me to pay rent on Feb 3 at 9" rang the same evening, and "wake me tomorrow at 8", said after midnight, a day too late. Such requests now go to your AI model. "Tomorrow at 12 noon" and "ten to noon" need no model.
 - **One question about what happened while TerpPilot was closed.** Let a watched file finish and a planned request come due while it is closed. On opening it again, the last file's follow-up could come in a separate question.
 - **A search helper that starts late shuts down too.** Start offline, reconnect and quit just as the connection comes back. The helper could stay running after you quit.
 - **Long strings of commands are read faster.** Try saying "Turn it up and turn it up and turn it up" with more steps after it.
