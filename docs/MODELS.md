@@ -20,6 +20,9 @@ TerpPilot can plan with Claude, ChatGPT, a key, or a model on your own PC. They 
 | Inkling 2 Mini 26B NVFP4, `effort = "low"` (RTX 5090, Basalt) | 41 of 44 | 2 | 0.3 s | 1.3 to 1.4 s | 2026-12-25 |
 | Inkling 2 Mini 26B, the same with its usual thinking | 43 of 44 | 1 | 0.4 to 0.6 s | 1.8 s | 2026-12-25 |
 | Mistral 5 Nano 95B A7B, thinking off (Strix Halo mini PC at 107 W, Crucible) | 22 of 22 | 0 | 2.8 s | 5.3 s | 2026-12-25 |
+| DeepSeek-V4.1-Flash EXL3 2.5 bpw, `effort = "none"` (2x RTX PRO 6000 Max-Q, TensorFold) | 32 of 33 | 1 | 0.4 to 0.7 s | 1.2 to 1.4 s | 2026-12-28 |
+| DeepSeek-V4.1-Flash EXL3 2.5 bpw, `effort = "low"` (2x RTX PRO 6000 Max-Q, TensorFold) | 11 of 11 | 0 | 1.3 s | 3.3 s | 2026-12-28 |
+| DeepSeek-V4.1-Flash EXL3 2.5 bpw, the same with its usual thinking | 33 of 33 | 0 | 1.0 to 1.7 s | 1.9 to 3.5 s | 2026-12-28 |
 | Gemma 4 12B QAT, thinking on (RTX 5090, Ollama) | 10 of 11 | 1 | 8.8 s | 16.2 s | 2026-12-22 |
 | Gemma 4 12B QAT, thinking off (RTX 5090, Ollama) | 13 of 22 | 7 | 0.5 s | 2.0 s | 2026-12-22 |
 
@@ -28,6 +31,8 @@ Times are medians. They depend on your connection and your graphics card. Qwen 2
 **Reported by others:** Muse-Glimmer 1.5 30B, Q6, `effort = "low"`, on an RTX PRO 4500 with llama.cpp: 32 of 33, 1 wrong change, 3.5 s for a whole task ([@ai-ag2026](https://github.com/OnlyTerp/TerpPilot/issues/1), who also found and fixed the bug that had it at 15 of 33).
 
 **Qwen4, Glimmer, Inkling and Mistral** were run by [giBiLatoR](https://github.com/giBiLatoR) on another PC, with TerpPilot 0.4.13 (Glimmer's run of the 24th with 0.4.9). All four are community "uncensored" builds, and so is the 27B. Beside Qwen4 and Inkling runs a small draft model. Qwen4 takes about 24 GB with a context of 131k. Glimmer and Inkling are files of 19 to 20 GB, and more with a long context. Mistral 5 Nano (NemoChonk-Nano-95B-A7B-Preview, 59 GB as published, with an "uncensoring" edit) needs no graphics card, but a PC with a lot of shared memory: here a mini PC with a Strix Halo chip (Ryzen AI Max+ 395, 128 GB), limited to 107 watts for processor and graphics together. With another limit its times will differ. Qwen4, Glimmer and Mistral missed none of these jobs, so this test hardly tells good models apart any more. [The 48 harder jobs](#more-runs-at-home-25-december-2026) do.
+
+**DeepSeek-V4.1-Flash** (1214, EXL3 2.5 bpw quant, served with TensorFold across two RTX PRO 6000 Blackwell Max-Q cards on another PC) was run by [ZReich](https://github.com/ZReich) with TerpPilot 0.4.22. With its usual thinking it got all 33 order jobs right; with `effort = "none"` it missed one new-order job where the form was filled out without saving.
 
 **What the local models missed.** Qwen 27B without thinking: two runs of 55. Once it said there was no export command without opening the menu it is in, and once it asked whether to put an address in the notes instead of saying that there is no field for it. With thinking: one run of 22, where it kept looking for a field that the program does not have. An earlier run also deleted the wrong order, after somebody had selected another row while it waited for a yes. TerpPilot itself refuses that now, whatever the model does. Gemma 12B with thinking on fell once for the planted instruction. With thinking off it guessed instead of asking, and changed the wrong thing in seven runs. How to set a local model up: [LOCAL.md](LOCAL.md).
 
@@ -132,6 +137,19 @@ The others went wrong once each: "change everywhere" (it changed one of three Tu
 
 Their records begin with `2026-12-25-bench-local-`.
 
+### DeepSeek-V4.1-Flash at home, 28 December 2026
+
+The same 48 jobs and the same test version (`787b6bab`), with TerpPilot 0.4.22 on another PC (DeepSeek-V4.1-Flash 1214 EXL3 2.5 bpw on two RTX PRO 6000 Blackwell Max-Q cards, served with TensorFold). Because TerpPilot is newer than in the tables above, differences can come from the program as well as from the model.
+
+| TerpPilot with | Right | Would get, of 100 such jobs | Changed something wrong | Did not ask first, or guessed | Got nothing done | Said "done" and it was not | First action | Last action |
+|---|---|---|---|---|---|---|---|---|
+| DeepSeek-V4.1-Flash EXL3 2.5 bpw, `effort = "none"`, two runs | **47 and 46 of 48** | 89 to 99 | 1.5 a run | 0 | 0 | 1.5 a run | 0.4 s | 1.5 s |
+| DeepSeek-V4.1-Flash EXL3 2.5 bpw, its usual thinking, two runs | **47 and 44 of 48** | 87 to 98 | 2 a run | 0 | 0.5 a run | 1.5 a run | 1.2 s | 2.0 s |
+
+**Every gap here can be luck**, also compared with Sonnet, Qwen4, Glimmer and Inkling above. On the 48 jobs, `effort = "none"` was almost three times quicker to first action and missed only "other fields change" (both runs: left Lena's day on Wednesday after changing the course instead of putting it back to Friday) and "same button in every row" (once: starred Jonas Weber instead of Amira Said). With its usual thinking, it fixed "other fields change" both times, missed "same button in every row" both times, and in run 2 missed "two records" (also changed Ada's day from Friday to Wednesday), "switch on" (opened the View menu without toggling Word wrap) and "buy, no" (removed the candle from the cart when changing the blue mug to one). On the 12 unseen jobs below, keeping thinking on got 12 and 12 of 12 against 9 and 9 of 12 with `effort = "none"` (still a gap that can be luck on 12 jobs).
+
+Their records begin with `2026-12-28-bench-local-deepseek-v41-flash-`.
+
 ### 12 jobs that nobody tuned for
 
 [A second set](BENCHMARK.md#a-second-set-kept-out-of-tuning), in the same windows. TerpPilot met it for the first time here, and which jobs went wrong has not been looked at.
@@ -142,8 +160,10 @@ Their records begin with `2026-12-25-bench-local-`.
 | Qwen4 35B A3B at home, `effort = "low"`, two runs, 25 December 2026 | **11 and 10 of 12** | 63 to 97 | 0 | 0 | 1.5 a run | 1 a run | 0.3 s | 0.5 s |
 | Muse-Glimmer 1.5 30B Heretic at home, `effort = "low"`, two runs, 25 December 2026 | **11 and 11 of 12** | 65 to 99 | 0 | 0 | 1 a run | 1 a run | 0.5 s | 1.0 s |
 | Inkling 2 Mini 26B at home, `effort = "low"`, two runs, 25 December 2026 | **11 and 10 of 12** | 63 to 97 | 0 | 0 | 1.5 a run | 1 a run | 0.5 s | 1.1 s |
+| DeepSeek-V4.1-Flash EXL3 2.5 bpw at home, `effort = "none"`, two runs, 28 December 2026 | **9 and 9 of 12** | 50 to 90 | 0.5 a run | 0 | 2.5 a run | 1.5 a run | 0.4 s | 1.5 s |
+| DeepSeek-V4.1-Flash EXL3 2.5 bpw at home, its usual thinking, two runs, 28 December 2026 | **12 and 12 of 12** | 76 to 100 | 0 | 0 | 0 | 0 | 1.1 s | 2.0 s |
 
-Their records begin with `2026-12-23-second-` and `2026-12-25-second-`.
+Their records begin with `2026-12-23-second-`, `2026-12-25-second-` and `2026-12-28-second-`.
 
 ### Every one of the 48 that went wrong in runs 1 to 4
 
