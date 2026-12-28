@@ -50,6 +50,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 
 ### Fixed
 
+- **"Skip them all" means the ones it just asked about.** Asked which of three drafts to skip, you said "Skip them all", and the recipe that waited beside them was gone too. "Skip everything" still clears the whole line.
 - **One question about what happened while TerpPilot was closed.** Let a watched file finish and a planned request come due while it is closed. On opening it again, the last file's follow-up could come in a separate question.
 - **A search helper that starts late shuts down too.** Start offline, reconnect and quit just as the connection comes back. The helper could stay running after you quit.
 - **Long strings of commands are read faster.** Try saying "Turn it up and turn it up and turn it up" with more steps after it.
