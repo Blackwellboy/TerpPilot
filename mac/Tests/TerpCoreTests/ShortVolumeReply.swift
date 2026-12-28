@@ -20,6 +20,11 @@ import Testing
                 let replyResult = await p.run(reply, talk: ["user: Set volume to 40", "assistant: Which volume?"], direct: true)
                 #expect(replyResult?.status == .ask && brain.asked.isEmpty)
                 #expect(s.did.isEmpty && sink.did.isEmpty && desktop.did.isEmpty)
+                let history = ["user: Set volume to 40", "assistant: Which volume?", "user: \(reply)",
+                               "assistant: I stopped. Please say the volume field and a new level."]
+                let retry = await p.run(reply, talk: history, direct: true)
+                #expect(retry?.status == .ask && brain.asked.isEmpty)
+                #expect(s.did.isEmpty && sink.did.isEmpty && desktop.did.isEmpty)
                 let fresh = await p.run("Set system volume to 25", direct: true)
                 #expect(fresh?.status == .done && sink.did == ["pc:volume"] && s.did.isEmpty)
             }

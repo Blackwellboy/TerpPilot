@@ -520,9 +520,15 @@ public final class Pilot: @unchecked Sendable {
         webCreation = nil
         screen = desktop.current(); spoken = goal
         let (pendingVolume, cancelledReply) = lock.withLock {
-            let previous = (volumeQuestion, cancelledVolume)
-            if !guest && !quick { volumeQuestion = nil; cancelledVolume = false }
-            return previous
+            // Repeating a field name still isn't a fresh instruction. Don't
+            // send a second try to a planner that can see the cancelled level.
+            let retry = cancelledVolume && ["voice", "music", "voice volume", "music volume"].contains(Reflexes.plain(goal))
+            let previous = volumeQuestion
+            if !guest && !quick {
+                volumeQuestion = nil
+                if !retry { cancelledVolume = false }
+            }
+            return (previous, retry)
         }
         openedHere = nil
         startedIn = lock.withLock { conversation }
@@ -632,7 +638,7 @@ public final class Pilot: @unchecked Sendable {
         if !guest, !more, fix == nil, Self.followTarget == nil,
            pendingVolume != nil || cancelledReply || goal.localizedCaseInsensitiveContains("volume") {
             let said = Reflexes.plain(goal)
-            if cancelledReply, ["voice", "music", "voice volume", "music volume"].contains(said) {
+            if cancelledReply {
                 return quick ? nil : finish(.ask, "I stopped. Please say the volume field and a new level.")
             }
             // Never let a field named “Stop volume” or “Open Notes volume”
