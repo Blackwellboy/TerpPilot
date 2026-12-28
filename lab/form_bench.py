@@ -332,6 +332,20 @@ def check():
             mind.left[:] = [script([("Language", "Dutch")], settings)]
             fresh = agent.run("Set language to Dutch.", pilot.Window(p, 1, 1))
             say("a new nonnumeric edit after Stop", fresh["status"] == "done" and p.data == now_set(Language="Dutch")(settings().data), fresh)
+    for goal, writes, allowed in (
+        ("Set text size to 16 and line height to 24", [("Text size", "16"), ("Line height", "24")], True),
+        ("Set the voice volume to 40 and the music volume to 30", [("Voice volume", "40"), ("Music volume", "30")], True),
+        ("Set Voice volume to 40 and Music volume to 30", [("Music volume", "40")], False),
+        ("Set volume to 40 and text size to 16", [("Text size", "16"), ("Music volume", "40")], False),
+        ("Set Voice volume to 40 and Music volume to 30", [("Line height", "40")], False),
+    ):
+        p = settings()
+        mind = Told(script(writes, settings))
+        result = pilot.TerpPilot(p, mind, lambda *_: False).run(goal, pilot.Window(p, 1, 1))
+        expect = settings().data
+        if allowed:
+            expect.update(writes)
+        say(f"{goal} -> {writes}", p.data == expect and result["status"] == ("done" if allowed else "ask") and (allowed or not result["steps"]), result)
     # Test the desktop shortcut before any PC action can execute.
     def quick(make, goal):
         page = pilot.Window(make(), 1, 1)
