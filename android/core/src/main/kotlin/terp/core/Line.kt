@@ -130,7 +130,7 @@ data class Line(val key: Template, val args: List<Any> = emptyList()) {
         AND_PAIR("%1\$s and %2\$s", "ss"),
         OR_PAIR("%1\$s or %2\$s", "ss"),
 
-        // Reflex and Words
+        // Reflex, Words, Notes, Routines and Closed
         UNKNOWN_MUSIC_APP("I could not match that music app."),
         TIME_IS("It is %1\$s.", "s"),
         ABOUT_NUMBER("About %1\$s", "s"),
@@ -144,6 +144,17 @@ data class Line(val key: Template, val args: List<Any> = emptyList()) {
         CLARIFY_SAME_APP("Which %1\$s should I open: %2\$s?", "ss"),
         CLARIFY_MULTIPLE_APPS("There is more than one %1\$s app on this phone. Which one should I open?", "s"),
         CLARIFY_VOLUME("Which volume do you mean? Say phone volume for the whole phone."),
+        NO_KEEP_SECRETS("I cannot keep passwords or sign-in codes."),
+        NOTHING_TO_REMEMBER("There is nothing to remember."),
+        NOTES_UNREADABLE("I cannot read your saved notes."),
+        NOTES_LIMIT("I already keep %1\$d notes. Ask me to forget one first.", "d", "I already keep %1\$d note. Ask me to forget one first."),
+        ROUTINE_NEEDS_BOTH("A routine needs a name and a request for each step."),
+        ROUTINE_NAME_TAKEN("That already means something else. Please give the routine another name."),
+        ROUTINES_UNREADABLE("I cannot read your saved routines."),
+        NEED_APP_OR_SITE("I need an app or site name."),
+        STAY_OUT_PASSWORDS("I stay out of passwords and sign-in codes."),
+        PRIVATE_STAY_OUT("That is private, so I stay out of it."),
+        PRIVATE_LIST_BROKEN("I cannot read your private list, so I do not look into any app."),
 
         // Phone keys, directions and settings pages
         KEY_BACK("back"),
@@ -374,7 +385,11 @@ data class Line(val key: Template, val args: List<Any> = emptyList()) {
         ASKED_CHECK_APP_PRESS("Please check in %1\$s and press “%2\$s” there yourself.", "ss"),
         ASKED_CHECK_APP_DO("Please check in %1\$s and do it there yourself.", "s"),
         ASKED_CHECK_HERE_PRESS("Please check in the app and press “%1\$s” there yourself.", "s"),
-        ASKED_CHECK_HERE_DO("Please check in the app and do it there yourself.");
+        ASKED_CHECK_HERE_DO("Please check in the app and do it there yourself."),
+
+        // Brains and servers
+        BRAIN_BAD_ADDRESS("Enter the full server address starting with https:// or http://."),
+        BRAIN_HTTPS_OUTSIDE("Use https for a server outside your own network.");
 
         val resource: String get() = "core_" + name.lowercase(Locale.ROOT)
     }

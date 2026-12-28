@@ -174,4 +174,12 @@ class BothSidesTest {
         assertEquals(listOf("press Send"), press("press Send", "Send", seconds = true).did)
         assertEquals(emptyList<String>(), press("press Send", "Send", seconds = true) { replace(rows.last().copy(label = "To: Tom")) }.did)
     }
+
+    @Test fun `a private name closes the app with or without its marks`() {
+        val closed = Closed(MemoryStore())
+        closed.add(Closed.Shut("елка"))
+        assertNotNull(closed.cover("Ёлка", "org.example.tree", ""))
+        assertNotNull(closed.cover("Browser", "org.example.browser", "Моя Ёлка", browser = true))
+        assertNull(closed.cover("Полка", "org.example.shelf", ""))
+    }
 }

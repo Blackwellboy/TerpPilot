@@ -69,6 +69,12 @@ Say "wait" to pause, "go on" to continue or "stop" to end the request. A correct
 
 If your request only asks something about the screen, such as "What does this button do?", nothing is pressed or changed. "Read the whole page" also lets it scroll.
 
+## What stays private, and what it keeps
+
+You can mark an app or a site as private. If the list can't be read, every app stays closed until the list is repaired or reset. Password managers stay closed even then.
+
+The core can keep notes, named routines and the results of past requests on the phone. History is kept for 30 days unless you choose otherwise, and choosing zero clears it. If an entry has a password or a sign-in code in it that the core recognises, the whole entry is left out.
+
 ## The files
 
 | File in `core/src/main/kotlin/terp/core/` | |
@@ -88,10 +94,12 @@ If your request only asks something about the screen, such as "What does this bu
 | `Answers.kt` | Short answers to its own questions, such as "phone volume" or "number three", in all 21 languages |
 | `Pilot.kt` | Works through a request. Start here for the longer ones |
 | `Later.kt`, `Asks.kt` | What you say while it works, and requests that only ask something |
-| `Describe.kt`, `Secrets.kt` | The screen as a list for the model, what counts as proof, and which words mean a secret |
+| `Describe.kt` | The screen as a list for the model, and what counts as proof |
 | `Prompts.kt`, `Steps.kt` | What the model is told, and reading its steps while it is still writing |
 | `Brain.kt`, `Job.kt` | What a model has to be able to do. How a request can end, and what happens on the way |
-| `Vaults.kt` | Password managers and locked folders |
+| `Vaults.kt`, `Closed.kt` | Password managers and locked folders, your private list, and which words mean a secret |
+| `Notes.kt`, `Store.kt` | Notes, routines and history |
+| `Settings.kt`, `Look.kt` | What you choose, and how the bubble looks and where it sits |
 | `Line.kt` | Every sentence for you has a name and spaces for details, so the app can translate it and leave an app's name alone |
 | `Words.kt`, `Text.kt`, `Trouble.kt` | Finding a button or an app by its name, small helpers, and errors in plain words |
 
@@ -108,7 +116,7 @@ It looks for private words, builds `core` and runs its tests. The first run down
 
 ## What comes next
 
-1. The rest of `core/`, a part at a time: private apps and history, connecting a model, more answers without one, and the conversation itself.
+1. The rest of `core/`, a part at a time: connecting a model, more answers without one, and the conversation itself.
 2. The app itself, once it has proved itself on a real phone.
 
 Google Play doesn't allow an app that plans and acts by itself through Accessibility. So it will be an APK to download here.

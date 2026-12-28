@@ -108,7 +108,7 @@ class Pilot(
     private class LocalReply(val status: Status, val shown: String, val english: String = shown) : Exception()
     private data class Window(val screen: Screen?, val seen: Seen?)
     private fun checkPrivacy(s: Screen) {
-        s.closed?.let { throw Blocked(it) }
+        s.closed?.let { throw s.closedLine(it)?.let(::Blocked) ?: Blocked(it) }
         if (Vaults.credentials(s.url)) throw Blocked(Line(Line.Key.NO_SIGN_IN_PAGE))
     }
 
@@ -190,7 +190,9 @@ class Pilot(
         fun finish(status: Status, line: Line): Outcome {
             if (status == Status.ASK && later.added.isEmpty()) unanswered = Unanswered(line.key, goal, epoch, now())
             val shown = says(line)
-            return finish(status, shown, shown, line.toString())
+            // "I stay out of passwords" is no secret, but what is kept is searched for that word. So it is shown, and goes nowhere else.
+            val own = containsSecret(line.key.english) && line.args.none { containsSecret(it.toString()) }
+            return finish(status, shown, if (own) "" else shown, line.toString()).copy(localOnly = own)
         }
 
         suspend fun start(): Outcome = try {

@@ -127,7 +127,8 @@ internal class Later(private val goal: String) {
         val line = Line(Line.Key.DID_NOT_GET_TO, items)
         leftover = line
         val more = " " + says(line)
-        return outcome.copy(say = (outcome.say + more).trim(), aloud = if (outcome.aloud.isBlank()) "" else outcome.aloud + more)
+        val say = (outcome.say + more).trim()
+        return outcome.copy(say = say, words = say, aloud = if (outcome.aloud.isBlank()) "" else outcome.aloud + more)
     }
 
     /** Everything asked for, for what the user ruled out. "No send it to Tom" rules nothing out. */

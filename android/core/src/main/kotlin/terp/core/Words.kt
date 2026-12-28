@@ -18,6 +18,10 @@ object Words {
 
     fun joined(s: String): String = clean(s).joinToString(" ")
 
+    private val anyMark = Regex("""[\u0300-\u036f]+""")
+    /** Without marks in any script, for what has to stay closed: a private “Ёлка” is meant by “елка” too. */
+    internal fun loosely(s: String): String = Normalizer.normalize(anyMark.replace(Normalizer.normalize(joined(s), NFD), ""), NFC)
+
     private val polite = Regex("""^(?:(?:hey|terp|terppilot|ok|okay|and|so|please) )*(?:can|could|would|will) you\b""")
     private val asks = Regex(
         """\b(?:tell (?:me|us)|what|what's|which|who|who's|when|where|why|how|read|explain|summari[sz]e|sum up|short version|tldr|describe|check|is there|are there|do i|did|let me know|find out|look up|count)\b"""

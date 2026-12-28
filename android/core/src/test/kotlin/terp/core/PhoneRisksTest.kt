@@ -178,4 +178,20 @@ class PhoneRisksTest {
             assertTrue(it, "1500" in it)
         }
     }
+
+    @Test fun `only a damaged private list can be started again`() {
+        val store = MemoryStore()
+        val closed = Closed(store)
+        closed.add(Closed.Shut("Bank", "example.bank"))
+        closed.startAgain()
+        assertEquals(1, closed.all.size)
+        store.write("closed", "12345\n[{\"name\":\"Bank\"}]")
+        assertTrue(closed.damaged)
+        assertNotNull(closed.cover("Notes", "example.notes", ""))
+        closed.startAgain()
+        assertFalse(closed.damaged)
+        assertTrue(closed.all.isEmpty())
+        assertNull(closed.cover("Notes", "example.notes", ""))
+        assertNotNull(closed.cover("Bitwarden", "com.x8bit.bitwarden", ""))
+    }
 }

@@ -240,6 +240,11 @@ class GalaxyRequestsTest {
     }
 
     @Test fun `vault and Secure Folder opens stay with the user even from a planner`() = runBlocking {
+        val closed = Closed(MemoryStore())
+        assertNotNull(closed.cover("Samsung Pass", "com.samsung.android.samsungpass", ""))
+        assertNotNull(closed.cover("Secure Folder", "com.samsung.knox.securefolder", ""))
+        assertNotNull(closed.cover("Private Space", "com.android.privatespace", ""))
+
         val apps = stockGalaxyApps() + listOf(
             AppInfo("1Password", "com.agilebits.onepassword"),
             AppInfo("Bitwarden", "com.x8bit.bitwarden"),

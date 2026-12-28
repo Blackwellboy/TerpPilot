@@ -5,6 +5,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import terp.core.Event.Hold.Action
 import terp.core.Line.Key
+import terp.core.brains.AddressBrain
 
 class LineTest {
     private class StubBrain(vararg val replies: String) : Brain {
@@ -20,6 +21,8 @@ class LineTest {
     }
 
     @Test fun `line formats English, plurals and nested lines while keeping names untranslated`() {
+        assertEquals("I already keep 1 note. Ask me to forget one first.", Line(Key.NOTES_LIMIT, 1).toString())
+        assertEquals("I already keep 200 notes. Ask me to forget one first.", Line(Key.NOTES_LIMIT, 200).toString())
         assertEquals("Replace all 1 character of “Message” with “Hi” in WhatsApp?", Line(Key.GATE_REPLACE_CHARS, 1, "Message", "Hi", "WhatsApp").toString())
         assertEquals("Replace all 12 characters of “Message” with “Hi” in WhatsApp?", Line(Key.GATE_REPLACE_CHARS, 12, "Message", "Hi", "WhatsApp").toString())
         val nested = Line(Key.GATE_PRESS, Line(Key.CONTROL_UNNAMED), Line(Key.PLACE_THIS_APP))
@@ -35,7 +38,7 @@ class LineTest {
         assertEquals("[GATE_PRESS:[QUOTED:Send]|WhatsApp]", tagSays(press))
         assertEquals(listOf(Key.GATE_PRESS, Key.QUOTED), seenKeys)
 
-        assertThrows(IllegalArgumentException::class.java) { Line(Key.GATE_REPLACE_CHARS, "two", "Message", "Hi", "WhatsApp") }
+        assertThrows(IllegalArgumentException::class.java) { Line(Key.NOTES_LIMIT, "two") }
         assertThrows(IllegalArgumentException::class.java) { Line(Key.STOPPED, "extra") }
     }
 
@@ -72,9 +75,29 @@ class LineTest {
             render(l)
         }
 
+        // Reflex, Notes, Closed, Asks, AddressBrain, Asked.byHand
         val move = Reflexes.read("what time is it", null, emptyList()) as Move.Tell
         assertEquals(Key.TIME_IS, move.line!!.key)
         assertTrue(tagged(move.line!!).startsWith("T:TIME_IS("))
+
+        val store = MemoryStore()
+        val notes = Notes(store)
+        val secretErr = assertThrows(Trouble::class.java) { notes.add("my password is 1234") }
+        val secretLine = requireNotNull(secretErr.line)
+        assertEquals(Key.NO_KEEP_SECRETS, secretLine.key)
+        assertEquals("I cannot keep passwords or sign-in codes.", secretErr.message)
+        assertEquals("T:NO_KEEP_SECRETS()", tagged(secretLine))
+
+        val badStore = MemoryStore().apply { write("closed", "{") }
+        val closed = Closed(badStore)
+        val closedErr = assertThrows(Trouble::class.java) { closed.add(Closed.Shut("Bank", "com.bank")) }
+        assertEquals(Key.PRIVATE_LIST_BROKEN, closedErr.line!!.key)
+        assertEquals(Closed.BROKEN_LINE.toString(), closedErr.message)
+        assertEquals(Key.PRIVATE_LIST_BROKEN, Closed.lineOf(Closed.BROKEN_LINE.toString())!!.key)
+
+        val addrLine = AddressBrain.wrongLine("not-a-url")!!
+        assertEquals(Key.BRAIN_BAD_ADDRESS, addrLine.key)
+        assertEquals(AddressBrain.wrong("not-a-url"), addrLine.toString())
 
         val asked = Asked(Asked.Deed.SEND, "Send", Asked.App("WhatsApp", "com.whatsapp"), unknown = setOf(Asked.Part.WHO))
         assertEquals("I cannot see who this goes to. Please check in WhatsApp and press “Send” there yourself.", asked.byHand)
