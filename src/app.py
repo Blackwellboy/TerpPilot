@@ -638,7 +638,10 @@ class Session:
 
     def warm_search(self):
         def warm():
-            setup, was, new = parts.now(), self.searcher, None
+            with self.searching:
+                if self.gone or self.searcher is not None:
+                    return                      # a request got there before this thread started
+            setup, new = parts.now(), None
             try:
                 new = self.search_brain()
             except NoSearch:
@@ -646,8 +649,7 @@ class Session:
             except Exception:                   # it is tried again when it is needed
                 self.log("note", text="Web search couldn't start yet.")
             with self.searching:
-                late = self.gone or self.searcher is not was        # all of this has ended while it was starting, or another one is there by now
-                if parts.NOW is setup and not late:                 # looked at, not read anew: the file may be broken just now
+                if not self.gone and self.searcher is None and parts.NOW is setup:
                     self.searcher = new
                     return
             if new:                             # or he chose another one meanwhile
@@ -4835,16 +4837,20 @@ class Session:
                 raise Halt("stop")
             if self.search_setup()["brain"] != setup["brain"]:
                 raise NoSearch("The model changed before I could search the web. Please ask again.")
-            if self.searcher is None or self.searcher.gone():
+            current = self.searcher
+            if current is None or current.gone():
                 new = None if self.gone else self.search_brain(setup)
                 with self.searching:            # another one may have come meanwhile, from a new connection: that one stays
                     if new and not self.gone and (self.searcher is None or self.searcher.gone()):
                         self.searcher, new = new, None
                 if new:
                     new.close()
-                if self.gone:                   # he quit while the question waited: nothing is started that nobody would close
+            with self.searching:
+                if self.gone:
                     raise Halt("stop")
-            return self.searcher
+                if self.searcher is None:
+                    raise NoSearch("Web search is no longer available. Please ask again.")
+                return self.searcher
         else:
             if self.thinker is None and self.waking:        # still on its way since the start
                 end = time.monotonic() + (300 if parts.now()["thinker"]["use"] == "local" else 60)
@@ -4990,7 +4996,7 @@ class Session:
         pc.player.close()
         self.outside.close()
         with self.searching:                    # one that is just starting sees self.gone and closes itself
-            searcher = self.searcher
+            searcher, self.searcher = self.searcher, None
         for b in (self.terppilot.brain, self.thinker, searcher):
             if b:
                 b.kill()

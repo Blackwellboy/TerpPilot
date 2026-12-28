@@ -148,8 +148,52 @@ def comes():
     s.limited.nudge.set(); until(lambda: not s.limited, 10); until(lambda: s.thinker, 10); r = ask(s, "set a timer for ten minutes and write a poem about it"); check("and then all of it", r[0] in ("done", "answer"), r); s.close(); net.off(); setup(); s = session(); n = len(s.timers.list); r = ask(s, "set a timer for ten minutes and write a poem about trains"); check("half of a request is a short command: he is not told that all is done", r[0] == "error" and "cannot reach" in r[1], (r, len(s.timers.list) - n)); net.on(); until(lambda: not s.limited, 10); until(lambda: s.thinker, 10); return s
 
 
+def delayed_search():
+    """A request can get there between assigning the warm-up thread and starting it."""
+    from unittest.mock import patch
+    s = object.__new__(app.Session)
+    setup = {"brain": {"use": "claude", "plan_only": True}}
+    s.search_setup = lambda: setup
+    s.terppilot = Fake(halted=False, gone=lambda: False)
+    s.searcher, s.gone = None, False
+    made, closed, requests = [], [], []
+
+    def make(*args):
+        helper = Fake(gone=lambda: False, close=lambda: closed.append(helper))
+        made.append(helper)
+        return helper
+
+    class Worker:
+        def __init__(self, target, daemon):
+            self.target = target
+
+        def is_alive(self):
+            return False
+
+        def start(self):
+            if self is s.warming:
+                requests.append(s.mind_for("web"))
+                self.target()
+
+    s.search_brain = make
+    with patch.object(app, "threading", Fake(Thread=Worker)), patch.object(app, "parts", Fake(now=lambda: setup, NOW=setup)):
+        s.warm_search()
+        check("a delayed warm-up leaves the request's helper alone", len(made) == 1 and requests[0] is s.searcher and not closed)
+        def quit_during_check():
+            s.gone = True
+            return False
+        s.searcher.gone = quit_during_check
+        try:
+            s.mind_for("web")
+        except app.Halt:
+            pass
+        else:
+            check("a request cannot take the helper after quit", False)
+
+
 def race():
     """What is just being started when something else happens may not stay alive with nobody who knows it."""
+    delayed_search()
     net.off(); setup(); s = session(); go, waiting, new, search = threading.Event(), [], s.new_thinker, s.search_brain
     def held(role, make):
         b = make(); waiting.append((role, threading.current_thread())); go.wait(20); return b
