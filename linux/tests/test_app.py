@@ -1521,7 +1521,7 @@ def test_revised_voice_target_runs_only_on_the_final(verb):
                                   later=lambda *args: None, remember=lambda *args: None))
     a.phase, a.open = "listening", True
     a._do = lambda fn, *args: fn(*args)
-    voice = SimpleNamespace(tongue=SimpleNamespace(waiting=False), held=False, stop_at=0, wary=False,
+    voice = SimpleNamespace(tongue=SimpleNamespace(waiting=False), held=False, stop_at=0, wary=False, doubt=None,
                             settings={}, _own=lambda: "", tell={"captured": a.captured},
                             _send=lambda kind, *args: getattr(a, kind)(*args), _over=lambda: None)
     onset = time.monotonic()
