@@ -664,6 +664,24 @@ def checkbox_identity():
     check("duplicate labels cannot follow a changing index", form("Mail", duplicate=True) is None)
     check("the account above a stable section still matters",
           form("Account A", "Mail") != form("Account B", "Mail"))
+    def page_form(account=(1, 2), box=(1, 3), ticked=False):
+        # A new UI Automation wrapper for each row on every read.
+        w.rows = {i: dict(row, id=i, web=True, el=Fake(GetCachedPropertyValue=lambda prop, key=key: key))
+                  for i, (row, key) in enumerate([
+                      (dict(role="ComboBox", label="Account", value="Home"), account),
+                      (dict(role="CheckBox", label="Send me a receipt", selected=ticked), box)])}
+        return pilot.checkbox_form(w, 1)
+
+    first = page_form()
+    page_form()
+    check("the same page controls survive a fresh read", first and pilot.same_checkbox_form(w, 1, first, {}))
+    check("a replacement checkbox blocks the press", first != page_form(box=(1, 4)))
+    check("a replacement account selector blocks the press", first != page_form(account=(1, 5)))
+    check("the same checkbox changed state", first != page_form(ticked=True))
+    check("an unidentified page control cannot authorize a press", page_form(box=()) is None)
+    check("a missing account identity cannot authorize a press", page_form(account=None) is None)
+    w.rows[0]["el"] = None
+    check("an unreadable page control blocks the press", pilot.checkbox_form(w, 1) is None)
     form("Mail")
     w.rows[0] = dict(role="ComboBox", label="Account", value="Alice")
     before = pilot.checkbox_form(w, 1)

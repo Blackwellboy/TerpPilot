@@ -980,6 +980,16 @@ def checkbox_form(window, index, *, planned=None, pressed=None, previous=None):
         item.pop("element_index", None)
         item.pop("element_token", None)
         item.pop("focused", None)
+        if "el" in item:
+            # Page.read gets fresh COM wrappers. Compare the cached UI
+            # Automation identity of each control, as page.rows_of does.
+            from page import RUNTIME
+            try:
+                item["el"] = tuple(r["el"].GetCachedPropertyValue(RUNTIME) or ())
+            except (AttributeError, TypeError, ValueError, OSError, knobs.COMError):
+                return
+            if not item["el"]:
+                return
         if i == pressed and (i != index or pending == (window.snapshot, i)) and r["role"] == "CheckBox" and type(r.get("selected")) is bool:
             item["selected"] = not r["selected"]
             if r.get("value") == str(r["selected"]):
