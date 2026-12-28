@@ -1344,6 +1344,7 @@ def test_queued_voice_approval_requires_the_same_capture(monkeypatch, change):
     monkeypatch.setattr(models, "have", lambda name: False)
     voice = talk.Talk.__new__(talk.Talk)  # no audio or event threads
     voice.wary = False
+    voice.doubt = None
     voice.live, voice.closed, voice.held, voice.paused, voice.muted = True, False, False, False, False
     voice.capture_done, voice.capture_cutoff, voice.answers, voice.stop_at = False, 0., 0, 0.
     voice.trouble = voice.shown = voice.doing = ""
