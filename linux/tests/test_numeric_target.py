@@ -5,6 +5,14 @@ from fake import FakeScreen, FakeServices, row
 from test_pilot import DONE, SET, make
 
 
+@pytest.mark.parametrize("goal", ["Set Music volume to 24", "Put 24 in Music volume"])
+def test_an_old_amount_cannot_replace_a_fresh_number(goal):
+    s = FakeScreen([row(1, "field", "Music volume", "7")])
+    p, _ = make(s, [SET(1, "40"), DONE({"id": 1, "value": "40"})])
+    out = p.run(goal, talk=["user: Set volume to 40", "terp: Which volume?"])
+    assert not s.did and out.status == "ask"
+
+
 @pytest.mark.parametrize("values,allowed", [(("40", "20"), True), (("20", "40"), False)])
 def test_paired_numeric_values_stay_with_their_fields(values, allowed):
     s = FakeScreen([row(1, "field", "Music volume", "7"), row(2, "field", "Voice volume", "8")])

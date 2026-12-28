@@ -1739,7 +1739,7 @@ class Pilot:
         def matches(box):
             if edits:
                 return fields.matches_edits(s, box, edits, str(step[need]))
-            return fields.matches_number(s, box, number, self._number_reply)
+            return fields.matches_number(s, box, number, self._number_reply, str(step[need]))
 
         if number or edits:
             if self._number_epoch != self._open_epoch:
