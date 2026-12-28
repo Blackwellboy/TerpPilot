@@ -682,6 +682,18 @@ def checkbox_identity():
     check("a missing account identity cannot authorize a press", page_form(account=None) is None)
     w.rows[0]["el"] = None
     check("an unreadable page control blocks the press", pilot.checkbox_form(w, 1) is None)
+    page_form()
+    w.body = [dict(role="Text", label="Account North"), w.rows[0], w.rows[1]]
+    first = pilot.checkbox_form(w, 1)
+    check("the same page heading still identifies this form", first and pilot.same_checkbox_form(w, 1, first, {}))
+    w.body[0]["label"] = "Account South"
+    check("a different account heading blocks the press", not pilot.same_checkbox_form(w, 1, first, {}))
+    w.body[0]["label"] = "Account North"
+    w.body.append(dict(w.rows[1], label="Another box"))
+    check("two browser controls sharing one row id are ambiguous", pilot.checkbox_form(w, 1) is None)
+    del w.body
+    del w.rows[0]["el"]
+    check("a web control without a wrapper has no verified identity", pilot.checkbox_form(w, 1) is None)
     form("Mail")
     w.rows[0] = dict(role="ComboBox", label="Account", value="Alice")
     before = pilot.checkbox_form(w, 1)

@@ -980,12 +980,12 @@ def checkbox_form(window, index, *, planned=None, pressed=None, previous=None):
         item.pop("element_index", None)
         item.pop("element_token", None)
         item.pop("focused", None)
-        if "el" in item:
+        if r.get("web") or "el" in item:
             # Page.read gets fresh COM wrappers. Compare the cached UI
             # Automation identity of each control, as page.rows_of does.
             from page import RUNTIME
             try:
-                item["el"] = tuple(r["el"].GetCachedPropertyValue(RUNTIME) or ())
+                item["el"] = tuple(r.get("el").GetCachedPropertyValue(RUNTIME) or ())
             except (AttributeError, TypeError, ValueError, OSError, knobs.COMError):
                 return
             if not item["el"]:
@@ -1015,6 +1015,19 @@ def checkbox_form(window, index, *, planned=None, pressed=None, previous=None):
                 return
             item["parent_index"] = positions[parent]
         form.append(item)
+    if row.get("web"):
+        # Page.rows omits static text and indexes controls by id. Keep the
+        # headings leading to this control, and reject a collapsed duplicate.
+        headings, seen = [], set()
+        for part in getattr(window, "body", ()):
+            if part["role"] == "Text":
+                if index not in seen:
+                    headings.append((len(seen), part.get("label"), part.get("value")))
+            elif part["id"] in seen:
+                return
+            else:
+                seen.add(part["id"])
+        form[positions[index]]["page_headings"] = tuple(headings)
     return window.title, positions[index], form
 
 
