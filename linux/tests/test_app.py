@@ -2374,8 +2374,26 @@ def test_starting_at_login(terp, face, tmp_path, monkeypatch):
     assert not login.file().exists() and not face.names.get("login")
 
 
+def test_routine_editor_rejects_a_replacement(terp, face):
+    assert face.do("routine_save", name="sketch", goals=["open Paint"], old="") == ""
+    original, = face.look("routine_edits")
+    assert face.do("routine_remove", name="sketch", original=original) == ""
+    assert face.do("routine_save", name="sketch", goals=["open Paint"], old="") == ""
+    replacement, = face.look("routine_edits")
+    assert replacement["id"] != original["id"]
+    assert "changed" in face.do("routine_save", name="drawing", goals=["open Editor"], old="sketch", original=original)
+    assert "changed" in face.do("routine_remove", name="sketch", original=original)
+    assert face.look("routine_edits") == [replacement]
+    assert face.do("routine_save", name="drawing", goals=["open Editor"], old="sketch", original=replacement) == ""
+    assert face.look("routines") == [dict(name="drawing", goals=["open Editor"])]
+
+
 def test_what_the_window_can_do(terp, face):
     assert face.do("routine_save", name="stream mode", goals=["open OBS"], old="") == "" and face.look("routines") == [dict(name="stream mode", goals=["open OBS"])]
+    assert face.do("routine_save", name="work", goals=["open Slack"], old="") == ""
+    for old in ("work", ""):
+        assert face.do("routine_save", name="Stream mode", goals=["open Slack"], old=old) == 'There is already a routine "stream mode". This one needs another name.'
+    assert face.look("routines") == [dict(name="stream mode", goals=["open OBS"]), dict(name="work", goals=["open Slack"])]
     assert face.do("private_add", name="Chase") == "" and face.look("private")
     assert face.do("private_remove", name="Chase") == "" and not face.look("private")
     assert face.do("nonsense") and face.do("routine_remove", name="no such").endswith(".")

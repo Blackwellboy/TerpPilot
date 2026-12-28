@@ -179,6 +179,9 @@ class Face:
             return app.history()
         if what == "routines":
             return [dict(name=r.name, goals=list(r.goals)) for r in sv.routines.all()]
+        if what == "routine_edits":
+            # The name alone may belong to a different routine by Save or Delete.
+            return [dict(id=r.id, name=r.name, goals=list(r.goals)) for r in sv.routines.all()]
         if what == "notes":
             return [str(getattr(n, "text", n)) for n in sv.notes.all()]
         if what == "private":
@@ -298,10 +301,10 @@ class Face:
         elif what == "history_clear":
             app.clear_history()
         elif what == "routine_save":
-            sv.routines.add(m["name"], m["goals"], old=m.get("old") or None)
+            sv.routines.add(m["name"], m["goals"], old=m.get("old") or "", original=m.get("original"))
             app.refresh()
         elif what == "routine_remove":
-            sv.routines.drop(m["name"])
+            sv.routines.drop(m["name"], original=m.get("original"))
             app.refresh()
         elif what == "note_remove":
             sv.notes.remove(m["text"])

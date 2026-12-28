@@ -5708,6 +5708,16 @@ class TerpPilot:
                 up = lambda: any(t["selected"] and t["id"] == tab["id"] for t in page.glance().tabs)
                 if not until(up, 1) and (page.select(tab) or not until(up, 2)):         # the row moved under the press, see tab() in desktop.py
                     raise Stop("that tab did not come up")
+
+        def check_site(address, refresh=False):
+            """A tab's title can lag behind its address. Never type in or replace another Google or YouTube service."""
+            host = (urlsplit(address or "").hostname or "").removeprefix("www.")
+            if host in ("google.com", "youtube.com") or host.endswith((".google.com", ".youtube.com")):
+                if refresh:
+                    page.steady()
+                    self.check()
+                if (urlsplit(page.url or "").hostname or "").removeprefix("www.") != host:
+                    raise Stop("that tab is on a different site now, so I left it alone")
         try:
             if kind == "erase":
                 if not self.draft or self.draft[0] != page.at["window_id"] or not hasattr(page, "tap"):
@@ -5831,6 +5841,7 @@ class TerpPilot:
                     self.check()
                     still, before = staying(page), (page.steady().links(), page.which())
                     still()
+                    check_site(address)
                     visits(page, address, still) or page.arrived(before)
                 else:
                     self.window = desktop.go(address, False, page if getattr(page, "tabs", None) else None)
@@ -5842,12 +5853,15 @@ class TerpPilot:
                 self.check()
                 self.emit("doing", step=step, name=name)
                 still = staying(page)
+                if box:
+                    check_site(address)
                 took = bool(box) and page.seek(box, what)
                 self.first = self.first or spent()
                 if not (took and until(found, 2.5)):
                     if not address:
                         raise Stop("the search box did not react")
                     still()
+                    check_site(address, refresh=bool(box))
                     same = visits(page, address, still)
                 same or page.arrived(before)
             if known:

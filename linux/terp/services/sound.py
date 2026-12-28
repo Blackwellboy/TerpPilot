@@ -257,6 +257,40 @@ def fits(said: str, name: str, more: str = "") -> int:
     return points
 
 
+def for_app(said: str, items: list, identity) -> list:
+    """Prefer the display name, then the program ID, then a complete short name.
+    Device matching drops words like 'audio' and accepts substrings. Those can
+    distinguish two apps, as in 'Ripple Audio' and 'Ripple Video'."""
+    tokens = lambda s: re.findall(r"\w+|[+#]", s.casefold().replace("_", " "))
+    want = tokens(said)
+    if not want:
+        return []
+
+    def rank(item):
+        label = tokens(item.app)
+        if label == want:
+            return 3
+        # A generic ID such as org.example.music cannot make YouTube Music
+        # a replacement for an absent Music. Keep "media player" for VLC.
+        if label[-len(want):] == want:
+            return int(want in (["media", "player"], ["video", "player"], ["music", "player"]))
+        program = identity(item).casefold().removesuffix(".desktop")
+        if want in (tokens(program), tokens(program.rsplit(".", 1)[-1])):
+            return 2
+        # Allow short forms for a generic descriptor, not a different edition.
+        rest = " ".join(label[len(want):])
+        return int(label[:len(want)] == want and rest in (
+            "media player", "music player", "video player", "player", "music", "browser", "web browser"))
+
+    rated = [(rank(item), item) for item in items]
+    top = max((r for r, _ in rated), default=0)
+    hits = [item for r, item in rated if r and r == top]
+    programs = {identity(item).casefold().removesuffix(".desktop") for item in hits if identity(item)}
+    if len(programs) > 1 or top < 3 and len({tuple(tokens(item.app)) for item in hits}) > 1:
+        raise Trouble(f"More than one app matches {flat(said)[:40]}. Which one do you mean?")
+    return hits
+
+
 class Sound:
     """The questions that the acts ask. Everything is read back."""
     def __init__(self):
@@ -385,9 +419,7 @@ class Sound:
         all = [s for s in self.back.streams() if s.pid != me and "terppilot" not in s.app.lower() and not (s.pid in mine and s.binary in VOICES) and not (not s.pid and s.app in VOICES)]
         if not app:
             return all
-        rated = [(max(fits(app, s.app, s.binary), fits(app, s.binary)), s) for s in all]
-        top = max((r for r, _ in rated), default=0)
-        return [s for r, s in rated if r and r == top]
+        return for_app(app, all, lambda s: s.binary)
 
 
 VOICES = ("paplay", "pacat", "pw-play", "pw-cat", "aplay", "espeak-ng", "espeak", "piper", "ffplay", "canberra-gtk-play")

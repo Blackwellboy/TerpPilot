@@ -83,7 +83,7 @@ def tube():
 
 def do(text, screen="form", **context):
     s = {"form": form, "web": web, "tube": tube, "none": lambda: None}[screen]() if isinstance(screen, str) else screen
-    got = reflex.match(text, s, Desk(), dict(context, now=NOW))
+    got = reflex.match(text, s, Desk(), dict(dict(now=NOW), **context))
     assert got is None or got and all(isinstance(x, Step) for x in got)
     return got
 
@@ -142,13 +142,23 @@ PAGES = [("go back", "back"), ("back", "back"), ("forward", "forward"), ("refres
 VIDEO = [("skip ahead 30 seconds", "film 30"), ("go back a minute", "film -60"), ("rewind", "film -10"), ("jump to 2:30", "film 150"), ("start it over", "film 0"), ("skip the ad", "film ad"), ("skip", "film any"), ("fast forward two minutes", "film 120"), ("skip ahead an hour and a half", "film 5400"), ("go to the 5 minute mark", "film 300")]
 TIMERS = [("Set a timer for 8 seconds for the pasta.", "timer 8 pasta"), ("Set a ten minute timer.", "timer 600"), ("set a 10-minute timer for the chicken", "timer 600 chicken"), ("start a pasta timer for ten minutes", "timer 600 pasta"), ("timer for half an hour", "timer 1800"), ("set a timer for an hour and a half", "timer 5400"),
           ("set a timer for 1 minute and 30 seconds", "timer 90"), ("remind me in ten minutes to call Mom", "timer 600 to call Mom"), ("remind me to check the oven in 5 minutes", "timer 300 to check the oven"), ("Can you set a timer for a minute?", "timer 60"), ("5 minute timer", "timer 300"), ("set a timer for two and a half hours", "timer 9000"),
-          ("remind me in an hour about the laundry", "timer 3600 laundry"), ("remind me in an hour and a half to stretch", "timer 5400 to stretch"), ("set a timer for five no wait ten minutes", "timer 600"), ("cancel the timer", "timer timer"), ("cancel the pasta timer", "timer pasta"), ("stop my alarm", "timer alarm"),
-          ("cancel all alarms", "timer all alarms"), ("how long is left on the timer?", "timer True"), ("snooze", "timer 10"), ("snooze for five minutes", "timer 5"), ("in twenty minutes remind me to take the pizza out", "timer 1200 to take the pizza out")]
+          ("remind me in an hour about the laundry", "timer 3600 laundry"), ("remind me in an hour and a half to stretch", "timer 5400 to stretch"), ("set a timer for five no wait ten minutes", "timer 600"), ("cancel the timer", "timer timer"), ("cancel the pasta timer", "timer pasta timer"), ("cancel the kitchen alarm", "timer kitchen alarm"), ("stop my alarm", "timer alarm"),
+          ("cancel my 7 am alarm", "timer 7 am alarm"), ("cancel my 7am alarm", "timer 7am alarm"), ("cancel my alarm for 1", "timer 1 alarm"), ("cancel the one reminder", "timer one reminder"), ("turn off the alarm for 7:30", "timer 7:30 alarm"), ("cancel the ten minute timer", "timer ten minute timer"), ("cancel my morning alarm", "timer morning alarm"), ("cancel the last timer", "timer timer"), ("cancel all alarms", "timer all alarms"), ("how long is left on the timer?", "timer True"), ("snooze", "timer 10"), ("snooze for five minutes", "timer 5"), ("in twenty minutes remind me to take the pizza out", "timer 1200 to take the pizza out")]
 
 
 @pytest.mark.parametrize("text,want", [*SOUND, *SYSTEM, *WINDOWS, *APPS_, *PRESS, *SCROLL])
 def test_does(text, want):
     assert short(do(text)) == want
+
+
+@pytest.mark.parametrize("text,want", [
+    ("volume up 10", dict(act="louder", by=10)), ("turn the volume up ten percent", dict(act="louder", by=10)), ("volume down 20", dict(act="quieter", by=20)), ("turn the volume down by 40", dict(act="quieter", by=40)), ("turn my laptop's volume down five points", dict(act="quieter", by=5)),
+    ("brightness up 20", dict(act="brighter", by=20)), ("turn the screen brightness down by ten percent", dict(act="darker", by=10)), ("volume up to 10", dict(act="volume", to=10)), ("turn the volume down to 20 percent", dict(act="volume", to=20)), ("volume 10", dict(act="volume", to=10)),
+    ("volume up max", dict(act="volume", to=100)), ("brightness down to 20", dict(act="brightness", to=20)), ("volume down half", dict(act="volume", to=50)), ("volume up seventy", None), ("turn the volume down at 10", None), ("brightness up 60", None),
+    ("turn it up at eight", None), ("turn the music down at nine", None), ("turn the volume down at twenty one", None), ("turn the brightness up at twenty two", None), ("turn it down at 8 percent", dict(act="volume", to=8)), ("turn it down at thirty", dict(act="volume", to=30)), ("turn the volume up at fifty", dict(act="volume", to=50)),
+    ("turn it down to eight", dict(act="volume", to=8)), ("set the volume at eight", dict(act="volume", to=8))])
+def test_so_much_louder_is_not_that_loud(text, want):
+    assert do(text) == (want and [dict(do="pc", **want)])
 
 
 @pytest.mark.parametrize("text,want", PAGES)
@@ -176,6 +186,28 @@ def test_by_the_clock(text, want):
     assert got and len(got) == 1 and got[0]["do"] == "timer" and {k: got[0].get(k) for k in want} == want
 
 
+@pytest.mark.parametrize("text,want", [
+    ("remind me to call Ana tomorrow at 12 noon", {"at": "12:00", "on": "2026-12-26", "for": "to call Ana"}), ("remind me to call Ana on Sunday at noon", {"at": "12:00", "on": "2026-12-27", "for": "to call Ana"}), ("set an alarm for 12 noon", dict(at="12:00", on="2026-12-26", alarm=True)),
+    ("remind me at twelve midnight to sleep", {"at": "00:00", "on": "2026-12-26", "for": "to sleep"}), ("remind me at ten to midnight to sleep", {"at": "23:50", "on": "2026-12-25", "for": "to sleep"}), ("remind me at ten to noon to leave", {"at": "11:50", "on": "2026-12-26", "for": "to leave"}),
+    ("remind me to call at half past nine", {"at": "21:30", "for": "to call"}), ("remind me to buy a ticket for Friday at 5", {"at": "17:00", "on": "2026-12-25", "for": "to buy a ticket for Friday"}), ("remind me at 9 to pay rent by Friday", {"at": "21:00", "on": "2026-12-25", "for": "to pay rent by Friday"}),
+    ("remind me to enjoy the sun at 9", {"at": "21:00", "for": "to enjoy the sun"}), ("remind me to plan the week at 9", {"at": "21:00", "for": "to plan the week"}),
+    ("remind me to pay rent on the first of January at 9", {"at": "09:00", "on": "2027-01-01", "for": "to pay rent"}), ("remind me at 5 to answer the mail from last Friday", {"at": "17:00", "on": "2026-12-25", "for": "to answer the mail from last Friday"}), ("remind me to look at the 2027 budget at 5", {"at": "17:00", "for": "to look at the 2027 budget"}),
+    ("remind me to buy the second sun cream at 5", {"at": "17:00", "for": "to buy the second sun cream"})])
+def test_noon_and_words_that_are_no_day(text, want):
+    got = do(text)
+    assert got and len(got) == 1 and {k: got[0].get(k) for k in want} == want
+
+
+@pytest.mark.parametrize("text", [
+    "remind me to pay rent on Feb 3 at 9", "remind me to pay rent on Jan 2nd at 9", "remind me to pay rent on the 3rd of Jan at 9", "remind me at 9 to pay rent on Feb 3", "remind me to pay on 2027-02-03 at 9", "remind me to call Ana on Tue at 9", "set an alarm for Feb 3 at 9",
+    "set an alarm at 9 for Feb 3", "remind me to call Ana by Friday at 9", "remind me to call Ana on Christmas day at 9", "remind me to call Ana on Monday the 4th at 9", "remind me to call Ana at the end of the month at 9", "remind me to call Ana on my birthday at 9",
+    "remind me to call Ana before Friday at noon", "remind me to call Ana in the mornings at 9", "remind me to call Ana on weeknights at 9", "remind me to pay rent Friday week at noon", "remind me about Black Friday at 9", "remind me to call Ana in two business days at 9",
+    "remind me to call mom at half seven tonight", "remind me to pay rent on the first Monday of January at 9", "remind me at 9 to pay rent on the last Friday of the month", "remind me to pay rent on the first Monday at 9", "remind me to pay rent on the first weekday of January at 9", "remind me to pay rent on the 2nd Tue of March at 9",
+    "remind me to call Ana on New Year's Day 2027 at 9", "remind me to call Ana on Christmas 2027 at 9", "set an alarm for Christmas Day 2027 at 7", "remind me to pay rent in March 2027 at 9", "remind me to call Ana on Australia Day at 9", "remind me to call Ana on Weds at 6 pm", "remind me at 9 to call Ana on Weds", "set an alarm for Weds at 7"])
+def test_a_day_that_is_not_understood_is_not_today(text):
+    assert do(text) is None
+
+
 @pytest.mark.parametrize("text,want", [("undo", "undo"), ("undo that", "undo"), ("put it back", "undo"), ("take that back", "undo"), ("undo the last three", "undo 3"), ("undo everything", "undo True"), ("erase what you wrote", "erase"), ("scratch that", "erase"), ("clear the marks", "unmark")])
 def test_taking_back(text, want):
     assert short(do(text)) == want
@@ -192,6 +224,51 @@ def test_writes(text, want):
                                   "type and"])
 def test_writes_nothing_by_itself(text):
     assert do(text, form(cursor=1)) is None
+
+
+@pytest.mark.parametrize("text", [
+    "remind me every day at 9 for ten days to take my pills", "remind me every day at 9 to take my pills for ten days", "remind me every day at 9 to water the plants until Friday", "remind me every weekday at 8 to stretch except Friday", "remind me every day at 9 to take my pills starting tomorrow",
+    "remind me every Monday at 9 to pay for three weeks", "set a daily alarm for 7 for two weeks", "remind me every 2 hours for 30 minutes to stretch", "remind me every 20 minutes to stretch for 2 hours", "remind me every 30 minutes to stretch for an hour and a half", "remind me every hour to stretch for the rest of the day",
+    "remind me every hour to drink water today", "remind me every 30 minutes to stretch until 5", "remind me every 10 minutes to check the oven three times",
+    "remind me every day at 9 to water the plants for a couple of days", "remind me every day at 9 for a couple of weeks to water the plants", "remind me every day at 9 to water the plants for a fortnight", "set an alarm every day at 7 for a fortnight", "remind me every day at 9 to water the plants for 48 hours",
+    "remind me every day at 9 for forty eight hours to water the plants", "wake me every day at 7 for 72 hrs", "remind me every day at 9 to water the plants for up to ten days", "remind me every day at 9 to water the plants for one or two weeks", "remind me every day at 9 to water the plants through the end of the month",
+    "remind me every 20 minutes to stretch for 2 hrs", "remind me every 20 minutes for 2hrs to stretch", "remind me every 20 minutes to stretch for 1.5 hours", "remind me every 20 minutes to stretch for 2 or 3 hours"])
+def test_what_has_an_end_does_not_come_back_for_ever(text):
+    assert do(text) is None
+
+
+@pytest.mark.parametrize("text", [
+    "remind me every day at 7 to work out for 30 minutes", "remind me every day at 9 to take my pill once", "remind me every night at 11 to lock up for the night", "remind me every weekday at 9 to check the calendar for today's meetings", "remind me every evening at 8 to plan for tomorrow",
+    "remind me every hour to drink water", "remind me every 30 minutes to drink a glass of water", "set an alarm every weekday at 7 for work", "remind me every day at 8 for my pills",
+    "remind me every day at 7 to work out for 2 hrs", "remind me every day at 7 to work out for a couple of hours", "remind me every day at 9 to check the 48 hour forecast", "remind me every Monday at 8 for garbage pickup day", "remind me every Friday at 5 to thank a couple of people", "remind me every Friday at 5 to plan the week"])
+def test_what_has_no_end_comes_back(text):
+    got = do(text)
+    assert got and len(got) == 1 and (got[0].get("days") or got[0].get("every"))
+
+
+@pytest.mark.parametrize("text", [
+    "remind me every day at 9 to take my pills for a couple of weeks",
+    "remind me every day at 9 to take my pills for a fortnight",
+    "remind me every day at 9 to take my pills for 3 occurrences",
+    "remind me every day at 9 to take my pills for 48 hours",
+    "remind me every day at 9 to take my pills through December 30",
+    "remind me every day at 9 to water the garden through Jan 10",
+    "remind me every 20 minutes to stretch for 2 hrs",
+    "remind me every 20 minutes to stretch for two more hours",
+    "remind me every 20 minutes to stretch for 3 more mins",
+    "set a daily alarm for 7 for a couple of weeks",
+])
+def test_no_unending_replacement_for_a_finite_series(text):
+    assert do(text) is None
+
+
+@pytest.mark.parametrize("text", [
+    "remind me every day at 7 to cycle for two hours",
+    "remind me every day at 9 to do the crossword for twenty minutes",
+    "remind me every day at 9 to look through my notes",
+])
+def test_activity_length_is_not_the_end_of_the_schedule(text):
+    assert do(text)[0]["days"] == list(range(7))
 
 
 @pytest.mark.parametrize("cursor", [None, 2, 12])
@@ -552,6 +629,10 @@ wake me at 25
 set an alarm
 cancel the meeting
 cancel my flight
+turn off tomorrow's alarm
+cancel alarm at 7 am
+cancel the alarm for tomorrow
+cancel the next alarm
 stop the timer in ten minutes
 alarm clock history
 move it to the right
@@ -815,10 +896,14 @@ def test_pick_goes_through_match():
 
 
 @pytest.mark.parametrize("said,last,want", [
-    ("no wait, make that four", "set a timer for three minutes", "timer timer | timer 240"), ("make that ten minutes", "set a timer for five minutes for the pasta", "timer pasta | timer 600 pasta"), ("no, forty", "volume to 30", "volume 40"), ("actually 20", "set the volume to thirty", "volume 20"), ("make it 5", "volume to 30", "volume 5"),
-    ("no, make that seven", "wake me at six", "timer alarm | timer 07:00"), ("no, I meant spotify", "open firefox", "open spotify"), ("workspace three", "go to workspace two", "workspace 3"), ("no wait, make that three", "go to workspace two", "workspace 3")])
+    ("no wait, make that four", "set a timer for three minutes", "timer 240 timer True"), ("make that ten minutes", "set a timer for five minutes for the pasta", "timer 600 pasta pasta True"), ("no, forty", "volume to 30", "volume 40"), ("actually 20", "set the volume to thirty", "volume 20"), ("make it 5", "volume to 30", "volume 5"),
+    ("no, make that seven", "wake me at six", "timer 07:00"), ("no, I meant spotify", "open firefox", "open spotify"), ("workspace three", "go to workspace two", "workspace 3"), ("no wait, make that three", "go to workspace two", "workspace 3")])
 def test_corrections(said, last, want):
-    got = short(do(said, last=last))
+    steps = do(said, last=last)
+    if want.startswith("timer "):
+        assert len(steps) == 1 and steps[0].get("correcting") is True
+        assert steps[0]["cancel"] == ("alarm" if "wake" in last else "pasta" if "pasta" in last else "timer")
+    got = short(steps)
     assert got and got.startswith(want)
 
 
@@ -976,6 +1061,16 @@ def test_menu_command():
 def test_in_order():
     r = [Row(1, "button", "a", frame=Rect(200, 10, 50, 20)), Row(2, "button", "b", frame=Rect(10, 12, 50, 20)), Row(3, "button", "c", frame=Rect(10, 80, 50, 20)), Row(4, "button", "d")]
     assert [x.id for x in reflex.in_order(r)] == [2, 1, 3, 4]
+
+
+@pytest.mark.parametrize("text,hour,want", [
+    ("wake me tomorrow at 8", 0, None), ("remind me tomorrow at 9 to call Ana", 1, None), ("set an alarm for 7 tomorrow", 3, None), ("remind me tomorrow morning at 8 to call Ana", 0, None), ("wake me at 8", 0, "2026-12-25 08:00"), ("wake me tomorrow at 8", 4, "2026-12-26 08:00"),
+    ("wake me tomorrow at 3", 15, None), ("set an alarm for 2 tomorrow", 15, None), ("wake me on Sunday at 3", 15, None), ("set an alarm for every day at 3", 15, None), ("wake me tomorrow at 3 am", 15, "2026-12-26 03:00"), ("wake me tomorrow at 4", 15, "2026-12-26 04:00"),
+    ("remind me tomorrow at 3 to call Ana", 15, "2026-12-26 15:00"), ("set an alarm for 3", 13, "2026-12-25 15:00"), ("set an alarm for 12", 14, None), ("set an alarm for 12", 9, "2026-12-25 12:00"), ("remind me at 0605 to call Ana", 15, "2026-12-26 06:05"), ("remind me at 605 to call Ana", 15, "2026-12-25 18:05"),
+    ("set a morning alarm for 7", 15, None), ("set a morning alarm for 7", 21, "2026-12-26 07:00"), ("remind me at 8 to take my evening pill", 1, None), ("remind me at 8 to take my evening pill", 15, "2026-12-25 20:00"), ("remind me at 8 pm to plan breakfast", 15, "2026-12-25 20:00")])
+def test_nobody_guesses_the_night_or_the_afternoon(text, hour, want):
+    got = do(text, now=NOW.replace(hour=hour, minute=40))
+    assert (f"{got[0]['on']} {got[0]['at']}" if got else None) == want
 
 
 @pytest.mark.parametrize("text,want", [("set a timer for 90 seconds for the eggs", "Okay, 1 minute 30 seconds for eggs."), ("remind me in an hour to call my mom", "Okay, I'll remind you in 1 hour to call your mom."), ("wake me at half past six", "Okay, the alarm rings at 6:30 AM tomorrow."),
