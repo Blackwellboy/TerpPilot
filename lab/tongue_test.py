@@ -125,8 +125,10 @@ for c, d in GROUP.items():
                 ok(f"{c}: {said!r} gives {tongue.en(said)!r} instead of {want!r}", tongue.en(said) == want)
                 ok(f"{c}: {said!r} is a command and a stop", not tongue.stops(said))
                 ok(f"{c}: {said!r} is a command and a yes", tongue.verdict(said) is not True)
+    if c == "de":
+        command_candidates("Öffne Notepad", "open Notepad", False, fewer=True)
     if c == "es":
-        command_candidates("abre X", "open X", False)
+        command_candidates("abre X", "open X", False, fewer=True)
         # A scene can have "en Spotify" in its name. The music rule also matches, but comes later.
         command_candidates("pon la escena Jazz en Spotify", "switch to the Jazz en Spotify scene", True)
         command_candidates("pon Jazz en Spotify", "play Jazz on spotify", True)
