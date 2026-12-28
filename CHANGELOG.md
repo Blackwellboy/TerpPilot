@@ -2,6 +2,18 @@
 
 Every release, the newest first. To get it, say "update yourself", or close TerpPilot and run `update.cmd` (before 0.5.0 only that): your settings and history stay. `.venv\Scripts\python src\doctor.py --report` says which one you have.
 
+### Linux updates since 0.5.0
+
+- **Stopping a ringing alarm leaves tomorrow's alarm alone.** Say “stop the alarm” while it rings. When you correct a timer, TerpPilot checks that the original is still there before replacing it.
+- **“Volume up ten” adds ten.** The same goes for brightness. Asking for zero more leaves the level alone.
+- **Reminders keep their dates.** If TerpPilot can't place a day like “Feb 3”, the shortcut passes the request to the model instead of setting it for today.
+- **A repeating reminder can't end by itself yet.** Requests like “every day at nine for ten days” now leave the shortcut for the model, which knows about that limit.
+- **Routine names stay unique.** Saving a new routine or changing a name in the editor warns you if another routine already has that name.
+- **Forgetting “I use C++” leaves “I use C” alone.** Signs, accents and numbers help distinguish similar notes.
+- **“Play Music” picks Music over YouTube Music.** A named pause targets that player, even when another one is playing.
+- **Dark mode recognizes light themes with “night” in the name**, including Tokyonight-Light.
+- **Tap-to-talk waits through more pauses.** When “Can you find a” comes through as “Can you find uh”, TerpPilot leaves time for the rest of the question.
+
 ## 0.5.0
 
 The biggest step so far. It understands what you point at, speaks five more languages at once, works in Firefox and in your terminals, puts captions on whatever plays, and tells you more often what it saw instead of what it hoped. There are also scores for ten small local models under 7B in [docs/MODELS.md](docs/MODELS.md): none is ready to plan alone yet.

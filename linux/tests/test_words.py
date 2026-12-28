@@ -417,7 +417,9 @@ def test_search_comparison_pause():
 
 @pytest.mark.parametrize("clause,rest", [("instead of", "just doing a basic search?"),
                                          ("instead of just", "doing a basic search?"),
-                                         ("instead of just doing", "a basic search?")])
+                                         ("instead of just doing", "a basic search?"),
+                                         ("instead of doing", "just a basic search?"),
+                                         ("instead of doing just", "a basic search?")])
 def test_search_waits_for_the_alternative_at_capture_time(monkeypatch, clause, rest):
     from types import SimpleNamespace
     from terp import app
@@ -441,6 +443,48 @@ def test_search_waits_for_the_alternative_at_capture_time(monkeypatch, clause, r
         assert words.whole(lead, new) == new
     for complete in ("Type " + lead, "Find a song called " + clause, "Find a GPU instead of a laptop", f"“{lead}”"):
         assert not words.continuable(complete)
+
+
+@pytest.mark.parametrize("lead,rest", [
+    ("Can you find uh", "good pancake recipe"),
+    ("Could you look up, umm?", "a recipe for pancakes"),
+    ("Find me a, uh", "pancake recipe"),
+    ("Are you able to find a specific twelve gig GPU instead of doing just a", "basic search"),
+    ("Look for a laptop rather than doing just an", "online search"),
+    ("Find a GPU instead of doing just a basic", "search online"),
+    ("What is the difference between a lake and a", "pond"),
+    ("What's the difference between a lake and an", "ocean?"),
+    ("Can you explain the difference between a lake and the", "sea?"),
+])
+def test_thinking_gap_between_final_reads(monkeypatch, lead, rest):
+    from types import SimpleNamespace
+    from terp import app
+
+    now = 100.
+    monkeypatch.setattr(app, "time", SimpleNamespace(monotonic=lambda: now, time=lambda: now + 50000))
+    sent = []
+    a = app.Assistant(SimpleNamespace(settings={}, pilot=None, voice=None, services=None, routine=lambda _: None))
+    a.open, a.phase, a._request = True, "listening", sent.append
+    a._captured(lead, True, now - .25)
+    assert a.begun and not sent
+    now += 5
+    a._captured(rest, True, now - .25)
+    assert not a.begun and [n.goal for n in sent] == [lead.rstrip("?.") + " " + rest]
+    assert words.is_stop(lead + ". Stop.")
+    for change in ("Stop", "Cancel", "No thanks", "Yes", "Actually, open Notes", "What time is it?", "Open Files", "Um, open Files"):
+        assert words.whole(lead, change) == change
+    assert not words.continuable("Type " + lead) and not words.continuable(f'“{lead}”')
+
+
+@pytest.mark.parametrize("text", [
+    "What time is it?", "Can you find a good pancake recipe?", "Can you find it, uh?",
+    "Find the ER", "Find vitamin A", "Find a track called Uh", 'Search for "Uh"', "Find a GPU instead of doing just a basic search",
+    "What is the difference between a lake and a pond?", "What's the difference between vitamin B and A?",
+    "What is the difference between B and A?", "Explain vitamin A", "Type what is the difference between a lake and a",
+    "Remind me tomorrow to find uh", "Type can you find uh", "No, don't find uh", "Stop", "Yes, cancel that",
+])
+def test_a_complete_question_or_literal_is_not_a_thinking_gap(text):
+    assert not words.waiting_for_more(text) and not words.continuable(text)
 
 
 def test_polite_wish_pause():

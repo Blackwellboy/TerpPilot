@@ -184,6 +184,8 @@ def _fixed(said: str) -> dict | None:
 _LEVEL = re.compile(rf"(?:(?:set|turn|put|bring) )?(?:the |my )?(?:(?:whole |entire )?{_PC}(?:'s|s)? )?(?:volume|sound) (?:up |down |back )?(?:(?:to|at) )?([a-z0-9 ]+?)(?: percent)?|"
                     r"turn (?:it|that|this|the (?:volume|sound|music|video|song|stream)) (?:up |down |back )?(?:to |at )([a-z0-9 ]+?)(?: percent)?|(max|full|maximum|half) volume")
 _BRIGHT = re.compile(r"(?:(?:set|turn|put|bring) )?(?:the |my )?(?:(?:screen|display|monitor)(?:'s)? )?brightness (?:up |down |back )?(?:(?:to|at) )?([a-z0-9 ]+?)(?: percent)?|(max|full|maximum|half) brightness")
+# "Volume up ten" is ten more than now, and "volume up to ten" is ten
+_BY = re.compile(rf"(?:(?:set|turn|put|bring) )?(?:the |my )?(?:(?:whole |entire )?{_PC}(?:'s|s)? |(?:screen|display|monitor)(?:'s)? (?=brightness ))?(volume|sound|brightness) (up|down) (by )?([a-z0-9 ]+?)(?: percent| points?)?")
 _OUTPUT = re.compile(r"(?:switch|change|set|move|put|send) (?:the |my )?(?:sound|audio|output)(?: output)? (?:over )?(?:to|through) (?:the |my )?(.+)|(?:use|switch to) (?:the |my )?((?:\w+ )?(?:headphones|headset|speakers|earbuds|airpods))")
 _WORKSPACE = re.compile(rf"(?:(?:go|switch|jump|change|take me)(?: back| over)? to )?(?:the )?(?:{_WS}(?: number)? ([a-z0-9]+)|(first|second|third|fourth|fifth|sixth) {_WS})")
 _SEND = re.compile(rf"(?:move|send|put|take) (?:it|this|that|the window|this window) (?:over )?(?:to|on) (?:the )?(?:{_WS}(?: number)? ([a-z0-9]+)|(first|second|third|fourth|fifth|sixth) {_WS})")
@@ -813,6 +815,7 @@ def _keys(said: str) -> list[dict] | None:
 # ---- timers ----
 
 _CANCEL = re.compile(r"(?:cancel|stop|delete|remove|clear|kill|turn off|end|drop|forget)(?: (?:the|my|that|this))?(?: (.+?))? (timer|alarm|reminder)(?: (?:for|to|about) (?:the |my )?(.+))?|(?:cancel|stop|delete|remove|clear|turn off) (?:all|all of|every one of)(?: (?:the|my))? (timers|alarms|reminders)")
+_BY_DAY = re.compile(rf"(?:(?:this|the|next|first|second|third|other|early|late|earlier|later|daily|weekday|weekend|{'|'.join(when.PARTS)}|today|tonight|tomorrow|{'|'.join(when.DAYS)})(?:'?s)?(?: |$))+")
 _SNOOZE = re.compile(rf"snooze(?: (?:it|that|this|the (?:alarm|timer|reminder)))?(?: for {SPANS})?")
 _LEFT = re.compile(r"how (?:long|much time|much)(?: longer)?(?: is| do i have| have i got|'s)?(?: left| remaining)?(?: (?:on|for|in) (?:the |my )?(?:\w+ )?timers?)|(?:what|which) (?:timers?|alarms?|reminders?) (?:do i have|are (?:there|running|set|on))|(?:show|list|read)(?: me)? (?:the |my |all )*(?:timers|alarms|reminders)|(?:when does|when will) (?:the|my) timer (?:go off|end|ring)|"
                    r"how (?:long|much time|much longer) (?:is|do i have|have i got|(?:is )?there) left|how much time (?:left|remains|is remaining|is there left)|how many minutes (?:are|do i have|have i got) left|time left")
@@ -833,7 +836,12 @@ def _timer(said: str, text: str, now: dt.datetime, full: bool) -> dict | None:
             return None
         if m[1] and m[3]:
             return None
-        return dict(do="timer", cancel=spell(name) if name else m[2])
+        if _BY_DAY.fullmatch(name) and name not in when.PARTS:
+            return None                         # "tomorrow's alarm": nobody calls one that, and the brain sees which it is
+        if m[3] in ("1", "one") or m[1] == "1":
+            return dict(do="timer", cancel=f"{spell(name)} o'clock {m[2]}")  # "for one" is a clock time, not "that one"
+        # A reminder and an alarm can have the same name, just as they can share a time.
+        return dict(do="timer", cancel=f"{spell(name)} {m[2]}" if name and name != "last" else m[2])
     if got := when.clock(said):
         return dict(do="timer", seconds=got[0], **({"for": spell(got[1])} if got[1] else {}))
     if got := when.asked(said, now, full):
@@ -859,12 +867,30 @@ _FIX_NAME = re.compile(rf"((?:open|launch|start|close|quit|switch to|go to) )(?:
 _ANEW = re.compile(rf".+? (?:(?:uh|um|oh) )?(?:no wait|wait no|no actually|actually no|actually|no sorry|sorry|no i mean|i mean|or rather|no) ((?:{_ORDERS})\b.+|pause|mute|scroll .+|(?:maximi|minimi)[sz]e)")
 _MAKE_IT = re.compile(rf"{_WAIT}*(?:make|change|set|turn) (?:it|that) (?:to |at |for )?({_REAL})( {when.UNIT}| percent)?(?: instead)?|{_WAIT}+(?:to |for |at )?({_REAL})( {when.UNIT}| percent)?(?: instead)?")
 _MEANT = re.compile(rf"{_WAIT}*(?:i meant|i mean|i said|not that) (?:the |my )?(.+?)(?: instead)?|{_WAIT}+(?:the |my )?(.+?) instead")
+_LEVEL_TO = re.compile(rf"{_WAIT}*(?:(?:make|change|set|turn) (?:it|that|this) (?:up |down |back )?)?to ([a-z0-9 ]+?)(?: percent)?(?: instead)?")
+
+
+def _relative_level(said: str) -> re.Match | None:
+    if (m := _BY.fullmatch(said)) and m[4] not in ("half", "halfway") and number(m[4]) is not None:
+        return m
+    return None
+
+
+def _level_to(said: str, change: re.Match) -> str | None:
+    """'Brightness up five, no, turn it to twenty' names an endpoint on the same control."""
+    if (m := _LEVEL_TO.fullmatch(plain(said))) and number(m[1]) is not None:
+        return f"{change[1]} to {m[1]}"
+    return None
 
 
 def _mended(said: str) -> str | None:
     """"Set a timer for five no wait ten minutes": the request as it was meant, or nothing if nothing was taken back."""
     if not re.search(r"\b(?:no|wait|actually|sorry|mean|meant|rather)\b", said):
         return None
+    pieces = re.split(rf" {_WAIT}", said, maxsplit=1)
+    if len(pieces) == 2 and (change := _relative_level(pieces[0])):
+        if fixed := _level_to(pieces[1], change):
+            return fixed
     if m := _FIX.fullmatch(said):
         unit = m[5] or m[3] or ""
         return f"{m[1]}{m[4]}{unit}{m[6] or ''}"
@@ -880,6 +906,9 @@ def corrected(text: str, last: str) -> tuple[str, dict] | None:
     said, was = clean(text), plain(last)
     if not said or not was or len(said) > 80 or "?" in text:
         return None
+    if change := _relative_level(was):
+        # The earlier delta may already have run. Only an explicit endpoint is safe here.
+        return (fixed, {}) if (fixed := _level_to(said, change)) else None
     if m := _MAKE_IT.fullmatch(said):
         n, unit = m[1] or m[3], m[2] or m[4]
         if re.search(r"\b(?:past|quarter|half|to \w+ (?:am|pm))\b", was):
@@ -1261,7 +1290,19 @@ def _find(text: str, at: _Look, full: bool = False) -> list[dict] | None:
         return [dict(step)]
     if re.fullmatch(r"(?:open |go to |switch to )?(?:the )?(?:next|previous|last) (?:tab|field|box|window|app|line|word)", said):
         return None                                 # not the button called "Next"
+    if (m := _relative_level(said)) and (n := number(m[4])) is not None:
+        if n == 0:
+            return None                             # zero more is never an instruction to mute or blank the display
+        if n == 100 and m[2] == "up":
+            return [_pc("brightness" if m[1] == "brightness" else "volume", to=n)]
+        if n > 30 and n < 100 and not m[3]:
+            return None                             # "volume up seventy": up to seventy, or that much more? The second would be very loud
+        return [_pc(dict(up="brighter", down="darker")[m[2]] if m[1] == "brightness" else dict(up="louder", down="quieter")[m[2]], by=n)]
+    if re.search(r"\b(?:volume|sound|brightness) (?:up|down) at \w+$", said):
+        return None                                 # "turn the volume up at eight" can be a time
     if (m := _LEVEL.fullmatch(said)) and (n := number(next(g for g in m.groups() if g))) is not None:
+        if m[2] and re.match(r"turn (?:it|that|this) ", said) and (last := ctx.get("last")) and (change := _relative_level(plain(last))) and change[1] == "brightness":
+            return None                             # an unresolved correction must not fall back to volume
         return [_pc("volume", to=n)]
     if (m := _BRIGHT.fullmatch(said)) and (n := number(next(g for g in m.groups() if g))) is not None:
         return [_pc("brightness", to=n)]
@@ -1414,18 +1455,65 @@ def _window(name: str, desktop) -> int | None:
 _FREE = frozenset(("pc", "timer", "open", "go", "quit", "scroll", "arrange", "remember", "undo", "run routine"))      # what does not depend on what is in the window
 
 
+_MEDIA_ACTS = frozenset("pause play next previous mute unmute louder quieter volume".split())
+_MEDIA_PLACE = re.compile(r"\b(?:in|on|from|using|with) (?:(?:google )?(?:chrome|chromium|firefox|brave)|(?:the|this|my|that) (?:browser|website|site|page|(?:\w+ )*tab))\b")
+_MUSIC_APP = re.compile(rf"(?:pause|play|resume|unpause|mute|unmute) music|turn music (?:up|down){_BIT}")
+
+
+def _music_app(said: str, at: _Look) -> bool:
+    """'Pause Music' can name the app. 'Pause the music' is ordinary playback."""
+    if many := _MANY.fullmatch(said):
+        said = many[1]
+    if not _MUSIC_APP.fullmatch(said):
+        return False
+    return clean(getattr(at.screen, "app", "") or "") == "music" or at.has("music") and at.runs("music")
+
+
+def _named_media(said: str, at: _Look) -> bool:
+    if _MEDIA_PLACE.search(said) or _music_app(said, at):
+        return True
+    if _fixed(said) or _relative_level(said) or ((m := _LEVEL.fullmatch(said)) and number(next(g for g in m.groups() if g)) is not None):
+        return False
+    return bool(re.match(r"(?:pause|resume|unpause|play|mute|unmute) .+", said)
+                or re.search(r"\b(?:volume|sound)\b", said) or re.fullmatch(r"turn .+ (?:up|down)", said))
+
+
+def _media_scope(text: str, at: _Look, steps: list[dict] | None) -> list[dict] | None:
+    """Never turn a named request into a system-wide action by shortening it or correcting it."""
+    if not steps or not any(s["do"] == "pc" and s.get("act") in _MEDIA_ACTS and not s.get("app") for s in steps):
+        return steps
+    # Read the words before plain() drops a browser/tab or a repeated verb.
+    raw = clean(text)
+    said = _THANKS.sub("", _START.sub("", raw + " ").strip())
+    if _MEDIA_PLACE.search(said):
+        return None
+    if _music_app(said, at):
+        return [dict(s, app="music") for s in steps]
+    pieces = re.split(rf" {_WAIT}", said, maxsplit=1)
+    if re.search(rf"\b{_PC}\b", pieces[-1]):
+        return steps                                # a fresh, explicit system target
+    if len(pieces) == 2 and _named_media(pieces[0], at):
+        return None
+    if (again := _AGAIN.match(said)) and _named_media(again[0].strip(), at):
+        return None
+    if (last := at.ctx.get("last")) and (re.search(r"\b(?:it|this|that)\b", said) or _MAKE_IT.fullmatch(raw) or re.match(_WAIT, raw)):
+        if _named_media(_civil(last), at):
+            return None
+    return steps
+
+
 def _one(text: str, at: _Look, lang: str) -> list[dict] | None:
     if "chrome" in clean(text).split() and plain(text).endswith("new tab"):
         return None                                 # never reduce one clause to a tab in the foreground app
     if lang not in ("en", "any"):                   # the language of the user first
         if (e := words.english(text, lang)) and (got := _find(e, at, full=True)):
-            return got
+            return _media_scope(text, at, got)
     got = _find(text, at)
     if got is None and (fixed := _mended(_told(text))):
         got = _find(fixed, at)
     if got is None and lang == "any" and (e := words.english(text)) and clean(e) != clean(text):
         got = _find(e, at, full=True)
-    return got
+    return _media_scope(text, at, got)
 
 
 def edition_launch(text: str) -> tuple[str, str] | None:
@@ -1477,11 +1565,16 @@ def match(text: str, screen=None, desktop=None, context: dict | None = None) -> 
     if words.is_stop(text) or words.is_goodbye(text):
         return None                                 # whoever listens knows these before asking here
     if (last := ctx.get("last")) and (fixed := corrected(text, last)):
-        got = _find(fixed[0], _Look(screen, desktop, ctx))
+        at = _Look(screen, desktop, ctx)
+        got = _find(fixed[0], at)
         if got and len(got) == 1 and (got[0]["do"] == "timer" and "cancel" not in got[0] or got[0]["do"] in ("open", "go") or got[0].get("act") in ("volume", "brightness", "workspace")):
-            if got[0]["do"] == "timer":             # the wrong one goes first, or there would be two
-                got.insert(0, dict(do="timer", cancel=got[0].get("for", "").removeprefix("to ") or ("alarm" if got[0].get("alarm") else "timer")))
-            return made(got)
+            if got[0]["do"] == "timer":
+                change = got[0]
+                if change.get("snooze") or change.get("list"):
+                    return None
+                # Keep the cancellation approval, but replace the old timer in one write.
+                change.update(cancel=change.get("for", "").removeprefix("to ") or ("alarm" if change.get("alarm") else "timer"), correcting=True)
+            return made(_media_scope(text, at, got))
     pieces = parts(text)
     if len(pieces) == 1:
         return made(_one(text, _Look(screen, desktop, ctx), lang))
@@ -1545,7 +1638,7 @@ def told(step: dict) -> str:
     """What was understood, for the user to hear. Only where they could not see it."""
     if step.get("do") != "timer" or step.get("list"):
         return ""
-    if name := step.get("cancel"):
+    if not step.get("correcting") and (name := step.get("cancel")):
         return "Okay, all of them are off." if name == "all" else "Okay, it is cancelled."
     what = str(step.get("for") or "")
     yours = re.sub(r"(?i)\b(?:my|me|i|mine|myself)\b", lambda m: dict(my="your", me="you", i="you", mine="yours", myself="yourself")[m[0].lower()], what)

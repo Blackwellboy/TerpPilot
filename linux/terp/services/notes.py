@@ -19,6 +19,35 @@ def plain(text: str) -> str:
     return " ".join(re.sub(r"[^\w' ]+", " ", text).split())
 
 
+def literal(text: str) -> str:
+    """Keep signs and accents. Even compatibility folding would turn ② into 2."""
+    return unicodedata.normalize("NFC", flat(text).casefold())
+
+
+def spoken(text: str) -> str:
+    return literal(text).replace("’", "'").rstrip(" .!")
+
+
+def compatible(words: str, note: str) -> bool:
+    """A close match may omit accents, but not change a sign, number or short identifier."""
+    def tokens(text):
+        return [w.rstrip(",.!?") or w for w in literal(text).replace("’", "'").split()]
+
+    def identifiers(parts):
+        return [w for w in parts if w and w not in SMALL and
+                (len(w) <= 2 or not w.replace("'", "").isalpha())]
+
+    said, saved = tokens(words), tokens(note)
+    if any(w not in saved for w in said if not w.isascii()):
+        return False
+    requested = identifiers(said)
+    if requested == identifiers(saved):
+        return True
+    # A topic alone ("my phone number") need not include the value. Don't
+    # drop signs from the topic itself ("Swift" in "Swift++ at work").
+    return not requested and about(words) < about(note) and all(w in saved for w in said if w not in SMALL)
+
+
 def stem(w: str) -> str:
     w = w.removesuffix("'s")
     return w[:-3] + "y" if w.endswith("ies") and len(w) > 4 else w[:-1] if w.endswith("s") and not w.endswith("ss") and len(w) > 3 else w
@@ -96,11 +125,14 @@ class Notes:
         self.keep(lambda: self._put(old, [n]))
         return f"That takes the place of “{cut('; '.join(old), 120)}”." if old else ""
 
-    def near(self, words: str) -> list[str]:
+    def near(self, words: str, had: list[str] | None = None) -> list[str]:
         """The notes that this may mean, the exact one alone if there is one."""
-        had, p = self.all(), plain(words)
+        if had is None:
+            had = self.all()
+        p = plain(words)
         if exact := [n for n in had if plain(n) == p]:
-            return exact[:1]
+            return ([n for n in exact if literal(n) == literal(words)]
+                    or [n for n in exact if spoken(n) == spoken(words)] or exact)
         if want := about(words):
             if hits := [n for n in had if want <= about(n)]:
                 return hits
@@ -114,14 +146,21 @@ class Notes:
         n = flat(str(note or ""))
         if not n:
             raise Trouble("say what I should forget")
-        hits = self.near(n)
-        if not hits:
+        had = self.all()
+        hits = self.near(n, had)
+        if not hits or (len(hits) == 1 and not compatible(n, hits[0])):
             raise Trouble(f"there is no note {quote(cut(n, 80))}")
         if len(hits) > 1:
             raise Trouble("there are several notes like that: " + "; ".join(quote(cut(h, 80)) for h in hits[:5]) + ". Say which one")
-        self.remove(hits[0])
+
+        def remove(current):
+            if current != had:
+                raise Trouble("My notes changed in the meantime. I left the newer notes alone.")
+            return [x for x in current if x != hits[0]]
+
+        self._change(remove)
         self.keep(lambda: self._put(hits))
-        return "" if plain(hits[0]) == plain(n) else f"I forgot “{cut(hits[0], 120)}”."
+        return "" if spoken(hits[0]) == spoken(n) else f"I forgot “{cut(hits[0], 120)}”."
 
     def clear(self) -> str:
         had = self.all()
