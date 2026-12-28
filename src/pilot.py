@@ -1021,6 +1021,20 @@ def after_choice(window, index, previous, filled):
             or list(window.rows) != list(rows) or len(current[2]) != len(expected[2])
             or window.rows[choice].get("value") != value):
         return False
+    # A reset in another section can change which account the click
+    # affects. Compare the actual rows there, before a previous set can
+    # make an older value look like the one we just read.
+    sections, headings = {}, {}
+    for i, row in rows.items():
+        parent = row.get("parent_index")
+        if row["role"] in ("Text", "Group", "Header") and row.get("label"):
+            headings[parent] = i
+        sections[i] = parent, headings.get(parent)
+    affected = {sections[choice], sections[index]}
+    for i, row in rows.items():
+        if sections[i] not in affected and any(
+                row.get(key) != window.rows[i].get(key) for key in ("selected", "value")):
+            return False
     if current == expected:
         return True
     # The old selection must be the very one we are restoring. Only its

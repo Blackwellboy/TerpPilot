@@ -389,7 +389,7 @@ def checkbox_identity():
     w.rows[2]["selected"] = True
     check("an unrelated tick changes the form", expected != pilot.checkbox_form(w, 1))
 
-    def reset(*, number=True, moved=False, **changes):
+    def reset(*, number=True, moved=False, earlier=False, **changes):
         w = pilot.Window(None, 1, 1)
         w.title, w.options = "Dispatch", {0: ["Bike", "Truck"]}
         w.rows = {0: dict(role="ComboBox", label="Transport", value="Bike"),
@@ -398,7 +398,10 @@ def checkbox_identity():
                   3: dict(role="RadioButton", label="Ground", selected=False),
                   4: dict(role="RadioButton", label="Air", selected=True),
                   5: dict(role="CheckBox", label="Insure", selected=True),
-                  6: dict(role="Edit", label="Recipient", value="Kay")}
+                  6: dict(role="Edit", label="Recipient", value="Kay"),
+                  7: dict(role="Text", label="Billing"),
+                  8: dict(role="CheckBox", label="Use company account", selected=True),
+                  9: dict(role="Edit", label="Customer", value="West")}
         def read():
             w.rows = {i: dict(r) for i, r in w.rows.items()}
             w.rows[0]["value"], w.rows[2]["value"] = "Truck", "1"
@@ -411,12 +414,17 @@ def checkbox_identity():
         was = knobs.number_edit
         knobs.number_edit = lambda window, row: number and row is w.rows[2]
         try:
-            return pilot.after_choice(w, 4, put(0, "Truck"), {(1, 0): ("set", "Truck", "Transport")})
+            filled = {(1, 0): ("set", "Truck", "Transport")}
+            if earlier:
+                filled[1, 9] = "set", "East", "Customer"
+            return pilot.after_choice(w, 4, put(0, "Truck"), filled)
         finally:
             knobs.number_edit = was
     check("restore a prior radio after the chosen dropdown reset its fields", reset())
     check("ordinary numeric text is not a number picker", not reset(number=False))
     check("a replacement window cannot inherit that reset", not reset(moved=True))
+    check("a different section cannot lose its check", not reset(**{"8": dict(selected=False)}))
+    check("an older write cannot explain a changed customer", not reset(earlier=True, **{"9": dict(value="East")}))
     for key, drift in enumerate([dict(value="Boat"), dict(label="Warehouse B"), dict(label="Amount"),
                                  dict(selected=False), dict(label="Sea"), dict(enabled=False), dict(value="Lee")]):
         check(f"unrelated change to field {key} blocks restoration", not reset(**{str(key): drift}))
