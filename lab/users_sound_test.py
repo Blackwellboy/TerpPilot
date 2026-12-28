@@ -80,6 +80,8 @@ goes(("sys", dict(act="brightness", to="down")), "turn the brightness down", "tu
 goes(("sys", dict(act="brightness", to="up")), "turn up the brightness", "increase brightness", "turn the brightness up a little"); goes(None, "make the brightness", "dim the lights", "turn the brightness down half")
 goes(("sys", dict(act="brightness", to="up")), "make my screen brighter", "make the monitor a little bit brighter", "brighten up the screen"); goes(("sys", dict(act="brightness", to="down")), "make the screen a bit dimmer", "make my screen darker", "make the screen less bright", "dim my display")
 goes(None, "make it brighter", "make my photo darker", "make the screen in the video brighter", "make the screen brighter by ten percent", "make my screen dimmer at night")
+goes(None, "make my screen brighter in Chrome", "make the screen darker in the video tab", "dim my display on this page", "brighten up the screen in my browser please")
+goes(("sys", dict(act="brightness", to="up")), "please make my screen brighter for me")
 light = Fake(at=40); S.lamps = lambda: [(light.at, 80, lambda v: setattr(light, "at", v))]; note, system.undo.setting = system.undo.setting, lambda *a, **k: None
 for step, want in ((dict(to="up", by=10), 48), (dict(to="down", by=20), 32), (dict(to=10), 8), (dict(to="up"), 24)): S.do_brightness(step, None); check(f"brightness {step}: {want} of 80", light.at == want, light.at)
 system.undo.setting = note

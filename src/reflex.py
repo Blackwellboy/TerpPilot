@@ -473,6 +473,8 @@ HUSHES = re.compile(r"(?:(?:turn|make|set|put) (?:it|this|that|the (?:volume|sou
 def ended(said):
     """Without what is only said along with it. "Mute it in Chrome" is about Chrome and not about the whole PC, so there the place stays."""
     m = END.search(said)
+    if m and re.search(r"\b(?:chrome|browser|tab|page|site|website)\b", m[0]) and BRIGHT.fullmatch(said[:m.start()]):
+        return said                         # a change inside the browser is not a change to every monitor
     return said if not m or HUSHES.match(EASY.sub("", said)) and re.search(r"\b(?:chrome|browser)\b", m[0]) else said[:m.start()]
 
 
