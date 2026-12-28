@@ -1340,7 +1340,13 @@ def whole_titles():
     """A password in a title is not said, and all the same another chat of that name is noticed."""
     send_by_title()
     a, h, g, *_ = made(at="c3"); apps = a.hub.apps; codex = apps["codex"]; codex.rows[0] = ("x1", "Password is broken in the price table", *codex.rows[0][2:]); a.look(); h.said = h.order = "tell the price thread to run the tests"
-    row = next(r for x in a.known if x["app"] == "t3" for r in x["rows"] if r["id"] == "c3"); two = a.addressed(row, "Run the tests.", g); codex.rows[0] = ("x1", "Something else", *codex.rows[0][2:]); a.look(); check("two of that name in two apps: he sees first which one it is for", not two and a.addressed(row, "Run the tests.", g), (two, row))
+    row = next(r for x in a.known if x["app"] == "t3" for r in x["rows"] if r["id"] == "c3")
+    two = a.addressed(row, "Run the tests", g)
+    codex.rows[0] = ("x1", "Something else", *codex.rows[0][2:]); a.look()
+    check("two of that name in two apps: he sees first which one it is for", not two and a.addressed(row, "Run the tests", g), (two, row))
+    check("even a unique name cannot confirm changed punctuation", not a.addressed(row, "Run the tests.", g))
+    h.said = h.order = "tell the price thread to run the tests."
+    check("an explicitly requested final period stays in the message", a.addressed(row, "Run the tests.", g))
 
 
 def full_names():
