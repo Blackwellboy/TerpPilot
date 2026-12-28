@@ -33,7 +33,11 @@ class Host:
     def know(self, x): self.known.append(x)
     def log(self, kind, **d): self.logged.append(dict(d, kind=kind))
     def shell(self, do, **d): self.pushed.append(dict(d, shell=do))
-    def approve(self, what, item="", many=()): self.asked.append("\n".join([what, *many])); return self.yes
+    def approve(self, what, item="", many=(), *, literal_lines=False):
+        if what == "Send to T3 Code":
+            assert literal_lines, "Keep the thread and message literal on the approval card"
+        self.asked.append("\n".join([what, *many]))
+        return self.yes
 
 
 class App(Adapter):
