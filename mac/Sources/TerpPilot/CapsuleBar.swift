@@ -33,7 +33,7 @@ struct CapsuleBar: View {
     /// Only there to show that the microphone is open for the phrase.
     private var calm: Bool { terp.awaits && !near && terp.phase == .asleep && terp.line.isEmpty }
     private var words: String { terp.line.isEmpty ? (terp.open ? terp.ui(terp.muted ? "Muted" : "Listening") : terp.awaits ? ui("Say “\(Wake.phrase)”", "Dites « \(Wake.phrase) »") : "Terp") : terp.line }
-    private var width: CGFloat { tiny ? 60 : asking || terp.typing || terp.busy ? 420 : 420 }
+    private var width: CGFloat { tiny ? 60 : 420 }
 
     private var top: Bool { terp.prefs.spot?.top ?? false }
     private var side: HorizontalAlignment { switch terp.prefs.spot?.side ?? 0 { case -1: .leading; case 1: .trailing; default: .center } }
@@ -52,14 +52,14 @@ struct CapsuleBar: View {
 
     private var pill: some View {
         let radius: CGFloat = tiny ? 22 : 28
-        return VStack(spacing: 0) {
-            if near && !asking && !top { tools.padding(.top, 9).transition(still ? .opacity : .opacity.combined(with: .move(edge: .bottom))) }
-            row
-            if asking { question.transition(.opacity) }
-            if near && !asking && top { tools.padding(.bottom, 9).transition(still ? .opacity : .opacity.combined(with: .move(edge: .top))) }          // the row stays under the mouse
+        return BarSize(limit: width, compact: !asking && !terp.typing) {
+            VStack(spacing: 0) {
+                if near && !asking && !top { tools.padding(.top, 9).transition(still ? .opacity : .opacity.combined(with: .move(edge: .bottom))) }
+                row
+                if asking { question.transition(.opacity) }
+                if near && !asking && top { tools.padding(.bottom, 9).transition(still ? .opacity : .opacity.combined(with: .move(edge: .top))) }          // the row stays under the mouse
+            }
         }
-        .frame(maxWidth: tiny ? 60 : 420)
-        .fixedSize(horizontal: !asking && !terp.typing, vertical: true)
         .clipShape(.rect(cornerRadius: radius))
         .background(Look.solid.opacity(0.8), in: .rect(cornerRadius: radius))
         .modifier(Pane(radius: radius))
@@ -173,6 +173,22 @@ struct CapsuleBar: View {
         if on { box = true; writing = true; return }
         writing = false
         Task { try? await Task.sleep(for: .milliseconds(60)); if !(terp.typing && !asking) { box = false } }
+    }
+}
+
+/// Measure a compact bar again at its actual width. A single ideal-size
+/// pass misses wrapped lines and can clip the toolbar and the subtitle.
+private struct BarSize: Layout {
+    let limit: CGFloat
+    let compact: Bool
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let stack = subviews[0]
+        let width = compact ? min(limit, stack.sizeThatFits(.unspecified).width) : limit
+        return stack.sizeThatFits(ProposedViewSize(width: width, height: nil))
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
     }
 }
 
