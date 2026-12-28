@@ -167,7 +167,7 @@ def commands(menu, path=()):
 
 
 class Pickers:
-    DO = {"pick"}
+    DO, SLOW = {"pick"}, 15                     # SLOW: so many seconds a site gets to send the file after a press
     SHORT = '''pick: "save it as", "attach my", "upload": opens the file window itself, so no menu or find first. {"do":"pick","act":"file","kind":"picture","words":"passport","with":5} his file; "with" opens the window: id, menu path or keys. {"do":"pick","act":"save","name":"budget","in":"desktop","with":["File","Save As..."]} {"do":"pick","act":"download","then":"open"}
 More: a folder, several or found files, move a download.'''
     WHEN = re.compile(r"(?i)\b(?:(?:attach|upload|add)\b.*\b(?:last|these|those|both|all|two|three|four)|download\w*\b.*\b(?:move|put)\b.*)\b")          # his words that need all of PROMPT at once
@@ -579,8 +579,10 @@ More: a folder, several or found files, move a download.'''
         now = had = look()
         began = moved = time.time()
         size, coming = None, running()
+        pressed = any(x.get("do") in ("click", "point", "key", "menu", "go") for x in getattr(self.host.terppilot, "steps", None) or ())       # for this request, and that can have started it
+        older = step.get("now") or not pressed          # can one be meant that was there before? Else it waits longer: some sites need ten seconds to make the file
         # What came since this request began is the one. An older one only counts at once if he spoke of a download that is there; else the click before this may still be starting it.
-        name = None if coming else last(began - (600 if step.get("now") else time.perf_counter() - getattr(self.host.terppilot, "began", time.perf_counter())))
+        name = None if coming else last(began - (600 if step.get("now") and not pressed else time.perf_counter() - getattr(self.host.terppilot, "began", time.perf_counter())))
         while not name:
             waited, coming = time.time() - began, running()
             if self.halt:
@@ -597,9 +599,9 @@ More: a folder, several or found files, move a download.'''
                 if waited > 240:
                     raise Trouble("it is still downloading after four minutes")
             else:
-                name = max((n for n, t in now.items() if not half(n) and t[1] and had.get(n) != t), key=lambda n: now[n][0], default=None) or waited > 3 and last(began - 600)
-                if not name and waited > 3:
-                    raise Trouble("nothing is downloading, and nothing arrived in the last ten minutes")
+                name = max((n for n, t in now.items() if not half(n) and t[1] and had.get(n) != t), key=lambda n: now[n][0], default=None) or older and waited > 3 and last(began - 600)
+                if not name and waited > (3 if older else self.SLOW):
+                    raise Trouble("nothing is downloading, and nothing arrived in the last ten minutes" if older else "no file has come since that press, and none is on its way. What lies in the downloads folder is older")
             if not name:
                 time.sleep(.1)
                 now = look()

@@ -436,6 +436,24 @@ def test_files():
     ok("a finished file is refused", (os.utime(out, (time.time() - 99,) * 2), refused(lambda: w("tell me when out.mp4 is rendered", what="x", file=str(out))))[1])
     p = job(3); w("tell me when habitjob ends", what="the build has ended", ends="habitjob"); ok("a program ends, with its code", *fires(host, p.stdin.close, "code 3", 2, 1)); p.kill()
     ok("no such program", refused(lambda: w("tell me when blender is done", what="x", ends="noblender"))); h.close()
+    slow_site()
+
+
+def slow_site():
+    """"Download the invoice and open it": the button is pressed, the site needs a while before it sends the file, and an older one lies in the folder."""
+    import pickers
+    from types import SimpleNamespace as Fake
+    d, did = HOME / "Slow", []; d.mkdir(); (d / "payslip.pdf").write_text("old"); new = d / "invoice.pdf"; time.sleep(2)
+    def go(said, comes, steps, **step):
+        did.clear()
+        part = Fake(files=Fake(places=dict(downloads=[d])), found=[], open=lambda path: did.append("opened " + Path(path).name), do_file=lambda s, w: did.append(f"{s['how']} {Path(part.found[0]).name}"))
+        p = pickers.Pickers(Fake(system=part, said=said, terppilot=Fake(began=time.perf_counter(), steps=steps))); p.SLOW = 5; t = threading.Timer(comes, lambda: new.write_text("new")); t.start()
+        why = refused(lambda: p.serve(dict(step, do="pick", act="download"), None)); t.cancel(); t.join(); new.unlink(True); return did[:], why
+    press = [dict(do="click", id=5, ms=90)]
+    got = go("download the invoice and open it", 3.5, press, then="open"); ok("a site that takes its time: its file, not an older one", got[0] == ["opened invoice.pdf"] and not got[1], got)
+    got = go("download the invoice and move it to my documents", 60, press, then="move", to="documents"); ok("no file comes after the press: an older one stays where it is", not got[0] and "no file has come" in (got[1] or ""), got)
+    got = go("click download and open the download", 1, press, then="open", now=True); ok("the download he means is the one he just started", got[0] == ["opened invoice.pdf"], got)
+    got = go("close this and open the download", 60, press, then="open", now=True); ok("the press started none: the one that is there already", got[0] == ["opened payslip.pdf"], got)
 
 
 def test_idle():
