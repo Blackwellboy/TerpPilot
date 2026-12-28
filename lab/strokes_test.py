@@ -295,6 +295,11 @@ def longlist():
     try: rolled = s.rolled(N(doc=1), dict(el=2)); top[0] = 60; rolled.back()
     finally: strokes.pages.client = saved
     check("stop before the list has told Windows that it scrolled: back to the top", top[0] == 0, top)
+    def busy(_): raise strokes.comtypes.COMError(0, "", None)
+    s.fetch = busy
+    top[0] = scroll.CurrentVerticalScrollPercent = 40
+    rolled.back()
+    check("stop when refresh is busy still restores a responsive list", top[0] == 0, top)
     row = dict(id=1, role="ListItem", label="Film", value="", at=(0, 0, 100, 38))
     target = dict(row, id=2, label="Edit", at=(0, 120, 100, 158))
     s, page = object.__new__(strokes.Strokes), N(body=[row, target])

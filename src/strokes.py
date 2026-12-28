@@ -1561,7 +1561,10 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
         was = [stands(p) for _, p in parts]
         def back():
             if parts:                           # stop can come just after the list moved, before Windows knows it: ask as in now()
-                self.fetch(dict(el=window.doc))
+                try:
+                    self.fetch(dict(el=window.doc))
+                except comtypes.COMError:
+                    pass                        # the document can refuse a refresh while its list still answers
             for (_, p), at in zip(parts, was):
                 if stands(p) != at:
                     p.SetScrollPercent(*at)
