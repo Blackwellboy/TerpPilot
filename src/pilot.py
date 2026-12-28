@@ -911,17 +911,34 @@ def chess_help(step, row):
 
 def checkbox_form(window, index):
     """A native checkbox may move down when a strip of text appears above the form.
-    Keep its heading and the entire form, including the other controls, in order."""
+    Retain every section and account heading. Only a leading run of passive
+    help notices can come and go. Parent links must still name the same rows."""
     if not isinstance(window, Window) or not horizon.current_rows(window):
         return
     row = window.rows.get(index)
-    if not row or not row.get("label") or twins(window, row) != [index] or row.get("parent_index") is not None:
+    if not row or not row.get("label") or twins(window, row) != [index]:
         return
-    rows = list(window.rows.values())
-    first = next((i for i, r in enumerate(rows) if r["role"] != "Text" or r.get("actions")), 0)
-    if first:
-        return (window.title, list(window.rows).index(index) - first,
-                [{k: v for k, v in r.items() if k != "element_index"} for r in rows[first - 1:]])
+    ids = list(window.rows)
+    first = 0
+    for r in window.rows.values():
+        if (r["role"] != "Text" or r.get("actions") or r.get("parent_index") is not None
+                or r.get("value") or r.get("hint") or r.get("url")
+                or not re.fullmatch(r"(?i)(?:tip|hint|suggestion)\s*(?:#?\d+|[:：].+)", r.get("label") or "")):
+            break
+        first += 1
+    ids = ids[first:]
+    positions = {i: n for n, i in enumerate(ids)}
+    form = []
+    for i in ids:
+        item = dict(window.rows[i])
+        item.pop("element_index", None)
+        parent = item.get("parent_index")
+        if parent is not None:
+            if parent not in positions:
+                return
+            item["parent_index"] = positions[parent]
+        form.append(item)
+    return window.title, positions[index], form
 
 
 def twins(window, row):
@@ -4365,6 +4382,8 @@ class TerpPilot:
                             pin["bound"] = horizon.target(self.window)
                             index, original = step["id"], dict(row)
                             box_form = checkbox_form(self.window, index)
+                            if isinstance(self.window, Window) and not box_form:
+                                return finish("unproven", "I couldn't identify one checkbox on the current form.")
                             def recheck_box(resolved):
                                 try:
                                     self.window.read()
@@ -4384,7 +4403,7 @@ class TerpPilot:
                                 if (not horizon.current_rows(self.window)
                                         or not box_form and at != index
                                         or not current or current.get("enabled") is False or current.get("is_password")
-                                        or any(current.get(k) != original.get(k) for k in keys)
+                                        or any(current.get(k) != original.get(k) for k in keys if not box_form or k != "parent_index")
                                         or small.lit(current) != small.lit(original)):
                                     raise CountChanged("The checkbox changed before I could press it.")
                                 return current
@@ -4451,7 +4470,13 @@ class TerpPilot:
                             self.emit("repair", why=str(e))
                             if game and (launch or game.launch_control(e.step, self.window.rows.get(e.step.get("id")) or {})):
                                 return finish("stopped", "")
-                            self.act(e.step, self.window, meant, True, **pin)
+                            try:
+                                self.act(e.step, self.window, meant, True, **pin)
+                            except Changed:
+                                if box_form:
+                                    # A new plan would forget which account owned this box.
+                                    return finish("unproven", "The checkbox changed again during approval.")
+                                raise
                         except More as e:       # as above, only a moment later
                             misheard, more, acted = (None, e.goal, True) if already_acted else (e.goal, None, False)
                             fresh, kept = True, self.drop()

@@ -297,9 +297,12 @@ def checkbox_identity():
         return pilot.checkbox_form(w, index)
 
     first = form("Mail")
-    check("a tip above Mail only renumbers its boxes", first and first == form("New tip", "Mail"))
+    check("a help notice above Mail only renumbers its boxes", first and first == form("Hint: Open help", "Mail"))
+    check("a new heading changes the form", first != form("Another account", "Mail"))
     check("a different section or hint invalidates the choice", first != form("Work") and first != form("Mail", hint="Office"))
     check("duplicate labels cannot follow a changing index", form("Mail", duplicate=True) is None)
+    check("the account above a stable section still matters",
+          form("Account A", "Mail") != form("Account B", "Mail"))
 
 
 if __name__ == "__main__":
