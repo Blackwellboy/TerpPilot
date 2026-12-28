@@ -213,6 +213,8 @@ object Reflexes {
                 "half", "halfway", "half way" -> 50
                 else -> spokenInt(value)?.takeIf { it in 0..100 }
             }
+            if (n != null && name == "volume" && Gate.volumeChoice(screen, it.groupValues[1].removePrefix("the ").removePrefix("my ")))
+                return Move.Tell("Which volume do you mean? Say phone volume for the whole phone.")
             if (n != null) return move("phone", "act" to name, "to" to n)
         }
         ReflexTimes.read(s)?.let { return Move.Do(listOf(it)) }

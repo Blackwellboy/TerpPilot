@@ -50,6 +50,7 @@ REACHING = frozenset(("point", "drag", "hold", "wheel", "wait"))        # with t
 ENDINGS = frozenset(("look", "see", "done", "ask", "fail", "answer", "think"))
 NEEDS = {"set": "value", "type": "text", "replace": "text", "key": "keys", "menu": "path"}
 
+VOLUME_QUESTION = "Which volume should I change? Say the field name or system volume."
 OFTEN = re.compile(r"\b(?:twice|thrice|times|again|double)\b", re.I)
 
 
@@ -62,6 +63,10 @@ class Declined(Exception):
 
 class RetryDeclined(Declined):
     """The user declined a second Save after an explicit refusal."""
+
+
+class FieldQuestion(Exception):
+    """The edit needs a field name from the user, not a second planner guess."""
 
 
 class News(Exception):
@@ -392,6 +397,8 @@ class Pilot:
         self._last_goal = ""
         self._open_question = self._replying = False                # the last job ended with a question of ours, and this one may be the answer
         self._local_question = self._local_goal = False
+        self._number_question = self._number_goal = None
+        self._number_reply = ""
         self._site_question = None
         self._last_open: tuple[float, Opened, object] | None = None
         self._open_epoch = 0
@@ -525,6 +532,7 @@ class Pilot:
         if not self.guest and status != "stopped" and not (status in ("error", "unproven", "fail") and self._replying):
             self._open_question = status == "ask" and expect_reply and not self._choice
             self._local_question = self._open_question and self._local_goal
+            self._number_question = self._number_goal if self._open_question else None
             self._site_question = None
         ms = int(1000 * (time.monotonic() - self.started - self.waited))
         return Told(status, say, list(self.steps), ms, self.used_model, aloud and bool(say), undo, voice, withheld=self._withheld)
@@ -560,6 +568,10 @@ class Pilot:
         self._replying = self._open_question and bool(talk)      # without the talk no brain knows what was asked
         # Keep only the destination restriction across a clarification, never a permission.
         self._local_goal = self._replying and self._local_question
+        self._number_goal = fields.number_field(goal) if self._direct else None
+        self._number_reply = ""
+        if self._direct and not self._number_goal and self._replying and self._number_question:
+            self._number_goal, self._number_reply = self._number_question, goal
         current = chess_game.current_report(goal) if self._direct and not typing else None
         after = chess_game.after_report(current or goal) if self._direct and not typing else None
         if (after or current) and quick:
@@ -809,6 +821,12 @@ class Pilot:
             if found is not None and quick and any(s.act in ("remember", "routine", "private", "forget", "chrome tab") or
                                                    s.act == "pc" and s.get("act") == "new tab" for s in found):
                 return None                                         # half a sentence is not kept
+            if found and len(found) == 1 and (route := self._volume_route(found[0])) in ("ask", "field"):
+                if quick:
+                    return None
+                if route == "ask":
+                    return self._finish("ask", VOLUME_QUESTION)
+                found = None  # The planner can propose the single field. It must still match at dispatch.
             mixed = self._mixed_click(found) if quick or final_correction else None
             if quick and mixed and not (final_correction and self._direct and len(found) == 1 and self._explicit_click(mixed)):
                 return None
@@ -1116,6 +1134,26 @@ class Pilot:
                 if not (self.services is not None and self.services.private(name) if boolean(s.get("off")) else self.desktop.has(name)):
                     return None
         return found
+
+    def _volume_route(self, step: Step) -> str:
+        """Don't take the system shortcut when the request could be about a visible field."""
+        if step.act != "pc" or step.get("act") != "volume" or step.get("app") or step.get("to") is None:
+            return ""
+        name = self._number_reply or (self._number_goal[0] if self._number_goal else "")
+        if re.fullmatch(r"(?:the |my )?(?:computer|pc|laptop|machine|system)(?:'s)? (?:volume|sound)[.!]?", flat(name), re.I):
+            return "system"
+        if self._number_reply or name and name.casefold() not in ("volume", "sound"):
+            return "ask"
+        if not name and re.search(r"\b(?:computer|pc|laptop|machine|system)(?:'s)? (?:volume|sound)\b", self.spoken, re.I):
+            return "system"
+        s = self.screen
+        if s is None or isinstance(s, (Whole, Veil)) or not self._reads(s):
+            return "system"
+        count = sum(1 for r in s.rows if r.enabled and not r.secret and (r.holds_text or r.kind == "slider")
+                    and re.search(r"\bvolume\b", r.label or r.hint, re.I))
+        if count > 1 or count and s.partial:
+            return "ask"
+        return "field" if count else "system"
 
     def _short(self, steps: list[Step], done: list[str], quick: bool = False) -> Told | None:
         """Steps that need no model. None: the brain should do it. `done` gets what was done before that. With `quick`, None means that nothing happened."""
@@ -1679,6 +1717,14 @@ class Pilot:
         activation = batch and act == "key" and activates(str(step["keys"]))
         if activation:
             target = batch.target(s, s.focused())
+        # A reply can also start a new task. Only carry the restriction to a numeric write.
+        number = self._number_goal if act in ("set", "type") else None
+        if number and self._number_reply and not re.fullmatch(r"[+-]?\d+(?:[.,]\d+)?\s*%?", str(step[need]).strip()):
+            number = None
+        if number:
+            number_box = s.focused() if act == "type" else row_of(s, step.id)
+            if not fields.matches_number(s, number_box, number, self._number_reply):
+                raise FieldQuestion
         if act in ("click", "set", "mark"):
             row = row_of(s, step.id)
             if row is None:
@@ -1877,6 +1923,16 @@ class Pilot:
             if batch.target(s, current) != target or batch.read(s) != batch.current:
                 raise Unsure("The count or the control changed before I could press it")
             self._require_front(batch.window)
+        if number:
+            # Both the planner and the highlight may outlast the original row.
+            if not self._reads(s) or not self._in_front(s, confirmed=True):
+                raise FieldQuestion
+            current = s.focused() if act == "type" else row_of(s, step.id)
+            if current != number_box or not fields.matches_number(s, current, number, self._number_reply):
+                raise FieldQuestion
+            if act == "set":
+                row = current
+            self._check()
         if numbered:
             if not approved and not hasattr(s, "bare"):
                 self._read(s, True)  # The unapproved highlight can yield to the app, too.
@@ -3297,6 +3353,8 @@ class Pilot:
                     continue
                 try:
                     a = step.act
+                    if self._number_goal and self._volume_route(step) in ("ask", "field"):
+                        return self._finish("ask", VOLUME_QUESTION)
                     if self._local_goal:
                         # A planner cannot turn a local lookup into a web query.
                         # Check each step, since opening a window changes the target.
@@ -3422,6 +3480,8 @@ class Pilot:
                         trouble = f"this could not be read, or it broke off: {quote(cut(a[11:], 90))}. Write that step again, whole, and an ending as the last line"
                     else:
                         trouble = f"unknown step {quote(cut(a, 90))}"
+                except FieldQuestion:
+                    return self._finish("ask", "Which field should I change? Please give its full name.")
                 except RetryDeclined:
                     return self._finish("declined", "Okay, I didn't press Save again. The app said the change wasn't saved.")
                 except Declined as d:

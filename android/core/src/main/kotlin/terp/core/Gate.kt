@@ -585,13 +585,70 @@ object Gate {
         }
     }
 
+    // A named numeric edit must refer to one field. Never match a box by its current value.
+    private val numberEdit = Regex(
+        """(?:please )?(?:set|change|adjust|update|make|put) (?:the |my )?(.{1,120}?) (?:(?:to|at) )?[+-]?\d+(?:[.,]\d+)?(?: ?%| percent)?[.!]?""" +
+            """(?:,? (?:but )?(?:do not|don['’]t) change (?:the )?(.{1,120}))?"""
+    )
+    private val putNumber = Regex("""(?:please )?put [+-]?\d+(?:[.,]\d+)?%? (?:in|into) (?:the )?(.{1,120}?)(?: field)?[.!]?""")
+    private val noChange = Regex("""(?:please )?(?:do not|don['’]t|never) change (?:the )?(.{1,120})""")
+
+    private fun fieldName(text: String) = Normalizer.normalize(text.flat.lowercase(), Normalizer.Form.NFC)
+    private fun matchesField(row: Row, name: String): Boolean {
+        val label = fieldName(row.label.ifBlank { row.hint })
+        return label.isNotEmpty() && (" $label ").contains(" $name ")
+    }
+
+    private val globalVolume = setOf("volume", "sound", "phone volume", "system volume", "media volume", "device volume")
+
+    private fun numberName(spoken: String): String? {
+        if (spoken.length > 320 || '\n' in spoken) return null
+        val text = fieldName(spoken)
+        putNumber.matchEntire(text)?.let { return it.groupValues[1] }
+        return numberEdit.matchEntire(if (text.startsWith("volume ")) "set $text" else text)?.groupValues?.get(1)
+    }
+
+    internal fun volumeChoice(screen: Screen?, name: String): Boolean {
+        if (name != "volume" && name != "sound") return false
+        return screen?.rows?.any {
+            it.enabled && !it.secret && (it.kind.holdsText || it.kind == Kind.SLIDER) &&
+                "volume" in words(it.label.ifBlank { it.hint })
+        } == true
+    }
+
+    private fun numberConflict(s: Screen, r: Row?, spoken: String): Boolean {
+        val name = numberName(spoken) ?: return false
+        if (s.partial || r == null) return true
+        return s.rows.singleOrNull {
+            it.enabled && !it.secret && (it.kind.holdsText || it.kind == Kind.SLIDER) && matchesField(it, name)
+        }?.id != r.id
+    }
+
+    private fun forbiddenChange(step: Step, s: Screen, goal: String): Boolean {
+        if (goal.length > 320 || '\n' in goal) return false
+        val text = fieldName(goal).trimEnd('.', '!')
+        val name = noChange.matchEntire(text)?.groupValues?.get(1)
+            ?: numberEdit.matchEntire(text)?.groups?.get(2)?.value ?: return false
+        if (step.act == "phone" && step.string("act") == "volume")
+            return name in globalVolume
+        val r = when (step.act) {
+            "set" -> s.row(step.id)
+            "type" -> s.focused()
+            else -> null
+        }
+        return r != null && (r.kind.holdsText || r.kind == Kind.SLIDER) && matchesField(r, name)
+    }
+
     /** [spoken] is the user's words. [known] is everything else shown to the brain, including earlier screens. */
     fun risk(step: Step, s: Screen, typed: Typed? = null, spoken: String = "", known: String = ""): String? {
         fun allKnown() = known + "\n" + seen(s)
         fun field(key: String) = step.string(key).orEmpty()
         when (step.act) {
             "timer", "alarm" -> return clock(step, spoken)
-            "phone" -> if (plain(field("act")) == "screenshot") {
+            "phone" -> if (plain(field("act")) == "volume") {
+                val name = numberName(spoken)
+                if (name != null && (name !in globalVolume || volumeChoice(s, name))) return "Did you mean the phone's media volume?"
+            } else if (plain(field("act")) == "screenshot") {
                 if ('\n' !in spoken && screenshot.matches(spoken.flat)) return null
                 return "Save a screenshot of " + app(s) + " to your gallery?"
             }
@@ -626,6 +683,8 @@ object Gate {
             "click", "hold", "set", "type" -> {
                 val r = if (step.act == "type") s.focused() else s.row(step.id)
                 if (r?.secret == true) return "Use a password field in ${app(s)}?"
+                if ((step.act == "set" || step.act == "type") && numberConflict(s, r, spoken))
+                    return "Which field should I change? Please give its full name."
                 if (step.act == "type" || step.act == "set" && r?.kind?.holdsText == true) {
                     val text = field(if (step.act == "type") "text" else "value")
                     if (own(s) || r == null || !r.kind.holdsText)
@@ -670,6 +729,7 @@ object Gate {
 
     /** Keep an explicit refusal even if a plan changes how it tries to get there. */
     fun ruledOut(step: Step, s: Screen, goal: String): String? {
+        if (forbiddenChange(step, s, goal)) return "You asked me not to change that setting."
         val refusals = hold.findAll(plain(goal)).map { it.groupValues[1] }.toList()
         if (refusals.isEmpty()) return null
         val enter = step.act == "key" && PhoneKey.of(step.string("keys").orEmpty()) == PhoneKey.ENTER

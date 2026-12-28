@@ -207,6 +207,58 @@ public final class Pilot: @unchecked Sendable {
         }
     }
     private var sideQuestion: SideQuestion?
+    // A number alone does not tell us whether the user means the Mac
+    // or one of the visible controls. Do not send it to a model to guess.
+    private static let volumeCommand = Rule(#"(?:(?:set|turn|put|change) )?(?:the |my )?((?:[\p{L}\d]+ ){0,3}volume) (?:to |at )?([a-z0-9 ]+?)(?: percent)?"#)
+    private static let systemVolume = Rule(#"^(?:(?:whole |entire )?(?:mac|computer|system)(?:'s|s)?) volume$"#)
+    private static func volumeName(_ r: Row) -> String {
+        Words.joined(r.label.isEmpty ? r.hint : r.label)
+    }
+    private struct VolumeQuestion {
+        let key: Int, bundle: String, title: String, page: String
+        let rows: [Row], value: String
+        let expires = ContinuousClock.now.advanced(by: .seconds(30))
+
+        static func controls(_ s: Screen) -> [Row] {
+            s.rows.filter { row in
+                guard row.kind == .field || row.kind == .slider else { return false }
+                let name = Pilot.volumeName(row)
+                return name == "volume" || name.hasSuffix(" volume")
+            }
+        }
+        func matches(_ s: Screen) -> Bool {
+            ContinuousClock.now < expires && !s.partial && !s.isClosed && s.key == key &&
+            s.bundle == bundle && title == s.title && page == s.currentPage &&
+            (!s.isBrowser || !page.isEmpty && page == s.url) && rows == Self.controls(s)
+        }
+    }
+    private var volumeQuestion: VolumeQuestion?
+
+    private func adjustField(_ request: VolumeQuestion, named name: String, on s: Screen) async -> Outcome {
+        let candidates = request.rows.filter { name == "volume" || Self.volumeName($0) == name }
+        guard candidates.count == 1, let row = candidates.first, row.enabled,
+              row.kind == .field, row.value.isEmpty || Int(row.value) != nil else {
+            if name == "volume", candidates.count > 1 {
+                lock.withLock { if startedIn == conversation && !_halted { volumeQuestion = request } }
+                return finish(.ask, "Which volume? Say the full field name, or ask for system volume.")
+            }
+            return finish(.ask, "Which volume field should I change? Please say its full name and the number.")
+        }
+        do {
+            try check()
+            let step = Step(["do": "set", "id": row.id, "value": request.value])
+            try await act(step, numbered: row, stillHere: { [self] in
+                try s.read()
+                guard request.matches(s), desktop.current()?.key == s.key,
+                      lock.withLock({ startedIn == conversation }) else {
+                    throw Trouble("the volume controls changed, so I left them alone")
+                }
+            })
+            return finish(.done, "", aloud: false)
+        } catch is Halt { return finish(.stopped, "", aloud: false) }
+        catch is Declined { return finish(.declined, "I left it alone.") }
+        catch { return finish(.fail, plainly(error)) }
+    }
     // "Search local skills for …" belongs to the on-device index. A
     // partial transcript must never hand it to the ordinary web shortcut.
     private static let guideSearch = Rule(#"^(?:(?:search|look in|find in|check) (?:(?:my|the) )?(?:local |installed )?skills?\b|(?:suche|such|durchsuche) (?:in )?(?:den |die |meinen )?(?:lokalen? |installierten? )?(?:skills|fähigkeiten|fahigkeiten)\b)"#)
@@ -265,6 +317,7 @@ public final class Pilot: @unchecked Sendable {
     public func forgetPlan() {
         lock.withLock {
             clarifying = false
+            volumeQuestion = nil
             if paused != nil { lostOffer = true }
             paused = nil
             pauseVersion += 1
@@ -439,6 +492,7 @@ public final class Pilot: @unchecked Sendable {
         if quick, let result, !guest {
             lock.withLock {
                 sideQuestion = nil
+                volumeQuestion = nil
                 // A partial transcript may be a probe. Only a completed new
                 // request retires an earlier offer, never a newer pause.
                 if direct && !more && fix == nil && marked == nil && before == pauseVersion
@@ -457,6 +511,11 @@ public final class Pilot: @unchecked Sendable {
         steps = []; ran = []; filled = []; shownAs = [:]; aged = false; started = Date(); waited = 0; typed = nil; picked = false; draft = quick || Reflexes.isErase(tongue.command(goal)) ? draft : nil; marking = nil; shownMark = false; moved = false; held = false; self.guest = guest; words = guest ? "" : goal + " " + talk.filter { $0.hasPrefix("user:") }.joined(separator: " "); told = []; hushed = []; heard = ""; served = 0; usedModel = false; firstLook = [:]; shownIDs = []; prior = [:]; last = nil; eyes = false; glance = nil; before = nil; firstGlance = [:]; playing = false; after = nil; tallies = []; bulked = []
         webCreation = nil
         screen = desktop.current(); spoken = goal
+        let pendingVolume = lock.withLock {
+            let previous = volumeQuestion
+            if !guest && !quick { volumeQuestion = nil }
+            return previous
+        }
         openedHere = nil
         startedIn = lock.withLock { conversation }
         if let w = Self.followTarget {
@@ -559,6 +618,43 @@ public final class Pilot: @unchecked Sendable {
         // What the old request waited for would happen as well as the new one.
         if let fix, let v = vow, fix.steps.contains(v.line) { v.watch.drop(); emit(.drop(v.watch)); vow = nil }
         if let marked { return await rewrite(goal, marked, markedTarget) }
+        // Resolve a single volume request before either the system shortcut
+        // or a planner can choose a different control. Leave named devices,
+        // players and explicit system volume on their existing paths.
+        if !guest, !more, fix == nil, Self.followTarget == nil,
+           pendingVolume != nil || goal.localizedCaseInsensitiveContains("volume") {
+            let said = Reflexes.plain(goal)
+            // Never let a field named “Stop volume” or “Open Notes volume”
+            // turn a different command into an edit.
+            let name = ["voice", "music"].contains(said) ? said + " volume" : said
+            if let pendingVolume, name.hasSuffix(" volume"), pendingVolume.rows.contains(where: { Self.volumeName($0) == name }) {
+                if quick { return nil }
+                guard interactive, let s = screen, (try? s.read()) != nil, pendingVolume.matches(s),
+                      desktop.current()?.key == s.key else {
+                    return finish(.ask, "The volume controls changed. Please say the full command again.")
+                }
+                return await adjustField(pendingVolume, named: name, on: s)
+            }
+            if let s = screen, said.hasSuffix(" volume"), (try? s.read()) != nil,
+               VolumeQuestion.controls(s).contains(where: { Self.volumeName($0) == said }) {
+                // After Stop or a new request a field name has no value to apply.
+                return quick ? nil : finish(.ask, "What level should I set? Please say the field name and number.")
+            }
+            if let match = Self.volumeCommand.full(said), let target = match[1], let amount = match[2],
+               let n = Reflexes.number(amount), !Self.systemVolume.has(target), Knacks.asked(goal) == nil, let s = screen {
+                guard (try? s.read()) != nil, !s.partial, desktop.current()?.key == s.key else {
+                    return quick ? nil : finish(.ask, "Which volume? I can't verify the controls in this window.")
+                }
+                let rows = VolumeQuestion.controls(s)
+                if !rows.isEmpty || target != "volume" {
+                    if quick { return nil }
+                    emit(.began); dropNumbers(); endGuide(); stopRolling(); sought = nil
+                    let request = VolumeQuestion(key: s.key, bundle: s.bundle, title: s.title,
+                                                 page: s.currentPage, rows: rows, value: String(n))
+                    return await adjustField(request, named: target, on: s)
+                }
+            }
+        }
         if !guest, lock.withLock({ askedForMove }), ChessMatch.acceptsSuggestion(goal) {
             if quick { return nil }
             return finish(.ask, "No move is queued. To play, give the exact move.")
