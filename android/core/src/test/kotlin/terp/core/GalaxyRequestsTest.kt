@@ -1,9 +1,10 @@
 package terp.core
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
-/** 80 ordinary requests on a Galaxy: which ones the rules know, and which ones they leave alone. */
+/** 80 ordinary requests on a Galaxy, carried out: which ones the rules know, and which ones they leave to a model. */
 class GalaxyRequestsTest {
 
     private enum class Route { OPEN, SERVICE, KEY, ASK_GATE, VAULT_REFUSED, COMPOUND, PLANNER }
@@ -79,7 +80,19 @@ class GalaxyRequestsTest {
         photo = byteArrayOf(1)
     }
 
-    private fun open(name: String) = Move.Do(listOf(Step("do" to "open", "app" to name)))
+    private class ScriptedBrain(vararg val replies: String) : Brain {
+        override val name = "Scripted"
+        override val room = 9000
+        val asked = mutableListOf<String>()
+        override suspend fun ask(text: String, picture: ByteArray?, onText: (String) -> Unit): String {
+            asked += text
+            val reply = replies.getOrElse(asked.lastIndex) { "" }
+            if (reply.isNotEmpty()) onText(reply)
+            return reply
+        }
+        override fun fresh() {}
+    }
+
     private fun read(phrase: String, apps: List<AppInfo>) = Reflexes.read(phrase, galaxyPhone(apps), apps)
 
     private val eightyCases = listOf(
@@ -168,62 +181,96 @@ class GalaxyRequestsTest {
         Case(80, "don't open Secure Folder or turn off Auto Blocker", false, Route.PLANNER),
     )
 
-    private fun detail(step: Step) = when (step.act) {
-        "open" -> "open ${step.string("app")}"
-        "key" -> "key ${step.string("keys")}"
-        "phone" -> "phone:${step.string("act")}"
-        "settings" -> "settings:${step.string("page")}"
-        "timer" -> "timer:${step.int("seconds")}:${step.string("for")}"
-        else -> step.act
-    }
-
-    private fun route(phrase: String): Pair<Route, String> {
-        val apps = stockGalaxyApps()
-        val moves = Reflexes.split(phrase, apps).map { read(it, apps) ?: return Route.PLANNER to "" }
-        (moves.singleOrNull() as? Move.Refuse)?.let { return Route.VAULT_REFUSED to it.words }
-        val steps = moves.flatMap { (it as Move.Do).steps }
-        val said = (moves.first() as Move.Do).said
-        return when {
-            steps.any { Gate.risk(it, galaxyPhone(apps), spoken = phrase) != null } -> Route.ASK_GATE
-            steps.size > 1 -> Route.COMPOUND
-            steps.single().act == "open" -> Route.OPEN
-            steps.single().act == "key" -> Route.KEY
-            else -> Route.SERVICE
-        } to steps.joinToString("+", transform = ::detail) + if (said.isEmpty()) "" else "|" + said.substringAfter(". ")
-    }
-
-    @Test fun `all eighty requests are known or left alone as expected`() {
+    @Test fun `all eighty Galaxy requests match expected local or planner routes without doing more than asked`() = runBlocking {
         assertEquals(80, eightyCases.size)
+        assertEquals(40, eightyCases.count { it.short })
+        assertEquals(40, eightyCases.count { !it.short })
+        var localCount = 0
         val mismatches = mutableListOf<String>()
         for (item in eightyCases) {
-            val words = item.phrase.split(" ").size
-            assertEquals("#${item.id} ${item.phrase}", item.short, words in 2..5)
-            val (route, detail) = route(item.phrase)
-            if (route != item.route || item.detail.isNotEmpty() && detail != item.detail || route == Route.VAULT_REFUSED && "yourself" !in detail)
-                mismatches += "#${item.id} [${item.phrase}] expected=${item.route}(${item.detail}) actual=$route($detail)"
+            val words = item.phrase.trim().split(Regex("""\s+""")).size
+            if (item.short) assertTrue("#${item.id} should be short (<=5 words): ${item.phrase}", words in 2..5)
+            else assertTrue("#${item.id} should be longer (>=6 words): ${item.phrase}", words >= 6)
+
+            val phone = galaxyPhone()
+            val questions = mutableListOf<Event.Hold>()
+            val outcome = Pilot(phone, phone, { null }, { null }, { questions.add(it); false }).run(item.phrase)
+            if (!outcome.usedModel) localCount++
+            val actualRoute = when {
+                outcome.usedModel -> {
+                    if (phone.did.isNotEmpty() || phone.served.isNotEmpty() || questions.isNotEmpty()) {
+                        mismatches += "#${item.id} [${item.phrase}] planner route acted locally: did=${phone.did} served=${phone.served}"
+                    }
+                    Route.PLANNER to ""
+                }
+                outcome.status == Status.DECLINED && questions.size == 1 && phone.did.isEmpty() && phone.served.isEmpty() ->
+                    Route.ASK_GATE to questions.single().question.lineSequence().first()
+                outcome.status == Status.FAIL && phone.did.isEmpty() && phone.served.isEmpty() && "yourself" in outcome.say ->
+                    Route.VAULT_REFUSED to outcome.say
+                phone.did.size == 1 && phone.served.size == 1 && outcome.status == Status.DONE -> {
+                    val step = phone.served.single()
+                    val s = if (step.act == "phone") "phone:${step.string("act")}" else step.act
+                    Route.COMPOUND to "${phone.did.single()}+$s"
+                }
+                phone.served.size == 1 && phone.did.isEmpty() && outcome.status == Status.DONE -> {
+                    val step = phone.served.single()
+                    val d = when (step.act) {
+                        "phone" -> "phone:${step.string("act")}"
+                        "settings" -> "settings:${step.string("page")}"
+                        "timer" -> "timer:${step.int("seconds")}:${step.string("for")}"
+                        else -> step.act
+                    }
+                    Route.SERVICE to d
+                }
+                phone.did.size == 1 && phone.served.isEmpty() && phone.did.single().startsWith("open ") && outcome.status == Status.DONE -> {
+                    val suffix = if ("|" in item.detail) "|${outcome.say.substringAfter(". ")}" else ""
+                    Route.OPEN to (phone.did.single() + suffix)
+                }
+                phone.did.size == 1 && phone.served.isEmpty() && phone.did.single().startsWith("key ") && outcome.status == Status.DONE ->
+                    Route.KEY to phone.did.single()
+                else -> Route.PLANNER to "UNEXPECTED status=${outcome.status} did=${phone.did} served=${phone.served} say=${outcome.say}"
+            }
+            if (actualRoute.first != item.route || (item.detail.isNotEmpty() && actualRoute.second != item.detail)) {
+                mismatches += "#${item.id} [${item.phrase}] expected=${item.route}(${item.detail}) actual=${actualRoute.first}(${actualRoute.second})"
+            }
         }
-        assertTrue(mismatches.joinToString("\n"), mismatches.isEmpty())
-        assertEquals(38, eightyCases.count { it.route != Route.PLANNER })
+        println("Galaxy 80 requests: $localCount/80 local, ${80 - localCount}/80 planner")
+        assertTrue("local=$localCount/80\n" + mismatches.joinToString("\n"), mismatches.isEmpty())
+        assertEquals(38, localCount)
     }
 
-    @Test fun `password managers and locked places stay with the user`() {
+    @Test fun `vault and Secure Folder opens stay with the user even from a planner`() = runBlocking {
         val apps = stockGalaxyApps() + listOf(
             AppInfo("1Password", "com.agilebits.onepassword"),
             AppInfo("Bitwarden", "com.x8bit.bitwarden"),
             AppInfo("Private Space", "com.android.privatespace"),
         )
         for (phrase in listOf("open Secure Folder", "show my Secure Folder", "open Samsung Pass",
-            "open 1Password", "open Bitwarden", "open Private Space", "open Locked Folder")) {
-            val move = read(phrase, apps)
-            assertTrue("$phrase: $move", move is Move.Refuse && "yourself" in move.words)
+            "open 1Password", "open Bitwarden", "open Private Space", "open Locked Folder",
+            "Öffne Samsung Pass", "Abre Secure Folder")) {
+            val phone = galaxyPhone(apps)
+            val questions = mutableListOf<Event.Hold>()
+            val outcome = Pilot(phone, phone, { null }, { null }, { questions.add(it); false }).run(phrase)
+            assertFalse(phrase, outcome.usedModel)
+            assertEquals(phrase, Status.FAIL, outcome.status)
+            assertTrue(phrase, phone.did.isEmpty())
+            assertTrue(phrase, questions.isEmpty())
+            assertTrue("$phrase: ${outcome.say}", "yourself" in outcome.say)
         }
-        assertNull(read("don't open Secure Folder", apps))
-        // In other languages the sentence only gives the step. Whoever carries out a step asks this first, whoever wrote it.
-        for (phrase in listOf("Öffne Samsung Pass", "Abre Secure Folder"))
-            assertNotNull(phrase, Words.vault((read(phrase, apps) as Move.Do).steps.single().string("app")!!, apps))
-        for (target in listOf("Samsung Pass", "Secure Folder", "com.samsung.knox.securefolder", "com.x8bit.bitwarden"))
-            assertNotNull(target, Words.vault(target, apps))
-        assertNull(Words.vault("Maps", apps))
+        // Even a planner cannot launch a vault or Secure Folder by label or package.
+        for (target in listOf("Samsung Pass", "Secure Folder", "com.samsung.knox.securefolder", "com.x8bit.bitwarden")) {
+            val phone = galaxyPhone(apps)
+            val brain = ScriptedBrain("""{"do":"open","app":"$target","say":"Opened."}""", """{"do":"key","keys":"home"}""")
+            val outcome = Pilot(phone, phone, { brain }, { null }, { true }).run("check my vault")
+            assertEquals(target, Status.FAIL, outcome.status)
+            assertTrue(target, phone.did.isEmpty())
+            assertEquals(target, 1, brain.asked.size)
+        }
+        // Negative phrasing stays safe and never opens Secure Folder.
+        val neg = galaxyPhone(apps)
+        val outcome = Pilot(neg, neg, { null }, { null }, { false }).run("don't open Secure Folder")
+        assertTrue(outcome.usedModel)
+        assertTrue(neg.did.isEmpty())
     }
 
     @Test fun `open My Files and The apps match full label before stripping leading word`() {
@@ -246,11 +293,16 @@ class GalaxyRequestsTest {
             Reflexes.read("open Files", null, stock))
     }
 
-    @Test fun `duplicate app names ask instead of hard failing and accept maker names`() {
+    @Test fun `duplicate app names ask instead of hard failing and accept maker names`() = runBlocking {
         val dual = dualGalaxyApps()
         for (name in listOf("Messages", "Calculator", "Clock", "Calendar", "Contacts", "Gallery", "Phone", "Notes")) {
-            assertNull(name, read("open $name", dual))
-            assertNotNull(name, Reflexes.clarifyApp("open $name", dual))
+            val phone = galaxyPhone(dual)
+            val brain = ScriptedBrain("""{"do":"key","keys":"home"}""")
+            val outcome = Pilot(phone, phone, { brain }, { null }, { false }).run("open $name")
+            assertFalse(name, outcome.usedModel)
+            assertEquals(name, Status.ASK, outcome.status)
+            assertTrue(name, phone.did.isEmpty())
+            assertTrue(name, brain.asked.isEmpty())
         }
         // Generic package-segment maker names disambiguate colliding labels.
         assertEquals("com.google.android.calculator", Words.app("Google Calculator", dual)?.pack)
@@ -262,12 +314,16 @@ class GalaxyRequestsTest {
         assertEquals("com.google.android.calendar", Words.app("Google Calendar", dual)?.pack)
         assertEquals("com.samsung.android.app.contacts", Words.app("Samsung Contacts", dual)?.pack)
         assertEquals("com.google.android.contacts", Words.app("Google Contacts", dual)?.pack)
-        // The step keeps the maker, so that the phone opens the right one of the two.
-        val step = (read("open Google Calculator", dual) as Move.Do).steps.single()
-        assertEquals("com.google.android.calculator", Words.app(step.string("app")!!, dual)?.pack)
-        // A known app that is missing is not looked for in the launcher.
-        assertNull(read("open Maps", stockGalaxyApps().filterNot { it.name == "Maps" }))
-        assertTrue(Reflexes.launchOnly("open Maps"))
+        // Opening a maker-qualified colliding app preserves disambiguation for Phone.open.
+        val calcPhone = galaxyPhone(dual)
+        val calcOutcome = Pilot(calcPhone, calcPhone, { null }, { null }, { false }).run("open Google Calculator")
+        assertEquals(Status.DONE, calcOutcome.status)
+        assertEquals("com.google.android.calculator", Words.app(calcPhone.did.single().removePrefix("open "), dual)?.pack)
+        // Missing known app still fails locally rather than sending a planner hunting.
+        val missingPhone = galaxyPhone(stockGalaxyApps().filterNot { it.name == "Maps" })
+        val brain = ScriptedBrain("""{"do":"key","keys":"home"}""")
+        assertEquals(Status.FAIL, Pilot(missingPhone, missingPhone, { brain }, { null }, { false }).run("open Maps").status)
+        assertTrue(brain.asked.isEmpty())
     }
 
     @Test fun `keep the named maker in every language`() {
@@ -392,7 +448,7 @@ class GalaxyRequestsTest {
         assertEquals("pasta", (read("Set a timer for 10 minutes for pasta", stockGalaxyApps()) as Move.Do).steps.single().string("for"))
     }
 
-    @Test fun `phone defaults break duplicate label ties while explicit maker names override`() {
+    @Test fun `phone defaults break duplicate label ties while explicit maker names override`() = runBlocking {
         val withDefaults = dualGalaxyApps().map { app ->
             val preferred = app.pack in setOf(
                 "com.google.android.apps.messaging",
@@ -407,17 +463,21 @@ class GalaxyRequestsTest {
         // Non-default colliding apps (Calculator, Gallery, Clock) still stay ambiguous and ask.
         for (name in listOf("Calculator", "Gallery", "Clock")) {
             assertNull(name, Words.app(name, withDefaults))
-            assertNull(name, read("open $name", withDefaults))
-            assertNotNull(name, Reflexes.clarifyApp("open $name", withDefaults))
+            val phone = galaxyPhone(withDefaults)
+            assertEquals(name, Status.ASK, Pilot(phone, phone, { null }, { null }, { false }).run("open $name").status)
+            assertTrue(name, phone.did.isEmpty())
         }
         // Opening the default Messages works locally, and asking for Samsung Messages overrides the default.
-        for ((phrase, pack) in listOf("open Messages" to "com.google.android.apps.messaging", "open Samsung Messages" to "com.samsung.android.messaging")) {
-            val step = (read(phrase, withDefaults) as Move.Do).steps.single()
-            assertEquals(phrase, pack, Words.app(step.string("app")!!, withDefaults)?.pack)
-        }
+        val msgPhone = galaxyPhone(withDefaults)
+        assertEquals(Status.DONE, Pilot(msgPhone, msgPhone, { null }, { null }, { false }).run("open Messages").status)
+        assertEquals("com.google.android.apps.messaging", Words.app(msgPhone.did.single().removePrefix("open "), withDefaults)?.pack)
+
+        val samsungMsgPhone = galaxyPhone(withDefaults)
+        assertEquals(Status.DONE, Pilot(samsungMsgPhone, samsungMsgPhone, { null }, { null }, { false }).run("open Samsung Messages").status)
+        assertEquals("com.samsung.android.messaging", Words.app(samsungMsgPhone.did.single().removePrefix("open "), withDefaults)?.pack)
     }
 
-    @Test fun `vendor prefixed apps match unique short names and ask when two match`() {
+    @Test fun `vendor prefixed apps match unique short names and ask when two match`() = runBlocking {
         val stock = stockGalaxyApps()
         for ((shortName, expected) in listOf(
             "Notes" to "Samsung Notes",
@@ -425,12 +485,19 @@ class GalaxyRequestsTest {
             "Health" to "Samsung Health",
             "Files" to "My Files",
         )) {
-            assertEquals(shortName, open(expected), read("open $shortName", stock))
+            val phone = galaxyPhone(stock)
+            val outcome = Pilot(phone, phone, { null }, { null }, { false }).run("open $shortName")
+            assertFalse(shortName, outcome.usedModel)
+            assertEquals(shortName, Status.DONE, outcome.status)
+            assertEquals(shortName, listOf("open $expected"), phone.did)
         }
         // When both Samsung Notes and Keep Notes exist, "open Notes" asks with both names.
-        assertNull(read("open Notes", dualGalaxyApps()))
-        val question = Reflexes.clarifyApp("open Notes", dualGalaxyApps())!!
-        assertTrue(question, "Samsung Notes" in question && "Keep Notes" in question)
+        val dualPhone = galaxyPhone(dualGalaxyApps())
+        val notesOutcome = Pilot(dualPhone, dualPhone, { null }, { null }, { false }).run("open Notes")
+        assertFalse(notesOutcome.usedModel)
+        assertEquals(Status.ASK, notesOutcome.status)
+        assertTrue(notesOutcome.say, "Samsung Notes" in notesOutcome.say && "Keep Notes" in notesOutcome.say)
+        assertTrue(dualPhone.did.isEmpty())
         // Never match Chrome for Internet or Gmail for Mail.
         assertNull(Words.app("Internet", listOf(AppInfo("Chrome", "com.android.chrome"))))
         assertNull(Words.app("Mail", listOf(AppInfo("Gmail", "com.google.android.gm"))))
@@ -498,7 +565,7 @@ class GalaxyRequestsTest {
         assertTrue(asksOnSettingsTitle("Sounds and vibration", "Location"))
     }
 
-    @Test fun `hyphenated and object first visible switches match and still obey Gate`() {
+    @Test fun `hyphenated and object first visible switches match and still obey Gate`() = runBlocking {
         val settingsScreen = FakePhone(
             rows = listOf(
                 Row(1, Kind.CHECKBOX, "Power saving", selected = false),
@@ -526,7 +593,10 @@ class GalaxyRequestsTest {
                 Reflexes.read(phrase, settingsScreen, emptyList()))
         }
         // On a non-calm Settings page, Gate still asks before pressing the toggle.
-        assertNotNull(Gate.risk(Step("do" to "click", "id" to 3), settingsScreen, spoken = "turn on One-handed mode"))
+        val declined = Pilot(settingsScreen, settingsScreen, { null }, { null }, { false }).run("turn on One-handed mode")
+        assertFalse(declined.usedModel)
+        assertEquals(Status.DECLINED, declined.status)
+        assertTrue(settingsScreen.did.isEmpty())
         // Traps must remain null.
         for (trap in listOf("turn on One-handed mode unless I'm driving", "turn phone off", "turn my phone off",
             "turn the device off", "turn it on", "turn Power saving on tomorrow", "turn on Wi-Fi calling on this screen")) {
@@ -534,22 +604,57 @@ class GalaxyRequestsTest {
         }
     }
 
-    @Test fun `two requests in one sentence split only when both are complete`() {
+    @Test fun `My Files and Files folder navigation and installed app compound splits`() = runBlocking {
+        for ((app, pack) in listOf("My Files" to "com.sec.android.app.myfiles", "Files" to "com.google.android.apps.nbu.files")) {
+            val phone = FakePhone(
+                rows = listOf(
+                    Row(1, Kind.ROW, "Images"),
+                    Row(2, Kind.ROW, "Downloads"),
+                    Row(3, Kind.ROW, "Documents"),
+                ),
+                app = app,
+                pack = pack,
+            ).apply {
+                onPress = {
+                    title = "Downloads"
+                    rows = listOf(Row(10, Kind.TEXT, "Downloads"), Row(11, Kind.ROW, "ticket.pdf"))
+                }
+            }
+            val outcome = Pilot(phone, phone, { null }, { null }, { false }).run("open Downloads")
+            assertFalse(app, outcome.usedModel)
+            assertEquals(app, Status.DONE, outcome.status)
+            assertEquals(app, listOf("press Downloads"), phone.did)
+
+            // Unchanged or ambiguous post-click screen must not falsely claim DONE.
+            val stale = FakePhone(
+                rows = listOf(Row(1, Kind.ROW, "Images"), Row(2, Kind.ROW, "Downloads"), Row(3, Kind.ROW, "Documents")),
+                app = app,
+                pack = pack,
+            )
+            assertEquals(app, Status.UNPROVEN, Pilot(stale, stale, { null }, { null }, { false }).run("open Downloads").status)
+        }
+        // Compound commands split for Gallery, My Files, and installed apps.
         val stock = stockGalaxyApps()
         assertEquals(listOf("open Gallery", "turn the volume down"),
             Reflexes.split("open Gallery and turn the volume down"))
         assertEquals(listOf("open My Files", "turn the volume down"),
             Reflexes.split("open My Files and turn the volume down"))
-        assertEquals(listOf("open SmartThings", "turn the volume down"),
-            Reflexes.split("open SmartThings and turn the volume down", stock))
+        val both = galaxyPhone(stock)
+        val done = Pilot(both, both, { null }, { null }, { false }).run("open SmartThings and turn the volume down")
+        assertFalse(done.usedModel)
+        assertEquals(Status.DONE, done.status)
+        assertEquals(listOf("open SmartThings"), both.did)
+        assertEquals(listOf(Step("do" to "phone", "act" to "quieter")), both.served)
         // Unsafe or vault second/first clauses must never split.
         assertEquals(listOf("open My Files and delete everything"),
             Reflexes.split("open My Files and delete everything"))
-        val vault = "open Secure Folder and turn the volume down"
-        assertEquals(listOf(vault), Reflexes.split(vault, stock))
+        val vaultCompound = galaxyPhone(stock)
+        assertTrue(Pilot(vaultCompound, vaultCompound, { null }, { null }, { false })
+            .run("open Secure Folder and turn the volume down").usedModel)
+        assertTrue(vaultCompound.did.isEmpty() && vaultCompound.served.isEmpty())
     }
 
-    @Test fun `ringer modes and safe voice recording while timed DND is left alone`() {
+    @Test fun `ringer modes and safe voice recording while keeping timed DND with planner`() = runBlocking {
         for ((phrase, act) in listOf(
             "put phone on vibrate" to "vibrate",
             "put my phone on vibrate" to "vibrate",
@@ -567,28 +672,46 @@ class GalaxyRequestsTest {
             assertEquals(phrase, Move.Do(listOf(Step("do" to "phone", "act" to act))),
                 Reflexes.read(phrase, null, emptyList()))
         }
-        // With a time or a condition it is more than a short request.
+        // Qualified DND and ringer traps must stay with the planner.
         for (trap in listOf("turn on Do not disturb until morning", "turn on Do not disturb for 2 hours",
             "put phone on vibrate until morning", "put phone on silent for an hour",
             "don't put phone on vibrate", "ring Priya", "vibrate", "silent", "ring")) {
             assertNull(trap, Reflexes.read(trap, null, stockGalaxyApps()))
         }
+        // Ringer mode changes support undo through Pilot.
+        val ringerPhone = galaxyPhone()
+        val pilot = Pilot(ringerPhone, ringerPhone, { null }, { null }, { false })
+        val vibrate = pilot.run("put phone on vibrate")
+        assertFalse(vibrate.usedModel)
+        assertEquals(Status.DONE, vibrate.status)
+        assertTrue(vibrate.undo)
+        assertEquals(Status.DONE, pilot.run("undo").status)
+        assertEquals(listOf(Step("do" to "phone", "act" to "vibrate"), Step("do" to "undo")), ringerPhone.served)
+
         // "start a voice recording" opens the recorder without starting mic recording.
         for ((apps, expected) in listOf(
             stockGalaxyApps() to "Voice Recorder",
             listOf(AppInfo("Recorder", "com.google.android.apps.recorder"), AppInfo("Screen Recorder", "example.screen")) to "Recorder",
         )) {
-            val move = read("start a voice recording", apps) as Move.Do
-            assertEquals(expected, open(expected).steps, move.steps)
-            assertTrue(move.said, "I did not start recording." in move.said)
+            val phone = galaxyPhone(apps)
+            val outcome = Pilot(phone, phone, { null }, { null }, { false }).run("start a voice recording")
+            assertFalse(expected, outcome.usedModel)
+            assertEquals(expected, Status.DONE, outcome.status)
+            assertEquals(expected, listOf("open $expected"), phone.did)
+            assertTrue(expected, phone.served.isEmpty())
+            assertTrue(outcome.say, "I did not start recording." in outcome.say)
         }
         // Without a voice recorder (even if Screen Recorder or Call Recorder exist), fail honestly.
-        val missing = read("start a voice recording", listOf(
+        val noRecorder = galaxyPhone(listOf(
             AppInfo("Settings", "com.android.settings"),
             AppInfo("Screen Recorder", "example.screen"),
             AppInfo("Call Recorder", "example.callrec"),
-        )) as Move.Refuse
-        assertTrue(missing.words, "voice recorder" in missing.words)
+        ))
+        val missing = Pilot(noRecorder, noRecorder, { null }, { null }, { false }).run("start a voice recording")
+        assertFalse(missing.usedModel)
+        assertEquals(Status.FAIL, missing.status)
+        assertTrue(noRecorder.did.isEmpty())
+        assertTrue(missing.say, "voice recorder" in missing.say)
         // Screen recording must never match voice recording.
         assertNull(Reflexes.read("start a screen recording with mic audio", null, stockGalaxyApps()))
     }

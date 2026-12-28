@@ -1060,7 +1060,11 @@ struct MCPSession {
                 case .wait: break
                 case .submit: commit()
                 case .useButtons:
-                    if takeHeard(finishing: false) != nil { sub = ui("I couldn't hear that. Use the buttons to answer.") }
+                    // An interim yes cannot be consumed. Still show the
+                    // fallback while the recognizer can correct those words.
+                    if receipt?.isFinal == false || takeHeard(finishing: false) != nil {
+                        sub = ui("I couldn't hear that. Use the buttons to answer.")
+                    }
                 }
             }
             else if pen {}                                  // it is written when the key is let go
@@ -1094,6 +1098,10 @@ struct MCPSession {
         guard let settled = receipt else { return nil }
         let phrase: Ears.Phrase?
         if phase == .holding, tongue.verdict(settled.text, to: wants) == true {
+            // Releasing Talk drains capture, but a second final may still be
+            // on its way. Leave consent to the normal quiet/age check after
+            // the drain. Stop and refusals do not have to wait.
+            guard !settling, !finishing else { return nil }
             phrase = ears.consumeApproval(settled)
         } else if dictating && !pen {
             let old = written[book]
