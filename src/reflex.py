@@ -163,7 +163,7 @@ BROWSERS = {"chrome.exe", "msedge.exe", "brave.exe", "vivaldi.exe", "opera.exe",
 NOISE = {"unread", "new", "items", "item"}
 COUNT = re.compile(r"\d+[kmb]?")
 PRESSABLE = {"Button", "Hyperlink", "TabItem", "MenuItem", "RadioButton", "SplitButton", "ListItem"}
-SITES = {"twitter": r"(?:/|on) X$", "x": r"(?:/|on) X$", "youtube": r"YouTube(?: Music)?$", "gmail": r"Gmail$",
+SITES = {"twitter": r"(?:/|on) X$", "x": r"(?:/|on) X$", "youtube": r"YouTube$", "gmail": r"Gmail$",
          "hacker news": r"Hacker News$", "claude": r"\bClaude$", "twitch": r"\bTwitch$", "netflix": r"\bNetflix$"}
 
 HOMES = {"twitter": "https://x.com/home", "x": "https://x.com/home", "youtube": "https://www.youtube.com/", "gmail": "https://mail.google.com/", "reddit": "https://www.reddit.com/",
@@ -1089,6 +1089,8 @@ def tab_for(want, tabs, recent={}, sure=False):
     rule = SITES.get(want)
     fits = (lambda t: re.search(rule, bare(t["label"]))) if rule else (lambda t: len(want) > 2 and not set(want.split()) <= words.COMMON and re.search(rf"^{re.escape(want)}\b|\b{re.escape(want)}$", " ".join(words.clean(bare(t["label"])))))
     address = lambda t: " " not in t["label"] and "." in t["label"] and re.search(rf"\b{re.escape(want.replace(' ', ''))}\b", t["label"].casefold())   # still loading
+    if want == "youtube":
+        address = lambda t: re.fullmatch(r"(?i)(?:https?://)?(?:www\.)?youtube\.com(?:/\S*)?", t["label"])
     hits = [t for t in tabs if fits(t) or address(t)]
     showing = [t for t in hits if t["selected"]]
     if rule and len(hits) > 1 and not showing and not sure:

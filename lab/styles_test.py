@@ -6,7 +6,7 @@
     TERPPILOT_LAB=styles python lab/aside.py lab/styles_test.py panel      the settings page
 """
 from here import LAB, ROOT, SCRATCH
-import ctypes, ctypes.wintypes, json, os, shutil, sys, tempfile, threading, time
+import ctypes, ctypes.wintypes, json, msvcrt, os, shutil, sys, tempfile, threading, time
 from pathlib import Path
 from types import SimpleNamespace as Fake
 sys.path[:0] = [ROOT, LAB]; sys.stdout.reconfigure(encoding="utf-8")
@@ -189,7 +189,7 @@ def texts():
 
 
 def file():
-    kept.path = HOME / "file.toml"; odd = {"a b c": 'He said "yes" \\ no\n\n\ttab """ and \'\'\'\nend\\', "caf\u00e9 \u00fc": "\u4f60\u597d \U0001f600\x07", "key.with.dots": "x = [1]\n# not a remark", "one line": 'C:\\new\\table "q"'}
+    kept.path = HOME / "file.toml"; kept.look(); odd = {"a b c": 'He said "yes" \\ no\n\n\ttab """ and \'\'\'\nend\\', "caf\u00e9 \u00fc": "\u4f60\u597d \U0001f600\x07", "key.with.dots": "x = [1]\n# not a remark", "one line": 'C:\\new\\table "q"'}
     kept.write(programs={"slack": "casual", "news.example.com": "chat", "chat": "plain"}, texts=odd); again = styles.Kept(kept.path).look(); check("everything comes back from the file", (again.texts, again.programs, again.wrong), (odd, {"slack": "casual", "news.example.com": "chat", "chat": "plain"}, ""))
     check("all chats one way, one of them another", [kept.style(Page(x)) for x in ("Discord.exe", "Slack.exe")], ["plain", "casual"])
     check("a site he named", kept.style(Page("chrome.exe", "https://www.news.example.com/x")), "chat")
@@ -200,12 +200,105 @@ def file():
     check("and nothing he wrote there is written over", ("Mend that first" in told, kept.path.read_text("utf-8").startswith("oops")), (True, True))
     kept.path.write_text('[programs]\nslack = "loud"\ndiscord = "casual"\n[texts]\nx = 5\n"my mail" = "a"\n', "utf-8"); kept.look(); check("one line he cannot mean costs him only that line", (kept.programs, kept.texts, "slack" in kept.wrong), ({"discord": "casual"}, {"my mail": "a"}, True))
     kept.path.write_text('[programs]\nnews.example.com = "chat"\nslack = ["casual"]\ndiscord = "casual"\n', "utf-8"); kept.look(); check("a site without its quotes, and a list, cost only their own lines", (kept.programs, "news" in kept.wrong), ({"discord": "casual"}, True))
-    kept.path.unlink(); kept.write(texts={"my mail": "a"}); held = open(kept.path)
+    kept.path.unlink(); kept.look(); kept.write(texts={"my mail": "a"}); held = open(kept.path)
     try: kept.write(texts={}); told = ""
     except pc.Trouble as e: told = str(e)
     held.close(); check("another program holds the file: said, and nothing is lost", ("cannot be written" in told, kept.look().texts, [p.name for p in kept.path.parent.glob("file.toml.*")]), (True, {"my mail": "a"}, []))
-    kept.write(texts={f"text number {i}": "x" for i in range(styles.MOST)}); check("a full list is found from the first to the last", (kept.filled("Insert text number 0.", {}), kept.filled(f"Insert text number {styles.MOST - 1}.", {})), ("x", "x"))
+    whole = '[programs]\nslack = "casual"\n[texts]\n"my mail" = "a"\n"my address" = "12 Oak Street"\n'
+    for name, known in ("since the start", ""), ("since he wrote in it himself", '[texts]\n"my mail" = "a"\n'):
+        late = styles.Kept(kept.path); kept.path.write_text(known or whole, "utf-8"); known and late.look(); kept.path.write_text(whole, "utf-8")
+        with open(kept.path, "rb+") as f: msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1 << 20); texts = {**late.look().texts, "my phone": "555"}          # another program lets go of it before it is written
+        try: late.write(texts=texts); told = "written"
+        except pc.Trouble as e: told = str(e)
+        check(f"not read {name}, because another program held it: said, and no saved text is lost", ("another program" in told, kept.path.read_text("utf-8")), (True, whole))
+        late.write(texts={**late.look().texts, "my phone": "555"}); check("  the next time it is written, with the others", (late.programs, list(late.texts)), ({"slack": "casual"}, ["my mail", "my address", "my phone"]))
+    stat, blue = Path.stat, '"by hand" = "blue"\n'
+    def denied(p, **more):
+        if p == kept.path: raise PermissionError(13, "Access is denied")
+        return stat(p, **more)
+    def editor(empties):        # one that has the file open for a moment before it writes in it. Many empty it first
+        with open(kept.path, "w" if empties else "a", encoding="utf-8") as f: there.set(); time.sleep(.3); f.write(whole * empties + blue)
+    for name in "Windows does not even say that it is there", "he writes in it himself just then", "an editor is about to add to it", "an editor has emptied it and is about to write":
+        kept.path.write_text(whole, "utf-8"); late = styles.Kept(kept.path); at, there = threading.Thread(target=editor, args=["emptied" in name]), threading.Event()
+        if "say" in name: Path.stat = denied
+        try: texts = {**late.look().texts, "my phone": "555"}
+        finally: Path.stat = stat
+        if "himself" in name: kept.path.write_text(whole + blue, "utf-8")
+        if "editor" in name: at.start(); there.wait()
+        try: late.write(texts=texts); told = "written"
+        except pc.Trouble as e: told = str(e)
+        if "editor" in name: at.join()
+        check(f"{name}: said, and what is in the file stays", ("Try it again" in told, kept.path.read_text("utf-8"), [p.name for p in kept.path.parent.glob("file.toml.*")]), (True, whole + blue * ("say" not in name), []))
+        late.write(texts={**late.look().texts, "my phone": "555"}); check("  the next time it is written, with the others", (late.programs, list(late.texts)), ({"slack": "casual"}, ["my mail", "my address", *["by hand"] * ("say" not in name), "my phone"]))
+    kept.look(); kept.write(texts={f"text number {i}": "x" for i in range(styles.MOST)}); check("a full list is found from the first to the last", (kept.filled("Insert text number 0.", {}), kept.filled(f"Insert text number {styles.MOST - 1}.", {})), ("x", "x"))
     kept.path.unlink(); check("the file is gone: so is what was in it", (kept.look().texts, kept.programs, kept.wrong), ({}, {}, ""))
+
+
+def snippet_edits():
+    """An older list cannot replace a newer one, even after a Windows sharing retry."""
+    from unittest.mock import patch
+    path = HOME / "edits.toml"
+    first = b'[programs]\nslack="casual"\n[writing]\nsigns=false\n[texts]\nmail="OLD"\nother="fan"\n'
+    current = first.replace(b'"fan"', b'"sun"')
+    for how in ("same stamp", "retry", "refreshed list", "replace", "delete"):
+        path.write_bytes(first)
+        local = styles.Kept(path).look()
+        service, notes = object.__new__(styles.Styles), []
+        service.host = Fake(push=lambda **d: notes.append(d), addons={"system": Fake(selected=lambda w: "new note")})
+        edited = first.replace(b"OLD", b"edited") if how in ("replace", "delete") else current + b'extra="new"\n' * (how == "refreshed list")
+
+        def editor():
+            before = path.stat()
+            path.write_bytes(edited)
+            if len(edited) == len(first):
+                os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+                check("same timestamp for " + how, path.stat().st_mtime_ns, before.st_mtime_ns)
+
+        def save():
+            service.clicked(dict(do="save", name="phone", text="555"))
+            return notes[-1]["wrong"]
+
+        with patch.object(styles, "kept", local), patch.object(undo, "note"):
+            if how == "same stamp":
+                editor()
+                refused = save()
+            elif how == "retry":
+                replace = Path.replace
+                with path.open("rb") as held:
+                    def interleave(p, to):
+                        try:
+                            return replace(p, to)
+                        except PermissionError:
+                            if to != path or held.closed:
+                                raise
+                            held.close()
+                            editor()
+                            raise
+                    with patch.object(Path, "replace", interleave):
+                        refused = save()
+            elif how == "refreshed list":
+                change = service.change
+                def refresh(*args, **kwargs):
+                    editor()
+                    local.look()               # another reader while the first edit was being prepared
+                    return change(*args, **kwargs)
+                with patch.object(service, "change", refresh):
+                    refused = save()
+            else:
+                service.host.approve = lambda *a: editor() or True
+                try:
+                    if how == "delete":
+                        service.drop(dict(name="mail"))
+                    else:
+                        service.keep(dict(name="mail"), object())
+                    refused = ""
+                except pc.Trouble as e:
+                    refused = str(e)
+            check("no lost edit on " + how, (bool(refused), path.read_bytes(), path.with_name(path.name + ".new").exists()), (True, edited, False))
+            again = save()
+            after = styles.Kept(path).look()
+            check("fresh save preserves all entries on " + how, (again, after.texts, after.programs, after.writing["signs"]),
+                  ("", styles.tomllib.loads(edited.decode())["texts"] | {"phone": "555"}, {"slack": "casual"}, False))
 
 
 def host(page=None, said="", yes=True):
@@ -428,7 +521,7 @@ def main():
     if "before" in sys.argv: table(True)
     elif "desk" in sys.argv: desk()
     elif "panel" in sys.argv: panel()
-    else: table(); rules(); places(); talk(); mails(); texts(); file(); spoken(); switches()
+    else: table(); rules(); places(); talk(); mails(); texts(); file(); snippet_edits(); spoken(); switches()
     shutil.rmtree(HOME, ignore_errors=True)
     print(f"{n - len(bad)} of {n}" + ("" if not bad else "   FAILED")); sys.stdout.flush(); os._exit(bool(bad))
 

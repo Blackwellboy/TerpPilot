@@ -3934,6 +3934,9 @@ class TestShort:
         assert p.run("cancel the timer").status == "fail" and not b.asked
         o = p.run("undo that")
         assert o.status == "fail" and not b.asked
+        v.says["timer"] = "It is quiet."            # it rang, and nothing was cancelled
+        o = p.run("stop the alarm")
+        assert o.say == "It is quiet." and p.steps[-1] == "Made it quiet"
 
     def test_private_by_voice(self):
         v = FakeServices({"private": "Okay, from now on I stay out of Slack."})

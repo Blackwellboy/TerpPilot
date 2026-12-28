@@ -432,7 +432,7 @@ def habits_():
     room = host.timers.add(600, "Room 120"); room["at"] = dt.datetime(2099, 1, 1, 12).timestamp()
     ok("room 12 is not room 120 even when it rings at twelve", not h.quick("cancel the room 12 timer") and not h.quick("cancel the room twelve timer") and h.quick("cancel the room 120 timer")); host.timers.drop(room)
     r = say("what alarms do I have"); ok("what alarms do I have", r and "7:00 AM" in r and "every weekday" in r and "pills" not in r, r); ok("two alarms: cancel my alarm is for the brain", h.quick("cancel my alarm") is None); ok("so is a time that none of them has", h.quick("cancel my 6 am alarm") is None)
-    say("cancel my 7 am alarm"); ok("cancel my 7 am alarm: that one only", ("Alarm", None) not in L() and len(L()) == 3 and "alarm for 7:00 AM" in host.told[-1][1], (L(), host.told)); r = say("when is my alarm"); ok("when is my alarm", r and "6:30 AM" in r, r)
+    r = say("cancel my 7 am alarm"); ok("cancel my 7 am alarm: that one only", ("Alarm", None) not in L() and len(L()) == 3 and "alarm for 7:00 AM" in r, (L(), r)); r = say("when is my alarm"); ok("when is my alarm", r and "6:30 AM" in r, r)
     say("cancel the timer"); ok("cancel the timer: not the reminder, not the alarm", ("pasta", None) not in L() and len(L()) == 2, L())
     try: say("cancel all my alarms"); kept = False
     except habits.Trouble: kept = True

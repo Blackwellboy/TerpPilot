@@ -258,9 +258,9 @@ class Onair:
         return [self.host.desktop.at(x) for x in self.host.desktop.windows() if x["app_name"].casefold() in reflex.BROWSERS and not x["minimized"]
                 and not reader.PRIVATE.search(x["title"]) and not sent.BOOK.shut(x["window_id"]) and not privacy.names.shut(x["window_id"])]
 
-    def named(self, step):
-        """The site he said, if he said one."""
-        words_ = " ".join((self.host.said or "").replace("\u2019", "'").split())
+    def named(self, step, said=None):
+        """The site he said, if he said one. "Open YouTube" may have been another request, a minute ago."""
+        words_ = " ".join((said or getattr(self.host, "order", "") or self.host.said or "").replace("\u2019", "'").split())
         for x in filter(None, map(step.get, ("title", "category", "text"))):       # "Kick back and relax" is a title and no site
             words_ = re.sub(re.escape(str(x)), " ", words_, flags=re.I)
         said = [s for s in SITES if s == str(step.get("site") or "").casefold()] or [s for s in SITES if re.search(rf"(?i)\b{s}\b", words_)]
@@ -268,7 +268,7 @@ class Onair:
 
     def site(self, step):
         """Which one he means: what he says, what is open, what it was last time."""
-        site = self.named(step) or next((k[0] for x in self.browsers() if (k := key(page.address(x.at["window_id"])))), None) or self.state.get("site")
+        site = self.named(step) or next((k[0] for x in self.browsers() if (k := key(page.address(x.at["window_id"])))), None) or self.state.get("site") or self.named(step, self.host.said)
         if site not in SITES:
             raise Trouble("I do not know yet where you stream. Say it once with Twitch, YouTube or Kick in it")
         return site

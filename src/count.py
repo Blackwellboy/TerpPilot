@@ -51,7 +51,7 @@ HOLDS = set("box can pack packet bottle bag case carton crate roll jar tin tub t
 HAVE = set("is are have has had got we've you've there's there're".split())             # "we have no forks" is a count, and "no forks" alone can put right the row before
 ORDERS = AGAINST | MORE | NONE | MARKS | {"not"}        # these can be a part of a name too, "no sugar cola", but only beside the rest of it
 WAITS = {(1, "second"), (1, "sec"), (1, "moment"), (1, "minute"), (2, "seconds"), (2, "secs")}
-TOKEN = re.compile(r"\b\d{1,2}[a-f]\b|\d{1,3}(?:,\d{3})+(?!\d)|\d+\.\d+|\d+|[^\W\d_]+(?:'[^\W\d_]+)?|[,.;]")
+TOKEN = re.compile(r"\b\d{1,2}[a-f]\b|((?!0)\d{1,3}(?:,\d{3})+)(?!\d)|\d+\.\d+|(?<!\d,)\d+,\d+(?![.,]?\d)|\d+|[^\W\d_]+(?:'[^\W\d_]+)?|[,.;]")
 
 WHAT = r"(?:(?:the|my|our|a|this|today's) )?(?:\w+ )?(?:stock|inventory|marks?|grades?|scores?|points|numbers|counts?|shelf|shelves|attendance|results?|quantities|amounts|stock ?take)"
 INTO = r"(?P<into%s> (?:in|into|to|for) (?:(?:the|my|this|that|our) )?(?:(?P<col%s>[\w ]{1,40}?) (?:column|field)(?: (?:of|in) .+)?|(?:(?:open|\w+) )?(?:table|list|sheet|spreadsheet|page|stock list)|here|it))?"
@@ -77,11 +77,32 @@ NTH = dict(first=0, second=1, third=2, fourth=3, last=-1)
 
 
 # ---- numbers and words ------------------------------------------------------------
+class Dashed(str):
+    """What stands right behind a dash: 6-7 is no 67."""
+
+
+class Grouped(str):
+    """A number that was written with commas between the thousands."""
+
+
+class DashedGroup(Dashed, Grouped):
+    """Keep both facts about the second number in 1,000-2,000."""
+
+
 def tokens(text, marks=False):
-    """The words and numbers, and with marks the commas and full stops too."""
+    """The words and numbers, and with marks the commas and full stops too. A decimal comma stays in its number: 1,4 is one, and no 14."""
     text = unicodedata.normalize("NFKC", re.sub(r"([\u00bc-\u00be])", r" \1", str(text))).casefold().replace("\u2019", "'").replace("\u2044", "/").replace("%", " percent ")
-    text = re.sub(r"(?<![\d/.,])([1-7])/([2-8])(?![\d/])", lambda m: f"{int(m[1]) / int(m[2]):.4g}" if m[1] < m[2] else m[0], re.sub(r"(?<=\d)(?:st|nd|rd|th)\b", "", text))         # 1/2 is one number, not a one and a two
-    return [t.replace(",", "") or t for t in TOKEN.findall(text) if marks or t not in ",.;"]
+    text = re.sub(r"(?:(?<=\d)-|(?<![\d/.,]))([1-7])/([2-8])(?![\d/])", lambda m: f" {int(m[1]) / int(m[2]):.4g}" if m[1] < m[2] else m[0], re.sub(r"(?<=\d)(?:st|nd|rd|th)\b", "", text))         # 1-1/2 is a mixed fraction, 1-0.5 is a range
+    text = re.sub(r"[-\u2010-\u2015\u2212]+\s*(?=\w)", "-", re.sub(r"(?<![\w.])(?=[.,]\d)", "0", text))            # .75 is 0.75
+    out = []
+    for m in TOKEN.finditer(text):
+        if marks or m[0] not in ",.;":
+            dash = text[m.start() - 1:m.start()] == "-"
+            if m[1]:
+                out.append((DashedGroup if dash else Grouped)(m[1].replace(",", "")))
+            else:
+                out.append(Dashed(m[0]) if dash else m[0])
+    return out
 
 
 class Ended(str):
@@ -122,7 +143,7 @@ def small(t, i):
     """A number below a hundred, or digits: (it, where it ends)."""
     w = t[i] if i < len(t) else ""
     if w[-1:].isdecimal():                                 # "3b" is a class, and no three
-        return float(w) if "." in w else int(w), i + 1
+        return float(w.replace(",", ".")) if "." in w or "," in w else int(w), i + 1
     if w in TEN:
         more = ONE.get(t[i + 1], 0) if i + 1 < len(t) else 0
         return (TEN[w] + more, i + 2) if 0 < more < 10 else (TEN[w], i + 1)
@@ -179,6 +200,14 @@ def one_of(run, apart):
     return run[0] * 100 + run[1] if len(run) == 2 and 0 < run[0] < 10 <= run[1] < 100 and not apart else run
 
 
+def second(w, typed, comma):
+    """The other number this can be, or nothing. 1,4 is 1.4 for certain only where the list has a comma before the cents. There 1,250 and 1.250 can be two as well, if he wrote them: the ears do it the English way."""
+    if "," in w:
+        return None if comma else int(w.replace(",", ""))
+    if typed and comma and re.fullmatch(r"\d{4,6}" if isinstance(w, Grouped) else r"[1-9]\d{0,2}\.\d{3}", w):
+        return int(w) / 1000 if isinstance(w, Grouped) else int(w.replace(".", ""))
+
+
 def run_of(t, i):
     """The words from there on, up to a number, a pause or a correction."""
     return t[i:next((k for k in range(i, len(t)) if t[k] in ",.;" or t[k] in AGAINST or t[k] in ("and", "not") or number(t, k)), len(t))]
@@ -210,20 +239,21 @@ def counts(t, i):
     return i < len(t) and t[i] in NONE | MARKS or bool(got) and (got[1] == len(t) or t[got[1]] in ",.;")
 
 
-def heard_as(text, rows, waiting=False):
+def heard_as(text, rows, waiting=False, typed=False, comma=False):
     """What he said, one after the other: Bag(name, value, add, fix). name: the words of a row, or none for "the next one". value: a number, a mark, None when only a row was named,
-    or a list when it is not clear which number. add: so many more. fix: it takes the place of what he said before. waiting: a row was named already, so a number belongs to that one."""
-    t, seq, i, end, instead = tokens(text, True), [], 0, 0, False              # end: where the last number ended. instead: "fifteen, not fourteen", and no name with it
+    or a list when it is not clear which number. add: so many more. fix: it takes the place of what he said before. waiting: a row was named already, so a number belongs to that one.
+    typed: he wrote it, so 1-4 is no 14 spelled out. comma: the list has one before the cents."""
+    t, seq, i, end, instead = text if isinstance(text, list) else tokens(text, True), [], 0, 0, False              # end: where the last number ended. instead: "fifteen, not fourteen", and no name with it
     if t[:2] == ["i", "counted"] and len(t) > 2 and number(t, 2):
-        parts = heard_as(" ".join(t[2:]), rows)            # "I counted six large bowls, four small bowls": the numbers come first, even with a row called Counted
+        parts = heard_as(t[2:], rows, False, typed, comma)            # "I counted six large bowls, four small bowls": the numbers come first, even with a row called Counted
         for part in parts:
             part.talk = True                               # he may be talking to somebody else
         return parts
     for k in range(len(t)):
         if none := none_of(t, k, rows):
-            before = heard_as(" ".join(t[:k]), rows, waiting)
+            before = heard_as(t[:k], rows, waiting, typed, comma)
             if none[2] or not (before[-1].value is None if before else waiting):              # "blue mugs, no red mugs": only the name is put right
-                return before + [Bag(name=none[0], value=0 if none[2] else [0], add=False, fix=False)] + heard_as(" ".join(t[none[1]:]), rows)
+                return before + [Bag(name=none[0], value=0 if none[2] else [0], add=False, fix=False)] + heard_as(t[none[1]:], rows, False, typed, comma)
     last = next((w for w in reversed(t) if w not in ",.;" and w not in FILL), "")
     ends = last in SCALE or bool(number([last], 0))         # is a number the last thing he said
     while i < len(t):
@@ -237,7 +267,12 @@ def heard_as(text, rows, waiting=False):
         if w in ("double", "triple") and (many := (t[i + 1:i + 2] or [""])[0] * (2 if w == "double" else 3)) in rows.words and len(many) < 4:
             seq.append(("w", many)); i += 2                 # "double A batteries"
             continue
-        if got := number(t, i):
+        # Otherwise "Cocoa minus five" asks if he meant Cocoa, and "yes" writes positive five.
+        signed = number(t, i + 1) if w in ("minus", "negative") and i + 1 < len(t) and not rows.part_of(t, i) else None
+        if signed:
+            i += 1
+            w = t[i]
+        if got := signed or number(t, i):
             then = t[got[1]] if got[1] < len(t) else ""
             if (got[0], then) in WAITS and stem(then) not in rows.words:
                 i = got[1] + 1                              # "red mugs, one second ... fourteen"
@@ -245,7 +280,7 @@ def heard_as(text, rows, waiting=False):
             if got[0] == 3 and then == "quarters" and "quarter" not in rows.words:
                 got = .75, got[1] + 1
             name = [x for _, x in seq[next((k + 1 for k in range(len(seq) - 1, -1, -1) if seq[k][0] != "w"), 0):]]
-            if w.isdecimal() and then[:2] == "0." and not (name and rows.numbered(name, w, None)) and not rows.numbered([], then, unit((t[got[1] + 1:got[1] + 2] or [""])[0])) and not rows.numbered([w], then, None):
+            if w.isdecimal() and then[:2] == "0." and not isinstance(then, Dashed) and not (name and rows.numbered(name, w, None)) and not rows.numbered([], then, unit((t[got[1] + 1:got[1] + 2] or [""])[0])) and not rows.numbered([w], then, None):
                 got = got[0] + float(then), got[1] + 1      # "1 1/2". In "box 1 0.75" the one is the box
             raw = "".join(t[i:got[1]]) if w[0].isdecimal() else str(got[0])
             after = unit(t[got[1]]) if got[1] < len(t) else None
@@ -264,8 +299,14 @@ def heard_as(text, rows, waiting=False):
             elif seq[-1:] == [("not", None)]:
                 seq[-1], instead = ("no", None), True       # "sixteen, not six"
             else:
-                seq[-1:] and seq[-1][0] == "n" and end < i and seq.append(("pause", None))              # "six uh seven" is not 67
-                seq.append(("n", got[0]))
+                dash = isinstance(w, Dashed)
+                minus = signed is not None or dash and w[0].isdecimal() and (not seq or seq[-1][0] != "n")
+                seq[-1:] and seq[-1][0] == "n" and (end < i or dash) and seq.append(("either" if dash and typed else "pause", None))              # "six uh seven" is not 67
+                seq.append(("n", -got[0] if minus else got[0]))
+                if other := second(w, typed, comma):
+                    seq += ("either", None), ("n", -other if minus else other)
+                elif minus:
+                    seq.append(("either", None))            # a minus or a separator after the name: ask, never write its magnitude
                 end = got[1]
             i = got[1]
             continue
@@ -278,7 +319,7 @@ def heard_as(text, rows, waiting=False):
             pass                                            # "that should be fifteen", "no, that was red mugs", "hold on a second"
         elif w == "or" and t[i:i + 1] and t[i] in AGAINST:
             pass                                            # "or rather seven"
-        elif w in ("or", "to") and next((x[0] for x in reversed(seq) if x[0] != "pause"), "") == "n" and (k := i + (t[i:i + 1] in (["maybe"], ["perhaps"]))) < len(t) and number(t, k):
+        elif w in ("or", "to") and next((x[0] for x in reversed(seq) if x[0] not in ("pause", "either")), "") == "n" and (k := i + (t[i:i + 1] in (["maybe"], ["perhaps"]))) < len(t) and number(t, k):
             seq.append(("either", None)); i = k                    # "ten or twelve", "ten to twelve"
         elif w == "number" and seq[-1:] and seq[-1][0] == "w" and i < len(t) and number(t, i):
             pass                                            # "pump number two"
@@ -359,6 +400,8 @@ DIGITS = re.compile(rf"\W*((?:(?:\d|{'|'.join(x for x, n in ONE.items() if n < 1
 
 def told(value):
     """As it is said back. Fourteen and forty sound alike, so these come digit by digit."""
+    if isinstance(value, (int, float)) and value < 0:
+        return "minus " + told(-value)
     if isinstance(value, int) and (13 <= value % 100 <= 19 or value % 100 >= 30 and value % 10 == 0):
         return " ".join(SAID[int(x)] for x in str(value))
     return SAID[value] if value in SAID else written(value)
@@ -979,7 +1022,7 @@ class Count:
         t, out, i = tokens(text), [], 0
         while i < len(t):
             got = number(t, i)
-            out.append(str(got[0]) if got else stem(t[i]))
+            out += t[i].split(",") if "," in t[i] else [str(got[0]) if got else stem(t[i])]
             i = got[1] if got else i + 1
         run = "".join(x for x in out if len(x) == 1 and x.isdecimal())
         return out + [run[i:j] for i in range(len(run)) for j in range(i + 1, min(i + 4, len(run)) + 1)]
@@ -1028,7 +1071,7 @@ class Count:
             return self.say(self.sum())
         if AGAIN.match(said):
             return self.say(self.back)
-        got = heard_as(text, self.rows, bool(self.waiting) and not self.rows.counted(self.waiting))
+        got = heard_as(text, self.rows, bool(self.waiting) and not self.rows.counted(self.waiting), typed, self.marks == ",")
         if got and got[0].fix and not got[0].name and got[0].value is None:         # "No." and nothing behind it
             what = None if self.waiting else self.last or (self.done[-1] if self.done else None)
             self.take_back()
@@ -1350,7 +1393,7 @@ class Count:
         text = re.sub(r"(?i)\b(?:not )?(?:(?<!just )(?<!only )the|this|that|which|neither) ones?\b(?! (?:hundred|thousand|point)\b)", "it", text)          # and neither is "that one"
         if yes is False:
             text = re.sub(r"(?i)(?<!are )\b(?:none|nothing|nil)\b", "", text)          # "no, change nothing" is no zero
-        got = heard_as(text, self.rows, True)
+        got = heard_as(text, self.rows, True, self.typed, self.marks == ",")
         x = got[-1] if got else Bag(name=[], value=None)
         if d.row and x.value is None and d.row in self.rows.counted(x.name):         # "ring binders: which number?", and he says "three ring binders"
             x.name, x.value = x.name[1:], number(x.name[:1], 0)[0]

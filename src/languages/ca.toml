@@ -49,6 +49,7 @@ never = ["no", "(mai|ni|sense|cap)", "com (puc|es|em|ho|bloquejo|surto|podria)",
 spares = ["llista de la compra", "historial de compra", "instal·lacions", "instal·lació", "instal·lat", "instal·lada", "instal·lats", "instal·lades", "elimina el filtre", "elimina els filtres", "eliminar filtres", "eliminar els filtres", "suprimeix el filtre", "suprimeix els filtres", "esborra el filtre", "esborra els filtres", "esborrar filtres", "esborrar els filtres", "esborra la cerca", "esborrar la cerca", "com enviar", "com pagar", "com comprar", "com eliminar", "com esborrar", "com suprimir", "com desinstal·lar", "com cancel·lar", "pendent d'enviar", "pendents d'enviar", "pendent de pagar", "pendents de pagar", "apaga el micròfon", "apaga la càmera", "desactiva el so", "desactivar el so", "desactiva el micròfon", "desactivar el micròfon", "desactiva la càmera", "desactivar la càmera", "desactiva els subtítols", "bloqueja els anuncis", "bloqueja anuncis", "bloquejar anuncis", "bloquejar els anuncis"]
 
 [ca]
+local_sources = ["al meu correu", "a les meves notes", "a la meva safata d'entrada", "als meus correus"]
 here = ["aquí", "en aquest", "en aquesta", "dins d'aquest", "dins d'aquesta"]
 before = ["abans", "primer", "prèviament"]
 name = "Català"

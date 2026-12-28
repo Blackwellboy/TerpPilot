@@ -1259,21 +1259,32 @@ class Session:
         with self.door:
             if call != self.call or self.state != "live":
                 return
-            slept = self.tick and time.monotonic() - self.tick > 12
+            last = time.monotonic()             # the two minutes begin now, and not once all of it is put away
+            slept = self.tick and last - self.tick > 12
             again = self.ringing = bool(back is not False and not slept and not self.mode and not self.alone and time.monotonic() - self.opened > 20)
             self.log("dropped", why=str(why)[:200], again=again)
             self.finish(ASLEEP if slept else "The connection dropped. I call back when it is there" if again else "" if back is False else "The connection dropped. Press Talk to go on", kept=True)
-        end = time.monotonic() + BACK
+        end = last + BACK
         gone = lambda: self.state != "live" and self.call == call
         while again and gone():
             if not self.ringing:
                 return silent.on or self.push(t="ended", why="I do not call back now. Press Talk to go on", kept=True)
-            if time.monotonic() > end:
-                self.ringing = False
-                return self.push(t="ended", why="The connection did not come back. Press Talk to go on", kept=True)
-            if not native.locked() and line.reaches(*parts.VOICE[1:]) and self.ringing:
-                self.ringing = False
-                return gone() and self.push(t="again", back=True)
+            # The network check can take four seconds. Do not hold the call
+            # lock during it, or let an old result cancel a later retry.
+            there = time.monotonic() <= end and native.locked() is False and line.reaches(*parts.VOICE[1:])
+            with self.door:
+                if not gone():
+                    return
+                unlocked = there and native.locked() is False
+                was, last = last, time.monotonic()
+                if last > end:
+                    self.ringing = False
+                    return self.push(t="ended", why="The connection did not come back. Press Talk to go on", kept=True)
+                if last - was > 12:             # it slept, and watch_idle may notice only after this
+                    self.ringing = False
+                if unlocked and self.ringing:
+                    self.ringing = False
+                    return self.push(t="again", back=True)
             time.sleep(1)
 
     def follow_window(self, pid):
@@ -6178,7 +6189,9 @@ class Server:
                 for x, was in early:
                     was or self.session.hides(x, "")
             self.push(**dict(card or dict(t="ring"), text=card["text"] if hid and card else tongue.say("You have a reminder.") if hid else " ".join(x for x, _ in early)))
-        notes = [x for x in (self.lost, accounts.billed() and accounts.BILLED, getattr(getattr(self.session, "spare", None), "news", ""), *getattr(getattr(self.session, "host", None), "unsaid", ())) if x]         # and what could not start
+        kept = getattr(self.session, "timers", None), getattr(getattr(self.session, "host", None), "addons", {}).get("habits")
+        lost = ". ".join(x.rstrip(".") for x in (self.lost, *(getattr(part, "missing", "") for part in kept)) if x)         # in one note: the bar shows only the last one
+        notes = [x for x in (lost, accounts.billed() and accounts.BILLED, getattr(getattr(self.session, "spare", None), "news", ""), *getattr(getattr(self.session, "host", None), "unsaid", ())) if x]         # and what could not start
         for text in notes:
             self.push(t="note", text=text, **(dict(page="settings/brain") if text == accounts.BILLED else {}))
         if wanting:
