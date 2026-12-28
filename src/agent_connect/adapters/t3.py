@@ -784,12 +784,17 @@ class T3Adapter(Adapter):
                       key=lambda t: (t.get("projectId") == project, when(t.get("latestUserMessageAt")) or when(t.get("createdAt"))), reverse=True)
         if hermes and default:
             used.insert(0, {"projectId": project, "modelSelection": default})
+        best = None
         for t in used:
             if hermes and self._by(t, providers) != "hermes":
                 continue
             pick = str(t["modelSelection"].get("instanceId") or ""), str(t["modelSelection"].get("model") or "")
             if _ID.fullmatch(pick[0]) and _MODEL.fullmatch(pick[1]) and fits(pick):
-                return "--provider", pick[0], "--model", pick[1]
+                best = best or pick
+                if not asked or pick[0] == best[0] and re.findall(r"[a-z]+|\d+", pick[1].lower()) == asked:
+                    return "--provider", pick[0], "--model", pick[1]        # GPT 6.3 before GPT 6.3 mini, with the same provider
+        if best:
+            return "--provider", best[0], "--model", best[1]
         if want:
             raise ConnectError(f"t3: none of your threads there works with {want[:40]!r} yet, so I do not know its full name. Pick it once in T3 Code")
         return ()

@@ -953,6 +953,13 @@ def connection():
     a.new("Call the bank about 12", cwd="p1"); args = W.calls[-1][0]; check("without a title T3 Code finds one, and nothing of the text stands on the command line", args == ["thread", "start", "p1", "-", "--title", "New thread", "--generate-title"], args); W.threads.pop()
     W.old = True; a.new("Hello", cwd="p1"); W.old = False; check("an older T3 Code that cannot do that", W.calls[-1][0] == ["thread", "start", "p1", "-", "--title", "New thread"], W.calls[-1]); W.threads.pop()
     for want, there in (("Opus", "opus[1m]"), ("Claude", "opus[1m]"), ("codex", "gpt-6.3"), ("GPT 6.3", "gpt-6.3"), ("gpt 6", "gpt-6.3")): a.new("Hello", title="x", cwd="p1", model=want); check(f"with {want}", W.calls[-1][0][-1] == there, W.calls[-1]); W.threads.pop()
+    W.threads.append(thread("small", "Short notes", 0, modelSelection=dict(instanceId="codex", model="gpt-6.3-mini"))); a.list()
+    for want, there in (("GPT 6.3", "gpt-6.3"), ("GPT 6.3 mini", "gpt-6.3-mini"), ("Codex", "gpt-6.3-mini")):
+        a.new("Hello", cwd="p1", model=want); check(f"the exact model if he named it: {want}", W.calls[-1][0][-1] == there, W.calls[-1][0]); W.threads.pop()
+    W.threads.pop()
+    pick = lambda want, *used: a._model("p1", want, dict(threads=[thread(f"m{i}", "x", 10 * i, modelSelection=dict(instanceId=by, model=model)) for i, (by, model) in enumerate(used)]), {}, None)[1::2]
+    for used, there in (((("work", "gpt-6.3-mini"), ("codex", "gpt-6.3"), ("work", "gpt-6.3")), ("work", "gpt-6.3")), ((("work", "gpt-6.3-mini"), ("codex", "gpt-6.3")), ("work", "gpt-6.3-mini"))):
+        check("two providers: it stays with the one he used last", pick("GPT 6.3", *used) == there, pick("GPT 6.3", *used))
     n = len(W.calls)
     for want in ("gemini", "gpt 3.6", "gpt 6.31", "gpt 3"): check(f"{want}, which he never used there: he is told, and nothing starts", "Pick it once in T3 Code" in says(lambda: a.new("Hello", title="x", cwd="p1", model=want)) and len(W.calls) == n)
     check("a folder that is no project", "no project" in says(lambda: a.new("Hello", cwd=str(HOME))))
