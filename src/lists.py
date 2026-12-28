@@ -113,7 +113,7 @@ PLACE = rule(rf"(?:the )?({'|'.join(FIRST)})(?: (?:one|item|thing|entry|note))?"
 COUNTED = rule(rf"(?:the )?(?:{'|'.join(FIRST)}|number (?:\d+|\w+$))\b")
 
 
-def one(text, n=400):
+def one(text, n=4000):
     return re.sub(r"\s+", " ", str(text or "")).strip()[:n].rstrip()
 
 
@@ -224,7 +224,7 @@ def clean(item, shop=False):
 
 def pieces(text, name):
     """The things in "milk, two bottles of wine and salt and pepper", or None when that is not certain."""
-    text = one(re.sub(r"(?i)(?:^|[\s,]++)\b(?:um+|uh+|uhm|hmm)\b,?", " ", text), 4000).strip(" ,.;:!")
+    text = one(re.sub(r"(?i)(?:^|[\s,]++)\b(?:um+|uh+|uhm|hmm)\b,?", " ", text)).strip(" ,.;:!")
     shop = name == SHOPPING
     text = re.sub(r",\s*please\s*,", ",", POLITE.sub("", text), flags=re.I)
     chore = re.sub(r"(?i)^(?:take|put)(?= )(?!.* (?:off|on)\b)", "do", text) if name == TODO else text      # "take out the trash" is a thing to do
@@ -559,7 +559,8 @@ class Lists:
             return lines
         self.save(name, put, sure if sure == "click" else True)
         if name == NOTES:
-            return "Noted: " + "; ".join(came) + "." if came else "That is in your notes already."
+            ends = lambda x: x if len(x) <= 400 else re.sub(r" \S*$", "", x[:300]) + " ... " + re.sub(r"^\S* ", "", x[-90:])        # he hears that the end of a long one is there too
+            return "Noted: " + "; ".join(map(ends, came)) + "." if came else "That is in your notes already."
         out = [f"Added {listed(came)} to {self.his(name)}."] if came else []
         out += [f"{cap(now)} now, it was {old}." for old, now in changed]
         out += [f"Already on {'it' if out else self.his(name)}: {listed(there)}."] if there else []

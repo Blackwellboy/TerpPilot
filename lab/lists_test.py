@@ -208,6 +208,9 @@ def checked():
     r = Room(shopping="# Friday\r\n[x] tea\r\nmilk\r\n", yes=False); r.says("clear my shopping list"); check("what he ticked off goes too, so the question shows it", r.asked[0][1] == ["milk", "[x] tea"], r.asked)
     r.yes = True; r.says("clear my shopping list"); check("and then only his heading is left", r.file("shopping").read_bytes() == b"# Friday\r\n", r.file("shopping").read_bytes())
     r = Room(); r.says("take a note: gate B12"); r.says("take a note: gate B12"); check("the same note twice is one note", r.k.items("notes") == ["Gate B12"], r.k.items("notes"))
+    told = "The landlord comes on Friday and wants to see " + ", ".join(f"room {n} with its two windows" for n in range(1, 31)) + ", and the spare key is with Rosa"
+    r = Room(); said = r.says("Take a note: " + told); check("a note of 900 letters is kept to its last word, and he hears how it ends", r.k.items("notes") == [told] and len(told) > 900 and said.startswith("Noted: The landlord comes") and said.endswith("the spare key is with Rosa.") and len(said) < 450, (r.k.items("notes"), said))
+    r.says("Take a note: " + told + " and Omar"); r.k.clicked(dict(t="lists", do="remove", name="notes", item=told)); check("one of two long notes that begin alike is clicked away, and the other one stays", r.k.items("notes") == [told + " and Omar"], r.k.items("notes"))
     r = Room(); r.says("Take a note: two more chapters are due on Friday"); r.says("Take a note: two more chapters are due on Friday")
     check("'two more chapters' stays in the note, once", r.k.items("notes") == ["Two more chapters are due on Friday"], r.k.items("notes"))
     long = "a  thing " + "x" * 500; r = Room(shopping=f"{long}\r\nmilk\r\n"); r.says("add tea to my shopping list"); r.k.clicked(dict(t="lists", do="remove", name="shopping", item=long)); check("a long line with odd spaces can be clicked away", r.k.items("shopping") == ["milk", "tea"], r.k.items("shopping"))
