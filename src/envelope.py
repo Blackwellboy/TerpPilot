@@ -225,7 +225,7 @@ def alike(host, said):
     front = host.removeprefix("www.")[:-len(name + "." + end)].strip(".").split(".")
     if any(x in ("com", "org", "net", "gov", "edu") for x in front[1:]) or not host.isascii() and words.plain(host).isascii():        # github.com.evil.example, and letters of another alphabet
         return True
-    fold = lambda x: x.replace("rn", "m").replace("vv", "w").translate(str.maketrans("01i35", "ollse"))
+    fold = lambda x: x.replace("rn", "m").replace("vv", "w").translate(str.maketrans("01i35", "olles"))
     mine = re.findall(r"[^\W_]+", str(said).casefold())
     return any(len(x) > 3 and x != name and fold(x) == fold(name) for x in [*mine, *(a + b for a, b in zip(mine, mine[1:]))]) or names_it(name, re.sub(r"\.", " ", written(said))) and other_end(name, end, said)
 
