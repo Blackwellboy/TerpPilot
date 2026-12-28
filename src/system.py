@@ -2776,7 +2776,7 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
     def unspoken(to, said):
         """Every word or number of a new file name has to stand in his words, without dropping short words or matching 4-letter starts."""
         cut = lambda x: [words.DIGITS.get(w, w) for w in re.findall(r"[^\W_]+", words.plain(x).casefold())]
-        parts, his = cut(to), set(cut(said))
+        parts, his = cut(to), cut(said)
         if not parts:
             return [to] if to.strip() and to.strip().casefold() not in str(said).casefold() else []
         all_ = "" if str(said).isascii() else "".join(his)
