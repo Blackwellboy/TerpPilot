@@ -167,7 +167,7 @@ def commands(menu, path=()):
 
 
 class Pickers:
-    DO = {"pick"}
+    DO, SLOW = {"pick"}, 15                     # SLOW: so many seconds a site gets to send the file after a press
     SHORT = '''pick: "save it as", "attach my", "upload": opens the file window itself, so no menu or find first. {"do":"pick","act":"file","kind":"picture","words":"passport","with":5} his file; "with" opens the window: id, menu path or keys. {"do":"pick","act":"save","name":"budget","in":"desktop","with":["File","Save As..."]} {"do":"pick","act":"download","then":"open"}
 More: a folder, several or found files, move a download.'''
     WHEN = re.compile(r"(?i)\b(?:(?:attach|upload|add)\b.*\b(?:last|these|those|both|all|two|three|four)|download\w*\b.*\b(?:move|put)\b.*)\b")          # his words that need all of PROMPT at once
@@ -573,14 +573,36 @@ More: a folder, several or found files, move a download.'''
             raise Trouble('then can be open, show, or move with "to"')
         folder, watch = s.files.places["downloads"][0], getattr(self.host, "habits", None) if wanted("watch", self.host.said or "") else None
         half = lambda n: n.casefold().endswith(PARTIAL + (".tmp",))
-        look = lambda: {f.name: (max(f.stat().st_mtime, 0 if half(f.name) else f.stat().st_ctime), f.stat().st_size) for f in os.scandir(folder) if f.is_file() and f.name.casefold() != "desktop.ini"}
+        def look():
+            out = {}
+            with os.scandir(folder) as entries:
+                for f in entries:
+                    if f.is_file() and f.name.casefold() != "desktop.ini":
+                        info = f.stat()
+                        out[f.name] = (max(info.st_mtime, 0 if half(f.name) else info.st_ctime), info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+            return out
         running = lambda: [n for n, t in now.items() if half(n) and (time.time() - t[0] < 60 or written_to(folder / n))]       # one that was given up last week is not running
         last = lambda since: max((n for n, t in now.items() if not half(n) and t[1] and t[0] > since), key=lambda n: now[n][0], default=None)
         now = had = look()
         began = moved = time.time()
         size, coming = None, running()
+        pressed = any(x.get("do") in ("click", "point", "key", "menu", "go") for x in getattr(self.host.terppilot, "steps", None) or ())       # for this request, and that can have started it
+        # "Open the download" supplies now=True even immediately after
+        # "click download". Only an explicit dismissal implies an older file.
+        dismiss = re.fullmatch(r"(?i)\s*(?:please )?(?:close|dismiss) (?:this|that|it),? (?:and |then )+(?:open|show) (?:the|my) download[.! ]*", self.host.said or "")
+        waiting = re.search(rf"\b{READY}\b", self.host.said or "", re.I)
+        older = not waiting and (not pressed or bool(step.get("now") and dismiss))
         # What came since this request began is the one. An older one only counts at once if he spoke of a download that is there; else the click before this may still be starting it.
-        name = None if coming else last(began - (600 if step.get("now") else time.perf_counter() - getattr(self.host.terppilot, "began", time.perf_counter())))
+        asked = began - (time.perf_counter() - getattr(self.host.terppilot, "began", time.perf_counter()))
+        def arrived():
+            candidates = [n for n, t in now.items() if not half(n) and t[1] and (t[0] > asked or had.get(n) != t)]
+            if len(candidates) > 1:
+                raise Trouble("more than one file arrived. Say which one to use")
+            return candidates[0] if candidates else None
+
+        name = None
+        if not coming:
+            name = last(began - 600 if step.get("now") else asked) if older else arrived()
         while not name:
             waited, coming = time.time() - began, running()
             if self.halt:
@@ -597,15 +619,33 @@ More: a folder, several or found files, move a download.'''
                 if waited > 240:
                     raise Trouble("it is still downloading after four minutes")
             else:
-                name = max((n for n, t in now.items() if not half(n) and t[1] and had.get(n) != t), key=lambda n: now[n][0], default=None) or waited > 3 and last(began - 600)
-                if not name and waited > 3:
-                    raise Trouble("nothing is downloading, and nothing arrived in the last ten minutes")
+                name = arrived() or older and waited > 3 and last(began - 600)
+                if not name and waited > (3 if older else self.SLOW):
+                    if older:
+                        raise Trouble("nothing is downloading, and nothing arrived in the last ten minutes")
+                    raise Trouble("no file has come since " + ("that press" if pressed else "you asked") + ", and none is on its way. What lies in the downloads folder is older")
             if not name:
                 time.sleep(.1)
                 now = look()
         path = str(folder / name)
+        selected = now[name]
+        # Only query the file ID for the chosen file, not the entire folder on every poll.
+        def identity():
+            try:
+                return os.stat(path).st_ino
+            except OSError:
+                raise Trouble("the download is no longer available")
+        chosen = identity()
+        if not until(lambda: self.halt or not written_to(path), 5, .05):
+            raise Trouble("the file is still being written. Try again when it is complete")
+        if self.halt:
+            raise Trouble("stopped waiting; the download goes on")
+        now = look()
+        if now.get(name) != selected or identity() != chosen or (not older and (running() or arrived() != name)):
+            raise Trouble("the download changed while I waited. Say which file to use")
+        if self.halt:
+            raise Trouble("stopped waiting; the download goes on")
         s.found, s.fresh = [path], time.time()
-        until(lambda: not written_to(path), 5, .05)
         if then == "open":
             self.did = f"Opened {name}"
             return s.open(path)
