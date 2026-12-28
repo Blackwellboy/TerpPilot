@@ -112,6 +112,56 @@ def job(goal, *said, careful=True, yes=False):
 click, done = lambda i: json.dumps(dict(do="click", id=i)) + "\n", lambda say="Done.", **x: json.dumps(dict(do="done", expect=[x] if x else [], say=say))
 put = lambda i, v: json.dumps(dict(do="set", id=i, value=v)) + "\n"
 
+# ---- a box with three states. The driver leaves "selected" out while it is half ticked. half -> all -> none -> half
+class Three(Form):
+    turns = dict(half="all", all="none", none="half")
+    def __init__(s, state="half", actions=("invoke", "toggle")): super().__init__(); s.state, s.actions, s.presses = state, list(actions), 0
+    def rows(s): rows = super().rows(); rows[3] = dict(role="CheckBox", label="Select all songs", actions=s.actions, **{} if s.state == "half" else dict(selected=s.state == "all")); return rows
+    def call(s, what, **k):
+        if what == "click" and k["element_token"].endswith(":3"): s.presses += 1; s.state = s.turns[s.state]; return dict(ok=True, ms=1, text="", data={}, image=None)
+        return super().call(what, **k)
+def three(goal, *said, state="half", careful=True):
+    f, m = Three(state), Model(careful, *said); return f, pilot.TerpPilot(f, m, lambda *a: False).run(goal, pilot.Window(f, 1, 1), 9), m
+told = lambda f: next(l for l in pilot.Window(f, 1, 1).read().describe().splitlines() if "Select all" in l)
+check("a half-ticked box is told as mixed, the others as on and off", ['"mixed"' in told(Three(x)) for x in ("half", "all", "none")] == [True, False, False], [told(Three(x)) for x in ("half", "all", "none")])
+check("a box that nobody can tick from here says nothing about its state, and that is not half", "selected" not in told(Three(actions=["invoke"])) and "selected" not in told(Three(actions=())), told(Three(actions=())))
+for careful in (True, False):
+    for way, end in (("Untick", "none"), ("Tick", "all")):
+        f, r, m = three(f"{way} select all songs.", *[put(3, "off" if end == "none" else "on") + done("That is done.", id=3, selected=end == "all")] * 3, careful=careful)
+        check(f"{way} a half-ticked box, careful {careful}: it ends {end}, and only then it says so", f.state == end and r["status"] == "done" and f.presses == (2 if end == "none" else 1), (f.state, f.presses, r))
+    f, r, m = three("Untick select all songs.", put(3, "off") + done("That is done.", id=3, selected=False), state="none", careful=careful)
+    check(f"one that is empty already is not pressed, careful {careful}", f.state == "none" and not f.presses and r["status"] == "done", (f.state, f.presses, r))
+
+def firewall(change):
+    class Security(Three):
+        label, hint, key = "Firewall", "Home", "A"
+        def rows(s):
+            rows = super().rows()
+            rows[3].update(label=s.label, hint=s.hint, automation_id=s.key)
+            return rows
+    f, asked = Security(), []
+    def approve(*a):
+        asked.append(f.label)
+        if change == "hint": f.hint = "Office"
+        if change == "key": f.key = "B"
+        if change == "state": f.state = "all"
+        return change != "no"
+    def highlight(row, **kw):
+        if asked and not kw.get("hold"):
+            if change == "late name": f.label = "Public view"
+            if change == "late state": f.state = "all"
+    m = Model(True, *[put(3, "on") + done(id=3, selected=True)] * 2)
+    p = pilot.TerpPilot(f, m, approve)
+    p.touch = highlight
+    result = p.run("Tick Firewall.", pilot.Window(f, 1, 1), 6)
+    return f.presses, f.state, asked, result["status"]
+
+for change in ("hint", "key", "state", "late name", "late state", "no", "unchanged"):
+    result = firewall(change)
+    expected = (int(change == "unchanged"), "all" if change in ("state", "late state", "unchanged") else "half",
+                ["Firewall"], {"no": "declined", "unchanged": "done"}.get(change, "unproven"))
+    check("The checkbox must still be the one approved, with the same state: " + change, result == expected, result)
+
 f, r, m = job("Tom's coming on Monday now.", click(1) + done(id=1, selected=True), click(0) + done(id=0, selected=True))
 check("the wrong day is not pressed, and the model puts it right by itself", f.v["day"] == "Monday" and r["status"] == "done" and len(m.asked) == 2 and '"Monday", not "Friday"' in m.asked[1], (f.v, r, m.asked[1][:300]))
 f, r, m = job("Tom's coming on Monday now.", *[click(1) + done("Monday it is.", id=1, selected=True)] * 2, done("Monday it is.", id=1, selected=True))
@@ -215,6 +265,83 @@ f, r, m = job(goal, tick + save)
 check("Save cannot hide an empty drop-down with the requested option", r["status"] == "unproven" and "Room was still empty" in r["say"] and len(m.asked) == 1, r)
 f, r, m = job(goal, tick + end, put(12, "Oak") + save)
 check("the drop-down can still be set before Save", r["status"] == "done" and f.v.get("room") == "Oak" and f.v["said"] == "Saved: lunch" and len(m.asked) == 2, r)
+class Booked(Rooms):
+    saves, selected = 0, None
+    def call(s, what, **k):
+        if what == "click" and k.get("element_token") == "s:6":
+            s.saves += 1
+        return super().call(what, **k)
+    def rows(s):
+        rows = super().rows()
+        rows[-1]["value"] = "Elm" if s.v["said"] == "Ready" else "Oak"
+        rows[-1]["selected"] = s.selected
+        return rows
+Form = Booked
+f, r, m = job(room, two + save)
+check("Save with a different room already chosen", r["status"] == "unproven" and "Room" in r["say"] and len(m.asked) == 1, r)
+f, r, m = job(goal, tick + save, save)
+check("a new form cannot hide the wrong room at Save", r["status"] == "unproven" and "Room" in r["say"] and len(m.asked) == 2 and f.v["said"] == "Saved: lunch", r)
+f, r, m = job(goal.replace("Oak", "Elm"), tick + save)
+check("the room was already right before Save", r["status"] == "done" and len(m.asked) == 1, r)
+for label, request, replies in (
+    ("one other field", "Set note to lunch and set room to Oak and save it.", [put(5, "lunch") + save]),
+    ("answer without a check", room, [two + click(6) + '{"do":"answer","say":"All done."}']),
+    ("two clicks in one reply", room, [two + click(6) + save]),
+    ("another click after a look", room, [two + click(6) + '{"do":"look"}', save]),
+):
+    f, r, m = job(request, *replies)
+    check(f"wrong room, one Save: {label}", f.saves == 1 and r["status"] == "unproven" and "Room" in r["say"], (f.saves, r))
+Booked.selected = True
+f, r, m = job(room, two + save)
+check("a selected box can still show the wrong room", f.saves == 1 and r["status"] == "unproven" and "Room" in r["say"], (f.saves, r))
+Booked.selected = None
+for web in (False, True):
+    # Native fields use the last write. A web field can revert before Save.
+    page = pilot.Window(Booked(), 1, 1).read()
+    if web:
+        page.tap = lambda *a: None
+        page.body = [dict(r, id=i) for i, r in page.rows.items()]
+    page.options[12] = ["Oak", "Elm"]
+    page.rows[12].pop("options")
+    steps = [json.loads(x) for x in (two + put(12, "Oak") + click(6)).splitlines()]
+    press = proof.Press(steps[-1], "Save", page, steps[:-1])
+    page.options[12][:] = ["Oak"]
+    page.rows[12]["value"] = "Oak"
+    job_seen = Fake(steps=steps, pressed=press, window=page, deed_roles=["Edit", "Edit", "ComboBox", "Button"],
+                    deeds=["set Seats to 4", "set Note to lunch", "set Room to Oak", "pressed Save"])
+    gap = truth.field_gap(room, job_seen, False)
+    check(f"keep the choice evidence from before Save, web={web}", bool(gap and "Room" in gap[1]) == web, gap)
+class WebRooms(pilot.Window):
+    url, tabs, live = "https://practice.test/rooms", [], "Oak"
+    def read(s):
+        super().read()
+        s.rows[12]["value"] = s.live
+        for i, row in s.rows.items():
+            row.update(id=i, web=True, selected=row.get("selected"), focused=False, hint="", value=row.get("value", ""))
+        s.body = list(s.rows.values())
+        return s
+    recent = steady = read
+    def tap(s): pass
+    def cursor(s): return None
+    def value_of(s, row): return s.live if row["id"] == 12 else row["value"]
+    def set(s, row, value): s.hands.call("set_value", element_token=f"s:{row['id']}", value=value)
+    def click(s, row):
+        s.saved = s.live
+        s.hands.call("click", element_token=f"s:{row['id']}")
+        s.live = "Oak"
+
+f, m = Booked(), Model(True, two + save)
+page, agent = WebRooms(f, 1, 1), pilot.TerpPilot(f, m, lambda *a: False)
+def highlight(row, **kw):
+    if row["label"] == "Save":
+        page.live = "Elm"
+agent.touch = highlight
+r = agent.run(room, page, 9)
+check("room changed during the Save highlight", f.saves == 1 and page.saved == "Elm" and r["status"] == "unproven" and "Room" in r["say"], (f.saves, r))
+Booked.options = ["Oak"]
+f, r, m = job(room, two + save)
+check("do not guess when a value is not a known choice", r["status"] == "done" and len(m.asked) == 1, r)
+Form = Rooms
 Rooms.options = []
 f, r, m = job(goal, tick + end, end)
 check("unknown drop-down options do not hide a missed Save", r["status"] == "unproven" and "did not press Save" in r["say"], r)

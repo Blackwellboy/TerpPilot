@@ -2,7 +2,8 @@
 
 The microphone's sound stays in memory. With a speech service selected, the phrases go to that service. A phrase is over after
 a quarter of a second of quiet. The model starts reading halfway through that quarter, so the words are there when it ends.
-That is no judgement that he is done: app.py puts the phrases together and waits, longer if he asked for it (words.extra). Here the pause stays the same for everybody, so a "stop" is a phrase of its own and as quick as ever.
+That is no judgement that he is done: app.py puts the phrases together and waits, longer if he asked for it (words.extra).
+Only a possible yes to an open question waits here for a correction. A stop stays as quick as ever.
 """
 import collections
 import ctypes
@@ -28,6 +29,7 @@ import words
 
 RATE, FRAME = 16000, 512                # 32 ms at a time
 READ, OVER = 4, 8                       # quiet frames until the model starts, and until the phrase is over
+CONFIRM = 22                           # 704 ms, the usual short sentence pause
 SURE = 9                                # loud frames until it is somebody talking and not a click
 SO_FAR = 14, 26, 44, 66                 # after so many loud frames the first words are looked at, if somebody wants them
 BEHIND = 48                             # after a second and a half far below his loudest word it is not he who still talks, but a television or a full room. After one second a reader was cut off behind a stressed word
@@ -346,6 +348,7 @@ class Ears:
         self.heard, self.model, self.sound, self.failed = heard, model, queue.Queue(), None
         self.begins, self.nothing, self.watch, self.partly = begins, nothing, watch, partly
         self.unheard = None                    # optionally told of sustained speech with no trusted words
+        self.approving = lambda: False
         self.hung_up = -1.0                     # nothing heard before then belongs to the next call
         self.ending, self.sure = ending, None   # sure: what it said about the latest phrase
         self.far, self.best = None, False       # ElevenLabs, if he chose it, and whether the latest words are from there
@@ -500,7 +503,7 @@ class Ears:
                         self.talking, self.since = True, time.perf_counter()
                         self.peak = near
                         phrase, quiet, text, began, top, self.level, levels, closer = list(before), 0, "", at - 2 * FRAME / RATE, held, 1.0, [], 0
-                        burst, near_at = 0, -99
+                        burst, near_at, over = 0, -99, OVER
                         if self.names:
                             self.names.far = bool(self.far) or isinstance(model, nearby.Hears) and model.names
                             self.names.look()
@@ -568,7 +571,10 @@ class Ears:
                             text += " " + last
                         elif last and self.apart():
                             text = last
-                if full or quiet >= OVER:
+                    # A first read of "Yes, cancel that" can be just "Yes".
+                    # Keep the phrase for another read if speech resumes.
+                    over = CONFIRM if text and self.approving() and words.verdict(text) is True else OVER
+                if full or quiet >= over:
                     before.clear()
                     before.extend(phrase[-(OVER - READ):] if quiet >= OVER else ())     # not in what was read: if he goes on softly, his next word began here
                     if not text and loud >= SURE and self.unheard:

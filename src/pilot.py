@@ -459,6 +459,9 @@ class Window(Fresh):
         self.home = native.home(self.at["window_id"])
         self.options = native.options(self.at["window_id"], self.rows) | {i: e["options"] for i, e in self.rows.items() if e.get("options")}
         knobs.fix(self)
+        for e in self.rows.values():            # of a box that can be ticked the driver tells on or off, and nothing when it is half ticked
+            if e["role"] == "CheckBox" and "selected" not in e and "toggle" in (e.get("actions") or ()):
+                e["selected"] = None
         self.labels = re.findall(r'^\s*- Text "(.*?)"(?: \[|$)', d.get("tree_markdown", ""), re.M)
         self.text = "\n".join([str(e.get("label") or "") + "\n" + str(e.get("value") or "")
                                for e in self.rows.values()] + self.labels)
@@ -585,6 +588,8 @@ class Window(Fresh):
             for k in ("value", "range", "open", "selected"):
                 if e.get(k) not in (None, ""):
                     row[k] = e[k][:300] if isinstance(e[k], str) else e[k]
+            if small.lit(e) is None:
+                row["selected"] = "mixed"
             if e["role"] == "Icon" and not self.sees:
                 row["looks_like"] = e["guess"]
             if e.get("enabled") is False:
@@ -733,7 +738,7 @@ class Window(Fresh):
             check = dict(shows=check)
         if "shows" in check and check.get("id") is not None:       # "0 is selected and says Harbour lights": all of it has to be true of that one
             row = self.rows.get(check["id"]) or {}
-            return proof.stands_in(check["shows"], f"{row.get('label') or ''} {row.get('value') or ''}") and ("selected" not in check or bool(row.get("selected")) == bool(check["selected"]))
+            return proof.stands_in(check["shows"], f"{row.get('label') or ''} {row.get('value') or ''}") and ("selected" not in check or small.lit(row) is bool(check["selected"]))
         if "shows" in check:
             return proof.stands_in(check["shows"], seen) or new is None and in_a_row(self, str(check["shows"]))
         if "address" in check:
@@ -744,7 +749,7 @@ class Window(Fresh):
         if row is None:
             return False
         if "selected" in check:
-            return bool(row.get("selected")) == bool(check["selected"])
+            return small.lit(row) is bool(check["selected"])
         has, want = row.get("value") or row.get("label") if row["role"] in ROWS else row.get("value") or "", flat(str(check.get("value")))       # a row of a list is what it says
         if want != flat(has) and row.get("selected") is not None and row["role"] in SWITCHES and want in small.ON | small.OFF:       # a switch that is on, asked for by that word
             return bool(row["selected"]) == (want in small.ON)
@@ -902,6 +907,38 @@ def chess_help(step, row):
     if step["do"] == "point":
         return bool(CHESS_HELP.search(str(step.get("target") or "")))
     return step["do"] == "click" and bool(CHESS_HELP.search(called(row)))
+
+
+def checkbox_form(window, index):
+    """A native checkbox may move down when a strip of text appears above the form.
+    Retain every section and account heading. Only a leading run of passive
+    help notices can come and go. Parent links must still name the same rows."""
+    if not isinstance(window, Window) or not horizon.current_rows(window):
+        return
+    row = window.rows.get(index)
+    if not row or not row.get("label") or twins(window, row) != [index]:
+        return
+    ids = list(window.rows)
+    first = 0
+    for r in window.rows.values():
+        if (r["role"] != "Text" or r.get("actions") or r.get("parent_index") is not None
+                or r.get("value") or r.get("hint") or r.get("url")
+                or not re.fullmatch(r"(?i)(?:tip|hint|suggestion)\s*(?:#?\d+|[:：].+)", r.get("label") or "")):
+            break
+        first += 1
+    ids = ids[first:]
+    positions = {i: n for n, i in enumerate(ids)}
+    form = []
+    for i in ids:
+        item = dict(window.rows[i])
+        item.pop("element_index", None)
+        parent = item.get("parent_index")
+        if parent is not None:
+            if parent not in positions:
+                return
+            item["parent_index"] = positions[parent]
+        form.append(item)
+    return window.title, positions[index], form
 
 
 def twins(window, row):
@@ -1616,7 +1653,7 @@ class TerpPilot:
                 return None                         # it leads somewhere; the others are buttons that look like links
         if name and role in ("Button", "SplitButton", "Hyperlink") and (what := disguise.grants(name, getattr(window, "url", "") or "", getattr(window, "title", ""), getattr(window, "text", ""), self.spoken)):
             return f"Press {name}: {whole(what, 300)}"
-        named, switch = words.plain(row.get("label")), row.get("selected") is not None
+        named, switch = words.plain(row.get("label")), row.get("selected") is not None or role == "CheckBox"
         asks = self.unclear(id, window, row.get("label")) if role in ("Button", "SplitButton", "MenuItem", "Hyperlink") else None
         if named or not asks:                       # one without a name is told by what is around it, if anything is
             if some(lambda x: risky(x) or deed(x) or GUARDS.search(x) or role not in ("CheckBox", "RadioButton") and self.unasked(x) or switch and effects.SWITCH.search(x) and not re.match(r"(?i)\W*(?:show|hide|see)\b", x)):
@@ -2263,6 +2300,8 @@ class TerpPilot:
         begun, stir, slid = time.perf_counter(), getattr(window, "stir", int), None
         stir()
         # The highlight, save notification or last refresh can outlive Stop.
+        if save and page and do == "click" and press.name.casefold() == "save" and tongue.code == "en":
+            truth.refresh_choice(self.wish(), self.steps, window, press)
         if before_press:
             try:
                 check(final=True)
@@ -4264,6 +4303,7 @@ class TerpPilot:
                         # Navigation can open a game, but a pending click may
                         # never transfer to another tab or to a new game.
                         pin = {"bound": horizon.target(self.window)} if game or mode == "window" else {}
+                        box_form = None
                         square = horizon.square_target(row) if game and step["do"] == "click" else None
                         if square:
                             position = horizon.play_state(self.window, game.positions)
@@ -4335,6 +4375,39 @@ class TerpPilot:
                                     raise CountChanged("The control changed before I could press it.")
                                 return None if activation else current
                             pin["before_press"] = recheck
+                        elif step["do"] == "click" and row.get("role") == "CheckBox" and not row.get("seen") and not square:
+                            # ticked() turns a directional set into a toggle. The
+                            # same click can now undo the requested state. Keep
+                            # the original row through approval and highlighting.
+                            pin["bound"] = horizon.target(self.window)
+                            index, original = step["id"], dict(row)
+                            box_form = checkbox_form(self.window, index)
+                            if isinstance(self.window, Window) and not box_form:
+                                return finish("unproven", "I couldn't identify one checkbox on the current form.")
+                            def recheck_box(resolved):
+                                try:
+                                    self.window.read()
+                                except Stop as e:
+                                    raise CountChanged("I couldn't read the checkbox again.") from e
+                                self.check()
+                                at = resolved["id"]
+                                if box_form:
+                                    same = twins(self.window, original)
+                                    if len(same) != 1 or checkbox_form(self.window, same[0]) != box_form:
+                                        raise CountChanged("The checkbox changed before I could press it.")
+                                    if same[0] != at:
+                                        raise Changed("The checkbox moved before I could press it.", dict(resolved, id=same[0]))
+                                current = self.window.rows.get(at)
+                                keys = ("role", "label", "hint", "value", "url", "automation_id", "runtime_id",
+                                        "parent_index", "selected", "web", "win", "seen")
+                                if (not horizon.current_rows(self.window)
+                                        or not box_form and at != index
+                                        or not current or current.get("enabled") is False or current.get("is_password")
+                                        or any(current.get(k) != original.get(k) for k in keys if not box_form or k != "parent_index")
+                                        or small.lit(current) != small.lit(original)):
+                                    raise CountChanged("The checkbox changed before I could press it.")
+                                return current
+                            pin["before_press"] = recheck_box
                         if counted_edit and step["do"] == "set":
                             # The planner's row number may now name another record.
                             # Only the resolved step can reserve this insertion.
@@ -4386,7 +4459,9 @@ class TerpPilot:
                                 return final
                             return finish("unverified", str(e))
                         except Changed as e:
-                            if "before_press" in pin:
+                            # Drop the old approval. Only allow a new question for the
+                            # same unique checkbox in an otherwise unchanged form.
+                            if "before_press" in pin and (not box_form or checkbox_form(self.window, e.step.get("id")) != box_form):
                                 return finish("unproven", "The control changed while I was waiting for approval.")
                             prior = None
                             tapped = None
@@ -4395,7 +4470,13 @@ class TerpPilot:
                             self.emit("repair", why=str(e))
                             if game and (launch or game.launch_control(e.step, self.window.rows.get(e.step.get("id")) or {})):
                                 return finish("stopped", "")
-                            self.act(e.step, self.window, meant, True, **pin)
+                            try:
+                                self.act(e.step, self.window, meant, True, **pin)
+                            except Changed:
+                                if box_form:
+                                    # A new plan would forget which account owned this box.
+                                    return finish("unproven", "The checkbox changed again during approval.")
+                                raise
                         except More as e:       # as above, only a moment later
                             misheard, more, acted = (None, e.goal, True) if already_acted else (e.goal, None, False)
                             fresh, kept = True, self.drop()
@@ -4422,6 +4503,11 @@ class TerpPilot:
                         if self.kept and (self.kept.state == "no" or self.kept.mixed):
                             self.kept.told, failed = True, True
                             trouble = f"after {self.kept.name!r} was pressed this came up: {json.dumps(self.kept.why, ensure_ascii=False)}{self.form.before_that()}"
+                        elif (self.kept and self.kept.press is self.pressed and not self.before and tongue.code == "en"
+                              and not truth.TAKEN_BACK.search(goal) and (gap := truth.field_gap(goal, self, True, choice_only=True))):
+                            # A second Save may already be queued in this very reply.
+                            self.drop()
+                            return finish("unproven", gap[1])
                         self.first = self.first or round(1000 * (time.perf_counter() - start - self.waited))
                     elif desktop and (step.get("do") in HOST or self.host and self.host.owner(step.get("do"))):
                         acted = True
@@ -5701,7 +5787,7 @@ class TerpPilot:
             elif kind == "field":
                 (row, to), text = value, name
                 step = dict(do="click", id=row["id"]) if isinstance(to, bool) else dict(do="set", id=row["id"], value=to)
-                says = lambda r: r and (bool(r.get("selected")) if isinstance(to, bool) else str(page.value_of(r) if hasattr(page, "tap") else r.get("value") or "").strip())
+                says = lambda r: r and (small.lit(r) if isinstance(to, bool) else str(page.value_of(r) if hasattr(page, "tap") else r.get("value") or "").strip())
                 def now():                      # by its name: in a normal window all numbers move when a box comes with the tick
                     rows = page.read().rows
                     same = [r for r in rows.values() if (r["role"], r.get("label")) == (row["role"], row.get("label"))]

@@ -54,7 +54,7 @@ def unless(gone, role, build):
 
 def later(who, how, gone):
     """Can this sign-in only be done once the connection is back? Then the start does not wait for it."""
-    return how in ("out", "key") and (parts.VOICE if who == "chatgpt" else parts.where(dict(use=who))) in gone
+    return how in ("out", "key", "metered", "unverified") and (parts.VOICE if who == "chatgpt" else parts.where(dict(use=who))) in gone
 
 
 def spares(s, role):
@@ -179,7 +179,7 @@ class Limited:
         """Something answers there, or if not usual, where the spare is. Starts the real planner and puts it in its place. Gives whether that is settled."""
         s, setup, addons = self.s, parts.now(), self.s.host.addons
         who = setup["brain"]["use"]
-        if usual and who in accounts.NAMES and (how := accounts.state(who)) not in ("in", "unknown"):
+        if usual and who in accounts.NAMES and (how := accounts.required(who)) not in ("in", "unknown"):
             head, _, click = accounts.words(who, how)
             return self.trouble(head + ".", who if click else "")
         try:

@@ -58,6 +58,24 @@ class SearchScope(unittest.TestCase):
                 self.assertFalse(self.job.steps)
         self.assertEqual(len(self.brain.prompts), 6)
 
+    def test_translated_search_keeps_its_local_source(self):
+        tongue = pilot.tongue
+        self.addCleanup(tongue.use, tongue.pick)
+        for code, goal in (("es", "Busca facturas en Notas"), ("fr", "Cherche des mails de Marie"),
+                           ("de", "Such nach Mietvertrag auf OneDrive"), ("it", "Cerca email di Marta"),
+                           ("pt", "Procura emails do João"), ("pl", "Wyszukaj fakturę w moich notatkach"),
+                           ("hi", "नोट्स में पासवर्ड सर्च करो"), ("zh", "搜索聊天记录"),
+                           ("tr", "Notlarımda şifre diye ara"), ("tr", "E-postalarımda fatura diye ara"),
+                           ("tr", "Anneme telefon araması yap")):
+            with self.subTest(goal=goal):
+                tongue.use(code)
+                self.assertTrue(any(pilot.reflex.local_search(part) for part in tongue.parts(goal)))
+                self.assertEqual(self.request(goal, [GO]), "ask")
+                self.assertEqual(self.out + self.page.did, [])
+        for text in ("İnternette en iyi telefon ara", "Google'da telefon ara"):
+            self.assertTrue(tongue.en(text).startswith("search "))
+            self.assertFalse(any(pilot.reflex.local_search(part) for part in tongue.parts(text)))
+
     def test_mailbox_not_current_site(self):
         for goal in ("Search Gmail for Orchid", "Search Outlook for Orchid",
                      "Search Apple Mail for Orchid", "Search Google for Orchid in Outlook"):
