@@ -17,9 +17,11 @@ from pc import Trouble
 from reflex import number, tab_with
 
 BROWSER = r"(?:on|in) (?:this|the)(?: whole| entire)? (?:page|article|tab|document|thread)"
-THING = r"(?:(?:the )?(?:words?|text|phrase|part|section|bit|heading|place)(?: (?:about|on|with|called|where it says|that says))? )?"
+THING = r"(?P<how>(?:the )?(?:words?|text|phrase|part|section|bit|heading|place)(?: (?:about|on|with|called|where it says|that says))? )?"
 HERE = [re.compile(x) for x in (            # with "on this page" there is no doubt what he means
     rf"(?:find|look for|search for|locate|jump to|go to|scroll(?: down| up)? to) {THING}(?P<w>.+?) {BROWSER}(?: please| for me)*", rf"(?:(?:find|search|look) {BROWSER}|search (?:this|the) (?:page|article|document)) for {THING}(?P<w>.+?)(?: please| for me)*")]
+PHRASE = re.compile(r"(?:words?|text|phrase|says) $")              # he gives the words themselves, not what they are about
+NOT = {"no", "not", "non", "nie", "ne", "ni", "ej", "pas", "\u043d\u0435", "\u043d\u0438"}          # with one of these the others mean the opposite
 FIND = [re.compile(x) for x in (
     rf"(?:scroll|keep scrolling|go)(?: down| up)?(?: the page)?(?: until| till) (?:you|i|we) (?:see|find|get to|reach|hit|can see) {THING}(?P<w>.+)",
     rf"scroll(?: down| up| back)*(?: all the way)? to {THING}(?P<w>.+)", r"(?:control|ctrl) f (?P<w>.+)")]
@@ -35,7 +37,7 @@ SOUND = re.compile(r"(?:playing|making)(?: (?:the|some|a|all the|that))?(?: (?:n
 EDGES = {"top", "bottom", "end", "start", "beginning", "next", "left", "right", "far left", "far right", "very left", "very right"}
 SPREAD, TRIES, LOOK = 25, 60, 20            # seconds an endless page may take, how often it is asked for more, and seconds for looking into tabs
 ZOOMS = (25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500)
-Last = namedtuple("Last", "window url text at when")
+Last = namedtuple("Last", "window url text at when exact", defaults=(False,))
 
 
 def said_in(row):
@@ -48,8 +50,43 @@ def rank(row, want):
     return 0 if name == want else 1 if row["heading"] and re.search(rf"\b{re.escape(want)}", name) else 2
 
 
-def places(page, text):
-    """Everywhere on the whole page where these words are, not only what is visible: the best place first."""
+def goes_on(a, b):
+    """Is b, the next piece of the page, in the same sentence as a? Then it stands right behind it, or on the next line."""
+    (_, top, right, end), (left, first, side, last), name = a["at"], b["at"], b["label"]
+    line = min(end - top, last - first, 40)
+    if first >= end - 3 and last - first < 1.5 * line and right + 1.3 * (side - left) * len(name.split()[0]) / len(name) < side:
+        return False                            # there was room for its first word behind a, so it begins a line of its own: "No" above "Refunds available"
+    return left - right < line and max(first - end, top - last) < .75 * line
+
+
+def phrase(rows, want):
+    """The pieces in which these very words begin, in this order, when a link or a bold word cuts the sentence. rows: all of the page, from its top to its end."""
+    pieces, out, want = [], [], want.split()
+    for r in rows:                              # a link and the words in it are one piece
+        if (said := said_in(r)) and not (pieces and pages.inside(r["at"], pieces[-1][0]["at"]) and said in " ".join(pieces[-1][1])):
+            pieces.append((r, said.split()))
+    for n, (r, said) in enumerate(pieces):
+        if f" {' '.join(want)} " in f" {' '.join(said)} ":
+            out.append(r)
+            continue
+        for had in range(1, len(want)):
+            if said[-had:] != want[:had]:
+                continue
+            left, last = want[had:], r
+            for x, more in pieces[n + 1:n + len(want)]:
+                if not goes_on(last, x) or more[:len(left)] != left[:len(more)]:
+                    break
+                left, last = left[len(more):], x
+                if not left:
+                    break
+            if not left:
+                out.append(r)
+                break
+    return out
+
+
+def places(page, text, exact=False):
+    """Everywhere on the whole page where these words are, not only what is visible: the best place first. exact: only as he said them, nothing that is merely about the same."""
     a = pages.client()
     if not page.doc:
         page.steady()
@@ -57,27 +94,33 @@ def places(page, text):
         return []
     known = pages.Known.of(page.at["window_id"])
 
-    def ask(what):
-        same = a.CreateAndCondition(a.CreatePropertyConditionEx(pages.NAME, what, 3), a.kinds)         # 3: any part of the name, whatever its capitals
+    def rows(kinds):
         out = []
-        found = page.doc.FindAllBuildCache(4, same, a.wanted)
-        for r in pages.rows_of(found, known, True):
+        for r in pages.rows_of(page.doc.FindAllBuildCache(4, kinds, a.wanted), known, True):
             b = r["at"]
             if r["role"] != "Group" and not r["is_password"] and (b[2] - b[0]) * (b[3] - b[1]) > 60:
                 out.append(r)
+        return out
+
+    def ask(what):
+        out = rows(a.CreateAndCondition(a.CreatePropertyConditionEx(pages.NAME, what, 3), a.kinds))         # 3: any part of the name, whatever its capitals
         # a link and the words in it are one place, and stand beside each other here
         return [r for n, r in enumerate(out) if not any(m != n and pages.inside(r["at"], out[m]["at"]) and (out[m]["at"] != r["at"] or m < n) for m in range(max(0, n - 6), min(len(out), n + 7)))]
     want = " ".join(words.clean(text))
     for what in dict.fromkeys((text, want, want.removesuffix("s"))):
         hits = ask(what) if len(what) > 1 else []
+        if exact:                               # "available refunds" is not in "unavailable refunds"
+            hits = [r for r in hits if re.search(rf"(?<!\w){re.escape(' '.join(words.clean(what)))}", said_in(r))]
         if hits:
-            for r in hits[:80]:
-                r["heading"] = "level=" in (r["el"].CurrentAriaProperties or "")
-            return sorted(hits, key=lambda r: rank(r, want) if "heading" in r else 2)
+            for n, r in enumerate(hits):        # what is a heading has to be asked one by one
+                r["heading"] = n < 80 and "level=" in (r["el"].CurrentAriaProperties or "")
+            return sorted(hits, key=lambda r: rank(r, want))
     # the words may stand partly inside a link: then several pieces beside each other hold them
-    each = [x for x in want.split() if len(x) > 2]
+    each = [x for x in want.split() if len(x) > 2 or x.isdecimal()]
+    if exact or NOT.intersection(want.split()):         # "no refunds available" is not "Refunds available"
+        return phrase(rows(a.kinds), want) if " " in want and all(ask(x) for x in each) else []
     if len(each) > 1:
-        piles = [ask(x) for x in each]
+        piles = [[r for r in ask(x) if not x.isdecimal() or x in said_in(r).split()] for x in each]        # 5 is not in 15
         if all(piles):
             near = lambda r, pile: any(abs(o["at"][1] - r["at"][1]) < 60 for o in pile)
             return [r for r in piles[0] if all(near(r, pile) for pile in piles[1:])]
@@ -137,13 +180,14 @@ class Surf:
             return go("tab", text=m["w"] or m["x"])
         m = NEXT.fullmatch(text)
         if m and self.last and self.last.window == window.at["window_id"] and time.time() - self.last.when < 180:
-            return go("find", text=self.last.text, step=-1 if "previous" in m[0] else 1)
+            return go("find", text=self.last.text, step=-1 if "previous" in m[0] else 1, **({"exact": True} if self.last.exact else {}))
         sure = next((m for rule in HERE for m in [rule.fullmatch(whole)] if m), None)
         m = sure or next((m for rule in FIND for m in [rule.fullmatch(text)] if m), None)
         what = re.sub(r"^(?:the|a|an|some|any|where it says) ", "", m["w"]) if m else ""
         what = re.sub(r" (?:section|part|heading)$", "", what)
         if what and what not in EDGES and what not in reflex.IT and what.split()[-1] not in reflex.UNFINISHED and len(what.split()) <= 6 and not re.match(r"(?:about|where|when|how|what|who|why)\b", what):
-            return go("find", text=what, brief=True, **({} if sure else dict(loose=True)))
+            exact = " " in what and (PHRASE.search(m.groupdict().get("how") or "") or m["w"].startswith("where it says "))
+            return go("find", text=what, brief=True, **({} if sure else dict(loose=True)), **({"exact": True} if exact else {}))
         return None
 
     def serve(self, step, window):
@@ -173,7 +217,8 @@ class Surf:
         if not text:
             raise Trouble("say what to look for")
         page.steady()
-        hits = places(page, text) or self.further(page, text, 6 if step.get("loose") else SPREAD)      # when it may not be meant like that, the brain should not wait long
+        exact = bool(step.get("exact"))
+        hits = places(page, text, exact) or self.further(page, text, 6 if step.get("loose") else SPREAD, exact)      # when it may not be meant like that, the brain should not wait long
         if not hits:
             raise (Unsure if step.get("loose") else Trouble)(f"{text!r} is not on this page")
         way, last, at = step.get("step"), self.last, 0
@@ -181,7 +226,7 @@ class Surf:
             at = (last.at + way) % len(hits)
         self.check()
         box = seen(page, hits[at])
-        self.last = Last(page.at["window_id"], page.url, text, at, time.time())
+        self.last = Last(page.at["window_id"], page.url, text, at, time.time(), exact)
         self.where = " ".join(hits[at]["label"].split())[:80]
         self.host.terppilot.touch(dict(at=box))
         if step.get("brief") or way:
@@ -189,7 +234,7 @@ class Surf:
         near = [r["label"] for r in page.steady().body if r["role"] == "Text" and r["at"][1] >= box[1] - 4]
         return f"Showing {text!r}, {at + 1} of {len(hits)} places on the page. There it says: {' '.join(near)[:900]}"
 
-    def further(self, page, text, most):
+    def further(self, page, text, most, exact=False):
         """A page that loads more when its end comes up: go on until the words come, or nothing more does. Then back to where he was."""
         try:
             p = pages.scrolling(page.doc)
@@ -208,7 +253,7 @@ class Surf:
                     time.sleep(.05)
                 if now()[1] >= size - .001:
                     break                       # that was all of it
-                hits = places(page, text)
+                hits = places(page, text, exact)
                 if hits:
                     return hits
             now_view = now()[1]                 # the same place is a smaller share of a longer page

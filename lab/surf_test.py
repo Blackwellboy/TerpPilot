@@ -91,11 +91,12 @@ def words_alone():
     scroll = types.SimpleNamespace(CurrentVerticalScrollPercent=0, CurrentVerticalViewSize=50)
     scroll.SetScrollPercent = lambda x, y: setattr(scroll, "CurrentVerticalViewSize", 25)
     real = surf.pages.scrolling, surf.places
-    surf.pages.scrolling, surf.places = lambda doc: scroll, lambda p, text: [text] if scroll.CurrentVerticalViewSize == 25 else []
+    surf.pages.scrolling, surf.places = lambda doc: scroll, lambda p, text, exact=False: [text] if scroll.CurrentVerticalViewSize == 25 else []
     try:
         s.check = lambda: None
         check("words in rows loaded at once", s.further(types.SimpleNamespace(doc=1), "lighthouse", 3) == ["lighthouse"])
     finally: surf.pages.scrolling, surf.places = real
+    phrases()
     changing_notice()
 
 
@@ -173,6 +174,36 @@ def changing_notice():
         try: page.click(p, no, notice=True)
         except surf.pages.Stop: pass
         check("after reaching the button: " + change, pressed == (["Reject all"] if change == "unchanged" else []), pressed)
+
+
+def phrases():
+    """Finds words on made-up pages: each piece is its words, or its words and where it stands. A row is 24 high, the letters in it 18."""
+    S, real = surf.pages, (surf.pages.client, surf.pages.rows_of, surf.pages.Known)
+    name = types.SimpleNamespace(CreatePropertyConditionEx=lambda prop, what, how: what.casefold(), CreateAndCondition=lambda what, kinds: what, kinds="", wanted=None)
+    s = surf.Surf(types.SimpleNamespace()); win = types.SimpleNamespace(tap=1, app="chrome.exe", at=dict(window_id=1))
+    def look(ask, *pieces, step=None):
+        rows = [dict(label=x[0], role="Text", is_password=False, at=x[1], n=n, el=types.SimpleNamespace(CurrentAriaProperties="")) for n, x in enumerate((x, (0, 24 * n, 150, 24 * n + 18)) if isinstance(x, str) else x for n, x in enumerate(pieces))]
+        step = step or s.quick(ask, win); page = types.SimpleNamespace(at=win.at, doc=types.SimpleNamespace(FindAllBuildCache=lambda deep, what, wanted: [dict(r) for r in rows if what in r["label"].casefold()]))
+        S.client, S.rows_of, S.Known = lambda: name, lambda found, *_: found, types.SimpleNamespace(of=lambda _: None)
+        try: return [r["n"] for r in surf.places(page, step["text"], *[True] * bool(step.get("exact")))]
+        finally: S.client, S.rows_of, S.Known = real
+    line = lambda *widths: [(sum(widths[:n]), 0, sum(widths[:n + 1]), 18) for n in range(len(widths))]
+    for ask, *pieces in (("find the phrase no refunds available in this document", "Refunds available"), ("search this document for the words no entry allowed", "Entry allowed"), ("find the phrase dogs chase cats on this page", "Cats chase dogs"), ("find the phrase slow slow train on this page", "Slow train"),
+                         ("find the phrase available refunds on this page", "Unavailable refunds"), ("scroll to where it says no refunds available", "Refunds available"), ("find the text no refunds available on this page", "No partial", "refunds available"), ("find the phrase no refunds available on this page", "no", "other", "refunds available"),
+                         ("find the phrase no refunds available on this page", ("Any questions? No", (0, 0, 150, 18)), ("Refunds available", (0, 60, 150, 78))), ("find the phrase no refunds available on this page", ("No", (0, 0, 20, 18)), ("Refunds available", (300, 0, 450, 18)))):
+        got = look(ask, *pieces); check(f"not those words: {ask!r} in {[x if isinstance(x, str) else x[0] for x in pieces]}", got == [], got)
+    a, b, c = line(60, 50, 80)
+    for ask, want, *pieces in (("find the phrase no refunds available in this document", [1], "Refunds available", "Sorry, no refunds available today"), ("find the phrase no refunds available on this page", [0], "No refunds, available or not"), ("find the phrase no refunds available on this page", [0], ("There are no", a), ("refunds", b), ("available now", c)),
+                               ("find the phrase no refunds available on this page", [0], ("There are no", a), ("refunds", b), ("refunds", b), ("available now", c)), ("find the phrase no refunds available on this page", [0], ("A long text of three lines that ends with no", (0, 0, 400, 66)), ("refunds available", (120, 48, 260, 66))),
+                               ("find the phrase no no refunds on this page", [0], ("no no", a), ("no refunds", b)), ("find the phrase slow slow train on this page", [1], "Slow train", "slow slow train"), ("find gift card today on this page", [0], "gift card", "today")):
+        got = look(ask, *pieces); check(f"those very words: {ask!r}", got == want, got)
+    for ask, want, *pieces in (("find refund policy on this page", [0], "Refund and return policy"), ("find no refunds available on this page", [], "Refunds now available", "Please note"), ("find no refunds available on this page", [1], "Refunds available", ("There are no", (0, 200, 60, 218)), ("refunds", (60, 200, 110, 218)), ("available", (110, 200, 190, 218))),
+                               ("find no refunds on this page", [], ("No", (0, 0, 20, 18)), ("Refunds available", (0, 24, 130, 42))), ("find no refunds on this page", [0], ("Any questions? There are no", (0, 0, 210, 18)), ("refunds", (0, 24, 50, 42))), ("find no refunds on this page", [1], "Refunds available", ("There are no", (0, 200, 60, 218)), ("refunds", (60, 200, 110, 218))),
+                               ("find size 5 shoes on this page", [1], "Shoes in size 15", ("Shoes in size 5", (0, 200, 90, 218)))):
+        got = look(ask, *pieces); check(f"what is about it is enough, but not its opposite: {ask!r}", got == want, got)
+    for many in (79, 80, 200): got = look("find oasis on this page", *["Cross the oasis"] * many, "Oasis"); check(f"exactly his words come first, also behind {many} others", got[0] == many and len(got) == many + 1, got[:3])
+    s.last = surf.Last(1, "", "no refunds available", 0, time.time(), True); check("and the next one is looked for the same way", s.quick("next one", win).get("exact") is True and look("next one", "Refunds available") == [])
+    for ask in ("find the words about refund policy on this page", "find the section on refund policy on this page", "search this page for the word deposit"): check(f"not word for word: {ask!r}", "exact" not in s.quick(ask, win))
 
 
 def loading_tab():
