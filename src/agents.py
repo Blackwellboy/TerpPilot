@@ -369,6 +369,9 @@ ALIKE = [(re.compile(how), to) for how, to in (
     (r"\b(\w+ty)[ -]([a-z]+)\b", lambda m: str(int(DIGITS[m[1]]) + int(DIGITS[m[2]])) if m[1] in DIGITS and len(DIGITS.get(m[2], "10")) == 1 else m[0]), (r"\b[a-z]+\b", lambda m: DIGITS.get(m[0], m[0])),
     (r"(?<=\d) hundred\b", "00"), (r"(?<=\d) point (?=\d)", "."), (r"(?<=\d) percent\b", "%"))]
 
+BUSY = r"(?:working|running|busy|idle|waiting|blocked|stuck|done|finished|ready)"
+STATED = re.compile(rf"(?<!\S){BUSY} (?=(?:thread|chat|session|conversation|1)(?!\S))|(?<!\S)(thread|chat|session|conversation|1) (?:that|which|who) (?:are (?:(?:just|still|already|now|currently) )*{BUSY}|needs? me)(?: (?:right now|now|already|at moment))?(?!\S)")       # "the working Claude session", "the one that is waiting for me": still only who it goes to
+NEWS = re.compile(rf"(?i)\b{AN_APP},? (?:the|that|a|an|my|his|her) (?:{CHAT}|{AN_APP}) (?:that|which|who)\b")          # "tell Claude the session that is working needs tests": here it is what Claude is told
 LOOK = re.compile(r"(?i)^(?:look (?:at|into)|check) ")          # "a new thread for the odd prices": "Look at the odd prices"
 
 
@@ -378,20 +381,22 @@ def gist(text):
     return re.findall(r"(?<!\w)-?\d+(?:[.:,]\d+)*|\w+|[.:,](?=\w)|[^\w\s.,:;!?'\"`()\[\]\u2010-\u2026\u00ab\u00bb\u00bf\u00a1-]", text)
 
 
-def kinds(ws, chats):
+def kinds(ws, chats, state=True):
     names = [re.escape(x) for own in chats for x in (" ".join(own), *own) if x and x not in KIND]
-    return "".join(KIND.get(w, "x") for w in re.sub(rf"(?<!\S)(?:{'|'.join([*names, AN_APP])})(?!\S)", "thread", " ".join(ws)).split())
+    ws = re.sub(rf"(?<!\S)(?:{'|'.join([*names, AN_APP])})(?!\S)", "thread", " ".join(ws))
+    return "".join(KIND.get(w, "x") for w in (STATED.sub(lambda m: m[1] or "", ws) if state else ws).split())
 
 
 def reworded(text, said, chats, only=True):
     """Is this message anything but one unbroken piece of his words, or did he say more than that and who it goes to? Only a question may turn them: "whether the tests pass", "Do the tests pass?"
     only=False, for a new chat: he may have said more, such as its folder, but no condition or "not" may be missing."""
     asks, its, his = bool(QUESTION.fullmatch(text.strip())), gist(text), gist(said)
+    state = not NEWS.search(said)
     bit = lambda w: w if not asks else "" if w in HELPS | MAY else re.sub(r"(?<=(\w))\1(?:ing|ed|es|s|e)?$|(?<=\w\w\w)(?:ing|ed|es|s|e|(?<=[^e]e)d)$", "", PAST.get(w, w))
     may = lambda ws: sorted(w for w in ws if asks and w in MAY)
     around = ("" if asks else r"(?!.*k[^t]*\.)") + rf"(?:[abfjkt]*n(?:[bfjk]*n)*)?[bjk{'q' if asks else 't'}]*\.j*|a*\.[fjt]*n(?:f*n)*j*"        # in front of it, a dot, and behind it. "Ask it whether it drops the table" is no order to drop it
     want, all_, at = "".join(map(bit, its)), "".join(map(bit, his)), [0, *itertools.accumulate(len(bit(w)) for w in his)]
-    return not any(all_[at[i]:at[j]] == want and may(his[i:j]) == may(its) and (re.fullmatch(around, kinds(his[:i], chats) + "." + kinds(his[j:], chats)) if only else {*LIMITS, *("if whether".split() * (not asks))}.isdisjoint(his[:i] + his[j:]))
+    return not any(all_[at[i]:at[j]] == want and may(his[i:j]) == may(its) and (re.fullmatch(around, kinds(his[:i], chats, state) + "." + kinds(his[j:], chats, state)) if only else {*LIMITS, *("if whether".split() * (not asks))}.isdisjoint(his[:i] + his[j:]))
                    for i in range(len(at)) for j in range(i, len(at)) if at[j] - at[i] == len(want))
 
 

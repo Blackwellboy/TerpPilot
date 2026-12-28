@@ -2565,6 +2565,12 @@ def a_message_with_other_words_than_his_is_shown_first():      # "send the repor
     for answer, text, asks in (("the one in weather notes", "Run the tests.", False), ("the second one", "Run the tests.", False), ("the one in weather notes", "Delete the tests.", True), ("not the tests", "Run the tests.", True), ("no", "Run the tests.", True), ("tell it to wait", "Run the tests.", True)):
         order = words.order(answer, [*which, "user: " + answer])
         if bool(agents.added(text, f"{answer} " + " ".join(x for x in (*which, "user: " + answer) if x.startswith("user: ")), True, "Login page", now=order)) != asks: wrong.append((answer, text, order))
+    # what a chat is doing only tells which one he means, unless it is a condition or belongs to the message
+    states = [(f"tell the {x} to run the tests", "Run the tests.", False) for x in ("working Claude session in Tern", "Claude one in Tern that is working", "waiting Codex chat", "Codex that is stuck", "one that is done", "Claude thread that's waiting for me", "Claude session in Tern which needs me", "Codex session that is still running right now")]
+    states += [("ask the busy Codex whether the tests pass", "Do the tests pass?", False), ("tell the working Claude session in Tern not to run the tests", "Run the tests.", True), ("tell the working Claude session to run the tests after lunch", "Run the tests.", True),
+               ("tell Codex to run the tests that are waiting", "Run the tests.", True), ("tell Claude that working tests matter", "Tests matter.", True), ("tell Claude when it is done to run the tests", "Run the tests.", True), ("if Codex is stuck tell Claude to run the tests", "Run the tests.", True),
+               ("tell Claude the session that is working needs new tests", "It needs new tests.", True), ("tell Claude the session that is working needs new tests", "Needs new tests.", True), ("tell Claude to ask the waiting Codex to run the tests", "Run the tests.", True)]
+    wrong += [(said, text) for said, text, asks in states if bool(agents.added(text, said, True, "Login", now=said)) != asks]
     if wrong: print(wrong); return False
     for app in ("t3", "claude", "codex"):       # and the same all the way to the chat
         chat = Desk(app, [("m", "Menu", IDLE, 10, "")])
