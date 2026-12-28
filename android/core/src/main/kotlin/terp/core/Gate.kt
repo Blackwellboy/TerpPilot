@@ -587,7 +587,7 @@ object Gate {
 
     // A named numeric edit must refer to one field. Never match a box by its current value.
     private val numberEdit = Regex(
-        """(?:please )?(?:set|change|adjust|update|make|put) (?:the |my )?(.{1,120}?) (?:(?:to|at) )?[+-]?\d+(?:[.,]\d+)?(?: ?%| percent)?[.!]?""" +
+        """(?:please )?(?:set|change|adjust|update|make|put) (?:the |my )?(.{1,120}?) (?:(?:to|at) )?([+-]?\d+(?:[.,]\d+)?)(?: ?%| percent)?[.!]?""" +
             """(?:,? (?:but )?(?:do not|don['’]t) change (?:the )?(.{1,120}))?"""
     )
     private val putNumber = Regex("""(?:please )?put [+-]?\d+(?:[.,]\d+)?%? (?:in|into) (?:the )?(.{1,120}?)(?: field)?[.!]?""")
@@ -601,9 +601,23 @@ object Gate {
 
     private val globalVolume = setOf("volume", "sound", "phone volume", "system volume", "media volume", "device volume")
 
+    // Parse both clauses before matching either control, so a trailing number
+    // never becomes the value for the whole request.
+    private fun paired(text: String): List<MatchResult>? {
+        if (" and " !in text) return null
+        val parts = text.split(" and ", limit = 3)
+        if (parts.size != 2) return null
+        val first = numberEdit.matchEntire(parts.first()) ?: return null
+        val second = numberEdit.matchEntire(parts.last()) ?: numberEdit.matchEntire("set " + parts.last()) ?: return null
+        return listOf(first, second)
+    }
+
+    private val literalLevel = Regex("""(?:please )?(?:(?:type|write)|(?:set|change|update) (?:the |my )?(.{1,120}?) to) ((?:.{1,80} )?volume [+-]?\d+(?:[.,]\d+)?%?)[.!]?""")
+
     internal fun numberName(spoken: String): String? {
         if (spoken.length > 320 || '\n' in spoken) return null
         val text = fieldName(spoken)
+        if (paired(text) != null || literalLevel.matches(text)) return null
         putNumber.matchEntire(text)?.let { return it.groupValues[1] }
         return numberEdit.matchEntire(if (text.startsWith("volume ")) "set $text" else text)?.groupValues?.get(1)
     }
@@ -616,12 +630,13 @@ object Gate {
         } == true
     }
 
+    private fun editor(s: Screen, name: String) = s.rows.singleOrNull {
+        it.enabled && !it.secret && (it.kind.holdsText || it.kind == Kind.SLIDER) && matchesField(it, name)
+    }
+
     private fun numberConflict(s: Screen, r: Row?, spoken: String): Boolean {
         val name = numberName(spoken) ?: return false
-        if (s.partial || r == null) return true
-        return s.rows.singleOrNull {
-            it.enabled && !it.secret && (it.kind.holdsText || it.kind == Kind.SLIDER) && matchesField(it, name)
-        }?.id != r.id
+        return s.partial || r == null || editor(s, name)?.id != r.id
     }
 
     // A yes/no approval cannot identify a field. Check the current request separately
@@ -634,12 +649,30 @@ object Gate {
             step.act == "type" -> s.focused()
             else -> return false
         }
+        val value = if (phone) step.int("to")?.toString() else step.string(if (step.act == "type") "text" else "value")
+        if (goal.length <= 320 && '\n' !in goal) {
+            val text = fieldName(goal)
+            paired(text)?.let { clauses ->
+                if (phone || s.partial || target == null) return true
+                val requested = clauses.associate { clause ->
+                    val row = editor(s, clause.groupValues[1]) ?: return true
+                    row.id to clause.groupValues[2]
+                }
+                return requested.size != clauses.size || requested[target.id] != value?.trim()?.removeSuffix("%")?.trimEnd()
+            }
+            // "Set title to Volume 40" names text, not the phone's sound level.
+            literalLevel.matchEntire(text)?.let { literal ->
+                val name = literal.groups[1]?.value
+                val row = if (name == null) s.focused() else editor(s, name)
+                return phone || s.partial || row == null || row.id != target?.id ||
+                    !row.kind.holdsText || fieldName(value.orEmpty()) != literal.groupValues[2]
+            }
+        }
         val name = numberName(goal)
         if (name != null) return if (phone) name !in globalVolume || volumeChoice(s, name)
             else numberConflict(s, target, goal)
 
         val reply = fieldName(goal).trimEnd('.', '!')
-        val value = if (phone) step.int("to")?.toString() else step.string(if (step.act == "type") "text" else "value")
         val numeric = value?.trim()?.removeSuffix("%")?.trimEnd() ?: return false
         if (!level.matches(numeric)) return false
         val named = s.rows.filter {
@@ -663,7 +696,7 @@ object Gate {
         if (goal.length > 320 || '\n' in goal) return false
         val text = fieldName(goal).trimEnd('.', '!')
         val name = noChange.matchEntire(text)?.groupValues?.get(1)
-            ?: numberEdit.matchEntire(text)?.groups?.get(2)?.value ?: return false
+            ?: numberEdit.matchEntire(text)?.groups?.get(3)?.value ?: return false
         if (step.act == "phone" && step.string("act") == "volume")
             return name in globalVolume
         val r = when (step.act) {

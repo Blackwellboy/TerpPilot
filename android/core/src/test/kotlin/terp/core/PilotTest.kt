@@ -694,6 +694,44 @@ class PilotTest {
         assertTrue(sent.toString(), sent.isEmpty())
     }
 
+    @Test fun `literal volume in a title stays in the title`() = runBlocking {
+        val problems = mutableListOf<String>()
+        for (query in listOf("Set title to Volume 40", "Set subject to Volume 40", "Type Volume 40", "Write Volume 40")) {
+            val label = if ("subject" in query) "Subject" else "Title"
+            for (id in listOf(1, 2, 0)) {
+                val screen = FakePhone(listOf(Row(1, Kind.FIELD, label), Row(2, Kind.FIELD, "Voice volume", "7")))
+                screen.focus = 1
+                val plan = if (id == 0) globalLevel else """{"do":"set","id":$id,"value":"Volume 40"}"""
+                val done = """{"do":"done","expect":[{"id":1,"value":"Volume 40"}],"say":"Changed."}"""
+                val result = pilot(Prepared(plan + done, failed), screen) { true }.run(query)
+                val expected = if (id == 1) listOf("set $label") else emptyList()
+                if (screen.served.isNotEmpty() || screen.did != expected || (result.status == Status.DONE) != (id == 1))
+                    problems += "$query $id ${result.status} ${screen.did} ${screen.served}"
+            }
+        }
+        assertTrue(problems.joinToString("\n"), problems.isEmpty())
+    }
+
+    @Test fun `each numeric clause must have a unique field and its own amount`() = runBlocking {
+        val goal = "Set the Voice volume to 40 and the Music volume to 30"
+        val voice = """{"do":"set","id":2,"value":"40"}"""
+        val music = """{"do":"set","id":1,"value":"30"}"""
+        val done = """{"do":"done","expect":[{"id":2,"value":"40"},{"id":1,"value":"30"}]}"""
+        for ((query, plan) in listOf(goal to writeLevel, goal to globalLevel,
+            "Set volume to 40 and Music volume to 30" to music, goal to (voice + music))) {
+            val screen = FakePhone(volumeRows)
+            val result = pilot(Prepared(plan + done, failed), screen) { true }.run(query)
+            if (plan == voice + music) {
+                assertEquals(Status.DONE, result.status)
+                assertEquals(listOf("set Voice volume", "set Music volume"), screen.did)
+            } else {
+                assertEquals(Status.ASK, result.status)
+                assertTrue(screen.did.isEmpty())
+            }
+            assertTrue(screen.served.isEmpty() && holds.isEmpty())
+        }
+    }
+
     @Test fun `a correctly named answer uses only the requested editor`() = runBlocking {
         val screen = FakePhone(volumeRows)
         val edit = (writeLevel + levelDone).replace("\"id\":1", "\"id\":2")
