@@ -702,6 +702,7 @@ blank = "praznina"
 [hr.cards]
 "Send to Hermes in T3 Code" = "Poslati agentu Hermes u programu T3 Code"
 "Send to Hermes Agent" = "Poslati u program Hermes Agent"
+"Send to T3 Code" = "Poslati u program T3 Code"
 "Start a Hermes thread in T3 Code" = "Pokrenuti novu nit razgovora s agentom Hermes u programu T3 Code"
 "Start a chat in Hermes Agent" = "Pokrenuti razgovor u programu Hermes Agent"
 "Stop Hermes in {}" = "Zaustaviti Hermes u {}"
