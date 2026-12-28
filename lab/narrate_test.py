@@ -110,12 +110,12 @@ FOUR = "The shop opens at nine. It closes at six. On Sunday it is closed. Parkin
 
 def phrases():
     c = Call(); q = lambda text: (c.s.host.quick(text, c.shop.w) or {}).get("act")
-    for text in ("What did you just do?", "Hey Terp, what have you done?", "what did you change", "What was the last thing you did?"): check(f"what it did: {text}", q(text) == "did", q(text))
+    for text in ("What did you just do?", "Hey Terp, what have you done?", "what did you change", "What was the last thing you did?", "What did you do just now?", "What have you changed just now, please?"): check(f"what it did: {text}", q(text) == "did", q(text))
     for text in ("What is on the screen?", "what's on my screen right now", "Tell me what is on the screen, please", "describe this window"): check(f"what is there: {text}", q(text) == "screen", q(text))
     for text in ("where is the cursor", "What is focused?", "which box am I in"): check(f"the keyboard: {text}", q(text) == "focus", q(text))
     check("nothing was said yet, so there is nothing to say again or go on with", q("say that again") is q("go on") is None, (q("say that again"), q("go on")))
     c.s.lastly, c.s.rest = "It is raining.", dict(at=time.time(), text="Take a coat.", after="")
-    for text in ("Say that again.", "say that again please", "What did you say?", "Repeat that", "Sorry, I didn't catch that", "Come again?"): check(f"again: {text}", q(text) == "again", q(text))
+    for text in ("Say that again.", "say that again please", "What did you say?", "What did you say just now?", "What did you say now, please?", "Repeat that", "Sorry, I didn't catch that", "Come again?"): check(f"again: {text}", q(text) == "again", q(text))
     for text in ("Go on.", "continue", "Keep going, please", "what were you saying?", "Tell me the rest", "Finish your sentence"): check(f"the rest: {text}", q(text) == "on", q(text))
     for text in ("say the word again", "go on YouTube", "continue the video", "what did you do with the file", "what is on the menu", "what did he say", "repeat the song", "go ahead", "say every word", "what is on the screen of my phone", "what does the screen say about parking", "describe the picture", "stop saying that"):
         check(f"not for here: {text}", q(text) is None, q(text))
