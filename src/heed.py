@@ -139,6 +139,8 @@ class Heed:
         elif what:
             if had := self.put.get(kind):
                 what.old, what.seen = had.old, had.seen
+                if had.new in self.used:        # only what stands there at the end was used
+                    self.used.remove(had.new)
             self.put[kind] = what
             self.used.append(what.name if what.role in ("CheckBox", "RadioButton") else what.new)
         self.next = None
@@ -172,7 +174,7 @@ class Heed:
 
     def other(self, chosen, options, old=None):
         """The options that stand word for word in his request, if the chosen one does not."""
-        there = set(self.said.split())
+        there = set(self.said.split()) | set(re.findall(r"\w+", self.goal.casefold()))        # "Four Seasons" is "4 seasons" in said, and "O'Malley" one word
         hits = {t: o for o in options if o and (first := re.match(r"\W*(\w+)", o)) and first[1].casefold() in there and within(t := flat(o), self.said) and not set(t.split()) <= VAGUE | words.SMALL and len(t) > 1}
         if not hits:
             return ""
@@ -211,9 +213,11 @@ class Heed:
                 continue
             new = numbers(f.new) - said - numbers(f.old) - {0.0}
             digits = lambda x: re.sub(r"\D", "", x)
-            if not new or digits(f.new).strip("0") in digits(self.said):        # "four eighty" is 4.80
+            mine = digits(f.new).strip("0")
+            if not new or (re.search(rf"(?<!\d){mine}(?!\d)", self.said) if len(mine) == 1 else mine in digits(self.said)):        # "four eighty" is 4.80, but 3 is no part of "thirty"
                 continue
-            used = numbers(" ".join([*self.used, *self.rows])) if used is None else used
+            if used is None:        # a code can have a box for each digit
+                used = numbers(" ".join([*self.used, *self.rows])) | {n for n in said if n > 99 and f"{n:.0f}" in digits("".join(self.used))}
             left = (said & numbers(re.sub(r"(?i)\bat \w+", " ", self.goal))) - used - {1.0}        # "at eight" is a time
             if not left or SUMS.search(self.said) or CLOCK.search(f.new) or WHEN.search(flat(f.name)) and WHEN.search(self.said):
                 continue
