@@ -109,6 +109,11 @@ def site(host):
     return handover.site(page.host_of(f"[{host}]" if ":" in (host or "") else host or "")).replace("twitter.com", "x.com")
 
 
+def place(host):
+    """What goes into one tab: a site. Google's and YouTube's are many in one, and a search must not take his mail, his document or his call away."""
+    return page.host_of(host) if site(host) in ("google.com", "youtube.com") else site(host)
+
+
 class Desktop:
     quit = staticmethod(lambda: False)      # did he say stop? Then what starts slowly is not waited for any longer
     behind = None                   # the window that kept the keyboard when Windows refused to bring another one to the front
@@ -436,7 +441,7 @@ class Desktop:
         veil = self.veiled(current)
         if current is not None and hasattr(current, "visit") and current.app.casefold() in BROWSERS and (not veil or current.at["window_id"] == veil[0]):
             looked(current)
-            if site(urlsplit(current.url).hostname) == site(parts.hostname):        # already on this site: stay in the same tab
+            if place(urlsplit(current.url).hostname) == place(parts.hostname):        # already on this site: stay in the same tab
                 with contextlib.suppress(page.NoBar):       # then in a new tab
                     current.visit(parts.geturl())
                     current.retried = False

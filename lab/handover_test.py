@@ -79,7 +79,9 @@ def sites():
         def new(self, url): self.went.append("new"); raise desktop.Stop("opened")
         def windows(self): return []
     for was, to, want in (("www.shop.co.uk", "www.news.co.uk", "new"), ("mail.one.com.br", "two.com.br", "new"), ("one.net.au", "www.two.net.au", "new"), ("192.0.2.1", "127.0.2.1", "new"), ("shop.test", "news.test", "new"),
-                          ("www.shop.co.uk", "help.shop.co.uk", "same"), ("www.gov.uk", "gov.uk", "same"), ("mail.shop.com", "docs.shop.com", "same"), ("mobile.twitter.com", "x.com", "same"), ("192.0.2.1", "192.0.2.1", "same")):
+                          ("www.shop.co.uk", "help.shop.co.uk", "same"), ("www.gov.uk", "gov.uk", "same"), ("mail.shop.com", "docs.shop.com", "same"), ("mobile.twitter.com", "x.com", "same"), ("192.0.2.1", "192.0.2.1", "same"),
+                          ("mail.google.com", "www.google.com", "new"), ("docs.google.com", "calendar.google.com", "new"), ("meet.google.com", "www.google.com", "new"), ("www.google.com", "docs.google.com", "new"), ("studio.youtube.com", "www.youtube.com", "new"),
+                          ("www.google.com", "google.com", "same"), ("mail.google.com", "mail.google.com", "same"), ("www.youtube.com", "youtube.com", "same"), ("de.wikipedia.org", "en.wikipedia.org", "same")):
         d, here = Desk(), Fake(url=f"https://{was}/a", app="chrome.exe", at=dict(window_id=7)); here.read, here.visit = lambda: here, lambda _: d.went.append("same")
         try: d.go(f"https://{to}/b", False, here)
         except desktop.Stop: pass
