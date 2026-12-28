@@ -350,6 +350,21 @@ def _scheduled_subject(lead: str) -> bool:
     return bool(when.read(lead[schedule.end():]))
 
 
+def _new_order_after_search(line: str) -> bool:
+    """Distinguish a new instruction from a subject like 'rename tools' or 'alarm clocks'."""
+    line = re.sub(rf"^(?:{_INTRO} )+", "", line)
+    if re.fullmatch(r"rename .+ to .+", line):
+        return True
+    if not line.startswith(("start ", "wake me ", "snooze ", "in ")):
+        return False
+    from . import when
+    if line.startswith("snooze "):
+        return bool(re.fullmatch(rf"snooze(?: (?:it|that|this|the (?:alarm|timer|reminder)))? for {when.SPANS}", line))
+    if line.startswith("in ") and " remind me " not in line:
+        return False
+    return bool(when.clock(line) or when.asked(line))
+
+
 def whole(begun: str, rest: str) -> str:
     """"Open", a pause, "the browser": one request. What begins anew stands by itself."""
     before, after = clean(begun), clean(rest)
@@ -386,7 +401,7 @@ def whole(begun: str, rest: str) -> str:
                 if part not in ("well", "oh") and not _HUMS.fullmatch(part):
                     after = " ".join(parts[i:])
                     break
-        if lookup and _LOOKUP_QUESTION.match(after):
+        if lookup and (_LOOKUP_QUESTION.match(after) or _new_order_after_search(after)):
             return rest
         # "But not now" postpones the search unless it qualifies a schedule
         # like "restaurant open tomorrow". New orders and refusals still win below.

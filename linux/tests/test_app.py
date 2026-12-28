@@ -1468,6 +1468,29 @@ def test_search_terms_do_not_run_as_commands(search_call, parts):
     assert not terp.begun and not terp.d.did and not terp.d.s.did and len(brain.asked) == 1
 
 
+@pytest.mark.parametrize("rest,route", [
+    ("Rename the file to Orion", "new"), ("Snooze for five minutes", "timer"),
+    ("Start a five minute timer", "timer"), ("Wake me up in twenty minutes", "timer"),
+    ("In ten minutes remind me to stretch", "timer"), ("Stop the alarm", "timer"),
+    ("Forget that I like tea", "forget"), ("rename tools", "subject"),
+    ("start menu shortcuts", "subject"), ("alarm clocks", "subject"), ("snooze buttons", "subject"),
+    ("a reminder app", "subject"), ("“Start a five minute timer”", "subject"),
+])
+def test_a_new_order_during_a_search_pause(search_call, rest, route):
+    a, brain = search_call
+    lead = "Can you find uh"
+    services = a.parts.pilot.services
+    say(a, lead)
+    assert until(lambda: a.begun) and not brain.asked and not services.did
+    say(a, rest)
+    assert until(lambda: a.talk_) and idle(a)
+    goal = lead + " " + rest if route == "subject" else rest
+    assert a.talk_[::2] == ["user: " + goal] and not a.begun
+    local = route in ("timer", "forget")
+    assert [step.act for step in services.did] == ([route] if local else [])
+    assert len(brain.asked) == (0 if local else 1) and not a.d.did and not a.d.s.did
+
+
 @pytest.mark.parametrize("order", ["Copy", "Actually, copy the selection", "Stop."])
 def test_copy_or_stop_instead_of_searching(search_call, order):
     terp, brain = search_call

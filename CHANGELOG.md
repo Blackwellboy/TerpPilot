@@ -4,6 +4,10 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 
 ### Windows updates since 0.5.0
 
+- **A cancelled timer is confirmed once.** While you talk with it, "Cancel the pasta timer", "five more minutes" and "stop watching" were answered twice with the same sentence.
+- **"In 2 hours" and "the 3 things" are not a time of day.** In Japanese, a reminder in two hours was set for two o'clock. In Spanish, "remind me of the 3 things I have to buy" was set for three. Now the model reads such a sentence.
+- **A birthday in 85 is in 1985.** In a date field, "3/14/85" became 2085. Two digits from 50 to 99 now mean the 1900s. If the field hides the century, Pilot leaves it alone.
+- **A page about memory usage keeps its whole title.** Two tabs called "Python - Memory usage - Profiling guide" and "Python - Memory usage - Benchmark report" were both read as "Python", so "go to the tab with the benchmark report" could miss it.
 - **Plan A is not plan B in what TerpPilot remembers.** Asking about one, or having it forgotten, took the other along. The same goes for version 2.0 and 2.0.1.
 - **What you planned keeps its time when the clocks change.** Asked for the day before the clocks go forward, "open my calendar every day at 2:30, even when you are closed" was shown as 3:30, and Windows was told to start TerpPilot for it at 3:28 on all the days after, too. And in the hour that comes twice in autumn, "every day at 1:30" begins with the 1:30 that is still ahead, not on the next day.
 - **Your latest Claude chats are in the list.** With many closed chats in the Claude app, the newest could be missing and old ones stood in their place.

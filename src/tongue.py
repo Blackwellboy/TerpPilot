@@ -404,7 +404,10 @@ class Words:
                 a, b = (first + i for i in m.span(slot))
                 if slot == "when":
                     all_of_it = self.clock.whole.match(said, m.start(slot)).end() <= m.end(slot)      # "a las 9" with "de la noche" behind it is not
-                    fill[slot] = self.clock.read(got) if all_of_it else None
+                    if self.of == "ja" and got.endswith("時") and said.startswith(" 間", m.end(slot)):
+                        return None             # never split 時間 (hours) at 時. In 2時に間食, 間 starts the reminder instead
+                    reminder = self.of == "es" and english.startswith("remind me ")
+                    fill[slot] = self.clock.read(got, require_at=reminder) if all_of_it else None
                     continue
                 if slot == "items":             # "du lait et des œufs": what goes on a list, each without its article
                     if self.amid.search(f" {got} ") or self.refers.match(got):
@@ -591,7 +594,7 @@ class Clock:
         bits = re.split(r"\{([hm])\}", " ".join(tidy(p).replace("-", " ").split()))
         return "".join(rf"(?P<{b}>\d\d?|{word[b]})" if i % 2 else literal(b, i == 0, i == len(bits) - 1) for i, b in enumerate(bits))
 
-    def read(self, said):
+    def read(self, said, *, require_at=False):
         """In English, or nothing if there is anything else in it, or no time of day."""
         day = part = clock = None
         while said:
@@ -606,10 +609,14 @@ class Clock:
                 clock = m, next(plus for rule, plus in self.clocks if rule is m.re)
             elif not (m := self.at.match(said)) or not m.end():
                 return None
+            elif not clock:
+                require_at = False
             said = said[m.end():]
         if not clock:
             return None
         m, plus = clock
+        if require_at and not part and m[0].strip() == m["h"]:
+            return None                         # "recuérdame tres cosas" counts things. "a las tres" supplies the time
         num = lambda k: int(self.numbers.get(m[k], m[k])) if m.groupdict().get(k) else 0
         h, more = num("h"), num("m")
         at = 60 * h + (more if plus in ("0", "m") else -more if plus == "-m" else int(plus))

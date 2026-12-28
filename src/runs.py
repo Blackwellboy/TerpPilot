@@ -612,7 +612,7 @@ class Runs:
         if not s:
             raise Trouble("there is no run of a routine to go on with")
         if how == "where":
-            return self.aloud(step, course.tell(run, self.on_way()))
+            return course.tell(run, self.on_way())
         if not sure:
             try:
                 todo = course.plan(run, how, at) if how not in ("pause", "forget") else []
@@ -636,7 +636,7 @@ class Runs:
                 raise Trouble("a routine was changed meanwhile, so I left it")
         if how == "forget":
             self.forget_run(run)
-            return self.aloud(step, "I forgot that run")
+            return "I forgot that run"
         return self.pick_up(how, at, ask_again=not sure)
 
     def same(self, r, s):
@@ -788,7 +788,7 @@ class Runs:
         self.run(dict(name=step["name"]), None, step["steps"])
         if self.lesson.open():
             self.host.say("I did not note that, because a part of a routine cannot be a step of another one yet.")
-        return self.aloud(step, step["says"])
+        return step["says"]
 
     def longer(self, step, _=None):
         """One long request of his, as a run without a name."""
@@ -814,13 +814,13 @@ class Runs:
         self.which = None
         if edit["act"] == "which":
             self.which = edit, time.time()
-            return self.aloud(step, edit["say"])
+            return edit["say"]
         name = edit["name"]
         if name not in self.state["routines"]:
             raise Trouble(f"there is no routine called {name}")
         steps, self.lately = self.steps(name), (name, time.time())
         if edit["act"] == "tell":
-            return self.aloud(step, amend.told(name, steps))
+            return amend.told(name, steps)
         try:
             new = amend.apply(steps, edit, self.state["routines"])
         except ValueError as e:
@@ -836,9 +836,9 @@ class Runs:
                     self.jot()
                 self.followed()
             self.lately = edit["new"], time.time()
-            return self.aloud(step, f"Okay, it is called {edit['new']} now" if edit["act"] == "rename" else f"Okay, {edit['new']} has the same steps")
+            return f"Okay, it is called {edit['new']} now" if edit["act"] == "rename" else f"Okay, {edit['new']} has the same steps"
         self.store(name, new)
-        return self.aloud(step, amend.told(name, new))
+        return amend.told(name, new)
 
     def taught(self, step, _=None):
         """A lesson: begun, told something, or ended with a new routine."""
@@ -848,7 +848,7 @@ class Runs:
         if getattr(self.host, "by_phone", False):              # what he teaches runs later as his own word
             raise Trouble("a routine is taught at the PC, not from the phone")
         if "start" in step:
-            return self.aloud(step, self.lesson.begin(step["start"]))
+            return self.lesson.begin(step["start"])
         text = self.lesson.do(step["edit"])
         if self.lesson.state == "ready":
             name, steps = self.lesson.name, self.lesson.steps()
@@ -862,7 +862,7 @@ class Runs:
             else:
                 self.lesson.end()
                 self.lately, text = (name, time.time()), f"Saved. {amend.told(name, steps)}"
-        return self.aloud(step, text)
+        return text
 
     def lesson_noted(self, request, result, private):
         """A request is finished: is it a step of the lesson that is going on?"""

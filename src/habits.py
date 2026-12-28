@@ -948,12 +948,6 @@ After these, end with done and no expect.'''
                                        some([f"{short(x['text'], 60)}, {x['about']}" for x in got["schedules"]], "thing scheduled", "things scheduled"),
                                        some([x["name"] for x in got["routines"]], "routine", "routines")))) or "Nothing right now: no watchers, schedules or routines"
         self.show()
-        return self.aloud(step, text)
-
-    def aloud(self, step, text):
-        """A short command is over in silence when he can see what it did, and this cannot be seen. If he asked for words, he gets them anyway."""
-        if step.get("aloud") and not words.wants_words(self.host.said or ""):
-            self.host.say(text if text.endswith(("?", "!")) else text.rstrip(".") + ".")
         return text
 
     def clocks(self, step, _):
@@ -984,13 +978,13 @@ After these, end with done and no expect.'''
                 raise Trouble("it has rung already")
             undo.note(self.host, "timer", "what I cancelled", lambda: [self.timers.again(t) for t in mine] and None)
             name = lambda t: f"{'' if t['what'] == 'Alarm' else t['what'] + ' '}alarm for {clock(t['at'], not when.often(t))}{self.timers.often(t)}" if t.get("kind") == "alarm" else f"reminder {t['what']}" if t.get("kind") or t["what"].startswith("to ") else "timer" if t["what"] == "Timer" else f"{t['what']} timer"
-            return self.aloud(step, f"Okay, I cancelled {'the ' + name(mine[0]) if len(mine) == 1 else 'all ' + str(len(mine)) + ' of them'}.")
+            return f"Okay, I cancelled {'the ' + name(mine[0]) if len(mine) == 1 else 'all ' + str(len(mine)) + ' of them'}."
         if step.get("cancel"):
             old = self.timers.cancel(step["cancel"], lambda t: self.host.approve(f"Take this off the schedule, {when.at_times(t)}", t["what"]),
                                      order=self.host.said)
             undo.note(self.host, "timer", f"the timer {old['what']}", lambda: self.timers.again(old) and None)
             what = old["what"]
-            return self.aloud(step, "Okay, I cancelled the " + ("timer." if what == "Timer" else f"reminder {what}." if what.startswith("to ") else f"{what} timer."))
+            return "Okay, I cancelled the " + ("timer." if what == "Timer" else f"reminder {what}." if what.startswith("to ") else f"{what} timer.")
         return self.timers.said([t for t in self.timers.all if when.matches_name(t, str(step.get("what") or ""))])
 
     def changes(self, said):
@@ -1021,7 +1015,7 @@ After these, end with done and no expect.'''
             rows.sort(key=lambda t: t.get("left") or t["at"] - time.time())
             one = rows[0]["what"].removeprefix("to ") if rows[0]["what"] != rows[1]["what"] else "first" if rows[0]["what"] == "Timer" else "first " + rows[0]["what"].removeprefix("to ")
             like = {"more": f"add {lasting(by)} to", "less": f"take {lasting(by)} off", "pause": "pause", "on": "carry on with"}[act]
-            return self.aloud(step, f"I changed nothing, because {len(rows)} timers fit: " + "; ".join(f"{t['what']}, {'paused with ' if 'left' in t else ''}{lasting(t.get('left') or t['at'] - time.time())} left" for t in rows) + f'. Say which one, such as "{like} the {one} timer"')
+            return f"I changed nothing, because {len(rows)} timers fit: " + "; ".join(f"{t['what']}, {'paused with ' if 'left' in t else ''}{lasting(t.get('left') or t['at'] - time.time())} left" for t in rows) + f'. Say which one, such as "{like} the {one} timer"'
         out, done = [], []
         for t in rows:
             now, new = time.time(), None
@@ -1055,7 +1049,7 @@ After these, end with done and no expect.'''
         if done:
             timers.mention([new for _, new in done])
             undo.note(self.host, "timer", " ".join(f"{cap(named(t))} {'is as it was' if act in ('more', 'less') else 'goes on' if act == 'pause' else 'is paused again'}." for t, _ in done), lambda: self.unalter(done))
-        return self.aloud(step, ("Okay. " if done else "") + ". ".join(out) + (". " + UNSURE if late else ""))
+        return ("Okay. " if done else "") + ". ".join(out) + (". " + UNSURE if late else "")
 
     def unalter(self, done):
         """"Undo that": the time it had before, or it runs or stands again from where it is now."""
@@ -1622,7 +1616,7 @@ After these, end with done and no expect.'''
         self.note("watchers", gone, False)
         k.SetEvent(self.wake)
         self.show()
-        return self.aloud(step, f"Okay, I stopped watching for {gone[0]['what']}." if len(gone) == 1 else f"Okay, I stopped watching all {len(gone)}.")
+        return f"Okay, I stopped watching for {gone[0]['what']}." if len(gone) == 1 else f"Okay, I stopped watching all {len(gone)}."
 
     # ---- watchers: waiting -------------------------------------------------
     def loop(self):
