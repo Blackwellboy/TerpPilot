@@ -19,6 +19,8 @@ s.host.brain = lambda kind="fast", whose=None: Fake(ask=lambda text, *_: dict(te
 
 
 def who(text):
+    # Don't mistake a probe skipped behind a previous one for a negative answer.
+    check("the previous steps probe finished", until(lambda: (id(steps), "quick") not in getattr(s.host, "out", {}), 3), text)
     late = steps.late          # asking who would take each word is not a run of real requests on a busy PC
     try: return (s.host.quick(reflex.gist(text), None) or {}).get("do")
     finally: steps.late = late

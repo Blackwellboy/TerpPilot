@@ -137,7 +137,9 @@ def phrases():
 
 
 def cut():
-    c = Call(); c.plays = False; c.s.speak(FOUR); until(lambda: sum(bool(m.get("wav")) for m in c.pushed) >= 4); n = [m["n"] for m in c.pushed if m.get("wav")]
+    c = Call(); c.plays = False; c.s.speak(FOUR)
+    check("all four sentences arrived before the interruption", until(lambda: sum(bool(m.get("wav")) for m in c.pushed) >= 4))
+    n = [m["n"] for m in c.pushed if m.get("wav")]
     check("the stand-in read it", isinstance(c.v.engine, Stub), type(c.v.engine).__name__)
     c.v.spoke(n[0], False); c.v.spoke(n[0], True); c.v.spoke(n[1], False); c.v.spoke(n[1], True); c.v.spoke(n[2], False); c.v.paused(n[2], .3); c.hears("stop")
     line = c.s.recent[-2] if c.s.recent[-1][0] == "user" else c.s.recent[-1]

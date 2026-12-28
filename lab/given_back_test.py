@@ -98,11 +98,23 @@ def searchers():
     def asks(s, got):
         try: got.append(s.mind_for("web"))
         except app.Halt as e: got.append(str(e))
+    def waiting(s, made):
+        s.warm_search()
+        check("the warm helper entered construction", until(lambda: made, 5))
+        entered, join, got = threading.Event(), s.warming.join, []
+        def joined(timeout=None):
+            entered.set()
+            return join(timeout)
+        s.warming.join = joined
+        t = threading.Thread(target=asks, args=(s, got))
+        t.start()
+        check("the question actually waited on warmup", entered.wait(3))
+        return got, t
     player, app.pc.player = app.pc.player, Fake(close=lambda: None); saved, app.meter.book = app.meter.book, Fake(save=lambda *a, **k: None)
     try:
-        s, go, made = fresh(); s.warm_search(); until(lambda: made); got = []; t = threading.Thread(target=asks, args=(s, got)); t.start(); time.sleep(.1); go.set(); t.join(10)
+        s, go, made = fresh(); got, t = waiting(s, made); go.set(); t.join(10)
         check("a question for the web waits for the one on its way and makes no second one", got == made == [s.searcher] and not made[0].shut, made)
-        s, go, made = fresh(); s.warm_search(); until(lambda: made); got = []; t = threading.Thread(target=asks, args=(s, got)); t.start(); time.sleep(.1); s.close(); go.set(); t.join(10); s.warming.join(10)
+        s, go, made = fresh(); got, t = waiting(s, made); s.close(); go.set(); t.join(10); s.warming.join(10)
         check("he quits while a question waits for it: it is closed, and no other one is started", got == ["stop"] and len(made) == 1 and all(b.shut for b in made), (got, made))
         s, go, made = fresh(); s.warming = Fake(is_alive=lambda: False); got = []; t = threading.Thread(target=asks, args=(s, got)); t.start(); until(lambda: made); s.close(); go.set(); t.join(10)
         check("he quits while a question starts one of its own: that one is closed", got == ["stop"] and len(made) == 1 and made[0].shut, (got, made))
@@ -110,7 +122,9 @@ def searchers():
         check("one that comes after a question no longer waited for it is closed, and the other one stays", got == [s.searcher] == [made[1]] and made[0].shut and not made[1].shut, (got, made))
         s, go, made = fresh(0); s.warming, first, slow = Fake(is_alive=lambda: False), s.search_brain, threading.Event()
         def held(setup=None): b = first(); slow.set(); go.wait(10); return b
-        s.search_brain = held; got = []; t = threading.Thread(target=asks, args=(s, got)); t.start(); slow.wait(10); s.search_brain = first; s.warm_search(); s.warming.join(10); go.set(); t.join(10); s.close()
+        s.search_brain = held; got = []; t = threading.Thread(target=asks, args=(s, got)); t.start()
+        check("the direct request started first", slow.wait(5))
+        s.search_brain = first; s.warm_search(); s.warming.join(10); go.set(); t.join(10); s.close()
         check("a new connection brings one while a question starts its own: one of them stays, and after the end none", got == [made[1]] and all(b.shut for b in made), (got, made))
     finally: app.pc.player, app.meter.book = player, saved
 

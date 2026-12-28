@@ -151,13 +151,13 @@ def comes():
 def race():
     """What is just being started when something else happens may not stay alive with nobody who knows it."""
     net.off(); setup(); s = session(); go, waiting, new, search = threading.Event(), [], s.new_thinker, s.search_brain
-    def held(make):
-        b = make(); waiting.append(threading.current_thread()); go.wait(20); return b
-    s.new_thinker, s.search_brain = lambda: held(new), lambda: held(search)
-    net.on(); check("both helpers are starting", until(lambda: len(waiting) == 2, 12) is True and not s.limited)
+    def held(role, make):
+        b = make(); waiting.append((role, threading.current_thread())); go.wait(20); return b
+    s.new_thinker, s.search_brain = lambda: held("thinker", new), lambda: held("search", search)
+    net.on(); check("both helpers are starting", until(lambda: sorted(role for role, _ in waiting) == ["search", "thinker"], 12) is True and not s.limited)
     s.close(); go.set()
-    for t in waiting: t.join(10)
-    check("closed just after it joined: nothing stays", all(not t.is_alive() for t in waiting) and until(lambda: not soak.kids("claude"), 3) is True, len(soak.kids("claude")))
+    for _, t in waiting: t.join(10)
+    check("closed just after it joined: nothing stays", all(not t.is_alive() for _, t in waiting) and until(lambda: not soak.kids("claude"), 3) is True, len(soak.kids("claude")))
     net.off(); setup(); s = session(); go, made, new = threading.Event(), [], s.new_thinker
     def slow(*a): made.append(1); go.wait(20); b = new(*a); len(made) > 1 and threading.current_thread().name == "asks" and time.sleep(1.5); return b
     s.new_thinker = slow; net.on(); until(lambda: made, 12); box = []; t = threading.Thread(target=lambda: box.append(s.mind_for("")), daemon=True, name="asks"); t.start(); until(lambda: len(made) > 1 and hasattr(s, "warming"), 5); go.set(); t.join(20); s.warming.join(10); check("a hard question while the thinker starts: one is kept", until(lambda: len(soak.kids("claude")) <= 3, 3) and box and box[0] is s.thinker and not box[0].gone(), len(soak.kids("claude"))); s.close()
