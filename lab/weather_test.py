@@ -391,7 +391,7 @@ def research():
         check("not a standalone search question: " + other, not app.words.web_question(other))
     answer = "Open the printer queue in Settings."
 
-    def run(use="chatgpt", *, needs="web", result=answer, state="", maker="", receipt="provider"):
+    def run(use="chatgpt", *, needs="web", result=answer, state="", maker="", receipt="provider", history=None):
         s = app.Session.__new__(app.Session)
         events, requests = [], []
         setup = dict(brain=dict(use=use, maker=maker))
@@ -441,11 +441,41 @@ def research():
                 patch.object(app.brains, "make", make), patch.object(app.gaming, "playing", return_value=state == 'gaming'), \
                 patch.object(app.door, "ask", read), patch.object(app.tongue, "note", return_value=""):
             try:
-                say = s.think(goal if needs == "web" else "Give me general steps without a search", [("me", "Earlier context")], needs)
+                say = s.think(goal if needs == "web" else "Give me general steps without a search", history or [("me", "Earlier context")], needs)
+                if history:
+                    prior = history + [("user", goal), ("assistant", say)]
+                    if state in ("voice", "handoff", "intervening"):
+                        import queue
+                        s.latest, s.recent = (goal, 100), prior
+                        if state == "intervening":
+                            s.recent.append(("user", "private intervening request"))
+                        s.epoch, s.head, s.jobs = 1, None, queue.Queue()
+                        with patch.object(app.threading, "Timer"):
+                            s.ahead("And for Windows eleven too", 103)
+                        _, follow, talk, _ = s.jobs.get_nowait()
+                        assert talk[-2][0] == "note" and talk[-1] == ("user", follow)
+                        if state == "handoff":
+                            talk[-2:] = reversed(talk[-2:])
+                        say = s.think(follow, talk, needs)
+                    else:
+                        say = s.think("And tomorrow?", prior, needs)
                 return "answer", say, events, requests
             except app.NoSearch as e:
                 return "fail", str(e), events, requests
 
+    private = [("user", "Search for Canary in my notes"), ("assistant", "Which notebook?"),
+               ("user", "Project Orchid"), ("assistant", "Found Orchid")]
+    status, say, events, requests = run(history=private)
+    check("web handoff leaves a private search and its clarification behind",
+          len(requests) == 2 and all("Canary" not in text and "Orchid" not in text for text, _ in requests), status)
+    check("a web follow-up retains the previous web question and answer",
+          len(requests) == 2 and all(x in requests[-1][0] for x in (goal, answer, "And tomorrow?")), status)
+    for state in ("voice", "handoff", "intervening"):
+        status, say, events, requests = run(history=private, state=state)
+        check("web continuation after a pause: " + state,
+              len(requests) == 2 and "And for Windows eleven too" in requests[-1][0]
+              and all((x in requests[-1][0]) == (state != "intervening") for x in (goal, answer))
+              and not any(x in requests[-1][0] for x in ("Orchid", "Canary", "goes on after", "private intervening")), status)
     for use, maker in (("local", ""), ("local", "anthropic"), ("api", "openai")):
         status, say, events, requests = run(use, maker=maker)
         check("no search capability: no cue, private context or fallback " + use + maker,
@@ -457,7 +487,7 @@ def research():
         status, say, events, requests = run(use, maker=maker)
         check("only the chosen search model gets the request " + use, (status, say) == ("answer", answer)
               and events[0] == ("brain", True, use) and events[-3:] == ["web", "look", "asked"] and len(requests) == 1
-              and goal in requests[0][0] and "Earlier context" in requests[0][0] and "private-" not in requests[0][0] and requests[0][1] is None, events)
+              and goal in requests[0][0] and "Earlier context" not in requests[0][0] and "private-" not in requests[0][0] and requests[0][1] is None, events)
         for proof in (None, "none", "hits" if use == "chatgpt" else "completed"):
             status, say, events, requests = run(use, maker=maker, receipt=proof)
             check(f"{use} needs proof of its own search ({proof})", status == "fail" and "web" in say

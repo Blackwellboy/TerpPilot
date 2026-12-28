@@ -71,6 +71,7 @@ THIN = 6                                # fewer things than this on a web page: 
 KEYS = dict(enter=13, tab=9, escape=27, esc=27, space=32, backspace=8, delete=46, up=38, down=40, left=37, right=39,
             pageup=33, pagedown=34, home=36, end=35, plus=187, minus=189, **{f"f{i}": 111 + i for i in range(1, 13)})
 u.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
+u.SendNotifyMessageW.argtypes = u.PostMessageW.argtypes
 at_once = c.PyDLL("user32").PostMessageW         # the same, but Python does not switch to another thread meanwhile
 at_once.argtypes = u.PostMessageW.argtypes
 native.k.GetCurrentThread.restype, native.k.GetThreadPriority.argtypes, native.k.SetThreadPriority.argtypes = w.HANDLE, [w.HANDLE], [w.HANDLE, c.c_int]
@@ -780,6 +781,16 @@ def address(window_id):
 
 def sounds(name):
     return bool(SOUNDS.search(name))
+
+
+def close_button(tab):
+    """Firefox puts the sound button before the cross. A pinned tab may have only sound."""
+    found = tab.FindAll(4, client().CreatePropertyCondition(KIND, 50000))
+    for i in range(found.Length):
+        button = found.GetElement(i)
+        name = (button.CurrentClassName or "").casefold()
+        if "close" in name or found.Length == 1 and not any(word in name for word in ("alert", "audio", "main-button", "mute", "sound")):
+            return button
 
 
 def makes_sound(tab):
@@ -2107,20 +2118,34 @@ class Page(Window):
             self.stir()
             tab["el"].GetCurrentPattern(10010).QueryInterface(U.IUIAutomationSelectionItemPattern).Select()
 
+    def check_close(self, id, selected, button=None, box=None):
+        """Check again after UIA calls and just before pressing. The last tab closes its window."""
+        if button is not None and box_of(button) != box:
+            raise Stop("the tab moved, so nothing was pressed")
+        current = tabs(self.at["window_id"])
+        if len(current) < 2:
+            raise Stop("there may be only one tab, so I left the window open")
+        if selected and [t["id"] for t in current if t["selected"]] != [id]:
+            raise Stop("you went to another tab")
+        if not selected and not any(t["id"] == id for t in current):
+            raise Stop("the tab is gone")
+
     def close_that(self, id):
         """Press the close button of the tab with this number, once. One that was opened just now may have none yet, or it still slides into its place: whoever asks looks whether it is gone, and asks again."""
         with contextlib.suppress(Stop, comtypes.COMError):
             if t := next((t for t in tabs(self.at["window_id"]) if t["id"] == id), None):
                 x = t["el"].FindFirst(4, client().CreatePropertyCondition(KIND, 50000))
+                if x and "close" not in (x.CurrentClassName or "").casefold():
+                    x = close_button(t["el"])
                 b = x and at_rest(x)
                 if b and b[2] > b[0]:
-                    self.tap((b[0] + b[2]) // 2, (b[1] + b[3]) // 2)
+                    self.tap((b[0] + b[2]) // 2, (b[1] + b[3]) // 2, stay=lambda: self.check_close(id, False, x, b))
                 else:
                     self.close_tab(id)
 
     def close_tab(self, only=None):
         """Close the tab that is showing. Never the window: with one tab left, that is a different request. only: the number of the one that is meant, when he may go to another one meanwhile."""
-        a, open_ = client(), tabs(self.at["window_id"])
+        open_ = tabs(self.at["window_id"])
         now = next((t for t in open_ if t["selected"]), None)
         if now is None:
             raise Stop("this window has no tabs")
@@ -2128,17 +2153,21 @@ class Page(Window):
             raise Stop("you went to another tab")
         if len(open_) < 2:
             raise Stop("it is the only tab, so closing it closes the window; use close for that")
-        found = now["el"].FindAll(4, a.CreatePropertyCondition(KIND, 50000))
-        inside_ = [found.GetElement(i) for i in range(found.Length)]        # a tab that plays has a button for its sound as well, and in Firefox that is the first one
-        x = next((e for e in inside_ if "close" in (e.CurrentClassName or "").casefold()), inside_[0] if len(inside_) == 1 and "alert" not in (inside_[0].CurrentClassName or "").casefold() else None)       # of a pinned tab that plays only the one for its sound is there
+        x = close_button(now["el"])
+        b = box_of(x) if x else None
+        def guard():
+            self.check_close(now["id"], True, x, b)
+
         if not x and not self.fox:
-            self.chord("ctrl+w")                # a pinned tab has no such button, nor one that is only as wide as its picture, and Vivaldi has it only while a pointer is over the tab
+            self.chord("ctrl+w", stay=guard)       # a pinned tab has no such button, nor one that is only as wide as its picture, and Vivaldi has it only while a pointer is over the tab
         elif not x:
             raise Stop("this tab has no close button")
-        elif (r := x.CurrentBoundingRectangle).right > r.left:                    # a plain click; asking through accessibility would pull the window to the front
-            self.tap((r.left + r.right) // 2, (r.top + r.bottom) // 2)
+        elif b[2] > b[0]:                    # a plain click; asking through accessibility would pull the window to the front
+            self.tap((b[0] + b[2]) // 2, (b[1] + b[3]) // 2, stay=guard)
         else:
-            x.GetCurrentPattern(10000).QueryInterface(U.IUIAutomationInvokePattern).Invoke()
+            press = x.GetCurrentPattern(10000).QueryInterface(U.IUIAutomationInvokePattern)
+            guard()
+            press.Invoke()
         end = time.perf_counter() + 2
         while time.perf_counter() < end:
             time.sleep(GLIMPSE)
@@ -2164,9 +2193,11 @@ class Page(Window):
             time.sleep(.03)                     # pressed at once, it still hits what was there
 
     @native.single
-    def tap(self, x, y, hwnd=None, pause=.012, top=False):
+    def tap(self, x, y, hwnd=None, pause=.012, top=False, *, stay=None):
         """top: it is a part of the browser itself and not of the page, such as a line of the list under the address field."""
         self.stir()
+        if stay:
+            stay()              # waiting for the keyboard or waking the page can outlast the selected tab
         if self.fox and not top:
             self.fold(y)
             if self.other_tab():
@@ -2181,6 +2212,8 @@ class Page(Window):
             for message, keys in ((0x200, 0), (0x201, 1), (0x202, 0)):
                 if keys and not top and self.other_tab():       # both of these take a moment
                     raise Moved("you went to another tab, so nothing was pressed there")
+                if keys and stay:
+                    stay()
                 try:
                     self.tell(hwnd, message, keys, spot)
                 except Stop:
@@ -2198,13 +2231,19 @@ class Page(Window):
                     for k in held:
                         free[k] = 0
                     u.SetKeyboardState(free)
-                    for message, keys in ((0x200, 0), (0x201, 1), (0x202, 0)):
-                        u.SendMessageTimeoutW(hwnd, message, keys, spot, 2, 800, c.byref(out))
-                    u.SetKeyboardState(native.as_held(was))
+                    try:
+                        for message, keys in ((0x200, 0), (0x201, 1), (0x202, 0)):
+                            if keys and stay:
+                                stay()
+                            u.SendMessageTimeoutW(hwnd, message, keys, spot, 2, 800, c.byref(out))
+                    finally:
+                        u.SetKeyboardState(native.as_held(was))
                     return
             finally:
                 u.AttachThreadInput(me, them, False)
         for message, keys in ((0x200, 0), (0x201, 1), (0x202, 0)):
+            if keys and stay:   # recheck just before button down, never suppress its matching release
+                stay()
             u.PostMessageW(hwnd, message, keys, spot)
             native.FED.pop(self.at["window_id"], None)
             time.sleep(pause)
@@ -2512,11 +2551,27 @@ class Page(Window):
             self.aimed()                        # last of all: he can go to another window while it waits
         takes = lambda m, ms: u.SendMessageTimeoutW(hwnd, *m, 2, ms, c.byref(out))
         try:
+            # A slow browser can change tabs during the last wait. For a guarded
+            # Chrome key, wait before held rechecks the target outside the joined queues.
+            guarded = stay is not None and not self.fox
+            if guarded and not self.hears(True):
+                raise Deaf(gone)
             with self.held(held, stay=stay):
-                if not self.hears(True):
+                if not guarded and not self.hears(True):
                     raise Deaf(gone)
                 for n, m in enumerate(left):
                     begun = True
+                    if m is left[-1] and code in (13, 32):
+                        # A release can activate a button. A timeout cannot tell whether
+                        # the handler already ran. Send once, then wait on a harmless probe.
+                        if not u.SendNotifyMessageW(hwnd, *m):
+                            if u.IsWindow(hwnd):
+                                u.PostMessageW(hwnd, *m)
+                            return
+                        if not takes((0, 0, 0), 800):
+                            native.FED.pop(self.at["window_id"], None)
+                            return
+                        break
                     if takes(m, 800):
                         continue
                     native.FED.pop(self.at["window_id"], None)

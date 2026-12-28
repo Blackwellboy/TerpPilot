@@ -57,7 +57,132 @@ KEPT = [
 ]
 
 
+def original_copy():
+    """Synthetic Edit messages. All selection, replacement and clipboard effects stay in memory."""
+    import ctypes as c
+    from unittest.mock import patch
+    import dictate, onward
+    def scenario(change):
+        new, old = "" if change == "empty" else "👍🏽", "before"
+        clips, writes = [], []
+        deed = Fake()
+        host = Fake(system=Fake(clip=Fake(text=clips.append)))
+        s = Fake(host=host)
+        past = Fake(add=lambda *a: deed, job=1, count=1)
+        box = object.__new__(dictate.Box)
+        box.at_once, box.hwnd, box.many, box.page, box.rich = True, 1, False, False, False
+        box.session, box.typed = s, ""
+        box.here = lambda *_: True
+        box.password = lambda: False
+        box.offset = where = (0, len(old))
+        n = box.size(new)
+        text = old + "/" + new
+        def split(i): return len(text.encode("utf-16-le")[:2*i].decode("utf-16-le"))
+        box.cursor = lambda: where
+        box.before = lambda count: text[:split(where[0])][-count:]
+        def ask(msg, a=0, b=0):
+            nonlocal text, where
+            if msg == 0xE: return box.size(text)
+            if msg == 0xB1: where = (a, b)
+            elif msg == 0xC2:
+                put = c.wstring_at(b)
+                left, right = map(split, where)
+                writes.append(where)
+                text = text[:left] + put + text[right:]
+                where = (where[0] + box.size(put),) * 2
+            else: raise AssertionError(msg)
+            return 1
+        box.ask = ask
+        mark = object.__new__(rewrite.Marked)
+        mark.s, mark.box, mark.held = s, box, old
+        def spot():
+            if where[0] != where[1]:
+                return Fake(text=text[split(where[0]):split(where[1])], at=where)
+        mark.spot = spot
+        mark.region = spot()
+        mark.fixed = lambda: False
+        mark.linked = lambda x: False
+        box.selection = lambda: (None, spot() or Fake(text="", at=where))
+        box.still_marked = lambda region, want: region.at == where and box.selection()[1].text == want
+        fake = Fake(u=Fake(IsWindow=lambda h: True), w=Fake(HWND=int), send=lambda h,*a: ask(*a))
+        with patch.object(rewrite, "native", fake), patch.object(onward, "native", fake), patch.object(dictate, "ends", lambda h: where, create=True), patch.object(rewrite, "stands", lambda part: part.text), patch.object(rewrite.undo, "past", lambda h: past):
+            if change == "rewrite":
+                mark.put(new)
+            else:
+                box.swap("", new, following=True)
+                box.typed = new
+            writes.clear()
+            if change in ("early", "rewrite"): where = (2*n+1,) * 2
+            mark.keep(new)
+            if change in ("after", "follow"): where = (2*n+1,) * 2
+            if change in ("follow", "same"):
+                next_edit = object.__new__(onward.Onward)
+                next_edit.s, next_edit.mark = s, mark
+                next_edit.past = Fake(start=mark.start, stands=new)
+                next_edit.behind = lambda: Fake(text=new, at=(where[0]-n, where[0]))
+                return bool(next_edit.grab()), where
+            if change == "late":
+                def changed():
+                    nonlocal text
+                    result = spot()
+                    text = "mine/" + new
+                    return result
+                mark.spot = changed
+            if change == "race":
+                def race():
+                    nonlocal where
+                    result = spot()
+                    where = (n+1, 2*n+1)
+                    return result
+                mark.spot = race
+            try: deed.back()
+            except rewrite.undo.Left: pass
+            return text, writes, clips
+    for test in ("normal", "early", "after", "rewrite"):
+        check("undo keeps the first emoji even with a duplicate " + test, scenario(test), ("before/👍🏽", [(0, 4)], []))
+    check("moving to a duplicate during undo never overwrites it", scenario("race"), ("👍🏽/👍🏽", [], ["before"]))
+    check("a text change at the same offset cancels undo", scenario("late"), ("mine/👍🏽", [], ["before"]))
+    check("undo can restore a deleted selection", scenario("empty"), ("before/", [(0, 0)], []))
+    check("a follow-up cannot move to a duplicate", scenario("follow"), (True, (9, 9)))
+    check("a follow-up still selects the original", scenario("same"), (False, (0, 4)))
+    for text in ("👍🏽", "❤️", "👨‍👩‍👧", "🇩🇪"):
+        for whole in (False, True):
+            box, buf = object.__new__(dictate.Box), list(text)
+            box.erase = lambda n: buf.clear() if whole else buf.pop()
+            box.before = lambda n: "".join(buf[-n:])
+            box.one_emoji(text, len(text))
+            check("emoji starts the field " + text + str(whole), buf, [])
+
+
+def late_first_key():
+    """A single submitted letter can reach a long selection after the writer times out."""
+    from unittest.mock import patch
+    old = "Keep this line. " * 30 + "Change red here."
+    new = old.replace("red here", "red, here")
+    (at, was, want), = rewrite.changes(old, new)
+    before, after = old + old[:at], old[at + len(was):] + old
+    late = old[:at] + want[:1] + old[at + len(was):]
+    for how in ("arrived", "never", "longer prefix", "different copy", "unrelated change"):
+        kept, mark = [], rewrite.Marked.__new__(rewrite.Marked)
+        mark.held, mark.edges, mark.s, mark.keep = old, (old, old), None, kept.append
+        mark.splice = at, len(want), len(old) - at - len(was)
+        sides = (before + want[:1], after)
+        if how == "longer prefix": sides = (before + want[:2], after)
+        if how == "different copy": sides = (sides[0][len(old):], after + old)
+        if how == "unrelated change": sides = (sides[0], after + "!")
+        waiting = Fake(text=was, sides=(before, after))
+        arrived = Fake(text="", sides=sides, CompareEndpoints=lambda *a: 0)
+        reads = iter((waiting, waiting, waiting if how == "never" else arrived))
+        mark.box = Fake(password=lambda: False, here=lambda s: True, selection=lambda: (Fake(DocumentRange=old * 3), next(reads)))
+        mark.sides = lambda spot: spot.sides
+        with patch.object(rewrite, "entire", lambda doc: doc), patch.object(rewrite.dictate, "reading", lambda spot: spot.text), patch.object(rewrite.undo, "until", lambda f, t: f() or f()):
+            why = mark.interrupted(new, slow=True)
+        check("late local edit: " + how, (why, kept), ("?", [late]) if how == "arrived" else (rewrite.UNFINISHED, []))
+
+
 def rules():
+    late_first_key()
+    original_copy()
     intro, end = "The beginning. " * 20, " Here is the end." * 12
     for a, b in (("the dog", "the big dog"), ("a word.", "a word!"), ("one", "two"), ("", "First.")):
         for old, new in ((intro + a + end, intro + b + end), (a + end + intro, b + end + intro)):
@@ -115,7 +240,7 @@ def rules():
     s = Fake(host=Fake(brain=lambda kind: Fake(ask=lambda text: asked.append(text) or dict(final=good))), log=lambda *a, **k: None)
     d = Fake(s=s, own=[], on=False, tell=lambda *a: None, held=lambda: "")
     mark = rewrite.Marked.__new__(rewrite.Marked); mark.text, mark.held, mark.why, mark.same = MAIL, MAIL + " ", "", lambda: True
-    mark.box, mark.put, mark.keep, mark.shows = Fake(password=lambda: False, page=None, hwnd=1, many=True), wrote.append, lambda new: None, lambda new: True
+    mark.box, mark.put, mark.keep, mark.shows = Fake(password=lambda: False, page=None, hwnd=1, many=True, at_once=False), wrote.append, lambda new: None, lambda new: True
     def stop(value):
         d.on = False
         return value

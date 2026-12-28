@@ -104,6 +104,8 @@ def units(items, loose):
             continue
         plural = re.fullmatch(r"([a-z])'?s", w)
         if w in TIMES and f"{w} {word(i + 1)}" not in NAMED and i + 1 < len(items):
+            if times > 1:                       # "double triple a" has no clear count
+                return None, was
             times, i = TIMES[w], i + 1
             continue
         if w in ("two", "2", "three", "3") and re.fullmatch(r"[a-z]'?s", word(i + 1)) and items[i + 1][0] not in SOUNDS:

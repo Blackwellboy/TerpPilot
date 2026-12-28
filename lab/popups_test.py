@@ -93,11 +93,70 @@ def pressed():
     show(w1=MAIN); got = act(dict(do="click", id=1)); check("switched off, and nothing in front that could be told: as before", got[0] == [("click", "1")], got)
 
 
+def after_highlight():
+    """The ownerless-dialog fallback can also find a second document on the same UI thread."""
+    from unittest.mock import patch
+    for change in ("none", "disabled", "minimized", "closed", "thread", "label"):
+        show(w1=dict(MAIN, on=True), w2=dict(MAIN, on=True))
+        posts = []
+
+        def outline(self, row, **how):
+            if how.get("hold"):
+                return
+            if change == "disabled": W[1]["on"] = False
+            if change == "minimized": W[1]["small"] = True
+            if change == "closed": del W[1]
+            if change == "thread": W[1]["thread"] += 1
+
+        def label(h):
+            if change == "label": W[1]["on"] = False
+            return "Delete order"
+
+        def parts(top):
+            return [(top + 10, "BUTTON", (20, 500, 100, 524))]
+
+        with patch.object(pilot.TerpPilot, "touch", outline), patch.object(native, "kind", lambda h: "Desk"), \
+             patch.object(native.keep_focus, "identity", lambda h: (W[h]["thread"], 1)), \
+             patch.object(native, "parts", parts), patch.object(native, "words", label), \
+             patch.multiple(User, IsIconic=staticmethod(lambda h: W[h.value].get("small", False)),
+                            IsChild=staticmethod(lambda top, h: h.value == top.value + 10),
+                            GetParent=staticmethod(lambda h: h - 10), GetDlgCtrlID=staticmethod(lambda h: 7),
+                            IsWindowEnabled=staticmethod(lambda h: h > 10 or W.get(h, {}).get("on", False)),
+                            PostMessageW=staticmethod(lambda h, *a: posts.append(h) or True),
+                            SendMessageTimeoutW=staticmethod(lambda *a: 1), create=True):
+            got = act(dict(do="click", id=3, careful="Delete this order"))
+        check("approved click after highlight: " + change,
+              len(got[2]) == 1 and not got[0] and posts == ([1] if change == "none" else []) and bool(got[1]) == (change != "none"),
+              (got, posts))
+
+
+def dialog_outline():
+    """Both outlines belong to the confirmed dialog, even when read through its disabled owner."""
+    from unittest.mock import patch
+    tree = BEHIND + '  - Window "Confirm"\n    - [3] Button "Delete order"\n'
+    for relation, expected in (("owned", 2), ("nested", 2), ("unowned", 1)):
+        show(w1=MAIN, w2=dict(title="Confirm", thread=7, home={"owned": 1, "nested": 4}.get(relation),
+                              box=(0, 0, 400, 600), says="Delete?", buttons=["Delete order"]))
+        if relation == "nested":
+            W[4] = dict(MAIN, home=1, title="Save")
+        seen = []
+        with patch.object(native, "kind", lambda h: "Desk"), patch.object(native, "press", lambda *a, **kw: True), \
+             patch.object(native.keep_focus, "identity", lambda h: (7, 1)), patch.object(User, "IsIconic", staticmethod(lambda h: False), create=True), \
+             patch.object(pilot.TerpPilot, "touch", lambda self, row, **k: seen.append((k.get("hold", False), k["hwnd"]))):
+            got = act(dict(do="click", id=3, careful="Delete this order"), tree)
+        check("outline follows only an owned dialog: " + relation,
+              len(got[2]) == 1 and not got[1] and seen == [(True, expected), (False, expected)], (got, seen))
+
+
 def plainly():
     was = {n: getattr(native, n) for n in "u home title message kind press".split()}
     native.u, native.home, native.title, native.message = User(), lambda h: W.get(h, {}).get("home"), lambda h: W.get(h, {}).get("title", ""), lambda h: (W[h].get("says", ""), W[h].get("buttons", []))
     native.kind, native.press = lambda h: "", lambda *_: False
-    try: found(); pressed()
+    try:
+        found(); pressed()
+        native.press = was["press"]
+        after_highlight()
+        dialog_outline()
     finally:
         for n, x in was.items(): setattr(native, n, x)
 

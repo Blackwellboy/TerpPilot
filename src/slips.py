@@ -6,6 +6,7 @@ in which it is right. English, German, French, Spanish, Portuguese and Italian.
 """
 import calendar
 import datetime
+from decimal import Decimal, localcontext
 import itertools
 import re
 import unicodedata
@@ -78,7 +79,8 @@ rahul ralf raj ravi rosa ruth ryan sabine sara sarah scott sean sergio silvia si
 NOBODY = set("info sales support hello team office contact admin mail noreply reply hr billing service kontakt post help jobs press marketing accounts orders finance buchhaltung empresa ventas".split())
 AROUND = re.compile(r"(?i)\b(?:to|cc|bcc|recipients?|from|remove|delete|add|press|contacts?|an|von|entfernen|para|de|quitar|remover|rimuovi|supprimer|empfänger|selected|expand|address)\b|[<>()\[\]\"']")
 
-NUM = r"(?:\d{1,3}(?:[ \u00a0\u202f.,'\u2019]\d{3}){1,5}|\d{1,15})(?:[.,]\d{1,2})?(?!\d)"
+INTEGER = r"(?:\d{1,3}(?:[ \u00a0\u202f.,'\u2019]\d{3}){1,5}|\d{1,15})"
+NUM = rf"{INTEGER}(?:[.,]\d{{1,2}})?(?!\d)"
 CUR = r"(?:[$\u20ac\u00a3\u00a5\u20b9]|\b(?:usd|eur|gbp|chf|euros?|dollars?|pounds?|francs?|franken|bucks|reais)\b)"
 ENDS = re.compile(rf"(?P<dash>(?<!\w)[-\u2212] ?)?(?P<c>{CUR})? ?(?<![\d:/.,])(?P<n>{NUM}) ?(?P<u>%|{CUR})?[ .;,]*$")
 TOTAL = re.compile(r"[^\w\d]*(?:(?:grand|overall|all in all|in|the) )*(?P<sub>sub-?|zwischen|sous-)?(?:total|gesamt(?:summe|betrag|preis)?|summe|insgesamt|somme|suma|soma|totale|somma)\b(?! (?:number|von|of|de)\b)")
@@ -90,8 +92,11 @@ AT = r"@|(?<= )(?:at|a|je|zu)(?= )"
 PLUS, MINUS = r"\+|(?<= )plus(?= )", r"(?<= )[-\u2212\u2013](?= )"
 OP = re.compile(rf"(?P<by>{TIMES})|(?P<at>{AT})|(?P<plus>{PLUS})|(?P<minus>{MINUS})")
 UNIT = rf"(?: ?(?:{CUR}|(?!(?:times|mal|plus|at|a|je|zu|x)\b)[a-z]{{1,12}}\b))?"
-SUM = re.compile(rf"(?<![\w.,/:-])(?P<x>{CUR}? ?{NUM}{UNIT}(?: ?(?:{TIMES}|{AT}|{PLUS}|{MINUS}) ?(?:{CUR} ?)?{NUM}{UNIT}){{1,8}}) ?(?P<e>=|\b(?:is|are|makes|equals|ist|sind|macht|font|son|sao|fanno)\b) ?(?P<r>{CUR}? ?{NUM})(?![.,]\d)(?P<u> ?(?:{CUR}|%|[a-z]{{1,12}}\b))?(?! ?[x\u00d7*+/=]| ?[-\u2212] ?\d)")
-SHARE = re.compile(rf"(?<![\w.,])(?P<p>\d+(?:[.,]\d+)?) ?(?:%|percent|prozent) (?:of|von|de|di) (?:{CUR})? ?(?P<n>{NUM}) ?(?:{CUR} )?(?:=|is|are|ist|sind|son|sao|est|e) (?P<r>{CUR}? ?{NUM})(?![.,]\d)(?! ?%)")
+# A product can have more fractional places than either factor. Only
+# arithmetic gets this wider grammar, never dates or invoice numbers.
+FACTOR = rf"{INTEGER}(?:[.,]\d{{1,12}})?(?!\d)"
+SUM = re.compile(rf"(?<![\w.,/:-])(?P<x>{CUR}? ?{FACTOR}{UNIT}(?: ?(?:{TIMES}|{AT}|{PLUS}|{MINUS}) ?(?:{CUR} ?)?{FACTOR}{UNIT}){{1,8}}) ?(?P<e>=|\b(?:is|are|makes|equals|ist|sind|macht|font|son|sao|fanno)\b) ?(?P<r>{CUR}? ?{FACTOR})(?![.,]\d)(?P<u> ?(?:{CUR}|%|[a-z]{{1,12}}\b))?(?! ?[x\u00d7*+/=]| ?[-\u2212] ?\d)")
+SHARE = re.compile(rf"(?<![\w.,])(?P<p>\d+(?:[.,]\d+)?) ?(?:%|percent|prozent) (?:of|von|de|di) (?:{CUR})? ?(?P<n>{FACTOR}) ?(?:{CUR} )?(?:=|is|are|ist|sind|son|sao|est|e) (?P<r>{CUR}? ?{FACTOR})(?![.,]\d)(?! ?%)")
 ONES = {w: n for n, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split())}
 TENS = {w: 10 * n for n, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}
 BIGS = dict(thousand=10 ** 3, million=10 ** 6, billion=10 ** 9, trillion=10 ** 12)
@@ -152,28 +157,37 @@ def say(line, *with_):
     return tongue.say(line.format(*with_))
 
 
-def value(text):
+def value(text, number=float):
     """1,200.50 and 1.200,50 and 1 200 are what they look like."""
     text = re.sub(r"[^\d.,]", "", text).strip(".,")
-    m = re.fullmatch(r"(.*?)[.,](\d{1,2})", text) or re.fullmatch(r"(0)[.,](\d{3})", text)
-    return float((re.sub(r"\D", "", m[1] if m else text) or "0") + "." + (m[2] if m else "0"))
+    m = fraction(text)
+    return number((re.sub(r"\D", "", m[1] if m else text) or "0") + "." + (m[2] if m else "0"))
 
 
-def readings(text):
+def fraction(bare):
+    return re.fullmatch(r"(.*?)[.,](\d{1,2}|\d{4,12})", bare) or re.fullmatch(r"(0|\d{4,})[.,](\d{3})", bare)
+
+
+def readings(text, number=float):
     """What a number can be, the likeliest first, each with how many digits it has behind the dot: 1.250 is more than a thousand, or one and a quarter as in "40 l x 1.799"."""
     bare = re.sub(r"[^\d.,]", "", text).strip(".,")
-    part = re.fullmatch(r".*[.,](\d{1,2})", bare) or re.fullmatch(r"0[.,](\d{3})", bare)
-    return [(value(bare), len(part[1]) if part else 0)] + ([(float(bare.replace(",", ".")), 3)] if re.fullmatch(r"[1-9]\d{0,2}[.,]\d{3}", bare) else [])
+    part = fraction(bare)
+    return [(value(bare, number), len(part[2]) if part else 0)] + ([(number(bare.replace(",", ".")), 3)] if re.fullmatch(r"[1-9]\d{0,2}[.,]\d{3}", bare) else [])
 
 
 def nearest(reals, said):
     """The one he most likely means, when his numbers can be read in several ways: the first that is about what he wrote. If none is, a thousand is a thousand: "5 x 1,200 = 600" lacks a zero, and does not make 6."""
-    return next((real for real in reals if any(abs(real - x) < .1 * x for x, _ in readings(said))), reals[0])
+    choices = readings(said, Decimal if isinstance(reals[0], Decimal) else float)
+    return next((real for real in reals if any(abs(real - x) * 10 < x for x, _ in choices)), reals[0])
 
 
 def written(x, like):
     """A number the way he wrote the one it replaces: "$1,200" and "1.200,50 \u20ac"."""
-    m = re.search(NUM, like)
+    m = re.search(FACTOR, like)
+    if tail := re.search(r"([.,])(\d{4,12})$", m[0]):
+        gap = re.search(r"\d([ \u00a0\u202f.,'\u2019])\d{3}", m[0][:tail.start()])
+        digits = f"{x:,.{len(tail[2])}f}".replace(",", "\0").replace(".", tail[1]).replace("\0", gap[1] if gap else "")
+        return (like[:m.start()] + digits + like[m.end():]).strip()
     if (small := readings(m[0])[-1])[1] == 3 and abs(x) < 30 * small[0]:           # three digits behind the dot, and no thousands
         return (like[:m.start()] + "-" * (x < 0) + f"{abs(x):.3f}".replace(".", re.search("[.,]", m[0])[0]) + like[m.end():]).strip()
     comma, gap = re.search(r",\d{1,2}$|\.\d{3}(?!\d)", m[0]), re.search(r"\d([ \u00a0\u202f.,'\u2019])\d{3}", m[0])
@@ -184,7 +198,7 @@ def written(x, like):
 
 def close(real, said):
     """Is it the right number, as far as he wrote it out?"""
-    return any(abs(real - x) <= .5 / 10 ** n + 1e-6 for x, n in readings(said))
+    return any(abs(real - x) * 2 * 10 ** n <= 1 for x, n in readings(said, Decimal))
 
 
 # ---- dates ------------------------------------------------------------------
@@ -284,6 +298,9 @@ def lines(low):
     return out
 
 
+INVOICE_ID = re.compile(r" *invoice\b[ .:]*(?:#|№|n[º°]|(?:id|no|num(?:ber)?|ref(?:erence)?)\b)[ .:#]*(?:[a-z]+[-/]?)?\d+(?:[-/]\d+)*[ .;,]*")
+
+
 def totals(letter):
     rows, tried = lines(letter.low), 0
     both = lambda n: {value(n), value(re.split(r"[ \u00a0\u202f]", n)[-1])}         # "Q1 100" and "3 160": a thousand, or a number behind another one
@@ -296,6 +313,7 @@ def totals(letter):
             return
         want, wants, kinds = value(last["n"]), both(last["n"]), {last["c"] or last["u"]}
         (whole, digits), dotted = readings(last["n"])[-1], 0.0                # the same list, if 1.125 is no thousand in it
+        cents = re.search(r"([.,])\d{1,2}$", last["n"])
         reach, sum_, items, unsure, fits = {0.0}, 0.0, 0, len(wants) > 1, False           # reach: every sum the lines can make, read one way or another
         for _, row in rows[max(0, n - 40):n][::-1]:
             x, old = ENDS.search(row), TOTAL.match(row)
@@ -309,6 +327,8 @@ def totals(letter):
                 if not old["sub"]:
                     break                       # the total of another list
                 continue
+            if INVOICE_ID.fullmatch(row):
+                break                           # a numbered heading, even "Invoice #INV-3214"
             if x["n"].isdigit() and not (x["c"] or x["u"]) and (heading := re.fullmatch(r" *(?:invoice|order|receipt|ref(?:erence)?)\b[ .:]*(#|no\.?|number)?[ :#]*", row[:x.start()])):
                 if heading[1]:
                     break                       # "Invoice #123" is no price
@@ -316,17 +336,24 @@ def totals(letter):
             amount, others = value(x["n"]), [value(q) for q in re.findall(rf"(?<![\w.,]){NUM}", row[:x.start()])]
             less = LESS.search(row) or x["dash"]
             ways = both(x["n"]) | {v * q for v in both(x["n"]) for q in others if q <= 1000} | ({-amount} if less else set())
-            items, sum_, dotted, unsure = items + 1, sum_ + amount, dotted + readings(x["n"])[-1][0], unsure or bool(others or less) or len(both(x["n"])) > 1
+            # A total written as 167.00 establishes the decimal point.
+            # In that list 1,500 is grouped, not one and a half.
+            alternate = readings(x["n"])[-1][0]
+            dotted += amount if cents and cents[1] not in x["n"] else alternate
+            items, sum_, unsure = items + 1, sum_ + amount, unsure or bool(others or less) or len(both(x["n"])) > 1
             kinds.add(x["c"] or x["u"])
             reach = {round(s + w, 2) for s in reach for w in ways}
             fits = fits or len(reach) > 3000    # a long list with quantities: too many ways to read it to be sure of anything
             if fits:
                 break
-            slack = items * .5 + .01 if "%" in kinds else 1 if sum_ % 1 and not want % 1 else .051       # a total without cents under prices with cents is rounded
+            slack = items * .5 + .01 if "%" in kinds else 1 if sum_ % 1 and not want % 1 and not cents else .051
             fits = fits or items > 1 and any(abs(w - s) < slack for s in reach for w in wants) or items > 1 and abs(whole - dotted) <= .5 / 10 ** digits + items * .0005 + 1e-6
         if fits or items < 2 or len(kinds - {None}) > 1 or abs(2 * amount - sum_ - want) < .051:        # what came in, less all that went out
             continue
-        said, real = letter.text[a + last.start():a + last.end()].strip(" .;,\n"), nearest((sum_, dotted), last["n"])
+        said = letter.text[a + last.start():a + last.end()].strip(" .;,\n")
+        # A missing zero on the grouped sum is stronger evidence than
+        # a merely nearby alternative. Exact matches were accepted above.
+        real = sum_ if want and abs(sum_ - 10 * want) < 1e-6 else nearest((sum_, dotted), last["n"])
         yield Slip("sum", said, letter.text.index(said, a + last.start()), say("The total {} does not fit the numbers above it.", said) if unsure else say("The total says {}, but it adds up to {}.", said, written(real, said)),
                    "?" if unsure else "= " + written(real, said), 3)
 
@@ -336,8 +363,8 @@ def sums(letter):
     about = lambda m: ROUGH.search(low[max(low.rfind("\n", 0, m.start()) + 1, m.start() - 15):m.start()])
     wrong = lambda a, b, left, real, r: Slip("sum", text[a:b], a, say("The sum {} makes {}, not {}.", left, written(real, r.strip()), r.strip()), "= " + written(real, r.strip()), 3)
     for m in SUM.finditer(low):
-        parts = re.split(rf"({NUM})", m["x"])
-        numbers, signs = [[x for x, _ in readings(n)] for n in parts[1::2]], [([k.lastgroup for k in OP.finditer(x)] or [None])[-1] for x in parts[2:-1:2]]
+        parts = re.split(rf"({FACTOR})", m["x"])
+        numbers, signs = [[x for x, _ in readings(n, Decimal)] for n in parts[1::2]], [([k.lastgroup for k in OP.finditer(x)] or [None])[-1] for x in parts[2:-1:2]]
         have, unit = (set(re.findall(r"[a-z]+", re.sub(rf"{CUR}|{TIMES}|{AT}|{PLUS}|{MINUS}", " ", x))) for x in ("".join(parts[::2]), m["u"] or ""))
         scaled = {"k", "m", "bn", "million", "thousand", "hundred"}
         if (low[:m.start()].rstrip(" ").endswith(tuple("x\u00d7*+-=/(^\u2212")) or None in signs or "%" in m[0] or m["e"] != "=" and set(signs) - {"by", "plus"}
@@ -354,11 +381,11 @@ def sums(letter):
                     plus.append(-1 if s == "minus" else 1)
             reals.append(sum(p * s for p, s in zip(products, plus)))
         real = nearest(reals, m["r"])
-        if not any(close(x, m["r"]) for x in reals) and not (unit and not .2 * real < value(m["r"]) < 5 * real):          # 1920 x 1080 = 2 MP
+        if not any(close(x, m["r"]) for x in reals) and not (unit and not real / 5 < value(m["r"], Decimal) < 5 * real):          # 1920 x 1080 = 2 MP
             a = m.start() + len(m["x"]) - len(m["x"].lstrip())
             yield wrong(a, m.end("r"), text[a:m.end("x")].strip(), real, text[m.start("r"):m.end("r")])
     for m in SHARE.finditer(low):
-        reals = [float(m["p"].replace(",", ".")) * x / 100 for x, _ in readings(m["n"])]
+        reals = [Decimal(m["p"].replace(",", ".")) * x / 100 for x, _ in readings(m["n"], Decimal)]
         real = nearest(reals, m["r"])
         if not any(close(x, m["r"]) for x in reals) and not about(m):
             yield wrong(m.start(), m.end("r"), text[m.start():m.end("n")], real, text[m.start("r"):m.end("r")])
@@ -437,8 +464,11 @@ def checks(letter, today=None):
         first.append(Slip("name", letter.text[a:b], a, say("It starts with {}, but it goes to {}.", letter.text[:b].strip(), who), "\u2192 " + who[:40], 0))
     if file:
         first.append(Slip("file", letter.text[slice(*file)], file[0], say("You mention an attachment, but nothing is attached."), "?", 1))
-    for s in itertools.chain(first, dates(letter, today or datetime.date.today()), totals(letter), sums(letter), small(letter)):
-        out.setdefault(s.key, s)
+    # At most nine factors with 18 whole and 12 fractional digits each.
+    # Keep intermediate products exact without changing the caller's precision.
+    with localcontext(prec=9 * 30 + 1):
+        for s in itertools.chain(first, dates(letter, today or datetime.date.today()), totals(letter), sums(letter), small(letter)):
+            out.setdefault(s.key, s)
     return sorted(out.values(), key=lambda s: (s.rank, s.at))
 
 

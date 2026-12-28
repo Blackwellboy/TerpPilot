@@ -1,0 +1,107 @@
+package terp.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.runners.Parameterized
+
+@RunWith(Parameterized::class)
+class ReflexLanguagesTest(private val phrase: String, private val expected: Any?) {
+    private object Time
+
+    @Test fun `a short command must account for the whole request`() {
+        val result = Reflexes.read(phrase, null, apps)
+        if (expected == Time) {
+            assertTrue(phrase, result is Move.Tell && Regex("""(?:[01]\d|2[0-3]):[0-5]\d""").matches(result.words))
+        } else {
+            assertEquals(phrase, expected, result)
+        }
+        if (result is Move.Do && result.steps.first().act == "open") {
+            assertEquals(phrase, null, Reflexes.read(phrase, null, emptyList()))
+        }
+    }
+
+    companion object {
+        private val apps = listOf("Maps", "YouTube", "Notes", "Notes", "Maps und Mail", "Maps y Mail",
+            "Maps et Mail", "Maps e Mail").mapIndexed { i, name -> AppInfo(name, "example.app$i") }
+
+        @JvmStatic @Parameterized.Parameters(name = "{index} {0}")
+        fun sentences(): List<Array<Any?>> = buildList {
+            fun expect(move: Any?, vararg phrases: String) {
+                for (phrase in phrases) add(arrayOf(phrase, move))
+            }
+            fun move(act: String, vararg fields: Pair<String, Any?>) = Move.Do(listOf(Step("do" to act, *fields)))
+            fun scroll(way: String) = move("scroll", "way" to way)
+            fun phone(name: String) = move("phone", "act" to name)
+            fun timer(seconds: Int) = move("timer", "seconds" to seconds, "for" to "")
+            fun alarm(time: String) = move("alarm", "time" to time, "for" to "")
+
+            expect(Time, "Wie spät ist es?", "¿Qué hora es?", "Quelle heure est-il ?", "Que horas são?", "Che ore sono?")
+            expect(Move.Tell("42"), "Was ist vierzig plus zwei?", "¿Cuánto es seis por siete?", "Combien font quarante-deux fois un ?",
+                "Quanto é oitenta e quatro dividido por dois?", "Quanto fa cinquanta meno otto?", "dreiundvierzig minus eins",
+                "veintidós más veinte", "quatre-vingt-quatre divisé par deux", "seis vezes sete", "ventuno più ventuno")
+            expect(Move.Tell("2.5"), "Wie viel ist 5 geteilt durch 2?", "diez entre cuatro", "calcule 2,2 + 0,3",
+                "quanto dá 5 dividido por 2", "calcola dieci diviso quattro")
+            expect(Move.Tell("≈ 0.33333333"), "eins durch drei", "uno entre tres", "un divisé par trois", "um dividido por três", "uno diviso tre")
+            expect(move("open", "app" to "Maps"), "Öffne Maps", "Abre Maps", "Ouvre Maps", "Abra Maps", "Apri Maps")
+            expect(move("open", "app" to "YouTube"), "Mach You Tube auf", "abre la aplicación YouTube", "ouvre l’appli YouTube",
+                "abra o aplicativo YouTube", "apri l'app YouTube")
+            expect(move("key", "keys" to "back"), "Bitte geh zurück", "Atrás", "Retour", "Volte", "Torna indietro")
+            expect(move("key", "keys" to "home"), "Gehe zum Startbildschirm", "Zur Startseite", "Ve a la pantalla de inicio", "Va à l'accueil",
+                "Volte para a tela inicial", "Vai alla schermata iniziale")
+            expect(scroll("down"), "Scrolle nach unten", "Desplázate hacia abajo", "Fais défiler vers le bas", "Role para baixo", "Scorri giù")
+            expect(scroll("up"), "Scroll hoch", "Sube un poco", "Remonte", "Rola pra cima", "Scorri verso l’alto")
+            expect(scroll("left"), "Scrolle nach links", "Desplázate a la izquierda", "Défile à gauche", "Deslize para a esquerda", "Scorri a sinistra")
+            expect(scroll("right"), "Nach rechts scrollen", "Desplázate hacia la derecha", "Défile à droite", "Role pra direita", "Scorri a destra")
+            expect(scroll("top"), "Ganz nach oben", "Sube hasta arriba", "Tout en haut", "Vai pro topo", "Scorri in cima")
+            expect(scroll("bottom"), "Geh ans Ende", "Ve al final", "Va à la fin", "Desça até o fim", "Vai in fondo")
+            expect(phone("louder"), "Mach es lauter", "Sube el volumen", "Monte le son", "Aumente o volume", "Alza il volume")
+            expect(phone("quieter"), "Leiser", "Baja el volumen", "Baisse le volume", "Diminua o volume", "Abbassa il volume")
+            expect(phone("mute"), "Stummschalten", "Silencia el sonido", "Coupe le son", "Sem som", "Metti muto")
+            expect(phone("unmute"), "Ton wieder an", "Activa el sonido", "Remets le son", "Ative o som", "Riattiva l'audio")
+            expect(move("phone", "act" to "volume", "to" to 35), "Stell die Lautstärke auf fünfunddreißig Prozent",
+                "Pon el volumen al treinta y cinco por ciento", "Mets le volume à trente-cinq pour cent", "Coloque o volume em trinta e cinco por cento",
+                "Imposta il volume al trentacinque per cento", "volume a 35%", "volume à 35 %", "volumen 35")
+            expect(timer(300), "Stelle mir einen Timer für fünf Minuten", "Pon un temporizador de cinco minutos",
+                "Mets un minuteur de cinq minutes", "Coloque um temporizador de cinco minutos", "Imposta un timer di cinque minuti")
+            expect(timer(30), "Timer auf dreißig Sekunden", "Temporizador de treinta segundos", "Minuteur de trente secondes",
+                "Timer de trinta segundos", "Timer da trenta secondi")
+            expect(timer(1800), "Timer für eine halbe Stunde", "Temporizador de media hora", "Minuteur d'une demi-heure",
+                "Temporizador de meia hora", "Timer di mezz'ora")
+            expect(timer(7200), "Timer für zwei Stunden", "Temporizador de dos horas", "Minuteur de deux heures", "Timer de duas horas", "Timer per due ore")
+            expect(alarm("07:30"), "Stell einen Wecker auf 07:30 Uhr", "Pon una alarma a las 7:30", "Mets un réveil à 7h30",
+                "Coloque um alarme para as 07:30", "Imposta una sveglia alle 7:30")
+            expect(alarm("07:00"), "Weck mich um sieben Uhr morgens", "Despiértame a las siete de la mañana", "Réveille-moi à sept heures du matin",
+                "Me acorde às sete da manhã", "Svegliami alle sette di mattina")
+            expect(phone("battery"), "Wie hoch ist der Akkustand?", "¿Cuánta batería me queda?", "Niveau de batterie", "Quanta bateria resta?", "Quanta batteria rimane?")
+            expect(Move.Stop, "Stopp!", "Hör auf", "Detente", "Para", "Arrête tout", "Pare", "Cancele", "Fermati", "Basta")
+
+            expect(move("phone", "act" to "volume", "to" to 10), "Sube el volumen al 10%", "Baisse le son à 10%",
+                "Aumenta o volume para 10%", "Alza il volume al 10%")
+            expect(timer(1000), "Timer für 1000 Sekunden")
+            expect(alarm("12:00"), "Réveil à 12h00")
+            expect(null,
+                "Timer für 1.000 Sekunden", "Timer de 1,000 segundos", "1,000 + 2", "Réveil à 12h00 du soir",
+                "Despiértame a las doce de la mañana", "Svegliami alle dodici di sera", "Wecker um zwölf Uhr abends",
+                "Sube el volumen 10%", "Baisse le son 10%", "Aumenta o volume 10%", "Alza il volume 10%",
+                "Wie spät ist es in Rom?", "¿Qué hora es en París?", "Quelle heure est-il à Rome ?", "Que horas são em Lisboa?", "Che ore sono a Roma?",
+                "drei mal zwei plus eins", "uno más dos más tres", "un divisé par zéro", "dois mais três depois", "due più",
+                "Öffne Notes", "Abre Notes", "Ouvre Notes", "Abra Notes", "Apri Notes",
+                "Öffne Maps und Mail", "Abre Maps y Mail", "Ouvre Maps et Mail", "Abra Maps e Mail", "Apri Maps e Mail",
+                "Öffne Maps nicht", "No abras Maps", "N'ouvre pas Maps", "Não abra Maps", "Non aprire Maps",
+                "Nicht zurück", "No vuelvas atrás", "Pas de retour", "Não volte", "Non tornare indietro",
+                "Geh zum Startbildschirm wenn möglich", "Ve a la pantalla de inicio si puedes", "Accueil ou retour", "Tela inicial ou voltar", "Home o indietro",
+                "Nicht nach oben", "No bajes", "Ne descends pas", "Não role para baixo", "Non scorrere giù",
+                "Lautstärke auf 101 Prozent", "Volumen al -1%", "Volume à 100,1", "Volume em 101", "Volume al 101%",
+                "Timer für 25 Stunden", "Temporizador de cero segundos", "Minuteur de -1 minute", "Timer de 1 minuto e pare", "Timer per due minuti domani",
+                "Wecker um sieben", "Alarma a las siete", "Réveil à sept heures", "Alarme às sete", "Sveglia alle sette",
+                "Wecker um 24:01", "Alarma a las 08:60", "Réveil à 26h00", "Alarme às 07:66", "Sveglia alle 99:99",
+                "Wecker um 07:00 morgen", "Alarma a las 07:00 mañana", "Réveil à 07:00 demain", "Alarme às 07:00 amanhã", "Sveglia alle 07:00 domani",
+                "Akkustand morgen", "Batería mañana", "Batterie faible", "Bateria amanhã", "Batteria domani",
+                "Stoppuhr", "Para mañana", "Arrête la musique", "Não pare", "Fermati se puoi",
+                "„Stopp“", "\"Detente\"", "«Arrête»", "'Pare'", "\"Fermati\""
+            )
+        }
+    }
+}

@@ -136,6 +136,8 @@ def stops():
     s = made(); d, h = s.desk, s.terppilot
     t, his = begin(s.errand, "long one of his"); until(lambda: s.active); q, out = begin(d.ask, "open my mail", "Pixel"); until(lambda: not s.jobs.empty()); d.stop(); q.join(1)
     check("in line behind his: it is told at once, and his goes on", out and out[0]["status"] == "stopped" and s.active == "long one of his" and not h.halted and not his, (out, s.active))
+    check("a phone request stopped in line is not part of our conversation",
+          ("user", "open my mail") not in s.recent and not any("open my mail" in str(m) for m in s.sent))
     d.stop(); d.stop(); check("a stop with nothing of its own does nothing", not h.halted and s.epoch == 0)
     h.halted = True; t.join(3); until(lambda: not s.active and s.jobs.empty()); check("and it never ran", "open my mail" not in h.did, h.did)
     t, out = begin(d.ask, "long one of the phone", "Pixel"); until(lambda: s.active); q, his = begin(s.errand, "his next"); until(lambda: not s.jobs.empty()); d.stop(); t.join(3); q.join(3)
@@ -170,6 +172,27 @@ def lets_in():
     check("other questions are answered by voice as before", out == [True], out)
     s.state = "idle"; native.locked = lambda: True; check("nobody is let in while the PC is locked, and nothing begins", d.let("Pixel", "1") is False and "locked" in d.ask("open my mail", "Pixel")["say"] and "locked" in d.picture()); native.locked = lambda: False
     d.waits = lambda *_: setattr(native, "locked", lambda: True); r = d.ask("open my mail", "Pixel"); del d.waits; native.locked = lambda: None; check("if Windows does not say, it counts as locked", "locked" in d.ask("open my mail", "Pixel")["say"]); native.locked = lambda: False; check("one that stood in line until the PC was locked does not begin", r["status"] == "stopped" and "before it began" in r["say"], r)
+    # The session can lock after the first check, before the worker sees it.
+    before = list(s.recent)
+    d.waits = lambda *_: setattr(native, "locked", lambda: True)
+    try:
+        denied = d.ask("search my notes for Amber Willow", "Pixel")
+    finally:
+        del d.waits
+        native.locked = lambda: False
+    check("an unstarted search leaves no words or reply on the PC",
+          denied["status"] == "stopped" and s.recent == before and "Amber Willow" not in str(s.sent))
+    seen, run = [], s.terppilot.run
+    def capture(goal, page, turns, desktop, talk, *args, **kwargs):
+        seen.append((goal, talk))
+        return run(goal, page, turns, desktop, talk, *args, **kwargs)
+    s.terppilot.run = capture
+    allowed = "search my notes for Blue Orchid"
+    r = d.ask(allowed, "Pixel")
+    s.errand("read the next note")
+    check("the next planner sees only the admitted phone request, once",
+          r["status"] == "done" and len(seen) == 2 and seen[0][0] == allowed and "Amber Willow" not in str(seen)
+          and all(talk.count("user: " + allowed) == 1 for _, talk in seen), seen)
     check("before there is a session: said plainly", "still starting" in phonedesk.Desk(None, None).ask("open my mail", "x")["say"] and "still starting" in phonedesk.Desk(None, None).picture() and not phonedesk.Desk(None, None).hears())
 
 
@@ -234,6 +257,16 @@ def progress():
     back.phone_job = line.job
     d.saw(dict(t="step", do="open", text="Opened Notes", ok=True))
     check("the next phone still gets its own steps", line.job.steps == [dict(text="Opened Notes", ok=True)], line.job.steps)
+    d.s.hush = True
+    copied = "Clover quartz terrace"
+    d.saw(dict(t="step", doing="set", text="Searching for " + copied, ok=True))
+    check("private search words stay off the phone while it works", copied not in str(line.job.steps))
+    d.saw(dict(t="step", do="set", text="Set Draft to " + copied, ok=False))
+    d.saw(dict(t="turn", text="Check " + copied))
+    d.saw(dict(t="turn", text="Check " + copied))
+    d.s.hush = False
+    d.saw(dict(t="step", do="open", text="Opened Mail", ok=True))
+    check("a private failure and a handoff keep their places, without the clipboard", copied not in str((line.job.steps, d.turned)) and [x["ok"] for x in line.job.steps] == [True, False, True, True] and line.job.steps[-1]["text"] == "Opened Mail", line.job.steps)
 
 
 def sees():

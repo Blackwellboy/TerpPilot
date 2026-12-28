@@ -416,6 +416,63 @@ def standing():
     check("a stripe appearing after detection also prevents the tap", stayed(), taps)
     square[:] = (255, 255, 255)
     check("a vanished target is not white writing", stayed(), taps)
+    # The target moved twelve pixels. Half its colour remains in the old
+    # box, but the intended tap would now land on the dark background.
+    moved = np.zeros((24, 36, 3), np.uint8)
+    moved[:, 12:] = (0, 0, 255)
+    shot = moved, (-30, 40)
+    check("partial overlap cannot authorize a tap on empty space", stayed(), taps)
+    square[:] = (0, 0, 255)
+    square[8:16, 8:16] = (255, 255, 255)
+    shot = square, (-30, 40)
+    check("a neutral hole opening at the chosen pixel stops the tap", stayed(), taps)
+    row, = r.shapes(shot, "red")
+    before = len(taps)
+    press()
+    check("white lettering leaves a point on the red part", taps[before:] == [row["aim"]] and r.pixel(shot, row["aim"], "red"), taps)
+    import cv2
+    ring = np.zeros((80, 80, 3), np.uint8)
+    shot = ring, (-30, 40)
+    with patch.object(react.pages, "depth", return_value=None):
+        look = r.painted(page, "red", None)
+        cv2.circle(ring, (40, 40), 32, (0, 0, 255), 14)
+        painted, = look().values()
+    found, = r.shapes(shot, "red")
+    for row in (painted, found):
+        before = len(taps)
+        press()
+        check("an empty ring centre is never the touch point", taps[before:] == [row["aim"]] and r.pixel(shot, row["aim"], "red"), taps)
+    x, y = row["aim"]
+    r.scene = lambda p: [(50000, "Elsewhere", (x - 1, y - 1, x + 1, y + 1), object())]
+    before = len(taps)
+    try:
+        press()
+    except react.Stop:
+        pass
+    check("ink over a different button cannot retarget the tap", len(taps) == before, taps)
+    r.scene = lambda p: []
+    ring[y - 40, x + 30] = 0
+    try:
+        press()
+    except react.Stop:
+        pass
+    check("if the chosen ink goes away, the tap never relocates", len(taps) == before, taps)
+    def waited(times=None):
+        # The second appearance is later than the quiet period, but in time.
+        at, outcomes = [100.], []
+        ticks = Fake(perf_counter=lambda: at[0], sleep=lambda dt: at.__setitem__(0, at[0] + max(.05, dt)))
+        game = react.React(Fake(terppilot=Fake(check=lambda: None), push=lambda **k: None))
+        game.together = lambda p: False
+        game.where = lambda p: "game.test"
+        game.eye = lambda *a: lambda: {1: {}} if at[0] < 101 else {2: {}} if at[0] > 107 else {}
+        game.press = lambda *a: outcomes.append(round(at[0], 1))
+        with patch.object(react, "time", ticks), patch.object(react.changes, "mark", lambda h: None):
+            game.watch(dict(press="target", each="moves", all=True, times=times), page, 10)
+        return outcomes
+    late = waited(2)
+    check("a requested second target can arrive after six seconds of quiet", len(late) == 2 and late[-1] >= 107, late)
+    check("an open-ended group still ends after quiet", waited() == [100.])
+    check("an explicit count of one stops after one", waited(1) == [100.])
     q = lambda x, wide=60: dict(spot=(x + wide // 2, 130), at=(x, 100, x + wide, 100 + wide)); was = react.pages.depth, react.QUIET, react.EACH; react.pages.depth = lambda doc: 0; react.QUIET = .2
     def game(green, others=dict(red=[q(200), q(400)]), later=(), most=.8, **more):
         """What he hears, how long it took, and what was pressed. later: green ones that come up after a moment."""

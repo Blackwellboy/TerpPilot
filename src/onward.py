@@ -235,6 +235,8 @@ class Onward:
             if was is None or was[0] != was[1]:
                 return LOST
             start = was[1] - size if spot else self.past.start
+            if spot and self.past.start is not None and start != self.past.start:
+                return LOST                     # a duplicate of the last edit under a different caret
             if start is None or start < 0:
                 return LOST
             if not box.here(self.s) or box.password() or box.cursor() != was:

@@ -262,6 +262,33 @@ def together():
     r, said, to = run("--key", "GROQ_API_KEY", "--model", "m1", "--yes", had='[brain]\nuse = "api"\nmaker = "anthropic"\nkey = "ANTHROPIC_API_KEY"\n'); check("  nor another one's key to Anthropic", to == {("api.groq.com", "GROQ_API_KEY")}, (r, to))
     proxy = "https://models.company.example/v1"
     custom = his.replace(groq, proxy)
+    market = "https://api.martllm.com/v1"
+    gateway = ("--brain", "api", "--address", market, "--key", "WORK_KEY", "--model", "m1")
+    for option, reply, allow in [((), [""], False), ((), ["n"], False), ((), ["y"], True), (("--yes",), [], False)]:
+        r, said, to = run(*gateway, *option, answer=reply)
+        check("a manual seller route needs a separate yes for pictures " + str(reply or option),
+              to == {("api.martllm.com", "WORK_KEY")} and isinstance(r, dict)
+              and "independent seller" in said and "has not verified" in said
+              and (option or 0 < said.find("has not verified") < said.find("Send pictures of your windows"))
+              and r.get("sees") is allow and parts.read()["thinker"]["sees"] is allow, (r, said, to))
+    denied = his.replace(groq, market)
+    allowed = denied.replace("sees = false", "sees = true")
+    for old, model, allow in [(denied, "m2", False), (allowed, "m2", True), (allowed, "m1", False)]:
+        r, said, to = run(*gateway[:-1], model, "--yes", had=old)
+        check("picture permission stays with the approved seller route and model",
+              isinstance(r, dict) and r["sees"] is allow and parts.read()["thinker"]["sees"] is allow, (r, said))
+    r, said, to = run(*gateway, answer=["n"], had=allowed + "[thinker]\nsees = true\n")
+    check("declining pictures also turns off a previously enabled thinker on the same gateway",
+          isinstance(r, dict) and not r["sees"] and not parts.read()["thinker"]["sees"], (r, said))
+    for name in ("API.MARTLLM.COM.:443", "api\u3002martllm\uff0ecom\uff61"):
+        manual = dict(use="api", model="m1", address="https://" + name + "/v1")
+        profile = parts.read(said=dict(brain=manual))
+        check("an exact seller host in setup.toml defaults to text", not any(profile[r]["sees"] for r in ("brain", "thinker")))
+        profile = parts.read(said=dict(brain=dict(manual, address=proxy, sees=True), thinker=dict(address=manual["address"])))
+        check("an inherited yes from a different server cannot authorize seller pictures", not profile["thinker"]["sees"])
+    r, said, to = run(*gateway[:3], "https://api.martllm.com.example.test/v1", *gateway[4:])
+    check("a lookalike host does not get the seller prompt", isinstance(r, dict) and "independent seller" not in said
+          and to == {("api.martllm.com.example.test", "WORK_KEY")}, (r, said, to))
     for key in ("NOTOPENAI_API_KEY", "GROQISH_API_KEY", "MY_ANTHROPIC_OPENAI_KEY", "OPENROUTER_API_KEY_2", "GOOGLE_KEY_FROM_WORK", "OTHER_API_TOKEN", "UNRELATED_VARIABLE", "OTHER_KEY", "MARTLLM_KEY", "MARTLLM_API_KEY"):
         os.environ[key] = "v-" + key
         for old in ("", his):

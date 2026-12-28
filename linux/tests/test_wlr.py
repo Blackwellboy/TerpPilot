@@ -615,6 +615,23 @@ def test_hyprland(folder, monkeypatch, lua):
     s.listen.close()
 
 
+@pytest.mark.parametrize("floated", (True, False))
+def test_hyprland_rejected_change_preserves_restore(monkeypatch, floated):
+    # A dispatcher may say "ok" even when a window stays too large or never tiles.
+    d = Hyprland("unused")
+    c = dict(address="0xabc", floating=True, at=[40, 50], size=[1200, 800])
+    d.before["0xabc"] = (floated, (40, 50, 400, 300))
+    monkeypatch.setattr(d, "_client", lambda handle: c)
+    monkeypatch.setattr(d, "_ask", lambda text: "ok")
+    monkeypatch.setattr(d, "_until", lambda handle, check: check(d._client(handle)))
+    with pytest.raises(Trouble):
+        d.act("0xabc", "restore")
+    c["size"] = [400, 300]
+    c["floating"] = floated
+    d.act("0xabc", "restore")
+    assert "0xabc" not in d.before
+
+
 # ---- sway without sway: only what cannot be seen in lab/wlr_live.py ----
 
 def test_i3_ipc(folder, monkeypatch):
