@@ -1058,6 +1058,12 @@ def prepare_replace(original, keep):
             check_setup(original)
 
 
+def loose(original):
+    """The lines of a file that cannot be read as TOML, without his notes, even after a Windows editor changed the encoding."""
+    data = original.replace(b"\0", b"").removeprefix(b"\xef\xbb\xbf").removeprefix(b"\xff\xfe").removeprefix(b"\xfe\xff")
+    return [line for line in data.splitlines() if not line.lstrip().startswith(b"#")]
+
+
 def refusals(original):
     """A damaged file can restrict pictures, never authorize them or specify a destination."""
     if not original:
@@ -1066,10 +1072,9 @@ def refusals(original):
         tables = tomllib.loads(original.decode("utf-8-sig"))
     except (ValueError, RecursionError):
         # With no reliable table boundaries an explicit refusal protects both roles.
-        # Include dotted keys and inline tables, even after a Windows editor changed the encoding.
-        data = original.replace(b"\0", b"").removeprefix(b"\xef\xbb\xbf").removeprefix(b"\xff\xfe").removeprefix(b"\xfe\xff")
+        # Include dotted keys and inline tables.
         refusal = re.compile(rb"""(?:^|[.,{])\s*['"]?sees['"]?\s*=\s*false\b""")
-        if any(refusal.search(line) for line in data.splitlines() if not line.lstrip().startswith(b"#")):
+        if any(refusal.search(line) for line in loose(original)):
             return {"brain", "thinker"}
         return set()
     roles = {r for r in ("brain", "thinker") if isinstance(tables.get(r), dict) and tables[r].get("sees") is False}
@@ -1077,6 +1082,13 @@ def refusals(original):
     if "brain" in roles and isinstance(own, dict) and not own.get("use") and "sees" not in own:
         roles.add("thinker")
     return roles
+
+
+def homely(original):
+    """Which voice sends nothing out, if a damaged file names no service at all: perhaps everything ran on this PC, and then a repair may not pick a service for him. "" if it names one."""
+    text = b"\n".join(line.partition(b"#")[0] for line in loose(original)).lower()
+    use = set(re.findall(rb"""\buse['"]?\s*=?\s*['"]?(\w+)""", text))
+    return "" if use & {b"claude", b"chatgpt", b"api", b"elevenlabs"} else "none" if b"none" in use else "local"
 
 
 def before():

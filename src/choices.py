@@ -805,6 +805,7 @@ def speech_key(m, address):
 
 class Choices:
     """What the page asks for, one thing after the other, and what it shows."""
+    cold = False                                # was the setup file damaged at the start already, so that no earlier setup is known
 
     def __init__(self, server):
         self.server, self.one, self.looks = server, threading.Lock(), threading.Lock()
@@ -816,7 +817,8 @@ class Choices:
         self.watched = {}                       # what he went to get, and until when it is looked for
         self.had = {k: parts.as_meant(os.environ.get(k, "")) for k in (*KEYS, scribe.KEY)}
         self.alone = {k for k, v in self.had.items() if v and v != (parts.looked_up(k) or v)}            # set for this start alone, though Windows has another one: that stays
-        self.good = raw() or {}
+        self.good = raw()
+        self.cold, self.good = self.good is None, self.good or {}
         self.file = parts.FILE.with_name("choices.json")            # what each source was set to when he last used it, so going back is one click too
         try:
             self.known = {k: v for k, v in json.loads(self.file.read_text("utf-8")).items() if isinstance(v, dict)}
@@ -829,10 +831,13 @@ class Choices:
         if current is None:
             if not repair:
                 raise pc.Trouble(f"{parts.FILE.name} has a mistake in it")
-            for role in configure.refusals(configure.setup_snapshot()):
+            original = configure.setup_snapshot()
+            for role in configure.refusals(original):
                 self.good[role] = dict(self.good.get(role, {}), sees=False)
+            if self.cold and (voice := configure.homely(original)):
+                self.good["voice"] = dict(use=voice)
         elif current:
-            self.good = current
+            self.good, self.cold = current, False
         return {t: dict(v) for t, v in self.good.items()}
 
     def asked(self, d):
@@ -1506,6 +1511,8 @@ class Choices:
 
     def put(self, said, redo=(), *, original, claude_plan=False):
         """In force, now and at the next start."""
+        if self.cold and self.good.get("voice") and not said.get("brain", {}).get("use"):      # what is left out would be Claude, see configure.homely
+            raise No("Your setup file has a mistake, and perhaps everything ran on this PC. Choose a model under Planning first, or correct data/setup.toml.")
         if self.starts.locked():
             self.say("Takes over once TerpPilot has started")
         with self.starts:
