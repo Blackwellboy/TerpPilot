@@ -631,7 +631,7 @@ def half(text):
 THEN_ON = r"\b(?:and then|and|then)\b,?\s+(?:(?:after that|afterwards|finally|quickly|if you (?:can|could))\b,?\s+)*"
 SOFTLY = r"(?:(?:(?:can|could|would|will) you|i (?:want|need) you to|please|also|just|now|let's|go ahead and|maybe|uh|um|uhm|er)\b,?\s+)*"
 THEN = re.compile(rf"[\s,.;]*{THEN_ON}(?={SOFTLY}"
-                  r"(tell|open|go|click|play|search|scroll|refresh|reload|pause|read|write|close|show|find|type|press|turn|what|give|like|check|look|summarize|explain|mute|skip|(?:pick|choose|select)(?= (?:a|an|the|one|any|some|something|whatever|me|out)\b)|"
+                  r"(tell|open|go|google(?=\s+how\s+to\b)|click|play|search|scroll|refresh|reload|pause|read|write|close|show|find|type|press|turn|what|give|like|check|look|summarize|explain|mute|skip|(?:pick|choose|select)(?= (?:a|an|the|one|any|some|something|whatever|me|out)\b)|"
                   r"(?:hit|press) (?:play|pause|enter)\b|unmute|unpause|resume|rewind|fast forward|drag|move|switch|let me know|see|describe|full ?screen|maximize|minimize|put|make|set|start|post|send|reply|delete|buy|follow)\b)", re.I)
 # A note runs to the end of what he says, and "call mom and tell Sam about Friday" can be one thing for a list. Neither is taken apart into requests.
 WHOLE = re.compile(r"^\W*(?:(?:hey|ok|okay|terp ?pilot|terp|can you|could you|please|also|and|now|so|um|uh|just)\W+)*(?:(?:(?:take|make|leave)(?: me)? (?:a|another)(?: quick| new)? note\b(?!(?: down)?(?: that)? (?:my|our|i|we)\b)|jot (?:this |that )?down\b|write (?:this|that) down\b|note to (?:self|myself)\b)\W*\w|"
@@ -720,7 +720,11 @@ def parts(text):
         if one not in LEAD_IN:
             out.append(text[at:m.start()])
         at = pos
-        hunting = bool(HUNTS.search(text, at, at + 160) and HUNT.match(plain(text[at:])))         # without a word that begins one, nobody needs to read the whole rest after each "and"
+        # Polite lead-ins can be arbitrarily long. Stop looking at the next
+        # command boundary, after the verb (so "go ahead and" stays together).
+        following = THEN.search(text, m.end(1)) if m.re is THEN else None
+        end = following.start() if following else len(text)
+        hunting = bool(HUNTS.search(text, at, end) and HUNT.match(plain(text[at:])))
     if out:                                     # he takes something back behind it, or it is all for later: none of it is done before somebody has understood the whole
         rest = LITERAL.sub(" ", text if HUNT.match(plain(out[0])) else text[len(out[0]):])
         if TAKEN.search(rest) or ALL_LATER.search(LITERAL.sub(" ", text[at:])):
