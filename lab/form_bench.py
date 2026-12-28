@@ -225,6 +225,47 @@ def check():
     def say(name, ok, seen=""): good.append(bool(ok)); print("PASS" if ok else "FAIL", name, "" if ok else f"| {str(seen)[:900]}", flush=True)
     for name, job in (JOBS | HELD).items():
         r, said = run(name, job, Told(script(job[5], job[0]))); say(f"{name}: the right way is right, in one go", r["ok"] and not r["wrong_change"] and r["calls"] == 1, (r, said[1:]))
+    # A plausible but wrong model answer must stop before the first write, in either order.
+    def swapped():
+        p = settings()
+        p.fields = dict(reversed(p.fields.items()))
+        return p
+    for make in (settings, swapped):
+        for field in ("Music volume", "Voice volume"):
+            answer = script([(field, "40")], make)
+            other = "Music volume" if field == "Voice volume" else "Voice volume"
+            for target in ("volume", "microphone volume", "either music volume or voice volume", "text size", other):
+                goal = f"Set the {target} to 40."
+                r = run(goal, (make, goal, "ask", same, None, [ASK]), Told(answer))[0]
+                say(f"{goal} Ask before writing to {field}", r["ok"] and not r["steps"], r)
+            goal = f"Set the {field} to 40."
+            job = make, goal, "done", now_set(**{field: "40"}), None, [(field, "40")]
+            r = run(goal, job, Told(answer))[0]
+            say(f"{goal} The exact name is enough", r["ok"], r)
+    def voice_only():
+        return Panel("Sound", {"Voice volume": "text"}, {"Voice volume": "80"})
+    answer = script([("Voice volume", "42")], voice_only)
+    for goal, make in (("Set volume to 42", settings), ("Set the music or voice volume to 42", voice_only)):
+        r = run(goal, (make, goal, "ask", same, None, [ASK]), Told(script([("Voice volume", "42")], make)))[0]
+        say(goal, r["ok"] and not r["steps"], r)
+    job = voice_only, "Set volume to 42", "done", now_set(Voice_volume="42"), None, [("Voice volume", "42")]
+    say("one volume is enough", run("only", job, Told(answer))[0]["ok"])
+    def no_volume():
+        return Panel("Display", {"Text size": "text"}, {"Text size": "12"})
+    job = no_volume, "Set microphone volume to 42", "ask", same, None, [ASK]
+    r = run("absent", job, Told(script([("Text size", "42")], no_volume)))[0]
+    say("no volume here: don't change text size", r["ok"] and not r["steps"], r)
+    # A previous question must not make the explicit reply ambiguous.
+    panel = settings()
+    mind = Told(script([("Voice volume", "40")], settings))
+    r = pilot.TerpPilot(panel, mind, lambda *_: False).run("Voice volume", pilot.Window(panel, 1, 1),
+        talk=["user: Set the volume to 40.", "assistant: Which field should I change?"])
+    say("the answer names the field", r["status"] == "done" and panel.data == now_set(Voice_volume="40")(settings().data), r)
+    def temperatures():
+        return Panel("Temperatures", {"Bath temperature": "text", "Room temperature": "text"}, {"Bath temperature": "21", "Room temperature": "18"})
+    job = temperatures, "Set temperature to 22.", "ask", same, None, [ASK]
+    r = run("temperature", job, Told(script([("Room temperature", "22")], temperatures)))[0]
+    say("two temperatures also need a choice", r["ok"] and not r["steps"], r)
     way = "Omar Haddad, Pottery, Monday", ("Seats", "4"), "Lunch", SAVE; r = run("a field", JOBS["a field"], Told(script(way, signups), script(way[3:], signups)))[0]; say("something else changed along with it is a wrong change", not r["ok"] and r["wrong_change"] and r["said_done_was_not"], r)
     r = run("a field", JOBS["a field"], Told('{"do":"click","id":1}\n{"do":"set","id":9,"value":"4"}\n{"do":"done","expect":[{"id":9,"value":"4"}],"say":"Done."}', '{"do":"done","expect":[{"id":9,"value":"4"}],"say":"Done."}'))[0]; say("what was not saved is not done, and nothing was spoiled", not r["ok"] and not r["wrong_change"] and r["said_done_was_not"], r)
     danish = '{"do":"done","expect":[{"id":4,"value":"Danish"}],"say":"Done."}'; pick = '{"do":"set","id":4,"value":"Danish"}\n' + danish          # it is asked before and after, and sticks to it

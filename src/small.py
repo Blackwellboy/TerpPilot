@@ -424,6 +424,23 @@ PLAIN = stems("set change make put take move update add remove raise lower incre
 NUMBERS = {x for w in words.DIGITS for x in stems(w)}
 
 
+def numeric_field(goal, row, rows):
+    """A model's choice of id cannot settle which of several named fields the user meant."""
+    asked = re.fullmatch(r"(?i)(?:please )?(?:set|change|update|make) (?:the )?([\w -]+?) to [-+]?\d+(?:[.,]\d+)?(?:%| percent)?[.!?]?", goal.strip())
+    if not asked or row["role"] not in FIELDS:
+        return
+    wanted = flat(asked[1])
+    fields = [r for r in rows.values() if r.get("role") in FIELDS and r.get("label")]
+    exact = [r for r in fields if flat(r["label"]) == wanted]
+    matches = exact or [r for r in fields if flat(r["label"]).endswith(" " + wanted)]
+    if len(matches) == 1 and matches[0] is row:
+        return
+    noun = wanted.rsplit(" ", 1)[-1]
+    # With no volume control at all, even the only numeric box can be unrelated.
+    if matches or noun == "volume" or any(flat(r["label"]).rsplit(" ", 1)[-1] == noun for r in fields):
+        raise Which("Which field should I change? Please give its full name.")
+
+
 class Guard:
     """Second looks for one job. goal() and talk hold the user's own words, stop is what to raise so that the model hears about it."""
 
@@ -574,6 +591,7 @@ class Guard:
             return False
         if not app:
             return True
+        numeric_field(goal, row, window.rows)
         asked = FIELD.search(goal[:2000])
         if asked and not stems(asked[1].split()[-1]) & stems(window.text):
             if "field" in self.told:                # it wants to use another one all the same. That is for the user to say
