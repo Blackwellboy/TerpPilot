@@ -79,6 +79,8 @@ SHAPES = [dict(act="edit", edit=dict(act="remove", name="stream mode", step=0)),
 # ---- a model that a page misled, and another program
 host, h = begin("model", stream_mode=FOUR); host.answers["open Twitch"] = dict(FAIL, late=True); say(h, "stream mode"); host.yes = False
 had, state = list(host.did), json.dumps(h.state["course"])
+ok("questions and quotations cannot resume the run", all(h.about(x) is None for x in ("Continue?", "“do the rest”", "keep going…", "ok go on❓", "skip it?", "resume...")))
+ok("clear requests and status questions still work", [(h.about(x) or {}).get("how") for x in ("Continue.", "Can you continue?", "where did you stop?", "go on no wait skip it")] == ["resume", "resume", "where", "skip"])
 for said in ("read me this page", ""):
     for sign in (None, "", "x", True, ["x"]):
         host.said = said; [serve(h, **x, sign=sign) for x in SHAPES]

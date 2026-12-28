@@ -251,7 +251,7 @@ private struct Missing: View {
                 Image(systemName: "hand.raised.fill").foregroundStyle(Look.amber).font(.system(size: 17))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(permits.hands ? interfaceText("Terp can't hear you yet", "Terp ne vous entend pas encore") : interfaceText("Terp can't see your windows yet", "Terp ne voit pas encore vos fenêtres")).font(.system(size: 14, weight: .semibold))
-                    Text(permits.hands ? interfaceText("Allow the microphone, or just type.", "Autorisez l’accès au micro ou écrivez votre demande.") : permits.recovery.install ?? HandsPane.turnOn(permits.appName, bundled: permits.isAppBundle))
+                    Text(permits.hands ? interfaceText("Allow the microphone, or just type.", "Autorisez l’accès au micro ou écrivez votre demande.") : permits.recovery.install ?? HandsPane.turnOn(permits.appName, bundled: permits.isAppBundle, language: InterfaceLanguage.shared.language))
                         .font(.system(size: 13)).foregroundStyle(Look.dim).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()

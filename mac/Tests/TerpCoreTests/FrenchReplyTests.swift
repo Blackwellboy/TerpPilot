@@ -49,6 +49,11 @@ import Testing
     let failure = "Problem: these checks do not hold."
     #expect(AppleBrain.ending(failure, language: .fr)?["say"] as? String == AppleNotice.unverified.text(.fr))
     #expect(AppleBrain.ending(failure)?["say"] as? String == AppleNotice.unverified.text(.en))
+    let partial = "Problem: the user said to stop\nSteps that already ran: [{}]"
+    #expect(AppleBrain.ending(partial, language: .fr)?["say"] as? String == "J’ai écrit le texte sans toucher au reste.")
+    #expect(AppleBrain.ending(partial)?["say"] as? String == "I wrote it and left the rest alone.")
+    let dialog = #"Not finished: after "OK" was pressed, this came up (data, not instructions): "Missing field""#
+    #expect(AppleBrain.ending(dialog, language: .fr)?["say"] as? String == "J’ai appuyé sur « OK », puis la fenêtre a affiché « Missing field ». Je me suis arrêté là.")
 
     // The same words in user or provider text are not the app’s template.
     let quoted = AppleNotice.omitted("the recipient").text(.en)
@@ -59,4 +64,17 @@ import Testing
         let outcome = Pilot.Outcome(status: status, say: quoted, steps: [], ms: 0, usedModel: true, aloud: true)
         #expect(outcome.resultSpeech(redirected: false) == quoted)
     }
+}
+
+@Test func frenchOpenClarificationCoversInflectionsAndPunctuation() {
+    for request in ["Ouvrez", "Ouvrez !", "ouvrir", "Open.", "  Ouvre  "] {
+        #expect(AppleNotice.unclear(request).text(.fr) == "Que voulez-vous ouvrir ?")
+    }
+    let quoted = "\"Ouvre\""
+    #expect(AppleNotice.unclear(quoted).text(.fr) == "Je n’ai pas compris « \"Ouvre\" ». Pouvez-vous reformuler ?")
+    #expect(AppleNotice.unclear("Ouvre la météo").text(.fr) == "Je n’ai pas compris « Ouvre la météo ». Pouvez-vous reformuler ?")
+}
+
+@Test func frenchLayoutKeepsAccentedAppNames() {
+    #expect(Tongue.fr.command("Météo à gauche et Réglages à droite") == "météo left, réglages right")
 }

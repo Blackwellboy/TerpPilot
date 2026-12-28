@@ -19,6 +19,13 @@ said = lambda text: reflex.plain(reflex.smooth(text))
 
 
 def sentences():
+    for title in ("the last of us in codex", "the last of us in codex and the last of us in claude",
+                  "the last of the mohicans in claude"):
+        got = catchup.asked(said(f"Catch me up on {title} since lunch"))
+        check(f"keep the full title {title}", got == (title, "since lunch", False), got)
+    for target in ("my chats", "the login thread"):
+        got = catchup.asked(said(f"Catch me up on the last of {target} since lunch"))
+        check(f"the last of {target}", got == (target, "since lunch", False), got)
     for text, want in (("Read the last hour and give me a summary", ("", "the last hour")), ("Read the last hour of the login thread and give me a quick summary please", ("the login thread", "the last hour")), ("read the login thread since lunch and summarise it", ("the login thread", "since lunch")),
                        ("What happened in the last hour?", ("", "the last hour")), ("What happened in my chats in the last two hours?", ("my chats", "the last two hours")), ("Catch me up.", ("", "")), ("Catch me up on Codex.", ("codex", "")), ("Summarize the last half hour in Claude.", ("claude", "the last half hour")),
                        ("What did my agents do in the last hour?", ("my agents", "the last hour")), ("What did Codex do since nine?", ("codex", "since nine")), ("What have my agents done since half past nine", ("my agents", "since half past nine")), ("Sum up what Claude said since 9:30.", ("claude", "since 9 30")), ("What did Codex do since 9:30pm?", ("codex", "since 9 30 pm")),
@@ -40,6 +47,17 @@ def times():
         check(f"{text!r} is {want}", show(catchup.span(text, now)) == want, show(catchup.span(text, now)))
     check("since Wednesday on Wednesday starts today, never a week ago",
           catchup.span("since Wednesday", now) == catchup.span("today", now))
+    for words, start in (("two at night", "02:00"), ("half past one at night", "01:30"),
+                         ("twelve at night", "00:00"), ("two tonight", "02:00"),
+                         ("4:30 at night", "04:30"), ("ten at night", "22:00")):
+        target, phrase, _ = catchup.asked(said("Catch me up on Codex since " + words))
+        interval = catchup.span(phrase, now)
+        expected = catchup.span("since " + start, now)
+        messages = [dict(role="agent", at=expected[0] + offset, text=text)
+                    for offset, text in ((-1, "earlier"), (0, "opening"))]
+        excerpt, partial = catchup.window(messages, interval)
+        check("nighttime chat boundary for " + words, target == "codex" and interval == expected
+              and "opening" in excerpt and "earlier" not in excerpt and not partial, excerpt)
     for text, seconds in (("the last half day", 43200), ("the past half a week", 302400),
                           ("since half an hour ago", 1800), ("the last half minute", 30),
                           ("the last a couple of days", 172800), ("the last few seconds", 3),

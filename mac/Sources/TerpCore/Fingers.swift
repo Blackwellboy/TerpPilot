@@ -136,16 +136,24 @@ enum Front {
         // Some games tell accessibility nothing at all.
         return list().first { $0.layer >= 0 && $0.pid != getpid() && $0.at.contains(p) }?.pid
     }
-    struct Shown { let number: Int, pid: pid_t, at: CGRect, layer: Int, title: String }
-    /// Front to back.
-    static func list() -> [Shown] {
-        (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []).compactMap { w in
-            guard let n = w[kCGWindowNumber as String] as? Int, let p = w[kCGWindowOwnerPID as String] as? Int32, let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b), (w[kCGWindowAlpha as String] as? Double ?? 1) > 0.05 else { return nil }
-            return Shown(number: n, pid: p, at: r, layer: w[kCGWindowLayer as String] as? Int ?? 0, title: w[kCGWindowName as String] as? String ?? "")
+    struct Shown {
+        let number: Int, pid: pid_t, at: CGRect, layer: Int, title: String
+        var visible: Bool = true
+    }
+    /// Front to back. The geometry-only visibility check also needs off-Space collisions.
+    static func list(includingHidden: Bool = false) -> [Shown] {
+        let options: CGWindowListOption = includingHidden ? [.excludeDesktopElements] : [.optionOnScreenOnly, .excludeDesktopElements]
+        return (CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []).compactMap { w in
+            guard let n = w[kCGWindowNumber as String] as? Int, let p = w[kCGWindowOwnerPID as String] as? Int32, let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b) else { return nil }
+            let opaque = (w[kCGWindowAlpha as String] as? Double ?? 1) > 0.05
+            guard includingHidden || opaque else { return nil }
+            let visible = opaque && (!includingHidden || w[kCGWindowIsOnscreen as String] as? Bool == true)
+            return Shown(number: n, pid: p, at: r, layer: w[kCGWindowLayer as String] as? Int ?? 0,
+                         title: includingHidden ? "" : (w[kCGWindowName as String] as? String ?? ""), visible: visible)
         }
     }
     /// The largest window of a program, also of one that tells accessibility nothing.
-    static func largest(_ pid: pid_t) -> Shown? { list().filter { $0.pid == pid && (0..<1000).contains($0.layer) && $0.at.width >= 120 && $0.at.height >= 90 }.max { $0.at.size.area < $1.at.size.area } }
+    static func largest(_ pid: pid_t) -> Shown? { list().filter { $0.pid == pid && (0..<20).contains($0.layer) && $0.at.width >= 120 && $0.at.height >= 90 }.max { $0.at.size.area < $1.at.size.area } }
 
     /// Since macOS 14 `activate` is only a request, and may be passed over when it comes from an app that is not in front itself. Accessibility has a switch of its own for it.
     static func activate(_ pid: pid_t) {

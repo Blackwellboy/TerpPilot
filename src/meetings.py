@@ -616,10 +616,15 @@ class Meetings:
         """Does this still wait for him?"""
         return self.waiting and any(x is item for x in self.kept)
 
+    @staticmethod
+    def pending(of, still):
+        """An answer can be heard elsewhere while an earlier item is being read."""
+        return (not still or still()) and not (of and of.get("heard"))
+
     def untold(self):
         """What there still is to tell him. Not that an agent needs his yes, when he has stopped it meanwhile, and no answer that he has asked for and heard, or that his next call began with."""
         with self.lock:
-            self.kept = [x for x in self.kept if (not x[3] or x[3]()) and not (x[2] and x[2].get("heard"))]
+            self.kept = [x for x in self.kept if self.pending(x[2], x[3])]
             return self.kept[:]
 
     def hold(self, text, exact=False, of=None, still=None):
@@ -657,11 +662,11 @@ class Meetings:
             self.say("Meanwhile this came in: " + some[0][0], *some[0][1:])
 
     def say(self, text, exact, of=None, still=None):
-        if still and not still():
+        if not self.pending(of, still):
             return False
         if exact:
-            if still:
-                return self.host.quote(text, secret=exact == "secret", before=still)
+            if still or of:
+                return self.host.quote(text, secret=exact == "secret", before=lambda: self.pending(of, still))
             return self.host.quote(text, secret=exact == "secret")
         self.host.say(text, of=of)
 
@@ -673,10 +678,10 @@ class Meetings:
                 self.host.private()
             text = "\n".join(x[0] for x in some)
             exact = "secret" if any(x[1] == "secret" for x in some) else any(x[1] for x in some)
-            checks = [x[3] for x in some if x[3]]
-            if self.say(text, exact, still=(lambda: all(f() for f in checks)) if checks else None) is False:
+            checks = [(x[2], x[3]) for x in some if x[2] or x[3]]
+            if self.say(text, exact, still=(lambda: all(self.pending(*x) for x in checks)) if checks else None) is False:
                 # Leave unrelated messages available for a fresh request.
-                remaining = [x for x in some if not x[3] or x[3]()]
+                remaining = [x for x in some if self.pending(x[2], x[3])]
                 with self.lock:
                     self.kept[:0] = remaining
                 return

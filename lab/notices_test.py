@@ -140,6 +140,32 @@ def fill(n, *plans):
     n.rows = sorted([int(ago(d, hour, i)), x] for what, hour in plans for d in range(1, 6) for i, x in enumerate(what))
 
 
+def greetings():
+    h, n = rig("greetings"); hb = h.addons["habits"]
+    try:
+        fill(n, (["open Discord", "open OBS", "mute"], 19), (["open my calendar"], 9))
+        n.serve(n.quick("what have you noticed"))
+        ids = list(n.offered)
+        def heard(text):
+            step = host.Host.quick(h, text, None) or {}
+            return step.get("act"), step.get("id")
+        for lead in ("Hello, ", "Hello there! ", "Hi there, ", "Hey there, ", "Hello TerpPilot. ", "Good morning, Terp, ", "Good afternoon! ", "Good evening, "):
+            check(lead + "no to the first one", heard(lead + "no to the first one") == ("no", ids[0]))
+            check(lead + "do not offer the second one again", heard(lead + "do not offer the second one again") == ("no", ids[1]))
+            check(lead + "no cannot set anything up", heard(lead + "no, set up the second one") == (None, None))
+        for text in ("Hello, no to the first one?", "Hello, I said no to the first one", "Hello, no to the second one on this page",
+                     "Hello, set up the first one", "Hello, no to that one", "Hello, no to the third one", "Hello, no to the first one and set up the second one"):
+            check(f"no guess after a greeting: {text}", heard(text) == (None, None))
+        step = host.Host.quick(h, "Hello, no to the first one.", None)
+        if step and step.get("act") == "no":
+            n.serve(step)
+        check("only the named routine is dismissed and nothing runs", [o["id"] for o in n.offers()] == ids[1:] and not h.did and not hb.state["schedules"] and not hb.state["routines"])
+        n.told_at -= notices.FRESH
+        check("a greeting cannot revive a stale offer", heard("Hello, no to the second one") == (None, None))
+    finally:
+        n.close(); hb.close()
+
+
 def offers():
     h, n = rig("offers"); hb = h.addons["habits"]; made = lambda: (list(hb.state["routines"].values()), hb.state["schedules"])
     fill(n, (["open Discord", "open OBS", "mute"], 19), (["open my calendar"], 9)); got = n.offers()
@@ -183,6 +209,32 @@ def offers():
 
 
 # ---- the file and the switch -------------------------------------------------------
+def refreshed_offer():
+    h, n = rig("refreshed")
+    try:
+        fill(n, (["open Discord", "open OBS", "mute"], 19), (["open my calendar"], 9))
+        n.clicked(dict(t="memory", do="list"))
+        check("a panel refresh alone does not arm a spoken decision",
+              not n.quick("no to the second one") and not n.quick("set up the second one"))
+        n.serve(n.quick("what have you noticed"))
+        step = n.quick("set up the second one")
+        n.rows = sorted([at + 7200 * (text == "open my calendar"), text] for at, text in n.rows)
+        n.clicked(dict(t="memory", do="list"))
+        why = refused(lambda: n.serve(step))
+        schedules = h.addons["habits"].state["schedules"]
+        check("a new time on the panel cannot replace the time he heard",
+              "changed" in str(why) and not schedules, (why, schedules))
+        n.serve(n.quick("what have you noticed"))
+        check("a queued yes does not carry over to the new spoken list",
+              bool(refused(lambda: n.serve(step))) and not h.addons["habits"].state["schedules"])
+        n.serve(n.quick("set up the second one"))
+        check("a fresh spoken offer can be accepted at the new time",
+              [item["at"] for item in h.addons["habits"].state["schedules"]] == ["11:00"])
+    finally:
+        n.close()
+        h.addons["habits"].close()
+
+
 def files():
     h, n = rig("files"); n.path.parent.mkdir(parents=True, exist_ok=True); start = lambda text: (n.path.write_bytes(text if isinstance(text, bytes) else text.encode()), notices.Notices(h))[1]
     for text in ("", "{", "[]", "null", '{"rows": 5, "no": {}}', b"\xff\xfe\x00", '{"rows": [[1], ["x", "y"], [true, "mute"], null], "no": [5, "x"]}'):
@@ -251,7 +303,7 @@ def held_private_list():
         h.addons["habits"].close()
 
 
-for part in (counts, months, offers, files, held_private_list):
+for part in (counts, months, offers, greetings, refreshed_offer, files, held_private_list):
     try: part()
     except Exception as e: import traceback; traceback.print_exc(); check(f"{part.__name__} ran to its end", False, e)
 print(f"{good}/{good + bad}", flush=True); os._exit(bool(bad))

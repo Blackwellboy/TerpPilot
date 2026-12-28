@@ -51,28 +51,36 @@ VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 class Job:
     def __init__(self, line: ipc.Line):
-        self.line, self.over, self.answer, self.last, self.stopped = line, threading.Event(), {}, "", False
+        self.line, self.over, self.answer, self.last = line, threading.Event(), {}, ""
+        self._finish_lock = threading.Lock()
         self.on: Any = None
         self.asks = False
 
     def heard(self, m: dict) -> None:
         text = {"hold": "Waiting for the user's yes on their screen", "waiting": "Waiting for its turn"}.get(m.get("event"), m.get("text"))
-        if text:
+        if text and not self.over.is_set():
             self.last = str(text)[:300]
-            if self.on:
-                self.on(self.last)
+            if on := self.on:
+                on(self.last)
 
     def go(self, message: dict) -> None:
         try:
-            self.answer = self.line.ask(message, self.heard, timeout=7200)
+            answer = self.line.ask(message, self.heard, timeout=7200)
         except ipc.NotRunning as e:
-            self.answer = dict(ok=False, error="Stopped." if self.stopped else str(e))
+            answer = dict(ok=False, error=str(e))
+        self._finish(answer)
+
+    def _finish(self, answer: dict) -> None:
+        # Closing the line cannot retract a reply already buffered in ipc.lines.
+        with self._finish_lock:
+            if self.over.is_set():
+                return
+            self.answer = answer
+            self.over.set()
         self.line.close()
-        self.over.set()
 
     def stop(self) -> None:
-        self.stopped = True
-        self.line.close()                                           # the other end notices, and stops the job
+        self._finish(dict(ok=False, error="Stopped waiting. Check what ran before retrying."))
 
 
 class Server:
@@ -189,10 +197,9 @@ class Server:
         n, j = self.count, Job(ipc.Line())
         j.asks = name == "check"                                     # a no is an answer there, and no mistake
         self.jobs[n] = j
-        threading.Thread(target=j.go, args=(dict(ask, **who),), daemon=True).start()
-        return self.wait(id_, n, j, token)
+        return self.wait(id_, n, j, token, dict(ask, **who))
 
-    def wait(self, id_: Any, n: int, j: Job, token: Any) -> tuple:
+    def wait(self, id_: Any, n: int, j: Job, token: Any, message: dict | None = None) -> tuple:
         self.calls[id_] = j
         told = 0
 
@@ -201,6 +208,14 @@ class Server:
             told += 1
             self.send(dict(method="notifications/progress", params=dict(progressToken=token, progress=told, message=text)))
         j.on = on if token is not None else None
+        if message is not None:  # Register cancellation and progress before even the first reply can arrive.
+            try:
+                threading.Thread(target=j.go, args=(message,), daemon=True).start()
+            except RuntimeError:
+                j.on = None
+                self.jobs.pop(n, None)
+                j.stop()
+                raise
         end = time.monotonic() + PATIENCE
         while not (done := j.over.wait(.2)) and (self.ended or time.monotonic() < end):         # after the end of the input nobody can ask again, so this waits on
             pass

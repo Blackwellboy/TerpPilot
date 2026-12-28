@@ -43,7 +43,13 @@ def kept(data):
 def wish(text, live=True):
     """Does he ask for it with these words, or take it back? True, False, or None for anything else: "talk to me about Rome" is a request.
     live: a call is open. There "be silent" is for this call, and typed without one it can only mean all of it."""
+    # A quoted example or an unfinished thought must not reopen the microphone.
+    # Inspect the original punctuation before translation and clean() discard it.
+    if tongue.QUOTATION.search(text) or re.search(r"\.\.\.|…", text):
+        return None
     said = " ".join(words.clean(tongue.en(text)))
+    if tongue.QUESTION.search(tongue.tidy(text)) and not re.search(r"\b(?:can|could|would|will) you\b|\bplease\b", said):
+        return None
     return True if ON.match(said) or not live and ALONE.match(said) else False if on and OFF.match(said) else None
 
 

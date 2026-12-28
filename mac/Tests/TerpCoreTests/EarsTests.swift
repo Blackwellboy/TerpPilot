@@ -393,8 +393,55 @@ import Testing
         return b
     }
 
+    @Test(arguments: ["Word", " Word"])
+    func heldWordKeepsTheBoundaryAtRelease(_ tail: String) async throws {
+        let screen = Fake([Row(id: 1, kind: .area, label: "Draft"), Row(id: 2, kind: .field, label: "Search")])
+        screen.at = 1
+        let target = try #require(Dictation.Target(screen))
+        let ears = Ears()
+        ears.pretendCall()
+        try #require(ears.beginHold(checking: true))
+        try #require(ears.resumeCall())
+        ears.got("Open Microsoft", range(0, 650), true)
+        ears.finishCapture(continuingCall: true)
+        ears.got(tail, range(950, 1350), true)
+        let drained = await ears.flush()
+        try #require(drained)
+        let receipt = try #require(ears.latest)
+        let phrase = try #require(ears.consumeDictation(receipt, tongue: .en, unchanged: 0, finishing: true))
+        #expect(phrase.isFinal && phrase.text == "Open Microsoft Word")
+        #expect(ears.consumeDictation(receipt, tongue: .en, unchanged: 0, finishing: true) == nil)
+        var sheet = Dictation.Sheet()
+        let change = try sheet.hear(Words.mend(phrase.text), before: "")
+        screen.at = 2
+        #expect(!target.matches(screen))
+        screen.at = 1
+        try #require(target.matches(screen))
+        try screen.type(change.put)
+        #expect(screen.did == ["type Open Microsoft Word"])
+        await ears.stop()
+    }
+
     private func range(_ start: Int64, _ end: Int64) -> CMTimeRange {
         CMTimeRange(start: CMTime(value: start, timescale: 1000), end: CMTime(value: end, timescale: 1000))
+    }
+
+    @Test func speechBoundariesSurviveACutWithoutSplittingSubwords() throws {
+        for (first, last, gap, expected) in [
+            ("Microsoft", "Word", 300, "Microsoft Word"),
+            ("Micro", "soft", 0, "Microsoft"),
+            ("I", "'ll", 300, "I'll"),
+            ("你", "好", 300, "你好"),
+            ("Hello", ", world", 300, "Hello, world")
+        ] {
+            let ears = Ears()
+            ears.got("Start", range(0, 300), true)
+            let place = ears.place
+            ears.got(" " + first, range(400, 800), true)
+            ears.got(last, range(800 + Int64(gap), 1300 + Int64(gap)), true)
+            ears.cut(place)
+            #expect(ears.latest?.text == expected)
+        }
     }
 
     @Test func anApplePauseAdvancesTheReceiptWithoutLosingTheBeginning() throws {

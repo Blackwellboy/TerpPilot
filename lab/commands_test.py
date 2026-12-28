@@ -119,6 +119,16 @@ bad += [(t, r and r.value, "should be a timer for", w) for t, w in TIMERS.items(
 bad += [(t, "should not be a plain timer") for t in NO_TIMER for r in [reflex.find(t, Page(), desktop=Desktop())] if r and r.kind == "timer"]
 bad += [(t, reflex.parts(reflex.gist(t)), "should be", w, "requests") for t, w in REQUESTS.items() if len(reflex.parts(reflex.gist(t))) != w]
 bad += [(t, reflex.parts(reflex.gist(t)), "should be", w) for t, w in SPLITS.items() if reflex.parts(reflex.gist(t)) != w] + [(t, words.more_to_do(t), "should be what is left:", w) for t, w in LEFT.items() if words.more_to_do(t) != w]
+# A hesitation or an apparent new command in a quoted message belongs to its recipient.
+previous = tongue.code
+messages = {"en": "Message Sam «Wait— open Spotify. Thanks!»", "de": "Schreib Sam „Warte— open Spotify. Danke!“",
+            "es": "Escribe a Sam «Espera— open Spotify. Gracias!»", "fr": "Écris à Sam «Attends— open Spotify. Merci !»",
+            "it": "Scrivi a Sam “Aspetta— open Spotify. Grazie!”", "pt": "Escreva para Sam “Espere— open Spotify. Obrigado!”"}
+for language, message in messages.items():
+    tongue.use(language)
+    if (got := tongue.parts(message)) != [message]:
+        bad.append((language, message, got))
+tongue.use(previous)
 bad += [(t, "should end the call") for t in GOODBYE if not words.is_goodbye(t)] + [(t, "should not end the call") for t in NO_GOODBYE if words.is_goodbye(t)]
 ENDED = [("No wait. Make that for", "Set the monitor arm to 3.", "No wait. Make that four"), ("Make it to.", "volume to thirty", "Make it two"), ("Change it to for", "I need five lamps", "Change it to four"), ("Make that for", "Write a card", "Make that for"),
          ("Make that for Priya", "Set the monitor arm to 3.", "Make that for Priya"), ("What is that for", "Set it to 3", "What is that for"), ("Set the monitor arm to 3.", "", "Set the monitor arm to 3.")]
@@ -322,4 +332,5 @@ bad += [("go back", "in a browser window without tabs a button of the page is no
 for b in bad:
     print("WRONG", *b)
 n = sum(map(len, (CHOICES, AT_ONCE, FOR_THE_BRAIN, UNFINISHED, TIMERS, NO_TIMER, REQUESTS, GOODBYE, NO_GOODBYE, WAITS, ENDED, MEANT_AS_ORDER, ONLY_TALK, *(some for both in KINDS.values() for some in both), ONLY_COMPLAINS, STILL_ASKS, REMARKS, NO_REMARKS, ALIKE, HOW_LOUD, HOW_FAR, HOW_LONG, ONE_REQUEST, SPLITS, LEFT, OWN_WAY)))
+n += len(messages)
 print(f"{n - len(bad)}/{n}"); sys.exit(bool(bad))

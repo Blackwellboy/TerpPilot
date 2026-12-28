@@ -259,6 +259,32 @@ def no():
         else: shutil.copy2(a, f); undo.made(w.host, f / a.name, "the copy")
         w.host.said, w.me.goal = "what is the weather", ""; w.yes = False; was = seen(); r = w.undo(); stays = seen() == was and r == (False, "You said no, so I left it."); w.yes = True; r = w.undo()
         check(f"no at first and yes later: the folder made for what was {name} goes too", stays and r[0] and seen() == before and not w.me.past.done, (stays, r, differ(before, seen())))
+def retained_original():
+    """A sharing error must not turn an existing file into a new one on retry."""
+    import threading
+    from unittest.mock import patch
+    import workers
+    own = TOP / "retry"
+    own.mkdir()
+    original = TOP / "report.txt"
+    original.write_bytes(b"first")
+    agent = types.SimpleNamespace(own=own, kept={}, changed=[], saving=threading.Lock(), save=lambda: None)
+    with patch.object(shutil, "copy2", side_effect=PermissionError("in use")):
+        try:
+            workers.Worker.keep(agent, original)
+        except PermissionError:
+            pass
+    check("a failed backup is not recorded as a newly created file", original not in agent.kept and not agent.changed)
+    workers.Worker.keep(agent, original)
+    original.write_bytes(b"later")
+    workers.Worker.keep(agent, original)
+    saved = agent.kept.get(original)
+    check("retry keeps the first original exactly once", saved and saved.read_bytes() == b"first" and agent.changed == [original])
+    new = TOP / "new.txt"
+    workers.Worker.keep(agent, new)
+    check("a missing file still needs no original", agent.kept[new] is None and agent.changed == [original, new])
+
+
 def agent_held():
     """A file that is open in another program, and an agent is to move it."""
     import pc, workers
@@ -339,7 +365,7 @@ def told_facts():
 
 
 try:
-    for part in (all_back, one_by_one, few, kept_dates, meddled, in_the_way, new_ones, halfway, no, agent_held, ages, found_again, folder_facts, git_facts, told_facts):
+    for part in (all_back, one_by_one, few, kept_dates, meddled, in_the_way, new_ones, halfway, no, retained_original, agent_held, ages, found_again, folder_facts, git_facts, told_facts):
         try: part()
         except Exception as e:
             import traceback; traceback.print_exc(); check(part.__name__, False, repr(e))

@@ -124,6 +124,7 @@ def same_save():
     disk = Fake(path=os.path, scandir=lambda at: [Fake(name=n, path=n, is_file=lambda: True) for n in versions],
                 stat=lambda path: Fake(st_dev=1, st_ino=versions[path], st_mtime_ns=1, st_ctime_ns=1, st_size=1))
     p = pickers.Pickers(Fake(approve=approve, terppilot=Fake(check=lambda: None)))
+    p.replacement = lambda path: b"unchanged"    # simulated disk, identity changes independently
     b = Fake(box=1, type=2, kind="save", at=3, ok=4)
     p.open, p.showing, p.fill = lambda *a: b, lambda b: ROOT / "Practice", lambda *a: None
     windows = Fake(GetWindow=lambda *a: None, PostMessageW=lambda *a: pressed.append(a), IsWindow=lambda h: False)
@@ -148,6 +149,7 @@ def hidden_extension():
     disk = Fake(path=os.path, scandir=lambda at: [Fake(name=n, path=n, is_file=lambda: True) for n in versions],
                 stat=lambda path: Fake(st_dev=1, st_ino=1, st_mtime_ns=versions[path], st_ctime_ns=1, st_size=1))
     p = pickers.Pickers(Fake(approve=approve, terppilot=Fake(check=lambda: None)))
+    p.replacement = lambda path: b"unchanged"
     b = Fake(box=1, type=2, kind="save", at=3, ok=4)
     p.open, p.showing, p.fill = lambda *a: b, lambda b: ROOT / "Practice", lambda *a: None
     windows = Fake(GetWindow=lambda *a: None, PostMessageW=save, IsWindow=lambda h: False)
@@ -167,6 +169,24 @@ def hidden_extension():
         windows.IsWindow = lambda h: not replies
         with patch.object(pickers, "question", return_value=("old.txt already exists. Do you want to replace it?", {6, 7})), patch.object(pickers, "press", lambda h, n: replies.append(n)):
             return "said no" in says(p.settle, b, 1, "old.txt", False) and replies == [pickers.NO] and "already exists" in asked[-1][1]
+def same_size_save():
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+    with TemporaryDirectory() as folder:
+        here, pressed = Path(folder), []
+        target = here / "plan.txt"
+        target.write_bytes(b"old")
+        def approve(*args):
+            stamp = target.stat().st_mtime_ns
+            target.write_bytes(b"new")
+            os.utime(target, ns=(stamp, stamp))
+            return True
+        p = pickers.Pickers(Fake(approve=approve, terppilot=Fake(check=lambda: None)))
+        b = Fake(box=1, type=2, kind="save", at=3, ok=4)
+        p.open, p.showing, p.fill = lambda *a: b, lambda b: here, lambda *a: None
+        windows = Fake(GetWindow=lambda *a: None, PostMessageW=lambda *a: pressed.append(a), IsWindow=lambda h: False)
+        with patch.object(pickers, "u", windows), patch.object(pickers, "text", lambda h: "Untitled" if h == 1 else "Text (*.txt)"), patch.object(pickers, "until", lambda f, *a: f()):
+            return "changed" in says(p.save, dict(name="plan"), None) and not pressed and target.read_bytes() == b"new"
 def save_checked():
     from tempfile import TemporaryDirectory
     from unittest.mock import patch
@@ -276,6 +296,7 @@ try:
     check("an opened date belongs to the path its shortcut leads to", named_dates)
     check("an early attachment match still checks deferred folders for duplicates", deferred_files)
     check("a different extension or a changed file has no overwrite approval", same_save)
+    check("a same-size edit with its original timestamp cancels replacement", same_size_save)
     check("a hidden default ending still needs exact save and overwrite proof", hidden_extension)
     check("a recent file with the same name or a longer one is no proof of a save", save_checked)
     print("-- saving"); app_.show("save Untitled"); check("under a name, in a folder", lambda: (do("save this as Q4 Budget on my desktop", act="save", name="Q4 Budget", **{"in": "desktop"}), app_.back()["paths"] == [at("Desktop/Q4 Budget.txt")] and not asked and P.did == "Saved Q4 Budget.txt in Desktop")[1], 2500)

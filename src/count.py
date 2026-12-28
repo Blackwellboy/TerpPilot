@@ -656,6 +656,10 @@ class Book:
         return self.now(r)[c]
 
 
+class Unwritten(Trouble):
+    """A Google row changed before typing began. There is nothing to undo."""
+
+
 class Online:
     """The Google sheet that is showing, by way of gdocs.py: all of it is read once from Google's plain copy, and then each cell where it stands."""
 
@@ -704,6 +708,13 @@ class Online:
             was = self.home.walk(self.window, [(r, c)])[r, c]
         if was[:1] == "=":
             raise Trouble("there is a formula in that cell")
+        self.home.here(self.window, self.key)
+        # A sort may leave an equally empty cell under a different name.
+        # Compare the formula-bar readings, including any disambiguating columns.
+        cells = [(r, col) for col in self.cols] if self.cols else [(r, c)]
+        current = self.home.walk(self.window, cells)
+        if any(at not in self.seen or current.get(at) != self.seen[at] for at in cells):
+            raise Unwritten("the row changed before I could enter the count")
         self.home.here(self.window, self.key)
         self.home.kept.pop(self.window.at["window_id"], None)
         got = self.home.write(self.window, {(r, c): text}, {(r, c): was}, {})[r, c]
@@ -1173,6 +1184,9 @@ class Count:
         self.done.append(entry)                             # before it begins: whatever happens, undo knows about it
         try:
             got = self.list.write(row.r, self.col, text)
+        except Unwritten:
+            self.done.remove(entry)
+            raise
         except Trouble:
             got = ""
             if (self.there(row) or "") == now:

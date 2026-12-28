@@ -8,9 +8,9 @@ private func privacyRecord(_ goal: String, _ ago: Double) -> Record { Record(at:
 /// Serves the knacks without macOS. `answer`: what a knack would have said.
 private final class PrivacyDesk: Services {
     let store = temporary(), answer: String?
-    var since: [Date?] = []
+    var removals: [Helpers.Removal] = []
     init(_ answer: String? = nil) { self.answer = answer }
-    var moment: Moment { Moment(store: store, erase: { [self] at, work in since.append(at); try work() }) }
+    var moment: Moment { Moment(store: store, erase: { [self] scope, work in removals.append(scope); try work() }) }
     func ready(_ step: Step, _ screen: Screen?, heard: Bool) throws -> Step { try Knacks.of(step.act)?.ready(step, moment, heard: heard) ?? step }
     func serve(_ step: Step, _ screen: Screen?) throws -> String { try answer ?? Knacks.of(step.act)?.serve(step, moment) ?? "" }
     func facts() -> String { "" }
@@ -27,6 +27,19 @@ private final class PrivacyDesk: Services {
         // The next job begins with nothing of it.
         let n = await p.run("clear the clipboard")
         #expect(n?.say == "On the clipboard: hunter2"); #expect(n?.kept == nil)
+    }
+    @Test(arguments: ["set", "type"])
+    func aPrivateReadEchoedInALaterStepDoesNotSurviveRestart(_ act: String) {
+        let store = temporary(), value = "private fixture 851"
+        let step = Step(["do": act, "text": value, "value": value]).told("Draft")
+        var o = Pilot.Outcome(status: .done, say: value, steps: [step], ms: 1, usedModel: false, aloud: false)
+        #expect(o.historySteps == [step] && step.contains(value))
+        o.kept = "Looked at the clipboard."
+        #expect(o.steps == [step] && o.historySteps.isEmpty)
+        let record = Record(goal: "copy to draft", say: o.kept ?? o.say, status: o.status, steps: o.historySteps, ms: o.ms, usedModel: false, app: "Notes")
+        #expect(store.save("history", [record]))
+        let saved = Store(folder: store.folder).load("history", [Record]())
+        #expect(saved.count == 1 && saved.first?.say == o.kept && saved.first?.steps.isEmpty == true)
     }
     @Test func norWhatABrainMadeOfIt() async {
         let desk = PrivacyDesk("On the clipboard: hunter2")
@@ -67,6 +80,21 @@ private final class PrivacyDesk: Services {
 }
 
 @Suite struct PrivacyDeeds {
+    @Test func anUnrelatedRequestStartsNoHelpersButOldHistoryKeepsTheTimeRule() throws {
+        let desk = PrivacyDesk(), row = privacyRecord("open Notes", 10)
+        #expect(desk.store.save("history", [row]))
+        _ = try PrivacyKnack.forget("last", desk.moment)
+        #expect(desk.removals == [.linked([])])
+        let file = desk.store.folder.appendingPathComponent("history.json")
+        #expect(desk.store.save("history", [row]))
+        var rows = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [[String: Any]])
+        rows[0].removeValue(forKey: "startedHelpers")
+        try JSONSerialization.data(withJSONObject: rows).write(to: file)
+        let old = try #require(desk.store.load("history", [Record]()).first)
+        #expect(old.startedHelpers == nil)
+        _ = try PrivacyKnack.forget("last", desk.moment)
+        #expect(desk.removals.last == .since(old.at.addingTimeInterval(-2)))
+    }
     @Test func forgetsOnlyThatTime() async {
         let desk = PrivacyDesk(); desk.store.save("history", [privacyRecord("b", 60), privacyRecord("a", 300), privacyRecord("old", 3600)])
         desk.store.save("memory", ["likes tea"])
@@ -74,7 +102,9 @@ private final class PrivacyDesk: Services {
         let o = await p.run("forget the last ten minutes")          // their own words, so nothing is asked
         #expect(o?.status == .done); #expect(o?.say.hasPrefix("I forgot 2 requests from the last ten minutes") == true)
         #expect(desk.goals == ["old"]); #expect(desk.store.load("memory", [String]()) == ["likes tea"])
-        #expect(desk.since.count == 1); #expect(abs((desk.since[0] ?? .distantPast).timeIntervalSinceNow + 600) < 5)
+        #expect(desk.removals.count == 1)
+        guard case .since(let date) = desk.removals.first else { Issue.record("Expected timed removal"); return }
+        #expect(abs(date.timeIntervalSinceNow + 600) < 5)
     }
     @Test func forgetsTheLastOne() throws {
         let desk = PrivacyDesk(); desk.store.save("history", [privacyRecord("forget what I just said", 5), privacyRecord("b", 60), privacyRecord("a", 300)])
@@ -103,7 +133,7 @@ private final class PrivacyDesk: Services {
         p.approve = { _ in true }
         #expect(await p.run("delete everything you have on me")?.status == .done)
         #expect(Set(try FileManager.default.contentsOfDirectory(atPath: s.folder.path)) == ["settings.json", "private.json", "agents.sock"])
-        #expect(desk.since == [nil])
+        #expect(desk.removals == [.all])
     }
     @Test func deletedIsNotUndone() async {
         let (p, _) = pilot(Desk(Fake(form)), [], PrivacyDesk()); var back = false
@@ -124,6 +154,43 @@ private final class PrivacyDesk: Services {
         #expect(told("claude").contains("pictures")); #expect(!told("antigravity").contains("pictures of windows"))
     }
 
+    @Test func liveSpeechIsDisclosedIndependentlyOfThePlanner() throws {
+        let raw = Data(#"{"brain":"apple","pictures":false,"serverAddress":"","liveVoice":true}"#.utf8)
+        var settings = try JSONDecoder().decode(PrivacyKnack.Setup.self, from: raw)
+        let spoken = PrivacyKnack.leaves(settings)
+        #expect(spoken.contains("OpenAI receives call audio") && spoken.contains("reply text"))
+        settings.speaks = false
+        let muted = PrivacyKnack.leaves(settings)
+        #expect(muted.contains("OpenAI receives call audio") && muted.contains("spoken replies are off"))
+        #expect(!muted.contains("reply text"))
+        #expect(spoken.contains("Talk shortcut uses Apple"))
+        #expect(spoken.contains("I plan actions on this Mac."))
+        #expect(!spoken.contains("Apple turns your voice into text on this Mac."))
+        settings.liveVoice = nil
+        #expect(!PrivacyKnack.leaves(settings).contains("ChatGPT live"))
+        #expect(PrivacyKnack.warning.contains("MCP server settings"))
+        #expect(PrivacyKnack.warning.contains("unconfirmed Create"))
+    }
+    @Test func readingPrivacyKeepsSettingsAndIndependentDestinations() throws {
+        let s = temporary(), file = s.folder.appendingPathComponent("settings.json")
+        for raw in [#"{"brain":"claude","pictures":"false","liveVoice":true}"#, "invalid"] {
+            let data = Data(raw.utf8)
+            try data.write(to: file)
+            let answer = PrivacyKnack.disclosure(s)
+            #expect(try Data(contentsOf: file) == data)
+            if raw == "invalid" { #expect(answer.contains("couldn't read")) }
+            else { #expect(answer.contains("Anthropic") && answer.contains("ChatGPT live")) }
+        }
+    }
+    @Test func onlyVisionServersReceivePicturesAndLANCanReadAhead() {
+        var p = PrivacyKnack.Setup(brain: "server", serverAddress: "http://192.168.1.9:11434/v1", pictures: true)
+        let text = PrivacyKnack.leaves(p)
+        #expect(!text.contains("pictures of windows") && text.contains("without a key"))
+        p.serverSees = true
+        #expect(PrivacyKnack.leaves(p).contains("pictures of windows"))
+        p.serverAddress = "https://model.example/secret"
+        #expect(!PrivacyKnack.leaves(p).contains("without a key"))
+    }
     @Test func aLocalBrainCanStillUseRemoteSpeech() throws {
         let data = Data(#"{"brain":"apple","pictures":false,"serverAddress":"","speechServer":{"enabled":true,"address":"https://voice.example/private/v1"}}"#.utf8)
         var prefs = try JSONDecoder().decode(PrivacyKnack.Setup.self, from: data)

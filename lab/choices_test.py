@@ -187,7 +187,7 @@ def screenshot_choice():
     # Keep the remembered server (choices.json) out of the later discovery tests.
     with patch.object(parts, "FILE", HOME / "consent" / "setup.toml"), patch.object(parts, "NOW", None), \
          patch.multiple(configure, found_at=lambda a: (address, ["text", "camera"]), ollama=lambda a: address,
-                        sizes=lambda a: {}, can=lambda root, model: ["vision"] if model == "camera" else [],
+                        sizes=lambda a: {}, can=lambda root, model, report_missing=False: ["vision"] if model == "camera" else [],
                         roomy=lambda root, model: model, quick=lambda *a: None), \
          patch.object(choices, "get", answer), patch.object(choices, "trial", lambda role, m, stop: trials.append(m["sees"]) or {}):
         for value, expect in (("false", False), ("true", True), ("", True)):
@@ -225,6 +225,187 @@ def screenshot_choice():
                 sent.watch(model, after[role], "").ask("A test", picture=b"fixture")
             check(f"the {role} adapter receives only permitted images", got == ([b"fixture"] if role == "brain" else [None]))
 
+        # A second settings editor can save a refusal while the picker is waiting.
+        for phase in ("trial", "refit", "setup", "voice", "voice engine", "save", "installer save", "volume"):
+            seed(start + "sees = true\n")
+            page = choices.Choices(Quiet())
+            page.say = lambda text: None
+            saved = start + "sees = false\n[thinker]\nsees = false\n"
+            backup = parts.FILE.with_name("setup.before.toml")
+            backup.write_bytes(b"# previous backup\n")
+            page.engine = "old-local"
+            events = []
+
+            def refuse(*args, **kwargs):
+                parts.FILE.write_text(saved, "utf-8")
+                if phase == "refit":
+                    return lambda: events.append("swap"), lambda: events.append("undo")
+                if phase == "setup":
+                    return dict(use="local", address=address, model="camera", sees=True)
+                if phase == "voice":
+                    return dict(engine="server", address=address), {}
+                if phase == "voice engine":
+                    return dict(engine="new-local", address=address), {}
+                return {}
+
+            stopped = False
+            try:
+                if phase in ("save", "installer save", "volume"):
+                    def later(commit, *args):
+                        refuse()
+                        return commit()
+                    with patch.object(choices.pc, "patient", later):
+                        if phase == "installer save":
+                            configure.setup(args)
+                        elif phase == "volume":
+                            stopped = "setup changed" in (page.tune(speed=105) or "")
+                        else:
+                            page.to_mind(dict(what="brain", id=row, model="camera"), False)
+                elif phase == "setup":
+                    with patch.object(configure, "local", refuse):
+                        configure.setup(args)
+                elif phase in ("voice", "voice engine"):
+                    with patch.object(page, "tried_out", refuse):
+                        page.to_voice(dict(id=row), False)
+                else:
+                    if phase == "refit":
+                        page.server.session = types.SimpleNamespace(standin=None, active=False)
+                    with patch.object(choices, phase, refuse):
+                        page.to_mind(dict(what="brain", id=row, model="camera"), False)
+            except choices.No as e:
+                stopped = phase not in ("setup", "installer save") and "setup changed" in str(e)
+            except SystemExit as e:
+                stopped = phase in ("setup", "installer save") and e.code == 1
+            check("a later refusal survives " + phase,
+                  stopped and parts.FILE.read_text("utf-8") == saved and not reload()["brain"]["sees"]
+                  and events == (["undo"] if phase == "refit" else []), events)
+            if phase in ("voice", "voice engine"):
+                check("a rejected server voice leaves the local engine intact", page.engine == "old-local", page.engine)
+            check("a stale choice keeps the previous backup at " + phase, backup.read_bytes() == b"# previous backup\n")
+
+
+def repair_consent():
+    """An unrelated save or repair cannot turn the last refusal into permission."""
+    from unittest.mock import patch
+    import configure
+    denied = b'[brain]\nuse = "local"\nmodel = "text"\nsees = false\n[thinker]\nsees = false\n'
+    allowed = denied.replace(b"false", b"true")
+    args = types.SimpleNamespace(brain="chatgpt", model="", address="", voice="none", yes=True, key="", maker="")
+    trials = []
+
+    def open_page(data):
+        parts.FILE.write_bytes(data)
+        parts.NOW = None
+        page = choices.Choices(Quiet())
+        page.say = lambda text: None
+        return page
+
+    def saved(source, permission):
+        now = parts.read()
+        return now["brain"]["use"] == source and all(now[role]["sees"] is permission for role in ("brain", "thinker"))
+
+    with patch.object(parts, "FILE", HOME / "repair" / "setup.toml"), patch.object(parts, "NOW", None), \
+         patch.object(choices, "trial", lambda role, m, stop: trials.append(m["sees"]) or {}):
+        parts.FILE.parent.mkdir(parents=True, exist_ok=True)
+        backup = parts.FILE.with_name("setup.before.toml")
+        for kind in ("missing", "empty"):
+            page = open_page(denied)
+            parts.now()
+            if kind == "missing":
+                parts.FILE.unlink()
+            else:
+                parts.FILE.write_bytes(b"")
+            original = configure.setup_snapshot()
+            trials.clear()
+            refused = False
+            try:
+                page.to_mind(dict(what="brain", id="key OPENAI_API_KEY", model="test"), True)
+            except choices.No:
+                refused = True
+            check(kind + " setup cannot send a key trial via defaults",
+                  refused and not trials and configure.setup_snapshot() == original, trials)
+            why = page.tune(speed=105)
+            check(kind + " setup retains the last refusal when adjusting speed",
+                  not why and parts.read()["voice"]["speed"] == 105 and saved("local", False), why)
+
+        for kind, data in (("invalid setting", denied + b'modle = "typo"\n'),
+                           ("broken table", denied + b"[bad\n"),
+                           ("dotted key", b'brain."sees" = false\n[bad\n'),
+                           ("inline table", b'brain = { use = "local", sees = false }\n[bad\n'),
+                           ("BOM", b'\xef\xbb\xbfsees = false\n[bad\n')):
+            page = open_page(allowed)
+            parts.now()
+            parts.FILE.write_bytes(data)
+            check(kind + " is left intact by a volume change",
+                  page.tune(loud=80) and parts.FILE.read_bytes() == data)
+            page.to_ears(dict(id="off"), False)
+            check(kind + " overrides a stale permission when repairing listening",
+                  parts.read()["ears"]["use"] == "off" and saved("local", False) and backup.read_bytes() == data)
+            parts.FILE.write_bytes(data)
+            configure.setup(args)
+            check(kind + " preserves the refusal and original bytes at setup",
+                  saved("chatgpt", False) and backup.read_bytes() == data)
+
+        page = open_page(denied + b"[bad\n")
+        page.to_ears(dict(id="off"), False)
+        check("a cold repair trusts only the refusal, not the broken route", saved("claude", False))
+        parts.FILE.write_bytes(b"# brain.sees = false\n[bad\n")
+        configure.setup(args)
+        check("a comment alone does not change the repair defaults", saved("chatgpt", True))
+
+        page = open_page(denied)
+        parts.FILE.write_bytes(allowed)
+        page.to_ears(dict(id="off"), False)
+        check("a valid later opt-in replaces the cached refusal", saved("local", True))
+        trials.clear()
+        page = open_page(b"")
+        page.to_mind(dict(what="brain", id="key OPENAI_API_KEY", model="test"), True)
+        check("a fresh empty setup can still try a key", trials == [True], trials)
+
+
+def vision_lookup():
+    """An unavailable capabilities service says nothing about the model's vision."""
+    import configure, ssl, urllib.error
+    from unittest.mock import patch
+    address = "http://127.0.0.1:11434/v1"
+    model = choices.copy_of("camera")
+    trials = []
+
+    def reply(url, body=None, **kwargs):
+        if url.endswith("/api/version"):
+            return dict(version="stub")
+        assert url.endswith("/api/show"), url
+        if error == "certificate":
+            raise ssl.SSLCertVerificationError("certificate failed")
+        if error == "HTTP":
+            raise urllib.error.HTTPError(url, 503, "busy", {}, None)
+        return error
+
+    with patch.object(parts, "FILE", HOME / "vision" / "setup.toml"), patch.object(parts, "NOW", None), \
+         patch.multiple(configure, get=reply, found_at=lambda a: (a.address, [a.model]), cards=lambda: [],
+                        sizes=lambda root: {}, quick=lambda *a: None), \
+         patch.object(choices, "get", reply), patch.object(choices, "trial", lambda role, m, stop: trials.append(m["sees"]) or {}):
+        parts.FILE.parent.mkdir(parents=True, exist_ok=True)
+        for error, sees, target, server, expected in (
+            ("certificate", "true", model, address, True), ("HTTP", "true", model, address, True),
+            ({}, "true", model, address, True), (dict(capabilities=[]), "true", model, address, False),
+            ("HTTP", "true", choices.copy_of("other"), address, False),
+            ("HTTP", "true", model, address.replace("11434", "11435"), False),
+            (dict(capabilities=["vision"]), "false", model, address, False),
+        ):
+            for action in ("setup", "picker"):
+                parts.NOW = None
+                parts.FILE.write_text(f'[brain]\nuse = "local"\naddress = "{address}"\nmodel = "{model}"\nsees = {sees}\n', "utf-8")
+                if action == "setup":
+                    configure.setup(types.SimpleNamespace(brain="local", model=target, address=server, voice="none", yes=True, key="", maker=""))
+                else:
+                    page = choices.Choices(Quiet())
+                    page.say = lambda text: None
+                    page.to_mind(dict(what="brain", id="at " + server, model=target), False)
+                read = parts.read()["brain"]
+                check(f"{action} vision for {target} at {server} with {error}",
+                      read["sees"] is expected and (action == "setup" or trials[-1] is expected), read["sees"])
+
 
 def signed_in_while_looking():
     """The panel asks for an ordinary look on 'signed in', even if an older one is still running."""
@@ -256,7 +437,10 @@ def signed_in_while_looking():
         workers = [threading.Thread(target=refresh, daemon=True) for _ in range(7)]
         workers[0].start()
         try:
-            check("the old scan has sampled signed out", sampled.wait(2))
+            # The initial settings snapshot can be slow on a fresh Windows
+            # install. Start the race at the actual probe, never before it.
+            if not sampled.wait(20):
+                raise AssertionError("the first scan did not reach the sign-in probe")
             status = "in"
             for t in workers[1:]:
                 t.start()
@@ -273,12 +457,48 @@ def signed_in_while_looking():
         check("the next ordinary look still runs once", seen == ["out", "in", "in"], seen)
 
 
+def trial_auth():
+    """A successful response carrying a login failure cannot replace a working model."""
+    from unittest.mock import patch
+    path = HOME / "trial-auth" / "setup.toml"
+    path.parent.mkdir(exist_ok=True)
+    with patch.object(parts, "FILE", path), patch.object(parts, "NOW", None), patch.object(choices.brains, "make") as make:
+        path.write_text('[brain]\nuse = "chatgpt"\n[voice]\nuse = "none"\n', "utf-8")
+        before, active = path.read_bytes(), parts.now()
+        page = choices.Choices(Quiet())
+        page.say, page.show = lambda text: None, lambda **kw: None
+        row = dict(what="brain", id="key OPENROUTER_API_KEY", model="test-model")
+        mark = "brain " + row["id"]
+        failures = []
+        for error in ("credentials required", "Error: invalid API key " + SECRET, "AUTHENTICATION_REQUIRED"):
+            for action in ("try", "use"):
+                make.return_value.ask.return_value = dict(final=error, total=3)
+                page.change(action, row)
+                result = page.tried[mark]
+                if not (result.get("wrong") and "said" not in result and SECRET not in str(result)
+                        and path.read_bytes() == before and parts.now() is active):
+                    failures.append(action)
+        check("credential errors in model replies never count as a working connection", not failures, failures)
+        for action in ("try", "use"):
+            make.return_value.ask.return_value = dict(final='<html><title>Guest Wi-Fi</title><form action="/login">Sign in to the network</form></html>', total=3)
+            page.change(action, row)
+            result = page.tried[mark]
+            check(f"{action}: a network sign-in is not a provider login", "in the browser" in result.get("wrong", "")
+                  and "said" not in result and path.read_bytes() == before and parts.now() is active, result)
+        answer = "Air scatters blue light more strongly than red light."
+        make.return_value.ask.return_value = dict(final=answer, total=3)
+        page.change("use", row)
+        check("a normal trial still answers and switches the model", page.tried[mark].get("said") == answer
+              and choices.raw()["brain"]["model"] == parts.now()["brain"]["model"] == row["model"])
+
+
 def claude_plan():
     """Switch from a paid API to a plan. No CLI, real environment, file, or provider."""
     from unittest.mock import patch
     import welcome
     page = choices.Choices.__new__(choices.Choices)
     page.server, page.one, page.tried = types.SimpleNamespace(session=None, stuck=None), threading.Lock(), {}
+    page.good = {}
     page.found, page.lists, page.known = dict(claude="in", chatgpt="in", places={}), {}, {}
     page.at_key, page.show, page.say = lambda k: "", lambda **kw: None, lambda text: None
     page.slipped = lambda *a: False
@@ -287,7 +507,7 @@ def claude_plan():
     saved, registry, process = [], {}, types.SimpleNamespace(environ={})
     real_trial = choices.trial
     page.starts = threading.Lock()
-    page.replace = lambda new, said, redo: saved.append(said)
+    page.replace = lambda new, said, redo, *, original: saved.append(said)
 
     def request(role, action, source="claude"):
         page.change(action, dict(what=role, id=source))
@@ -389,6 +609,7 @@ def stopped_probe(model):
     request = dict(what="brain", id=row, model=model["model"])
     page = choices.Choices.__new__(choices.Choices)
     page.known = {row: dict(model, effort="high")}
+    page.good = {}
     page.said = lambda: dict(brain=dict(model, effort=""))
     check("the current setup file takes precedence over a remembered setting", page.table("brain", row, model["model"])["effort"] == "")
     page.said, page.known = dict, {}
@@ -476,7 +697,7 @@ def key_routes():
     b = dict(old, model="second", address="https://gateway.example/two/v1")
     said, calls, saved = dict(brain=a, thinker=b), [], []
     page.known = {"key " + key: old, choices.source(a): old, "key PRIVATE_THING": dict(old, key="PRIVATE_THING")}
-    def save(settings, *, claude_plan=False):
+    def save(settings, *, original, claude_plan=False):
         if claude_plan:
             raise AssertionError("an API endpoint cannot select a Claude subscription")
         saved.append(settings)
@@ -582,7 +803,8 @@ def key_routes():
                     patch.object(parts, "looked_up", return_value=""), patch.object(page, "put") as commit:
                 page.to_mind(dict(what="brain", id="claude"), False)
                 login.assert_called_once_with("claude", plan=True)
-                commit.assert_called_once_with(dict(brain=dict(use="claude", sees=False, plan_only=True)), claude_plan=True)
+                commit.assert_called_once_with(dict(brain=dict(use="claude", sees=False, plan_only=True)),
+                                               original=choices.configure.setup_snapshot(), claude_plan=True)
                 check("a verified plan inherits the opt-out without the API key or address",
                       trials[-1]["sees"] is False and trials[-1]["plan_only"] is True)
             said["thinker"] = dict(b, key="OTHER_KEY", sees=True)
@@ -938,4 +1160,5 @@ def window():
 if __name__ == "__main__":
     if sys.argv[1:] == ["others"]: others(); sys.exit()
     if sys.argv[1:] == ["window"]: window(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))
-    screenshot_choice(); claude_plan(); signed_in_while_looking(); denied(); key_routes(); told(); nearby(); mend(); rules(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))
+    trial_auth()
+    screenshot_choice(); repair_consent(); vision_lookup(); claude_plan(); signed_in_while_looking(); denied(); key_routes(); told(); nearby(); mend(); rules(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))

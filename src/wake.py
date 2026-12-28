@@ -53,7 +53,13 @@ def behind(text, phrase):
         far, n = min(((float(one.near(likely.sound(" ".join(said[:k])))[0]), k) for k in range(1, min(len(said), len(phrase.split()) + 2) + 1) if not words.is_stop(" ".join(said[:k]))), default=(1, 0))       # a stop is never part of it: "Hey Stella, hey, stop"
         if far > most:
             break
-        said = said[n - (far > AGAIN and n < len(said) and bool(VERB.match(said[n - 1]) and TURNS.match(" ".join(said[n - 1:])))):]
+        tail = said[n:]
+        last = said[n - 1]
+        if last.lower() == "turn," and tail and not VERB.match(tail[0]) and TURNS.match("turn " + tail[0]):
+            last = last[:-1]
+        if far > AGAIN and tail and VERB.match(last) and TURNS.match(" ".join([last] + tail)):
+            tail.insert(0, last)
+        said = tail
     rest = re.sub(r"^\W+", "", " ".join(said))
     return rest[:1].upper() + rest[1:]
 

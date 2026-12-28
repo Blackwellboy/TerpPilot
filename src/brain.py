@@ -9,9 +9,11 @@ Every brain is one conversation: ask(text, on_text, picture) gives dict(text, fi
 except, where asked for, a web search, and it cannot act. kill() ends it at once, close() politely, gone() says whether it still runs.
 """
 import collections
+import copy
 import errno
 import json
 import os
+import queue
 import re
 import socket
 import subprocess
@@ -20,6 +22,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+import weakref
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -817,7 +820,7 @@ def kept_open(lib, **way):
     def whole(response):
         response.stream = ToTheEnd(response.stream, response.extensions.get("network_stream"))
     return Client(limits=type(usual)(max_connections=usual.max_connections, max_keepalive_connections=usual.max_keepalive_connections, keepalive_expiry=60),
-                  event_hooks=dict(response=[whole]), **way)
+                  event_hooks=dict(request=[watch_request], response=[watch_response, whole]), **way)
 
 
 class Web(Warm):
@@ -909,17 +912,24 @@ class AnthropicBrain(Web):
         before, tries, a = len(self.talk), busy.Tries(self, "Anthropic"), self.lib
         self.asking, self.dropped = True, False
         self.talk.append(dict(role="user", content=content))
+
+        def wanted():
+            if self.dead or self.dropped:
+                raise RuntimeError("stopped" if self.dead else "dropped")
+
         try:
             while True:
+                wanted()                        # including a retry or search continuation
                 n = len(t.out)
                 try:
                     with self.client.messages.stream(model=self.name, max_tokens=32000, system=self.system, messages=self.talk, cache_control=dict(type="ephemeral"),
                                                      output_config=dict(effort=self.effort), **self.tools) as self.stream:
                         for piece in self.stream.text_stream:
-                            if self.dropped:
-                                raise RuntimeError("dropped")
+                            wanted()
                             t.add(piece)
+                            wanted()            # the callback can drop even the last piece
                         m = self.stream.get_final_message()
+                    wanted()
                 except Exception as e:
                     if len(t.out) == n and (isinstance(e, a.APIConnectionError) and self.moved(e) or tries.again(e)):
                         continue
@@ -975,6 +985,160 @@ def circles(text):
 ENDS = set()                    # the servers and models that say how an answer ended. Not all do
 
 
+# Each reader runs exactly one SDK call. HTTP/1.1 lends it one connection until
+# response_closed, even if the SDK is still decoding the last event afterwards.
+reading = threading.local()
+
+
+class PendingReply:
+    def __init__(self, cancelled):
+        self.stop, self.lock, self.wire = threading.Event(), threading.Lock(), None
+        self.cancelled = cancelled
+
+    def check(self):
+        # The SDK can be preparing a request while the caller drops it.
+        # A later ask resets the brain's flag, never this reader's own stop.
+        if self.stop.is_set() or self.cancelled():
+            self.stop.set()
+            raise RuntimeError("cancelled")
+
+    def trace(self, name, info):
+        if name in ("http11.send_request_headers.started", "http11.send_request_body.started"):
+            self.check()
+        elif name in ("connection.connect_tcp.complete", "connection.start_tls.complete"):
+            self.using(info.get("return_value"))
+        elif name == "http11.response_closed.started":
+            self.using(None)                    # before this connection can go back into the pool
+
+    def using(self, wire):
+        with self.lock:
+            self.wire = wire
+            if self.stop.is_set():
+                self.wake()
+
+    def wake(self):
+        if self.wire is not None:
+            try:
+                self.wire.get_extra_info("socket").shutdown(socket.SHUT_RDWR)
+            except (OSError, AttributeError):
+                pass
+            self.wire = None
+
+    def cancel(self):
+        with self.lock:
+            self.stop.set()
+            self.wake()
+
+
+def watch_request(request):
+    pending = getattr(reading, "reply", None)
+    if pending:
+        pending.check()
+        request.extensions["trace"] = pending.trace
+
+
+def watch_response(response):
+    if response.http_version != "HTTP/1.1":
+        return
+    wire = response.extensions.get("network_stream")
+    if wire is None:
+        return
+    pending = getattr(reading, "reply", None)
+    if pending:
+        pending.using(wire)
+    # A pooled line has no connect event on its next request. Bind it on
+    # the first write, before the server can stall awaiting headers. Never
+    # keep the previous reader or guess which socket a pool will lend.
+    try:
+        if getattr(wire.write, "_watched", False):
+            return
+        original = weakref.WeakMethod(wire.write)
+
+        def write(*args, **kwargs):
+            send = original()
+            if owner := getattr(reading, "reply", None):
+                owner.using(send.__self__)
+            return send(*args, **kwargs)
+
+        write._watched = True
+        wire.write = write
+    except (AttributeError, TypeError):
+        # Other transports may expose only a read-only stream. The connect
+        # and response hooks still handle new lines and open responses.
+        pass
+
+
+def interruptible(slots, request, cancelled, dispatch=None):
+    """Only the HTTP reader can block on a server. Keep callbacks and the conversation
+    on the asking thread. A cancelled reader owns only its old stream and mailbox."""
+    if cancelled():
+        return
+    if not slots.acquire(blocking=False):
+        raise Down("The model server is still busy with interrupted requests. Please try again shortly.")
+    inbox, pending = queue.Queue(16), PendingReply(cancelled)
+    stop = pending.stop
+
+    def send(item):
+        while not stop.is_set():
+            try:
+                inbox.put(item, timeout=.05)
+                return True
+            except queue.Full:
+                pass
+        return False
+
+    def receive():
+        stream = None
+        error = None
+        try:
+            with pending.lock:
+                if stop.is_set() or cancelled():
+                    return
+                if dispatch:
+                    dispatch()
+            reading.reply = pending
+            try:
+                stream = request()
+                if not stop.is_set() and send(("opened", stream)):
+                    for part in stream:
+                        if not send(("data", part)):
+                            break
+            finally:
+                del reading.reply
+                pending.using(None)
+        except BaseException as e:
+            error = e
+        finally:
+            try:
+                if hasattr(stream, "close"):
+                    stream.close()
+            except Exception:
+                pass
+            slots.release()
+            send(("end", error))
+
+    try:
+        threading.Thread(target=receive, daemon=True, name="model response").start()
+    except BaseException:
+        slots.release()
+        raise
+    try:
+        while not cancelled():
+            try:
+                kind, value = inbox.get(timeout=.04)
+            except queue.Empty:
+                continue
+            if cancelled():
+                return
+            if kind == "end":
+                if value is not None:
+                    raise value
+                return
+            yield kind, value
+    finally:
+        pending.cancel()
+
+
 class OpenBrain(Web):
     """Anything that speaks OpenAI's chat protocol: OpenAI and OpenRouter with a key, or Ollama, LM Studio, llama.cpp and vLLM without one."""
     keeps, short = True, False
@@ -987,11 +1151,12 @@ class OpenBrain(Web):
         self.called, self.kept = whynot.at(address), key or ""          # how he hears of it, and which variable has the key
         self.near = not key or self.called in ("Ollama", "LM Studio", whynot.HOME)
         self.client = client or openai.OpenAI(base_url=address, api_key=self.key(key) if key else "none", max_retries=0, timeout=openai.Timeout(180 if key else 300, connect=5),       # at home it may load the model first, without a word. busy.py asks again
-                                              http_client=self.goes(openai, address or os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com") if key and not parts.at_home(dict(use="api", address=address or "")) else openai.DefaultHttpxClient(verify=(address or "").startswith("http://") or parts.trusted(), trust_env=False, follow_redirects=False))      # a model at home: past every proxy, and nowhere else
+                                              http_client=self.goes(openai, address or os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com") if key and not parts.at_home(dict(use="api", address=address or "")) else openai.DefaultHttpxClient(event_hooks=dict(request=[watch_request], response=[watch_response]), verify=(address or "").startswith("http://") or parts.trusted(), trust_env=False, follow_redirects=False))      # a model at home: past every proxy, and nowhere else
         if not client and address and not re.search(r"(?:^|\.)api\.openai\.com$", parts.urlsplit(address).hostname or ""):       # eu.api.openai.com is OpenAI too
             self.client.organization = self.client.project = None       # the library takes them from Windows' variables and would tell every service, not only OpenAI
         self.more = dict(**(dict(reasoning_effort=effort) if effort else {}), **(dict(extra_body=extra) if extra else {}))
         self.guess = bool(key and effort)       # not every service knows that word: see ask
+        self.readers = threading.BoundedSemaphore(4)  # timeouts bound the life of a server that never replies
         self.talk, self.rules, self.slow, self.cut = [dict(role="system", content=system)], system, not key, 0
         self.routed, self.fit, self.went = parts.routed(dict(use="api", maker="openai", address=str(getattr(self.client, "base_url", None) or address or ""), model=model, extra=extra)), 0, True       # fit: until when what its list said counts, went: did a try with this picture go out. See cleared
         self.careful, self.plans, self.form, self.muses = not key, False, None, False       # does it write steps, what keeps it to them, and does it think first
@@ -1058,13 +1223,16 @@ class OpenBrain(Web):
             del self.talk[1:3]                  # the oldest question and its answer
             self.cut += 1
         t = Timed(on_text)
-        self.asking, self.dropped, self.tries, self.went = True, False, busy.Tries(self, self.called), not self.routed
+        # drop() tells the planner whether it can refer back to this question.
+        # Starting the SDK alone is no evidence that the server received it.
+        self.keeps = False
+        self.asking, self.dropped, self.tries, self.went = True, False, busy.Tries(self, self.called), False
         try:
             try:
                 while self.read(t):             # once more
                     pass
             except Down as e:
-                if not self.guess or getattr(e.__cause__, "status_code", 0) not in (400, 422) or busy.known(e.__cause__):
+                if t.out or self.cancelled() or not self.guess or getattr(e.__cause__, "status_code", 0) not in (400, 422) or busy.known(e.__cause__):
                     raise
                 del self.more["reasoning_effort"]       # it does not take that word, so it is asked without
                 self.guess = False
@@ -1075,8 +1243,11 @@ class OpenBrain(Web):
             raise
         finally:
             self.asking = False
-        if self.routed and self.dropped and not t.out:
-            self.unseen(self.talk[-1:])         # he took it back before anything came: that picture goes there with no later question either
+        if not self.keeps and not t.out:
+            self.talk.pop()                     # no later request may carry even the text of an unsent question
+            return t.done()
+        if self.dropped:
+            self.unseen(self.talk[-1:])         # keep the words, but never resend a cancelled picture, even after partial output
         self.talk.append(dict(role="assistant", content="".join(t.out) or "..."))        # cut short, the question stays: what was read once is not read again
         self.warmed and busy.awake(self.warmed, self.name)
         return t.done()
@@ -1117,7 +1288,14 @@ class OpenBrain(Web):
             return True
         if not self.dropped and time.monotonic() >= self.fit:
             try:
-                row = next((m.to_dict() for m in self.client.models.list(timeout=10).data if m.id == parts.ROUTE), None)
+                models = self.client.models
+                listing = interruptible(self.readers, lambda: (models.list(timeout=10),), self.cancelled)
+                rows = [value for kind, value in listing if kind == "data"]
+                if self.cancelled():
+                    if self.dead:
+                        raise RuntimeError("stopped")
+                    return False
+                row = next((m.to_dict() for m in rows[0].data if m.id == parts.ROUTE), None)
                 takes = row and row["architecture"]["input_modalities"]
                 if not row:
                     why = f"TrustedRouter does not list {parts.ROUTE} right now."
@@ -1139,19 +1317,30 @@ class OpenBrain(Web):
             raise Unchecked(why, "The first try broke off, and I did not send your picture again." if self.went else "")
         return True
 
+    def cancelled(self):
+        return self.dead or self.dropped
+
     def read(self, t):
         """One answer. True if there was none, and it is worth asking once more."""
         if self.routed and not self.cleared():
             return
-        o, sent, used, why, hidden = self.lib, sum(self.size(m, 0) for m in self.talk), None, None, Hidden(t.add)       # sent: only the text. What a picture takes is anything from 85 tokens to thousands
+        o, sent, used, why = self.lib, sum(self.size(m, 0) for m in self.talk), None, None
+        hidden = Hidden(lambda text: None if self.cancelled() else t.add(text))
         wrote, looked, mused = "", 0, False     # everything it writes, its thoughts as well
-        before, self.went = self.went, True
+        before = self.went
+        def dispatched():
+            self.went = True
+        reply = None
         try:
-            self.stream = self.client.chat.completions.create(model=self.name, messages=self.talk, stream=True, **(dict(stream_options=dict(include_usage=True)) if self.counts else {}), **self.more, **(dict(response_format=self.form) if self.form else {}))
-            for chunk in self.stream:
-                if self.dropped:                # only now: a server that is cut off while it reads has to read all of it again
-                    self.stream.close()
-                    return
+            create = self.client.chat.completions.create
+            request = dict(model=self.name, messages=copy.deepcopy(self.talk), stream=True,
+                           **(dict(stream_options=dict(include_usage=True)) if self.counts else {}),
+                           **self.more, **(dict(response_format=self.form) if self.form else {}))
+            reply = interruptible(self.readers, lambda: create(**request), self.cancelled, dispatched)
+            for kind, chunk in reply:
+                if kind == "opened":
+                    self.keeps, self.stream = True, chunk
+                    continue
                 used = getattr(chunk, "usage", None) or used
                 for c in getattr(chunk, "choices", None) or ():       # not every server sends all that belongs in there
                     if not getattr(c, "delta", None):
@@ -1160,6 +1349,8 @@ class OpenBrain(Web):
                     if getattr(c.delta, "refusal", None):
                         raise Refused(c.delta.refusal[:600], self.name)
                     hidden.add(c.delta.content or "")
+                    if self.cancelled():
+                        break
                     thought = getattr(c.delta, "reasoning_content", None) or getattr(c.delta, "reasoning", None)
                     wrote += c.delta.content or (thought if isinstance(thought, str) else "")
                     mused = mused or bool(thought.strip() if isinstance(thought, str) else thought) or hidden.mused
@@ -1167,16 +1358,16 @@ class OpenBrain(Web):
                 if len(wrote) - looked > 300:
                     looked = len(wrote)
                     if circles(wrote):
-                        self.stream.close()
                         if self.plans and (m := ENDING.search("".join(t.out))):       # it wrote its ending and then again and again: up to the first one it is a good answer, and nothing runs after that
                             t.out[:] = [m.string[:m.end()]]
                             return
                         raise Repeated(f"{self.name} got stuck repeating itself. Ask me once more. If it happens often, use a larger model.")
                 if time.perf_counter() - t.start - self.tries.waited > self.most:
-                    self.stream.close()
                     raise Down(whynot.of_service("late", self.called, self.name, home=self.near))
         except Exception as e:
             self.fit = 0                        # whatever is tried next, its list is read anew first
+            if isinstance(e, o.APIStatusError): # an HTTP reply, including a busy server awaiting a retry
+                self.keeps = True
             if type(e.__cause__).__name__ in ("ConnectError", "ConnectTimeout"):
                 self.went = before              # nobody was reached, so nothing went
             if not (isinstance(e, o.APIError) or busy.cut(e) or busy.late(e)):          # the last two: the line broke in the middle of an answer, and the library lets that through as it is
@@ -1189,9 +1380,13 @@ class OpenBrain(Web):
                 return
             return self.trouble(e, t, wrote)
         finally:
+            if reply is not None:
+                reply.close()
             self.stream = None
         if self.dead:
             raise RuntimeError("stopped")
+        if self.dropped:
+            return
         read, old = getattr(used, "prompt_tokens", None) or 0, getattr(getattr(used, "prompt_tokens_details", None), "cached_tokens", None) or 0
         if why:
             ENDS.add((self.where, self.name))
@@ -1226,6 +1421,8 @@ class OpenBrain(Web):
             raise Down(DIRECT_URL) from None
         if self.routed and n == 400 and "No route candidates" in busy.said(e):          # its list knows who may take it, not who is there
             shown = not isinstance(self.talk[-1]["content"], str)
+            if t.out:
+                raise Unchecked("TrustedRouter stopped partway through the answer.", "I did not ask again.", shown) from e
             if not shown and self.unseen(self.talk):        # maybe only the picture from before was too much
                 return True
             raise Unchecked("No company that TrustedRouter has verified can take that right now.", "TrustedRouter got it and passed it on to nobody.", shown) from e
