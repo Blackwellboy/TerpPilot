@@ -323,6 +323,8 @@ def plain():
         H.system.files.dirty |= {str(x.parent) for x in program}; until(lambda: [H.papers.look_round([], H.papers.turn).get(str(x), F(time=0)).time for x in program] == [os.stat(x).st_mtime for x in program]); return H.ask("When does the hall open?", lambda t: f'{number(t, "The hall opens")} "The hall opens Friday"\nIt opens on Friday.', file=open_)
     check("two versions that only differ on page 9: which one? The newer one first, and where each one is", lambda: versions(weeks("Monday"), weeks("Friday")) == "2 files fit: Program.docx in New, Program.docx in Old. Which one?" and not H.mind.asked and H.system.found == [str(x) for x in program[::-1]] or print(H.papers.outcome))
     check('     and "the second one" is the older one', lambda: H.ask("When does the hall open?", lambda t: f'{number(t, "The hall opens")} "The hall opens Monday"\nOn Monday.', n=2) == "On Monday. That is in Program, page 9." or print(H.papers.outcome))
+    for old, new in (("for \u00a340", "for $40"), ("for 40 \u20ac", "for 40"), ("at 10:30", "at 1030"), ("at -5 degrees", "at 5 degrees"), ("for 2.5 hours", "for 25 hours")):
+        check(f"two versions, {old!r} and {new!r} on page 9: which one?", lambda: versions(weeks(old), weeks(new)).startswith("2 files fit") or print(H.papers.outcome))
     check("the same long file twice is one file, the newer one", lambda: versions(weeks("Friday"), weeks("Friday")) == "It opens on Friday. That is in Program, page 9." and H.system.found == [str(program[1])] or print(H.papers.outcome, H.system.found)); [shutil.rmtree(x.parent) for x in program]
     check("no such file", lambda: refuses(lambda: H.papers.serve(dict(do="papers", file="zeppelin blueprints"), None), "no document like"))
 

@@ -818,7 +818,9 @@ class Papers(Reader):
     def single(self, paths):
         """One of them if the others are only copies of it, else all."""
         text, alike, out = lambda p, most=None: "\n".join(b.text for b in self.shelf.of(p)[:most]), {}, []
-        copy = lambda a, b: a == b or flat(a) == flat(b)
+        # flat() leaves out all marks, but 40 dollars are not 40 pounds, 2.5 is not 25 and -18 not 18
+        signs = lambda text: re.findall(r"[$%\u00a2-\u00a5\u0e3f\u20a0-\u20cf]|(?<=\d)[.,:/](?=\d)|(?<![\w-])-(?=[$\u00a2-\u00a5\u20a0-\u20cf]?\.?\d)", re.sub("[\u2013\u2212]", "-", text))
+        copy = lambda a, b: a == b or flat(a) == flat(b) and signs(a) == signs(b)
         for p in paths[:9]:
             others = alike.setdefault(begin := flat(text(p, 6)), [])         # only those that begin alike are compared to their end
             if not begin or not any(copy(text(p), text(x)) for x in others):
