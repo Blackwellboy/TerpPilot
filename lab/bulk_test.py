@@ -225,6 +225,9 @@ def forms(T):
     check("rows the form does not take are named, with why", "Bo" in T.r["say"] and "not complete" in T.r["say"] and "Cy" in T.r["say"] and "options" in T.r["say"], T.r["say"])
     T.open("form"); T.yes = False; T.run("put these into the form", dict(do="each", rows=[["Name", "Email"], ["Ada", "a@b.c"]], then="Add customer"))
     check("no: the form stays empty", T.js("S.rows") == [] and T.js("document.querySelector('input').value") == "" and T.r["status"] == "declined", T.r)
+    T.open("form"); push, grey, rows = T.host.push, lambda off: T.js(f"document.querySelector('button').disabled={off}"), [["Name", "Email"]] + [[f"P{n}", f"p{n}@example.com"] for n in range(1, 7)]; each = json.dumps(dict(do="each", rows=rows, then="Add customer"))
+    T.host.push = lambda **m: (T.bar.append(m), m.get("text") == "2 of 6" and len(T.brain.asked) == 1 and grey("true")); T.run("put these six people into the form", each, *[lambda: grey("false") or each + '\n{"do":"done"}'] * 2); T.host.push = push         # twice: the page changes as it answers, and then it can be asked again
+    check("the button is grey for three of six, so it stops; at the second try all six are in once, and it says six", sorted(r[0] for r in T.js("S.rows")) == [f"P{n}" for n in range(1, 7)] and "1 of 6 done" in T.brain.asked[1] and T.r["say"] == "Done, all 6.", (T.js("S.rows"), T.r, T.bar[-1:]))
 
 
 def odd(T):

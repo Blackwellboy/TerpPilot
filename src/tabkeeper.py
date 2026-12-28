@@ -67,6 +67,12 @@ VAGUE = set("first last old older oldest new newer newest recent next previous u
 EMPTY = re.compile(r"(?i)new (?:private |inprivate |incognito )?tab|new incognito tab|about:blank|neuer tab|nouvel onglet|nueva pesta\u00f1a|nuova scheda|nova guia|nieuw tabblad|nowa karta")
 DOES = re.compile(r"(?:go|open|close|click|play|search|scroll|switch|show|tell|read|find|write|send|start|stop|pause|refresh|reload|mute|make|put|take|give|check|look|see|keep|save|leave|bookmark|move)\b")
 
+APPS = dict(chrome="chrome.exe", edge="msedge.exe")
+
+
+def browsers(text):
+    return {APPS[x] for x in re.findall(r"\b(?:chrome|edge)\b", text.casefold())}
+
 # ---- what a tab says ------------------------------------------------------------
 CALL = re.compile(r"(?i) [-\u2013] (?:camera|microphone|camera and microphone|screen|tab|desktop|window)[\w ]* (?:recording|sharing|shared)\b|^Meet [-\u2013] \S")
 PINNED = re.compile(r" [-\u2013] Pinned\b")
@@ -361,6 +367,13 @@ class Tabkeeper:
         step = asked(reflex.plain(said))
         if step and step["act"] == "open again" and self.mine():
             return dict(do="undo", what="tab")  # the last one closed here: that way back also looks whether he closed one himself since
+        if step and step["act"] != "open again" and (named := browsers(low)):
+            app, front = named.pop(), str(window.app).casefold()
+            if named or app != front and step["act"] == "close" and "where" not in step:
+                return None                     # tabs of a browser that is not in front
+            step["app"] = app
+            if app != front:
+                step["where"] = "all"
         return None if step and step.get("all") else step
 
     def mine(self):
@@ -377,6 +390,21 @@ class Tabkeeper:
             return self.fresh(window, target)
         if window is None or not hasattr(window, "tap"):
             raise Trouble("there is no browser in front")
+        if act in ("close", "count", "list"):
+            # A planner step can lose the browser or arrive with a different window.
+            goal = getattr(self.host.terppilot, "goal", "") or ""
+            named, app = browsers(goal), step.get("app")
+            if len(named) > 1 or named and app and str(app) not in named:
+                raise Trouble("I cannot tell which browser to use.")
+            if named:
+                app = named.pop()
+                step = dict(step, app=app)
+                if act == "close" and step.get("where") == "all" and not WIDE.search(reflex.plain(goal)):
+                    raise Trouble("I cannot tell which windows to use.")
+            if app and str(window.app).casefold() != app:
+                which = self.which(step)
+                if step.get("where") != "all" or act == "close" and (isinstance(which, str) or which and isinstance(which[0], int)):
+                    raise Trouble("That is not the browser you named.")
         if act in ("count", "list"):
             return self.tell(step, window, act == "list")
         if act == "open again":
@@ -441,8 +469,9 @@ class Tabkeeper:
     def windows(self, step, page):
         if step.get("where") != "all":
             return [page]
-        desk = self.host.desktop
-        return [page] + [desk.at(x) for x in desk.windows() if x["app_name"].casefold() in reflex.BROWSERS and x["window_id"] != page.at["window_id"]]
+        desk, app = self.host.desktop, step.get("app")          # app: the browser he named
+        apps = {app} if app else reflex.BROWSERS
+        return [page] * (not app or str(page.app).casefold() == app) + [desk.at(x) for x in desk.windows() if x["app_name"].casefold() in apps and x["window_id"] != page.at["window_id"]]
 
     def seen(self, page):
         tabs = self.tabs(page)
@@ -451,14 +480,16 @@ class Tabkeeper:
         return tabs
 
     def tell(self, step, page, names):
-        all_ = self.windows(step, page)
+        all_, app = self.windows(step, page), next((x.title() + " " for x in APPS if APPS[x] == step.get("app")), "")
+        if not all_:
+            return f"No {app}window is open."
         found = [dict(t, label=SECRET) if shut else t for p in all_ for shut in [gaming.closed(p.at["window_id"])] for t in in_order(self.seen(p) if p is page else self.tabs(p))]
         which = self.which(step)
         if which and not isinstance(which, str):
             (found, sure, _), kind = named_in(found, which), " and ".join(dict(youtube="YouTube", github="GitHub", x="X").get(x, x.title()) for x in which)
         else:
             kind, sure = "", True
-        n, where = len(found), f"in {len(all_)} windows" if len(all_) > 1 else "in this window"
+        n, where = len(found), f"in {len(all_)} {app}windows" if len(all_) > 1 else "in this window" if all_[0] is page else f"in {app}".strip()
         if not n:
             return f"No {kind} tab is open {where}."
         if not sure and any(max(fits(x, t["label"]) for x in which) < 2 for t in found):       # a paper that writes about YouTube is no YouTube tab
@@ -483,12 +514,14 @@ class Tabkeeper:
             raise Trouble("say which tabs; to close all of them, close the window")
         if shut := gaming.closed(page.at["window_id"]):
             raise Trouble(shut)
-        if not self.tabs(page) and pc.covers(page.at["window_id"]):
+        if (not step.get("app") or str(page.app).casefold() == step["app"]) and not self.tabs(page) and pc.covers(page.at["window_id"]):
             page.leave_full()                   # a full screen video hides them
         if isinstance(which, str) or isinstance(which[0], int):
             pages_ = [page]
         else:
             pages_ = [p for p in self.windows(step, page) if p is page or not gaming.closed(p.at["window_id"])]
+            if not pages_:
+                raise Trouble("no window of that browser is open, so I closed nothing")
         double, found = which == "duplicates", {}
         if double:
             known = self.seen(page)
@@ -498,7 +531,7 @@ class Tabkeeper:
                 stay = found[0].stay
                 return "No tab is open twice." + (" Some have the same title, but they show different pages." if groups and not stay else report([], [(short(t), why) for t, why in stay]).removeprefix("I closed nothing."))
         elif len(pages_) == 1:
-            found[0] = plan(self.seen(page), which, but)
+            found[0] = plan(self.seen(pages_[0]), which, but)
         else:                                   # it is enough that one of the windows has them
             all_ = [self.seen(p) if p is page else self.tabs(p) for p in pages_]
             has = lambda tabs, name, loose=False: bool(named_in(tabs, [name], loose)[0])
@@ -509,7 +542,7 @@ class Tabkeeper:
             best = {x: max(level(tabs, x) for tabs in all_) for x in which}        # where one window has the site itself, a mere mention in another one is not meant
             for n, tabs in enumerate(all_):
                 if here := [x for x in which if level(tabs, x) == best[x]]:
-                    found[n] = plan(tabs, here, [x for x in but if (n == 0 if x == "this" else has(tabs, x, True))])
+                    found[n] = plan(tabs, here, [x for x in but if (pages_[n] is page if x == "this" else has(tabs, x, True))])
         whole = Plan([t for f in found.values() for t in f.close], [x for f in found.values() for x in f.stay], sum(f.private for f in found.values()), all(f.sure for f in found.values()))
         if not whole.close:
             return report([], [(short(t), why) for t, why in whole.stay], whole.private) if whole.stay or whole.private else "There is no other tab to close." if which in ("others", "all but") else f"There is no tab to the {which}." if which in ("right", "left") else "There is nothing to close."

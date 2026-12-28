@@ -1074,8 +1074,8 @@ WORDS = re.compile(r"(?i)\b(?:undo|revert|reverse|restore|(?:put|bring|get|take|
 
 
 def his_order(host, what):
-    """He asked for it in his own words, or he says yes now."""
-    if not WORDS.search(getattr(host, "said", "") or "") and not host.approve(what):
+    """He asked for it in his own words, or he says yes now. An "undo that" of a minute ago was for something else."""
+    if not WORDS.search(getattr(host, "order", "") or getattr(host, "said", "") or "") and not host.approve(what):
         raise PermissionError(what)
 
 
