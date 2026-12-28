@@ -39,6 +39,7 @@ wrong = ["chyba", "chyby", "chybný", "chybná", "chybné", "nesprávny", "nespr
 here = ["tu", "tuto", "na tejto", "na tomto", "v tomto", "v tejto"]
 
 [sk.wants]
+yes_send = ["(pošli|pošlite|odošli|odošlite)"]
 routine = ["keď [ti ](poviem|napíšem)", "(vždy|zakaždým|kedykoľvek) (keď|čo|poviem)", "(rutina|rutinu|rutiny|rutine)", "(režim|režimu|režime)", "(makro|makrá|makra)", "(skratka|skratku|skratky)", "(nazvi|pomenuj|premenuj|premenovať|volaj) (to|ju|ho|túto|tú|toto)", "(zapamätaj|zapamätajte|zapamätať|pamätaj)", "(ulož|uložiť|ulož si) (to|toto|ako|si)", "(pridaj|pridajte|pridať|doplň)", "(odober|odobrať|odstráň|odstrániť|vyhoď|vynechaj|zmaž|zmazať|vymaž|vymazať|zabudni|zabudnúť)", "(zmeň|zmeniť|uprav|upraviť)", "(vytvor|vytvoriť)", "(naučím|naučiť|nauč|učím) (ťa|sa|ma)", "namiesto (toho|tohto)"]
 watch = ["(daj|dajte|dať) [mi |nám ]vedieť", "(povedz|povedzte|povedať) (mi|nám)", "(upozorni|upozornite|upozorniť|informuj|informujte|varuj|varovať|zavolaj|zobuď|zobuďte) (ma|nás|mi)", "(pripomeň|pripomeňte|pripomenúť) (mi|nám)", "(ozvi|ozvite) sa", "(sleduj|sledujte|sledovať|stráž|strážte|strážiť|monitoruj|monitorovať|pozoruj)", "(dávaj|dávajte|dávať|daj) [si ]pozor", "každý [nový ](mail|email|e mail)", "každú [novú ](správu|sms)", "(povedz|povedať) niečo", "keď", "(akonáhle|len čo|hneď ako|ihneď ako)", "(počkaj|počkajte|čakaj|čakajte|počkať|čakať) (kým|na|až|dokým)", "(prestaň|prestaňte|prestať|zruš|zrušiť|zabudni|zabudnúť)"]
 told = ["(povedz|povedzte|povedať) (mi|nám)", "(povedz|povedať) niečo"]
