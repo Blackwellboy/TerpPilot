@@ -184,6 +184,8 @@ def _fixed(said: str) -> dict | None:
 _LEVEL = re.compile(rf"(?:(?:set|turn|put|bring) )?(?:the |my )?(?:(?:whole |entire )?{_PC}(?:'s|s)? )?(?:volume|sound) (?:up |down |back )?(?:(?:to|at) )?([a-z0-9 ]+?)(?: percent)?|"
                     r"turn (?:it|that|this|the (?:volume|sound|music|video|song|stream)) (?:up |down |back )?(?:to |at )([a-z0-9 ]+?)(?: percent)?|(max|full|maximum|half) volume")
 _BRIGHT = re.compile(r"(?:(?:set|turn|put|bring) )?(?:the |my )?(?:(?:screen|display|monitor)(?:'s)? )?brightness (?:up |down |back )?(?:(?:to|at) )?([a-z0-9 ]+?)(?: percent)?|(max|full|maximum|half) brightness")
+# "Volume up ten" is ten more than now, and "volume up to ten" is ten
+_BY = re.compile(rf"(?:(?:set|turn|put|bring) )?(?:the |my )?(?:(?:whole |entire )?{_PC}(?:'s|s)? |(?:screen|display|monitor)(?:'s)? )?(volume|sound|brightness) (up|down) (by )?([a-z0-9 ]+?)(?: percent| points?)?")
 _OUTPUT = re.compile(r"(?:switch|change|set|move|put|send) (?:the |my )?(?:sound|audio|output)(?: output)? (?:over )?(?:to|through) (?:the |my )?(.+)|(?:use|switch to) (?:the |my )?((?:\w+ )?(?:headphones|headset|speakers|earbuds|airpods))")
 _WORKSPACE = re.compile(rf"(?:(?:go|switch|jump|change|take me)(?: back| over)? to )?(?:the )?(?:{_WS}(?: number)? ([a-z0-9]+)|(first|second|third|fourth|fifth|sixth) {_WS})")
 _SEND = re.compile(rf"(?:move|send|put|take) (?:it|this|that|the window|this window) (?:over )?(?:to|on) (?:the )?(?:{_WS}(?: number)? ([a-z0-9]+)|(first|second|third|fourth|fifth|sixth) {_WS})")
@@ -1261,6 +1263,14 @@ def _find(text: str, at: _Look, full: bool = False) -> list[dict] | None:
         return [dict(step)]
     if re.fullmatch(r"(?:open |go to |switch to )?(?:the )?(?:next|previous|last) (?:tab|field|box|window|app|line|word)", said):
         return None                                 # not the button called "Next"
+    if (m := _BY.fullmatch(said)) and (n := number(m[4])) and m[4] not in ("half", "halfway"):
+        if n == 100 and m[2] == "up":
+            return [_pc("brightness" if m[1] == "brightness" else "volume", to=n)]
+        if n > 30 and n < 100 and not m[3]:
+            return None                             # "volume up seventy": up to seventy, or that much more? The second would be very loud
+        return [_pc(dict(up="brighter", down="darker")[m[2]] if m[1] == "brightness" else dict(up="louder", down="quieter")[m[2]], by=n)]
+    if re.search(r"\b(?:volume|sound|brightness) (?:up|down) at \w+$", said):
+        return None                                 # "turn the volume up at eight" can be a time
     if (m := _LEVEL.fullmatch(said)) and (n := number(next(g for g in m.groups() if g))) is not None:
         return [_pc("volume", to=n)]
     if (m := _BRIGHT.fullmatch(said)) and (n := number(next(g for g in m.groups() if g))) is not None:
