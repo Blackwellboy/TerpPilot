@@ -1374,6 +1374,7 @@ class TerpPilot:
         self.sheet = self.pictured = None   # the picture that goes with the next question, and the last one the brain got
         self.chess_question = False        # a bare yes or “play it” is not a named move
         self.open = False                   # the last job ended with a question of ours, so a bare name can be his answer
+        self.field_question = ""            # only the state, never the field name or its value
         self.search_question = False        # carry only the local restriction, never the query text
         self.name_question = ""             # app or file name requested, no answer text retained
         self.reminder_question = False      # keep a reply about the time screen-free, too
@@ -1402,6 +1403,8 @@ class TerpPilot:
     @halted.setter
     def halted(self, value):
         self._halted = value
+        if value and getattr(self, "field_question", "") == "asked":
+            self.field_question = "cancelled"
 
     def check(self):
         self.clear.wait(3)
@@ -3605,7 +3608,7 @@ class TerpPilot:
         little = self.little(view + place)
         prompt = (f"Goal: {json.dumps(goal, ensure_ascii=False)}{advice()}{done_already()}{said}\n" + (little + points() if little else f"\n{view}{points()}{place}") if goal else
                   'He has just begun to say something. This is how it looks now, so that you know it when he is done. Reply with look only.\n' + (little or "\n" + view + place))
-        watched = lambda: small.Guard(lambda: goal, talk, Hint, lambda text: self.emit("note", text=text), self.check, self.window, self.steps, self.switches) if getattr(self.brain, "careful", False) else None
+        watched = lambda: small.Guard(lambda: goal, talk, Hint, lambda text: self.emit("note", text=text), self.check, self.window, self.steps, self.switches, self.field_question) if getattr(self.brain, "careful", False) else None
         guard = watched()
         menu_seen = None                       # only the next answer can use a freshly read Tk menu
         repairs = calls = readings = 0          # readings: how often the brain read up on an ability
@@ -3780,6 +3783,12 @@ class TerpPilot:
             # clicking a bare name, never a move, pending action or approval.
             self.open = status == "ask" or (status == "stopped" and answering and not game and not self.steps and not receipts)
             self.search_question = self.open and local_lookup(goal)
+            if (status == "ask" and say == small.NEW_VALUE) or (status == "stopped" and self.field_question):
+                self.field_question = "cancelled"
+            elif status == "ask" and ((say or "").startswith(small.FIELD_QUESTION) or small.numeric_target(goal)):
+                self.field_question = "asked"
+            else:
+                self.field_question = ""
             self.name_question = ""
             if self.open and not self.guest:
                 if app_changed:

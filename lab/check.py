@@ -722,7 +722,14 @@ def tests(picked, tmp, once=False):
         for j in jobs: j.result()
     for test, code, text in again:
         second, seconds, more = run(test, tmp)
-        if second == 75: print(f"LOOK  {test}: other tests had the spare clipboard both times, so it was not tried", flush=True); continue
+        if second == 75:
+            if code == 75:
+                print(f"LOOK  {test}: other tests had the spare clipboard both times, so it was not tried", flush=True)
+            else:
+                bad.append(test)
+                say(False, test, seconds, f"   exit {code} on the first try, clipboard busy on retry")
+                print(failures(text), flush=True)
+            continue
         say(second == 0, test, seconds, "   at the second try. The first said:" if second == 0 else f"   exit {second}, twice"); print(failures(text if second == 0 else more), flush=True)
         if second: bad.append(test)
         elif CI: print(f"::warning title=Not steady::{test} passed only at the second try")

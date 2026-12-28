@@ -5,6 +5,33 @@ from fake import FakeScreen, FakeServices, row
 from test_pilot import DONE, SET, make
 
 
+@pytest.mark.parametrize("goal", ["Set Music volume to 24", "Put 24 in Music volume"])
+def test_an_old_amount_cannot_replace_a_fresh_number(goal):
+    s = FakeScreen([row(1, "field", "Music volume", "7")])
+    p, _ = make(s, [SET(1, "40"), DONE({"id": 1, "value": "40"})])
+    out = p.run(goal, talk=["user: Set volume to 40", "terp: Which volume?"])
+    assert not s.did and out.status == "ask"
+
+
+@pytest.mark.parametrize("values,allowed", [(("40", "20"), True), (("20", "40"), False)])
+def test_paired_numeric_values_stay_with_their_fields(values, allowed):
+    s = FakeScreen([row(1, "field", "Music volume", "7"), row(2, "field", "Voice volume", "8")])
+    services = FakeServices()
+    p, _ = make(s, [SET(1, values[0]), SET(2, values[1]), DONE({"id": 2, "value": values[1]})],
+                words=True, services=services)
+    out = p.run("Set Music volume to 40 and Voice volume to 20")
+    assert not services.did
+    assert out.status == ("done" if allowed else "ask")
+    assert [r.value for r in s.rows] == (["40", "20"] if allowed else ["7", "8"])
+
+
+def test_volume_in_a_title_is_text():
+    s = FakeScreen([row(1, "field", "Title", ""), row(2, "field", "Voice volume", "7")])
+    p, _ = make(s, [SET(1, "Volume 40"), DONE({"id": 1, "value": "Volume 40"})], words=True)
+    result = p.run("Set title to Volume 40")
+    assert result.status == "done" and s.did == ["set Title=Volume 40"]
+
+
 @pytest.mark.parametrize("labels,goal,chosen,allowed", [
     (["Music volume", "Voice volume"], "Set the volume to 40", 1, False),
     (["Voice volume", "Music volume"], "Set volume to 40", 1, False),
@@ -169,3 +196,32 @@ def test_volume_question_keeps_the_destination(reply, route):
         assert s.did == ["set Voice volume=40"] and not services.did
     else:
         assert result.status == "ask" and not services.did and not s.did
+
+
+@pytest.mark.parametrize("reply,chosen", [("Voice volume", 2), ("Music", 1), ("Voice volume", 1), ("system volume", None)])
+@pytest.mark.parametrize("stop", ["idle", "active"])
+def test_stop_cancels_a_volume_edit(reply, chosen, stop):
+    from types import SimpleNamespace
+    from terp.app import Assistant, Next
+
+    s = FakeScreen([row(1, "field", "Music volume", "7"), row(2, "field", "Voice volume", "8")])
+    services = FakeServices()
+    stale = SET(chosen, "40") if chosen else {"do": "pc", "act": "volume", "to": 40}
+    p, brain = make(s, [stale, DONE()], words=True, services=services)
+    q = p.run("Set the volume to 40")
+    assert q.status == "ask" and not s.did and not services.did
+    assistant = Assistant(SimpleNamespace(pilot=p, settings={}, services=None, voice=None, later=lambda fn: fn(), hush=lambda: None))
+    assistant.talk_ = ["user: Set the volume to 40", "terp: " + q.say]
+    if stop == "active":
+        assistant.job = Next("Voice volume")
+    assistant._stop()
+    talk = assistant.talk_
+    assert p.run(reply, quick=True, talk=talk) is None
+    result = p.run(reply, talk=talk)
+    assert not services.did and not s.did and result.status == "ask"
+    assert "cancelled" in result.say
+    brain.answers[:] = [[stale, DONE()]]
+    assert p.run(reply, talk=talk).status == "ask" and not s.did and not services.did
+    brain.answers[:] = [[SET(2, "25"), DONE({"id": 2, "value": "25"})]]
+    assert p.run("Set Voice volume to 25", talk=talk).status == "done"
+    assert s.did == ["set Voice volume=25"] and not services.did
