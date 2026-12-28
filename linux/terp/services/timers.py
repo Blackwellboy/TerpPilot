@@ -30,15 +30,18 @@ from pathlib import Path
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
+from .. import when
 from ..core import Trouble, cut, flat, folder, quote
 from .store import Store
 
 MOST, FAR, SNOOZE = 100, 366 * 86400, 10        # timers at once, seconds ahead, minutes
 LATE = 90                                       # seconds from which on it says when it was due
+SAYING = 15                                     # seconds: so long it may take to say "stop the alarm" and to understand it
 STALE = 600                                     # from here on it comes without the sound: nobody wants the alarm of this morning at noon
 DAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
 MONTHS = "January February March April May June July August September October November December".split()        # not the PC's own: the sentence around them is in English
 ANY = {"", "timer", "alarm", "reminder", "it", "that", "this", "true", "1", "one", "last", "countdown"}
+EACH = {"all": "", "everything": "", "timers": "", "alarms": "alarm", "reminders": "reminder", "all timers": "", "all alarms": "alarm", "all reminders": "reminder"}        # "timers" are all of them
 UNITS = {"min": "minute", "mins": "minute", "minutes": "minute", "hours": "hour", "hr": "hour", "hrs": "hour", "days": "day", "weeks": "week", "months": "month", "years": "year"}
 
 
@@ -414,20 +417,25 @@ class Timers:
     def cancel(self, which: Any) -> str:
         all_, want = self.all(), "" if which is True else named(which)
         want = re.sub(r"(?<=\S) (?:timer|alarm|reminder)$", "", want)
-        if want in ("all", "everything", "timers", "alarms", "reminders", "all timers", "all alarms", "all reminders"):
-            kind = {"alarms": "alarm", "all alarms": "alarm", "reminders": "reminder", "all reminders": "reminder"}.get(want)
-            hits = [t for t in all_ if not kind or self._is(t, kind)]
+        if quiet := self._silence(which, want, all_):
+            return quiet
+        if want in EACH:
+            hits = [t for t in all_ if not EACH[want] or self._is(t, EACH[want])]
             if not hits:
                 raise Trouble("there is no timer")
         else:
             hits = [t for t in all_ if t["what"] and named(t["what"]) == want]
             if not hits and want in ANY:
                 same = [t for t in all_ if self._is(t, want)]
+                if not same and len(all_) == 1 and ("alarm" in (want, all_[0]["kind"]) and want in ("timer", "alarm", "reminder") or want == "timer" and all_[0]["what"]):
+                    raise Trouble(f"there is no {want}, only the {all_[0]['kind']} " + (quote(all_[0]["what"]) if all_[0]["what"] else f"at {self.says(all_[0]['at'])}"))
                 hits = same if len(same) == 1 else all_ if len(all_) == 1 else []
                 if not hits and len(all_) > 1:
                     raise Trouble("there are several: " + ", ".join(self._name(t) for t in all_[:6]) + ". Say which one")
             if not hits and want:                       # "pasta" for "the pasta water"
-                hits = [t for t in all_ if set(want.split()) <= set(named(t["what"]).split())]
+                hits = self._called(which, want, all_)
+            if len(hits) > 1 and {t["what"] for t in hits} != {hits[0]["what"] or None}:
+                raise Trouble("there are several: " + ", ".join(self._name(t) for t in hits[:6]) + ". Say which one")
             if len(hits) > 1:
                 raise Trouble(f"there are {len(hits)} timers called {quote(cut(str(which), 40))}")
             if not hits:
@@ -438,6 +446,27 @@ class Timers:
         self.keep(lambda: self._change(lambda d: d["timers"].extend(t for t in old if t["id"] not in {x["id"] for x in d["timers"]})))
         return ""
 
+    def _silence(self, which: Any, want: str, all_: list[dict]) -> str:
+        """ "Stop the alarm" while it rings is about the sound the user hears: not about the one for tomorrow, nor another one that is still to come. Nothing if no such one rings."""
+        rings, left = self.bell.rings() if self.bell else [], []
+        of = lambda those, kind: [t for t in those if not kind or self._is(t, kind)]
+        if want in EACH:                        # here those that are still to come go as well
+            rings, left = of(rings, EACH[want]), of(all_, EACH[want])
+        elif want in ("timer", "alarm", "reminder"):
+            rings = of(rings, want) or ([] if of(all_, want) else rings)
+        elif want not in ANY:
+            rings = [t for t in self._called(which, want, rings + all_) if t in rings]
+        if rings:
+            self.bell.hush()
+        if left or not rings:
+            return ""
+        again = next((t for t in all_ if t.get("every") and t["id"] in {x["id"] for x in rings}), None)
+        return "It is quiet." + (f" It rings again at {self.says(again['at'])}." if again else "")
+
+    def _called(self, which: Any, want: str, those: list[dict]) -> list[dict]:
+        """By its name, by its time, or by a part of its name."""
+        return [t for t in those if t["what"] and named(t["what"]) == want] or self._timed(which, want, those) or [t for t in those if set(want.split()) <= set(named(t["what"]).split())]
+
     @staticmethod
     def _is(t: dict, kind: str) -> bool:
         """ "Remind me in ten minutes to call Ada" is kept as a timer, and the user calls it a reminder."""
@@ -445,6 +474,22 @@ class Timers:
 
     def _name(self, t: dict) -> str:
         return quote(t["what"]) if t["what"] else f"one that rings at {self.says(t['at'])}" if t.get("wall") else f"one with {lasting(t['at'] - self.clock.now())} left"
+
+    def _timed(self, which: Any, want: str, all_: list[dict]) -> list[dict]:
+        """ "My 7 am alarm", "the morning alarm", "the ten minute timer": by when it rings, or by how long it was set for."""
+        if kind := re.search(r"^(?:timer|alarm|reminder)\b|\b(?:timer|alarm|reminder)$", named(which)):      # "my 7 am alarm" is no reminder at seven
+            all_ = [t for t in all_ if (kind[0] == "alarm") == (t["kind"] == "alarm")]
+        want = re.sub(r"^(?:timer|alarm|reminder) (?=at )", "", want)          # a brain may write it like that
+        if want in when.PARTS:
+            return [t for t in all_ if self.local(t["at"]).hour in when.PARTS[want]]
+        want = re.sub(r"\b([ap]) m\b", r"\1m", re.sub(r"(?<=\d)(am|pm)\b", r" \1", want))
+        if long := when.seconds(want):
+            return [t for t in all_ if not t.get("wall") and round(t["every"]["n"] * 60 if t.get("every") else t["at"] - t["made"]) == round(long)]
+        if not (m := when.TIME.fullmatch(want)) or not (got := when.of_time(m)):
+            return []
+        h, mi, part, sure = got
+        hours = {h} if sure else {h % 12 + 12 * (part not in ("am", "in the morning", "this morning"))} if part else {h % 12, h % 12 + 12}
+        return [t for t in all_ if (d := self.local(t["at"])).minute == mi and d.hour in hours]
 
     def remove(self, id: str) -> None:
         self._change(lambda d: d.update(timers=[t for t in d["timers"] if t["id"] != id]))
@@ -670,20 +715,27 @@ class Bell:
 
     def __init__(self, sound: Callable[[], bool] = lambda: True):
         self.sound = sound                      # does the user want to hear it?
-        self._ringing: set[threading.Event] = set()
+        self._ringing: dict[threading.Event, tuple[dict, float]] = {}          # what rings, and until when it counts
         self.trouble = ""
 
     def ring(self, r: Rung, snooze: Callable[[], Any] | None = None, wait: float = 0) -> None:
         """Shows it and plays it. `wait`: how many seconds this may stay to hear about a press on Snooze. 0: a thread does."""
         quiet = threading.Event()
-        self._ringing.add(quiet)
+        for old, (_, end) in list(self._ringing.items()):
+            if end < time.monotonic():
+                self._ringing.pop(old, None)
+        self._ringing[quiet] = r.timer, math.inf
         t = threading.Thread(target=self.show, args=(r, snooze, quiet, wait or 1800), name="notification", daemon=True)
         t.start()
         if self.sound() and not r.quiet:
             self.play(r.timer["kind"], quiet)
+        self._ringing[quiet] = r.timer, time.monotonic() + SAYING
         if wait:
             t.join(wait)
-        self._ringing.discard(quiet)
+
+    def rings(self) -> list[dict]:
+        """The timers that can be heard, or could be when the user began to say "stop the alarm"."""
+        return [t for quiet, (t, end) in list(self._ringing.items()) if not quiet.is_set() and time.monotonic() < end]
 
     def hush(self) -> None:
         for quiet in list(self._ringing):

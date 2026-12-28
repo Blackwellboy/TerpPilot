@@ -813,6 +813,7 @@ def _keys(said: str) -> list[dict] | None:
 # ---- timers ----
 
 _CANCEL = re.compile(r"(?:cancel|stop|delete|remove|clear|kill|turn off|end|drop|forget)(?: (?:the|my|that|this))?(?: (.+?))? (timer|alarm|reminder)(?: (?:for|to|about) (?:the |my )?(.+))?|(?:cancel|stop|delete|remove|clear|turn off) (?:all|all of|every one of)(?: (?:the|my))? (timers|alarms|reminders)")
+_BY_DAY = re.compile(rf"(?:(?:this|the|next|first|second|third|other|early|late|earlier|later|daily|weekday|weekend|{'|'.join(when.PARTS)}|today|tonight|tomorrow|{'|'.join(when.DAYS)})(?:'?s)?(?: |$))+")
 _SNOOZE = re.compile(rf"snooze(?: (?:it|that|this|the (?:alarm|timer|reminder)))?(?: for {SPANS})?")
 _LEFT = re.compile(r"how (?:long|much time|much)(?: longer)?(?: is| do i have| have i got|'s)?(?: left| remaining)?(?: (?:on|for|in) (?:the |my )?(?:\w+ )?timers?)|(?:what|which) (?:timers?|alarms?|reminders?) (?:do i have|are (?:there|running|set|on))|(?:show|list|read)(?: me)? (?:the |my |all )*(?:timers|alarms|reminders)|(?:when does|when will) (?:the|my) timer (?:go off|end|ring)|"
                    r"how (?:long|much time|much longer) (?:is|do i have|have i got|(?:is )?there) left|how much time (?:left|remains|is remaining|is there left)|how many minutes (?:are|do i have|have i got) left|time left")
@@ -833,7 +834,11 @@ def _timer(said: str, text: str, now: dt.datetime, full: bool) -> dict | None:
             return None
         if m[1] and m[3]:
             return None
-        return dict(do="timer", cancel=spell(name) if name else m[2])
+        if _BY_DAY.fullmatch(name) and name not in when.PARTS:
+            return None                         # "tomorrow's alarm": nobody calls one that, and the brain sees which it is
+        if name in when.PARTS or name and (when.TIME.match(name) or when.seconds(name)):         # "my 7 am alarm" is no reminder at seven
+            return dict(do="timer", cancel=f"{spell(name)} {m[2]}")
+        return dict(do="timer", cancel=spell(name) if name and name != "last" else m[2])
     if got := when.clock(said):
         return dict(do="timer", seconds=got[0], **({"for": spell(got[1])} if got[1] else {}))
     if got := when.asked(said, now, full):

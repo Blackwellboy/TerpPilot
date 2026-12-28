@@ -30,7 +30,8 @@ the first part that gives None goes with all the rest to the brain (tell it what
     {"do":"timer","seconds":600,"for":"pasta"}                       a countdown. "for" can be missing; "to call mom" keeps its "to"
     {"do":"timer","at":"06:30","on":"2026-12-26","seconds":n,"alarm":true,"for":"..."}   once, at a clock time (local). "seconds" is how far away that is now. No "alarm": a reminder
     {"do":"timer","at":"09:00","days":[0,1,2,3,4],"for":"..."}       comes back; 0 is Monday      {"do":"timer","every":30,"for":"..."}  every so many minutes
-    {"do":"timer","cancel":"pasta"}   "timer", "alarm", "reminder": the only one there is. "all timers", "all alarms", "all reminders"      {"do":"timer","snooze":10}      {"do":"timer","list":true}  how long is left
+    {"do":"timer","cancel":"pasta"}   by its name, by when it rings or how long it was set for ("7 am alarm", "morning alarm", "ten minute timer"). "timer", "alarm", "reminder": the only one there is, if it can be called that. "all timers", "all alarms", "all reminders". While that one rings, it only goes quiet
+    {"do":"timer","snooze":10}      {"do":"timer","list":true}  how long is left
     {"do":"remember","note":"..."}  {"do":"forget","note":"..."}  {"do":"routine","name":"stream mode","goals":[...]}
     {"do":"private","name":"Chase","sure":true}  {"do":"private","list":true}  {"do":"private","name":..,"off":true,"sure":..}   not sure: only if desktop.has(name), as on the Mac
 ### Steps that only a reflex makes: the pilot does these itself

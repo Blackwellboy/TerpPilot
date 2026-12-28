@@ -2619,7 +2619,7 @@ class Pilot:
 
     def _serve(self, step: Step) -> None:
         self._check()
-        t = time.monotonic()
+        t, back = time.monotonic(), ""
         if step.act == "watch":
             return self._watch(step)
         if step.act == "undo":
@@ -2633,7 +2633,7 @@ class Pilot:
                 self.heard.add(back)
         self.ran.append(step)
         self.served += 1
-        self._note(told(step), t)
+        self._note("Made it quiet" if back and step.act == "timer" and step.get("cancel") else told(step), t)
 
     # ---- the planner ----
 

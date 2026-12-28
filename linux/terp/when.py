@@ -97,6 +97,7 @@ def clock(said: str) -> tuple[int, str] | None:
 
 DAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
 MONTHS = "january february march april may june july august september october november december".split()
+PARTS = dict(morning=range(4, 12), afternoon=range(12, 18), evening=range(17, 24), night=(20, 21, 22, 23, 0, 1, 2, 3))
 SOME = dict(daily=[0, 1, 2, 3, 4, 5, 6], weekdays=[0, 1, 2, 3, 4], weekends=[5, 6])
 
 UNITS = {w: n for n, w in enumerate("first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth".split(), 1)}

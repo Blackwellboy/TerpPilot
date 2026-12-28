@@ -298,6 +298,33 @@ def test_months(timers, clock):
     assert got == ["2027-02-28", "2027-03-31", "2027-04-30", "2027-05-31"]
 
 
+def test_cancel_by_the_time_or_the_length(timers):
+    for step in (dict(at="07:00", alarm=True), dict(at="09:30", alarm=True), dict(at="21:00", alarm=True), dict(minutes=10), dict(minutes=25), {"at": "12:00", "for": "to call 7 people"}):
+        timers.set(Step(**step))
+    at, all_ = lambda: sorted(timers.local(t["at"]).strftime("%H:%M") for t in timers.all()), ["07:00", "09:30", "10:10", "10:25", "12:00", "21:00"]
+    for want, gone in (("7 am", "07:00"), ("7", "07:00"), ("7 o'clock", "07:00"), ("the 7:00 alarm", "07:00"), ("alarm at 07:00", "07:00"), ("07:00", "07:00"), ("seven a.m.", "07:00"), ("half past nine", "09:30"), ("9:30", "09:30"), ("9 pm", "21:00"),
+                       ("nine", "21:00"), ("9 in the evening", "21:00"), ("noon", "12:00"), ("evening alarm", "21:00"), ("10 minute", "10:10"), ("the ten minute timer", "10:10"), ("25 minutes", "10:25")):
+        timers.cancel(want)
+        assert at() == [x for x in all_ if x != gone], want
+        timers.backs[-1]()                          # and back again
+    for want in ("7 pm", "8", "9 am", "30 minute", "7 minute", "19:00"):
+        with pytest.raises(Trouble, match="no timer called"):
+            timers.cancel(want)
+    for want in ("7 am reminder", "7 am timer", "noon alarm", "10 minute alarm"):         # there is something at that time, but no such thing
+        with pytest.raises(Trouble, match="no timer called"):
+            timers.cancel(want)
+    timers.set(Step(at="19:00", alarm=True))
+    with pytest.raises(Trouble, match="several: one that rings at 19:00, one that rings at 07:00 tomorrow"):
+        timers.cancel("7")
+    timers.cancel("7 pm")
+    assert at() == all_
+    with pytest.raises(Trouble, match="several: one that rings at 07:00 tomorrow, one that rings at 09:30 tomorrow"):
+        timers.cancel("morning alarm")
+    timers.set(Step(at="19:00", alarm=True, **{"for": "morning"}))         # this one is called that
+    timers.cancel("morning alarm")
+    assert at() == all_
+
+
 def test_cancel_reminders(timers):
     for w in ("to call Ada", "to water the plants", "pasta"):
         timers.set({"minutes": 5, "for": w})
@@ -324,6 +351,21 @@ def test_cancel(timers):
     timers.cancel("all")
     timers.backs[-1]()
     assert len(timers.all()) == 3
+
+
+def test_the_only_one_left_is_not_cancelled_for_another_kind(timers):
+    alarm, call, laundry, five = dict(at="07:00", every="day", alarm=True), {"at": "12:00", "for": "to call Ada"}, {"at": "12:00", "for": "laundry"}, dict(at="17:00")
+    for step, want, left in ((alarm, "timer", "the alarm at 07:00 tomorrow"), (alarm, "the reminder", "the alarm at 07:00 tomorrow"), (call, "alarm", 'the reminder "to call Ada"'), (call, "timer", 'the reminder "to call Ada"'),
+                             (laundry, "timer", 'the reminder "laundry"'), (dict(minutes=5), "alarm", "the timer at 10:05")):
+        timers.set(Step(**step))
+        with pytest.raises(Trouble, match=f"there is no {want.split()[-1]}, only {left}"):
+            timers.cancel(want)
+        assert len(timers.all()) == 1
+        timers.cancel("all")
+    for step, want in ((alarm, "alarm"), (alarm, "it"), (alarm, ""), (call, "reminder"), (five, "timer"), (five, "reminder"), ({"minutes": 5, "for": "laundry"}, "reminder")):
+        timers.set(Step(**step))
+        timers.cancel(want)
+        assert timers.all() == [], (step, want)
 
 
 def test_snooze(timers, clock):
@@ -412,6 +454,63 @@ def test_a_service_for_after_a_restart(made):
     t.cancel("all")
     t.close()
     assert not file.exists() and not link.is_symlink()
+
+
+def test_an_alarm_that_rings_is_silenced_and_nothing_else_is_cancelled(made, clock):
+    t = made()
+    t.bell = bell = T.Bell(lambda: True)
+    bell.show, heard = lambda *_: True, []
+
+    def rings(*sets):
+        """Set them, and let the first one ring until somebody stops it."""
+        bell.hush()
+        if t.all():
+            t.cancel("all")
+        begun, over = threading.Event(), threading.Event()
+        bell.play = lambda kind, quiet: (begun.set(), heard.append(quiet.wait(5)), over.set())
+        clock.go(hours=12)                          # it is evening
+        for s in sets:
+            t.set(Step(**s))
+        clock.go(seconds=t.all()[0]["at"] - clock.now() + 1)
+        for r in t.due():
+            threading.Thread(target=bell.ring, args=(r,), daemon=True).start()
+            assert begun.wait(5)
+        return over
+    daily, early, late = dict(at="07:00", every="day", alarm=True), dict(at="07:00", alarm=True), dict(at="07:30", alarm=True)
+    pills, noon = {"at": "07:00", "every": "day", "for": "to take my pills"}, {"at": "12:00", "for": "to call Ada"}
+    for sets, want, said, left in (
+            ([daily], "alarm", "It is quiet. It rings again at 07:00 tomorrow.", 1), ([daily], "7 am", "It is quiet. It rings again at 07:00 tomorrow.", 1),
+            ([early, late], "alarm", "It is quiet.", 1), ([early], "alarm", "It is quiet.", 0), ([early, noon], "it", "It is quiet.", 1), ([early, noon], "timer", "It is quiet.", 1),
+            ([pills], "pills", "It is quiet. It rings again at 07:00 tomorrow.", 1), ([pills], "morning reminder", "It is quiet. It rings again at 07:00 tomorrow.", 1), ([pills, late], "the reminder", "It is quiet. It rings again at 07:00 tomorrow.", 2),
+            ([early], "all alarms", "It is quiet.", 0), ([early, noon], "all alarms", "It is quiet.", 1), ([early, late], "all", "", 0)):
+        over = rings(*sets)
+        assert (t.cancel(want), len(t.all())) == (said, left), (sets, want)
+        assert over.wait(5) and heard.pop() and not heard, (sets, want)
+    over = rings(early, noon)                       # another one, by its name or its kind, is still that one
+    assert t.cancel("call Ada") == "" and not t.all() and not over.is_set()
+    for sets, want in (((early, noon), "reminder"), ((early, noon), "all reminders"), ((early, dict(at="19:00", alarm=True)), "7 pm alarm")):
+        over = rings(*sets)
+        assert t.cancel(want) == "" and not t.all() and not over.is_set(), want
+    bell.hush()
+    assert over.wait(5)
+    rings(daily)
+    t.cancel("alarm")
+    assert t.cancel("alarm") == "" and not t.all()  # it is quiet now, so this one is the next one
+
+
+def test_the_sound_may_end_while_the_user_says_stop_the_alarm(made, clock, monkeypatch):
+    t = made()
+    t.bell = bell = T.Bell(lambda: True)
+    bell.show = bell.play = lambda *_: True         # its minute is over
+    for saying, said, left in ((T.SAYING, "It is quiet. It rings again at 07:00 tomorrow.", 1), (-1, "", 0)):
+        monkeypatch.setattr(T, "SAYING", saying)
+        t.set(Step(at="07:00", every="day", alarm=True))
+        clock.go(seconds=t.all()[0]["at"] - clock.now() + 1)
+        [bell.ring(r) for r in t.due()]
+        assert (t.cancel("alarm"), len(t.all())) == (said, left)
+        if left:
+            t.cancel("alarm")
+        assert not t.all()
 
 
 def test_it_rings_by_itself(tmp_path):
