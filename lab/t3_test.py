@@ -1026,6 +1026,16 @@ def places():
     finally: privacy.names.hides = real
 
 
+def sharp():
+    """"C#" is only "c" once its sign is gone, and that can be another thread, or none."""
+    was = [t["title"] for t in W.threads[:2]]
+    for titles, name, want in ((("C", "C#"), "C#", "b2"), (("C# parser", "Menu"), "C# parser", "a1"), (("C++", "C#"), "C#", "b2"), (("F# notes", "C# notes"), "C# notes", "b2")):
+        for t, title in zip(W.threads, titles): t["title"] = title
+        a, h, g, opened, shown = made(at="d4"); got = says(lambda: a.serve(quick(a, f"open the {name} thread", g) or dict(act="go", to=f"the {name} thread in T3 Code"), g))        # what the model gives for it
+        check(f"open the {name} thread, among {titles[0]} and {titles[1]}", shown == [want] and got is None, (shown, got))
+    for t, title in zip(W.threads, was): t["title"] = title
+
+
 def there():
     """"Go there": to the thread that was just spoken of, and only then."""
     a, h, g, opened, shown = made(); s = lambda text: a.serve(quick(a, text, g), g)
@@ -1381,5 +1391,5 @@ if __name__ == "__main__":
     receipt_turns()
     question_receipts()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Server); PORT = server.server_address[1]; threading.Thread(target=server.serve_forever, daemon=True).start(); home(PORT)
-    thread_coverage(); claude_registry(); codex_pages(); watch_access(); watch_requests(); watch_simultaneous(); provider_and_receipts(); custom_providers(); launch_preflight(); bound_references(); connection(); places(); there(); stands(); sends(); meanwhile(); by_name(); last_hour(); whole_titles(); full_names()
+    thread_coverage(); claude_registry(); codex_pages(); watch_access(); watch_requests(); watch_simultaneous(); provider_and_receipts(); custom_providers(); launch_preflight(); bound_references(); connection(); places(); sharp(); there(); stands(); sends(); meanwhile(); by_name(); last_hour(); whole_titles(); full_names()
     print("t3: " + (f"{len(BAD)} bad: {BAD}" if BAD else "all good") + f", after {time.time() - START:.0f} s"); sys.stdout.flush(); os._exit(bool(BAD))

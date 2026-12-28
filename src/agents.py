@@ -4438,7 +4438,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
     def leads(self, text, window):
         """"Go to the login thread": only for a thread that is there, and only when it can be nothing else. A page or a mail can be called a thread too."""
         rows, raw = [r for a in self.known if a["app"] == "t3" for r in a["rows"]], reflex.smooth(str(getattr(self.host, "asked", "") or text)).lower()
-        if not rows or reflex.ONLINE.search(raw):               # "open the login page in Chrome" gets here without its end
+        if not rows or reflex.ONLINE.search(raw) or SIGNED.search(raw):         # "open the login page in Chrome" gets here without its end, and "the C# thread" as "the c thread"
             return None
         if self.t3s(window) and LAST.fullmatch(text):
             return dict(act="go", to="the other thread in T3 Code")
