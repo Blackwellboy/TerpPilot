@@ -119,9 +119,10 @@ def says():
 # ---- the whole way ---------------------------------------------------------------
 class Browser:
     """A browser that is only played: it closes what its close button is pressed for, says what page is in front, and has a stack of closed tabs."""
-    app, vivaldi, asks, tap_ok = "chrome.exe", False, "", True
+    vivaldi, asks, tap_ok = False, "", True
 
-    def __init__(self, *some, window=1):
+    def __init__(self, *some, window=1, app="chrome.exe"):
+        self.app = app
         self.at, self.tabs_, self.closed, self.did, self.dialog, self.other, self.late = dict(window_id=window), [], [], [], None, None, 0
         for n, (name, url, *more) in enumerate(some, 10 * window):
             self.tabs_.append(dict(id=n, name=name, url=url, guards="guards" in more, on="on" in more, tight="tight" in more))
@@ -174,7 +175,7 @@ class Session:
         def halt(): self.halted -= 1; (_ for _ in ()).throw(pilot.Halt()) if self.halted == 0 else None
         self.terppilot = self.L = Fake(check=halt, waited=0, report="", past=undo.Past(), goal="", steps=[], served=0)
         self.L.take_back = lambda step, w: pilot.TerpPilot.take_back(self.L, step, w)
-        self.desktop = Fake(windows=lambda: [dict(app_name="chrome.exe", window_id=h) for h in all_] + [dict(app_name="notepad.exe", window_id=77)], at=lambda x: all_[x["window_id"]])
+        self.desktop = Fake(windows=lambda: [dict(app_name=b.app, window_id=h) for h, b in all_.items()] + [dict(app_name="notepad.exe", window_id=77)], at=lambda x: all_[x["window_id"]])
         self.L.past.begin(); self.K = tk.Tabkeeper(self)
 
     def approve(self, what, chosen="", many=()):
@@ -289,6 +290,20 @@ def way():
     a, b = two(); s = Session(a, b); r = s.say("close the youtube tabs in all windows"); check("all windows, when he says so", a.names == ["Notes"] and b.names == ["Plain"] and len(s.asked) == 1 and len(s.asked[0][1]) == 2, (r, s.asked)); r = s.say("how many tabs are open in all windows"); check("how many in all of them", r == "2 tabs are open in 2 windows.", r)
     a, b = Browser(("One - YouTube", "1"), ("Notes", "2", "on")), Browser(("YouTube changes its rules - News", "3"), ("Plain", "4", "on"), window=2); s = Session(a, b); r = s.say("close the youtube tabs in all windows"); check("a mention in another window is not that site", a.names == ["Notes"] and len(b.tabs_) == 2, (r, s.asked))
     r = Session(Browser(("YouTube changes its rules - News", "3"), ("Plain", "4", "on"))).say("how many youtube tabs do I have open"); check("nor is it counted as one", r == "1 tab in this window has YouTube in the title: YouTube changes its rules - News.", r)
+    # Edge and Chrome side by side: the one he names is the one that is meant
+    def both(front):
+        edge, more, chrome = Browser(("Jade", "1", "on"), window=1, app="msedge.exe"), Browser(("Opal", "2"), ("Beryl", "3", "on"), window=2, app="msedge.exe"), Browser(("Iris - YouTube", "4"), ("Rose", "5", "on"), ("Lilac", "6"), window=3)
+        return Session(*((edge, more, chrome) if front == "edge" else (chrome, edge, more))), edge, more, chrome
+    for front, said, want in (("edge", "list my tabs across all Edge windows", "3 tabs are open in 2 Edge windows: Jade; Opal; Beryl."), ("edge", "list my tabs across all Chrome windows", "3 tabs are open in Chrome: Iris - YouTube; Rose; Lilac."), ("edge", "how many Chrome tabs are open", "3 tabs are open in Chrome."),
+                              ("chrome", "count my Edge tabs", "3 tabs are open in 2 Edge windows."), ("chrome", "how many Chrome tabs are open", "3 tabs are open in this window."), ("edge", "count my Edge tabs", "1 tab is open in this window."), ("chrome", "how many YouTube tabs are open in all Edge windows", "No YouTube tab is open in 2 Edge windows."),
+                              ("edge", "how many tabs are open in all windows", "6 tabs are open in 3 windows."), ("chrome", "how many tabs are open in all browser windows", "6 tabs are open in 3 windows.")):
+        r = both(front)[0].say(said); check(f"with {front} in front: {said}", r == want, r)
+    s, _, _, chrome = both("edge"); r = s.say("close the YouTube tabs in all Edge windows"); check("a tab in Chrome is not closed for the ones in Edge", isinstance(r, pilot.Unsure) and len(chrome.tabs_) == 3 and not s.asked, (repr(r), chrome.names))
+    s, edge, _, chrome = both("edge"); r = s.say("close the YouTube tabs in all Chrome windows"); check("and it goes when he says Chrome, with Edge in front", r == "Closed it: Iris - YouTube." and chrome.names == ["Rose", "Lilac"] and edge.names == ["Jade"], (r, chrome.names))
+    for said in ("close all Chrome tabs except this one", "close all the other Chrome tabs", "close duplicate Chrome tabs", "how many Edge tabs are open in all Chrome windows"):
+        s, *all_ = both("edge"); r = s.say(said); check(f"left to the planner while Edge is in front: {said}", r == "to the planner" and sum(len(b.tabs_) for b in all_) == 6, r)
+    s = Session(Browser(("Jade", "1", "on"), app="msedge.exe")); r = s.say("list my Chrome tabs"); check("no window of that browser is open", r == "No Chrome window is open.", r)
+    r = s.say("close the YouTube tabs in all Chrome windows"); check("  and nothing is closed then", isinstance(r, tk.Trouble) and "no window of that browser" in str(r), repr(r))
     # he goes somewhere else in the middle of it
     b = Browser(*[(f"{x} - YouTube", x) for x in "ABCD"], ("Notes", "n", "on")); s = Session(b); real = b.tap; b.tap = lambda x, y: (real(x, y), len(b.tabs_) == 4 and b.show(12)); r = s.say("close the youtube tabs"); check("a tab he goes to while the others close stays", b.names == ["C - YouTube", "Notes"] and "C - YouTube, you are looking at it now" in r, (r, b.names))
     b = Browser(("Doc", "https://d.test/a", "on"), ("Doc", "https://d.test/b"), ("Doc", "https://d.test/c")); s = Session(b); click, n = b.click, []; b.click = lambda r: (click(r), n.append(1), len(n) == 2 and b.show(10)); r = s.say("close duplicate tabs"); check("he goes to another tab while their addresses are read: it is not taken for that one's", len(b.tabs_) == 3, (r, s.asked))

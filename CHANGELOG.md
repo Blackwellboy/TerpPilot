@@ -185,6 +185,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 - A time that it understands only halfway, such as "in two business days at nine", goes to the model whole. And your day, a calendar entry or the weather says so when a part could not be read.
 - Calendars: "this one and all that follow", moved in Outlook, stands on its new days, and rules for the last week of December, every hour or a time zone of their own are read right.
 - **"Back up my documents" starts the plan for just that,** not one that holds more. "Check my documents backup" compares every copy with its original, and an update stops when you have changed one of its files meanwhile.
+- **"Close the YouTube tabs in all Edge windows" leaves Chrome alone.** The tabs of both browsers were counted, listed and closed.
 - "You do the rest" writes a birthday of 85 as 1985, and a price of .75 stays .75.
 - "Start recording" tells you when the recording is paused, and "unmute my mic" opens every microphone it had muted in OBS.
 - Captions stop at once and follow the meeting instead of a video beside it. A tutorial leaves alone another video that you open in its tab.
