@@ -867,6 +867,20 @@ def test_parts(text, n):
     assert len(reflex.parts(text)) == n
 
 
+@pytest.mark.parametrize("want", [
+    ["search for 'Stay! Read On'", "explain the title"], ["search for ‘Stay! Read On’", "explain the title"], ['search for "Stay! Read On"', "explain the title"], ["search for 'keep calm and scroll down'", "scroll up"], ["search for 'keep calm and scroll down' on youtube", "scroll up"], ["search for 'cats'", "refresh"], ["refresh", "search for 'Stay! Read On'", "explain the title"],
+    ["scroll up", "search for give and take examples", "explain the results"], ["refresh", "search for stop and go traffic"], ["refresh", "search for stop and go traffic", "refresh"], ["refresh", "search for cats", "open the first one"],
+    ["search for dogs' toys", "open the girls' page"], ["open 'Stay", "Play'", "scroll up"]])
+def test_what_is_looked_for_stays_whole(want):
+    joined = want[0] + "".join((" and " if p.startswith(("Play", "open the")) else " then ") + p for p in want[1:])
+    assert reflex.parts(joined) == want
+
+
+def test_a_search_in_single_quotation_marks():
+    assert short(do("search for 'keep calm and scroll down'", "web")) == "search 5 keep calm and scroll down" and short(do("Search for 'Stay! Read On'. Refresh.", "web")) == "search 5 Stay! Read On | reload"
+    assert do("search for 'keep calm and scroll down' and mute it", "web") is None
+
+
 def test_plain():
     assert reflex.plain("Two things. One, mute the music") == "mute the music" and reflex.plain("open two things") == "open two things" and reflex.plain("Hey Terp, could you please go back now, thanks") == "go back" and reflex.plain("") == ""
 

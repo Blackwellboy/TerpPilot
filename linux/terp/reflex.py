@@ -512,11 +512,14 @@ def parts(text: str) -> list[str]:
     if (other := _foreign_parts(text)):
         return other
     out, at, hunting = [], 0, bool(_HUNT.match(said))
-    quoted = [m.span() for m in _QUOTED.finditer(text)]     # what stands in quotation marks is not taken apart
+    quoted, sought = ([m.span() for m in rule.finditer(text)] for rule in (_QUOTED, _SEARCH_LITERAL))      # what stands in quotation marks is not taken apart, and in a search single ones count too
     # "Open Discord. Click general." The first has to be a command: "my sister moves on Monday. Write her a card" is one request.
     ends = list(_SENTENCE.finditer(text)) if _FIRM.match(said) else []
     for m in sorted([*_THEN.finditer(text), *ends], key=lambda m: m.start()):
-        if m.start() <= at or any(a < m.start() < b for a, b in quoted) or hunting and not out and m[1].lower() not in _AFTER_SEARCH:
+        if m.start() <= at or any(a < m.start() < b for a, b in (sought if hunting else quoted)):
+            continue
+        # "Search for give and take examples": a bare "and" can belong to what is looked for. So can "then" in the first search, unless that ended with a quotation mark
+        if hunting and m[1].lower() not in _AFTER_SEARCH and (m[0].strip(" ,.;").lower() == "and" or not out and all(m.start() != b for _, b in sought)):
             continue
         out.append(text[at:m.start()])
         at = m.end()
