@@ -148,6 +148,12 @@ TESTS.append("users_dictate_test.py")
 TESTS.append("privately_test.py")
 TESTS.append("redpendeep_test.py")
 TESTS.append("configure_test.py")
+TESTS += [
+    "agenda_store_test.py", "call_startup_test.py", "captions_stop_test.py",
+    "decimal_test.py", "effort_test.py", "forget_retry_test.py",
+    "habitlocks_test.py", "memory_lock_test.py", "obs_restore_test.py",
+    "obs_window_test.py", "skill_forget_test.py",
+]
 PRIVATE = {"a path on somebody's PC": r"(?<![A-Za-z\\])[ABD-Zabd-z]:[\\/]{1,2}(?=\w)(?!folder)|(?i:[\\/]Users[\\/]+(?!Public\b|you\b|name\b)\w)|(?<![A-Za-z])/home/\w|/mnt/\w",
            "a key": r"sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}|AIza[\w-]{30,}|hf_[A-Za-z0-9]{20,}|eyJ[\w-]{15,}\.[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE",
            "somebody's e-mail address": r"[\w.+-]+@(?!example\.|x\.com|users\.noreply|onlyterp\.github\.io\b|[\w.-]+\.(?:example|test|invalid)\b)[\w-]+\.[a-z]{2,}"}

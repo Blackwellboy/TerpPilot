@@ -43,7 +43,6 @@ for c in tree.body:
     if isinstance(c, ast.ClassDef) and c.name in methods:
         c.body = [x for x in c.body if getattr(x, 'name', None) in methods[c.name]]
         assert len(c.body) == len(methods[c.name]), (c.name, [x.name for x in c.body])
-exec(compile(tree, 'src/app.py', 'exec'))
 
 WSMsgType = NS(BINARY='bytes', TEXT='json')
 native = NS(locked=off)
@@ -107,6 +106,17 @@ class Delayed:
         workers.append(self.task)
 threading = NS(Thread=Delayed, Lock=real_threads.Lock, RLock=real_threads.RLock, Event=real_threads.Event)
 
+# Keep the extracted classes together so their method lookups see the same fakes.
+app = dict(asyncio=asyncio, collections=collections, functools=functools, json=json,
+           queue=queue, re=re, threading=threading, time=time, tongue=tongue, words=words,
+           Voice=Voice, Head=Head, WSMsgType=WSMsgType, VOICES=VOICES, native=native,
+           parts=parts, access=access, silent=silent, plainly=plainly, accounts=accounts,
+           helps=helps, spare_voice=spare_voice, spare=spare, sent=sent, meter=meter,
+           door=door, dictate=dictate, held=held, glide=glide, extras=extras, outside=outside,
+           begun=begun, horizon=horizon, privacy=privacy)
+exec(compile(tree, 'src/app.py', 'exec'), app)
+Errand, Session, Server = app['Errand'], app['Session'], app['Server']
+
 class Channel:
 
     def __init__(self):
@@ -139,10 +149,10 @@ class Channel:
         await asyncio.sleep(0)
 
 async def case(kind):
-    global web, s, workers, dispatched, resolved
+    global s, workers, dispatched, resolved
     workers, dispatched = ([], [])
     ws = Channel()
-    web = NS(WebSocketResponse=lambda **kw: ws)
+    app['web'] = NS(WebSocketResponse=lambda **kw: ws)
     s = Session()
     loop = asyncio.get_running_loop()
     entered, resolved = (asyncio.Event(), asyncio.Event())

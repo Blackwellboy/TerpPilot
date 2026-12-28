@@ -179,11 +179,11 @@ chosen("a Home window cannot stand for the Work shortcut", only, only, before=[u
 chosen("the matching Work window still comes forward", only, only, before=[up], after=[up], args=lambda pid: work, expected=([], [4]))
 chosen("no profile information is not proof", only, only, expected=(started, []))
 chosen("a new Home window cannot prove Work opened", only, only, args=lambda pid: home, expected=(started, []))
-quoted = [exe("Atlas", a["launch_path"], '--user-data-dir="D:\\Test Data" --profile "Work Two"')]
+quoted = [exe("Atlas", a["launch_path"], '--user-data-dir="C:\\Test Data" --profile "Work Two"')]
 chosen("quoted profile and user directory both count", quoted, quoted, before=[up], after=[up],
-       args=lambda pid: [a["launch_path"], "--user-data-dir", r"D:\Test Data", "--profile=Work Two"], expected=([], [4]))
+       args=lambda pid: [a["launch_path"], "--user-data-dir", r"C:\Test Data", "--profile=Work Two"], expected=([], [4]))
 chosen("a different data directory is another profile", quoted, quoted, before=[up], after=[up],
-       args=lambda pid: [a["launch_path"], "--user-data-dir", r"D:\Other", "--profile=Work Two"], expected=([quoted[0]["launch_path"]], []))
+       args=lambda pid: [a["launch_path"], "--user-data-dir", r"C:\Other", "--profile=Work Two"], expected=([quoted[0]["launch_path"]], []))
 flagged = [exe("Atlas", a["launch_path"], "--disable-restart")]
 chosen("other launcher flags don't require profile evidence", flagged, flagged, before=[up], after=[up], expected=([], [4]))
 chosen("a unique short name can still bind", [dict(a, name="Atlas Studio")], [dict(a, name="Atlas Studio")], expected=same)

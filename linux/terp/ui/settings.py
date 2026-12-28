@@ -549,7 +549,7 @@ class Window:
 
         def sign(*_):
             t.set_text("Finish in your browser. I am waiting.")
-            self._do("sign_in", lambda no: tell(no) if no else self.draw(True), b, brain=k)
+            self._do("sign_in", lambda no: t.set_text(no) if no else self.draw(True), b, brain=k)
         b.connect("clicked", sign)
         box.sign_in = hbox(t, b, grow=t)
         box.pack_start(box.sign_in, False, False, 0)

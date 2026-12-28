@@ -18,6 +18,31 @@ from terp.ui import bar, look          # noqa: E402
 SCREEN = (0, 0, 1920, 1080)
 
 
+def test_sign_in_failure_is_shown_and_can_be_retried(monkeypatch):
+    from unittest.mock import Mock
+    from terp.ui import settings
+
+    button, status = Mock(), Mock()
+    monkeypatch.setattr(settings, "button", Mock(return_value=button))
+    monkeypatch.setattr(settings, "label", Mock(return_value=status))
+    monkeypatch.setattr(settings, "hbox", Mock())
+    window = settings.Window.__new__(settings.Window)
+    window.turn, window.host, window.draw = 1, Mock(), Mock()
+    window._sign_in(Mock(), "chatgpt")
+    event, click = button.connect.call_args.args
+    assert event == "clicked"
+    click()
+    action, done = window.host.do.call_args.args
+    assert action == "sign_in" and window.host.do.call_args.kwargs == {"brain": "chatgpt"}
+    done("Sign-in cancelled.")
+    status.set_text.assert_called_with("Sign-in cancelled.")
+    button.set_sensitive.assert_called_with(True)
+    window.draw.assert_not_called()
+    click()
+    window.host.do.call_args.args[1]("")
+    window.draw.assert_called_once_with(True)
+
+
 @pytest.mark.parametrize("at", [(100, 900, 200, 56), (1600, 40, 200, 56), (860, 1000, 200, 56), (900, 20, 120, 56)])
 def test_it_stays_where_it_was_dragged(at):
     s = bar.spot_of(at, SCREEN)

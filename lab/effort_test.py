@@ -64,9 +64,13 @@ configure = types.ModuleType("configure")
 vars(configure).update(parts=parts, pc=pc, ODD=(ValueError,), json=json, re=re,
                        shutil=NS(copyfile=lambda a,b: keep(b,text(a))))
 read("configure.py", {"selected_model","unseen","setup_snapshot","check_setup","prepare_replace"},vars(configure))
-read("choices.py", {"raw","written","tables","edited","copy_of","fitted","source","image_opt_out","stopped"}, globals(),
+choices = dict(hashlib=hashlib, json=json, re=re, os=os, threading=threading, tomllib=tomllib,
+               configure=configure, parts=parts, pc=pc, KEYS=KEYS, scribe=scribe, ROUTED=ROUTED,
+               OWN=OWN, ROOM=ROOM, OURS=OURS, No=No, get=get, trial=trial,
+               given=lambda do, close, stop, seconds: do())
+read("choices.py", {"raw","written","tables","edited","copy_of","fitted","source","image_opt_out","stopped"}, choices,
      {"__init__", "said", "table", "to_mind", "put", "replace", "model"})
-given = lambda do, close, stop, seconds: do()
+Choices, edited = choices["Choices"], choices["edited"]
 a, b = "http://alpha.invalid/v1", "http://beta.invalid/v1"
 models = ("muse-glimmer-1.5-30b","qwen4-35b-a3b","inkling-2-mini")
 results = []
