@@ -291,7 +291,39 @@ def times():
     got = office.Excel(x.book).values((0, 0, 0, 2)); check("a time of day is told as a time, not as a day in 1899", got == [["08:30", "2026-03-02 08:30", "2026-03-02"]], got); x.close()
 
 
-for part in (merged, filtered, sort_visibility, forms, sheets, workbook, picked, busy, slow, counted, abroad, quotes, numbers, times):
+def sort_dates():
+    """Dates in two orders or numbers kept as text must not be silently mis-sorted."""
+    for label, rows, col, needle in (
+            ("one text date among real dates", [["Item", "Date"], ["A", dt.datetime(2026, 3, 4)], ["B", "25/03/2026"], ["C", dt.datetime(2026, 4, 1)], ["D", dt.datetime(2026, 2, 10)]], "Date", "B3"),
+            ("half real dates, half text dates", [["Item", "Date"], ["A", dt.datetime(2026, 3, 4)], ["B", "25/03/2026"]], "Date", "B3"),
+            ("text dates with blank rows", [["Item", "Date"], ["A", "25/03/2026"], ["B", ""], ["C", "02/04/2026"], ["D", ""]], "Date", "text"),
+            ("ISO text date among real dates", [["Item", "Date"], ["A", dt.datetime(2026, 3, 4)], ["B", "'2026-02-10"], ["C", dt.datetime(2026, 4, 1)]], "Date", "B3"),
+            ("unpadded ISO text dates", [["Item", "Date"], ["A", "'2026-10-1"], ["B", "'2026-3-4"]], "Date", "text"),
+            ("text number among real numbers", [["Item", "Price"], ["Desk", 250.0], ["Rug", 120.0], ["Lamp", "'40"]], "Price", "B4")):
+        x = Excel(rows); old = dict(x.sheet.raw)
+        got = x.do(sort=col)
+        check(f"{label}: refuses before sorting", got.startswith("NO:") and needle in got and not x.sheet.Sort.applied and x.sheet.raw == old, (got, x.sheet.Sort.applied, x.sheet.raw))
+        x.close()
+
+    for label, rows, col, want in (
+            ("all real dates", [["Item", "Date"], ["A", dt.datetime(2026, 3, 4)], ["B", dt.datetime(2026, 2, 10)], ["C", dt.datetime(2026, 4, 1)]], "Date", ["B", "A", "C"]),
+            ("zero-padded ISO text dates", [["Item", "Date"], ["A", "'2026-03-04"], ["B", "'2026-01-15"], ["C", "'2026-02-10"]], "Date", ["B", "C", "A"]),
+            ("numbers with a word like tbd", [["Item", "Price"], ["Desk", 250.0], ["Rug", "tbd"], ["Lamp", 40.0]], "Price", ["Lamp", "Desk", "Rug"]),
+            ("text codes", [["Item", "Code"], ["Desk", "'007"], ["Rug", "'002"], ["Lamp", "'012"]], "Code", ["Rug", "Desk", "Lamp"])):
+        x = Excel(rows)
+        got = x.do(sort=col)
+        order = [x.sheet.raw[r, 1] for r in range(2, len(rows) + 1)]
+        check(f"{label}: still sorts", got.startswith("Sorted ") and order == want, (got, order))
+        x.close()
+
+    x = Excel([["Item", "Date"], ["A", dt.datetime(2026, 3, 4)], ["B", dt.datetime(2026, 2, 10)], ["C", dt.datetime(2026, 4, 1)]])
+    x.sheet.Sort.Apply = lambda: None
+    got = x.do(sort="Date")
+    check("a date sort that fails to reorder rows is caught", got.startswith("NO:") and "not come out sorted" in got, got)
+    x.close()
+
+
+for part in (merged, filtered, sort_visibility, forms, sheets, workbook, picked, busy, slow, counted, abroad, quotes, numbers, times, sort_dates):
     try: part()
     except Exception as e: check(f"{part.__name__} ran to its end", False, e)
 print(f"{sum(good)}/{len(good)}"); sys.stdout.flush(); raise SystemExit(not all(good))
