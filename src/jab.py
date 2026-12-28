@@ -237,8 +237,11 @@ class Bridge:
         n, x0, y0, x1, y1 = len(self.rows) + 1, *x.at
         x.hwnd = self.hwnd
         x.role, x.label, self.things[n] = role, x.name or x.about if label is None else label, x
+        selected = bool(x.states & {"selected", "checked", "pressed"}) or (False if role in ("CheckBox", "RadioButton") else None)
+        if role == "CheckBox" and "indeterminate" in x.states:
+            selected = None
         self.rows.append(dict(dict(element_index=n, element_token=f"java{self.n}:{n}", role=role, label=x.label, value=None, frame=dict(x=x0, y=y0, w=x1 - x0, h=y1 - y0), parent_index=up, depth=deep,
-                                   enabled="enabled" in x.states, selected=bool(x.states & {"selected", "checked", "pressed"}) or None, window=self.hwnd), **more))
+                                   enabled="enabled" in x.states, selected=selected, window=self.hwnd), **more))
         self.lines.append(f"{'  ' * deep}- [{n}] {role} {json.dumps(x.label, ensure_ascii=False)}")
         return n
 
@@ -317,7 +320,10 @@ class Bridge:
                 cells.append(x.child(n * cols + i))
             except Gone:
                 pass
-        ticked = lambda y: ("checked" if "checked" in y.states else "not checked") if y.kind == "check box" else ""         # a column of boxes to tick has no words
+        def ticked(y):         # a column of boxes to tick has no words
+            if y.kind != "check box":
+                return ""
+            return "mixed" if "indeterminate" in y.states else "checked" if "checked" in y.states else "not checked"
         return cells, ", ".join(said for y in cells if (said := (y.name or ticked(y) or y.about)[:400]))
 
     def rows_of(self, x, deep, up, clip):

@@ -106,6 +106,7 @@ here = ["ovdje", "tu", "na ovoj", "na ovom", "u ovoj", "u ovom"]
 "Gmaila" = "Gmail"
 
 [hr.wants]
+yes_send = ["pošalji"]
 routine = ["(kad|kada|čim) [god ](kažem|ti kažem|izgovorim)", "svaki put (kad|kada)", "(rutina|rutinu|rutine|rutini)", "(način|mod) rada", "(makro|makronaredba|makronaredbu|makronaredbe)", "(prečac|prečaca|prečace)", "(nazovi|zovi|nazvati) (to|ovo|ga|je)", "(spremi|spremiti|sačuvaj|sačuvati|pohrani)",
     "(zapamti|zapamtiti|upamti)", "(dodaj|dodati|dopuni)", "(izbriši|izbrisati|obriši|obrisati|briši|ukloni|ukloniti|makni|maknuti)", "(zaboravi|zaboraviti)", "(promijeni|promijeniti|izmijeni|izmijeniti|uredi|urediti)", "(napravi|napraviti|stvori|stvoriti|izradi|izraditi|kreiraj|kreirati)",
     "(postavi|postaviti|podesi|podesiti|konfiguriraj)", "(naučit|naučiti) (ću te|te)", "(nauči|naučiti)", "umjesto"]
@@ -702,6 +703,7 @@ blank = "praznina"
 [hr.cards]
 "Send to Hermes in T3 Code" = "Poslati agentu Hermes u programu T3 Code"
 "Send to Hermes Agent" = "Poslati u program Hermes Agent"
+"Send to T3 Code" = "Poslati u program T3 Code"
 "Start a Hermes thread in T3 Code" = "Pokrenuti novu nit razgovora s agentom Hermes u programu T3 Code"
 "Start a chat in Hermes Agent" = "Pokrenuti razgovor u programu Hermes Agent"
 "Stop Hermes in {}" = "Zaustaviti Hermes u {}"

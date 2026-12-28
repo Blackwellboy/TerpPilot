@@ -43,6 +43,7 @@ wrong = ["fout", "fouten", "foutmelding", "onjuist", "onjuiste", "verkeerd", "ve
 here = ["hier", "op deze", "op dit", "in deze", "in dit"]
 
 [nl.wants]
+yes_send = ["(stuur|verstuur)"]
 routine = ["(als|wanneer|zodra) ik...(zeg|zeggen)", "(elke|iedere) keer (dat|als|wanneer) ik", "(altijd|telkens) (als|wanneer) ik", "(routine|routines)", "*routine", "*modus", "(macro|macro's)", "(sneltoets|snelkoppeling)", "noem (dit|dat|het)", "(sla|slaan)...op", "opslaan als", "(onthoud|onthouden)", "(voeg|voegen)...toe", "toevoegen", "(verwijder|verwijderen|schrap|schrappen)", "haal...(weg|uit|eraf)", "(vergeet|vergeten)", "(bewerk|bewerken|wijzig|wijzigen|verander|veranderen)", "(maak|stel)...in", "instellen", "maak...aan", "aanmaken", "(leer|leren)", "in plaats (van|daarvan)"]
 watch = ["laat [het |je ][me|mij|ons] [even |dan |maar ]weten", "(me|mij|ons) [even |dan |maar ]laten weten", "(zeg|vertel) [het ](me|mij|ons)", "zeg het", "(waarschuw|waarschuwen|verwittig|verwittigen)", "(geef|geven)...(seintje|melding|bericht|gil)", "(herinner|roep|bel|wek) (me|mij|ons)", "(me|mij|ons) [even |dan ](waarschuwen|herinneren|roepen|bellen|wekken)", "(meld|melden)", "(elk|ieder) [nieuw ](bericht|mailtje|appje)", "(elke|iedere) [nieuwe ](mail|email|e mail|sms)", "in de gaten", "in het oog", "(hou|houd|hou je|houd je)...bij", "(let|letten) op", "opletten", "oog op", "zeg iets", "zodra", "(als|wanneer) (er|iemand|hij|zij|ze|de|het)", "(wacht|wachten) (op|tot|totdat)", "(stop|stoppen) met", "(hou|houd) [daar |er ](mee op|op met)", "(annuleer|annuleren|vergeet|vergeten)"]
 told = ["(zeg|vertel) [het ](me|mij|ons)", "zeg het", "laat [het |je ][me|mij|ons] [even |dan |maar ]weten", "(me|mij|ons) [even |dan |maar ]laten weten", "zeg iets"]
@@ -627,6 +628,7 @@ blank = "leeg vak"
 [nl.cards]
 "Send to Hermes in T3 Code" = "Naar Hermes in T3 Code sturen"
 "Send to Hermes Agent" = "Naar Hermes Agent sturen"
+"Send to T3 Code" = "Naar T3 Code sturen"
 "Start a Hermes thread in T3 Code" = "Een thread met Hermes starten in T3 Code"
 "Start a chat in Hermes Agent" = "Een chat starten in Hermes Agent"
 "Stop Hermes in {}" = "Hermes stoppen in {}"
