@@ -5971,11 +5971,18 @@ class Server:
             parts.variables()
             return
 
+        def current():
+            return self.signing.get(who) is mine and not self.closed.is_set()
+
         def wait():
+            if not current():
+                return
             try:
                 p = accounts.start(who)
             except OSError:
                 p = None
+            if not current():
+                return
             starting = lambda: not (self.session or self.stuck)         # then prepare() is watching. It can fail while that window is still open, and then nobody else does
             began = starting()
             self.sign_said(who, "Finish it in its window or your browser. Nothing there? Click again" if p else f"{accounts.PROGRAMS[who]} did not open. Click to try again")
@@ -5984,20 +5991,33 @@ class Server:
             if not p and self.signing.get(who) is mine:
                 self.signing[who] = 0           # "try again" counts at once
             over, out = lambda: getattr(p, "poll", lambda: None)(), began          # out: nobody was signed in when he clicked
-            while p and self.signing.get(who) is mine and time.time() < mine + 600 and not self.closed.is_set():
+            while p and current() and time.time() < mine + 600:
                 code = over()                   # before it is asked: what it wrote down last counts
                 preparing = starting()
                 now = "" if preparing else accounts.required(who)
+                if not current():               # the check can outlive this window or another click
+                    return
                 if began and self.session and now == "in":           # prepare() saw it and went on
                     return self.sign_said(who, "")
                 if now == "in" and (out or code == 0) or now == "unknown" and code == 0:         # one that ChatGPT or Claude refuses still looks like a sign-in, so "in" alone says nothing
                     return self.signed(who)
-                out = out or now in ("out", "key", "missing", "metered", "unverified", "override")
-                if self.signing.get(who) is not mine:           # he clicked again meanwhile, and that one is watched by another of these
-                    return
+                needs = now in ("out", "key", "missing", "metered", "unverified", "override")
+                out = out or needs
                 if code is not None:
+                    failed = needs or code and ((now or accounts.required(who)) != "in" or not began)
+                    if not current():
+                        return
                     self.signing[who] = 0
-                    self.sign_said(who, "It was not finished. Click to try again" if code and (now or accounts.required(who)) != "in" or code and not began or now in ("out", "key", "missing", "metered", "unverified", "override") else "")
+                    message = "It was not finished. Click to try again" if failed else ""
+                    if now == "override":
+                        message, why, _ = accounts.words(who, now)
+                        if self.stuck:
+                            self.under.pop(who, None)
+                            self.push(t="broken", head=message, why=why, waiting=True, fix="")
+                    else:
+                        self.sign_said(who, message)
+                    if message and self.session:
+                        self.push(t="note", text=message)   # there is no startup card to show under[] now
                     return self.choices.found and self.choices.look()          # the program itself may be there now
                 for _ in range(15):
                     # If startup just failed, this window now has to notice the sign-in.

@@ -434,6 +434,27 @@ def crossed():
         s.stuck = lambda: None; plan[0] = "metered"; s.sign_in("claude"); until(lambda: windows); time.sleep(.4); windows[0].code = 0
         check("plan_only sign-in that ends still metered tells the user it was not finished", until(lambda: last("broken").get("why", "").startswith("It was not finished"), 3), last("broken"))
         s.closed.set()
+        for change in ("closed", "replaced", "metered", "override"):
+            s, seen, last, windows = rig(["claude"], dict(claude="in"), dict(brain=dict(use="claude", plan_only=True), voice=dict(use="none")))
+            s.session = Fake()
+            def check_plan():
+                if change == "closed":
+                    s.closed.set()
+                elif change == "replaced":
+                    s.signing["claude"] = 1
+                return "in" if change in ("closed", "replaced") else change
+            accounts.claude_plan = check_plan
+            def opened(who):
+                return Fake(poll=lambda: 0)
+            # Run the polling callback synchronously to exercise a close or
+            # replacement during the plan check without relying on a sleep.
+            from unittest.mock import patch
+            with patch.object(accounts, "start", opened), patch.object(app, "threading", Fake(Thread=lambda target, **kw: Fake(start=target))):
+                s.sign_in("claude")
+            check("a late or unsuccessful sign-in never claims success: " + change, not last("signed in"), seen[-2:])
+            if change in ("metered", "override"):
+                check("the running bar sees the sign-in failure: " + change, ("settings" if change == "override" else "not finished") in last("note").get("text", ""), seen[-2:])
+            s.closed.set()
     finally:
         accounts.claude_plan = was_plan
 
