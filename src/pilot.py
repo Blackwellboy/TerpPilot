@@ -1035,11 +1035,17 @@ def native_edit_save(window, step, form, filled):
         for i, r in enumerate(rows):
             if r["role"] == "Text":
                 # A passive sum can update as the last quantity is entered.
-                if not r.get("actions") and re.fullmatch(r"(?i)total:\s*[$€£]?\s*[\d.,]+", r.get("label") or ""):
+                value = r.get("value")
+                if (not r.get("actions") and not value
+                        and re.fullmatch(r"(?i)total:\s*[$€£]?\s*[\d.,]+", r.get("label") or "")):
                     r = dict(r, label="Total:")
-                elif (i > position and not r.get("actions")
+                elif (not r.get("actions") and re.fullmatch(r"(?i)total:\s*", r.get("label") or "")
+                      and re.fullmatch(r"\s*[$€£]?\s*[\d.,]+", str(value))):
+                    value = None
+                elif (i > position and not r.get("actions") and not value
                       and re.fullmatch(r"(?i)draft|ready|no errors|error:\s*(?:none|0)", r.get("label") or "")):
                     r = dict(r, label="")
+                shape.append((i, value))
             elif r["role"] in ("ComboBox", "RadioButton", "CheckBox", "ListItem", "TabItem"):
                 shape.append((i, r.get("value"), r.get("selected")))
             elif i != position and r["role"] not in ("Edit", "Group", "Header"):

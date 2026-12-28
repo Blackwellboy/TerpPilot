@@ -374,16 +374,22 @@ def choices_then_press():
 
 def save_edits():
     global pc
-    for fault in ("", "reset", "error", "account", "selector", "footer", "radio"):
+    for fault in ("", "reset", "error", "account", "selector", "footer", "radio", "owner", "client"):
         pc = PC(14, restless=False)
-        account = Control("Text", "Office")
+        account = Control("Text", "Office", value="A")
         city = Control("Edit", "City", value="")
         quantity = Control("Edit", "Parcels", value="1")
         status = Control("Text", "Ready")
         store = Control("ComboBox", "Store", value="North", options=["North", "South"])
         branch = Control("RadioButton", "Local", selected=True)
-        footer = Control("Text", "West")
+        footer = Control("Text", "Client", value="West")
+        total = Control("Text", "Total:", value="$0")
         def validate():
+            total.is_["value"] = "$46"
+            if fault == "owner":
+                account.is_["value"] = "B"
+            if fault == "client":
+                footer.is_["value"] = "East"
             if fault == "selector":
                 store.is_["value"] = "South"
             if fault == "radio":
@@ -397,7 +403,7 @@ def save_edits():
             if fault == "account":
                 account.is_["label"] = "Home"
         quantity.on = validate
-        handle = pc.open(Win("Delivery", account, city, quantity, Control("Button", "Save"), status, store, branch, footer))
+        handle = pc.open(Win("Delivery", account, city, quantity, Control("Button", "Save"), status, store, branch, footer, total))
         def plan(m, text):
             if m.turn > 1:
                 return [dict(do="fail", say="No retries.")]
