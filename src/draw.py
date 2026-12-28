@@ -212,6 +212,7 @@ More: big text, arrows and shapes anywhere, charts, math, colours, change the di
         self.drawn_at, self.closed = 0.0, False
         self.making, self.up = 0, False                         # diagrams being made right now; does the bar know of something to clear
         self.touching = None
+        self.finger = self.touch_thread = None
         self.map, self.lost, self.bends, self.went = [], [], [], None         # the monitors; see screens() and carry()
         self.here()
         threading.Thread(target=self.warm, daemon=True).start()
@@ -624,7 +625,7 @@ More: big text, arrows and shapes anywhere, charts, math, colours, change the di
         except Exception:
             pass
 
-    def touch(self, rect, tone="lime", hold=False):
+    def touch(self, rect, tone="lime", hold=False, hwnd=None):
         """Outline what is about to be pressed, for a moment, or with hold until untouch(). rect is in the monitors' own pixels. Never waits, never fails."""
         try:
             self.screens()
@@ -632,21 +633,47 @@ More: big text, arrows and shapes anywhere, charts, math, colours, change the di
             at = self.over([rect])
             if at is None or x1 <= x0 or y1 <= y0:
                 return
-            if self.touching not in (None, at["id"]):
-                self.host.push(t="draw", op="untouch", screen=self.touching)
-            self.touching = at["id"]
-            self.host.shell("show-overlay", screen=at["id"])
-            self.host.push(t="draw", op="touch", screen=at["id"], rect=[x0 - at["x"], y0 - at["y"], x1 - x0, y1 - y0], tone=("amber" if hold and tone == "lime" else tone), hold=bool(hold))
+            with self.lock:
+                spot = (round((x0 + x1) / 2), round((y0 + y1) / 2))
+                if hwnd and native.at(*spot) != hwnd:
+                    self.untouch()
+                    return
+                if self.touching not in (None, at["id"]):
+                    self.untouch()
+                self.touching = at["id"]
+                self.host.shell("show-overlay", screen=at["id"])
+                self.host.push(t="draw", op="touch", screen=at["id"], rect=[x0 - at["x"], y0 - at["y"], x1 - x0, y1 - y0], tone=("amber" if hold and tone == "lime" else tone), hold=bool(hold))
+                self.finger = (hwnd, spot, None if hold else time.monotonic() + .65) if hwnd else None
+                if hwnd and self.touch_thread is None:
+                    self.touch_thread = threading.Thread(target=self.watch_touch, daemon=True)
+                    self.touch_thread.start()
         except Exception:
             pass
 
+    def watch_touch(self):
+        """An outline is in screen coordinates. A covering window must not inherit it, even during a long question."""
+        while True:
+            time.sleep(.05)
+            with self.lock:
+                if self.finger:
+                    hwnd, spot, end = self.finger
+                    if self.closed or native.at(*spot) != hwnd:
+                        self.untouch()
+                    elif end and time.monotonic() >= end:
+                        self.finger = None       # the overlay fades a single touch in .6 seconds
+                if not self.finger:
+                    self.touch_thread = None
+                    return
+
     def untouch(self):
-        try:
-            if self.touching is not None:
-                self.host.push(t="draw", op="untouch", screen=self.touching)
+        with self.lock:
+            self.finger = None
+            try:
+                if self.touching is not None:
+                    self.host.push(t="draw", op="untouch", screen=self.touching)
+            except Exception:
+                pass
             self.touching = None
-        except Exception:
-            pass
 
     def drop(self, items):
         with self.lock:

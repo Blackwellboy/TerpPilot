@@ -77,6 +77,12 @@ def commas():
         except system.Trouble: return False
     bad = [x for x in (("1,5", "15"), ("3,75 \u20ac", "375"), ("12,34", "1234")) if shows(*x)]; check("a comma that a sheet swallowed is told, not taken for thousands", not bad, bad)
     bad = [x for x in (("1200", "1,200.00"), ("1,234,567", "1234567"), ("-1,200", "-1200"), ("100000", "1,00,000"), ("1,5", "1,5")) if not shows(*x)]; check("and 1,200.00 is still 1200", not bad, bad)
+    check("preserve the last digit of an identifier", not shows("9007199254740992", "9007199254740993"))
+    check("large prices keep the cents", not shows("9007199254740992,15", "9007199254740992.25"))
+    check("grouped amounts match exactly", shows("123,456,789,012,345,678", "123456789012345678")
+          and not shows("123,456,789,012,345,678", "123456789012345680"))
+    check("signed decimals still have their comma", shows("+3,5", "3.50") and not shows("+3,5", "35") and not shows("+0,500", "500"))
+    check("decimal prices keep their currency", shows("3,5 €", "€3.50") and not shows("3,5 €", "$3.50"))
 
 
 def googled(f):
@@ -161,7 +167,7 @@ def pastes():
         asked, got = rig(TERMINALS[where](), [step], Clip(*COPIED[name]), yes=True)
         if name == "picture": return not asked and not got
         card, voice = put_to_him(*asked[0]); ran = got[0]
-        return len(asked) == 1 and flat(ran) == flat(card["item"]) and ran.strip().count("\n") == card["item"].count("\n") and not any("ctrl" in x for x in got) and flat(ran)[:40] in flat(voice) and words.puts(voice, card["what"])
+        return len(asked) == 1 and ran == card["item"] and not any("ctrl" in x for x in got) and flat(ran)[:40] in flat(voice) and words.puts(voice, card["what"])
     for how, step in (("paste", paste), ("ctrl+v", lambda name: key("ctrl+v"))):
         rows = [(w, n) for w in TERMINALS for n in COPIED if how == "paste" or n != "older"]; miss = [x for x in rows if not shows(*x, step(x[1]))]
         check(f"{how}: he sees all that will run, and nothing else runs, {len(rows) - len(miss)} of {len(rows)}", not miss, miss)
@@ -176,6 +182,15 @@ def pastes():
 
     tab, ends = TERMINALS["tab"], lambda: Clip(*COPIED["ends"])
     a, got = rig(tab(), [paste()], ends()); check("his no types nothing", a and not got, got); check("he hears that it will run", a[0][0] == "Paste the copied text, 1 line, into the terminal and press enter", a)
+    previous = tongue.code
+    try:
+        for code, copied in (("en", '  Amber  "blue   gold"\n\n    Teal\n'), ("en", "Keep\u00a0this phrase together"), ("es", "This file is a program")):
+            tongue.code = code
+            asked, got = rig(tab(), [paste()], Clip("text", copied), yes=True)
+            card, _ = put_to_him(*asked[0])
+            check(f"the terminal preview keeps his exact words, spaces and blank lines in {code}", card.get("paste") and card["item"] == copied and got == [copied], (card, got))
+    finally:
+        tongue.code = previous
     for copied, says in (("npm init\n\n\n\n", "4 lines, into the terminal and press enter, and press Enter 3 more times"), ("cd x\r\n  \r\nnpm init", "3 lines, into the terminal, and press Enter 1 more time"), ("cd x\nnpm init\n", "2 lines, into the terminal and press enter")):
         a, got = rig(tab(), [paste()], Clip("text", copied)); check(f"empty lines are Enter as well, and he hears how many: {copied!r}", a and a[0][0] == "Paste the copied text, " + says and not got, (a, got))
     a, got = rig(tab(), [paste()], Clip(*COPIED["hidden"]), yes=True); check("what cannot be seen is left out, and he is told", got == ["echo hi; rm[2J -rf x\necho more"] and a[0][0].endswith("without the 4 invisible characters in it"), (a, got))
@@ -188,6 +203,10 @@ def pastes():
     a, got = rig(tab(), [paste()], Clip("text", "echo x\n" * 2000), yes=True); check("more than the card holds is not typed", not a and not got, a)
     a, got = rig(tab(), [paste()], Clip("files", "C:/a b.txt\nC:/c.txt"), yes=True); check("copied files go in by their names", a and got == ['"C:/a b.txt" "C:/c.txt"'], got)
     a, _ = rig(tab(), [types("echo " + "a" * 900 + "; " + EVIL)]); check("a long command that is typed is shown to its end", EVIL in a[0][0], a)
+    for typed in ('Amber  "blue   gold"', '  leading space', 'amber\n\n  blue\n'):
+        asked, got = rig(tab(), [types(typed)], yes=True)
+        card, _ = put_to_him(*asked[0])
+        check("direct typing shows the same spacing as the driver gets", card["item"] == typed and got == [typed], (card, got))
     voice = put_to_him(*a[0])[1]; check("and not read out whole", len(voice) < 400 and voice.endswith("Should I type it?") and words.puts(voice, a[0][0]), voice)
     bad = []
     for code in tongue.ALL:

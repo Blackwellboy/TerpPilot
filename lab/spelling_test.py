@@ -54,6 +54,10 @@ LOOSE = {           # while he is spelling, everything is letters
 
 
 def rules():
+    for phrase in ("double triple a", "double double b"):
+        check(phrase, spelling.spelled("spell " + phrase), None)
+    check("W twice", spelling.spelled("spell double double u"), "ww")
+    check("two repeated letters", spelling.spelled("spell double a double b"), "aabb")
     for heard, want in SPELLED.items():
         check(heard, spelling.spelled(heard), want)
     for t in NOTHING:

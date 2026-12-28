@@ -19,10 +19,12 @@ from urllib.parse import urlsplit
 
 import across
 import bulk
+import course
 import gaming
 import gdocs
 import knobs
 import pilot
+import reflex
 import page
 import teach
 from across import alike, flat
@@ -446,10 +448,10 @@ class Filler(bulk.Bulk):
             return self.seen()
         return super().bring(row, box)
 
-    def tap(self, row):
+    def tap(self, row, before_press=None):
         self.look = 0, []
         if row["role"] != "Key":
-            return super().tap(row)
+            return super().tap(row, before_press)
         box = self.now(dict(row["d"], d=row["d"], want=None))
         if not box:
             raise pilot.Stop("the box to press Enter in is not there")
@@ -457,8 +459,15 @@ class Filler(bulk.Bulk):
         time.sleep(.05)
         self.terppilot.check()
         w = self.window
+        self.look = 0, []
+        rows = self.whole()
+        current = self.now(box, rows)
+        if not current or current.get("enabled") is False or self.web and current["id"] != box["id"]:
+            raise pilot.Stop("the box changed before I could press Enter")
         if getattr(w, "fox", False) and not w.took_cursor(box, None, {r["id"] for r in w.body}):         # enter would send what he is writing somewhere else
             raise pilot.Stop("the box to press Enter in did not take the cursor")
+        if before_press:
+            before_press(rows, None)
         self.window.key("enter")
 
     def fill(self, step):
@@ -553,6 +562,7 @@ class Filler(bulk.Bulk):
 
 
 class Rest:
+    WHOLE = True                        # keep his punctuation until quick checks it
     DO = {"rest"}
     PROMPT = ""                             # around() says it, and only while he shows one
 
@@ -564,9 +574,10 @@ class Rest:
     teach = property(lambda self: getattr(self.host, "teach", None))
 
     def quick(self, text, window=None):
-        said, t = key(text), self.teach
-        if t is None:
+        t = self.teach
+        if t is None or course.tentative(text):
             return None
+        said = key(reflex.plain(text))
         step = lambda act, **more: Sure(do="rest", act=act, aloud=True, **more)
         looking = bool(t.watch and t.watch.rows)
         if self.asked() and (n := self.answer(said)) is not None:

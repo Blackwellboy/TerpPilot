@@ -165,7 +165,11 @@ def mend(text: str, names: list[str]) -> str:
             pronounced = "" if plain else sounds(heard)
             for name, letters, key, n in keys:
                 if heard == letters:
-                    score = 2.0 if span != name and not (plain and size == 1) else 0
+                    # An exact spelling must still beat a longer fuzzy span.
+                    # Otherwise "Calculator Plus" can lose its last word.
+                    if plain and size == 1:
+                        name = span
+                    score = 2.0
                 elif plain or abs(n - size) > 1 or len(letters) < 4 or heard[:1] != letters[:1] and pronounced[:1] != key[:1]:
                     continue
                 else:
@@ -517,7 +521,19 @@ class Ears:
 
     def reset(self, what: str | None = "drop") -> None:
         """Forget what is being said right now."""
-        self._put((0.0, what))
+        # Putting a reset behind old audio still decodes it, and a full queue
+        # drops the reset itself. Do not lose a pending close on a second reset.
+        with self.lock:
+            for _ in range(self.sound.qsize()):
+                try:
+                    _, queued = self.sound.get_nowait()
+                except queue.Empty:
+                    break
+                if queued is None:
+                    what = None
+                    break
+            self.jobs.discard()
+            self._put((0.0, what))
 
     def hold(self, on: bool, *, tapped: bool = False) -> None:
         """While a key is held everything counts, and the sentence is over when it is let go."""
@@ -759,6 +775,11 @@ class Latest:
     @property
     def empty(self) -> bool:
         return not self.jobs
+
+    def discard(self) -> None:
+        """Cancel unread audio including long-phrase fragments, never shutdown."""
+        with self.cond:
+            self.jobs = [j for j in self.jobs if j[0] is None]
 
     def put(self, job, final: bool | str = True) -> None:
         with self.cond:

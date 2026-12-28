@@ -174,7 +174,14 @@ function side(){$('goal').firstChild.textContent=run.spoken?'Said by a computer 
 function bar(state,text){$('cap').className=state+(mode==='play'?' run':'');if($('line').textContent!==text)$('line').textContent=text}
 function ready(){mode='ready';at=-1;t=0;lead=0;clock();$('ask').hidden=true;draw(run.start);bar('idle','Terp');marks();buttons()}
 function clock(){const s=sec(Math.min(t,run.end));$('clock').textContent=s;$('clock').setAttribute('aria-label',s+' on the clock of the recording')}
-function marks(){[...$('steps').children].forEach((li,i)=>li.classList.toggle('past',i<=at));$('end').classList.toggle('wait',mode!=='over')}
+function marks(){
+ const question=cues.findIndex(c=>c.kind==='ask'),waiting=question>=0&&at<=question;
+ // Keep both branches open until the visitor answers. Future steps, timing
+ // notes and the source job name would otherwise announce a yes in advance.
+ [...$('steps').children].forEach((li,i)=>{li.classList.toggle('past',i<=at);li.hidden=waiting&&i>question});
+ $('note').hidden=$('src').hidden=waiting;
+ $('end').classList.toggle('wait',mode!=='over')
+}
 function buttons(){$('play').textContent={play:'Pause',over:'Play again',pause:'Go on',ask:'Waiting'}[mode]||'Play';$('play').disabled=$('next').disabled=mode==='ask';if(mode==='over')$('next').disabled=true}
 function show(i){at=i;const c=cues[i];$('ask').hidden=true;
  if(c.kind==='goal')bar('live',run.goal);

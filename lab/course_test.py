@@ -219,6 +219,7 @@ def test_says():
         resume: go on | Go on, please. | carry on | continue | keep going | resume | Okay, go on | yes, go on | can you continue | go on with it | carry on with the rest | continue where you left off | pick up where you stopped | go on from there | do the rest | pick it up again
         resume: try again | Try it again, please | try that again | retry | give it another try | try once more | okay try that one again now | have another go
         skip: skip it | skip that | just skip it | skip this one | skip it and go on | go on without it | leave it out and carry on
+        skip: go on no wait skip it | go on, no wait, skip it | continue, I mean skip it
         over: start over | start again | start from the beginning | from the top | start it all over | start everything from scratch | do it all again
         where: where did you stop | what is left | what's left to do | where were we | how far did you get | why did you stop | what went wrong
         forget: forget that run | forget the rest | don't go on

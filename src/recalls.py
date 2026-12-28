@@ -62,7 +62,10 @@ def clear(m, topic, his):
     if topic in ("my name", "our name"):
         return [n for n in notes if called(n) and called(n)[0] == 1 and re.search(r"\b(?i:name is|call me|called) [A-Z][\w'-]*(?:[ .]{1,2}[A-Z][\w'-]*)*\.?$", n)]
     if m_ := re.fullmatch(r"(?:where )?(?:i (live|work)|my (work|job))", topic):
-        does = re.compile(rf"(?:i|we|(?:the )?user|he|she) (?:(?:now|also|still|mostly|usually|currently) )?{'live' if m_[1] == 'live' else 'work'}s? (?:in|at|for|as|on|from|with|near)\b" + ("" if m_[1] == "live" else rf"|{THE} (?:work|job)\b"), re.I)
+        # "I work for Harbor" names an employer. "I live for jazz" is not a residence.
+        live = m_[1] == "live"
+        phrase = r"lives? (?:in|at|on|with|near)" if live else r"works? (?:in|at|for|as|on|from|with|near)"
+        does = re.compile(rf"(?:i|we|(?:the )?user|he|she) (?:(?:now|also|still|mostly|usually|currently) )?{phrase}\b" + ("" if live else rf"|{THE} (?:work|job)\b"), re.I)
         return [n for n in notes if does.match(n.replace("’", "'"))]
     want, order = words.about(topic), [x for x in map(same, topic.split()) if x]
     if not want or not order:
@@ -211,7 +214,7 @@ def clicked(m, d):
     if what == "notes":
         had = m.notes.all(True)
         if gone := [n for n in had if n in ids]:
-            m.notes.save([n for n in had if n not in ids])
+            m.notes.save([n for n in had if n not in ids], expected=had)
             m.host.know("They want this forgotten, so do not use it any more: " + "; ".join(gone)[:1500])
     elif what in ("meant", "ways"):
         m.meant, m.ways = [x for x in m.meant if what != "meant" or x["said"] not in ids], {k: x for k, x in m.ways.items() if what != "ways" or k not in ids}

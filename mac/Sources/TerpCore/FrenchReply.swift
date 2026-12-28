@@ -1,3 +1,5 @@
+import Foundation
+
 /// Only the local Apple planner creates these messages. A model may ask the
 /// same question verbatim, so keep its words out of the localization path.
 enum AppleNotice: Sendable {
@@ -8,7 +10,8 @@ enum AppleNotice: Sendable {
         let french = language == .fr
         switch self {
         case .unclear(let request):
-            if french && ["ouvre", "open"].contains(request.lowercased()) { return "Que voulez-vous ouvrir ?" }
+            let verb = request.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".!?,;:…"))).lowercased()
+            if french && ["ouvre", "ouvrez", "ouvrir", "open"].contains(verb) { return "Que voulez-vous ouvrir ?" }
             return french ? "Je n’ai pas compris « \(request) ». Pouvez-vous reformuler ?"
                 : "I am not sure what you mean by “\(request)”. Can you say it another way?"
         case .omitted(let part):

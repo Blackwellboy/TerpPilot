@@ -2,9 +2,9 @@ name: mac
 on:
   push:
     branches: [try-mac, main]
-    paths: ['mac/**', .github/workflows/mac.yml]
+    paths: ['mac/**', .github/workflows/mac.yml, LICENSE, NOTICE]
   pull_request:
-    paths: ['mac/**', '.github/workflows/mac.yml']
+    paths: ['mac/**', '.github/workflows/mac.yml', LICENSE, NOTICE]
 concurrency:
   group: mac-${{ github.ref }}
   cancel-in-progress: true
@@ -32,6 +32,40 @@ jobs:
         run: swift run TerpPilot --try "$RUNNER_TEMP/terppilot-practice"
       - name: The app itself, as somebody builds it at home
         run: ./build.sh --dmg --install && ls -la build && codesign -dv --entitlements - /Applications/TerpPilot.app
+      - name: Verify the disk image and record its source
+        if: github.event_name == 'push' && github.ref == 'refs/heads/try-mac'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mount=$(mktemp -d "$RUNNER_TEMP/pilot.XXXXXX")
+          hdiutil verify build/TerpPilot.dmg
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" build/TerpPilot.dmg
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$mount/TerpPilot.app"
+          codesign --verify --strict "$app"
+          test -x "$app/Contents/MacOS/TerpPilot"
+          cmp ../LICENSE "$app/Contents/Resources/LICENSE"
+          cmp ../NOTICE "$app/Contents/Resources/NOTICE"
+          plist="$app/Contents/Info.plist"
+          for key in CFBundleIdentifier CFBundleVersion CFBundleShortVersionString LSMinimumSystemVersion; do
+            test "$(plutil -extract "$key" raw "$plist")" = "$(plutil -extract "$key" raw Support/Info.plist)"
+          done
+          test "$(plutil -extract TerpPilotRevision raw "$plist")" = "${GITHUB_SHA:0:12}"
+          printf '%s\n' "$GITHUB_SHA" > build/REVISION
+          git rev-parse HEAD:mac >> build/REVISION
+          (cd build && shasum -a 256 TerpPilot.dmg REVISION > SHA256SUMS.txt)
+      - name: Retain the tested image for release review
+        if: github.event_name == 'push' && github.ref == 'refs/heads/try-mac'
+        uses: actions/upload-artifact@v5
+        with:
+          name: TerpPilot-Mac-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            mac/build/TerpPilot.dmg
+            mac/build/REVISION
+            mac/build/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
       - name: The practice window, without a model
         continue-on-error: true
         timeout-minutes: 5

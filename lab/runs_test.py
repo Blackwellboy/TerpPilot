@@ -86,6 +86,32 @@ h.window = "Online"; say(h, "try again"); over(h)
 ok("try again looks anew, and does the rest", host.did == ["open OBS", "open Twitch", "mute Discord"] and "all set" in host.told, host.did)
 ok("nothing left: try again is not about it", h.quick("try again") is None and h.quick("go on") is None)
 h.close()
+# Simulate an interruption inside the screen read. The first result is
+# already stale when it arrives. A second wait read is stopped for the test.
+for waiting in (False, True):
+    for pause in (False, True):
+        first = "wait until it says Offline" if waiting else "if it says Offline, open Twitch, otherwise mute Discord"
+        host, h = begin(f"during_read_{waiting}_{pause}", stream_mode=[first, "open OBS"])
+        reads = []
+        def interrupted_read(hwnd):
+            reads.append(hwnd)
+            if len(reads) == 1:
+                if pause:
+                    h.pick_up("pause")
+                else:
+                    h.stop()
+                return "Offline"
+            if waiting:
+                h.stop()
+            return "Online"
+        h.shown = interrupted_read
+        say(h, "stream mode"); over(h)
+        ok(f"no action on the interrupted read {waiting=} {pause=}", not host.did and len(reads) == 1, host.did)
+        say(h, "go on"); over(h)
+        ok(f"resume checks the new screen {waiting=} {pause=}",
+           len(reads) == 2 and host.did == ([] if waiting else ["mute Discord", "open OBS"]), (reads, host.did))
+        h.close()
+
 host, h = begin("restart", stream_mode=FOUR)
 host.answers["open Twitch"] = dict(status="failed", say="too slow", late=True); say(h, "stream mode"); over(h); h.close()
 again = Host("restart"); g = Mine(again); say(g, "go on with stream mode"); over(g)
@@ -153,6 +179,24 @@ ok("asked as a whole, so the and stays in", (h.whole("find recipe salt and vineg
 say(h, "find recipe book pasta"); over(h); ok("the longer name first", host.did[-1:] == ["look for pasta in the shop"], host.did); h.close()
 host, h = begin("nested", morning=["open my mail", "run stream mode"], stream_mode=["open OBS", "repeat 2 times: next song"])
 h.begin("morning"); over(h); ok("a routine in a routine", host.did == ["open my mail", "open OBS", "next song", "next song"], host.did); h.close()
+for change in ("closed", "reused", "switched"):
+    host, h = begin("during_wait_" + change, stream_mode=["wait until it says Ready", "say: finished"])
+    live, front = {7: 107, 9: 109}, [7]
+    h.front, h.standing, h.window_identity = lambda: front[0], lambda: set(live), live.get
+    def last_read(hwnd):
+        if change == "closed":
+            live.pop(7)
+        elif change == "reused":
+            live[7] = 207
+        front[0] = 9
+        return "Ready"
+    h.shown = last_read
+    h.begin("stream mode"); over(h)
+    expected = ["done", "done"] if change == "switched" else ["failed", ""]
+    ok(f"document {change} during the final wait read",
+       h.state["course"]["state"] == expected and ("finished" in host.told) == (change == "switched"), host.told)
+    h.close()
+
 host, h = begin("late_ready")
 with patch("runs.time") as clock:
     clock.monotonic.return_value = 0

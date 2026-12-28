@@ -571,6 +571,15 @@ class LinuxDesktop:
         except Trouble:
             return True                                             # there are two of them, and opening it asks which one
 
+    def has_numbered(self, base: str) -> bool:
+        """Bare vendor words may be too vague to launch, yet identify a family of editions."""
+        version = re.compile(re.escape(base) + r"(?: \d+)+")
+
+        def matches(app: App) -> bool:
+            return any(version.fullmatch(n) for n in app.names)
+
+        return any(map(matches, self.apps.all())) or any(map(matches, self.apps.running()))
+
     def _of(self, name: str) -> tuple[App | None, list[WindowInfo]]:
         """An app and its windows from the front to the back. Some have a window but are not in the menus."""
         want = plain(name)
@@ -649,25 +658,29 @@ class LinuxDesktop:
             return screen, None
         return screen, target.name if self.apps.unique_owner(screen.bundle) is target else None
 
+    def foreground(self, screen: Screen) -> WindowInfo | None:
+        """Require actual focus. current() may recall another workspace when no window has focus."""
+        stack = self.stack()
+        front = [w for w in stack if w.current]
+        self.check()
+        if len(front) == 1 and not getattr(screen, "lost", False):
+            w = front[0]
+            if (w.handle and not w.minimized and not getattr(w, "behind_terppilot", False)
+                    and sum(x.handle == w.handle for x in stack) == 1
+                    and self._keys.get(self._id(w)) == screen.key and (not w.pid or w.pid == screen.pid)
+                    and not off_limits(w) and not self.private(w, screen.url)):
+                return w
+        return None
+
     def open_focused(self, app: str) -> Screen:
         """Open once and verify the chosen app is in front. This does not identify a window to close."""
         screen, target = self._open(app, focused=True)
         self.check()
         if (target and screen.app == target.name and self.apps.unique_owner(screen.bundle) is target
                 and not getattr(screen, "lost", False) and getattr(screen, "dialog", None) is None):
-            # current() and windows() can use the last active window. Only the
-            # compositor's actual foreground, with the original handle, counts.
-            stack = self.stack()
-            front = [w for w in stack if w.current]
-            self.check()
-            if len(front) == 1:
-                w = front[0]
-                if (w.handle and not w.minimized and not getattr(w, "behind_terppilot", False)
-                        and sum(x.handle == w.handle for x in stack) == 1
-                        and self._keys.get(self._id(w)) == screen.key
-                        and (w.app, w.bundle) == (screen.app, screen.bundle) and (not w.pid or w.pid == screen.pid)
-                        and not off_limits(w) and not self.private(w, screen.url)):
-                    return screen
+            w = self.foreground(screen)
+            if w and (w.app, w.bundle) == (screen.app, screen.bundle):
+                return screen
         raise Trouble("I could not confirm that the requested app is in front")
 
     def _open(self, app: str, *, focused: bool = False) -> tuple[Screen, App | None]:

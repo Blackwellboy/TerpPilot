@@ -531,6 +531,11 @@ def ruled_out(step: Step, s: Screen, goal: str, seen: Iterable[str] = ()) -> str
         name = str(step.get("value") or "") if row is not None and row.kind == "popup" else ""
     elif act == "pc":
         name = str(step.get("act") or "")
+    target = row if act == "click" else None
+    if keys and keys.key in ("enter", "space") and not keys.mods:
+        target = _focused(s)
+    if target is not None and target.kind == "button":
+        name = " ".join((name, target.name, *_button_actions(target)))
     hit = _hit(verbs, [name, *seen])
     sending = {"send", "post", "submit", "publish", "reply", "tweet"} & set(verbs)
     enters = sending and (act in ("key", "hold") and ("enter" in re.split(r"[+\s]+", _same(str(step.get("keys") or ""))) or keys is not None and keys.key == "enter") or act == "type" and "\n" in str(step.get("text") or "") and not is_shell(s, _focused(s)))
@@ -749,6 +754,10 @@ def _around(t: str, most: int = 400) -> str:
 
 def _dialog(name: str, words: list[str]) -> str | None:
     """"OK" says nothing by itself. What it means stands above it."""
+    if plain(name).casefold() == "cancel":
+        for line in words:
+            if plain(line).casefold().startswith("cancel ") and label(line):
+                return f"Cancel, in the dialog “{_around(line)}”"
     if label(name) or _BACKS.search(plain(name)) and not _STEPS.search(plain(name)) or _BACKS.search(shown(name)):
         return None
     about = next((w for w in words if _says_grave(w)), None)
@@ -775,9 +784,18 @@ def _opens(r: Row, s: Screen, to: str = "") -> str | None:
 _HARMLESS = re.compile(r"\W*(?:(?:go )?back|close|cancel|search|menu|main menu|help|about|minimi[sz]e|maximi[sz]e|restore|home|explore|installed|updates|categories|details|show \w+|more|screenshots?|next|previous|settings|open|launch|view|read more|reviews?|sidebar|toggle sidebar|sort|filter|refresh|check for updates|zurück|schließen|abbrechen|suchen|hilfe|menü|retour|fermer|annuler|rechercher|aide|atrás|volver|cerrar|cancelar|buscar|ayuda|voltar|fechar|pesquisar|ajuda|indietro|chiudi|annulla|cerca|aiuto|\w+ shortcuts?)\W*", I)
 
 
+def _button_actions(r: Row) -> list[str]:
+    """A harmless button name can hide the action in its accessible description."""
+    if r.kind != "button" or r.secret:
+        return []
+    return [t for t in dict.fromkeys((r.hint, r.value)) if t and t != r.name and label(t)]
+
+
 def press(r: Row, typed: tuple[str, str] | None = None) -> str | None:
     """What a press on this control would do that needs a yes, by its own words alone."""
     name = shown(r.name)
+    if actions := _button_actions(r):
+        return _name(name) + " — " + " — ".join(_name(t) for t in actions)
     if r.kind in ("field", "area", "popup", "slider", "progress"):
         return None
     if r.kind in ("row", "tab", "radio", "checkbox"):          # picking something, however it is worded; but web menus are made of these too
@@ -1005,6 +1023,8 @@ def _key(keys: str, s: Screen, at: Row | None, typed: tuple[str, str] | None, sp
             return None
         if at is not None and at.secret:
             return f"Press {said} in {_name(box, 60) or 'the password box'}"
+        if at is not None and at.holds_text and at.hint and label(at.hint) and searches(at.label, at.hint):
+            return f"Press {said} in {_name(box, 60) or app} — {_name(at.hint)}" + (f": “{whole(text, 2000)}”" if text else "")
         if searches(at.label or at.hint if at is not None else box, at.hint if at is not None else ""):
             # A search tells the site what is searched for, and an address opens a page. Words the user did not say need a yes there, too.
             if _is(_PANEL, s) and text or _is(_FILES, s) and _PROGRAM.search(shown(text)):
@@ -1267,10 +1287,14 @@ def fingerprint(step: Step, s: Screen | None, context: Context | None = None) ->
     buys = act == "key" or _BUYING.search(named) or label(named)            # then the sum has to be the same, too
     whom = [b.label for b in s.rows if b.kind in ("text", "other", "link") and _PERSON.search(b.label)]             # whom it goes to often stands there as plain words
     prices = [b.label for b in s.rows if _MONEY.search(b.label)] if buys else []
-    parts: list[Any] = [mine, s.key, s.pid, s.app, _title(s.title or ""), s.url, prices, whom, s.dialog, [r.id, r.kind, r.label, r.hint, r.url, r.enabled, r.selected, re.sub(r"\d+", "", _beside(s, r))] if r else None, boxes, chosen]
+    parts: list[Any] = [mine, s.key, s.pid, s.app, _title(s.title or ""), s.url, prices, whom, s.dialog, [r.id, r.kind, r.label, r.hint, r.value if r.kind == "button" and not r.secret else "", r.url, r.enabled, r.selected, re.sub(r"\d+", "", _beside(s, r))] if r else None, boxes, chosen]
     if act in ("key", "type", "replace", "menu", "hold"):
         f = _focused(s)
         parts += [[f.id, f.wording] if f else None, s.selection() or ""]
+        if f and f.kind == "button":
+            parts.append([f.label, f.hint, "" if f.secret else f.value, f.enabled, f.selected, f.url])
+        elif f and f.holds_text and not f.secret:
+            parts.append(f.hint)
     if act in ("point", "drag"):
         parts += [x.seen, s.frame]
     if words := [b.label for b in s.rows if drawn(b) and not _CLOCK.fullmatch(b.label)]:

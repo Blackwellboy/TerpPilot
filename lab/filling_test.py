@@ -63,6 +63,29 @@ for twice, given in (("Next tab. Next tap.", [2000, 3000]), ("Stop. Stop. Stop!"
 w.given, w.twice = [], "Stop. Stop."; ears.take(w, np.zeros(16000, np.float32)); w.given == [2000, 3000] or bad.append("dictated, two stops are two words, and were not read again")
 
 
+class Unsure(Writer):
+    def transcribe(self, sound, **how):
+        short = self.encode(phrase(1)).shape[1] < 3000
+        text, score = (self.first, -.82) if short else (self.second, self.score)
+        return iter([Fake(text=text, no_speech_prob=self.quiet, avg_logprob=score, tokens=[])]), None
+
+
+for first, second, score, quiet, want, reads in (
+        ("Stop", "Stop.", -.63, .02, "stop", [2000, 3000]),
+        ("Stop", "Stop.", -.85, .02, "", [2000, 3000]),
+        ("Stop", "Yes", -.1, .02, "", [2000, 3000]),
+        ("Stop", "Open Mail", -.1, .02, "", [2000, 3000]),
+        ("Stop", "Don't stop", -.1, .02, "", [2000, 3000]),
+        ("Stop", "Stop", -.1, .96, "", [2000]),
+        ("Yes", "Yes", -.1, .02, "", [2000]),
+        ("Shop", "Stop", -.1, .02, "", [2000])):
+    w = Unsure(); ears.brisk(w)
+    w.first, w.second, w.score, w.quiet = first, second, score, quiet
+    actual = ears.read(w, np.zeros(16000, np.float32))
+    if actual.lower().rstrip(".") != want or w.given != reads:
+        bad.append(f"uncertain {first!r} then {second!r}: {actual!r}, {w.given}")
+
+
 class Judged(Writer):
     model = Fake(device="cpu", is_multilingual=False); hf_tokenizer = None
 w = Judged(); ears.brisk(w); j = likely.Judge.__new__(likely.Judge)

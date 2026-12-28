@@ -221,6 +221,27 @@ def lines():
 
 # ---- entries -----------------------------------------------------------------------------------------------------------------
 def entries():
+    # Week one can begin in December, but its other Mondays are not the 30th.
+    raw = cal(E + "20241230T100000\nRRULE:FREQ=YEARLY;BYWEEKNO=1;BYDAY=MO;BYMONTHDAY=30")
+    got = on(raw, "2024-12-01", "2031-01-01")
+    check("week numbers and the day of the month must both fit", got == "12-30 10:00, 12-30 10:00", got)
+    raw = cal(E + "20261231T220000\nRRULE:FREQ=HOURLY;BYYEARDAY=-1;COUNT=3")
+    got = on(raw, "2026-12-31", "2028-01-01")
+    check("hours on the last day of the year resume the next December", got == "12-31 22:00, 12-31 23:00, 12-31 00:00", got)
+    first = datetime(2020, 1, 1, 10)
+    end = first + timedelta(hours=2 * 50001)
+    raw = cal(E + "20200101T100000\nRRULE:FREQ=HOURLY;INTERVAL=2;COUNT=50002")
+    c = ics.Calendar(raw, HOME)
+    got = [e.start for e in c.between(HOME.stamp(end - timedelta(hours=3)), HOME.stamp(end + timedelta(hours=3)))]
+    check("a counted series still has its last two hours years later and no extra one", got == [HOME.stamp(end - timedelta(hours=2)), HOME.stamp(end)] and not c.lost, got)
+    raw = cal(E + "20200106T000000\nRRULE:FREQ=HOURLY;BYDAY=MO;COUNT=100000")
+    got = on(raw, "2026-12-21T22:00", "2026-12-22T02:00")
+    check("the long Monday shift still runs through 23:00 and not into Tuesday", got == "12-21 22:00, 12-21 23:00", got)
+    raw = cal(*same(E + "20261231T200000\nRRULE:FREQ=HOURLY;INTERVAL=2;COUNT=5",
+                    "RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Lab East:20261231T220000\n" + E + "20270101T010000",
+                    "RECURRENCE-ID;TZID=Lab East:20270101T000000\nSTATUS:CANCELLED"))
+    got = on(raw, "2026-12-31", "2027-01-02")
+    check("an onward move and a cancellation use the original hourly dates across New Year", got == "12-31 20:00, 01-01 01:00, 01-01 05:00, 01-01 07:00", got)
     daily = E + "20261220T100000\nDTEND;TZID=Lab East:20261220T113000\nRRULE:FREQ=DAILY;COUNT=5"
     moved = "RECURRENCE-ID;TZID=Lab East:202612{}T100000\n" + E + "202612{}\nSEQUENCE:{}"
     onward = "RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Lab East:202612{}T100000\n" + E + "202612{}"
@@ -297,6 +318,10 @@ def broken():
     for name, bad in (("a day that does not exist", "DTSTART:20260230T100000Z"), ("an hour that does not exist", "DTSTART:20261220T250000Z"), ("one that lasts longer than ten years", "DTSTART:20261220T100000Z\nDURATION:P9999D"), ("a version that is no number", "DTSTART:20261220T100000Z\nSEQUENCE:x"), ("no start", "SUMMARY:x"), ("a length nobody can read", "DTSTART:20261220T100000Z\nDURATION:1 hour")):
         c = ics.Calendar(cal(bad, E + "20261220T100000"), HOME); check(f"{name}: left out, counted, and the next one is there", (c.odd, c.count, [e.name for e in c.between(a, b)]) == (1, 1, ["e1"]), (c.odd, c.count))
     c = ics.Calendar(cal(E + "20200101T000000\nRRULE:FREQ=MINUTELY"), HOME); check("a stranger's rule gives no more than its limit", 0 < len(c.between(a, b)) <= ics.MOST <= 5000)
+    check("the calendar reports when it had to stop listing a dense series", c.lost == {0}, c.lost)
+    c = ics.Calendar(cal(E + "20200101T000000\nRRULE:FREQ=HOURLY;BYMONTH=12;COUNT=100000", E + "20261220T100000"), HOME)
+    got = c.between(a, b)
+    check("an unfinished count warns without losing the unrelated appointment", c.lost == {0} and any(e.name == "e1" for e in got), (c.lost, len(got)))
     seen = []; walk = ics.Rule.period; ics.Rule.period = lambda self, k: seen.append(k) or walk(self, k)
     try: list(ics.Rule("FREQ=SECONDLY;BYMONTH=2;BYMONTHDAY=30", datetime(2020, 1, 1), ics.secs).walls(datetime(2020, 1, 1), datetime(2030, 1, 1)))
     finally: ics.Rule.period = walk
