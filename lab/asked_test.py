@@ -112,6 +112,26 @@ def job(goal, *said, careful=True, yes=False):
 click, done = lambda i: json.dumps(dict(do="click", id=i)) + "\n", lambda say="Done.", **x: json.dumps(dict(do="done", expect=[x] if x else [], say=say))
 put = lambda i, v: json.dumps(dict(do="set", id=i, value=v)) + "\n"
 
+# ---- a box with three states. The driver leaves "selected" out while it is half ticked. half -> all -> none -> half
+class Three(Form):
+    turns = dict(half="all", all="none", none="half")
+    def __init__(s, state="half", actions=("invoke", "toggle")): super().__init__(); s.state, s.actions, s.presses = state, list(actions), 0
+    def rows(s): rows = super().rows(); rows[3] = dict(role="CheckBox", label="Select all songs", actions=s.actions, **{} if s.state == "half" else dict(selected=s.state == "all")); return rows
+    def call(s, what, **k):
+        if what == "click" and k["element_token"].endswith(":3"): s.presses += 1; s.state = s.turns[s.state]; return dict(ok=True, ms=1, text="", data={}, image=None)
+        return super().call(what, **k)
+def three(goal, *said, state="half", careful=True):
+    f, m = Three(state), Model(careful, *said); return f, pilot.TerpPilot(f, m, lambda *a: False).run(goal, pilot.Window(f, 1, 1), 9), m
+told = lambda f: next(l for l in pilot.Window(f, 1, 1).read().describe().splitlines() if "Select all" in l)
+check("a half-ticked box is told as mixed, the others as on and off", ['"mixed"' in told(Three(x)) for x in ("half", "all", "none")] == [True, False, False], [told(Three(x)) for x in ("half", "all", "none")])
+check("a box that nobody can tick from here says nothing about its state, and that is not half", "selected" not in told(Three(actions=["invoke"])) and "selected" not in told(Three(actions=())), told(Three(actions=())))
+for careful in (True, False):
+    for way, end in (("Untick", "none"), ("Tick", "all")):
+        f, r, m = three(f"{way} select all songs.", *[put(3, "off" if end == "none" else "on") + done("That is done.", id=3, selected=end == "all")] * 3, careful=careful)
+        check(f"{way} a half-ticked box, careful {careful}: it ends {end}, and only then it says so", f.state == end and r["status"] == "done" and f.presses == (2 if end == "none" else 1), (f.state, f.presses, r))
+    f, r, m = three("Untick select all songs.", put(3, "off") + done("That is done.", id=3, selected=False), state="none", careful=careful)
+    check(f"one that is empty already is not pressed, careful {careful}", f.state == "none" and not f.presses and r["status"] == "done", (f.state, f.presses, r))
+
 f, r, m = job("Tom's coming on Monday now.", click(1) + done(id=1, selected=True), click(0) + done(id=0, selected=True))
 check("the wrong day is not pressed, and the model puts it right by itself", f.v["day"] == "Monday" and r["status"] == "done" and len(m.asked) == 2 and '"Monday", not "Friday"' in m.asked[1], (f.v, r, m.asked[1][:300]))
 f, r, m = job("Tom's coming on Monday now.", *[click(1) + done("Monday it is.", id=1, selected=True)] * 2, done("Monday it is.", id=1, selected=True))

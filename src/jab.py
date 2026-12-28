@@ -238,7 +238,7 @@ class Bridge:
         x.hwnd = self.hwnd
         x.role, x.label, self.things[n] = role, x.name or x.about if label is None else label, x
         self.rows.append(dict(dict(element_index=n, element_token=f"java{self.n}:{n}", role=role, label=x.label, value=None, frame=dict(x=x0, y=y0, w=x1 - x0, h=y1 - y0), parent_index=up, depth=deep,
-                                   enabled="enabled" in x.states, selected=bool(x.states & {"selected", "checked", "pressed"}) or None, window=self.hwnd), **more))
+                                   enabled="enabled" in x.states, selected=bool(x.states & {"selected", "checked", "pressed"}) or (False if role in ("CheckBox", "RadioButton") else None), window=self.hwnd), **more))
         self.lines.append(f"{'  ' * deep}- [{n}] {role} {json.dumps(x.label, ensure_ascii=False)}")
         return n
 

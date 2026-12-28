@@ -23,6 +23,7 @@ import page
 import plain
 import privacy
 import reflex
+import small
 import speech
 import tongue
 import words
@@ -283,8 +284,7 @@ class Form:
 
     def ticked(self, f):
         """Is the box ticked? None: partly, as the box over a list is when only some of the list are."""
-        on = f.row.get("selected", False)
-        return None if on is None else bool(on)
+        return small.lit(f.row)
 
     def value(self, f):
         """What stands in it, for him to hear. Never of a box that is his."""

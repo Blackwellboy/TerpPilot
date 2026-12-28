@@ -459,6 +459,9 @@ class Window(Fresh):
         self.home = native.home(self.at["window_id"])
         self.options = native.options(self.at["window_id"], self.rows) | {i: e["options"] for i, e in self.rows.items() if e.get("options")}
         knobs.fix(self)
+        for e in self.rows.values():            # of a box that can be ticked the driver tells on or off, and nothing when it is half ticked
+            if e["role"] == "CheckBox" and "selected" not in e and "toggle" in (e.get("actions") or ()):
+                e["selected"] = None
         self.labels = re.findall(r'^\s*- Text "(.*?)"(?: \[|$)', d.get("tree_markdown", ""), re.M)
         self.text = "\n".join([str(e.get("label") or "") + "\n" + str(e.get("value") or "")
                                for e in self.rows.values()] + self.labels)
@@ -585,7 +588,7 @@ class Window(Fresh):
             for k in ("value", "range", "open", "selected"):
                 if e.get(k) not in (None, ""):
                     row[k] = e[k][:300] if isinstance(e[k], str) else e[k]
-            if e["role"] == "CheckBox" and e.get("selected", False) is None and not e.get("seen"):
+            if small.lit(e) is None:
                 row["selected"] = "mixed"
             if e["role"] == "Icon" and not self.sees:
                 row["looks_like"] = e["guess"]
@@ -735,7 +738,7 @@ class Window(Fresh):
             check = dict(shows=check)
         if "shows" in check and check.get("id") is not None:       # "0 is selected and says Harbour lights": all of it has to be true of that one
             row = self.rows.get(check["id"]) or {}
-            return proof.stands_in(check["shows"], f"{row.get('label') or ''} {row.get('value') or ''}") and ("selected" not in check or row.get("selected", False) is bool(check["selected"]))
+            return proof.stands_in(check["shows"], f"{row.get('label') or ''} {row.get('value') or ''}") and ("selected" not in check or small.lit(row) is bool(check["selected"]))
         if "shows" in check:
             return proof.stands_in(check["shows"], seen) or new is None and in_a_row(self, str(check["shows"]))
         if "address" in check:
@@ -746,7 +749,7 @@ class Window(Fresh):
         if row is None:
             return False
         if "selected" in check:
-            return row.get("selected", False) is bool(check["selected"])
+            return small.lit(row) is bool(check["selected"])
         has, want = row.get("value") or row.get("label") if row["role"] in ROWS else row.get("value") or "", flat(str(check.get("value")))       # a row of a list is what it says
         if want != flat(has) and row.get("selected") is not None and row["role"] in SWITCHES and want in small.ON | small.OFF:       # a switch that is on, asked for by that word
             return bool(row["selected"]) == (want in small.ON)
@@ -5703,7 +5706,7 @@ class TerpPilot:
             elif kind == "field":
                 (row, to), text = value, name
                 step = dict(do="click", id=row["id"]) if isinstance(to, bool) else dict(do="set", id=row["id"], value=to)
-                says = lambda r: r and (r.get("selected", False) if isinstance(to, bool) else str(page.value_of(r) if hasattr(page, "tap") else r.get("value") or "").strip())
+                says = lambda r: r and (small.lit(r) if isinstance(to, bool) else str(page.value_of(r) if hasattr(page, "tap") else r.get("value") or "").strip())
                 def now():                      # by its name: in a normal window all numbers move when a box comes with the tick
                     rows = page.read().rows
                     same = [r for r in rows.values() if (r["role"], r.get("label")) == (row["role"], row.get("label"))]

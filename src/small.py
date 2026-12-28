@@ -338,6 +338,12 @@ def codes(name):
     return {word for word in name.split() if any(c.isdigit() for c in word) and any(c.isalpha() for c in word)}
 
 
+def lit(row):
+    """Is it on? None: half ticked, which only a box to tick can be. What nobody told counts as off, also of a box that was found in a picture."""
+    on = row.get("selected")
+    return None if on is None and "selected" in row and row.get("role") == "CheckBox" and not row.get("seen") else bool(on)
+
+
 def ticked(step, window, meant=None):
     """A box is ticked by clicking it: set 14 "Friday" or set 9 "off" mean a click, if it is not like that already. Then there is nothing to do, and nothing is given.
     meant: role and name of the control as the brain saw it."""
@@ -350,7 +356,7 @@ def ticked(step, window, meant=None):
     window.recent() if hasattr(window, "tap") else window.read() if getattr(window, "old", False) else None
     hits = [i for i, r in window.rows.items() if (r["role"], r.get("label")) == (role, name)]
     i = step["id"] if step["id"] in hits else hits[0] if len(hits) == 1 else None
-    return step if i is None else None if window.rows[i].get("selected", False) is on else dict(do="click", id=i, **{k: v for k, v in step.items() if k == "called"})
+    return step if i is None else None if lit(window.rows[i]) is on else dict(do="click", id=i, **{k: v for k, v in step.items() if k == "called"})
 
 
 INTO = re.compile(r"(?i)\b(?:to|into|as|with|by|says?|reads?|called)\b|[=:\u2192]")          # behind it stands what is to be written
@@ -679,7 +685,7 @@ class Guard:
             now = self.fresh(window, step["id"]) if app else row
             step.pop("value")
             step["do"] = "click"
-            return now.get("selected", False) is not (text.casefold() in ON)
+            return lit(now) is not (text.casefold() in ON)
         from pilot import SEARCHY
         if len(goal.split()) > 4 and not self.text and not SEARCHY.search(row.get("label") or "") and (flat(goal) in flat(text) or type(value) is not str and flat(text) and flat(goal).startswith(flat(text))):
             self.leave(f"left {name} alone: that was the request itself")
