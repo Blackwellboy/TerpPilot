@@ -80,6 +80,11 @@ def plain():
         check(f"what belongs in the sum: {heading}", lambda: [(s.quote, s.note) for s in found(mail(heading + "\nDesk $80\nLamp $20\nTotal $105"))] == [("$105", note)])
     check("invoice could be an amount instead", lambda: not found(mail("Invoice 40\nShipping $20\nTax $10\nTotal $70")))
     check("an invoice number included in the total by mistake", lambda: [s.note for s in found(mail("Invoice #3214\nDesk 80\nLamp 20\nTotal 3314"))] == ["= 100"])
+    for heading in ("Invoice ID: 3214", "Invoice ID #3214", "Invoice Nº 3214", "Invoice Num. 3214", "Invoice Ref: 3214", "Invoice #INV-3214", "Invoice № 3214", "Invoice No. INV-3214"):
+        lines = heading + "\nDesk 80\nLamp 20\nTotal "
+        check(f"an explicit identifier is never part of the sum: {heading}", lambda: not found(mail(lines + "100")) and
+              all([s.note for s in found(mail(lines + total))] == ["= 100"] for total in ("105", "3314")))
+    check("the stated invoice amount still counts", lambda: [s.note for s in found(mail("Invoice amount 40\nDesk 80\nLamp 20\nTotal 105"))] == ["= 140"])
     for amount in ("-5", "- 5", "-$5", "- $5", "$-5", "− 5,00 €", "−£5"):
         rows = f"Desk 80\nLamp 20\nAdjustment: {amount}\nTotal "
         check(f"the adjustment comes off: {amount}", lambda: not found(mail(rows + "95")) and [s.note for s in found(mail(rows + "99"))] == ["?"])

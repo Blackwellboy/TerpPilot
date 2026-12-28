@@ -31,6 +31,7 @@ class Turn:
         self.answer, self.over, self.why, self.tokens, self.calls = "", None, "", 0, False      # calls: it only holds what the agent asked him
         self.windows, self.more_windows = windows or sent.BOOK.windows(), []
         self.title, self.call, self.project, self.provider = "", "", "", None
+        self.folders = ()
 
     def tell(self, text):
         self.texts.append((time.time(), text[:ROOM], len(text)))
@@ -155,9 +156,11 @@ class Book:
         current = x["turns"][-1]
         if privacy.names.hides(app, x["name"]) or current.project and privacy.names.hides(app, current.project):
             return None
-        targets = {(t.title, t.project, t.provider) for t in x["turns"]}
+        targets = {(t.title, t.project, t.provider, t.folders) for t in x["turns"]}
         allowed = set()
-        for title, project, provider in targets:
+        for title, project, provider, folders in targets:
+            if any(privacy.names.hides(app, folder) for folder in folders):
+                continue
             if title != x["name"] and privacy.names.hides(app, title):
                 continue
             if project and project != current.project and privacy.names.hides(app, project):
@@ -166,8 +169,8 @@ class Book:
                 from agents import APPS
                 if privacy.names.hides(APPS.get(provider, provider)):
                     continue
-            allowed.add((title, project, provider))
-        turns = [t for t in x["turns"] if (t.title, t.project, t.provider) in allowed]
+            allowed.add((title, project, provider, folders))
+        turns = [t for t in x["turns"] if (t.title, t.project, t.provider, t.folders) in allowed]
         # A hidden provider may also have changed the title or spoken label.
         return dict(x, turns=turns, name=turns[-1].title, call=turns[-1].call) if turns else None
 

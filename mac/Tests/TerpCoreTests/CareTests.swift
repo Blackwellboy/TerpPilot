@@ -3,6 +3,26 @@ import Foundation
 import Testing
 @testable import TerpCore
 
+@Suite struct BrainServerAddress {
+    @Test func anUppercaseHTTPSAddressStaysSecure() throws {
+        let brain = WebBrain(maker: .openai, address: "HTTPS://example.com/v1/", key: "fixture", model: "model", rules: "")
+        let request = try brain.request("hello", nil)
+        #expect(request.url?.scheme == "https")
+        #expect(request.url?.path == "/v1/chat/completions")
+    }
+
+    @Test func aTailscaleKeyOverHTTPGetsHTTPSGuidance() {
+        let brain = WebBrain(maker: .openai, address: "http://box.tailnet.ts.net:8000/v1/", key: "fixture", model: "model", rules: "")
+        do {
+            _ = try brain.request("hello", nil)
+            Issue.record("Expected an insecure key refusal")
+        } catch {
+            #expect(String(describing: error).contains("Tailscale Serve"))
+            #expect(String(describing: error).contains("without https"))
+        }
+    }
+}
+
 private func button(_ n: String) -> Row { Row(id: 1, kind: .button, label: n) }
 
 @Suite struct MoreThatAsks {
@@ -436,6 +456,7 @@ private func button(_ n: String) -> Row { Row(id: 1, kind: .button, label: n) }
     }
     @Test func theObjectOfToWasAlreadyNamed() {
         for text in ["Show me all the newsletters I subscribed to", "Find the people I spoke to",
+                     "Show me the person I've just been talking to", "Find the people we have recently been speaking to",
                      "Do not send it until I tell you to", "Don’t call Sam until I ask you to",
                      "Open the draft but please don’t send it until I ask you to",
                      "Open the latest draft, but don’t send it until I ask you to",
@@ -579,6 +600,18 @@ private func button(_ n: String) -> Row { Row(id: 1, kind: .button, label: n) }
             #expect(!Tongue.en.speechContinues(quietFor: 0.05, unchangedFor: 0.9, text: text), "\(text)")
         }
     }
+    @Test func threeSpokenPiecesStillIdentifyWord() {
+        var pending = Words.Beginning()
+        let now = Date()
+        let first = pending.take("Open my", listening: true, at: now)
+        let second = pending.take("Microsoft", listening: true, at: now.addingTimeInterval(2))
+        let last = pending.take("Word", listening: true, at: now.addingTimeInterval(4))
+        #expect(first == nil && second == nil)
+        #expect(last == "Open my Microsoft Word")
+        #expect(MacDesktop.plain("Word") == "microsoft word")
+        #expect(MacDesktop.plain("my Microsoft Word") == "microsoft word")
+    }
+
     @Test func aPauseInsideAnAppNameDoesNotSendTheVendorToThePlanner() {
         let at = Date()
         for start in ["Open Mi", "Open Micro", "Open Microsoft", "Open my", "Open my Microsoft"] {
@@ -599,6 +632,7 @@ private func button(_ n: String) -> Row { Row(id: 1, kind: .button, label: n) }
         #expect(Words.whole("Open Microsoft", "Microsoft Word") == "Open Microsoft Word")
         #expect(Words.whole("Open Mi", "Microsoft Word") == "Open Microsoft Word")
         #expect(Words.whole("Launch Microsoft", "Excel") == "Launch Microsoft Excel")
+        #expect(Words.whole("Launch Micro", "Micro, please") == "Launch Micro")
         for fresh in ["Stop", "No", "Open Notes", "Word count", "Word and send it", "What time is it?"] {
             #expect(Words.whole("Open Microsoft", fresh) == fresh)
         }
@@ -611,11 +645,187 @@ private func button(_ n: String) -> Row { Row(id: 1, kind: .button, label: n) }
         #expect(Words.stump("Open microsoft.com") == nil)
         #expect(Words.stump("Type Open Microsoft") == nil)
     }
+    @Test func aPoliteLaunchWaitsForTheAppName() {
+        let at = Date()
+        for (start, rest, expected) in [
+            ("Okay, open Microsoft", "Word", "Okay, open Microsoft Word"),
+            ("Will you open Microsoft", "Microsoft Word", "Will you open Microsoft Word"),
+            ("Open Microsoft, please", "Word", "Open Microsoft Word"),
+            ("Open Microsoft", "Word, please", "Open Microsoft Word, please"),
+            ("Launch Micro", "Microsoft Excel for me", "Launch Microsoft Excel for me"),
+            ("Go ahead and launch Micro", "Microsoft Excel", "Go ahead and launch Microsoft Excel"),
+            ("Would you open my", "Calculator", "Would you open my Calculator")
+        ] {
+            var listening = Words.Beginning()
+            #expect(Words.settles(start) >= 1.8)
+            let held = listening.take(start, listening: true, at: at)
+            #expect(held == nil && listening.waiting(at: at))
+            let joined = listening.take(rest, listening: true, at: at.addingTimeInterval(2))
+            #expect(joined == expected)
+            #expect(!Words.incompleteLaunch(expected))
+        }
+        for fresh in ["No, Word please", "Word in Safari please", "Word and send it please"] {
+            #expect(Words.whole("Open Microsoft", fresh) == fresh)
+        }
+        for fresh in ["Stop", "No", "Open Notes", "Type open Microsoft"] {
+            #expect(Words.whole("Okay, open Microsoft", fresh) == fresh)
+            #expect(Words.whole("Will you open my", fresh) == fresh)
+        }
+        for text in ["Okay, open Microsoft Word", "Open Microsoft.com, please", "Type open Microsoft",
+                     "Please write open Microsoft", "Open Microsoft in Safari", "Click Microsoft"] {
+            #expect(!Words.incompleteLaunch(text))
+            var listening = Words.Beginning()
+            let request = listening.take(text, listening: true, at: at)
+            #expect(request == text)
+        }
+    }
+    @Test func aPoliteLaunchWaitsRightAfterItsVerb() {
+        let at = Date()
+        for (first, rest, full) in [
+            ("Will you open", "Calculator", "Will you open Calculator"),
+            ("Would you open", "Calculator", "Would you open Calculator"),
+            ("Would you open the", "Calculator", "Would you open the Calculator"),
+            ("Will you launch the", "Calculator", "Will you launch the Calculator")
+        ] {
+            var listening = Words.Beginning()
+            #expect(Words.stump(first) != nil)
+            #expect(Words.settles(first) >= 1.8)
+            #expect(listening.take(first, listening: true, at: at) == nil)
+            #expect(listening.waiting(at: at))
+            let joined = listening.take(rest, listening: true, at: at.addingTimeInterval(2))
+            #expect(joined == full)
+            #expect(!listening.waiting(at: at.addingTimeInterval(3)))
+        }
+        #expect(Words.whole("Will you open", "Calculator") == "Will you open Calculator")
+        #expect(Words.whole("Will you open", "Will you close the window") == "Will you close the window")
+        #expect(Words.whole("Would you open the", "Calculator") == "Would you open the Calculator")
+    }
+    @Test(arguments: ["Open Word", "Open Microsoft Word", "Open Apple Music", "Open Spotify"])
+    func joinedQuitCapturesExactlyOneLaunchChoice(_ command: String) throws {
+        let desk = Desk(nil)
+        var selected: [String] = []
+        let result = Reflexes.appForQuit(command, screen: nil, desktop: desk, selectApp: {
+            selected.append($0)
+            return true
+        }, rows: { [] })
+        let name = try #require(result)
+        #expect(selected == [name])
+        #expect(name == (command == "Open Apple Music" ? "music" : String(command.dropFirst(5)).lowercased()))
+    }
+
+    @Test(arguments: ["word", "microsoft word"])
+    func aSelectedAppIsNotReplacedByAnotherEdition(_ spoken: String) throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let word = root.appendingPathComponent("Microsoft Word.app")
+        let plus = root.appendingPathComponent("Microsoft Word Plus.app")
+        let contents = word.appendingPathComponent("Contents")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        let url = contents.appendingPathComponent("Info.plist")
+        func write(_ id: String) throws {
+            let plist = ["CFBundleIdentifier": id, "CFBundleName": "Microsoft Word", "CFBundlePackageType": "APPL"]
+            try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: url, options: .atomic)
+        }
+        try write("test.synthetic.Word")
+        var apps = ["microsoft word": word, "microsoft word plus": plus]
+        let name = MacDesktop.plain(spoken)
+        let found = try #require(MacDesktop.installedMatch(name, in: apps))
+        let choice = MacDesktop.Choice(spoken, found.1)
+        #expect(try choice.currentBundle() == "test.synthetic.Word")
+        apps["microsoft word"] = nil
+        #expect(!apps.values.contains(choice.url) && choice.url == word)
+        try write("test.synthetic.Other")
+        #expect(throws: Trouble.self) { try choice.currentBundle() }
+        try FileManager.default.removeItem(at: word)
+        #expect(throws: Trouble.self) { try choice.currentBundle() }
+    }
+
+    @Test(arguments: [("Calculator", "Calculаtor"), ("Заметки", "Заметка"), ("Иван", "Йван"),
+                      ("日本語入力設定", "日本語入力設計"), ("Αθηνά", "Αθήνα"), ("المحاسبة", "المحاسبه"),
+                      ("メモ", "メモ プロ"), ("计算器", "计算机")])
+    func localizedTargetsRequireTheirOwnName(_ first: String, _ second: String) {
+        let a = MacDesktop.plain(first), b = MacDesktop.plain(second)
+        let one = URL(fileURLWithPath: "/fixtures/one.app"), two = URL(fileURLWithPath: "/fixtures/two.app")
+        var apps = [b: two]
+        #expect(a != b)
+        #expect(MacDesktop.installedMatch(a, in: apps) == nil)
+        apps[a] = one
+        #expect(MacDesktop.installedMatch(a, in: apps)?.1 == one)
+        #expect(MacDesktop.installedMatch(b, in: apps)?.1 == two)
+        let x = Row(id: 1, kind: .button, label: first), y = Row(id: 2, kind: .button, label: second)
+        let s = Fake([y, x])
+        #expect(reflex("click " + first, s) == .click(x))
+        #expect(reflex("click " + second, s) == .click(y))
+        s.rows = [y]
+        #expect(reflex("click " + first, s) == nil)
+    }
+
+    @Test func aLongAppNameCannotHideAMissingEdition() {
+        func match(_ name: String, _ installed: [String]) -> String? {
+            let apps = Dictionary(uniqueKeysWithValues: installed.map { ($0, URL(fileURLWithPath: "/" + $0)) })
+            return MacDesktop.installedMatch(MacDesktop.plain(name), in: apps)?.1.lastPathComponent
+        }
+        for (base, suffix) in [("calculator", "plus"), ("calculator", "xl"), ("calculator", "2"),
+                               ("microsoft word", "plus"), ("visual studio code", "plus"),
+                               ("microsoft powerpoint", "pro"), ("microsoft excel", "lite")] {
+            let full = base + " " + suffix
+            #expect(match(full, [base]) == nil, "\(full)")
+            #expect(!MacDesktop.half(full, base))
+            #expect(match(full, [base, full]) == full)
+            #expect(match(base, [base, full]) == base)
+        }
+        #expect(match("Calculator Plus", ["calculator xl"]) == nil)
+        #expect(match("Microsoft Word Plus", ["microsoft word pro"]) == nil)
+        for edition in ["plus", "pro", "dev"] {
+            let full = "microsoft word " + edition
+            let correction = "open microsoft word, no, " + full
+            for phrase in [correction, correction.uppercased(), correction.capitalized] {
+                let request = Reflexes.plain(Slips.settled(Words.mend(phrase)))
+                #expect(request == "open " + full)
+                let name = String(request.dropFirst("open ".count))
+                #expect(match(name, ["microsoft word"]) == nil)
+                #expect(match(name, ["microsoft word", full]) == full)
+            }
+        }
+        #expect(match("Word", ["microsoft word", "microsoft word plus"]) == "microsoft word")
+        #expect(match("Chrome", ["google chrome"]) == "google chrome")
+        #expect(match("VS Code", ["visual studio code"]) == "visual studio code")
+        #expect(match("Calculator Plus", ["calculatorplus"]) == "calculatorplus")
+        #expect(match("Calculater", ["calculator"]) == "calculator")
+        #expect(match("Calculater", ["calculator", "calculaten"]) == nil)
+        #expect(match("Reader", ["adobe acrobat reader"]) == "adobe acrobat reader")
+    }
+
+    @Test func partialAppNamesWaitForTheSpeakerEvenWhenInstalled() {
+        let desktop = Desk(Fake([]))
+        desktop.apps.formUnion(["cal", "calc", "calcu", "calculator"])
+        for start in ["Open ", "Okay, open ", "Will you open ", "Launch ", "Switch to ", "Go to "] {
+            for app in ["cal", "calc", "calcu"] {
+                let text = start + app
+                #expect(Reflexes.find(text, screen: nil, desktop: desktop, rows: { [] }) == .app(app), "\(text)")
+                for still in [0.36, 0.86] {
+                    #expect(Tongue.en.speechContinues(quietFor: 0.05, unchangedFor: still, text: text, partial: true), "\(text)")
+                }
+                #expect(!Tongue.en.speechContinues(quietFor: 0.05, unchangedFor: 0.36, text: text, partial: false))
+            }
+            #expect(!Tongue.en.speechContinues(quietFor: 0.46, unchangedFor: 0.49, text: start + "calculator", partial: true))
+            #expect(!Tongue.en.speechContinues(quietFor: 0, unchangedFor: 4, text: start + "calculator", partial: true))
+        }
+        var pending = Words.Beginning()
+        #expect(pending.take("Open", listening: true) == nil)
+        #expect(Tongue.en.speechContinues(quietFor: 0.05, unchangedFor: 0.9, text: "calc", beginning: pending, partial: true))
+        #expect(pending.take("Calculator", listening: true) == "Open Calculator")
+        for text in ["stop", "scroll down", "click cal", "type open calc"] {
+            #expect(!Tongue.en.speechContinues(quietFor: 0.05, unchangedFor: 0.4, text: text, partial: true))
+        }
+    }
+
     @Test func anIncompleteLaunchCannotUseAFuzzyMatchOrThePlanner() async {
         let desktop = Desk(Fake([]))
         desktop.apps.formUnion(["microsoft", "mi", "my", "microsoft word"])
         let (p, brain) = pilot(desktop, [])
-        for first in ["Open Microsoft", "Open my", "Open Mi"] {
+        for first in ["Open Microsoft", "Open my", "Open Mi", "Okay, open Microsoft",
+                      "Will you open Microsoft", "Open Microsoft, please", "Would you open my"] {
             let early = await p.run(first, quick: true)
             #expect(early == nil)
             let answer = await p.run(first)
@@ -623,6 +833,7 @@ private func button(_ n: String) -> Row { Row(id: 1, kind: .button, label: n) }
         }
         #expect(brain.asked.isEmpty && desktop.did.isEmpty)
         #expect(Reflexes.find("Open Microsoft Word", screen: nil, desktop: desktop, rows: { [] }) == .app("microsoft word"))
+        #expect(Reflexes.find("Okay, open Microsoft Word", screen: nil, desktop: desktop, rows: { [] }) == .app("microsoft word"))
     }
     @Test func finishedRequestsKeepTheirTiming() {
         for text in ["open Music", "scroll down", "tell me which one is the oldest"] {

@@ -11,7 +11,6 @@ import io
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import threading
@@ -43,6 +42,7 @@ import silent
 import sites
 import speech
 import welcome
+import whynot
 from host import ADDONS
 from voice import VOICES
 
@@ -412,15 +412,17 @@ def fitted(m, plans=True, halt=None, detected=None):
 
     root, m = m["address"].removesuffix("/v1"), dict(m)
     def vision(model):
-        return "vision" in (ask(root + "/api/show", dict(model=model)).get("capabilities") or [])
+        caps = configure.capabilities(ask(root + "/api/show", dict(model=model)))
+        return None if caps is None else "vision" in caps
 
     try:
         if "version" in ask(root + "/api/version"):
             model = m["model"]
             if m.get("sees") is not False:
-                if vision(model):
+                supported = vision(model)
+                if supported:
                     m["sees"] = True
-                else:
+                elif supported is False:
                     m.pop("sees", None)          # local defaults to off. Only an explicit false should follow him to another model
             if not m["model"].startswith(OWN):
                 ask(root + "/api/create", dict(model=copy_of(m["model"]), **{"from": m["model"]}, parameters=dict(num_ctx=ROOM), stream=False), wait=120)
@@ -459,6 +461,11 @@ def wait(threads, seconds, halt):
         return No("Stopped. Nothing was changed.")
 
 
+# Some gateways return HTTP success and put a sign-in error in the assistant's reply.
+AUTH_REPLY = re.compile(r"(?i)\b(?:(?:credentials?|authentication|api key|login|sign in) (?:(?:is|are) )?(?:required|missing|invalid|expired|failed)|"
+                        r"(?:missing|invalid|expired) (?:authentication )?(?:credentials?|api key)|please (?:log|sign) in|unauthenticated)\b")
+
+
 def trial(role, m, halt):
     """One real question to this model: dict(said, ms). A program has to start first, which it does once and not at every question, so that is not counted."""
     out, held = {}, []
@@ -475,7 +482,13 @@ def trial(role, m, halt):
                 held[0].ask("Say only: ready.")
             stopped(halt)
             r = held[0].ask(QUESTION)
-            out.update(said=r["final"].strip()[:200], ms=r["total"])
+            answer = r["final"].strip()
+            kind = whynot.kind(answer)
+            if kind == "proxy":
+                raise No(whynot.let_in("the selected service"))
+            if kind in ("out", "denied") or AUTH_REPLY.search(re.sub(r"[_\s-]+", " ", answer)):
+                raise No("The model asked for credentials. Check the sign-in or API key and try again.")
+            out.update(said=answer[:200], ms=r["total"])
         except Exception as e:
             out.setdefault("wrong", e)
     t = threading.Thread(target=ask, daemon=True)
@@ -659,10 +672,13 @@ def refit(s, new, halt, redo=()):
             if short := getattr(s, "limited", None):
                 short.nudge.set()               # after many vain looks it sleeps for a minute, and the bar would go on about the old one
             s.outside.goals = 99                # other programs' planner is made anew at their next request
-        if thinker:
+        if thinker or old["thinker"] != new["thinker"]:
+            # Offline startup may defer the replacement. Retire the previous
+            # route at commit so the next question retries the saved choice.
             gone += [s.thinker, s.searcher]
-            s.thinker = thinker
-            s.warm_search()
+            s.thinker, s.searcher = thinker, None
+            if thinker:
+                s.warm_search()
             for m in h.minds.values():
                 threading.Thread(target=empty, args=(m,), daemon=True).start()
         while listens or voice:
@@ -807,9 +823,16 @@ class Choices:
         except (OSError, ValueError, AttributeError):
             self.known = {}
 
-    def said(self):
-        """What the file says, to change it. With a mistake in it, what it said before: one click must not turn everything else back to the defaults, which are not at home."""
-        self.good = raw() or self.good         # an editor can leave it empty or missing as well
+    def said(self, *, repair=True):
+        """Keep the last complete setup while an editor has the file open or a repair is needed."""
+        current = raw()
+        if current is None:
+            if not repair:
+                raise pc.Trouble(f"{parts.FILE.name} has a mistake in it")
+            for role in configure.refusals(configure.setup_snapshot()):
+                self.good[role] = dict(self.good.get(role, {}), sees=False)
+        elif current:
+            self.good = current
         return {t: dict(v) for t, v in self.good.items()}
 
     def asked(self, d):
@@ -919,7 +942,7 @@ class Choices:
             types = m["maker"] == "openai" or key.upper() != "ANTHROPIC_API_KEY"
             there = parts.has(key)
             if there or m.get("model"):          # the others are named in one line below, see `keys`
-                name = KEYS[key][0] if id == "key " + key else key
+                name = configure.display_name(m) or key
                 out.append(dict(id=id, roles=[r for r in available if id in available[r]], name=name, about=f"Goes to {parts.goes(m)}. Costs per use. Key in {key}" + (id == ROUTED) * (". It gets pictures of your windows, too" if any(source(s[r]) == id and s[r].get("sees") for r in ("brain", "thinker")) else ". It gets no pictures of your windows, unless data/setup.toml says sees = true"), types=types,
                                 models=self.lists.get((key, configure.asked_at(m)), []), model=self.model(s, id),
                                 fix="" if there else f"No key in {key}", **({} if types else dict(usual=usual(id, "anthropic")))))
@@ -943,7 +966,11 @@ class Choices:
     def model(self, s, id):
         """Which model of this source plans and which one thinks, or did last."""
         other = next((s[r]["model"] for r in ("brain", "thinker") if source(s[r]) == id), self.known.get(id, {}).get("model", ""))
-        return {r: s[r]["model"] if source(s[r]) == id else other for r in ("brain", "thinker")}
+        selected = {}
+        for role in ("brain", "thinker"):
+            last = self.known.get(f"effort {role} {id}", {}).get("model") if id.startswith("at ") else None
+            selected[role] = s[role]["model"] if source(s[role]) == id else last if isinstance(last, str) and last else other
+        return selected
 
     def show(self, **more):
         wrong = ""
@@ -973,7 +1000,7 @@ class Choices:
             if isinstance(runs, extras.Extra) and not runs.still() and not news[n]:         # it ends as soon as this is seen, and does not begin again by itself when the old files are back
                 news[n] = "its files changed while it was on"
         rows = self.rows(s)
-        self.server.push(t="choices", wrong=wrong, looking=self.found is None, told=parts.told(s), leaves=parts.leaves(s), doing=self.doing, tried=self.tried,
+        self.server.push(t="choices", wrong=wrong, looking=self.found is None, told=configure.display_routes(s), leaves=parts.leaves(s), doing=self.doing, tried=self.tried,
                          brains=rows, brain=source(s["brain"]), thinker=source(s["thinker"]) if file.get("thinker", {}).get("use") else "same",
                          absent=[SERVERS[a] for a in SERVERS if f and f[a] is None and not any(r["id"] == "at " + a for r in rows)],
                          live=accounts.words("chatgpt", f["chatgpt"])[0] if f.get("chatgpt") in ("out", "key", "missing") else "",
@@ -1018,6 +1045,7 @@ class Choices:
         """What the user has set in an add-on somebody else wrote. If it is on it is started anew with that, and if it does not start, the one before goes on. This never switches one on."""
         if id in ADDONS or not isinstance(given, dict):
             raise No("There is no such choice.")
+        original = configure.setup_snapshot()
         said, folder = self.said(), extras.find(id)
         m, on = extras.manifest(folder), id in said.get("addons", {}).get("extra", [])
         if on and (news := extras.changed(self.server.data, id, extras.prints(folder))):
@@ -1037,7 +1065,7 @@ class Choices:
         runs = on and self.server.session
         if runs:
             self.server.session.host.failed.pop(id, None)       # so that it is tried again, also when it did not start before
-        self.put(said, (id,) if runs else ())
+        self.put(said, (id,) if runs else (), original=original)
         return dict(kept="Saved" if on else "Saved. It counts once you switch this on")
 
     def provider(self, role, id, said):
@@ -1164,13 +1192,22 @@ class Choices:
         if said is None:
             said = raw() if kind == "key" else self.said()
         current = (said or {}).get(role, {})
+        effort = None
         if kind == "key":
             out = self.provider(role, id, said)
         elif kind == "at" and current.get("use") == "local" and source(parts.mind(dict(current), 0, parts.FILE)) == id:
             out = dict(current)                 # edits in setup.toml take precedence over the last visit to the page
+            effort = current
         else:
             out = dict(self.known.get(id) or next((dict(t) for n, t in said.items() if n in ("brain", "thinker") and t.get("use") in parts.BRAINS and source(parts.mind(dict(t), 0, parts.FILE)) == id), {}))
             out.pop("key", None)                # a remembered local server never gets a key
+            if kind == "at":
+                # Planning and hard questions can share a server, even a model,
+                # without sharing how long they should think. Old files only
+                # have one row per server. Keep that row for the planner.
+                effort = self.known.get(f"effort {role} {id}")
+                if effort is None and (role != "brain" or f"effort thinker {id}" in self.known or id not in self.known):
+                    out.pop("effort", None)
         # A new model or provider is not consent to send pictures.
         text_only = image_opt_out(said, role) or out.get("sees") is False
         if role == "thinker":                   # its own usual model for hard questions, and it may think
@@ -1189,6 +1226,10 @@ class Choices:
         if kind == "at":
             if not out.get("model"):
                 raise No("Choose a model first.")
+            if effort is not None:
+                out.pop("effort", None)
+                if isinstance(effort.get("effort"), str) and effort.get("model") in (out["model"], copy_of(out["model"])):
+                    out["effort"] = effort["effort"]
             return configure.selected_model(dict(dict(context=ROOM), **dict(out, use="local", address=rest)))
         if kind == "key":
             if not out.get("model") and out.get("maker") == "openai":
@@ -1326,15 +1367,17 @@ class Choices:
 
     def to_mind(self, d, only_try):
         role, id = d["what"], str(d.get("id"))
+        original = configure.setup_snapshot()
         said = raw() if id.startswith("key ") else self.said()
-        if said is None:
+        if said is None or not said and self.good:
+            # A vanished setup must not select a built-in key or lose a refusal.
             raise No("Check data/setup.toml before trying a key.")
         if role == "thinker" and id == "same":
             if image_opt_out(said, role):
                 said["thinker"] = dict(sees=False)
             else:
                 said.pop("thinker", None)
-            return self.put(said)
+            return self.put(said, original=original)
         m = self.table(role, id, str(d.get("model") or "").strip()[:200], said)
         detected = set()
         if m["use"] == "local" and not only_try:
@@ -1355,12 +1398,14 @@ class Choices:
         said[role] = m
         if role == "brain" and said.get("thinker"):
             said["thinker"] = configure.unseen(m, said["thinker"])
-        self.put(said, claude_plan=claude_plan)
+        self.put(said, original=original, claude_plan=claude_plan)
         if "vision" in detected and m.get("sees") is False:
             return dict(r, note=configure.vision_note(role))
         return r
 
     def to_voice(self, d, only_try):
+        original = configure.setup_snapshot()
+        remember = ...
         id, name, got = str(d.get("id")), str(d.get("name") or ""), None
         said = self.said()
         if id.startswith("at "):                # it is still this PC that listens and decides when to talk, so everything else is as with its own voice
@@ -1368,7 +1413,7 @@ class Choices:
             if only_try:
                 return got
             if voice.get("engine") != "server":
-                self.engine = voice.get("engine")
+                remember = voice.get("engine")
             id, voice = "local", dict(voice, use="local", engine="server")
         else:
             voice = dict(said.get("voice", {}), use=id)
@@ -1381,10 +1426,13 @@ class Choices:
         said["voice"] = voice
         if id == "local" and said.get("ears", {}).get("use") == "off":
             said["ears"] = dict(said["ears"], use="auto")           # then it is all it has
-        self.put(said)
+        self.put(said, original=original)
+        if remember is not ...:
+            self.engine = remember
         return got
 
     def to_ears(self, d, only_try):
+        original = configure.setup_snapshot()
         said, id, got = self.said(), str(d.get("id")), None
         ears = said.get("ears", {})
         if id.startswith("at "):
@@ -1393,10 +1441,11 @@ class Choices:
                 return got
             id = "server"
         said["ears"] = dict(ears, use=id)
-        self.put(said)
+        self.put(said, original=original)
         return got
 
     def to_addons(self, d, _):
+        original = configure.setup_snapshot()
         id, on, said = str(d.get("id")), d.get("on") is True, self.said()
         a = dict(said.get("addons", {}))
         if id in ADDONS:
@@ -1419,7 +1468,7 @@ class Choices:
                     self.server.session.host.failed.pop(id, None)
             a["extra"] = [n for n in a.get("extra", []) if n != id] + [id] * on
         said["addons"] = {k: v for k, v in a.items() if v}
-        self.put(said)
+        self.put(said, original=original)
 
     def say(self, text):
         self.doing = dict(self.doing or {}, say=text)
@@ -1430,18 +1479,19 @@ class Choices:
         Gives why it could not be written down, if so: then it holds until TerpPilot is closed."""
         free = self.one.acquire(timeout=3)      # a new part can be on trial for minutes
         try:
-            now, said, why = parts.now()["voice"], raw(), ""
+            now, why = parts.now()["voice"], ""
             change = lambda v: {**{k: x for k, x in v.items() if k not in new}, **{k: x for k, x in new.items() if x is not None}}
             try:
-                if said is None or not free:
-                    raise pc.Trouble(f"{parts.FILE.name} has a mistake in it" if free else "another part is just being changed")
+                original = configure.setup_snapshot()
+                if not free:
+                    raise pc.Trouble("another part is just being changed")
+                said = self.said(repair=False)
                 said["voice"] = change(said.get("voice", {}))
                 parts.read(said=said)
                 before = parts.FILE.read_text("utf-8-sig") if parts.FILE.is_file() else ""
                 text = edited(before, said)
-                if before and text.startswith(OURS) and not before.startswith(OURS):         # his own notes would be lost
-                    shutil.copyfile(parts.FILE, parts.FILE.with_name("setup.before.toml"))
-                pc.keep(parts.FILE, text)
+                keep = before and text.startswith(OURS) and not before.startswith(OURS)     # his own notes would be lost
+                pc.keep(parts.FILE, text, before_replace=lambda: configure.prepare_replace(original, keep))
             except (OSError, parts.Wrong, pc.Trouble) as e:
                 why = str(e)
             now.update(change({}))              # the same table stays: the voice that talks right now looks into it
@@ -1454,7 +1504,7 @@ class Choices:
             self.server.session.introduce()
         return why
 
-    def put(self, said, redo=(), *, claude_plan=False):
+    def put(self, said, redo=(), *, original, claude_plan=False):
         """In force, now and at the next start."""
         if self.starts.locked():
             self.say("Takes over once TerpPilot has started")
@@ -1462,12 +1512,16 @@ class Choices:
             if claude_plan:        # Use starts a new process, possibly long after the trial
                 self.claude_plan()
             stopped(self.halt)
-            self.replace(parts.read(said=said), said, redo)
+            if configure.setup_snapshot() != original:
+                raise No("Your setup changed while I was preparing this choice. Choose it once more.")
+            self.replace(parts.read(said=said), said, redo, original=original)
         again, self.server.stuck = self.server.stuck, None
         if again:
             threading.Thread(target=again, daemon=True).start()
 
-    def replace(self, new, said, redo=()):
+    def replace(self, new, said, redo=(), *, original=...):
+        if original is ...:
+            original = configure.setup_snapshot()
         old, was, server, held = parts.shown(), self.said(), self.server, parts.NOW
         s = server.session
         new = s.standin.keep(new, was, said) if s and s.standin else new
@@ -1479,16 +1533,25 @@ class Choices:
             undo()
             raise No("Your brain changed just now, so nothing was changed here. Choose it once more.")
         try:
+            configure.check_setup(original)
             before = parts.FILE.read_text("utf-8-sig", errors="replace") if parts.FILE.is_file() else ""          # an editor may have saved it in another writing. That is a mistake like any other, and what he wrote is copied below
-            if before and (raw() is None or not before.startswith(OURS)):        # what he wrote himself is never the one that is lost
-                shutil.copyfile(parts.FILE, parts.FILE.with_name("setup.before.toml"))
-            pc.keep(parts.FILE, edited(before, said))
+            keep = before and (raw() is None or not before.startswith(OURS))     # what he wrote himself is never the one that is lost
+            pc.keep(parts.FILE, edited(before, said), before_replace=lambda: configure.prepare_replace(original, keep))
+            self.good = {t: dict(v) for t, v in said.items()}
         except (OSError, pc.Trouble) as e:
             undo()
             raise No(f"The choice could not be kept: {getattr(e, 'strerror', None) or e}")
         for t in (was.get("brain"), said.get("thinker"), said.get("brain")):
             if t and t.get("use"):
                 self.known[source(parts.mind(dict(t), 0, parts.FILE))] = t
+        # Keep only the last model and its effort per role and local server.
+        # An omitted effort clears an older preference, an empty string is explicit.
+        for setup in (was, said):
+            for role in ("brain", "thinker"):
+                row = setup.get(role, {})
+                if row.get("use") == "local":
+                    id = source(parts.mind(dict(row), 0, parts.FILE))
+                    self.known[f"effort {role} {id}"] = {k: row[k] for k in ("model", "effort") if k in row}
         try:
             pc.keep(self.file, json.dumps(self.known, indent=1, ensure_ascii=False))
         except pc.Trouble:

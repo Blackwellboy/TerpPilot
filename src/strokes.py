@@ -1577,11 +1577,12 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
         mid = lambda r, n: (r["at"][n] + r["at"][n + 2]) / 2
         gap = lambda r, x, n: max(r["at"][n], x["at"][n]) - min(r["at"][n + 2], x["at"][n + 2])
         over = lambda r, x, n: gap(r, x, n) < 0
-        by = lambda r, x: any(over(r, x, i) and not over(row, target, i) for i in (0, 1)) or all(gap(r, x, i) < (x["at"][i + 2] - x["at"][i]) / 2 for i in (0, 1))       # in the same column or line now, or beside it
+        # A row left at the old spot can still line up on one axis after
+        # the destination moves. Check the current distance on both axes.
+        by = lambda r, x: all(gap(r, x, i) < (x["at"][i + 2] - x["at"][i]) / 2 for i in (0, 1))
         n = 0 if way == "across" else 1
-        inner = lambda rows: sorted((name(r), str(r["value"])) for r in rows if r["at"] != row["at"] and all(over(r, target, i) for i in (0, 1)))
         rows, rolled = window.steady().body, self.rolled(window, row)
-        many, was, before = {id(x): sum(same(r, x) for r in rows) for x in (row, target)}, inner(rows), rolled()
+        many, before = {id(x): sum(same(r, x) for r in rows) for x in (row, target)}, rolled()
         moved = lambda r: max(abs(r["at"][i] - row["at"][i] + rolled()[i % 2] - before[i % 2]) for i in range(4)) > 5       # by itself, and not with the list
 
         def seen():
@@ -1597,6 +1598,12 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
                 except (comtypes.COMError, ValueError, AttributeError):         # the page has made its rows anew
                     pass
                 rows, me, it = seen()
+            # A rebuilt list can reuse row numbers. A matching neighbour in
+            # that list proves the order only if both names still identify one row.
+            if it and any(r is not it and same(r, target) for r in rows):
+                return "I let it go, but more than one row now matches the target"
+            if edge and me and any(r is not me and same(r, row) for r in rows):
+                return "I let it go, but more than one row now matches what I dragged"
             if edge and me and it:
                 if not over(me, it, 1 - n):     # level with it in the next column is not before or after it
                     return "it did not land there: it is somewhere else on the page now" if moved(me) else self.nothing(got)
@@ -1609,22 +1616,34 @@ Add "real":true only if he says to use his mouse. After drag and sketch end with
                         beside = " and ".join(f"{'after' if k < i else 'before'} {name(line[k])[:60]!r}" for k in (i - 1, i + 1) if 0 <= k < len(line) and abs(line[k]["at"][1 - n] - it["at"][1 - n]) < 3)
                         return f"it did not land there: it is now {beside or 'somewhere else on the page'}"
                     return self.nothing(got)
-            if far and late and not edge and got and not me and many[id(row)] == 1:
-                return None                     # the page took it, and it is in no list any more: it has gone into that
+            # A folder may consume a card. Require a positive drop effect
+            # and the target itself. A repaint or a missing card isn't enough.
+            if late and not edge and got and it and not me and many[id(row)] == 1:
+                return None
             if far and not (me and it):
-                return self.nothing(got) if got is False or me and not moved(me) else f"I let it go, but I do not see it {'beside' if edge else 'at'} that now"
+                return self.nothing(got) if me and not moved(me) else f"I let it go, but I do not see it {'beside' if edge else 'at'} that now"
             if edge and many[id(row)] == many[id(target)] == 1 and not (me and it):      # one of them is out of sight by now
                 self.fetch(target)
                 return "I let it go, but I do not see it beside that now"
+            if not it:
+                return "I let it go, but I can no longer see the target to check where it landed"
             if me and moved(me):
-                return None if not it or by(me, it) else "it did not land there: it is somewhere else on the page now"
-            there = late and not far and got is not False and (inner(rows) != was or not me and many[id(row)] == 1 or aim.before is not None and aim.differ(aim.look(aim.goal), aim.before))
-            return None if there else self.nothing(got)     # else: it has gone into it, or something new stands there
+                return None if by(me, it) else "it did not land there: it is somewhere else on the page now"
+            if me:
+                # The original is still in place. A highlight, a badge, or the
+                # target moving out of its old rectangle is not a copy.
+                if late and not edge and any(
+                        r is not me and same(r, row) and all(over(r, it, i) for i in (0, 1)) for r in rows):
+                    return None
+                return self.nothing(got)
+            return "I let it go, but I can't tell where it landed"
 
         def landed(got):
+            if got is False:                    # Windows refused it, even if a hover preview remains for a moment
+                return self.nothing(got)
             began = time.perf_counter()
             while why := look(got, time.perf_counter() - began > .3):         # what a page only shows during a drag is gone by then
-                if time.perf_counter() - began > (.3 if got is False else .9 + 2 * aim.slow):
+                if time.perf_counter() - began > .9 + 2 * aim.slow:
                     return why
                 time.sleep(.04)
         return landed

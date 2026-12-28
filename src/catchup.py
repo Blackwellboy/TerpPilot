@@ -28,7 +28,8 @@ A_SUMMARY = r"(?:a|an|the|me a|me an|me the) (?:(?:quick|short|brief|little|roug
 BEGINS = re.compile(SO + rf"(?:(?P<reads>read|go through|go over|look through|look over|look at|check)|(?:summari[sz]e|sum up|recap|(?:give|get|tell|read) {A_SUMMARY}|{A_SUMMARY}|catch me up|fill me in|(?:get|bring) me up to (?:speed|date))|"
                          r"(?P<asks>what(?: s| is| has| have| did| was)? (?:happened|happening|been happening|going on|gone on|been going on|went on|new|changed|said|been said|i miss|i missed))|(?P<did>what (?:did|have|has) (?P<whom>.+?) (?:do|done|been doing|been up to|get done|got done|say|said|write|written|worked on|work on)))\b ?")
 ENDS = re.compile(rf"(?:^| )(?:(?:and|then) )*(?:(?:give|get|tell|read) {A_SUMMARY}(?: of (?:it|that|them|everything))?|(?:summari[sz]e|sum|recap)(?: (?:it|that|them|everything))?(?: up)?|tell me (?:what happened|about it|what is new|what s new))(?: for me)?(?: please)?$")
-JOINS = r"(?:(?:of|in|on|with|from|about|for|over|to|and|at|by|the last of) )"
+# "The Last of Us" can be the chat title. Only drop "the last of" before a chat reference.
+JOINS = r"(?:(?:of|in|on|with|from|about|for|over|to|and|at|by) |the last of (?=(?:my|our|the) (?:\w+ )*(?:chats?|threads?|agents?|sessions?|conversations?)\b))"
 AWAY = re.compile(r"\b(?:(?:catch|fill) me (?:up|in)|me up to (?:speed|date)|miss(?:ed)?)\b")          # he was away, and wants to know about everything
 NEWS = re.compile(r"\b(?:new|changed|overview|rundown|updates?|digest|codecs)\b")   # with the name of an app this can be about the program itself: "what's new in Codex". And codecs are Codex only where nothing else is meant
 HOURS = dict(breakfast=8, lunch=12, lunchtime=12, noon=12, midday=12, dinner=18, midnight=0)
@@ -130,7 +131,13 @@ def span(words, now=None):
     if not got:
         return None
     h, minute, half, exact = got
-    fits = [h % 12 + 12 * (half in ("pm", "tonight") or "afternoon" in half or "evening" in half or "night" in half)] if half and half != "midnight" else [h] if exact else [h % 12, h % 12 + 12]
+    if half in ("at night", "tonight"):
+        # As in when, night continues past midnight until 05:00.
+        fits = [h if exact else h % 12 + 12 * (5 <= h < 12)]
+    elif half and half != "midnight":
+        fits = [h % 12 + 12 * (half == "pm" or "afternoon" in half or "evening" in half)]
+    else:
+        fits = [h] if exact else [h % 12, h % 12 + 12]
     return max(past(x, minute) for x in fits), now
 
 

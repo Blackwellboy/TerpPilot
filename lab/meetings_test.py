@@ -298,6 +298,25 @@ def afterwards():
         if not live:
             m.serve(dict(act="missed"))
         check("an unrelated reminder is not lost", told == ["Tea."], told)
+    # The answer was pending when "what came in" began but was heard before delivery.
+    for live in (True, False):
+        him.live = live
+        told.clear()
+        answer = dict(heard=False)
+        def first(text, of=None):
+            told.append(text)
+            answer["heard"] = True
+        def delayed_quote(text, secret=False, *, before=None):
+            answer["heard"] = True
+            if before and before() is False:
+                return False
+            told.append(text)
+        him.say, him.quote = first, delayed_quote
+        m.kept = [["Tea.", False if live else "secret", None, None], ["Already heard.", False, answer, None], ["Eggs.", False, None, None]]
+        m.serve(dict(act="missed"))
+        if not live:
+            m.serve(dict(act="missed"))
+        check(f"settled during delivery, live={live}", told == (["Tea.", "Eggs."] if live else ["Tea.\nEggs."]) and not m.kept, told)
 
 
 # (what is so, how the program and Windows say it). Nobody's real programs are looked at: these rows take their place.

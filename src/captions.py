@@ -482,9 +482,17 @@ class Captions:
         want = parts.now()["ears"]
         return ears.own(self.host.s.ears.model), dict(want, use="auto") if want["use"] == "server" else want
 
-    def model(self, english):
+    def require_current(self, boards):
+        """Stop ends a reading immediately. Restart and Forget each create new boards."""
+        if not self.on or boards is not self.boards:
+            raise Trouble("that caption reading has ended")
+
+    def model(self, english, boards=None):
         """The one that writes this down. His own ears lend theirs where it can do that, so nothing has to be loaded."""
+        if boards is None:
+            boards = self.boards
         lent, want = self.here()
+        self.require_current(boards)
         if lent and (self.hears == "en" or getattr(lent, "many", False) and not (english and "turbo" in (ears.many(want["use"], want["device"]) or ""))):
             return lent
         if self.hears == "en":
@@ -494,7 +502,7 @@ class Captions:
             if not ears.many(want["use"], want["device"], kind == "translate"):
                 raise Trouble(f"the speech model that can translate is not on this PC. For captions in {NAMES.get(self.hears, 'that language')}, ask without the translation" if kind == "translate" else
                               f"this is in {NAMES.get(self.hears, 'another language')}, and the speech model for other languages is not on this PC")
-            boards = self.boards
+            self.require_current(boards)
             def loading():
                 with self.lock:
                     if self.on and boards is self.boards:
@@ -502,7 +510,10 @@ class Captions:
             soon = threading.Timer(1, loading)
             soon.start()
             try:
-                self.own = ears.load(want["use"], want["device"], kind)
+                loaded = ears.load(want["use"], want["device"], kind)
+                with self.lock:
+                    self.require_current(boards)
+                    self.own = loaded
             finally:
                 soon.cancel()
         return self.own
@@ -513,10 +524,19 @@ class Captions:
         while (s.ears.talking or s.active and local) and time.monotonic() < until and self.on:
             time.sleep(.02)
 
+    def check_listening(self):
+        if not self.listen.on():
+            raise Trouble("hearing what the PC plays was switched off")
+
     def reader(self, english):
+        boards = self.boards
         def read(sound, before):
             self.first()
-            model, top = self.model(english), max(1e-6, float(np.abs(sound).max()))
+            self.check_listening()              # the user's own request may have taken several seconds
+            self.require_current(boards)
+            model, top = self.model(english, boards), max(1e-6, float(np.abs(sound).max()))
+            self.check_listening()              # loading the local model can take even longer
+            self.require_current(boards)
             got, _ = model.transcribe(sound * (.7 / top), language=self.hears, task="translate" if english else "transcribe", beam_size=1, condition_on_previous_text=False,
                                       without_timestamps=True, temperature=0, prefix=before or None)
             text = " ".join(p.text.strip() for p in got if p.no_speech_prob < .6 and p.avg_logprob > -1 and p.compression_ratio < 2.4).strip(" ♪")
@@ -528,13 +548,18 @@ class Captions:
         boards = self.boards
         lent, want = self.here()
         if self.to and not self.own and ears.many(want["use"], want["device"], True):
-            who = self.model(True)              # it will be needed, and is the best judge
+            who = self.model(True, boards)      # it will be needed, and is the best judge
         else:
             who = self.own or (lent if getattr(lent, "many", False) else self.scout)
         if not who:
             if not ears.many("tiny", want["device"]):
                 return "en"                     # no model here knows another one
-            who = self.scout = ears.load("tiny", want["device"], True)
+            self.require_current(boards)
+            who = ears.load("tiny", want["device"], True)
+            with self.lock:
+                self.require_current(boards)
+                self.scout = who
+        self.require_current(boards)
         *_, all_ = who.detect_language(sound[-20 * RATE:] * (.7 / max(1e-6, float(np.abs(sound).max()))))
         # Nobody asks for English to be put into English, so it has to be sure of that. And nobody talks Latin or Welsh here: that is what it takes an accent for
         found, sure = max(((x, p) for x, p in all_ if x not in ("la", "cy", "nn")), key=lambda x: x[1] * (.1 if self.to and x[0] == "en" else 1))
@@ -597,8 +622,7 @@ class Captions:
             now = time.monotonic()
             if now - looked > 2:
                 looked, there = now, self.follow()
-                if not self.listen.on():
-                    return "hearing what the PC plays was switched off"
+                self.check_listening()
                 if self.listen.failed and now - came > 8:
                     return "I could not listen in to the PC's sound"
                 if now - heard > SILENCE:
@@ -619,6 +643,8 @@ class Captions:
                     break
                 stream.feed(x)
                 if stream.due() and (self.hears or stream.quiet >= PAUSE or stream.long() > 1.5) and (self.of or not self.hears or now - asked > 8 and stream.long() > 3):
+                    if not self.of:
+                        self.check_listening()
                     asked, lang = now, self.of or self.language(np.concatenate(stream.sound))
                     with self.lock:
                         if not current():
@@ -634,6 +660,7 @@ class Captions:
                 if self.hears and stream.due():
                     said = now - self.began - stream.long()
                     words = stream.look()
+                    self.check_listening()      # no late transcript in the overlay or the saved lines
                     with self.lock:
                         if not current():
                             break

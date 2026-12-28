@@ -270,7 +270,15 @@ def app_():
         ask = lambda text: soak.ask(s, text)[:2]; f = soak.OUT / "data/lists/Shopping list.txt"; calls = lambda: len([m for m in soak.got("claude") if "Warm up" not in m["what"]]); was = calls()
         check("added, and said out loud", ask("Add milk and eggs to my shopping list.") == ("done", "Added milk and eggs to your shopping list.") and s.told_ == ["Added milk and eggs to your shopping list."] and f.read_bytes() == b"milk\r\neggs\r\n", s.told_)
         check("the ears know it is finished", reflex.shaped("add milk to my shopping list") and not reflex.shaped("take a note: call the plumber")); check("read", ask("what's on it?")[1] == "2 things on your shopping list: milk and eggs.")
-        log = next((soak.OUT / "data/calls").glob("*.jsonl")).read_text("utf-8"); check("what is on it is not in the log of the answer", "2 things on your" not in log and "Looked at your shopping list" in log, log[-600:])
+        log = next((soak.OUT / "data/calls").glob("*.jsonl")).read_text("utf-8")
+        readback = [json.loads(line) for line in log.splitlines()]
+        # The first request's trace follows its result and includes the original add command.
+        traces = [i for i, row in enumerate(readback) if row["kind"] == "trace" and row.get("goal") == "Add milk and eggs to my shopping list."]
+        turn = readback[traces[-1] + 1:] if traces else []
+        check("the private list step and answer are logged without their text",
+              any(row["kind"] == "result" and row["status"] == "done" and row["say"] == "(not kept)" for row in turn)
+              and any(row["kind"] == "step" and row["text"] == "(not kept)" for row in turn)
+              and "2 things on your" not in log and not any(word in str(turn).lower() for word in ("milk", "eggs")), log[-600:])
         r = soak.later(s, "clear the list"); check("clearing puts the question on the card", soak.until(lambda: s.pending) and "Clear your shopping list" in s.pending["what"] and "milk\neggs" in s.pending["item"], s.pending); s.answer(False, "click"); check("no", r(10)[1] == "Okay, I left your shopping list alone." and f.read_bytes() == b"milk\r\neggs\r\n")
         r = soak.later(s, "clear the list"); soak.until(lambda: s.pending); s.answer(True, "click"); check("yes", r(10)[1] == "Cleared your shopping list." and f.read_bytes() == b""); check("undo that", ask("undo that")[0] == "done" and f.read_bytes() == b"milk\r\neggs\r\n", f.read_bytes())
         check("all of it without a model", calls() == was, calls() - was)
@@ -294,6 +302,8 @@ def panel():
         show(); check("every list, the first twelve things, what he wrote as text", "30 things" in text() and "thing 11" in text() and "thing 12" not in text() and "<b>bold</b>" in text(), text()[:500])
         js("[...document.querySelectorAll('button')].find(b=>b.textContent==='Show all 30').click()"); check("and all of them", "thing 29" in text())
         js("b=document.querySelector('[aria-label=\"Remove: thing 3\"]');b.focus();b.click();b.click()"); check("a double click takes nothing off, it asks", js("out.length") == 0 and js("b.textContent") == "Sure?", js("out"))
+        js("askedAt-=5000;b.click()")  # Click before the delayed timeout callback.
+        check("an expired confirmation asks again", js("out.length") == 0 and js("b.textContent") == "Sure?", js("out"))
         time.sleep(.6); js("b.click()"); r.k.clicked(js("out.at(-1)")); show(); check("and the keyboard is on the next one", js("document.activeElement.ariaLabel") == "Remove: thing 4", js("document.activeElement.ariaLabel")); check("a second click takes it off", "thing 3\n" not in text() and "29 things" in text(), js("out"))
         js("i=document.querySelector('[data-k=\"add shopping\"]');i.focus();i.value='jam and tea';i.oninput()"); show(); check("what he is typing stays while the page changes", js("document.activeElement.value") == "jam and tea")
         js("document.activeElement.form.requestSubmit()"); r.k.clicked(js("out.at(-1)")); show(); check("typed in", r.k.items("shopping")[-2:] == ["jam", "tea"] and "31 things" in text(), js("out")); r.k.save("shopping", lambda x, e: x[:4]); show()

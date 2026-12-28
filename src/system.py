@@ -289,6 +289,10 @@ def program(pid):
 SHOWN = 6000        # letters that fit on the card with a question
 
 
+class TerminalPaste(str):
+    """Text already checked for controls and size in do_paste. Show it with every space and line intact."""
+
+
 class Clip:
     """The clipboard and the last 20 texts that were on it. They live in memory here and nowhere else.
     What a password manager marks as private is never read, not even once."""
@@ -2023,11 +2027,13 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
     def __init__(self, host, clip=None, sound=None, power=None, where=None, wait=3, display=None, used=None):
         self.host, self.clip, self.sound, self.power, self.display = host, clip or Clip(), sound or Sound(), power or Power(), display or Display()
         self.files, self.every, self.laid = Files(where or places(), wait, used=used), [], 0         # every: all that was found, not only the first few
+        self.store_lock = threading.RLock()
         self.home = host.data and Path(host.data) / "system.json" if hasattr(host, "data") else None      # his layouts, and what was done to files lately
         try:
             self.kept = dict(dict(layouts={}, done=[]), **json.loads((pc.bytes_of(self.home, 30) or b"{}").decode("utf-8")))        # tries for a moment: a virus scanner looks at it just when the PC starts
         except Trouble:                         # it stays out of reach: nothing is written over the layouts in it
             self.kept, self.home = dict(layouts={}, done=[]), None
+            self.layouts_unread = True
         except (AttributeError, OSError, ValueError, TypeError):
             self.kept = dict(layouts={}, done=[])
         self.layouts, self.found, self.fresh, self.exes, self.obs, self.keys, self.halt, self.down = [], [], 0, {}, ("obs64.exe", OBS), self.press, False, 0
@@ -2048,10 +2054,26 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
                 was = self.layouts[-1]
                 undo.windows(self.host, was, lambda: was in self.layouts and self.layouts.remove(was), do="layout")
 
-    def save(self):
-        self.kept["done"] = self.kept["done"][-20:]
-        if self.home:
-            pc.keep(self.home, json.dumps(self.kept, ensure_ascii=False))
+    def save(self, *, layouts=None):
+        with self.store_lock:
+            self.kept["done"] = self.kept["done"][-20:]
+            if self.home:
+                state = self.kept if layouts is None else dict(self.kept, layouts=layouts)
+                pc.keep(self.home, json.dumps(state, ensure_ascii=False))
+
+    def change_layout(self, name, rows=None):
+        # A failed change must not be picked up later by an unrelated file-history save.
+        with getattr(self, "store_lock", contextlib.nullcontext()):
+            changed = self.kept["layouts"]
+            if getattr(self, "home", None):
+                changed = changed.copy()
+            if rows is None:
+                del changed[name]
+            else:
+                changed[name] = rows
+            if getattr(self, "home", None):
+                self.save(layouts=changed)
+                self.kept["layouts"] = changed
 
     def busy(self):
         """The PC is about to go down: a stop has to get through although nothing else is at work."""
@@ -2117,7 +2139,15 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         want = meant(simple(name), [simple(x[2]) for x in every])
         for x in every:
             exe, title = simple(x[2]), simple(x[3])
-            score = 3 if want == exe or want == title else 2 if title.endswith(" " + want) or want == exe.replace(" ", "") or want.replace(" ", "") == exe else 1 if len(want) > 2 and f" {want} " in f" {title} " else 0
+            if want == exe or want == title:
+                score = 3
+            elif ((want == exe.replace(" ", "") or want.replace(" ", "") == exe)
+                  and words.label_numbers(want, exe)):
+                score = 2
+            elif words.label_numbers(want, title):
+                score = 2 if title.endswith(" " + want) else 1 if len(want) > 2 and f" {want} " in f" {title} " else 0
+            else:
+                score = 0
             if score > best[0] and x[0] not in but:
                 best = score, x
         return best[1]
@@ -2241,6 +2271,8 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
 
     def do_layout(self, step, window):
         """Which windows where, on every screen, under a name."""
+        if getattr(self, "layouts_unread", False):
+            raise Trouble("Your saved layouts could not be read. Restart TerpPilot before changing or using them.")
         to, name = str(step.get("to") or "use").casefold(), " ".join(str(step.get("name") or "").split())[:40]
         had, every = self.called(name), self.kept["layouts"]
         if not name:
@@ -2252,8 +2284,7 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         if to == "forget":
             if not self.host.approve(f"Forget the window layout {had}"):
                 raise Declined("the user said no, so I kept it")
-            del every[had]
-            return self.save()
+            return self.change_layout(had)
         rows, at, failed = every[had], pc.screens(), []
         self.keep()
         self.halt, mine = False, self.pair(rows)
@@ -2296,8 +2327,7 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         apps, screens = listed(dict.fromkeys(nice(r["app"]) for r in rows)), len({r["n"] for r in rows})
         if had and not self.host.approve(f"Replace the window layout {had}", f"It becomes {apps}"):
             raise Declined("the user said no, so I kept the old one")
-        self.kept["layouts"][had or name] = rows
-        self.save()
+        self.change_layout(had or name, rows)
         return f"Saved {had or name}: {apps}" + (f", on {screens} screens." if screens > 1 else ".")
 
     def pair(self, rows):
@@ -2503,7 +2533,7 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
                             " and press enter" * (shell and text.endswith("\n")) + (terminal.waits(window) + terminal.comes(window) + terminal.enters(text) if shell else "") + f", without the {left} invisible character{'s' * (left != 1)} in it" * bool(left))
             if hasattr(self.host, "private"):
                 self.host.private()             # what is copied stands on the card, and must not get into the logs
-            if not self.host.approve(what, text if kind == "text" else ""):
+            if not self.host.approve(what, TerminalPaste(text) if shell else text if kind == "text" else ""):
                 raise Declined("the user said no, so nothing was pasted")
             time.sleep(.12 * web)               # a browser tells us a moment late what just changed on its page
             (window.look if mint else window.read)()
@@ -3334,10 +3364,41 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
             raise Trouble("OBS is open but hidden, so I cannot reach its record button; bring its window up once" if any(p[1].casefold() == self.obs[0] for p in procs()) else "OBS is not open")
         press = lambda e: e.GetCurrentPattern(10000).QueryInterface(page.U.IUIAutomationInvokePattern).Invoke()
         on = lambda: bool(re.match(r"(?i)Stop Rec|Detener|Arr\u00eater|Parar|Interromper|Termina|.*beenden", b.CurrentName or ""))      # as OBS writes it in the languages TerpPilot speaks
+
+        unknown = "OBS shows an active recording, but I cannot tell whether it is paused. Check its window."
+
+        def paused(p):
+            # The Stop button remains visible during a pause. UIA can return the default
+            # toggle value (off) even for a plain button with no toggle pattern.
+            if p is None:
+                return None
+            try:
+                label = (p.CurrentName or "").strip().casefold()
+                if re.match(r"(?:unpause|resume)\b", label):
+                    return True
+                state = p.GetCurrentPropertyValue(30086)
+                if state == 1:
+                    return True
+                if p.GetCurrentPropertyValue(30041):       # IsTogglePatternAvailable
+                    return False if state == 0 else None
+                if label in ("pause recording", "pause"):
+                    return False
+            except (page.comtypes.COMError, OSError, ValueError, AttributeError):
+                return None
+
+        def status(running):
+            try:
+                still = paused(self.button("pauseRecordButton"))
+            except (page.comtypes.COMError, OSError, ValueError, AttributeError):
+                return unknown
+            if still is None:
+                return unknown
+            return "The recording is paused. Say resume the recording to go on with it." if still else running
+
         if to in ("start", "stop"):
             if on() == (to == "start"):
                 undo.note(self.host, "other", "", undo.gone("The recording was like that before you asked, so I leave it."))
-                return "It is already recording." if to == "start" else "It is not recording."
+                return status("It is already recording.") if to == "start" else "It is not recording."
             press(b)
             if not until(lambda: on() == (to == "start") and not re.search(r"\.\.\.|\u2026", b.CurrentName or ""), 6, .05):
                 raise Trouble("OBS did not " + to + " recording; look at its window, it may be asking something")
@@ -3347,6 +3408,8 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
                     raise undo.Gone("The recording is stopped already.")
                 self.do_record(dict(to="stop"), window)
             undo.note(self.host, "other", *(("Stopped the recording.", back) if to == "start" else ("I stopped the recording. It cannot go on where it was; say start recording for a new one.",)))
+            if to == "start":
+                return status(None)
             if to == "stop" and (hits := self.files.find(kind="video", where="recordings", when="just now")[0] if self.files.places.get("recordings") else []):
                 self.found, self.fresh = [hits[0][0]], time.time()
                 return f"Stopped. The recording is {os.path.basename(hits[0][0])}, {size(os.path.getsize(hits[0][0]))}."
@@ -3356,26 +3419,32 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         p = self.button("pauseRecordButton")
         if p is None:
             raise Trouble("OBS offers no pause with its current recording settings")
-        paused = lambda: p.CurrentName.startswith("Unpause") or bool(p.GetCurrentPropertyValue(30086) == 1)
-        was = paused()
+        read = lambda: paused(p)
+        was = read()
+        if was is None:
+            raise Trouble(unknown)
         if was != (to == "pause"):
             press(p)
-            if not until(lambda: paused() == (to == "pause"), 3, .05):
+            if not until(lambda: read() == (to == "pause"), 3, .05):
                 raise Trouble("OBS did not " + to)
-        undo.setting(self.host, "other", "the pause of the recording", was, paused, lambda on: press(p))
+        undo.setting(self.host, "other", "the pause of the recording", was, read, lambda on: press(p))
 
     # ---- sound and looks ------------------------------------------------------
     def do_output(self, step, window, flow=0):
         """flow 0: where the sound comes out. 1: which microphone hears him."""
-        simple = lambda text: " ".join(re.findall(r"[^\W_]+", str(text).casefold()))         # a device can have a name in any script
+        def simple(text):
+            text = unicodedata.normalize("NFC", str(text).casefold())
+            return " ".join("".join(c if c.isalnum() or unicodedata.category(c).startswith("M") else " " for c in text).split())
         every, to = self.sound.all(flow), simple(re.sub(r"(?i)\b(?:mic|microphone)\b", " ", str(step.get("to") or "")) if flow else step.get("to") or "")
         if not to:
             return f"Sound plays on {listed(n for _, n, on in every if on)}." + (f" There is also {listed(n for _, n, on in every if not on)}." if len(every) > 1 else "")
-        hits = [d for d in every if to in simple(d[1])] or [d for d in every if set(to.split()) & (set(simple(d[1]).split()) - {"audio", "device", "high", "definition"})] or \
-               ([d for d in every if not d[2]] if to in ("other", "the other one", "other one") and len(every) == 2 else [])
-        if len(hits) > 1:                        # "микрофон USB" where every one is called a микрофон: the one that has more of his words
-            most = lambda d: len(set(to.split()) & set(simple(d[1]).split()))
-            hits = [d for d in hits if most(d) == max(map(most, hits))]
+        # A shared token like USB is not enough to identify a missing model.
+        wanted = set(to.split())
+        hits = [d for d in every if to == simple(d[1])]
+        if not hits:
+            hits = [d for d in every if wanted <= set(simple(d[1]).split()) and words.label_numbers(to, simple(d[1]))]
+        if not hits and to in ("other", "the other one", "other one") and len(every) == 2:
+            hits = [d for d in every if not d[2]]
         if not flow and "hands" not in to:       # Windows 10 lists a Bluetooth headset twice: once for music, and once as "Hands-Free", which sounds like a telephone
             twin = lambda d: next((x for x in every if not PHONE.search(x[1]) and model(x[1]) == model(d[1])), d) if PHONE.search(d[1]) else d
             hits = list(dict.fromkeys(map(twin, hits)))

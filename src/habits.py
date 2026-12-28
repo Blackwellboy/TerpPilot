@@ -46,7 +46,7 @@ import when
 import words
 from pilot import No, Stop
 from native import u
-from pc import Alarm, Declined, Trouble, bytes_of, clock, held, keep, lasting, news
+from pc import Alarm, Declined, Trouble, bytes_of, check_reminders, clock, held, keep, lasting, news
 
 k = c.WinDLL("kernel32", use_last_error=True)
 for f, args, out in ((k.CreateEventW, [c.c_void_p, w.BOOL, w.BOOL, w.LPCWSTR], w.HANDLE), (k.SetEvent, [w.HANDLE], w.BOOL), (k.CloseHandle, [w.HANDLE], w.BOOL),
@@ -516,9 +516,26 @@ After these, end with done and no expect.'''
     def take(self, kind, gone, sure=False):
         """Off the list and out of the file. Gives what was really still there. sure: he asked for it, so he has to hear when the file still has it."""
         with self.lock:
-            had = [x for x in gone if x in self.state[kind]]
-            self.state[kind] = [x for x in self.state[kind] if x not in had]
-            self.save() if sure else self.jot()
+            before = self.state[kind]
+            had = [x for x in gone if x in before]
+            if not had:
+                return []
+            self.state[kind] = [x for x in before if x not in had]
+            if sure:
+                # A restart between this save and late.drop must not offer a cancelled plan.
+                offers = self.state.get("late")
+                if offers:
+                    ids = {x["id"] for x in had}
+                    self.state["late"] = [e for e in offers if e.get("id") not in ids]
+                try:
+                    self.save()
+                except (OSError, Trouble):
+                    self.state[kind] = before
+                    if offers:
+                        self.state["late"] = offers
+                    raise
+            else:
+                self.jot()                  # an expired watch stays expired even when the disk is full
         for r in [r for r in self.late.rows if any(r.get("id") == x["id"] for x in had)] if sure else []:      # and he is not asked about it any more either
             self.late.drop(r)
         return had
@@ -604,12 +621,13 @@ After these, end with done and no expect.'''
                 self.host.push(t="habit", do="ran", name=d.get("name"), ok=False, text=cap(e) + ".")
         elif d.get("do") == "remove":
             if str(d.get("id")).startswith("timer ") and self.timers:
-                self.timers.put([t for t in self.timers.list if "timer " + self.timers.name(t) != d["id"]])
+                self.timers.drop_many([t for t in self.timers.list if "timer " + self.timers.name(t) == d["id"]])
             elif str(d.get("id")).startswith("paused ") and self.timers:
-                [self.timers.drop(t) for t in self.timers.paused if "paused " + self.timers.name(t) == d["id"]]
+                self.timers.drop_many([t for t in self.timers.paused if "paused " + self.timers.name(t) == d["id"]])
             elif d.get("id") is not None:
                 for kind in ("watchers", "schedules"):
-                    self.take(kind, [x for x in self.state[kind] if x["id"] == d["id"]])
+                    if self.take(kind, [x for x in self.state[kind] if x["id"] == d["id"]], sure=True):
+                        break
                 k.SetEvent(self.wake)
             elif d.get("name") in self.state["routines"]:
                 self.write({d["name"]: None})
@@ -633,6 +651,13 @@ After these, end with done and no expect.'''
         if self.timers and self.timers.all and (m := ALARMS.fullmatch(said) or OFF.fullmatch(said)):
             asks, alarm = m.re is ALARMS, m.re is ALARMS or m["kind"] == "alarm"
             name = m["a"] or not asks and m["b"] or ""
+            if not asks and m["kind"] == "timer" and name and not re.search(r"\btimers? at ", said):
+                # A bare numeric label is not an hour, even if another timer rings then.
+                if (number := when.timer_number(self.timers.all, name)):
+                    mine = [t for t in self.timers.all if not t.get("kind") and t["what"] == number]
+                    if len(mine) != 1 or m["s"]:
+                        return None
+                    return dict(do="habit", act="timers", ids=[self.timers.name(mine[0])], cancel=True, aloud=True)
             mine = [t for t in self.timers.all if (t.get("kind") == "alarm") == alarm and (asks or alarm or m["kind"] == "reminder" or not t.get("kind")) and (not name or when.called(t, name))]
             if not asks and m["all"] and m["kind"] == "reminder" and any(not t.get("kind") and not t["what"].startswith("to ") for t in mine):
                 return None                     # "delete all reminders", and one of them may be the timer for the pasta
@@ -698,10 +723,13 @@ After these, end with done and no expect.'''
     def noted(self, request, result):
         """The host tells every finished request here, so "remember what I just did" has something to remember."""
         mine, self.touched = self.touched, False
+        names = privacy.names.all()
+        front = getattr(getattr(self.host, "desktop", None), "front", None)
+        private = names is privacy.Names.UNREAD or bool(names and front and privacy.names.shut(front)) or sent.BOOK.here()
         if request not in self.errands and not self.remote():         # what a schedule or a watcher does is no step of a lesson, and no word of his. What a phone asks for is no step of one either
-            self.lesson_noted(request, result, sent.BOOK.here())
+            self.lesson_noted(request, result, private)
         self.own = False
-        if not mine and not self.running and (result or {}).get("status") == "done" and not sent.BOOK.here() and not tutor.secret(request):
+        if not mine and not self.running and not private and (result or {}).get("status") == "done" and not sent.BOOK.here() and not tutor.secret(request):
             text = tutor.one(request)           # joining lines can put a code beside its name
             if text != request and tutor.secret(text):
                 return
@@ -948,16 +976,18 @@ After these, end with done and no expect.'''
             mine = [t for t in self.timers.all if self.timers.name(t) in step["ids"]]
             if not step.get("cancel"):
                 return self.timers.said(mine)
+            check_reminders(self.host.said, mine)
             if (back := [t for t in mine if when.often(t)]) and not self.host.approve("Take this off the schedule" + (f", {when.at_times(mine[0])}" if len(mine) == 1 else ""), "; ".join(t["what"] + (f", {when.at_times(t)}" if when.often(t) else "") for t in mine)):
                 raise Declined("he wants to keep it" if len(back) == 1 else "he wants to keep them")
-            mine = [t for t in mine if self.timers.drop(t)]
+            mine = self.timers.drop_many(mine)
             if not mine:
                 raise Trouble("it has rung already")
             undo.note(self.host, "timer", "what I cancelled", lambda: [self.timers.again(t) for t in mine] and None)
             name = lambda t: f"{'' if t['what'] == 'Alarm' else t['what'] + ' '}alarm for {clock(t['at'], not when.often(t))}{self.timers.often(t)}" if t.get("kind") == "alarm" else f"reminder {t['what']}" if t.get("kind") or t["what"].startswith("to ") else "timer" if t["what"] == "Timer" else f"{t['what']} timer"
             return self.aloud(step, f"Okay, I cancelled {'the ' + name(mine[0]) if len(mine) == 1 else 'all ' + str(len(mine)) + ' of them'}.")
         if step.get("cancel"):
-            old = self.timers.cancel(step["cancel"], lambda t: self.host.approve(f"Take this off the schedule, {when.at_times(t)}", t["what"]))
+            old = self.timers.cancel(step["cancel"], lambda t: self.host.approve(f"Take this off the schedule, {when.at_times(t)}", t["what"]),
+                                     order=self.host.said)
             undo.note(self.host, "timer", f"the timer {old['what']}", lambda: self.timers.again(old) and None)
             what = old["what"]
             return self.aloud(step, "Okay, I cancelled the " + ("timer." if what == "Timer" else f"reminder {what}." if what.startswith("to ") else f"{what} timer."))
