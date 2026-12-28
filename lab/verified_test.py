@@ -99,6 +99,23 @@ s = Service(row(takes=["text"])); b = s.brain(); ask(b); s.rows = [row()]; said 
 check("a no counts for that one question", said == "Blue." and s.pictures == 1, (said, s.pictures))
 
 # ---- he said no, or stop
+for route in (parts.ROUTE, "other"):
+    s = Service(row()); b = s.brain(model=route)
+    with patch.object(brain, "copy") as snapshot:
+        snapshot.deepcopy.side_effect = lambda messages: b.drop() and list(messages)
+        dropped = ask(b)
+    check("cancelled while preparing a picture stays local", dropped == "" and not s.sent and not b.went, (route, dropped))
+    said = ask(b, "And now?", None)
+    check("the next request cannot carry that unsent picture", said == "Blue." and len(s.sent) == 1 and s.pictures == 0, route)
+    s = Service(row()); b = s.brain(model=route)
+    def connecting(**request):
+        b.drop()  # The SDK has the snapshot but has not written any request bytes.
+        return iter(())
+    with patch.object(b.client.chat.completions, "create", side_effect=connecting) as start:
+        dropped = ask(b)
+    check("cancelled after entering the SDK, before writing a picture", start.called and dropped == "" and not s.sent, route)
+    said = ask(b, "And now?", None)
+    check("a later text-only request cannot carry a cancelled snapshot", said == "Blue." and len(s.sent) == 1 and s.pictures == 0, route)
 s = Service(row()); said = ask(s.brain(sees=False))
 check("pictures are off: none goes, and nobody is asked about it", said == "Blue." and (s.pictures, s.looks) == (0, 0) and "you cannot see pictures" in json.dumps(s.sent), (said, s.pictures, s.looks))
 s = Service(row()); b = s.brain(); s.on_list = b.drop; said = ask(b)
@@ -145,6 +162,24 @@ other = dict(other, model=parts.ROUTE, sees=False); t = page.table("brain", id, 
 check("  what he set by hand stays", [table(parts.ROUTE, dict(key, model=parts.ROUTE, sees=x))["sees"] for x in (True, False)] == [True, False], 0)
 check("  a yes for another model there is none for this one", table(parts.ROUTE, dict(key, model="someone/else", sees=True)).get("sees") is False, 0)
 approved = dict(key, model=parts.ROUTE, sees=True)
+for label, planner, own, allowed in (
+        ("direct model", approved, dict(model="a/b"), False),
+        ("model override", approved, dict(extra=dict(model="a/b")), False),
+        ("different key", approved, dict(key="OTHER_API_KEY"), False),
+        ("different endpoint", approved, dict(address=HERE + "/other"), False),
+        ("switch to verified", dict(approved, model="a/b"), dict(model=parts.ROUTE), False),
+        ("same route", approved, {}, True),
+        ("explicit refusal", approved, dict(sees=False), False),
+        ("explicit consent", approved, dict(model="a/b", sees=True), True)):
+    cfg = parts.read(said=dict(brain=planner, thinker=own))["thinker"]
+    service = Service(row())
+    client = service.brain(model=cfg["model"], address=cfg["address"], sees=cfg["sees"], extra=cfg.get("extra"))
+    try:
+        ask(client)
+        check("thinker picture permission on reload: " + label,
+              cfg["sees"] is allowed and service.pictures == int(allowed), service.pictures)
+    finally:
+        client.close()
 for role, planner, thinker in (("brain", dict(use="claude"), approved), ("thinker", approved, dict(use="claude"))):
     selected = table(parts.ROUTE, planner, thinker, role)
     check(f"  choosing the other role's verified model does not copy its opt-in to {role}",

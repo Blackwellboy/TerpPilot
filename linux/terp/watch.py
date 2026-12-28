@@ -36,6 +36,7 @@ WAITS = re.compile(r"\W*(?:please wait|one moment|(?:loading|saving|sending|subm
 COMMITS = re.compile(r"\b(?:save|add|create|send|submit|post|publish|book|order|pay|buy|confirm|register|sign up|upload|import|apply|insert|duplicate|delete|remove|invite|reply|share)\b", re.I)
 HARMLESS = re.compile(r"\b(?:more|next|previous|back|forward|open|show|view|expand|collapse|menu|refresh|reload|search|close|dismiss|cancel|play|pause|zoom|scroll)\b", re.I)
 SILENT = re.compile(r"\b(?:copy|play|pause|mute|unmute|next|previous|volume|print|refresh|reload|bold|italic|underline)\b", re.I)
+FILE_BUSY = re.compile(r"not saved[.:!] (?:the )?file (?:is|was) (?:busy|locked|in use)[.!]?(?: (?:please )?(?:press save|try) again[.!]?)?", re.I)
 
 
 def bad(t: str) -> bool:
@@ -58,6 +59,54 @@ class Press:
         self.told: set[str] = set()     # what was passed on already
         self.no: str | None = None      # the last thing that read like a no
         self.silent, self.commits = bool(SILENT.search(self.name)), bool(COMMITS.search(self.name))
+        self.save = self._save_target(s, row) if step.act == "click" and row and self.kind == "button" else None
+        self.busy_status: tuple | None = None
+
+    @staticmethod
+    def _shape(r: Row) -> tuple:
+        # Keep fields separate: "Name|ID" + "Kim" must not equal "Name" + "ID|Kim".
+        if r.kind == "progress":
+            return (r.id, r.kind, r.label)
+        return (r.id, r.kind, r.label, r.value, r.selected, r.enabled,
+                r.hint, r.secret, r.web, r.url, r.options)
+
+    @classmethod
+    def _save_target(cls, s: Screen, row: Row) -> tuple | None:
+        if (not re.fullmatch(r"save(?: changes| file| sign-up)?", flat(row.name), re.I)
+                or s.is_browser or s.url or row.web or row.secret or not row.enabled or s.dialog is not None
+                or s.partial or hasattr(s, "bare")):
+            return None
+        return (s.key, s.pid, s.app, s.title, row.id,
+                tuple(cls._shape(r) for r in s.rows))
+
+    def reported_busy_file(self) -> bool:
+        return any(FILE_BUSY.fullmatch(message) for message in self.told)
+
+    def refused_save(self, s: Screen, row: Row | None) -> bool:
+        """A new, still visible status, not a field value or another page."""
+        current = self._save_target(s, row) if row else None
+        if not (self.save and current and self.no and FILE_BUSY.fullmatch(self.no)
+                and self._fresh(s) == [self.no] and self.complaint(s) == self.no
+                and current[:5] == self.save[:5]):
+            return False
+        # Exactly one status row may have become the complaint. Every other
+        # row, including account text, must keep its identity and exact fields.
+        statuses = [r for r in s.rows
+                    if r.kind == "text" and flat(r.label or r.value) == self.no]
+        if len(statuses) != 1:
+            return False
+        shape = self._shape(statuses[0])
+        initial = {x[0]: x for x in self.save[5]}
+        if shape[0] in initial and initial[shape[0]][1] != "text":
+            return False
+        if self.busy_status is not None and shape != self.busy_status:
+            return False
+        status = shape[0]
+        if (tuple(x for x in current[5] if x[0] != status)
+                != tuple(x for x in self.save[5] if x[0] != status)):
+            return False
+        self.busy_status = shape
+        return True
 
     @staticmethod
     def _texts(s: Screen) -> list[str]:

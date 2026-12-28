@@ -186,6 +186,19 @@ def chosen():
             check("an enabled approval key stays free", s.holds.name == "Ctrl+Alt+A" and saved["hold"] == s.holds.name)
             s.settings["answer"] = "usual"; s.set(hold="F9")
             check("a function key still works for dictation", s.holds.name == saved["hold"] == "F9")
+            saved.update(callkey="K", typekey="U", hold="Ctrl+Alt+D")
+            taken.clear()
+            taken.update("KU")
+            def release_after_attempt(hwnd, number, mods, code):
+                ok = register(hwnd, number, mods, code)
+                if chr(code) == "K": taken.discard("K")
+                return ok
+            with instead(win, RegisterHotKey=release_after_attempt):
+                s = start()
+            check("the typing fallback leaves a just-freed saved call key alone",
+                  s.keys == dict(name="Ctrl + Alt + L", write="Ctrl + Alt + H") and tried.count("K") == 1, tried)
+            s.set(callkey="K")
+            check("the saved call key works on retry", s.keys == dict(name="Ctrl + Alt + K", write="Ctrl + Alt + H") and set(used.values()) == set("KHD"), used)
         finally:
             stop()
 

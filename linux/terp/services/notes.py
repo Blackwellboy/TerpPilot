@@ -56,7 +56,7 @@ class Notes:
     def all(self) -> list[str]:
         """The oldest first."""
         stamp = self.store.stamp("notes")
-        if stamp != self._stamp:
+        if stamp != self._stamp or "notes" in self.store.shut:
             self._kept, self._stamp = self._clean(self.store.load("notes", [])), stamp
         return list(self._kept)
 
@@ -66,7 +66,16 @@ class Notes:
         self.changed()
 
     def _put(self, back: list[str], out: list[str] = []) -> None:
-        self._change(lambda d: ([n for n in d if n not in out] + [n for n in back if n not in d])[-MOST:])
+        def put(current):
+            kept = [n for n in current if n not in out]
+            incoming = [n for n in back if n not in current]
+            topics = {topic(n) for n in incoming} - {None}
+            if (any(n not in current for n in out) or len(kept) + len(incoming) > MOST
+                    or topics and any(topic(n) in topics for n in kept)):
+                raise Trouble("My notes changed in the meantime. I left the newer notes alone.")
+            return kept + incoming
+
+        self._change(put)
 
     def add(self, note: Any) -> str:
         n = flat("".join(c if c.isprintable() else " " for c in str(note or "")))
@@ -118,7 +127,13 @@ class Notes:
         had = self.all()
         if not had:
             raise Trouble("there is nothing in my memory")
-        self._change(lambda d: [])
+
+        def clear(current):
+            if current != had:
+                raise Trouble("My notes changed in the meantime. Please check them before clearing.")
+            return []
+
+        self._change(clear)
         self.keep(lambda: self._put(had))
         return f"I forgot {'all ' + str(len(had)) + ' things' if len(had) > 1 else 'the one thing'} I knew about you."
 

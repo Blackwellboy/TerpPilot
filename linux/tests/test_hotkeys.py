@@ -322,6 +322,32 @@ def lua_binds(dispatcher, key="l", mask=12, tag="terppilot-talk"):
                  has_description=True, description=tag + "-" + suffix) for i, suffix in enumerate(("down", "up"))]
 
 
+@pytest.mark.parametrize("mask", ["12", "invalid", None])
+def test_hyprkeys_shared_key_in_partial_inventory(monkeypatch, mask):
+    tag = "terppilot-talk-0123456789abcdef"
+    bindings = lua_binds("HL.Dispatcher(event)", tag=tag)
+    bindings.append(dict(key="L", modmask=mask, dispatcher="exec", arg="hyprlock"))
+    monkeypatch.setattr(h, "_out", lambda args: json.dumps(bindings))
+    k = h.HyprKeys(lambda *_: None)
+    k.sock = object()
+    k.bound["talk"] = (True, "CTRL + ALT + l", "ctrl+alt+l", tag)
+    monkeypatch.setattr(k, "_say", lambda *args: pytest.fail("modified a possibly shared shortcut"))
+    k.unbind("talk")
+    assert not k.bound
+    with pytest.raises(Trouble):
+        k.bind("talk", "ctrl+alt+l")
+
+
+def test_hyprkeys_string_masks_still_identify_own_pair(monkeypatch):
+    tag = "terppilot-talk-0123456789abcdef"
+    bindings = lua_binds("HL.Dispatcher(event)", tag=tag, mask="12")
+    bindings.append(dict(key="L", modmask="64", dispatcher="exec", arg="hyprlock"))
+    monkeypatch.setattr(h, "_out", lambda args: json.dumps(bindings))
+    k = h.HyprKeys(lambda *_: None)
+    k.bound["talk"] = (True, "CTRL + ALT + l", "ctrl+alt+l", tag)
+    assert k.current()
+
+
 @pytest.mark.parametrize("version, dispatcher", [("0.55.0", "__lua"), ("0.56.2", "__lua"), ("0.57.2", "HL.Dispatcher(event)")])
 def test_hyprkeys_lua_rebind_and_close(monkeypatch, version, dispatcher):
     calls, bindings = [], lua_binds(dispatcher)

@@ -129,7 +129,7 @@ public final class Ears: @unchecked Sendable {
         /// Preview on a copy, outside the audio lock. English corrections can
         /// reach back into a previous phrase even without saying "scratch that".
         fileprivate func edits(_ tongue: Tongue, previous: Dictation.Sheet?, many: Bool, writing: Bool) -> Bool {
-            let words = Words.mend(text)
+            let words = previous?.vocabulary.mendingNames(text, for: tongue) ?? Words.mend(text)
             if tongue.isStop(words) || Words.endsDictation(tongue.command(words)) { return false }
             guard !writing, let said = tongue.dictated(words), !Words.isScratch(said) else { return true }
             guard var page = previous, page.language == tongue else { return false }
@@ -222,7 +222,13 @@ public final class Ears: @unchecked Sendable {
         /// A final dictation segment is about to be written, with no further
         /// settling pass. During ordinary speech “para” may still continue.
         public func stops(_ tongue: Tongue, dictating: Bool) -> Bool {
-            tongue.isStop(latest) && (dictating || !tongue.isOpen(latest))
+            let control = dictating ? Words.mend(latest) : latest
+            return tongue.isStop(control) && (dictating || !tongue.isOpen(control))
+        }
+
+        /// Use only built-in name repair for controls, never personal replacements.
+        public func endsDictation(_ tongue: Tongue) -> Bool {
+            Words.endsDictation(tongue.command(Words.mend(latest)))
         }
     }
     public var serverHeard: (@MainActor @Sendable (ServerPhrase, Int) -> Void)?
@@ -304,7 +310,7 @@ public final class Ears: @unchecked Sendable {
     private var chosen = false
     private var appleWindow: Observation?
     private var atStart: Observation?
-    private struct Utterance: Sendable { let samples: [Float], window: Observation?, end: CMTime }
+    private struct Utterance: Sendable { let samples: [Float], window: Observation?, end: CMTime, language: Tongue }
     private static let batchStep = CMTime(value: 1, timescale: 1)
     private var answering = false, answerKey = false
     private var serverQueue: [Utterance] = []
@@ -322,7 +328,7 @@ public final class Ears: @unchecked Sendable {
                 _muted = newValue
                 if newValue {
                     answerKey = false; preRoll.removeAll()
-                    if batching { invalidateBatch() }
+                    if batching { invalidateBatch(keepingNoiseFloor: true) }
                     else { forgetWindowLocked() }
                 }
                 refreshVocabularyLocked(from: before)
@@ -545,7 +551,7 @@ public final class Ears: @unchecked Sendable {
             let piece = Piece(raw: raw, text: text, start: range.start, end: range.end)
             seen.append(piece); if seen.count > 400 { seen.removeFirst(200) }
             let onset = point(for: range)
-            let now = (kept.map(\.text).joined() + text).flat
+            let now = assembled(adding: piece)
             if final, !kept.isEmpty || !Words.clean(text).isEmpty { kept.append(piece) }
             guard let words = telling.hear(now) else { return nil }
             if words.isEmpty {
@@ -564,6 +570,26 @@ public final class Ears: @unchecked Sendable {
             return (words, cuts)
         }
         if let (all, age) = new { heard(all, age) }
+    }
+
+    /// Apple can omit the leading space on a fresh utterance. Only infer a
+    /// break across a pause between Latin letters. Preserve contiguous pieces,
+    /// punctuation and scripts that don't normally separate words with spaces.
+    private func assembled(adding next: Piece? = nil) -> String {
+        func latin(_ c: Character?) -> Bool {
+            guard let c, c.isLetter, let first = c.unicodeScalars.first else { return false }
+            return first.value <= 0x024F || (0x1E00...0x1EFF).contains(first.value)
+        }
+        var result = "", previous: Piece?
+        func append(_ p: Piece) {
+            if let last = previous, (p.start - last.end).seconds >= 0.25,
+               latin(last.text.last), latin(p.text.first) { result += " " }
+            result += p.text
+            previous = p
+        }
+        for piece in kept { append(piece) }
+        if let next { append(next) }
+        return result.flat
     }
 
     /// What of this piece was not dealt with yet. It may have begun before that, so that old words are in it.
@@ -688,7 +714,7 @@ public final class Ears: @unchecked Sendable {
                 return (nil, .zero, rest, cuts)
             }
             // What was told may end a little after the sound that was counted.
-            let now = max(clock, told); from = max(from, min(place ?? now, now)); preRoll.removeAll(); invalidateBatch()
+            let now = max(clock, told); from = max(from, min(place ?? now, now)); preRoll.removeAll(); invalidateBatch(keepingNoiseFloor: true)
             kept = place == nil ? [] : kept.compactMap { p in left(p.raw, p.start, p.end, true).map { Piece(raw: p.raw, text: $0, start: p.start, end: p.end) } }
             if let i = seen.lastIndex(where: { $0.end <= from }), i > 0 { seen.removeFirst(i) }
             if question || answered {
@@ -696,7 +722,7 @@ public final class Ears: @unchecked Sendable {
                 hard = from; answering = question; answerKey = false
                 refreshVocabularyLocked(from: before)
             }
-            let rest = telling.cut(kept.map(\.text).joined().flat)
+            let rest = telling.cut(assembled())
             pending = rest.isEmpty ? nil : Receipt(rest, cuts, told, final: true)   // kept only contains final pieces
             return (analyzer, min(from, clock), rest, cuts)
         }) else { return nil }
@@ -1200,6 +1226,9 @@ public final class Ears: @unchecked Sendable {
         lock.withLock {
             if let session, session != sessionID || !accepting || failed { return false }
             invalidateBatch()
+            // A live call already took its language at open. A standalone
+            // batch starts here and must use one language through key-up.
+            if !live { sessionTongue = _tongue }
             batching = sieve == nil && speechServer.enabled && !speechServer.address.trimmingCharacters(in: .whitespaces).isEmpty
             remoteAllowed = batching
             return batching
@@ -1207,28 +1236,34 @@ public final class Ears: @unchecked Sendable {
     }
 
     /// Caller holds lock. A stale completion cannot touch a newer queue, cooldown or transcript.
-    private func invalidateBatch() {
+    private func invalidateBatch(keepingNoiseFloor: Bool = false) {
         cuts += 1
         forgetWindowLocked()
         pending = nil
         serverTask?.cancel(); serverTask = nil
-        delivered.removeAll(); atStart = nil; serverQueue.removeAll(); serverBuffer.reset()
+        delivered.removeAll(); atStart = nil; serverQueue.removeAll(); serverBuffer.reset(keepingNoiseFloor: keepingNoiseFloor)
     }
 
     func capture(_ samples: [Float], age: Int, admitted: UInt64? = nil) {
         lock.withLock {
             guard (admitted.map { $0 == sessionID } ?? (accepting || answerKey)), batching, !_muted, !failed, age == cuts else { return }
-            let began = !serverBuffer.hasSpeech
-            let utterance = serverBuffer.append(samples)
-            if began, serverBuffer.hasSpeech || utterance != nil {
-                // Reserve the positional cut at the first voiced buffer, not
-                // when a slow transcription (or local retry) comes back.
-                clock = max(clock, told) + Self.batchStep
-                let start = ProcessInfo.processInfo.systemUptime
-                atStart = dictationWindow.map { window in Observation(place: Task.detached { window(start) }) }
+            // A tap packet can straddle both speech and silence. Limit each
+            // RMS decision to 10 ms so a brief sound cannot fill the packet
+            // or bridge the pause before a separate "stop".
+            let frame = SpeechServer.sampleRate / 100
+            for i in stride(from: 0, to: samples.count, by: frame) {
+                guard age == cuts else { return } // enqueue overflow retired this batch
+                let began = !serverBuffer.hasSpeech
+                let utterance = serverBuffer.append(Array(samples[i..<min(i + frame, samples.count)]))
+                if began, serverBuffer.hasSpeech || utterance != nil {
+                    // Reserve the positional cut at the first voiced frame.
+                    clock = max(clock, told) + Self.batchStep
+                    let start = ProcessInfo.processInfo.systemUptime
+                    atStart = dictationWindow.map { window in Observation(place: Task.detached { window(start) }) }
+                }
+                if let utterance { enqueue(utterance) }
+                if !serverBuffer.hasSpeech { atStart = nil }
             }
-            if let utterance { enqueue(utterance) }
-            if !serverBuffer.hasSpeech { atStart = nil }
         }
     }
 
@@ -1240,7 +1275,7 @@ public final class Ears: @unchecked Sendable {
             Task { [weak self] in self?.onServerNotice("Too much speech was waiting. Please repeat the request.", age) }
             return
         }
-        serverQueue.append(Utterance(samples: samples, window: atStart, end: clock))
+        serverQueue.append(Utterance(samples: samples, window: atStart, end: clock, language: sessionTongue))
         atStart = nil
         guard serverTask == nil else { return }
         let age = cuts
@@ -1265,7 +1300,7 @@ public final class Ears: @unchecked Sendable {
                 if let config {
                     do {
                         try Task.checkCancellation()
-                        text = try await recognizeWithLanguage(samples, config, key, tongue)
+                        text = try await recognizeWithLanguage(samples, config, key, utterance.language)
                     } catch {
                         // A cancelled server request must free its worker,
                         // without starting local transcription or a cooldown.
@@ -1287,7 +1322,7 @@ public final class Ears: @unchecked Sendable {
                 guard !Words.clean(clean).isEmpty else {
                     // An undecodable follow-up withdraws an earlier yes. Keep
                     // refusals and the FIFO of later, independently spoken words.
-                    if let prior = latest, prior.age == age, tongue.verdict(Words.mend(prior.text)) == true {
+                    if let prior = latest, prior.age == age, utterance.language.verdict(Words.mend(prior.text)) == true {
                         lock.withLock {
                             guard answering, age == cuts, pending === prior else { return }
                             pending = nil; delivered.removeAll()

@@ -263,9 +263,9 @@ class Addon:
             self.report(f"I am {n} {state.name(m.get('of'))} short, I am getting them.".replace("_", " "), True, 20)
         elif kind == "failed" and m.get("why") == "he said no":
             self.report("All right, I leave it.", True, 20)
-        elif kind == "done":
+        elif kind == "done" or (kind == "failed" and m.get("why") == "has nothing to build with" and n == 0 and miss > 0):
             of = " and ".join(state.name(x) for x in m["of"][:3]).replace("_", " ") if isinstance(m.get("of"), list) else ""
-            why = f"I found no more {of or 'of it'}" if m.get("why") == "material" else REST.get(m.get("why"), REST["reach"])
+            why = f"I found no more {of or 'of it'}" if m.get("why") in ("material", "has nothing to build with") else REST.get(m.get("why"), REST["reach"])
             more = " Stairs, torches, chests and the like I could not copy as they are." * (state.num(m.get("left")) > 0) + " I left the chests and beds where they are." * (state.num(m.get("kept")) > 0)
             self.report((f"{n} of {n + miss} blocks are done. For the rest: {why}." if miss else f"{BUILT.get(m.get('kind'), 'It is built')}, {n} blocks.") + more, True)
         else:

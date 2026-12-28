@@ -57,14 +57,30 @@ def covered(h, at):
     # Cover the actual Chrome window with a normal window, including its edges.
     r = native.w.RECT()
     if not native.u.GetWindowRect(hwnd, native.c.byref(r)): raise native.c.WinError(native.c.get_last_error())
-    cover = native.u.CreateWindowExW(0, "STATIC", "Cover", 0x11CF0000, r.left - 32, r.top - 32, r.right - r.left + 64, r.bottom - r.top + 64, None, None, None, None)
+    # WS_MAXIMIZE would discard the requested bounds and clip the cover to
+    # the work area. The browser can extend past it on a small runner.
+    cover = native.u.CreateWindowExW(0, "STATIC", "Cover", 0x10CF0000, r.left - 32, r.top - 32, r.right - r.left + 64, r.bottom - r.top + 64, None, None, None, None)
     if not cover: raise native.c.WinError(native.c.get_last_error())
     try:
+        def bounds(handle):
+            box = native.w.RECT()
+            if not native.u.GetWindowRect(native.w.HWND(handle), native.c.byref(box)):
+                raise native.c.WinError(native.c.get_last_error())
+            return box.left, box.top, box.right, box.bottom
+        def behind():
+            x, y, right, bottom = bounds(hwnd)
+            a, b, c, d = bounds(cover)
+            return (a <= x < right <= c and b <= y < bottom <= d
+                    and not native.u.IsIconic(native.w.HWND(hwnd)) and native.covered(hwnd))
+        if not native.u.SetWindowPos(native.w.HWND(cover), None, r.left - 32, r.top - 32,
+                                     r.right - r.left + 64, r.bottom - r.top + 64, 0x40):
+            raise native.c.WinError(native.c.get_last_error())
         # Chrome reports occlusion asynchronously. The button must change while the page sleeps.
         end = time.monotonic() + 6
-        while not (native.covered(hwnd) and tab.js("document.hidden")):
+        while not (behind() and tab.js("document.hidden")):
             if time.monotonic() >= end:
-                check("Chrome went to sleep behind the cover", False, (native.covered(hwnd), tab.js("document.visibilityState")))
+                check("Chrome went to sleep behind the cover", False,
+                      (bounds(hwnd), bounds(cover), behind(), tab.js("document.visibilityState")))
                 return
             time.sleep(.05)
         hidden = tab.js("var b=document.querySelector('nav button');b.textContent='Send now';window.hits=0;b.onclick=()=>window.hits++;document.hidden"); time.sleep(.4)
@@ -72,7 +88,7 @@ def covered(h, at):
         try: L.act(dict(do="click", id=row["id"]), P); got = "pressed"
         except (Stop, PermissionError) as e: got = str(e)
         time.sleep(.3); hits = tab.js("window.hits")
-        check("Chrome behind another window: Go turned into Send now, so nothing was pressed", hidden and "Send now" in got and hits == 0 and native.covered(hwnd), (hidden, got, hits))
+        check("Chrome behind another window: Go turned into Send now, so nothing was pressed", hidden and "Send now" in got and hits == 0 and behind(), (hidden, got, hits))
     finally:
         native.u.DestroyWindow(native.w.HWND(cover)); tab.close()
 

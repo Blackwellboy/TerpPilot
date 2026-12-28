@@ -183,7 +183,11 @@ def shuts():
     def close(*buttons, fox=False, stays=False):
         P, did = page.Page.__new__(page.Page), []; P.at, P.tabs = dict(window_id=5), []
         rows = [dict(id=1, label="Mail", selected=True, el=El(50019, "Mail", buttons, cls="Tab")), dict(id=2, label="News", selected=False, el=El(50019, "News", cls="Tab"))]
-        P.__class__ = type("Shown", (page.Page,), dict(fox=fox)); P.chord, P.tap = lambda k: did.append(k), lambda x, y: did.append((x, y))
+        P.__class__ = type("Shown", (page.Page,), dict(fox=fox))
+        def press(*args, stay=None):
+            if stay: stay()
+            did.append(args[0] if len(args) == 1 else args)
+        P.chord = P.tap = press
         was = page.client, page.tabs; page.client = lambda: Fake(CreatePropertyCondition=lambda *_: lambda e: e.CurrentControlType == 50000); page.tabs = lambda _: rows if stays or not did else rows[1:]
         try: P.close_tab(); return did, None
         except pilot.Stop as e: return did, str(e)

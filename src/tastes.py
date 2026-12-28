@@ -197,6 +197,16 @@ def read(notes, meant=()):
     return whole(tuple(notes), tuple((str(m.get("said")), str(m.get("then"))) for m in meant if isinstance(m, dict)))
 
 
+# Only distinct apps, not longer spellings of the same one ("OBS Studio" still means OBS).
+DISTINCT = {name: re.compile(rf" {name} (?!{suffix} )") for name, suffix in (
+    ("visual studio", "code"), ("notepad", "plus plus"), ("opera", "gx"), ("youtube", "music"),
+    ("outlook", "calendar"), ("notion", "calendar"), ("google", "(?:calendar|chrome|drive|keep)"))}
+
+
+def mentioned(name, about):
+    return f" {name} " in about and (name not in DISTINCT or DISTINCT[name].search(about) is not None)
+
+
 @lru_cache(8)
 def whole(notes, meant):
     """All of it: {("name", "studio"): "OBS", ("kind", "browser"): "Brave"}. Of two notes the later one counts for an app. For a name it has to say that this is new, else nobody knows which. A note and a correction that disagree say nothing either."""
@@ -216,10 +226,10 @@ def whole(notes, meant):
         against, sometimes = AGAINST.search(note), SOMETIMES.search(note)
         about = f" {flat(note)} " if against or sometimes else ""
         if against:                # "I don't use Spotify any more", "don't call it tunes"
-            for at in [at for at, app in out.items() if f" {flat(app)} " in about]:
+            for at in [at for at, app in out.items() if mentioned(flat(app), about)]:
                 del out[at]
         if sometimes:              # "At work I use Edge": which one it is just now, nobody can tell
-            unsure |= {("kind", kind) for app, kind in KIND.items() if f" {app} " in about}
+            unsure |= {("kind", kind) for app, kind in KIND.items() if mentioned(app, about)}
     fixed = {}
     for m in meant:
         if got := corrected(*m):

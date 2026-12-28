@@ -423,12 +423,52 @@ PLAIN = stems("set change make put take move update add remove raise lower incre
 
 NUMBERS = {x for w in words.DIGITS for x in stems(w)}
 
+# Only a direct instruction naming the button, not a broader task like "save this as a new order".
+SAVE_CLICK = re.compile(r"""(?:please\s+)?(?:click|press|choose|select|tap)(?:\s+on)?\s+(?:the\s+)?["“']?(save(?:\s+(?:as|all))?)(?:\.\.\.|…)?["”']?(?:\s+(?:button|menu item))?[.!]?""", re.I)
+
+
+FIELD_QUESTION = "Which field should I change?"
+NUMERIC_EDIT = re.compile(r"(?i)(?:please )?(?:set|change|update|make) (?:the |my )?([\w -]+?) to ([-+]?\d+(?:[.,]\d+)?|[a-z -]+?)(?:%| percent)?(?:,? please)?[.!?]?")
+
+
+def numeric_target(goal):
+    """Only a direct field edit, not a description of a row or a multi-step job."""
+    from reflex import number
+    asked = NUMERIC_EDIT.fullmatch(" ".join(goal.split()))
+    if asked and (re.search(r"\d", asked[2]) or number(flat(asked[2])) is not None):
+        return flat(asked[1])
+    return ""
+
+
+def numeric_reply(talk):
+    """Only our immediately preceding field question can turn a bare label into an edit."""
+    return (len(talk) >= 2 and talk[-1].startswith("assistant: " + FIELD_QUESTION)
+            and talk[-2].startswith("user: ") and bool(numeric_target(talk[-2][6:])))
+
+
+def numeric_field(goal, reply, row, rows, selected):
+    """A model's choice of id cannot settle which of several named fields the user meant."""
+    wanted = numeric_target(goal)
+    if not wanted and reply:
+        wanted = re.sub(r"^(?:the |my )", "", flat(goal))
+    if not wanted:
+        return
+    fields = [r for r in rows.values() if r.get("role") in FIELDS and r.get("label")]
+    exact = [r for r in fields if flat(r["label"]) == wanted]
+    matches = exact or [r for r in fields if flat(r["label"]).endswith(" " + wanted)]
+    if len(matches) == 1 and matches[0] is row:
+        return
+    if not matches and not reply and selected and (f" {wanted} " in f" {flat(selected)} " or re.search(r"\b(?:row|of|in|on|from|for)\b", wanted)):
+        return  # "Set the monitor arm to 3" after picking that order. Row identity is checked separately.
+    raise Which(FIELD_QUESTION + " Please give its full name.")
+
 
 class Guard:
     """Second looks for one job. goal() and talk hold the user's own words, stop is what to raise so that the model hears about it."""
 
     def __init__(self, goal, talk=(), stop=ValueError, note=lambda text: None, check=lambda: None, window=None, ran=(), switches=None):
         self.goal, self.talk, self.stop, self.note = goal, [t for t in talk if not t.startswith("assistant:")], stop, note
+        self.field_reply = numeric_reply(talk)
         self.text = bool(TEXT.search(next((t for t in reversed(talk) if t.startswith("assistant:")), "")))       # his words may be the text that was asked for
         self.told, self.nudges = set(), 0       # what the model was told already; how often it was told something
         self.first, self.row = None, ""         # the controls at the start; the row that was clicked last
@@ -451,7 +491,9 @@ class Guard:
         do, rows, app = step["do"], window.rows, not hasattr(window, "tap") and not getattr(window, "blind", False)
         if self.first is None:
             self.first = [dict(r) for r in rows.values()]
-        if do in ("click", "set") and step.get("name"):
+        asked = app and do == "click" and not self.ran and SAVE_CLICK.fullmatch(self.goal().strip())
+        matched = asked and self.save_click(step, rows, asked[1])
+        if not matched and do in ("click", "set") and step.get("name"):
             self.named(step, rows)
         row = rows.get(step.get("id")) if do in ("click", "set") else None
         if app and do == "click" and row and row["role"] in ROWS:
@@ -469,6 +511,8 @@ class Guard:
             self.cell = "" if do in ("set", "type") else self.cell      # written into, and that alone can sort it anew
         if self.twins and do in ("click", "set", "menu", "key", "type"):        # the row is only selected so far, nothing is changed yet
             raise Which(f"Which one: {', or '.join(self.twins[:3])}?")
+        if app and (do in ("set", "type") or do == "pc" and step.get("act") == "volume" or do == "click" and row and row["role"] in ("CheckBox", "RadioButton")):
+            numeric_field(self.goal(), self.field_reply, row, rows, self.row)
         if do == "set" and row:
             return self.value(step, row, window, app)
         if do == "menu" and app:
@@ -494,6 +538,33 @@ class Guard:
         to = rows.get(step.get("id")) if step["do"] == "set" else next((r for r in rows.values() if inside(r) and inside(r)["role"] == "DataItem"), None)
         mine = line.get(bare(self.cell))
         return line.get(bare(((inside(to) or to) if to else {}).get("label")), mine) != mine
+
+    def save_click(self, step, rows, want):
+        """The model may copy both the name and id of the wrong Save command, or give only an id."""
+        import byname
+        roles = ("Button", "SplitButton", "MenuItem")
+        row = rows.get(step.get("id"))
+        name = step.get("name")
+        if row and row["role"] not in roles:
+            return False
+        if row and not name and (label := byname.flat(row.get("label"))) and not re.search(r"\bsave?\b", label):
+            return False                   # opening File first is fine
+        if name and not byname.same(want, name, True):
+            if not re.search(r"\bsave?\b", byname.flat(name)):
+                return False
+            self.back("name", "That is a different Save command. Use the exact control the user asked for.", True)
+        hits = [i for i, r in rows.items() if r["role"] in roles and r.get("enabled") is not False and byname.same(want, r.get("label"), True)]
+        if len(hits) > 1:
+            if self.talk and step.get("id") in hits:
+                return False                # earlier context can name the panel; leave its id to the usual checks
+            self.check()
+            raise Which.control(step)
+        if not hits or not name and step.get("id") != hits[0]:
+            self.back("name", "That id does not match the requested Save command. Check its exact name and id.", True)
+        if step.get("id") != hits[0]:
+            self.note(f"click {step.get('id')} is not {want!r}, but {hits[0]} is")
+        step["id"] = hits[0]
+        return True
 
     def named(self, step, rows):
         """Does the control with this id have this name? If not, but exactly one other does, that is the one that was meant."""

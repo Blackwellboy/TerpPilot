@@ -6,6 +6,7 @@ An app or a site that he made private since is left out while it is read, as on 
 """
 import functools
 import json
+import math
 import re
 import time
 from types import SimpleNamespace as Plain
@@ -25,6 +26,37 @@ ASK = re.compile(r"(?:tell me |show me |list )?what (?:all |else )?(?:(?:did|hav
 
 
 # ---- reading the logs ----
+def entries(path):
+    """Both views of History must ignore the same damaged lines, even when the JSON parses."""
+    def number(x):
+        return type(x) in (int, float) and math.isfinite(x)
+
+    # Split at actual log boundaries only. U+2028 and U+0085 can be part of a request.
+    for line in path.read_text("utf-8", "replace").split("\n"):
+        try:
+            e = json.loads(line)
+            if not isinstance(e, dict) or not number(e.get("at")):
+                continue
+            kind = e.get("kind")
+            if kind == "hold":
+                valid = isinstance(e.get("what"), str)
+            elif kind == "answer":
+                valid = isinstance(e.get("yes"), bool)
+            elif kind == "step":
+                valid = isinstance(e.get("text"), str) and isinstance(e.get("ok"), bool)
+            elif kind == "result":
+                valid = number(e.get("ms")) and isinstance(e.get("status"), str) and isinstance(e.get("say"), str)
+            elif kind == "trace":
+                valid = (isinstance(e.get("goal"), str) and isinstance(e.get("way"), str)
+                         and isinstance(e.get("whole", ""), str) and (e.get("acted") is None or number(e["acted"])))
+            else:
+                continue
+            if valid:
+                yield e
+        except (ValueError, RecursionError, OverflowError):
+            continue
+
+
 class Ledger:
     """The questions of one log, in the order they were asked. It is given one line after the other."""
 
@@ -84,15 +116,11 @@ def read(logs, since=0.0, most=MOST):
         try:
             if path.stat().st_mtime < since:
                 continue
-            lines = path.read_text("utf-8", "replace").split("\n")          # not splitlines: that also cuts at U+2028, which stands in JSON as it is
+            book = Ledger()
+            for e in entries(path):
+                book.line(e)
         except OSError:                         # it went away just now: he had it forgotten
             continue
-        book = Ledger()
-        for line in lines:
-            try:
-                book.line(json.loads(line))
-            except (ValueError, KeyError, TypeError):
-                continue
         out += [x for x in book.all if x["at"] >= since]
     return sorted(out[::-1], key=lambda x: x["at"], reverse=True)[:most]
 

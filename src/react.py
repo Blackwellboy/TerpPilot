@@ -547,21 +547,42 @@ class React:
         return functools.reduce(cv2.bitwise_or, [cv2.inRange(hsv, (a, 90, 70), (z, 255, 255)) for a, z in COLOURS[colour]])
 
     @staticmethod
-    def clear_spot(shot, spot, colour, box=None):
-        """Judge the exact physical pixel, including odd positions between samples."""
+    def pixel(shot, spot, colour):
+        """True on the requested colour, None on neutral lettering or background."""
         import cv2
         view, (left, top) = shot
         x, y = spot[0] - left, spot[1] - top
         if not (0 <= y < view.shape[0] and 0 <= x < view.shape[1]):
             return False
         hue, saturation, value = cv2.cvtColor(view[y:y + 1, x:x + 1], cv2.COLOR_BGR2HSV)[0, 0]
-        if saturation >= 90 and value >= 70 and not any(a <= hue <= z for a, z in COLOURS[colour]):
-            return False
-        if box is None:                         # the original component was just found
-            return True
-        # White or black lettering is fine only while the coloured patch is still there.
+        if saturation >= 90 and value >= 70:
+            return any(a <= hue <= z for a, z in COLOURS[colour])
+        return None
+
+    @staticmethod
+    def coloured_row(shot, spot, colour, box, labels, index):
+        """Track the centre. Aim inside the same component if lettering or a hole occupies it."""
+        import cv2
+        row = dict(spot=spot, at=box)
+        exact = React.pixel(shot, spot, colour)
+        if exact is False:                      # another colour covers this target
+            return None
+        if exact is None:
+            left, top = shot[1]
+            l, t, r, b = box
+            part = labels[(t - top)//2:(b - top)//2, (l - left)//2:(r - left)//2]
+            mask = cv2.copyMakeBorder((part == index).astype("uint8"), 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
+            _, _, _, (x, y) = cv2.minMaxLoc(cv2.distanceTransform(mask, cv2.DIST_L2, 3))
+            row["aim"] = l + 2 * (x - 1), t + 2 * (y - 1)
+        return row
+
+    @staticmethod
+    def clear_spot(shot, spot, colour, box):
+        """Never redirect after choosing a point. Recheck the exact, full-resolution pixel."""
+        import cv2
+        view, (left, top) = shot
         l, t, r, b = box
-        if not (l <= spot[0] < r and t <= spot[1] < b):
+        if not (l <= spot[0] < r and t <= spot[1] < b) or not React.pixel(shot, spot, colour):
             return False
         region = view[max(0, t - top):max(0, b - top):2, max(0, l - left):max(0, r - left):2]
         return bool(region.size and cv2.countNonZero(React.mask(region, colour)) >= 60)
@@ -579,13 +600,14 @@ class React:
         else:
             paper = np.array(strokes.paper(part), int)
             on, slim, full = cv2.bitwise_not(cv2.inRange(part, np.clip(paper - 40, 0, 255), np.clip(paper + 40, 0, 255))), 1.25, .5
-        n, _, boxes, middles = cv2.connectedComponentsWithStats(on)
-        for (l, t, wide, high, many), (mx, my) in zip(boxes[1:].tolist(), middles[1:].tolist()):
+        n, labels, boxes, middles = cv2.connectedComponentsWithStats(on)
+        for i, ((l, t, wide, high, many), (mx, my)) in enumerate(zip(boxes[1:].tolist(), middles[1:].tolist()), 1):
             if many >= 60 and min(wide, high) * slim >= max(wide, high) and many > full * wide * high and (colour or 12 <= wide <= 100):       # 16 by 16. A frame, a line and a word are no targets
                 spot = x + round(2 * mx), y + round(2 * my)
-                if colour and not React.clear_spot(shot, spot, colour):
-                    continue
-                yield dict(spot=spot, at=(x + 2 * l, y + 2 * t, x + 2 * (l + wide), y + 2 * (t + high)))
+                box = x + 2 * l, y + 2 * t, x + 2 * (l + wide), y + 2 * (t + high)
+                row = React.coloured_row(shot, spot, colour, box, labels, i) if colour else dict(spot=spot, at=box)
+                if row:
+                    yield row
 
     def gliding(self, page, box):
         """Where it is by now, or None. A browser does not tell of a thing that glides, so its picture shows the places and the page says at which of them this one lies."""
@@ -634,13 +656,14 @@ class React:
         def mask():
             frame, corner = self.shot(page)
             view = frame[::2, ::2].copy()
-            return React.mask(view, colour), view, corner
+            return React.mask(view, colour), view, (frame, corner)
         (first, last, _), deep, still_at = mask(), pages.depth(page.doc), 0.0
 
         def look():
             nonlocal first, last, deep, still_at
             old, was = last, deep
-            (now, last, (x, y)), deep = mask(), pages.depth(page.doc)
+            (now, last, shot), deep = mask(), pages.depth(page.doc)
+            x, y = shot[1]
             if was != deep:                     # scrolled, and the picture may only show it in a moment
                 still_at = time.perf_counter() + .4
             if now.shape != first.shape or time.perf_counter() < still_at:
@@ -649,7 +672,7 @@ class React:
             new, still = cv2.bitwise_and(now, cv2.bitwise_not(first)), cv2.bitwise_and(now, first)
             if 2 * cv2.countNonZero(still) < cv2.countNonZero(first):
                 first = still                   # most of it is another colour now, so it can turn back
-            n, _, boxes, middles = cv2.connectedComponentsWithStats(new)
+            n, labels, boxes, middles = cv2.connectedComponentsWithStats(new)
             big = max(range(1, n), key=lambda i: boxes[i][4], default=0)
             if not big or boxes[big][4] < 60:   # of every fourth point: a light of 16 by 16
                 return {}
@@ -663,7 +686,10 @@ class React:
                         return {}
             if target:
                 return {("painted", r["id"]): r for r in target()}
-            return {("painted",): dict(spot=(x + 2 * round(middles[big][0]), y + 2 * round(middles[big][1])), at=(x + 2 * left, y + 2 * top, x + 2 * (left + wide), y + 2 * (top + high)))}
+            spot = x + 2 * round(middles[big][0]), y + 2 * round(middles[big][1])
+            box = x + 2 * left, y + 2 * top, x + 2 * (left + wide), y + 2 * (top + high)
+            row = self.coloured_row(shot, spot, colour, box, labels, big)
+            return {("painted",): row} if row else {}
         look.slow = 1.5                         # how long it rests after a look, against how long that took
         return look
 
@@ -681,7 +707,8 @@ class React:
             if now - listened > 20:             # nobody is listened to for longer than a minute without being asked for
                 listened = now
                 changes.mark(hwnd)
-            if step.get("all") and not step.get("for") and (count and now - last > QUIET or now - begun > QUIET and not step.get("but") and not step.get("new") and stood()):
+            # A finite request waits for its count or the deadline, even across quiet gaps.
+            if step.get("all") and many <= 0 and not step.get("for") and (count and now - last > QUIET or now - begun > QUIET and not step.get("but") and not step.get("new") and stood()):
                 break
             asks = now - checked > .5
             if asks and self.wants_else():
@@ -922,6 +949,10 @@ class React:
         if "spot" in row:                       # only a place in the picture: whatever lies there has to be harmless as well
             (x, y), scene = row["spot"], self.scene(page)
             hits = at_spot(scene, x, y)
+            if colour and "aim" in row:
+                if at_spot(scene, *row["aim"]) != hits:
+                    raise Stop("the coloured part and centre belong to different controls")
+                x, y = row["aim"]
             if colour:
                 hwnd, doc, address, near = page.at["window_id"], page.doc, page.url, local(scene)
                 bubbles = tuple(h for h, _ in pages.bubbles(hwnd))
@@ -951,7 +982,7 @@ class React:
             row.update(controls[0])
             if colour:
                 parents = self.parents(page, row["el"])
-        x, y = row["spot"] if colour else self.middle(row["at"])
+        x, y = row.get("aim", row["spot"]) if colour else self.middle(row["at"])
         page.felt, asked = self.ask(page, x, y), time.perf_counter()      # the page answers a moment later, and meanwhile everything else is looked at
         same = self.unchanged(page, row, scene or self.scene(page))      # what "OK" means, or who gets access by it, stands around it, and that came up along with it
         label = page.named(row)

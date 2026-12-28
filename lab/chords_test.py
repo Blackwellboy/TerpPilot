@@ -109,7 +109,11 @@ def names():
         finally: deaf.gaming.closed, chords.awake, chords.typing, deaf.told, deaf.beside = real_
         out, state = [], {}
         def get(buf): buf[17] = buf[0xA2] = 0x80; return 1          # ctrl hangs there from when he left the window
-        page.u = keyboard(DE, GetKeyboardState=get, SetKeyboardState=lambda buf: state.update(ctrl=buf[17], left=buf[0xA2], shift=buf[16]), SendMessageTimeoutW=lambda h, m, a, *_: out.append((m, a, dict(state))) or 1)
+        def take(h, m, a, *_):
+            if m:
+                out.append((m, a, dict(state)))
+            return 1
+        page.u = keyboard(DE, GetKeyboardState=get, SetKeyboardState=lambda buf: state.update(ctrl=buf[17], left=buf[0xA2], shift=buf[16]), SendMessageTimeoutW=take, SendNotifyMessageW=take)
         P = Fake(at=dict(window_id=5), stir=lambda: None, fox=False, aimed=lambda: None, hears=lambda again=False: True, let_go=lambda *a: None, url="", body=[], loading=lambda: False, writes_in=lambda: False, chars=lambda text, sure=False, stay=None: out.append(text)); P.chord = lambda keys, **k: page.Page.chord(P, keys, **k); P.held = lambda *a, **k: page.Page.held(P, *a, **k); P.stroke = lambda *a, **k: page.Page.stroke(P, *a, **k)
         def on_page(do, keys):
             out.clear()
@@ -129,6 +133,8 @@ def names():
 def words():
     names()
     r = chords.read
+    for repeated in ("Ctrl+Control+S", "Shift+Shift+Tab", "Strg+Ctrl+X"):
+        check("no repeated modifier in " + repeated, r(repeated) is None)
     for text, want in (("Ctrl+S", "ctrl s"), ("Strg+Umschalt+S", "ctrl shift s"), ("Ctrl+Maj+Z", "ctrl shift z"), ("shift + ctrl + n", "ctrl shift n"), ("Ctrl++", "ctrl plus"), ("Ctrl+-", "ctrl minus"), ("Entf", "delete"), ("Alt+F4", "alt f4"), ("ctrl+Page_Down", "ctrl pagedown"), ("ctrl+arrow left", "ctrl left"),
                        ("Ctrl+Y or F4", None), ("Grey +", None), ("Shift+[Grey +]", None), ("fn+s", None), ("", None), ("ctrl+\b", None), ("ctrl+\x1b", None)):
         it = r(text); check(f"{text!r} is read as {want}", (" ".join([*sorted(it[0]), it[1]]) if it else None) == want, it)

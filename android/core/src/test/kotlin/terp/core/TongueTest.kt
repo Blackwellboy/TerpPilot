@@ -31,6 +31,18 @@ class TongueTest {
                      rows: List<Row> = emptyList(), act: String = "click", title: String = "", dialog: List<String>? = null) =
         question(label, kind, pack, tongue, rows, act, title, dialog) != null
 
+    @Test fun `a Vietnamese sale asks with composed or decomposed accents`() {
+        fun press(label: String): Boolean {
+            val phone = Phone(listOf(Row(1, Kind.BUTTON, label)), "App", "example.app", Tongue(listOf("vi-VN")))
+            val request = "press $label"
+            val step = (Reflexes.read(request, phone, emptyList()) as Move.Do).steps.single()
+            assertEquals(Step("do" to "click", "id" to 1), step)
+            return Gate.risk(step, phone, spoken = request) != null
+        }
+        for (label in listOf("Bán", "Ba\u0301n", "BA\u0301N NGAY")) assertTrue(label, press(label))
+        for (label in listOf("Bạn", "Ba\u0323n", "Ban đêm")) assertFalse(label, press(label))
+    }
+
     // Send, delete, buy, pay, order, call, share, post, install, allow, sign out, reply: what an app would write on the button.
     private val verbs = mapOf(
         "en" to "Send|Delete|Buy|Pay|Order|Call|Share|Post|Install|Allow|Sign out|Reply",

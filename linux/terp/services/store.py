@@ -92,8 +92,14 @@ class Store:
             if not fits(kept, default):
                 raise ValueError(name)
         except (ValueError, RecursionError):
-            if path.is_file() and path.read_bytes() == raw:             # another process may have mended it meanwhile
-                self.aside(path)
+            # A repair or a failed second read must not turn defaults into a writable snapshot.
+            try:
+                if path.read_bytes() == raw:
+                    self.aside(path)
+                else:
+                    self.shut.add(name)
+            except OSError:
+                self.shut.add(name)
             return default
         return {**default, **kept} if isinstance(default, dict) else kept
 
@@ -109,7 +115,7 @@ class Store:
         except OSError:
             self.shut.add(path.stem)
 
-    def save(self, name: str, value: Any, sure: bool = True) -> bool:
+    def save(self, name: str, value: Any, sure: bool = True, *, expected=...) -> bool:
         """False if it could not be written, such as on a full disk. The old file is whole then. sure: it is on the disk before this comes back."""
         path = self.path(name)
         if name in self.shut:
@@ -123,6 +129,10 @@ class Store:
                 out.flush()
                 if sure:
                     os.fsync(out.fileno())
+            # Another writer (such as a sync client) need not take our lock.
+            if expected is not ... and self.stamp(name) != expected:
+                os.unlink(tmp)
+                raise Trouble("The file changed while saving. I left the newer version alone.")
             os.replace(tmp, os.path.realpath(path))                     # a link to a synced folder stays a link
             return True
         except (OSError, ValueError, TypeError):
@@ -133,11 +143,18 @@ class Store:
     def change(self, name: str, default: Any, do: Callable[[Any], Any], sure: bool = True) -> Any:
         """Reads, lets `do` change it or give a new one, and writes. Nobody else gets in between. Raises Trouble if it cannot be kept."""
         with self.lock(name):
+            before = self.stamp(name)
             was = self.load(name, default)
+            if name in self.shut:
+                raise Trouble("I couldn't read that file safely. I left it alone.")
+            stamp = self.stamp(name)
+            # A corrupt file successfully set aside leaves the default and no file.
+            if before != stamp and (stamp is not None or was != default):
+                raise Trouble("The file changed while reading. I left the newer version alone.")
             new = do(copy.deepcopy(was))
             if new == was and self.path(name).exists():
                 return new
-            if not self.save(name, new, sure):
+            if not self.save(name, new, sure, expected=stamp):
                 raise Trouble(FULL)
             return new
 
@@ -154,6 +171,7 @@ class Field(NamedTuple):
 BRAINS = ("claude", "chatgpt", "server", "anthropic")
 FIELDS: dict[str, Field] = {
     "ready": Field(False, "bool", (), "The first setup is done"),
+    "setup_step": Field(0, "number", (0, 3), "Last unfinished setup page"),
     "brain": Field("claude", "choice", BRAINS + ("none",), "Who plans the steps: your Claude plan, your ChatGPT plan, a server such as Ollama on this PC, or a key for Anthropic. Choose none for short commands only"),
     "thinker": Field("", "choice", ("",) + BRAINS, "Who answers hard questions. Empty: the same one"),
     "claude_model": Field("", "text", (), "Claude's model for steps. Empty: the one that was tested"),
@@ -336,6 +354,9 @@ class Settings:
         """An old sound check or its Undo must not overwrite a newer setting."""
         good = {ALSO.get(name, name): fitted(name, v) for name, v in new.items()}
 
+        if good.get("ready"):
+            good["setup_step"] = 0
+
         def change(d):
             for key, value in expected.items():
                 if fitted(key, d.get(key, FIELDS[key].default)) != value:
@@ -356,7 +377,7 @@ class Settings:
     def refresh(self) -> set[str]:
         """What another process has changed since. Costs one look at the file's date."""
         with self._lock:
-            if self.store.stamp("settings") == self._stamp:
+            if "settings" not in self.store.shut and self.store.stamp("settings") == self._stamp:
                 return set()
             before = self.all()
             self._read()

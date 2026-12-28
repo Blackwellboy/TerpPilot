@@ -183,6 +183,9 @@ def only_stop(said):
     return set(words.clean(said)) == {"stop"}
 
 
+MIN_LOGPROB = -.8
+
+
 def take(model, sound, enough=lambda said: False):
     """What the model writes down, in the language he speaks, and which one that is. enough: words that need not be read again, even if they are there twice."""
     if isinstance(model, nearby.Hears):
@@ -196,6 +199,12 @@ def take(model, sound, enough=lambda said: False):
             finally:
                 short.on = False
             said = " ".join(p.text for p in found)
+            # A short CPU decode can spell Stop correctly just below the confidence
+            # threshold. Only the same stop may be recovered, never a yes or a new command.
+            if (enough is only_stop and only_stop(said) and any(p.no_speech_prob <= .6 for p in found)
+                    and min(p.avg_logprob for p in found) < MIN_LOGPROB):
+                checked = list(write("en")[0])
+                return (checked if only_stop(" ".join(p.text for p in checked)) else []), "en"
             if not over_again(said) or enough(said):
                 return found, "en"
         return list(write("en")[0]), "en"
@@ -230,7 +239,7 @@ def read(model, sound, likely=None, *, prompt=False):
     if len(parts) > 1:                          # a server tells it part by part: what it made up out of the quiet before or behind his words goes, and the words stay
         parts = [p for p in parts if not (NOTHING.fullmatch(p.text.strip()) and (p.no_speech_prob > .6 or NOTE_FIRST.fullmatch(p.text)))]
     quiet = [p.no_speech_prob > .6 for p in parts]
-    if all(quiet) or min(p.avg_logprob for p in parts) < -.8:
+    if all(quiet) or min(p.avg_logprob for p in parts) < MIN_LOGPROB:
         return ""
     said = " ".join(p.text.strip() for p in parts)      # also a part that may be quiet: without its "Do not", "Do not send" was "send"
     if (any(quiet) or len(parts) < len(all_)) and agrees(said):
@@ -336,6 +345,7 @@ class Ears:
         There is none yet: the pitch and loudness of the last word did not tell an end from a pause in computer-made speech."""
         self.heard, self.model, self.sound, self.failed = heard, model, queue.Queue(), None
         self.begins, self.nothing, self.watch, self.partly = begins, nothing, watch, partly
+        self.unheard = None                    # optionally told of sustained speech with no trusted words
         self.hung_up = -1.0                     # nothing heard before then belongs to the next call
         self.ending, self.sure = ending, None   # sure: what it said about the latest phrase
         self.far, self.best = None, False       # ElevenLabs, if he chose it, and whether the latest words are from there
@@ -561,6 +571,8 @@ class Ears:
                 if full or quiet >= OVER:
                     before.clear()
                     before.extend(phrase[-(OVER - READ):] if quiet >= OVER else ())     # not in what was read: if he goes on softly, his next word began here
+                    if not text and loud >= SURE and self.unheard:
+                        tell(self.unheard, began)
                     said, sound_of, phrase, loud, self.level = text, phrase, [], 0, usual(levels) if levels else top
                     whose, ended = self.whose if said else None, at - quiet * FRAME / RATE
                     if whose:

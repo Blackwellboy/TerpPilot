@@ -4,10 +4,9 @@ What it asks before it does it, what goes where, and what it does with your acco
 
 ## What needs your yes
 
-Code decides, not the AI model, and there is no switch to turn it off. It asks before it
+TerpPilot checks actions in code. You can choose how to answer, but you can't switch off those checks. It asks before it
 
 - sends, posts, replies, buys, deletes, installs or allows something, or signs you out
-- goes on with another brain when your plan is used up
 - sends a [note to your phone](PHONE.md#a-note-to-your-phone), with the add-on for it
 - presses a button on a web page that books, rents, starts a trial, cancels an order or a booking, applies for something, signs, or goes on with an account such as Google
 - types into a terminal, because there every line can run
@@ -24,7 +23,11 @@ Code decides, not the AI model, and there is no switch to turn it off. It asks b
 
 It knows the words on such buttons in English and in the 31 other languages of its settings, whichever you chose. No native speaker has checked them. Of a plain OK or Yes it goes by the question above it: [more about that](LANGUAGES.md#risky-buttons).
 
-**A whole list, one yes.** For "unsubscribe from all of these", the question shows every item. Your yes counts for those and no others. If it presses a button for each of them, it shows up to 30 at a time and asks for each part. What a single press would do without asking, a list does without asking too, up to 200 times, if the button says something harmless such as "Like" or "Save". Before it presses many buttons whose words it does not know, it asks.
+**When your plan runs out.** If TerpPilot offers another model after you reach a Claude or ChatGPT limit, it asks once. A yes lets that model handle this request and later ones until your plan is back or you restart TerpPilot.
+
+**An automatic spare is optional.** If you set up `[spare]` in `data/setup.toml`, it can take over on a limit or outage without another question. The bar tells you when it takes over. A remote spare can receive your request and information from your windows. To turn off automatic switching, remove the `[spare]` section and restart TerpPilot.
+
+**A whole list, one yes.** For "unsubscribe from all of these", check the list on the card. If it presses a button for each item, it shows up to 30 at a time and asks for each part. What a single press would do without asking, a list does without asking too, up to 200 times, if the button says something harmless such as "Like" or "Save". Before it presses many buttons whose words it does not know, it asks.
 
 **A message to your own AI app can go out without asking** when you named the app or the chat and the words are yours. That goes for Claude, Codex, Antigravity, OMP, T3 Code and agents in Tern. A link, an address, a long number or more than a few words that you did not say, and you see it first. In T3 Code only the name of the thread counts, or that it is this one, right where you say whom it is for.
 
@@ -38,7 +41,15 @@ Three more things to know. A file you name yourself is attached without another 
 
 **If a video or another person might say yes**, open **Settings → Privacy → Always asks first** and set **Your yes** to **Buttons or keys**. Click the approval button or bring the keyboard to the bar and press **Alt + Y**. You can still say **No** or **Stop**. Switching back to **Usual** allows a spoken yes starting with the next question. This changes how you approve a card. Commands that need no confirmation still work by voice.
 
-**How it asks.** The bar turns amber and shows exactly what would be sent or done. Say yes or no, or click. Half a sentence is no yes, and neither is one that does not fit the question: words about deleting do not count when it asks whether to send, and a yes to only one does not count for a whole list. It asks again then, or leaves the question open. While somebody can be heard from the PC, a yes takes a click or a key, and so does a yes to something that cannot be taken back while OBS is live (that one has a switch in Settings). Where Windows does not let it listen to what the PC plays, it cannot tell, and a yes out of the loudspeakers can count: use headphones there, or click. A yes that comes before you can have read something that cannot be taken back is asked once more: with a click, and in quiet mode, where the question is not read to you, a spoken one too. No answer is a no: after about a minute in a call, five minutes without one, and 30 if the screen is locked as well. Beside a screen reader, or with one key or a resting mouse for the answer, it waits at least ten. If a spoken yes is clearly softer than you usually are, it asks you to say it again, louder. If it sounds like another voice in the room, it takes a click. That finds a reason to doubt, but it cannot prove who spoke. Your yes counts only for what was on the screen then: if another row got selected or the text changed meanwhile, that yes no longer counts.
+**How it asks.** The bar turns amber and shows the proposed action. Check the details. A long preview can be cut short. If you can't see everything you need to check, say no and ask for a smaller step.
+
+**Usual** is the default. In a call you can normally say yes or no. You can also click a button or focus the bar and press **Alt + Y** for yes or **Alt + N** for no. An unfinished answer or one that doesn't fit the question leaves it open or prompts another question. Agreeing to one item doesn't approve a whole list. A change to the selected row or the text under review can invalidate your yes.
+
+**When a spoken yes doesn't count.** If TerpPilot hears speech playing on the PC, use a click or a key. If Windows doesn't let it monitor playback, a yes from the speakers can count. Use headphones or choose **Buttons or keys**. While OBS is live, actions that can't be undone also require a click or key by default. You can change that last rule under **Settings → Games and streams → A click for yes while you stream**.
+
+If a yes comes too soon to have read an irreversible action, TerpPilot asks you to check again. This applies to clicks and, in quiet mode, to a spoken yes. If your voice is much softer than usual it can ask you to repeat yourself. If it sounds like another voice in the room, it can require a click. It can't prove who spoke.
+
+**No answer means no.** A question usually waits about a minute in a call or five minutes without one. A list can take longer. Outside a call, a locked screen can extend the wait to about 30 minutes. With a screen reader, **One key**, **Resting mouse** or extra time to speak, it normally waits at least ten minutes.
 
 **Who can say yes.** Only you. Text on a page, in a window or in a file is data, and so is what another agent writes. None of it can approve anything or give it orders. A yes you speak is what your ears or the live voice wrote down. So if you choose a [speech server](LOCAL.md#4-give-it-a-better-voice-or-other-ears) on another PC as your ears, that PC could write down a yes, or an order, that you never said. The same goes for somebody in your network who can change what it sends, unless its address begins with https. It only gets its turn when somebody seems to talk near your microphone, but then any word will do. Choose one you trust as much as this PC. [ElevenLabs as the ears](PRIVACY.md#elevenlabs-as-the-ears) writes down your yes as well; its address does begin with https.
 
@@ -52,7 +63,7 @@ Three more things to know. A file you name yourself is attached without another 
 
 **Without looking at the screen.** Switch on "Say every step out loud" in Settings, or say it. In a call you then hear each step when it is done, or how many there were and the last two if they are quicker than the voice. "Stop saying every step" ends it. If NVDA, Narrator or JAWS runs, that one reads the answers and TerpPilot stays silent. You can change that in Settings, under Voice. This has not been tried with a real screen reader yet.
 
-**Your yes covers the whole list on the card.** Even with "Say every step out loud" on, TerpPilot reads out at most the first 20 items and can shorten each one. A screen reader can also get only the beginning of a long question. If you cannot check the rest, say no and ask for fewer at a time.
+**Your yes covers the whole batch.** TerpPilot normally reads out up to three items. With "Say every step out loud" on, it reads at most the first 20 items. It can shorten each item, and a screen reader can also get only the beginning of a long question. If you cannot check the rest, say no and ask for fewer at a time.
 
 ## When others see your screen or hear you
 

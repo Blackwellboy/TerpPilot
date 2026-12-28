@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import os
+import queue
 import re
 import resource
 import signal
@@ -20,6 +21,30 @@ OFF = "Other programs may not use this PC through TerpPilot. The user can allow 
 SHOWN = ("phase", "question", "asked", "source", "open", "muted", "quiet", "speaking", "dictating", "failed", "busy", "mood", "since", "shortcut", "shortcut_note", "voice", "voice_note", "ready", "locked")
 
 
+def _visible(state: dict, agent: bool, hand: bool) -> dict:
+    if agent:
+        return dict(phase=state["phase"], busy=state["busy"])
+    return {k: state[k] if k != "question" or hand else "" for k in SHOWN}
+
+
+class _Feed:
+    def __init__(self, agent: bool, hand: bool):
+        self.agent, self.hand = agent, hand
+        self.pending: queue.Queue[dict] = queue.Queue(32)
+        self.closed = threading.Event()
+        self.last: dict = {}
+
+    def publish(self, state: dict) -> None:
+        # Called on the app thread. Never wait for a reader or drop a
+        # transition silently. A slow client can reconnect for a snapshot.
+        if not self.closed.is_set() and (view := _visible(state, self.agent, self.hand)) != self.last:
+            try:
+                self.pending.put_nowait(view)
+                self.last = view
+            except queue.Full:
+                self.closed.set()
+
+
 class Desk:
     """What comes in over the socket. It never hands out what the user said, noted or wrote."""
 
@@ -28,33 +53,103 @@ class Desk:
         self.guests = guests.Guests()
         self.theirs: set[Next] = set()
         self._jobs = threading.Lock()
+        self._feeds: set[_Feed] = set()
+        self._feed_lock = threading.Lock()
+        if watch := getattr(app, "watch", None):
+            watch(self._publish)
         if hear := getattr(app.settings, "on_change", None):
             hear(self.changed)
 
     def changed(self, names: set[str]) -> None:
         if "agents" in names and not self.app.settings.get("agents"):               # switched off: everybody is locked out at once
+            with self._feed_lock:
+                for feed in self._feeds:
+                    if feed.agent:
+                        feed.closed.set()
             with self._jobs:
                 self.guests = guests.Guests()                       # an answer still in flight cannot grant access again
                 pending = tuple(self.theirs)
             for n in pending:
                 self.app.cancel(n)
 
+    def _publish(self) -> None:
+        with self._feed_lock:
+            if self._feeds:
+                state = self.app.state()
+                for feed in self._feeds:
+                    feed.publish(state)
+
+    def _status(self, view: dict, agent: bool) -> dict:
+        reply = dict(ok=True, version=__version__, state=view)
+        if not agent:
+            a = self.app
+            reply.update(pid=os.getpid(), parts=dict(a.parts.told(), window="yes" if self.window() else "no"),
+                         took=dict(a.parts.took), problems=[dict(part=p, why=sentence(w)) for p, w in list(a.parts.problems.items())])
+        return reply
+
+    def _subscribe(self, peer: ipc.Peer, agent: bool, send: Callable[[dict], bool], connected: Callable[[], bool]) -> None:
+        feed = _Feed(agent, not agent and peer.by_hand())
+        with self._feed_lock:
+            # Register and snapshot together, before any potentially slow
+            # status formatting or I/O. Reserve room for ordinary commands.
+            full = len(self._feeds) >= ipc.GUESTS // 2
+            if not full:
+                view = feed.last = _visible(self.app.state(), agent, feed.hand)
+                self._feeds.add(feed)
+        if full:
+            send(dict(ok=False, error="Too many status subscribers."))
+            return
+        try:
+            previous = None
+            while connected() and not feed.closed.is_set():
+                if agent and not self.app.settings.get("agents"):
+                    return
+                current = self._status(view, agent)
+                # Recheck after formatting. A queued view may still carry
+                # a question the reader can no longer see.
+                if view.get("question") and (not feed.hand or not peer.by_hand()):
+                    with self._feed_lock:
+                        feed.hand = False
+                    current["state"] = view = dict(view, question="")
+                if current != previous:
+                    if previous is None:
+                        message = current
+                    else:
+                        message = dict(event="state", state=view)
+                        for k in ("parts", "took", "problems"):
+                            if current.get(k) != previous.get(k):
+                                message[k] = current[k]
+                    if feed.closed.is_set() or not send(message):
+                        return
+                    previous = current
+                    if feed.closed.is_set() or not connected():
+                        return
+                try:
+                    view = feed.pending.get(timeout=.5)
+                except queue.Empty:
+                    # Check idle disconnects and startup details that change
+                    # outside Assistant.watch. Never wait for another request.
+                    pass
+        finally:
+            with self._feed_lock:
+                self._feeds.discard(feed)
+
     def allowed(self, peer: ipc.Peer) -> bool:
         """May it start something? The user at a terminal may, and other programs if the user said so."""
         return bool(self.app.settings.get("agents")) or peer.by_hand()
 
-    def handle(self, m: dict, peer: ipc.Peer, tell: Callable[[dict], bool]) -> dict:
+    def handle(self, m: dict, peer: ipc.Peer, tell: Callable[[dict], bool]) -> dict | ipc.Subscription:
         cmd, a = m["cmd"], self.app
         if cmd == "ping":
             return dict(ok=True)
         if m.get("agent") and not a.settings.get("agents"):
             return dict(ok=False, error=OFF)
         if cmd == "status":
-            s = a.state()
-            if m.get("agent"):
-                return dict(ok=True, version=__version__, state=dict(phase=s["phase"], busy=s["busy"]))
-            return dict(ok=True, version=__version__, pid=os.getpid(), state={k: s[k] for k in SHOWN} | ({} if peer.by_hand() else dict(question="")), parts=dict(a.parts.told(), window="yes" if self.window() else "no"),
-                        took=a.parts.took, problems=[dict(part=p, why=sentence(w)) for p, w in list(a.parts.problems.items())])
+            agent = bool(m.get("agent"))
+            return self._status(_visible(a.state(), agent, not agent and peer.by_hand()), agent)
+        if cmd == "subscribe":
+            agent = bool(m.get("agent"))
+            return ipc.Subscription(lambda send, connected: self._subscribe(peer, agent, send, connected))
         if cmd == "talk":
             a.toggle()
         elif cmd == "hold":
@@ -268,7 +363,7 @@ def run(window: bool = True, quiet: bool = False, fake: str = "") -> int:
     box: dict[str, Desk] = {}
     ready = threading.Event()
 
-    def handle(m: dict, peer: ipc.Peer, tell: Callable[[dict], bool]) -> dict:
+    def handle(m: dict, peer: ipc.Peer, tell: Callable[[dict], bool]) -> dict | ipc.Subscription:
         if not ready.wait(10):
             return dict(ok=False, error="TerpPilot is still starting.")
         return box["desk"].handle(m, peer, tell)

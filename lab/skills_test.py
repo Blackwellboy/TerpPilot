@@ -299,6 +299,73 @@ def switch_during_use():
               and "Replacement text." not in fresh.guide("use my lamp note skill"), (s.off, fresh.off, fresh.yes))
 
 
+def changed_skill_scope():
+    """A folder can close or a plugin can roll back before discovery's cache expires."""
+    from unittest.mock import patch
+    root = HOME / "scope"
+    one, two, personal = root / "garden", root / "shed", root / "personal"
+    put("weekly-plan", "GARDEN_ONLY", one / ".agents/skills")
+    put("weekly-plan", "SHED_ONLY", two / ".agents/skills")
+    put("ledger", "PROJECT_LEDGER", one / ".agents/skills")
+    put("ledger", "PERSONAL_LEDGER", personal)
+    for version in ("spring", "summer"):
+        put("menu", version, root / version / "skills")
+    book = root / "claude/plugins/installed_plugins.json"
+    def install(version):
+        pc.keep(book, json.dumps({"plugins": {"demo@local": [{"installPath": str(root / version)}]}}))
+    install("spring")
+    h = Bare()
+    h.data = root
+    current = [one]
+    with patch.object(skills, "CLAUDE", root / "claude"), patch.object(skills, "PLACES", [personal]), \
+            patch.object(skills.Skills, "near", lambda self: current[:]), patch.object(parts, "asked", return_value=""):
+        s = skills.Skills(h)
+        check("explicit project skill wins only when qualified", "PERSONAL_LEDGER" in s.agree("ledger").texts["SKILL.md"]
+              and "PROJECT_LEDGER" in s.agree("garden:ledger").texts["SKILL.md"])
+        s.serve(dict(do="skill", name="weekly-plan"))
+        old = s.page
+        grant = s.hand("weekly-plan")[2]
+        asked = len(h.asked)
+        current[:] = [two]
+        check("a closed project cannot supply a queued planner page", not old.approved_for(s))
+        check("or resume a queued worker", why(lambda: s.check_hand(grant)))
+        check("another project with the same skill name gets no old text", "GARDEN_ONLY" not in s.guide("use my weekly plan skill"))
+        s.serve(dict(do="skill", name="weekly-plan"))
+        check("the new project gets its own card", len(h.asked) == asked + 1 and "SHED_ONLY" in s.page)
+        s = skills.Skills(h)  # isolate the late-answer check from the earlier cached discovery
+        s.serve(dict(do="skill", name="weekly-plan", act="forget"))
+        def close(*args, **kwargs):
+            current.clear()
+            return True
+        with patch.object(h, "approve", close):
+            check("a late yes is rejected if the project closed", why(lambda: s.agree("weekly-plan")))
+        current[:] = [two]
+        check("no late yes after restart", "SHED_ONLY" not in skills.Skills(h).guide("use my weekly plan skill"))
+        grant = s.hand("menu")[2]
+        install("summer")
+        s = skills.Skills(h)
+        s.switch(s.like("menu")[0], False)
+        s = skills.Skills(h)
+        s.switch(s.like("menu")[0], True)
+        install("spring")
+        s = skills.Skills(h)
+        check("plugin rollback after off and on does not restore an old worker grant", why(lambda: s.check_hand(grant)))
+        asked = len(h.asked)
+        s.agree("menu")
+        check("the old plugin folder needs a fresh yes", len(h.asked) == asked + 1)
+        old = s.hand("menu")[2]
+        saved = json.loads(s.path.read_text("utf-8"))
+        saved[s.grant_folder(old)].pop("plugin", None)
+        pc.keep(s.path, json.dumps(saved))
+        s = skills.Skills(h)
+        check("an unscoped legacy plugin grant cannot authorize a queued job", why(lambda: s.check_hand(old)))
+        asked = len(h.asked)
+        s.agree("menu")
+        skills.Skills(h).agree("menu")
+        check("migrating the old plugin approval asks once", len(h.asked) == asked + 1)
+
+
+changed_skill_scope()
 switch_failures()
 reload_after_failed_off()
 late_skill_answers()
