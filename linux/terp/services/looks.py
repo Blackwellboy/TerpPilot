@@ -90,14 +90,23 @@ def themes() -> list[str]:
 
 def twin(name: str, dark: bool, all: list[str]) -> str:
     """The dark or light brother of a theme, or "" if there is none: Mint-Y-Aqua and Mint-Y-Dark-Aqua, Breeze Light and BreezeDark."""
+    # Match the same variants when deciding the shade and comparing families.
+    # BreezeLight has a suffix, but Moonlight and Moon are distinct families.
+    shade = re.compile(r"(?:(?:^|(?<=[-_ ]))(?i:light)|Light|(?i:dark))(?i:er|est)?(?=$|[-_ ]|[A-Z])")
+
     def kind(n: str) -> bool:
-        return bool(re.search("dark|night|black", n, re.I))
+        said = shade.findall(n)
+        return said[-1].lower().startswith("dark") if said else bool(re.search("dark|night|black", n, re.I))
+
     def bare(n: str) -> str:
-        return re.sub(r"[-_ ]", "", re.sub(r"dark(?:er|est)?|light(?:er)?|classic", "", n, flags=re.I)).lower()
+        return re.sub(r"[-_ ]|classic", "", shade.sub("", n), flags=re.I).lower()
+
     if kind(name) == dark:
         return name
-    fit = [n for n in all if kind(n) == dark and bare(n) == bare(name)]
-    return min(fit, key=lambda n: (len(n), n)) if fit else ""
+    family = bare(name)
+    fit = [n for n in all if kind(n) == dark and bare(n) == family]
+    # Prefer Blackbird-Dark over an inferred dark theme named Blackbird.
+    return min(fit, key=lambda n: (not shade.search(n), len(n), n)) if fit else ""
 
 
 def dark(on: bool, bus: Bus) -> Back | None:
