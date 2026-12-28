@@ -83,7 +83,7 @@ def tube():
 
 def do(text, screen="form", **context):
     s = {"form": form, "web": web, "tube": tube, "none": lambda: None}[screen]() if isinstance(screen, str) else screen
-    got = reflex.match(text, s, Desk(), dict(context, now=NOW))
+    got = reflex.match(text, s, Desk(), dict(dict(now=NOW), **context))
     assert got is None or got and all(isinstance(x, Step) for x in got)
     return got
 
@@ -174,6 +174,25 @@ def test_timers(text, want):
 def test_by_the_clock(text, want):
     got = do(text)
     assert got and len(got) == 1 and got[0]["do"] == "timer" and {k: got[0].get(k) for k in want} == want
+
+
+@pytest.mark.parametrize("text,want", [
+    ("remind me to call Ana tomorrow at 12 noon", {"at": "12:00", "on": "2026-12-26", "for": "to call Ana"}), ("remind me to call Ana on Sunday at noon", {"at": "12:00", "on": "2026-12-27", "for": "to call Ana"}), ("set an alarm for 12 noon", dict(at="12:00", on="2026-12-26", alarm=True)),
+    ("remind me at twelve midnight to sleep", {"at": "00:00", "on": "2026-12-26", "for": "to sleep"}), ("remind me at ten to midnight to sleep", {"at": "23:50", "on": "2026-12-25", "for": "to sleep"}), ("remind me at ten to noon to leave", {"at": "11:50", "on": "2026-12-26", "for": "to leave"}),
+    ("remind me to call at half past nine", {"at": "21:30", "for": "to call"}), ("remind me to buy a ticket for Friday at 5", {"at": "17:00", "on": "2026-12-25", "for": "to buy a ticket for Friday"}), ("remind me at 9 to pay rent by Friday", {"at": "21:00", "on": "2026-12-25", "for": "to pay rent by Friday"}),
+    ("remind me to enjoy the sun at 9", {"at": "21:00", "for": "to enjoy the sun"}), ("remind me to plan the week at 9", {"at": "21:00", "for": "to plan the week"})])
+def test_noon_and_words_that_are_no_day(text, want):
+    got = do(text)
+    assert got and len(got) == 1 and {k: got[0].get(k) for k in want} == want
+
+
+@pytest.mark.parametrize("text", [
+    "remind me to pay rent on Feb 3 at 9", "remind me to pay rent on Jan 2nd at 9", "remind me to pay rent on the 3rd of Jan at 9", "remind me at 9 to pay rent on Feb 3", "remind me to pay on 2027-02-03 at 9", "remind me to call Ana on Tue at 9", "set an alarm for Feb 3 at 9",
+    "set an alarm at 9 for Feb 3", "remind me to call Ana by Friday at 9", "remind me to call Ana on Christmas day at 9", "remind me to call Ana on Monday the 4th at 9", "remind me to call Ana at the end of the month at 9", "remind me to call Ana on my birthday at 9",
+    "remind me to call Ana before Friday at noon", "remind me to call Ana in the mornings at 9", "remind me to call Ana on weeknights at 9", "remind me to pay rent Friday week at noon", "remind me about Black Friday at 9", "remind me to call Ana in two business days at 9",
+    "remind me to call mom at half seven tonight"])
+def test_a_day_that_is_not_understood_is_not_today(text):
+    assert do(text) is None
 
 
 @pytest.mark.parametrize("text,want", [("undo", "undo"), ("undo that", "undo"), ("put it back", "undo"), ("take that back", "undo"), ("undo the last three", "undo 3"), ("undo everything", "undo True"), ("erase what you wrote", "erase"), ("scratch that", "erase"), ("clear the marks", "unmark")])
@@ -976,6 +995,16 @@ def test_menu_command():
 def test_in_order():
     r = [Row(1, "button", "a", frame=Rect(200, 10, 50, 20)), Row(2, "button", "b", frame=Rect(10, 12, 50, 20)), Row(3, "button", "c", frame=Rect(10, 80, 50, 20)), Row(4, "button", "d")]
     assert [x.id for x in reflex.in_order(r)] == [2, 1, 3, 4]
+
+
+@pytest.mark.parametrize("text,hour,want", [
+    ("wake me tomorrow at 8", 0, None), ("remind me tomorrow at 9 to call Ana", 1, None), ("set an alarm for 7 tomorrow", 3, None), ("remind me tomorrow morning at 8 to call Ana", 0, None), ("wake me at 8", 0, "2026-12-25 08:00"), ("wake me tomorrow at 8", 4, "2026-12-26 08:00"),
+    ("wake me tomorrow at 3", 15, None), ("set an alarm for 2 tomorrow", 15, None), ("wake me on Sunday at 3", 15, None), ("set an alarm for every day at 3", 15, None), ("wake me tomorrow at 3 am", 15, "2026-12-26 03:00"), ("wake me tomorrow at 4", 15, "2026-12-26 04:00"),
+    ("remind me tomorrow at 3 to call Ana", 15, "2026-12-26 15:00"), ("set an alarm for 3", 13, "2026-12-25 15:00"), ("set an alarm for 12", 14, None), ("set an alarm for 12", 9, "2026-12-25 12:00"), ("remind me at 0605 to call Ana", 15, "2026-12-26 06:05"), ("remind me at 605 to call Ana", 15, "2026-12-25 18:05"),
+    ("set a morning alarm for 7", 15, None), ("set a morning alarm for 7", 21, "2026-12-26 07:00"), ("remind me at 8 to take my evening pill", 1, None), ("remind me at 8 to take my evening pill", 15, "2026-12-25 20:00"), ("remind me at 8 pm to plan breakfast", 15, "2026-12-25 20:00")])
+def test_nobody_guesses_the_night_or_the_afternoon(text, hour, want):
+    got = do(text, now=NOW.replace(hour=hour, minute=40))
+    assert (f"{got[0]['on']} {got[0]['at']}" if got else None) == want
 
 
 @pytest.mark.parametrize("text,want", [("set a timer for 90 seconds for the eggs", "Okay, 1 minute 30 seconds for eggs."), ("remind me in an hour to call my mom", "Okay, I'll remind you in 1 hour to call your mom."), ("wake me at half past six", "Okay, the alarm rings at 6:30 AM tomorrow."),

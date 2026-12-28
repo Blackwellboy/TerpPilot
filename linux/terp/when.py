@@ -106,8 +106,8 @@ any_of = lambda names: "|".join(sorted(names, key=len, reverse=True))
 SIXTY = rf"(?:{any_of(TENS)})(?: (?:{any_of(list(SMALL)[1:10])}))?|{any_of(list(SMALL)[1:])}"
 HOUR = rf"\d\d?|{any_of(HOURS)}"
 PART = r"am|pm|in the (?:morning|afternoon|evening)|at night|tonight|this (?:morning|afternoon|evening)"
-TIME = re.compile(rf"(?:(?P<at>at|around|for) )?(?:(?P<noon>noon|midday|midnight)|(?P<h2>{HOUR}) (?P<m>[0-5]\d|(?:oh|o) (?:{any_of(list(SMALL)[1:10])})|{SIXTY})(?= |$)|(?P<both>\d{{3,4}})"
-                  rf"|(?:(?P<off>half|a quarter|quarter|\d\d?|{SIXTY})(?: minutes?)? (?P<way>past|after|to|till|before|of) )?(?P<h>{HOUR}))(?P<oc> o ?'?clock)?(?: (?P<part>{PART}))?(?= |$)")
+TIME = re.compile(rf"(?:(?P<at>at|around|for) )?(?:(?:(?:12|twelve)(?: 00)? )?(?P<noon>noon|midday|midnight)|(?P<h2>{HOUR}) (?P<m>[0-5]\d|(?:oh|o) (?:{any_of(list(SMALL)[1:10])})|{SIXTY})(?= |$)|(?P<both>\d{{3,4}})"
+                  rf"|(?:(?P<off>half|a quarter|quarter|\d\d?|{SIXTY})(?: minutes?)? (?P<way>past|after|to|till|before|of) )?(?:(?P<h>{HOUR})|(?<= )(?P<twelve>noon|midday|midnight)))(?P<oc> o ?'?clock)?(?: (?P<part>{PART}))?(?= |$)")
 DATE = rf"(?P<d>\d\d?(?:st|nd|rd|th)?|{any_of(UNITS)})"
 OF_DAY = r"(?: (?P<of>morning|afternoon|evening|night))?"
 DAY = re.compile("(?:" + "|".join((r"(?P<near>the day after tomorrow|today|tonight|tomorrow|this(?= (?:morning|afternoon|evening)))" + OF_DAY, rf"(?:on )?(?:this )?(?P<week>{'|'.join(DAYS)})" + OF_DAY.replace("<of>", "<of2>"),
@@ -125,6 +125,21 @@ REMINDERS = [re.compile(x) for x in (r"remind me (?P<rest>.+)", rf"{GO}reminder(
 IN_SPAN = re.compile(rf"(?:in|for) (?P<span>{SPANS})(?: from now)?")
 VAGUE = re.compile(r"\b(?:this|these|those|every|each|next|weekly|monthly|yearly)\b|\b(?:to|about) (?:that|it)\b")       # the brain sees what is meant and can write it down
 OPEN = re.compile(r" (?:in the (?:morning|afternoon|evening)|this (?:morning|afternoon|evening)|at night)$")
+# Dates as they are typed: "Feb 29", "2028-02-29", "29/02/2028", "Tue". Nothing in here reads them (is 3/4 in March or in April?), and the signs between the numbers are gone by now
+SHORT, NTH, DAY_NO = "(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)", rf"(?:\d\d?(?:st|nd|rd|th)?|{any_of(UNITS)})", r"(?:0?[1-9]|[12]\d|3[01])"
+TYPED = rf"(?:(?:{SHORT} (?:the )?{NTH}|{NTH} (?:of )?{SHORT})(?: (?:20)?\d\d)?|20\d\d {DAY_NO} {DAY_NO}|{DAY_NO} {DAY_NO} 20\d\d|tues?|thu(?:rs?)?|fri)"
+BARE = rf"(?:{DAY_NO} {DAY_NO}(?: \d\d)?|mon|wed|sat|sun)"         # only a date behind "on" or "by": "read chapter 3/4", "enjoy the sun"
+# A day in front of "at 3" that is not understood: with the time alone it would ring today. "A ticket for Friday at five" is meant as it is
+DATED = re.compile(rf"\b(?:(?:by|to|from|on|after|before|until|till|since)(?: the)? (?:{'|'.join(DAYS)}|today|tomorrow|tonight|weekends?)|(?:days?|weeks?|months?) (?:from|after|before) [\w' ]+|new year'?s?(?: eve| day)?|(?:christmas|xmas|boxing|valentine'?s|mother'?s|father'?s)(?: eve| day)?|"
+                   rf"easter(?: \w+)?|halloween|thanksgiving|on (?:[\w']+ ){{0,3}}(?:birthday|anniversary|eve)|(?:day|end|beginning|start|middle) of (?:the |next |this )?(?:month|week|year|{'|'.join(MONTHS)})|(?:in|by|early|late) (?:{'|'.join(MONTHS)})|(?:{'|'.join(DAYS)}|the)(?: the)? (?:\d\d?(?:st|nd|rd|th)|{any_of(UNITS)})|"
+                   rf"(?:{'|'.join(MONTHS)}) (?:the )?\d\d?(?:st|nd|rd|th)?|(?:no|not) later than|(?:on|every|each) (?:(?:{'|'.join(DAYS)}|weekday|weekend) )?(?:mornings?|afternoons?|evenings?|nights?)|in the (?:mornings|afternoons|evenings)|(?:on )?(?:week|school|work)(?:nights|days)|(?:{'|'.join(DAYS)}|today|tomorrow) (?:week|fortnight)|{TYPED}|(?:on|by|before|after|until|till) {BARE}|by|until|till|before|after)$")
+FEAST = re.compile(r"\b(?:black|good|cyber|ash|palm|easter|fat|shrove|super bowl) (?:friday|monday|tuesday|wednesday|sunday)\b")       # days with a name of their own: "about Black Friday at 9" is not "Black", on Friday
+RELATIVE = re.compile(rf"\bin (?:an?|another|few|several|half|\d+|{SIXTY})(?: [\w-]+){{0,3}} (?:days?|weekdays?|weekends?|weeks?|fortnights?|months?|years?)\b")
+# Where a day or a time can begin at the end of what it is about: "a ticket for Friday" has none
+APART = "(?<! for)(?<! by)(?<! on)(?<! of)(?<! at)(?<! to)(?<! the)(?<! before)(?<! after)(?<! until)(?<! from)(?<! since)(?<! next)(?<! last)(?<! about)(?<! with)(?<! and) "
+OTHER_DATE = re.compile(rf"{APART}(?:(?:on )?(?:the )?{TYPED}|on {BARE})$")
+CUT_OFF = re.compile(rf"\bat (?:(?:\w+ ){{0,3}}past|half|(?:a )?quarter|\d\d?|{any_of(SMALL)})$")         # "at half" in front of "seven", "at 11" in front of "noon"
+HALF = re.compile(r"\b(?:(morning|breakfast)|evening|night|nightly|bedtime|dinner|supper)\b")
 SPEAKS = re.compile(r"\b(?:wake|get me up|alarm|remind|reminder)\b")
 
 
@@ -144,11 +159,15 @@ def read(text, tail=""):
 
 def of_time(m):
     """Hour, minute, which half of the day was said, and whether the hour can only be one."""
+    if m["twelve"]:                             # "ten to noon"
+        off = 30 if m["off"] == "half" else 15 if "quarter" in m["off"] else number(m["off"])
+        early, night = m["way"] not in ("past", "after"), m["twelve"] == "midnight"
+        return None if not off or off > 59 or m["off"] == "half" and m["way"] != "past" else (23 if night else 11, 60 - off, "", True) if early else (0, off, "midnight", True) if night else (12, off, "", True)
     if m["noon"]:
         return (0, 0, "midnight", True) if m["noon"] == "midnight" else (12, 0, "", True)
     n = lambda x: number(re.sub(r"^oh? ", "", x))
     raw = m["h"] or m["h2"] or m["both"][:-2]
-    h, minute, exact = n(raw), n(m["m"] or (m["both"] or "")[-2:] or "0"), bool(m["m"]) and raw[0] == "0"
+    h, minute, exact = n(raw), n(m["m"] or (m["both"] or "")[-2:] or "0"), raw[0] == "0" and bool(m["m"] or m["both"] and not m["part"])         # "0605" is as sure as "06:05"
     if m["off"]:
         off = 30 if m["off"] == "half" else 15 if "quarter" in m["off"] else n(m["off"])
         if not off or off > 59 or h > 12 or m["off"] == "half" and m["way"] != "past":
@@ -203,6 +222,10 @@ def meant(got, alarm, wake, now, full=False):
         h, sure = h % 12 + 12 * (not half.endswith(morning) and not (night or "evening" in half and h == 12) or night and part not in morning and 5 <= h < 12), True
     elif half and part != "midnight" and (h < 12) != half.endswith(morning) and not (night and h < 5):
         return None                             # "15:00 in the morning"
+    if alarm and not sure and 0 < h < 4 and (every or day and day["near"] != "today"):
+        return None                             # "tomorrow at 3": before the early flight, or in the afternoon?
+    if day and now.hour < 4 and day["near"] in ("tomorrow", "the day after tomorrow"):
+        return None                             # at twenty to one "tomorrow at 8" is mostly after this night, not a day later
     late = night and h < 5                      # the night goes on after midnight
     at = lambda hour: dict(at=f"{hour:02}:{m:02}")
     stamp = lambda d, hour: dt.datetime.combine(d, dt.time(hour, m))
@@ -227,6 +250,8 @@ def meant(got, alarm, wake, now, full=False):
     hours = (soon - now).total_seconds() / 3600         # full: this clock counts to 24. The evening is "18 Uhr 45" there and midnight "0 Uhr", so 6:45 is the morning and 12 is noon
     if not sure and ((not 1 <= soon.hour < 17 if full else 17 <= soon.hour < 23) and not (now.hour < 18 and hours <= (2 if wake or full else 8)) if alarm else soon.hour < 6 and hours > 4):
         soon = other                            # "wake me at seven", said in the evening, is the morning; "remind me at five to call mom" is not the middle of the night
+    if alarm and not sure and not full and soon.hour == 0:
+        return None                             # "an alarm for 12", said at two: noon or midnight?
     return dict(at(soon.hour), on=soon.date().isoformat())
 
 
@@ -252,9 +277,12 @@ def split(text, alarm):
 
 def tail(text, alarm):
     """What it is about, and the time at the end of it. "A ticket for Friday" has none."""
-    for x in re.finditer(r"(?<! for)(?<! by)(?<! on)(?<! of)(?<! at)(?<! to)(?<! the)(?<! before)(?<! after)(?<! until)(?<! from)(?<! since)(?<! next)(?<! last)(?<! about)(?<! with)(?<! and) ", text):
+    for x in re.finditer(APART, text):
         if got := read(text[x.end():], "alarm" if alarm else "reminder"):
-            return text[:x.start()], got
+            what = text[:x.start()]
+            if FEAST.search(text) or "time" in got and not got["time"]["at"] and CUT_OFF.search(what) or not {"day", "every"} & set(got) and (DATED.search(what) or RELATIVE.search(what)):
+                return text, None               # "the dentist on New Year's Eve at 3"
+            return what, got
     return text, None
 
 
@@ -270,6 +298,8 @@ def asked(said, now=None, full=False):
         if alarm and "rest" in d and (span := IN_SPAN.fullmatch(d["rest"])) and (long := seconds(span["span"])):
             return dict(seconds=round(long), alarm=True) if 60 <= long <= 86400 else None        # "wake me in twenty minutes"
         got, name = split(d["rest"], alarm) if "rest" in d else (read(d["when"]), named(d["a"]))
+        if got and set(got) == {"time"} and (alarm and (DATED.search(name) or re.fullmatch(BARE, name)) or OTHER_DATE.search(name) or RELATIVE.search(name)):
+            return None                         # "at six to call Sam on Feb 29": not today
         first = d.get("b") or ""
         if first in ("daily", "weekday", "weekend") and got:
             got = read("every " + first.replace("daily", "day") + " " + got["time"][0]) if set(got) == {"time"} else None
@@ -279,5 +309,7 @@ def asked(said, now=None, full=False):
             return None                         # "at nine to call Ana in the evening": is that nine in the evening, or what the call is?
         if got and (name or alarm) and not (JOINED.search(name) or VAGUE.search(name) or SPEAKS.search(name) or first in ("recurring", "repeating")):
             step = meant(got, alarm, "wake me" in said or "get me up" in said, now, full)
+            if step and "at" in step and (half := HALF.search(name)) and "time" in got and not got["time"]["part"] and (int(step["at"][:2]) < 12) != bool(half[1]):
+                return None                     # "a morning alarm for 7", said in the afternoon, is not for this evening
             return step and dict(step, **({"alarm": True} if alarm else {}), **({"for": name} if name else {}))
     return None
