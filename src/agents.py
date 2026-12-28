@@ -953,7 +953,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         called = other = []
         by_name = not digest and not hosted and not pull and not several and "tern" not in apps
         if by_name and (choices or " in " in text) and (not only or "t3" in only):
-            if project := self.in_project(text, [r for a in got for r in a["rows"]], choices, named_read=named_read):
+            if project := self.in_project(" ".join(spelled(name, True)) if SIGNED.search(str(name)) else text, [r for a in got for r in a["rows"]], choices, named_read=named_read):
                 called, title = project
                 if reach and not apps:
                     self.require_lists(got)

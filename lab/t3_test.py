@@ -1046,6 +1046,10 @@ def sharp():
         for t, title in zip(W.threads, titles): t["title"] = title
         a, h, g, opened, shown = made(at="d4"); got = says(lambda: a.serve(quick(a, f"open the {name} thread", g) or dict(act="go", to=f"the {name} thread in T3 Code"), g))        # what the model gives for it
         check(f"open the {name} thread, among {titles[0]} and {titles[1]}", shown == [want] and got is None, (shown, got))
+    for titles, want in ((("C#", "C"), "a1"), (("C", "C#"), "b2"), (("C", "Menu"), None)):          # both are in one project
+        for t, title in zip(W.threads, titles): t["title"] = title
+        a, h, g, *_ = made(at="d4"); got = says(lambda: a.find("the C# thread in lamp shop in T3 Code", window=g, first=True)["id"]); check(f"the C# thread in a project, among {titles[0]} and {titles[1]}", got == want if want else "could not find" in got, got)
+    check("and the C thread in that project is C", a.find("the C thread in lamp shop in T3 Code", window=g, first=True)["id"] == "a1")
     for t, title in zip(W.threads, was): t["title"] = title
 
 
