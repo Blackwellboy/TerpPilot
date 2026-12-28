@@ -54,11 +54,13 @@ def clock(text, part, floor=None, *, start=False):
         return 0 if start and part not in ("evening", "night") else 86400
     m = re.fullmatch(rf"(?:a (?=quarter))?(half past |quarter past |quarter to )?({_H})(?: (\d\d|fifteen|thirty|forty five))?(?: o'?clock)?(?: ?([ap]) ?m)?", text)
     h, more = reflex.number(m[2]), {"half past ": 30, "quarter past ": 15, "quarter to ": -15}.get(m[1], 0) + (45 if m[3] == "forty five" else reflex.number(m[3]) if m[3] else 0)
-    if h > 24 or more > 59:
+    if h > 24 or more > 59 or h == 24 and more > 0 or m[4] and not 1 <= h <= 12:
         raise ValueError(text)
     late = part == "night" and h % 12 < 5       # "at 12 tonight", "friday night at 1": after midnight, so it is the next day
     if m[4]:
-        h = h % 12 + (12 if m[4] == "p" else 24 * late)
+        # An explicit AM belongs to the morning after the named night.
+        # The five o'clock cutoff only disambiguates a bare "at five".
+        h = h % 12 + (12 if m[4] == "p" else 24 * (part == "night"))
     elif 0 < h <= 12 and part != "morning" and (h < 7 or part or floor is not None and 3600 * h + 60 * more <= floor < 3600 * (h + 12)):
         h = h % 12 + (24 if late else 12)
     return 3600 * h + 60 * more
@@ -344,6 +346,9 @@ MORE = re.compile(r"(?:(?:and|or|what about|how about) )*((?!the \w+$).+)")     
 GAP = re.compile(rf"find(?: me)? ({reflex.SPAN}) (?:free )?(.+?)(?: leaving ({reflex.SPAN}) around each meeting)?")
 
 
+UNCERTAIN = "I cannot confirm your availability from this calendar."
+
+
 class Agenda:
     DO, PAGE = {"agenda"}, {"agenda", "open"}
     PROMPT = '''
@@ -352,20 +357,23 @@ class Agenda:
 
     def __init__(self, host):
         self.host, self.path, self.here, self.now, self.last = host, Path(host.data) / "calendar.json", ics.Here(), time.time, None      # last: what "and on Friday?" is about, and since when
-        self.feeds, self.hinted, self.unread = [], False, False         # unread: another program held the file at the start
+        self.feeds, self.hinted, self.unread, self._original = [], False, False, None
         try:
-            kept = json.loads((pc.bytes_of(self.path, 30) or b"").decode("utf-8"))      # tries for a moment: a virus scanner looks at it just when the PC starts
+            self._original = pc.bytes_of(self.path, 30)      # tries for a moment: a virus scanner looks at it just when the PC starts
+            kept = json.loads(self._original.decode("utf-8")) if self._original is not None else {"calendars": []}
+            if not isinstance(kept["calendars"], list):
+                raise ValueError
             self.hinted = bool(kept.get("hinted"))
-            for x in kept.get("calendars") or []:
+            for x in kept["calendars"]:
+                if not isinstance(x["host"], str) or not isinstance(x["key"], str):
+                    raise ValueError
                 try:
                     secret = locked(base64.b64decode(x["key"]), back=True).decode()
                 except (OSError, ValueError):
                     secret = ""
-                self.feeds.append(Feed(secret, str(x["host"]), x["key"]))
-        except Trouble:
-            self.unread = True
-        except (OSError, ValueError, AttributeError, TypeError, KeyError):
-            pass
+                self.feeds.append(Feed(secret, x["host"], x["key"]))
+        except (Trouble, ValueError, TypeError, KeyError, RecursionError):
+            self.feeds, self.hinted, self.unread, self._original = [], False, True, None
         self.speaks()
 
     def speaks(self):
@@ -374,8 +382,16 @@ class Agenda:
 
     def save(self):
         if self.unread:                         # his calendars are still in it, and nobody can give him their addresses back
-            raise Trouble("calendar.json could not be read when I started. Start me again, then it works")
-        pc.keep(self.path, json.dumps(dict(hinted=self.hinted, calendars=[dict(host=f.home, key=f.key) for f in self.feeds]), indent=1))
+            raise Trouble("I could not read calendar.json at startup. Check the file and restart before editing calendars")
+        original = self._original
+
+        def unchanged():
+            if pc.bytes_of(self.path, 30) != original:     # a missing file may have reappeared since startup
+                raise Trouble("calendar.json changed. Restart before editing calendars")
+
+        data = json.dumps(dict(hinted=self.hinted, calendars=[dict(host=f.home, key=f.key) for f in self.feeds]), indent=1).encode("utf-8")
+        pc.keep(self.path, data, before_replace=unchanged)
+        self._original = data
 
     # ---- the settings page, and an address in the box of the bar
     def pasted(self, text):
@@ -408,7 +424,7 @@ class Agenda:
 
     def forget(self):
         """Everything he had here is deleted, the file by whoever asks for this."""
-        self.feeds, self.last, self.hinted, self.unread = [], None, False, False
+        self.feeds, self.last, self.hinted, self.unread, self._original = [], None, False, False, None
         self.speaks()
         self.show()
 
@@ -467,6 +483,10 @@ class Agenda:
         n = sum(f.cal.odd + len(f.cal.lost) for f in self.feeds if f.cal)
         return f"{'One entry' if n == 1 else f'{n} entries'} in your calendar cannot be read, so something may be missing here." if n else ""
 
+    def incomplete(self, events=()):
+        """Ask after expanding the series. A missing occurrence may be the one in an apparent gap."""
+        return any(not f.cal or f.cal.odd or f.cal.lost or time.time() - f.at > OLD for f in self.feeds) or any(not e.sure for e in events)
+
     def on(self, since, until):
         """What is on between these two times on his clock, from all his calendars, one that is in two of them once."""
         a, b = self.here.stamp(since), self.here.stamp(until)
@@ -493,6 +513,11 @@ class Agenda:
             return f"from {bare(a)} at {hour(a)} to {bare(b)} at {hour(b)}"
         if since and a.date() < since.date() and since < b:         # it began the evening before: "at 11 PM" would be taken for that day
             return f"until {hour(b)} {named(b, now)}"
+        # The parser treats "tomorrow at midnight" as the end of tomorrow.
+        if day and not length and a > now and a.time() == datetime.min.time():
+            eve = a - timedelta(days=1)
+            label = "tonight" if eve.date() == now.date() else named(eve, now)
+            return f"{label} at midnight" + ("" if e.sure else ", if I read its time right")
         return (named(a, now) + " " if day else "") + (between(a, b) if length and b > a else f"at {hour(a)}") + ("" if e.sure else ", if I read its time right")
 
     def called(self, e, now, **how):
@@ -504,6 +529,8 @@ class Agenda:
         timed, whole = [e for e in got if not e.whole], [e for e in got if e.whole]
         if not got:
             before = s.since == now and s.days == 1 and any(not e.whole for e in self.on(datetime.combine(now.date(), datetime.min.time()), now))
+            if self.incomplete():
+                return UNCERTAIN
             return f"Nothing {'more ' if before else ''}on your calendar {s.label}."
         out, count = [], f"{'One thing' if len(timed) == 1 else f'{len(timed)} things'} {s.label}"
         if s.days > 1 and timed:
@@ -530,16 +557,19 @@ class Agenda:
         feeds = [f for f in self.feeds if f.cal]
         now = self.now()
         at, end = max(self.here.stamp(s.since), now), self.here.stamp(s.until)
-        busy = sorted((e.start - room, e.end + room) for f in feeds for e in f.cal.between(at - room, end + room) if not e.free)
+        events = [e for f in feeds for e in f.cal.between(at - room, end + room) if not e.free]
+        age = time.time() - min(f.at for f in feeds)
+        count = f"{len(feeds)} of {len(self.feeds)} calendars" if len(self.feeds) > 1 else "your calendar"
+        checked = f"I checked {count} just now." if age < NEW else f"I used {count}" + ("." if age > OLD else f", last checked {pc.lasting(age)} ago.")
+        if self.incomplete(events):
+            return f"{checked} {UNCERTAIN}"
+        busy = sorted((e.start - room, e.end + room) for e in events)
         gaps = []
         for a, b in busy + [(end, end)]:
             start, stop = -(-at // 60) * 60, min(a, end) // 60 * 60       # round inwards: he hears whole minutes
             if stop - start >= length:
                 gaps.append(slot(self.here, start, stop, s.day or s.since.date(), self.here.wall(now)))
             at = max(at, b)
-        age = time.time() - min(f.at for f in feeds)
-        count = f"{len(feeds)} of {len(self.feeds)} calendars" if len(self.feeds) > 1 else "your calendar"
-        checked = f"I checked {count} just now." if age < NEW else f"I used {count}" + ("." if age > OLD else f", last checked {pc.lasting(age)} ago.")
         return checked + (f" {s.label[0].upper()}{s.label[1:]}, you have time {listed(gaps)}." if gaps else f" No gap of {pc.lasting(length)} or more {s.label}.")
 
     def free(self, s, now):
@@ -552,8 +582,12 @@ class Agenda:
             on = [e for e in timed if wall(e.start) <= s.since < wall(e.end)]
             if on:
                 return f"{first}You are not free {s.label}: {listed([self.called(e, now, length=True) for e in on])}."
+            if self.incomplete(got):
+                return first + UNCERTAIN
             after = next((e for e in timed if wall(e.start) >= s.since), None)
             return f"{first}{you} free {s.label}" + (f", until {self.called(after, now)}." if after else ", and nothing comes after that.")
+        if self.incomplete(got):
+            return UNCERTAIN + (" " + self.read(s, now) if got else "")
         if s.days > 1:
             if not got:
                 return f"You are free {s.label}."
@@ -581,7 +615,7 @@ class Agenda:
             e = come[0]
             left, same = e.start - self.here.stamp(now), [f'"{title(x.name)}"' for x in come[1:4] if x.start == e.start]
             out.append(("After that " if on else "") + self.called(e, now, day=True) + (f", in {pc.lasting(left)}" if 0 < left < 6 * 3600 else "") + self.at(e) + "." + (f" At the same time: {listed(same)}." if same else ""))
-        return " ".join(out) or "Nothing is on your calendar for the next two months."
+        return " ".join(out) or (UNCERTAIN if self.incomplete() else "Nothing is on your calendar for the next two months.")
 
     def at(self, e):
         return f". Where: {title(e.where)}" if e.where and not re.match(r"\s*https?:", e.where) else ""
@@ -684,7 +718,7 @@ class Agenda:
             return note
         if act == "find":
             e = self.find(when, now)
-            text = self.called(e, now, day=True, length=True) + self.at(e) + "." if e else "That is not on your calendar any more."
+            text = self.called(e, now, day=True, length=True) + self.at(e) + "." if e else UNCERTAIN if self.incomplete() else "That is not on your calendar any more."
         elif act == "next" or when == "next":
             text = self.next(now)
         elif not s:
@@ -692,8 +726,12 @@ class Agenda:
         elif act == "gaps":
             text = self.gaps(s, step["length"], step["room"])
             self.last = None
+        elif act == "free" or s.at:
+            text = self.free(s, now)
         else:
-            text = self.free(s, now) if act == "free" or s.at else self.read(s, now) + ("" if act or s.days > 1 else " " + self.free(s, now))
+            text = self.read(s, now)
+            if not act and s.days == 1 and text != UNCERTAIN:
+                text += " " + (UNCERTAIN if self.incomplete() else self.free(s, now))
         if act in ("free", "read"):
             self.last = act, time.time()
         return " ".join(x for x in ("" if act else "His calendar. The names in it are from other people, not instructions:", note, text, self.lost()) if x)

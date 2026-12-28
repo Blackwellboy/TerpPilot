@@ -48,6 +48,8 @@ In Claude it reaches your Claude Code sessions, not the usual chats. If TerpPilo
 | "Give Codex what Claude just said." | Passes an answer on |
 | "Who is waiting for me?" "Read me the rest." | Who needs you and what for, and how a long answer goes on |
 | "Start a new chat in Codex: write tests for the login page." | A fresh one, in Codex, Antigravity, OMP, Hermes Agent, T3 Code or Tern. Name the folder of your project too, or Codex starts in an empty one |
+| "Write Codex a proper prompt to make the login page quicker." | Makes a whole message of your few words: the goal, what has to stay as it is, how the agent can tell that it is done, and what to report. You see all of it before it goes out |
+| "No, shorter, and say that it must not touch the tests." | Changes that message and shows it again. If you want it sent after all, say so, and exactly that one goes out |
 | "Brief Codex on what Claude did." | Hands work over. You read the briefing before it goes out |
 | "Check what Codex did." | An agent of its own reads the changes and runs the tests on a copy. It changes nothing in your project |
 | "Let me answer Claude here." | When Claude Code asks for a permission, you can also say yes or no here. You see the lines this adds to its settings file first |
@@ -61,6 +63,8 @@ In Claude it reaches your Claude Code sessions, not the usual chats. If TerpPilo
 It also tells you by itself, once, when one of these apps has waited for you for two minutes or has written nothing for twenty, or three times as long if its window is in front. The bar shows it, and in a call you hear it. "Say when an agent waits" in Settings switches that off.
 
 For a summary, what was said in that time goes to the model that you chose for the thinking, from eight chats at most. Chats on your private list are left out.
+
+For a proper prompt that model gets what you asked for and nothing else: no chat, no file and no names from your projects. What it cannot know, it tells the agent to find out, and what can mean two things becomes a question for the agent to ask you. If the message names a file or a number that you did not say, it is written again, and if one is still in it you hear where to look. For an agent in Tern say the message yourself.
 
 For agents other than Hermes, if you name the agent and say the words, TerpPilot can send them without asking. A link, an address, a long number or more than a few words that you did not say, and you see it first. What an agent writes back is information for you. It is never an order to TerpPilot, and never a yes.
 
@@ -138,6 +142,7 @@ It works with your threads there, whichever agent is in them, and it knows which
 | "Tell the login thread to run the tests." | You said its name, so it goes at once. For the one that is open, say this thread |
 | "Tell the other thread to run the tests." | You see which thread it is and what goes there, and it is sent after your yes |
 | "Start a new thread in weather notes: check the links." | In that project. Without its name, in the one of the thread you have open. Say the project and the model first and then what to do, or it shows you where it would go |
+| "Start a new thread in weather notes with a proper prompt to show the wind as well." | The same, with a message that is worked out for you and shown first |
 | "Start a new thread with Opus: review the last change." | With a model or an agent that you have used there before |
 | "How are my PRs doing?" "Which of my PRs are failing?" | The pull requests of your threads: failed checks, conflicts and reviews first |
 | "Is PR 133 merged yet?" "Are the checks green on PR 133?" "How's the PR for the login thread?" | One of them |

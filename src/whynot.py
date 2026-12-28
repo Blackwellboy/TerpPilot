@@ -72,11 +72,19 @@ def chain(e):
     return "\n".join(out)
 
 
-def kind(text, status=0):
+def network_page(text):
+    """A network login page can also say /login. A provider's own login page is not enough."""
+    return re.search(r"(?i)<(?:html|!doctype html)\b", text) and re.search(
+        r"(?i)\b(?:network authentication required|captive portal|(?:sign|log)[ -]?in to (?:the |your |this )?(?:wi-?fi|network)|(?:wi-?fi|network) (?:sign|log)[ -]?in)\b", text)
+
+
+def kind(text, status=0, raw=None):
     """Which sort of trouble that is, or "" if nobody knows."""
     text = text[:4000]                          # a server can answer with a whole page
-    found = next((k for k, rule in KINDS if rule.search(text)), "")
     status = status if status >= 400 else int(next(iter(STATUS.findall(text)), 0))
+    if status in (407, 511) or status not in (401, 402, 429) and (network_page(text) or isinstance(raw, str) and network_page(raw[:4000])):
+        return "proxy"
+    found = next((k for k, rule in KINDS if rule.search(text)), "")
     return found or BY.get(status) or ("broken" if status >= 500 else "")
 
 
@@ -170,7 +178,7 @@ def from_service(e, who, model="", key="", home=False, begun=False):
         # A library may keep the reason only in the body. Keep fields separate:
         # "unavailable_error" and "Loading model" do not mean "error loading model".
         detail = f"{body.get('type') or ''}\n{body.get('message') or ''}" if isinstance(body, dict) else body
-        sort = kind(f"{code}\n{detail}\n{e}", status) or ("" if status else "cut")
+        sort = kind(f"{code}\n{detail}\n{e}", status, getattr(e, "body", None)) or ("" if status else "cut")
         sort = MIDWAY.get(body.get("type"), sort) if not status and isinstance(body, dict) else sort
         sort = "credit" if status == 402 else "out" if status == 401 else sort
     else:

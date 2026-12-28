@@ -568,7 +568,7 @@ class Marked:
                 return PRIVATE
             if not isinstance(e, dictate.NoBox):
                 self.s.log("note", text=f"rewrite: {dictate.slip(e)}")
-            return self.interrupted(new)
+            return self.interrupted(new, isinstance(e, dictate.NoBox) and str(e) == dictate.SLOW)
         finally:
             box.rewriting = None         # later undo is a separate request
         if box.password():
@@ -594,7 +594,7 @@ class Marked:
         except Exception:
             pass
 
-    def interrupted(self, new):
+    def interrupted(self, new, slow=False):
         """The box may have a length limit, or focus may have moved after the first
         letter. Offer undo for exactly the part it accepted, never for a guess."""
         if self.box.password():
@@ -606,6 +606,34 @@ class Marked:
             except Exception:
                 now = None
             if now == left + self.held + right:
+                if slow and self.splice:
+                    # The first key may still be in flight. Observe it here, never
+                    # retry it or infer its effect later from the words at Undo.
+                    start, _, tail = self.splice
+                    stop = len(self.held) - tail
+                    before, after = left + new[:start], self.held[stop:] + right
+                    first = new[start:start + 1]
+
+                    def landed():
+                        if self.box.password():
+                            return PRIVATE
+                        if not self.box.here(self.s):
+                            return UNFINISHED
+                        _, spot = self.box.selection()
+                        text, sides = dictate.reading(spot), self.sides(spot)
+                        if text == self.held[start:stop] and sides == (before, after):
+                            return None
+                        if not text and not spot.CompareEndpoints(0, spot, 1) and sides == (before + first, after) and self.box.here(self.s):
+                            if self.box.password():
+                                return PRIVATE
+                            self.keep(new[:start + 1] + self.held[stop:])
+                            return "?"
+                        return UNFINISHED
+
+                    try:
+                        return undo.until(landed, .5) or UNFINISHED
+                    except Exception:
+                        return PRIVATE if self.box.password() else UNFINISHED
                 return UNFINISHED
             if now and now.startswith(left) and now.endswith(right):
                 piece = now[len(left):len(now) - len(right)]
@@ -660,6 +688,8 @@ class Marked:
             return box.put(new, (self.region, self.held))
         if not new and not box.at_once:
             return box.erase(1)
+        if box.at_once:
+            return box.swap("", new, target=(self.region, self.held))
         box.put(new)
 
     def patch_words(self, region, old, new):
@@ -792,7 +822,7 @@ class Marked:
         past, old = undo.past(self.s.host), self.held
         self.wrote = new
         if self.box.at_once:
-            self.start = dictate.ends(self.box.hwnd)[1] - self.box.size(new)
+            self.start = getattr(self.box, "replaced_at", None)
         if not past or len(old) >= 2 * MOST:            # so much was not read to its end
             return
         deed = past.add("text", "your old text", lambda: None)
@@ -812,7 +842,8 @@ class Marked:
             except undo.Gone:
                 raise
             except Exception as e:
-                if isinstance(e, dictate.Private) or self.box.password():
+                # The original box can stay public while focus moves to a password field.
+                if isinstance(e, dictate.Private) or self.box.password() or dictate.Box.hidden():
                     raise undo.Left("That is a password box. Nothing was copied.") from None
                 why = str(e).rstrip(".") if isinstance(e, undo.Left) else "I could not put the old text back there"
                 try:
@@ -862,11 +893,16 @@ class Marked:
         if not native.u.IsWindow(native.w.HWND(box.hwnd or self.window.at["window_id"])):
             raise undo.Left("That window is closed.")
         if box.at_once:
-            was, size = dictate.ends(box.hwnd), box.size(new)
+            was, size = box.cursor(), box.size(new)
+            if self.start is None or was is None or not box.here(self.s):
+                raise undo.Left("I cannot tell where those words are now.")
             native.send(box.hwnd, 0xB1, self.start, self.start + size)
-            spot = self.spot()
-            if flat(stands(spot) if spot else "") != flat(new):
-                native.send(box.hwnd, 0xB1, *was)
+            spot = self.spot() if new else box.selection()[1]
+            if box.cursor() != (self.start, self.start + size):
+                raise undo.Left("It is not marked any more.")
+            if not spot or stands(spot) != new:
+                if box.here(self.s) and box.cursor() == (self.start, self.start + size):
+                    native.send(box.hwnd, 0xB1, *was)
                 raise undo.Left("You changed it since, so I left it.")
         else:
             spot = self.behind(new) if box.here(self.s) else None
@@ -874,7 +910,10 @@ class Marked:
                 raise undo.Left("You changed it since, so I left it.")
             if not box.select(spot, new):
                 raise undo.Left("You changed it since, so I left it.")
-        box.put(old)
+        if box.at_once:
+            box.swap("", old, target=(spot, new))
+        else:
+            box.put(old)
         if not self.shows(old):
             raise undo.Left("The box does not show it.")
 

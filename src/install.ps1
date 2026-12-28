@@ -45,7 +45,7 @@ function Ask-Yes($text) {       # Enter alone is a yes, as the big Y says. Anyth
             if ($null -eq $said) { return $false }
         }
         else { $said = Read-Host "    $text [Y/n]" }
-        if ("$said" -match '^\s*(y|yes|yeah|yep|ok|okay|sure|j|ja|o|oui|s|si|s\u00ed|sim|da|tak)?\s*[.!]?\s*$') { return $true }
+        if ($said -eq '' -or "$said" -match '^\s*(y|yes|yeah|yep|ok|okay|sure|j|ja|o|oui|s|si|s\u00ed|sim|da|tak)\s*[.!]?\s*$') { return $true }
         if ("$said" -match '^\s*n') { return $false }
         if ($time -lt 3) { Note 'Please type y for yes or n for no.' }
     }
@@ -195,8 +195,15 @@ function Start-Theirs($name, $url, $page, [string[]]$More) {     # somebody else
     $script:Came = Get-File $url $file
     if ($script:Came) {
         Note "$url is saved as $file and runs from there. That can take a minute"
-        $script = "$(Get-Content -LiteralPath $file -Raw -ErrorAction SilentlyContinue)"
-        $known = @($More | Where-Object { $_ -and $script.Contains("[switch]`$$($_.TrimStart('-'))") })         # one that it does not know would stop it at once
+        $known = @()
+        if ($More) {
+            # Only the script's own switch parameters count, regardless of spacing or case.
+            $parsed = [System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$null, [ref]$null)
+            $switches = foreach ($p in $parsed.ParamBlock.Parameters) {
+                if ($p.StaticType -eq [switch]) { $p.Name.VariablePath.UserPath }
+            }
+            $known = @($More | Where-Object { $_ -and $_.TrimStart('-') -in $switches })
+        }
         $run = @($file)
         if ($script:Proxied) {          # what this window may do at the proxy, a new one may not by itself
             $run = @((Join-Path (Split-Path $file) 'through-proxy.ps1'), $file)

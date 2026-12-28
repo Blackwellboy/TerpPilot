@@ -13,6 +13,12 @@ sys.path.insert(0, str(LAB))
 import bench
 
 
+def test_script_returns_exactly_what_it_streamed():
+    chunks = []
+    answer = bench.Script(["click <Save>\nlook"]).ask('[20] button "Save"', on_text=chunks.append)
+    assert answer == "".join(chunks) == "click 20\nlook\n"
+
+
 def test_every_job_has_its_window():
     made = set(re.findall(r"^    def ([a-z]+)\(self\):", (LAB / "bench_windows.py").read_text("utf-8"), re.M))
     names = {w.partition(":")[0] for t in bench.TASKS for w in t["windows"] if not w.startswith("web ")}

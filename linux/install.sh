@@ -141,6 +141,13 @@ printf '\n  %sTerpPilot %s%s  Talk to your PC. It does the rest.\n' "$green" "$(
 [[ -z ${SUDO_USER:-} || $EUID -ne 0 ]] || stop "Run it without sudo. It belongs into your own user's folders, and it asks before it needs more."
 [[ $EUID -ne 0 ]] || warn 'This is the root user. TerpPilot belongs to the user who sits in front of the desktop: everything it opens would have all rights.'
 [[ -n $HOME && -d $HOME ]] || stop 'There is no home folder for this user.'
+# Some ZIP extractors drop Unix modes. Linking a non-executable launcher would leave a broken command.
+if ((!dry)) && [[ ! -f $here/terppilot || ! -x $here/terppilot ]]; then
+    stop 'Cannot run the terppilot launcher. If you used a ZIP, extract it with unzip on Linux in a folder that allows programs to run, then run ./install.sh again.'
+fi
+# A trailing slash or /. would make -L inspect the target instead of the link.
+while [[ $venv != / && ( $venv == */ || $venv == */. ) ]]; do venv=${venv%/*}; venv=${venv:-/}; done
+[[ $venv != / && ! -L $venv ]] || stop 'The Python folder is a link or the filesystem root. Choose a separate folder with TERPPILOT_VENV.'
 note "${name:-An unknown Linux}, ${XDG_CURRENT_DESKTOP:-no desktop in sight}, ${XDG_SESSION_TYPE:-no session type}"
 
 # ---- which desktop ----
@@ -178,6 +185,11 @@ find_python() {                                 # the distribution's own: anothe
 find_python 'import gi' || find_python pass || true
 there() {                                       # is what a row brings here already?
     local x kind=${1%%:*} what=${1#*:}
+    if [[ $1 == py:cairo ]]; then
+        # Importing Pycairo alone doesn't let GTK pass a drawing context to Python.
+        [[ -n $py ]] && timeout 20 "$py" -I -c "import cairo, gi; gi.require_foreign('cairo', 'Context')" 2>/dev/null
+        return
+    fi
     case $kind in
         cmd) for x in ${what//,/ }; do have "$x" && return 0; done; return 1 ;;
         py) [[ -n $py ]] && timeout 20 "$py" -I -c "import ${what//,/, }" 2>/dev/null ;;
@@ -349,8 +361,22 @@ if ! usable; then
     say "A Python of its own, in $venv"
     if ((!dry)); then
         [[ ! -e $venv || -e $venv/pyvenv.cfg ]] || stop "$venv is there and is no Python environment. Nothing was changed. Move it away, or choose another place with TERPPILOT_VENV."
-        mkdir -p "$(dirname "$venv")" "$mine"
+        mkdir -p "$(dirname "$venv")" "$mine" || stop 'Could not prepare the Python folder.'
+        # A custom Python may be shared. Only clear it if we made it ourselves.
+        if [[ $venv != "$mine/venv" ]]; then
+            owner=$venv/.terppilot-owned
+            if [[ -e $venv || -L $venv ]]; then
+                [[ ! -L $venv && -f $owner && ! -L $owner ]] && grep -Fxq 'Created by TerpPilot' "$owner" ||
+                    stop "Cannot verify that TerpPilot made $venv. To keep its files, choose a new folder with TERPPILOT_VENV."
+            else
+                mkdir "$venv" || stop "Cannot create $venv."
+            fi
+        fi
+        [[ ! -L $venv ]] || stop 'The Python folder changed into a link. Nothing was cleared.'
         "$py" -I -m venv --clear "${flags[@]}" "$venv" || stop 'That did not work. The lines above say why.'
+        if [[ $venv != "$mine/venv" ]]; then
+            (set -C; echo 'Created by TerpPilot' >"$owner") || stop "Could not record ownership of $venv."
+        fi
     else note "It would run: $py -I -m venv ${flags[*]} $venv"; fi
 fi
 if ((!dry)); then

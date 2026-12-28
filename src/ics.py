@@ -144,15 +144,25 @@ class Rule:
             return False
         return wall.date() > self.end.date() if len(self.until) == 8 or not self.stamp else self.stamp(wall) > secs(self.end) if self.until[-1] == "Z" else wall > self.end
 
-    def walls(self, since, until, left=None):
+    def walls(self, since, until, left=None, *, incomplete=None):
         """Its starts from one time on the wall to another. The first one is always the entry's own, also where the rule would not have it. left: the steps it may take, where several share them."""
         s, n, made = self.start, 1, 0
         if since <= s <= until:
             yield s
         k = 0
-        if not self.count and since > s:                # nothing has to be counted, so the years before are left out
+        # An hourly shift with no calendar filters except weekdays repeats after 168
+        # steps, for any whole-hour interval. Count whole cycles after DTSTART once.
+        cyclic = self.freq == "HOURLY" and not (self.months or self.dates or self.yeardays or self.weeks or self.pick or self.hours or self.minutes or self.seconds)
+        if (not self.count or cyclic) and since > s:
             d = since - s
             k = max(0, ((since.year - s.year) * (12 if self.freq == "MONTHLY" else 1) + (since.month - s.month) * (self.freq == "MONTHLY") if not self.step else (d.days * DAY + d.seconds) // self.step) // self.every - 1)
+            if self.count and k:
+                cycles = (k - 1) // 168
+                k = 1 + cycles * 168
+                if cycles:
+                    n += cycles * sum(self.fits((s + timedelta(hours=i * self.every)).date()) for i in range(1, 169))
+                    if n >= self.count:
+                        return
         for k, _ in zip(count(k), left or iter(range(MANY))):
             try:
                 began, all_ = self.period(k * self.every)
@@ -162,7 +172,7 @@ class Rule:
                 return
             made += len(all_)
             if made > MANY:                             # also those count that are before the time he asked about
-                return
+                break
             all_ = sorted(set(all_))
             if self.pick:
                 all_ = sorted({all_[i - (i > 0)] for i in self.pick if i and -len(all_) <= i - (i > 0) < len(all_)})
@@ -174,6 +184,8 @@ class Rule:
                     return
                 if w >= since:
                     yield w
+        if incomplete:
+            incomplete()
 
     def period(self, k):
         """The year, month, week, day or hour that is k further on: when it begins, and what the rule picks in it."""
@@ -201,6 +213,10 @@ class Rule:
         return datetime.combine(first, datetime.min.time()), [datetime.combine(d, datetime.min.time()) + t for d in found for t in times]
 
     def fits(self, d):
+        if self.yeardays:
+            n = (d - date(d.year, 1, 1)).days + 1
+            if n not in self.yeardays and (d - date(d.year, 12, 31)).days - 1 not in self.yeardays:
+                return False
         last = monthrange(d.year, d.month)[1]
         return (d.month in (self.months or [d.month]) and (not self.dates or d.day in self.dates or d.day - last - 1 in self.dates) and d.weekday() in ({x for _, x in self.days} or {d.weekday()}))
 
@@ -216,7 +232,7 @@ class Rule:
             want, starts = {d for _, d in self.days} or {self.start.weekday()}, []
             for a, b in ((begins(z), begins(z + 1)) for z in (y - 1, y, y + 1)):           # the last days of December can be in week 1 of the next year, and the first of January in the last week of the one before
                 starts += [x for n in self.weeks if n for x in [a + timedelta(7 * (n - 1)) if n > 0 else b + timedelta(7 * n)] if a <= x < b]
-            return [d for x in starts for d in (x + timedelta(i) for i in range(7)) if d.year == y and d.weekday() in want and d.month in (self.months or [d.month])]
+            return [d for x in starts for d in (x + timedelta(i) for i in range(7)) if d.year == y and d.weekday() in want and self.fits(d)]
         if self.yeardays:
             a, b = date(y, 1, 1), date(y + 1, 1, 1)
             return [d for d in (a + timedelta(n - 1) if n > 0 else b + timedelta(n) for n in self.yeardays if n) if a <= d < b and self.fits(d)]
@@ -421,11 +437,16 @@ class Calendar:
         midnight = x["whole"] or end > start and wall.time() == datetime.min.time() and not (end + x["place"].offset(end)) % DAY       # midnight to midnight can be 23 or 25 hours
         return Entry(start, end, x["name"], x["where"], midnight, x["free"], x["sure"])
 
-    def times(self, x, since, until):
+    def times(self, x, since, until, n):
         """When one series is on between these two moments."""
         place, room, shift, out = x["place"], timedelta(x["days"] + 1, x["more"]), x["shift"], []           # shift: how far these were moved from where the rule has them
         a, b = place.wall(since) - room - shift, place.wall(until) + timedelta(1) - shift
-        walls = dict.fromkeys(islice(x["rule"].walls(a, b), MOST) if x["rule"] else [x["wall"]], {}) | {w: own for w, own in x["extra"] if a - timedelta(own.get("days", 0), own.get("more", 0)) <= w <= b}
+        times = x["rule"].walls(a, b, incomplete=lambda: self.lost.add(n)) if x["rule"] else [x["wall"]]
+        walls = dict.fromkeys(islice(times, MOST + 1), {})
+        if len(walls) > MOST:
+            walls.popitem()
+            self.lost.add(n)
+        walls.update((w, own) for w, own in x["extra"] if a - timedelta(own.get("days", 0), own.get("more", 0)) <= w <= b)
         for w, own in walls.items():
             if not x["first"] <= w < x["last"]:
                 continue
@@ -439,7 +460,7 @@ class Calendar:
         out = [e for e in self.single if e.start < until and (e.end > since or e.start >= since)]
         for n, x in enumerate(self.series):
             try:
-                out += self.times(x, since, until)
+                out += self.times(x, since, until, n)
             except (ValueError, KeyError, TypeError, AttributeError, OverflowError):          # the others are still told, and he hears that one is missing
                 self.lost.add(n)
         return sorted(out, key=lambda e: (e.start, not e.whole, e.end, e.name))

@@ -140,15 +140,20 @@ class Job(queue.Queue):
         self.text = str(ask.get("goal") or "") if verb == "task" else "; ".join(str(s.get("do")) for s in ask.get("steps") or []) if verb == "act" else verb
         self.state, self.result, self.done, self.halted, self.at = "in line", None, threading.Event(), False, time.time()
         self.turn, self.until, self.before = threading.Event(), None, None      # its turn is over; a check: until when, and how the window was
+        self.refused = False                    # a refusal can also finish as stopped
         self.ran, self.news, self.told, self.wants = [], [], threading.Condition(), ""
 
     def put(self, r):
-        if not self.done.is_set():
+        with self.told:
+            if self.done.is_set():
+                return
             self.result, self.state = r, r["status"]
+            if self.refused:
+                # Status checks need the final receipt, not the rejected request.
+                self.ask, self.text, self.wants, self.ran, self.news = {}, "", "", [], []
             self.done.set()
             self.turn.set()
-            with self.told:
-                self.told.notify_all()
+            self.told.notify_all()
 
     def tell(self, text):
         """Something happened that the program can hear about while it waits."""
@@ -172,7 +177,7 @@ class Job(queue.Queue):
 
 def owner(who, ask):
     """Whose request it is. Two sessions of Claude Code have the same name, but not the same windows in mind."""
-    return f"{who} {str(ask['client'])[:40]}" if ask.get("client") else who
+    return (who, ask["client"]) if ask.get("client") else who
 
 
 class Jobs(queue.Queue):
@@ -292,6 +297,8 @@ class Outside:
         self.s, self.seen, self.known, self.line, self.turns = session, {}, {}, [], {}
         self.now, self.brain, self.goals, self.lock = None, None, 0, threading.Condition()
         self.here, self.nos = set(), {}         # who may come in until it closes; whom he said no to, and until when that holds
+        self.cancelled = {}                    # a Stop can arrive before the original HTTP request
+        self.planner_owner = None
         session.jobs.first = self.make_way
         threading.Thread(target=self.feed, daemon=True).start()
 
@@ -306,9 +313,12 @@ class Outside:
             wait = max(0.0, min(float(d.get("wait", 45)), 55))
         except (TypeError, ValueError):
             wait = 45.0
+        for field in ("client", "call", "job"):
+            if field in d and (not isinstance(d[field], str) or not d[field].strip() or len(d[field]) > 256):
+                return dict(status="fail", say=f"Invalid {field}.")
         me, heard = owner(caller.key, d), d["heard"] if isinstance(d.get("heard"), int) else None
         if verb == "stop":
-            return self.stop(me, str(d.get("call") or ""))
+            return self.stop(me, d.get("call", ""), job=d.get("job"))
         if verb == "check" and d.get("job"):
             job = self.known.get(str(d["job"]))
             if job is None or job.me != me:
@@ -317,11 +327,17 @@ class Outside:
             wrong = self.wrong(verb, d)
             if wrong:
                 return dict(status="fail", say=wrong)
+            if native.locked():
+                return dict(status="fail", say="The PC is locked. Nothing was done.")
             job = Job(caller, verb, d)
             with self.lock:
+                if job.call and self.cancelled.get((me, job.call), 0) > time.monotonic():
+                    return dict(status="stopped", say="Stopped before it began.")
                 busy = [j for j in self.known.values() if not j.done.is_set()]
                 if len(busy) >= WAITING or sum(j.me == me for j in busy) >= EACH:
                     return dict(status="busy", say="Too much is waiting already. Try again later.")
+                while job.id in self.known:
+                    job.id = secrets.token_hex(4)
                 self.known[job.id] = job
                 for old in [k for k, j in self.known.items() if j.done.is_set() and time.time() - j.at > 1800]:
                     del self.known[old]
@@ -369,27 +385,40 @@ class Outside:
                     ("waiting for the user", f"The user has to say yes or no on their own screen{': ' + job.wants if job.wants else ''}. Nobody else can.")]).get(job.state, "Still at it." + (f" So far {job.news[-1]}." if job.news else ""))
         return dict(status=job.state, job=job.id, say=f'{say} Ask again with check and job "{job.id}".', **news)
 
-    def stop(self, me, call=""):
-        """A program ends what it asked for itself, nothing else. With `call`, only that one request."""
-        mine = [j for j in list(self.known.values()) if j.me == me and not j.done.is_set() and call in ("", j.call, j.id)]
+    def stop(self, me, call="", *, job=None):
+        """A bare Stop applies to this channel. A resumed check names one job, not a call tag."""
+        with self.lock:
+            mine = [j for j in self.known.values() if j.me == me and not j.done.is_set()
+                    and (j.id == job if job is not None else call in ("", j.call, j.id))]
+            if not mine and job is None and re.fullmatch("[0-9a-f]{12}", call):
+                # An abandoned MCP worker can submit after Stop. Keep only generated call tags
+                # for a little longer than the client's 70 second HTTP timeout, never the goal.
+                now = time.monotonic()
+                self.cancelled = {k: end for k, end in self.cancelled.items() if end > now}
+                if len(self.cancelled) >= 256:
+                    self.cancelled.pop(next(iter(self.cancelled)))
+                self.cancelled[me, call] = now + 90
         for j in mine:
             self.end(j)
         return dict(status="done", say=f"Stopped {len(mine)}." if mine else "Nothing of yours was running.")
 
     def end(self, job):
-        job.halted = True
-        if job is not self.now:
-            return job.put(dict(status="stopped", say="Stopped before it began."))
-        if self.s.terppilot.guest is self:
-            self.s.terppilot.halted = True
-        p = self.s.pending
-        if p and p.get("who") and not p.get("lent"):       # that one is not about this job
-            self.s.answer(False, "stopped")
+        with self.lock:
+            if job.done.is_set():
+                return
+            job.halted = True
+            if job is not self.now:
+                return job.put(dict(status="stopped", say="Stopped before it began."))
+            guest, p = self.s.terppilot, self.s.pending
+        if guest and guest.guest is self:
+            guest.halted = True
+            if p and p.get("who") == job.who and p.get("job") and not p.get("lent"):
+                self.s.answer(False, "stopped", p)
 
     def make_way(self):
         """He wants something, so he gets the PC."""
-        if self.now:
-            self.end(self.now)
+        if current := self.now:
+            self.end(current)
 
     # ---- one after the other, and never in his way ------------------------
     def feed(self):
@@ -402,17 +431,22 @@ class Outside:
                 self.line.remove(job)
             while not job.done.is_set() and not self.free(job.verb in ("look", "check") and self.known_to_him(job.caller)):
                 time.sleep(.05)
-            if job.done.is_set():
-                continue
-            self.now = job
+            with self.lock:
+                if job.done.is_set():
+                    continue
+                # Stop must see either the queued job or this reservation. Never clear
+                # a queued cancellation's wakeup after it has finished the job.
+                job.turn.clear()
+                self.now = job
             self.turns.pop(job.me, None)
             self.turns[job.me] = n
             if len(self.turns) > 40:
                 self.turns.pop(next(iter(self.turns)))
-            job.turn.clear()
-            s.jobs.put((s.epoch, job.text, [], job))
+            # The worker reads the goal from job. Its last queue tuple can outlive the request.
+            s.jobs.put((s.epoch, job.verb, [], job))
             job.turn.wait()
-            self.now = None
+            with self.lock:
+                self.now = None
 
     def free(self, only_looks):
         s = self.s
@@ -422,6 +456,16 @@ class Outside:
 
     def visit(self, job):
         """On the work thread, in place of a request of his. His planner is set aside meanwhile, with all it knows."""
+        def blocked():
+            if job.halted:
+                return dict(status="stopped", say="Stopped before it began.")
+            if native.locked():
+                return dict(status="fail", say="The PC is locked. Nothing was done.")
+
+        if job.done.is_set():
+            return
+        if no := blocked():
+            return job.put(no)
         s, own, more, start = self.s, self.s.terppilot, self.s.desktop.more, time.perf_counter()
         before = getattr(own.past, "last", 0)
 
@@ -431,17 +475,18 @@ class Outside:
                 job.step(**f)
         g = TerpPilot(s.hands, None, lambda what, chosen: self.approve(job, what, chosen), seen)
         g.host, g.roll, g.clear, g.services, g.guest, g.past = s.host, own.roll, own.clear, own.services, self, own.past      # one list, so "undo that" is about whatever changed last
-        g.gone = lambda epoch=s.job[0]: epoch != s.epoch         # as it was when the job was handed in
+        g.gone = lambda epoch=s.job[0]: job.halted or epoch != s.epoch         # as it was when the job was handed in
         try:
             s.terppilot = g                        # so the question belongs to this request, and not to one of his that he stopped before
-            no = self.let_in(job)
+            no = self.let_in(job) or blocked()
         except Exception as e:                  # the work thread has to live on
             s.log("note", text=f"outside: {e!r}"[:300])
             no = dict(status="error", say="Something broke inside TerpPilot.")
         finally:
             s.terppilot = own
         if no:
-            self.note(job, no, 0)
+            job.refused = True
+            self.note(job, no, 0, admitted=False)
             return job.put(no)
         shown = f"{job.who}: {job.text}"[:300]
         s.desktop.more, job.state = None, "running"
@@ -464,33 +509,42 @@ class Outside:
         s.terppilot, s.desktop.more, s.active = own, more, None
         g.halted, g.guest, g.approve, g.emit, g.goal = False, None, own.approve, own.emit, ""       # the way back runs with these hands too, and then it is him who asked
         took = round(1000 * (time.perf_counter() - start))
+        if r["status"] == "declined":
+            job.refused = True
         if job.halted or r["status"] == "stopped":
             n = len(g.steps) if job.verb in ("act", "task") else 0
             r = dict(status="stopped", say="The user needed the PC, or stopped this. " + (f"{n} step{'s' * (n != 1)} had already run. Look before you go on." if n else "Nothing was changed."), **(dict(steps=self.proof(job)) if n else {}))
         if job.verb in ("act", "task"):         # the program is told what to do next, he only what happened
-            sent.BOOK.over(job.text, r["status"], r["say"], took)
+            # A declined task's title can contain the whole guest request.
+            hidden = job.verb == "task" and job.refused
+            sent.BOOK.over(privacy.GONE if hidden else job.text, r["status"], "" if hidden else r["say"], took)
             ran = f"{r.get('ran', 0)} step{'s' * (r.get('ran', 0) != 1)} done"
             s.push(t="result", status=r["status"], text=f"{job.who}: {dict(done=ran if job.verb == 'act' else '', stopped='stopped').get(r['status']) or r['say'] or 'done'}"[:300], ms=took, **s.offers(before, True), **(dict(ran=True) if job.verb == "act" and r["status"] == "done" else {}))       # ran: the steps did, nobody looked what came of it
-        self.note(job, r, took)
+        self.note(job, r, took, admitted=not job.refused)
         job.put(r)
 
     def approve(self, job, what, chosen):
         job.state, job.wants = "waiting for the user", str(what)[:200]
         job.tell(f"waiting for the user's own yes: {job.wants}")
         try:
-            return not job.halted and self.s.approve(what, chosen, job.who)
+            yes = not job.halted and self.s.approve(what, chosen, job.who)
+            if not yes:
+                job.refused = True
+            return yes
         finally:
             job.state = "running"
 
-    def note(self, job, r, took):
-        """What others did here, for him to read. No window's contents."""
+    def note(self, job, r, took, *, admitted):
+        """Without permission keep the caller and outcome, never the program's own text."""
         try:
             self.s.data.mkdir(parents=True, exist_ok=True)
             path = self.s.data / "agents.jsonl"
             if path.exists() and path.stat().st_size > 2_000_000:
                 path.replace(path.with_suffix(".old.jsonl"))
             with open(path, "a", encoding="utf-8", errors="replace") as f:       # half an emoji, where a script cut its goal off: the work is done by now, and must not be told as broken
-                f.write(json.dumps(dict(at=time.strftime("%Y-%m-%d %H:%M:%S"), who=job.who, says=str(job.ask.get("who") or "")[:40], verb=job.verb, asked=privacy.scrub(job.text)[:300], status=r["status"], ms=took), ensure_ascii=False) + "\n")
+                says = str(job.ask.get("who") or "")[:40] if admitted else ""
+                asked = privacy.scrub(job.text)[:300] if admitted else ""
+                f.write(json.dumps(dict(at=time.strftime("%Y-%m-%d %H:%M:%S"), who=job.who, says=says, verb=job.verb, asked=asked, status=r["status"], ms=took), ensure_ascii=False) + "\n")
         except OSError as e:
             self.s.log("note", text=f"agents.jsonl: {e}")
 
@@ -517,6 +571,8 @@ class Outside:
             yes = self.approve(job, LET + ("" if c.lasting else ", until it closes"), "")
             if job.halted:
                 return dict(status="stopped", say="The user needed the PC, or stopped this. Nothing was changed.")
+            if yes and native.locked():
+                return dict(status="fail", say="The PC is locked. Nothing was done.")
             if yes and key(self.s.data):        # he can have switched all of it off meanwhile
                 if not (c.lasting and trust(self.s.data, c)):       # what stands in the list holds as long as it stands there, and no longer
                     self.here.add(c.key)
@@ -742,13 +798,16 @@ class Outside:
         """A whole goal in plain words. It gets a planner of its own, that knows nothing from his conversations."""
         w = None if job.ask.get("window") is None and self.s.desktop.current() is None else self.window(job, last=False)
         for again in (False, True):
-            if self.brain is None or self.goals >= 12 or self.brain.gone():
+            if self.brain is None or self.planner_owner != job.me or self.goals >= 12 or self.brain.gone():
                 old, self.brain, self.goals = self.brain, None, 0
                 if old:
                     old.kill()
                 may = {n: a for n, a in self.s.host.addons.items() if getattr(a, "OPEN", None)}
                 setup = spare.setup("brain") or parts.now()
                 self.brain = brains.make("brain", SYSTEM + DESK + self.s.host.prompt(may, setup["brain"]["use"] == "local") + GUEST, setup=setup)
+                self.planner_owner = job.me
+            if job.halted:
+                return dict(status="stopped", say="Stopped before it began.")
             g.brain, self.goals = self.brain, self.goals + 1
             r = g.run(job.text, w, 8, self.s.desktop)
             if not r.get("broke"):

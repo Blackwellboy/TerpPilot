@@ -328,11 +328,16 @@ def log(host, text):
 
 def tell(host, name, how):
     """Once for each part, until TerpPilot starts again."""
+    if not hasattr(host, "broken"):
+        return
     told = put_by(host, "told", set)
-    if name not in told and hasattr(host, "broken"):
+    # A late timer and a failing call can report the same part together.
+    with put_by(host, "_told_lock", threading.Lock):
+        if name in told:
+            return
         told.add(name)
-        host.broken(name, how)
-        return True
+    host.broken(name, how)
+    return True
 
 
 # ---- does it fit ----------------------------------------------------------------

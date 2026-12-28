@@ -32,7 +32,7 @@ class Host:
     def know(self, x): self.known.append(x)
     def log(self, kind, **d): self.logged.append(dict(d, kind=kind))
     def shell(self, do, **d): self.pushed.append(dict(d, shell=do))
-    def approve(self, what, item=""): self.asked.append(what); return self.yes
+    def approve(self, what, item="", many=()): self.asked.append("\n".join([what, *many])); return self.yes
 
 
 class App(Adapter):
@@ -1052,7 +1052,7 @@ def queue_writes():
     """No receipt or delivery before a durable save. Only an explicit reopen recovers a held queue."""
     from unittest.mock import patch
     old = dict(app="claude", id="c1", name="Pricing", title="Pricing confidential", place="private", text="earlier", answer=True, at=time.time())
-    file, before = object(), json.dumps(dict(kept=[old], open=[])).encode()
+    file, before = SCRATCH / "mock-queue.json", json.dumps(dict(kept=[old], open=[])).encode()
     with (patch.object(agents.parts, "stays", return_value=True),
           patch.object(agents.agentlog, "Turn", return_value=SimpleNamespace(shut=False)),
           patch.object(Agents, "veiled", return_value=False),
@@ -1114,6 +1114,44 @@ def queue_writes():
             c.close()
 
 
+def cancelled_drafts():
+    """An old, locked queue must not re-offer a cancelled draft after restart."""
+    from unittest.mock import patch
+    SCRATCH.mkdir(parents=True, exist_ok=True)
+    path = SCRATCH / "cancelled-queue.json"
+    marker = path.with_name(path.name + ".cancelled")
+    draft = dict(app="claude", id="c1", name="Pricing", text="Private Marigold", answer=True, at=time.time(), shut=True)
+    other = dict(draft, id="c2", name="Second", text="Other")
+    before = json.dumps(dict(kept=[draft], open=[])).encode()
+    path.write_bytes(before)
+    with patch.object(agents.parts, "stays", return_value=True):
+        a, _, _ = desk(file=path)
+        with path.open("rb"):
+            try:
+                assert "restart" in a.stop()
+            finally:
+                a.close()
+        recorded = marker.read_bytes()
+        assert draft["text"].encode() not in recorded and path.read_bytes() == before
+        # A stale marker must not hide an unrelated message or a later identical draft.
+        later = dict(draft, at=draft["at"] + 1)
+        path.write_text(json.dumps(dict(kept=[draft, other, later], open=[])), "utf-8")
+        marker.write_bytes(b"[")
+        b, _, _ = desk(file=path)
+        try:
+            assert b.was is None and not b.save()
+        finally:
+            b.close()
+        marker.write_bytes(recorded)
+        c, _, _ = desk(file=path)
+        try:
+            assert c.was["kept"] == [other, later]
+            assert c.save() and not marker.exists()
+            assert json.loads(path.read_text("utf-8"))["kept"] == [other, later]
+        finally:
+            c.close()
+
+
 def waiting_chat():
     """One pass of the queue. The same row can change while the question is on screen."""
     def once(change="", yes=True, ask=True):
@@ -1159,6 +1197,88 @@ def waiting_chat():
     a, sent = once(yes=False)
     assert not sent and not a.kept and "the draft" in a.host.known[-1]
     assert once()[1] == [2] and once(ask=False)[1] == [1]
+
+
+def delivery_privacy():
+    """Keep the explicit public-draft behavior in waiting_chat. Never disclose a private draft on failure."""
+    from unittest.mock import Mock, patch
+    marker, secret = "Marigold Zebra", "password Marigold294"
+    log, hidden = agents.agentlog, set()
+    names = SimpleNamespace(all=lambda: [], tests=[], hides=lambda app="", title="", url="": title in hidden)
+    row = dict(app="codex", id="x1", title="Calendar", state=WORKING, status="busy", place="General", extra="")
+
+    def fixture():
+        a = object.__new__(Agents)
+        a.host, a.lock, a.off = Host(), threading.RLock(), threading.Event()
+        a.was, a.open, a.kept, a.last, a.file = dict(kept=[], open=[]), {}, [], {}, None
+        a.writing, a.sums, a.destination_reads = set(), 0, {"codex": threading.Lock()}
+        a.eyes = []
+        a.look = lambda **kw: [dict(app="codex", ok=True, rows=[row])]
+        return a
+
+    def fail_queue(mode, text=marker, shut=True):
+        a = fixture()
+        a.kept = [dict(app="codex", id="x1" if mode != "unclear" else None, name="Calendar",
+                       text=text, at=time.time(), answer=False, shut=shut, ask=True)]
+        a.deliver = Mock(side_effect=AssertionError("a refused or unclear message cannot go out"))
+        a.find = Mock(side_effect=pc.Trouble("Which thread?"))
+        if mode in ("locked", "stop"):
+            a.file = Mock()
+            a.file.unlink.side_effect = PermissionError("held")
+        if mode == "stop":
+            assert "restart" in a.stop() and not a.kept
+        else:
+            with patch.object(a.off, "wait", side_effect=[False, True]):
+                a.hand_over()
+            assert bool(a.kept) == (mode == "unclear")
+            assert bool(a.host.asked) == (mode != "unclear")
+        assert not a.host.known and text not in str(a.host.spoken + a.host.logged + a.host.pushed)
+        if a.file:
+            a.file.unlink.assert_called_once()
+            if mode == "locked":
+                assert "restart" in a.host.spoken[-1]
+
+    with (patch.object(agents.privacy, "names", names), patch.object(agents.privacy, "mine", return_value=set()),
+          patch.object(log, "BOOK", log.Book()), patch.object(log.sent.BOOK, "settle"),
+          patch.object(pc, "later"), patch.object(pc, "news", side_effect=lambda host, text: host.say(text))):
+        for mode in ("denied", "unclear", "locked", "stop"):
+            fail_queue(mode)
+        assert agents.privacy.secret(secret)
+        fail_queue("denied", secret, shut=False)
+
+        for mode in ("ordinary", "source private", "recipient hidden during receipt"):
+            log.BOOK.forget()
+            hidden.clear()
+            a = fixture()
+            app = App("codex", [])
+            a.hub, a.follow = {"codex": app}, Mock()
+            def poll(conv, receipt):
+                if mode == "recipient hidden during receipt":
+                    hidden.add(row["title"])
+                return "queued"
+            app.landed = poll
+            a.deliver(row, marker, True, wait=.05, windows=log.BEFORE[mode == "source private"])
+            assert len(app.sent) == 1 and app.sent[0][1] == marker
+            assert a.follow.call_count == int(mode != "recipient hidden during receipt")
+            if mode == "source private":
+                assert a.host.pushed[-1]["waiting"] and log.BOOK.view(a.key(row))["turns"][0]["shut"]
+            key = a.key(row)
+            for output in (a.host.pushed, log.BOOK.view(key), log.told(dict(of=key))):
+                assert (marker in str(output)) == (mode == "ordinary"), mode
+
+        hidden.clear()
+        log.BOOK.forget()
+        a = fixture()
+        chat = dict(row, app="t3", extra="C:/work/Orchid")
+        key = a.key(chat)
+        a.book(chat, marker, False, windows=log.BEFORE[False])
+        assert marker in log.told(dict(of=key))
+        hidden.add("Orchid")  # Only the workspace folder is private. The project label has not changed.
+        assert not log.BOOK.list() and not log.BOOK.view(key)["turns"] and marker not in log.told(dict(of=key))
+        a.book(dict(chat, extra="C:/work/Public"), "Bluebird", False, windows=log.BEFORE[False])
+        assert "Bluebird" in log.told(dict(of=key)) and len(log.BOOK.view(key)["turns"]) == 1
+        hidden.clear()
+        assert len(log.BOOK.view(key)["turns"]) == 2
 
 
 def codex_waiting():
@@ -1934,10 +2054,16 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["identity"]:
         claude_identity()
         stop_by_task()
+    elif sys.argv[1:2] == ["delivery_privacy"]:
+        queue_recovery()
+        queue_writes()
+        cancelled_drafts()
+        waiting_chat()
+        delivery_privacy()
     elif sys.argv[1:2] == ["project"]:
         project_sessions()
     else:
-        groups = {"sessions": (first_words, long_work, two_helpers, offline, queue_recovery, queue_writes, waiting_chat, codex_waiting, project_sessions, chief),
+        groups = {"sessions": (first_words, long_work, two_helpers, offline, queue_recovery, queue_writes, cancelled_drafts, waiting_chat, delivery_privacy, codex_waiting, project_sessions, chief),
                   "on_it": (on_it,)}
         for group in sys.argv[1:] or groups:
             if group not in groups:
