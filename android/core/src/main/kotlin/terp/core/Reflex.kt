@@ -104,15 +104,10 @@ object Reflexes {
     private val settings = Regex("$SHOW (?:the |my )?(.+?)(?: settings| in settings)")
     private val directPage = Regex("$SHOW (?:the |my )?(battery saver|power saving(?: mode)?|sounds? (?:and|&) vibration|default apps)")
     private val where = Regex("where (?:do|can) i change (?:the |my )?(.+?)\\? (?:take me there|show me)")
+    private fun settingsTopic(s: String) = (settings.matchEntire(s) ?: directPage.matchEntire(s) ?: where.matchEntire(s))?.groupValues?.get(1)
     private fun settingsPage(raw: String): String? {
         val s = raw.removeSuffix(" right now")
-        val topic = when {
-            s.endsWith(" settings") -> settings.matchEntire(s)?.groupValues?.get(1)
-            directPage.matches(s) -> directPage.matchEntire(s)?.groupValues?.get(1)
-            s.startsWith("where ") -> where.matchEntire(s)?.groupValues?.get(1)
-            else -> null
-        }
-        return when (topic) {
+        return when (val topic = settingsTopic(s)) {
             "android", "system" -> if (s.endsWith(" settings")) "" else null
             "wi-fi", "wi fi", "wifi" -> "wifi"
             "battery saver", "power saving", "power saving mode" -> "battery"
@@ -123,6 +118,14 @@ object Reflexes {
             "bluetooth", "display", "apps", "location", "accessibility", "storage" -> topic
             else -> null
         }
+    }
+
+    /** Does the app in front, rather than Android's Settings, show a control for the settings that were asked for? */
+    internal fun settingHere(said: String, page: Seen): Boolean {
+        if (page.pack == "com.android.settings") return false
+        val topic = settingsTopic(plain(said).lowercase().removeSuffix(" right now")) ?: return false
+        if (topic == "android" || topic == "system") return false
+        return page.rows.any { !it.secret && it.kind.pressable && it.name.flat.lowercase() in setOf(topic, "$topic settings") }
     }
 
     private val press = Regex("(?:click|press|tap|hit|push|select|choose)(?: on)? (?:the )?(.+)")

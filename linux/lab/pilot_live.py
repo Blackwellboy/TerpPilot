@@ -110,6 +110,14 @@ def followup() -> int:
         assert other.poll() is None and json.loads(log.read_text()) == wanted
         print("ok  changing windows after Type leaves both GTK windows and the text intact", flush=True)
         desk.front(desk.same(behind))
+        # A partial transcript while a question is pending must not act.
+        assert pilot.run("Open Practice Player", quick=True, direct=False) is None
+        assert desk.same(behind).current and not services.did
+        # The final command can resolve the question. With no question
+        # pending, a subsequent quick launch must still work on its own.
+        final = pilot.run("Open Practice Player")
+        assert final and final.status == "done" and desk.same(player).current, (final, pilot.wrong)
+        desk.front(desk.same(behind))
         again = pilot.run("Open Practice Player", quick=True, direct=False)
         assert again and again.status == "done" and desk.same(player).current, (again, pilot.wrong)
         closed = pilot.run("and shut it down")
