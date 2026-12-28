@@ -214,7 +214,7 @@ _LOOKUP = re.compile(_BEFORE_VERB + r"(?:find(?: me| us)?|locate|look (?:up|for)
 _LOOKUP_QUESTION = re.compile(rf"^(?:{_INTRO} )*(?:(?:is|are|was|were|does|did) |do (?:i|we|you|they|the|any)\b|"
                               r"(?:can|could|would|should|will|have|has) (?:i|we|you|they|he|she|it|that|this|there|the|a|an|any)\b)")
 _NEEDS_NOUN = re.compile(r"\b(?:(?:a|an|the) (?:specific|particular|certain|different|basic|simple)"
-                         r"|(?:instead of|rather than) (?:just )?doing (?:a|an|the)"
+                         r"|(?:instead of|rather than) (?:just )?doing (?:just )?(?:a|an|the)"
                          r"|(?P<comparison>\w+ than(?: (?:a|an|the))?))$")
 _POSTPONE = re.compile(r"\bbut not (?:(?:right |just )?now|today|tonight|this time|at the moment)(?: please| thanks)?$")
 # After an unfinished search these can begin a noun phrase. A standalone
@@ -227,6 +227,16 @@ _BEGUN = re.compile(_BEFORE_VERB + r"(open(?: up)?|launch|go(?: (?:back )?to)?|c
 _TINY = frozenset("hi no ok up go on in so do yo ya me we it ai tv pc hm x ja si oui".split())
 _HUMS = re.compile(r"(?:(?:u+h*m+|u+h+|h+m+|e+r+m*|a+h+)(?: |$))+")
 _LINKS = frozenset("and or but so because then to the a an some of with for like um uh".split())
+
+
+def _unhummed(line: str) -> str:
+    """Without the thinking sounds at its end. "Find a", said slowly, is often heard as "find uh"."""
+    said = line.split()
+    while said and _HUMS.fullmatch(said[-1]):
+        said.pop()
+    return " ".join(said)
+
+
 _ANEW = re.compile(r"^(?:(?:please|terp|no|okay|ok|hey|can you|could you) )*(?:open|launch|go|click|press|tap|hit|select|choose|pick|switch|type|write|search|look|find|show|tell|turn|set|put|add|delete|remove|move|drag|scroll|bring|close|quit|play|pause|stop|"
                    r"cancel|never ?mind|forget|what|who|where|when|why|how|yes|no|mute|read|undo|remind|remember)\b")
 
@@ -252,7 +262,7 @@ def starter(text: str) -> bool:
 
 def search_fragment(text: str) -> bool:
     """An empty search or a qualifier whose noun is still to come."""
-    line = clean(text)
+    line = _unhummed(clean(text))
     lookup = _LOOKUP.match(line)
     if _QUOTE.search(text):
         return False
@@ -263,12 +273,7 @@ def search_fragment(text: str) -> bool:
         return True
     missing = _NEEDS_NOUN.search(line)
     if lookup and not missing:
-        # A thinking sound after the comparison is still a pause. Keep
-        # the original transcript intact for the eventual request.
-        tail = line.split()
-        while tail and _HUMS.fullmatch(tail[-1]):
-            tail.pop()
-        missing = re.search(r"\b(?:instead of|rather than|versus|vs)(?: just(?: doing)?)?(?: (?:a|an|the))?$", " ".join(tail))
+        missing = re.search(r"\b(?:instead of|rather than|versus|vs)(?: just(?: doing)?| doing(?: just)?)?(?: (?:a|an|the))?$", line)
         if missing and not any(w not in ("a", "an", "the") and not _HUMS.fullmatch(w)
                                for w in words(line[lookup.end():missing.start()])):
             return False
@@ -402,10 +407,10 @@ def whole(begun: str, rest: str) -> str:
             return rest
         if lookup and (_SEARCH_TERM.match(after) or re.match(r"(?i)^open[-‑]source\b", rest.lstrip())):
             return first + " " + rest.strip()
-        modifier = lookup and _NEEDS_NOUN.search(before)
+        modifier = lookup and _NEEDS_NOUN.search(_unhummed(before))
         # "Doing a basic search on ..." uses search as a noun. An explicit
         # new instruction such as "Actually, search for ..." already won above.
-        if modifier and (after == "search" or re.search(r"\bdoing (?:a|the) \w+$", before) and after.startswith("search ")):
+        if modifier and (after == "search" or re.search(r"\bdoing (?:just )?(?:a|the) \w+$", _unhummed(before)) and after.startswith("search ")):
             return first + " " + rest.strip()
         if (missing or reminder or lookup) and (_ANEW.match(after) or _OTHER_ORDER.match(after)):
             return first + link + rest.strip() if reminder else rest

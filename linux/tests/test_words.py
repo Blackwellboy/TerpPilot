@@ -403,6 +403,32 @@ def test_new_words_replace_the_lead_in(rest):
     assert words.whole("I want you", rest) == rest
 
 
+@pytest.mark.parametrize("lead", ["Can you find uh", "Can you find a, um", "Find a specific uh…", "Look for umm.",
+                                  "Are you able to find A specific twelve gig GPU instead of doing just a",
+                                  "Find a card rather than doing just", "Find a card instead of doing", "Find a card instead of doing just a basic, uh"])
+def test_a_search_heard_with_a_hum_or_in_another_order_waits(lead):
+    """From a real microphone: "find a", said slowly, came back as "find uh"."""
+    from terp.voice.ears import patience
+    assert words.continuable(lead) and words.stump(lead) and patience(lead) == 2.0
+    first = lead.rstrip(".…")
+    assert words.whole(lead, "good pancake recipe.") == first + " good pancake recipe."
+    for other in ("Stop", "Cancel", "Open Files", "Actually, go back", "What time is it?", "no"):
+        assert words.whole(lead, other) == other
+    for complete in ("Type " + lead, first + " pancake recipe", f"“{lead}”"):
+        assert not words.continuable(complete)
+
+
+@pytest.mark.parametrize("title", ["um", "A specific uh", "Instead of doing", "Instead of doing just a"])
+def test_a_song_title_can_end_like_a_pause(title):
+    assert not words.continuable("Find a song called " + title)
+
+
+def test_search_as_a_noun_after_doing_just_a():
+    for lead in ("Find a GPU instead of doing just a basic", "Find a GPU instead of doing just a basic uh"):
+        assert words.whole(lead, "search") == lead + " search"
+        assert words.whole(lead, "search on the web") == lead + " search on the web"
+
+
 def test_search_comparison_pause():
     for lead in ("Search for a laptop faster than a", "Find a keyboard cheaper than", "Look for a monitor larger than the"):
         assert words.stump(lead) and words.continuable(lead)
