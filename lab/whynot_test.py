@@ -142,6 +142,16 @@ for status, reason, want in ((400, "Model m is not loaded", "is not loaded"), (4
     check(f"reason only in the response body: {reason}", want in str(problem) and SECRET not in problem.why and MARK not in problem.why, problem)
     speakable(reason, str(problem))
 
+page = f'<html><title>{MARK} guest Wi-Fi</title><form action="/login">Sign in to the network</form></html>'
+for status, body, want in ((511, "", "network wants you"), (407, "", "network wants you"), (403, page, "network wants you"),
+                           (401, page, "did not accept"), (402, page, "no credit"), (429, page, "Wait a minute"), (403, "<html>Sign in</html>", "does not let")):
+    e = RuntimeError("request failed")
+    e.status_code, e.body = status, body
+    problem = brain.broke(e, "OpenAI")
+    check(f"network or provider: {status} {want}", want in str(problem) and MARK not in problem.why, problem)
+    speakable("network or provider", str(problem))
+check("the hotel login is not the plan's", "in the browser" in brain.plainly(RuntimeError("API Error: 511 " + page)))
+
 request = httpx2.Request("POST", AT)
 def under(e):
     try: raise openai.APIConnectionError(request=request) from e

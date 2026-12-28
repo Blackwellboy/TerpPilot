@@ -179,7 +179,8 @@ class Field:
 
 class Window:
     def __init__(self, host):
-        self.host, self.page, self.turn, self.field, self.step, self.places = host, "", 0, None, 0, {}
+        self.host, self.page, self.turn, self.field, self.places, self.thin = host, "", 0, None, {}, False
+        self.step = 0 if host.get("ready") else host.get("setup_step", 0)
         G = look.Gtk
         w = self.win = G.Window(title="TerpPilot")
         classes(w, "terp", "page")
@@ -194,7 +195,9 @@ class Window:
         self.side = classes(vbox(space=2), "side")
         self.side.set_size_request(u(190), -1)
         self.mark = look.Mark(22)
-        self.side.pack_start(edge(hbox(self.mark.w, label("TerpPilot", "brand"), space=9), 6, 16, 8), False, False, 0)
+        brand = label("TerpPilot", "brand")
+        self.names = [brand]                        # what goes when there is little room, and leaves the pictures
+        self.side.pack_start(edge(hbox(self.mark.w, brand, space=9), 6, 16, 8), False, False, 0)
         for p in PAGES:
             if p is None:
                 self.side.pack_start(edge(classes(G.Box(), "split"), 8, 8, 0, 0), False, False, 0)
@@ -203,6 +206,7 @@ class Window:
             b = G.Button()
             b.pic = icon(pic, 16)
             t = label(title)
+            self.names.append(t)
             b.add(hbox(b.pic, t, space=10))
             classes(b, "place")
             b.connect("clicked", lambda _w, i=id_: self.open(i))
@@ -212,20 +216,38 @@ class Window:
         self.hint = vbox(space=7)
         self.side.pack_end(edge(self.hint, 0, 6, 8), False, False, 0)
         self.scroll = G.ScrolledWindow(hscrollbar_policy=G.PolicyType.EXTERNAL, overlay_scrolling=False)
-        self.scroll.set_min_content_width(u(500))
-        self.scroll.set_min_content_height(u(360))
-        self.scroll.connect("size-allocate", lambda *_: look.GLib.idle_add(self._middle))
+        self.scroll.set_min_content_width(120)   # no more than that: a tiling desktop cuts off what does not fit
+        self.scroll.set_min_content_height(240)
+        self.scroll.connect("size-allocate", lambda *_: look.GLib.idle_add(self._fit))
         self.all = G.Box()
-        self.all.pack_start(self.side, False, False, 0)
+        self.menu = G.ScrolledWindow(hscrollbar_policy=G.PolicyType.NEVER, vscrollbar_policy=G.PolicyType.AUTOMATIC)
+        self.menu.add(self.side)
+        self.side.set_focus_vadjustment(self.menu.get_vadjustment())
+        self.all.pack_start(self.menu, False, False, 0)
         self.all.pack_start(self.scroll, True, True, 0)
         w.add(self.all)
         self.all.show_all()
 
-    def _middle(self):
-        """The page stays readable in a wide window."""
+    def _fit(self):
+        """The page stays readable in a wide window, and whole in a narrow one."""
+        thin = 1 < self.all.get_allocated_width() < u(690)
+        if thin != self.thin:
+            self.thin = thin
+            for w in (*self.names, self.hint):
+                w.set_visible(not thin)
+            self.side.set_size_request(-1 if thin else u(190), -1)
+            for id_, title, _ in filter(None, PAGES):
+                self.places[id_].set_tooltip_text(title if thin else None)
         port = self.scroll.get_child()
-        if port and self.page != "welcome":
-            side = max(u(40), (self.scroll.get_allocated_width() - u(680)) // 2)
+        if not port or port.get_allocated_width() <= 1:
+            return False
+        wide = port.get_allocated_width()
+        body = port.get_child()
+        if self.page == "welcome":
+            room = wide - body.get_margin_start() - body.get_margin_end()
+            body.set_size_request(max(u(200), min(u(560), room)), -1)
+        else:
+            side = max(u(12 if thin else 40), (wide - u(680)) // 2)
             if port.get_child().get_margin_start() != side:
                 port.get_child().set_margin_start(side)
                 port.get_child().set_margin_end(side)
@@ -284,7 +306,8 @@ class Window:
         self.hint.get_children()[0].set_halign(look.Gtk.Align.START)
         self.hint.pack_start(label("Tap to talk, or hold it while you speak.", "about", wrap=True, chars=20), False, False, 0)
         self.hint.show_all()
-        self.side.set_visible(self.page != "welcome")
+        self.hint.set_visible(not self.thin)
+        self.menu.set_visible(self.page != "welcome")
         at = self.scroll.get_vadjustment().get_value() if again else 0
         old = self.scroll.get_child()
         if old:
@@ -293,15 +316,17 @@ class Window:
         body = getattr(self, "_" + self.page)()
         port = look.Gtk.Viewport(shadow_type=look.Gtk.ShadowType.NONE)
         port.add(body)
+        body.set_focus_vadjustment(self.scroll.get_vadjustment())
         port.show_all()
         self.scroll.add(port)
         if self.page == "welcome":
-            self.next.grab_focus()
+            # Start at the introduction. Tab reaches the first visible control.
+            self.win.set_focus(None)
         elif not again and self.page == "home":
             self.talk_box.grab_focus()
         elif not again:
             self.places[self.page].grab_focus()
-        self._middle()
+        self._fit()
         self.scroll.get_vadjustment().set_value(0)
         if at:
             look.GLib.timeout_add(30, lambda: self.scroll.get_vadjustment().set_value(at))
@@ -311,9 +336,7 @@ class Window:
         b = vbox()
         t = named(label(title, "title"), title, role=look.role("HEADING"))
         b.pack_start(edge(hbox(t, *right, grow=t), 0, 22), False, False, 0)
-        edge(b, 14, 40, 40, 40)
-        b.set_size_request(min(u(600), 1000), -1)
-        return b
+        return edge(b, 14, 40, 40, 40)
 
     def _later(self, what: str, into, make) -> None:
         """Looks something up, and puts what comes of it into this box, if the page is still there."""
@@ -327,13 +350,16 @@ class Window:
             for w in make(got):
                 into.pack_start(w, False, False, 0)
             into.show_all()
-        self.host.look(what, then)
+        if what == "history" and getattr(self, "_clearing_history", False):
+            then([])
+        else:
+            self.host.look(what, then)
 
     def _set(self, key: str):
         return lambda v: self.host.setting(key, v)
 
     def _empty(self, title: str, hint: str):
-        return vbox(label(title, "name"), label(hint, "about", wrap=True, chars=60), space=5)
+        return vbox(label(title, "name", wrap=True), label(hint, "about", wrap=True, chars=60), space=5)
 
     def _do(self, what: str, then=None, button_=None, **more) -> None:
         """Does it, and draws the page anew if it went well."""
@@ -389,6 +415,7 @@ class Window:
         for i, s in enumerate(TRIES):
             b = button(s, lambda s=s: self.host.submit(s), "row")
             b.get_child().set_xalign(0)
+            b.get_child().set_line_wrap(True)
             grid.attach(b, i % 2, i // 2, 1, 1)
         b = vbox(t, sub, self.field.w, box, edge(label("Try saying", "heading"), 20, 8, 12), grid, space=0, valign=G.Align.CENTER)
         edge(sub, 10)
@@ -415,7 +442,8 @@ class Window:
 
     def _brains(self, short: bool = False):
         hold, details = vbox(), vbox(space=10)
-        state = dict(rows=None)
+        turn = self.turn
+        state = dict(rows=None, provider=None)
 
         def fill(rows):
             rows = [dict(r) for r in rows or [] if r.get("id")] or [dict(id=i) for i in BRAINS]
@@ -427,21 +455,39 @@ class Window:
                     continue
                 title, about = BRAINS.get(r["id"], (r["id"], ""))
                 x = self._choice(r.get("title") or title, r.get("missing") or r.get("about") or about, r["id"] == now, bool(r.get("missing")), bool(r.get("private")), first, lambda i=r["id"]: pick(i))
+                x.provider = r["id"]
                 first = first or x.radio
                 out.append(x)
-            self._brain_details(details, next((r for r in rows if r["id"] == now), dict(id=now)), short)
+            # Inventory changes the list and sign-in offer, not an in-progress edit.
+            brain = next((r for r in rows if r["id"] == now), dict(id=now))
+            if state["provider"] != now:
+                self._brain_details(details, brain, short)
+                state["provider"] = now
+            elif brain.get("signed") is False and not getattr(details, "sign_in", None):
+                self._sign_in(details, now)
             return [block(*out, padded=False)]
 
         def pick(i):
             self.host.setting("brain", i)
+            redraw(state["rows"], i)
+
+        def redraw(rows, target=None):
+            if turn != self.turn or not self.page:
+                return
+            if target is None:
+                target = getattr(self.win.get_focus(), "provider", None)
             for w in hold.get_children():
                 w.destroy()
-            for w in fill(state["rows"]):
+            for w in fill(rows):
                 hold.pack_start(w, False, False, 0)
             hold.show_all()
+            for choice in hold.get_children()[0].get_children():
+                if target and getattr(choice, "provider", None) == target and choice.get_sensitive():
+                    choice.grab_focus()
+                    break
         for w in fill(None):
             hold.pack_start(w, False, False, 0)
-        self._later("brains", hold, fill)
+        self.host.look("brains", redraw)
         return vbox(hold, details, space=14)
 
     def _choice(self, title, about, on, no, private, group, go):
@@ -475,7 +521,12 @@ class Window:
     def _field(self, title, w, *more):
         t = label(title, "about")
         t.set_size_request(u(170), -1)
-        return hbox(t, w, *more, grow=w)
+        row = hbox(t, w, *more, grow=w)
+        def fit(_, area):
+            vertical = area.width < u(430)
+            row.set_orientation(look.Gtk.Orientation.VERTICAL if vertical else look.Gtk.Orientation.HORIZONTAL)
+        row.connect("size-allocate", fit)
+        return row
 
     def _typed(self, key: str, hint: str, name: str, default: str = ""):
         """A box for a setting. It is kept when the user leaves it or presses Enter, not at every letter."""
@@ -490,6 +541,20 @@ class Window:
         e.connect("focus-out-event", keep)
         e.keep = keep
         return e
+
+    def _sign_in(self, box, k):
+        name = "Codex" if k == "chatgpt" else "Claude Code"
+        b = button("Sign in", None, "main")
+        t = label(f"{name} is here, but signed out.", "about", wrap=True)
+
+        def sign(*_):
+            t.set_text("Finish in your browser. I am waiting.")
+            self._do("sign_in", lambda no: t.set_text(no) if no else self.draw(True), b, brain=k)
+        b.connect("clicked", sign)
+        box.sign_in = hbox(t, b, grow=t)
+        box.pack_start(box.sign_in, False, False, 0)
+        box.reorder_child(box.sign_in, 0)
+        box.sign_in.show_all()
 
     def _brain_details(self, box, brain: dict, short: bool) -> None:
         for w in box.get_children():
@@ -510,16 +575,9 @@ class Window:
             for r in rows:
                 box.pack_start(r, False, False, 0)
 
+        box.sign_in = None
         if brain.get("signed") is False:
-            name = "Codex" if k == "chatgpt" else "Claude Code"
-            b = button("Sign in", None, "main")
-            t = label(f"{name} is here, but signed out.", "about", wrap=True)
-
-            def sign(*_):
-                t.set_text("Finish in your browser. I am waiting.")
-                self._do("sign_in", lambda no: tell(no) if no else self.draw(True), b, brain=k)
-            b.connect("clicked", sign)
-            add(hbox(t, b, grow=t))
+            self._sign_in(box, k)
         if not short and k == "claude":
             boxes = [self._typed("claude_model", "The best one for steps", "Model for steps"), self._typed("claude_thinker", "The best one for hard questions", "Model for hard questions")]
         elif not short and k == "chatgpt":
@@ -780,7 +838,7 @@ class Window:
         bar = look.Gtk.HeaderBar(show_close_button=False, custom_title=look.Gtk.Box())
         d.set_titlebar(bar)
         d.box = edge(vbox(label(title, "title", "less"), space=18), 0, 24, 24, 24)
-        d.box.set_size_request(u(400), -1)
+        d.box.set_size_request(max(180, min(u(400), self.win.get_size()[0] - u(64))), -1)
         d.add(d.box)
         return d
 
@@ -917,7 +975,21 @@ class Window:
         no.grab_focus()
 
     def _clear_history(self):
-        self._sure("Clear all of the history?", "This cannot be undone.", "Clear history", lambda: self._do("history_clear"))
+        def done(no):
+            self._clearing_history = False
+            if self.page == "history":
+                self.draw(True)
+            if no:
+                self.host.note(no)
+
+        def clear():
+            # Withdraw the old page and its callbacks even before the UI
+            # worker starts. Once it answers, the app guards reads.
+            self._clearing_history = True
+            self.draw(True)
+            self.host.do("history_clear", done)
+
+        self._sure("Clear all of the history?", "This cannot be undone.", "Clear history", clear)
 
     # routines
 
@@ -1101,10 +1173,11 @@ class Window:
                 self.open("home")
                 return
             self.step = s + by
+            if not self.host.get("ready"):
+                self.host.setting("setup_step", self.step)
             self.draw()
         self.next = button(("Get started", "Continue", "Continue", "Done")[s], lambda: move(1), "tall", "main")
         gap = G.Box()
         foot = hbox(button("Back", lambda: move(-1), "tall"), gap, self.next, grow=gap) if s else hbox(self.next, halign=G.Align.CENTER)
         b = vbox(*parts, edge(foot, 10), space=22, valign=G.Align.CENTER, halign=G.Align.CENTER)
-        b.set_size_request(u(560), -1)
         return edge(b, 4, 30, 30, 30)

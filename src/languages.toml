@@ -3448,7 +3448,7 @@ more = { "uma" = 1, "duas" = 2, "catorze" = 14, "dezasseis" = 16, "dezassete" = 
 "remind me in {n} hours to {words}" = ["(me lembra|me lembre|lembra-me|me avisa|avisa-me) (em|daqui a) {n} (hora|horas) [de|que] {words}"]
 "remind me in 30 minutes to {words}" = ["(me lembra|me lembre|lembra-me|me avisa|avisa-me) (em|daqui a) meia hora [de|que] {words}"]
 "wake me {when}" = ["(me acorda|me acorde|acorda-me|acorde-me|me acordar|acordar-me) {when}"]
-"set an alarm for {when}" = ["(coloca|coloque|põe|bota|cria|programa) (o|um) (alarme|despertador) (para |pra |){when}", "(alarme|despertador) (para |pra |){when}"]
+"set an alarm for {when}" = ["(coloca|coloque|põe|bota|cria|programa|define) (o|um) (alarme|despertador) (para |pra |){when}", "(alarme|despertador) (para |pra |){when}"]
 "remind me {when} to {words}" = ["(me lembra|me lembre|lembra-me|lembre-me|me avisa|avisa-me) {when} (de |que ){words}"]
 "cancel the timer" = ["(cancela|cancele|cancelar|para|pare|desliga|apaga) o (temporizador|timer|cronômetro)"]
 "how long is left on the timer" = ["quanto (falta|resta) (no|do|para o|pro) (temporizador|timer|cronômetro)", "quanto tempo falta [no timer|no temporizador]"]

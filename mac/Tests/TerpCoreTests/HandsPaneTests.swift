@@ -13,8 +13,23 @@ import Testing
         #expect(limited.contains("Choose Apps") && limited.contains(pane))
         #expect(!limited.contains("Override System Protections"))
         #expect(!HandsPane.blockedDictation(.none, pane).contains("Choose Apps"))
+        #expect(HandsPane.blockedDictation(.none, pane).contains("Add TerpPilot with +"))
+        #expect(HandsPane.blockedDictation(.none, pane, bundled: false).contains("terminal"))
+        #expect(HandsPane.blockedDictation(.none, pane, app: "Pilot Preview").contains("Add Pilot Preview with +"))
         #expect(!HandsPane.blockedDictation(.all, pane).contains("Allow TerpPilot"))
     }
+    @Test func microphoneRecoveryIdentifiesTheProcessThatNeedsPermission() throws {
+        var f = Doctor.Facts()
+        f.mic = .no
+        for path in ["/Applications/TerpPilot.app", "/Users/me/build/debug"] {
+            f.place = path
+            let check = try #require(Doctor.checks(f).first { $0.name == "Microphone allowed" })
+            #expect(!check.ok && check.fix.contains("Microphone"))
+            if path.hasSuffix(".app") { #expect(check.fix.contains("switch TerpPilot on")) }
+            else { #expect(check.fix.contains("terminal") && !check.fix.contains(path)) }
+        }
+    }
+
     @Test func theNameFollowsTheSystem() {
         for v in [(26, 0), (26, 5)] { #expect(HandsPane.name(v.0, v.1) == "Accessibility") }
         for v in [(27, 0), (27, 2)] { #expect(HandsPane.name(v.0, v.1) == "Device Control and Data Access") }

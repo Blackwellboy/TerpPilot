@@ -2,6 +2,28 @@ import Foundation
 import Testing
 @testable import TerpCore
 
+@Test(arguments: [false, true])
+func returningPreviewAfterEditAndPause(retarget: Bool) throws {
+    let original = Row(id: 7, kind: .button, label: "Preview", url: "https://example.org/preview", web: true)
+    let other = Row(id: 2, kind: .field, label: "Other", value: "x", web: true)
+    let s = Fake([other, Row(id: 1, kind: .field, label: "Name", web: true), original])
+    s.isBrowser = true
+    s.url = "https://example.org/form"
+    var progress = PlanProgress()
+    let step = Step(["do": "set", "id": 1, "value": "Ada"])
+    let edit = try #require(PlanProgress.Edit(step, on: s))
+    s.rows[1].value = "Ada"
+    let scroll = try #require(PlanProgress.Scroll(edit, on: s))
+    let updated = s.rows[1]
+    s.rows = [other]
+    progress.observe([edit], on: s, turn: 1, resumable: true, scroll: scroll)
+    let pause = try #require(progress.pause("Fill the form", [step], on: s, prior: nil))
+    s.rows = [other, updated, original]
+    if retarget { s.rows[2].url = "https://example.org/other" }
+    var live = PlanProgress.LiveForm(pause)
+    #expect(live.scrolled(s) == !retarget)
+}
+
 @Suite struct DynamicWizardTests {
     private let goal = "Prepare a draft instance with Ubuntu and disk size 32. Keep the name and project. Do not submit."
     private let choose = #"{"do":"click","id":2,"on":"Ubuntu"}"# + "\n" + #"{"do":"look"}"#
@@ -134,6 +156,105 @@ import Testing
         #expect(s.pressed == [2] && s.row(2)?.selected == true)
     }
 
+    @Test(arguments: ["", "https://example.org/instances/other"])
+    func aStaleBrowserSnapshotCannotResumeAQuestion(_ livePage: String) async {
+        let s = wizard { $0.rows[3].id = 14 }
+        let ask = #"{"do":"ask","say":"Ubuntu selected. Shall I continue?"}"#
+        let (p, b) = pilot(Desk(s), [choose, ask, disk, done])
+        let first = await p.run(goal, direct: true)
+        #expect(first?.status == .ask && p.continuesPlan("Continue"))
+        s.livePage = livePage
+        let next = await p.run("Continue", direct: true)
+        #expect(next?.status == .ask)
+        #expect(b.asked.count == 2)
+        #expect(s.did == ["press Ubuntu"])
+        s.livePage = nil
+        _ = await p.run("Continue", direct: true)
+        #expect(s.did == ["press Ubuntu"])
+    }
+
+    @Test func splitProjectValueInvalidatesContinue() throws {
+        let s = Fake([Row(id: 1, kind: .field, label: "Disk", web: true),
+                      Row(id: 2, kind: .text, label: "Project", web: true),
+                      Row(id: 3, kind: .text, label: "Alpha", web: true),
+                      Row(id: 4, kind: .text, label: "12:00", web: true)])
+        s.isBrowser = true
+        s.url = "https://example.org/instances/new"
+        let step = Step(["do": "set", "id": 1, "value": "64"])
+        let edit = try #require(PlanProgress.Edit(step, on: s))
+        s.rows[0].value = "64"
+        var progress = PlanProgress()
+        progress.observe([edit], on: s, turn: 1, resumable: true)
+        let pause = try #require(progress.pause("Configure", [step], on: s, prior: nil))
+        s.rows[3].label = "12:01"
+        #expect(pause.stillApplies(s))
+        s.rows[2].label = "Beta"
+        #expect(!pause.stillApplies(s))
+    }
+
+    @Test(arguments: ["128", "another disk"])
+    func aResumedEditCanOnlyAccountForItsOwnCell(_ value: String) throws {
+        let s = Fake([Row(id: 1, kind: .field, label: "Disk"),
+                      Row(id: 2, kind: .row, label: "Disk 64")])
+        let step = Step(["do": "set", "id": 1, "value": "64"])
+        let edit = try #require(PlanProgress.Edit(step, on: s))
+        s.rows[0].value = "64"
+        s.rows[1].nameParts = [.init(field: 1, text: "64".hashValue)]
+        var progress = PlanProgress()
+        progress.observe([edit], on: s, turn: 1, resumable: true)
+        let pause = try #require(progress.pause("Configure", [step], on: s, prior: nil))
+        var live = PlanProgress.LiveForm(pause)
+        let next = try #require(PlanProgress.Edit(Step(["do": "set", "id": 1, "value": "128"]), on: s))
+        s.rows[0].value = "128"
+        s.rows[1].label = "Disk " + value
+        s.rows[1].nameParts = [.init(field: 1, text: value.hashValue)]
+        let accepted = live.accept(next, on: s)
+        #expect(accepted == (value == "128"))
+    }
+
+    @Test func aResumedEditCannotRetargetTheNextButton() async {
+        let s = wizard { page in
+            page.rows[3].id = 14
+            page.onRead = { next in
+                if next.row(14)?.value == "32" {
+                    next.rows[6].url = "https://example.org/other"
+                }
+            }
+        }
+        s.rows.append(Row(id: 7, kind: .button, label: "Preview", web: true))
+        s.rows[6].url = "https://example.org/preview"
+        let ask = #"{"do":"ask","say":"Ubuntu selected. Shall I continue?"}"#
+        let resume = #"{"do":"set","id":14,"value":"32"}"# + "\n" + #"{"do":"click","id":7,"on":"Preview"}"# + "\n" + #"{"do":"look"}"#
+        let (p, _) = pilot(Desk(s), [choose, ask, resume, done])
+        let first = await p.run(goal, direct: true)
+        #expect(first?.status == .ask)
+        let next = await p.run("Continue", direct: true)
+        #expect(next?.status == .ask || next?.status == .unproven)
+        #expect(s.did == ["press Ubuntu", "set Disk size=32"])
+        #expect(s.row(7)?.url == "https://example.org/other")
+    }
+
+    @Test(arguments: ["same", "retarget", "missing page"])
+    func aScrollRechecksOverlappingActions(_ change: String) async {
+        let s = wizard { $0.rows[3].id = 14 }
+        s.rows.append(Row(id: 7, kind: .button, label: "Preview", url: "https://example.org/preview", web: true))
+        let ask = #"{"do":"ask","say":"Ubuntu selected. Shall I continue?"}"#
+        let scroll = #"{"do":"scroll","way":"down"}"# + "\n" + #"{"do":"look"}"#
+        let preview = #"{"do":"click","id":7,"on":"Preview"}"# + "\n" + #"{"do":"look"}"#
+        let (p, b) = pilot(Desk(s), [choose, ask, scroll, preview, ask])
+        let first = await p.run(goal, direct: true)
+        #expect(first?.status == .ask)
+        s.onScroll = { page in
+            if change == "retarget" { page.rows[6].url = "https://example.org/other" }
+            if change == "missing page" { page.livePage = "" }
+            page.rows.append(Row(id: 8, kind: .button, label: "Help", web: true))
+        }
+        _ = await p.run("Continue", direct: true)
+        #expect(s.did.contains("scroll down"))
+        if change == "same" { #expect(s.pressed == [2, 7]) }
+        else { #expect(s.pressed == [2] && b.asked.count == 3) }
+    }
+
     @Test func anEditOnTheNextPageCannotBuyMoreTurnsByBeingReadAgain() throws {
         let s = wizard { _ in }
         s.rows.removeAll { $0.kind == .radio }
@@ -258,5 +379,50 @@ import Testing
         let result = await p.run(goal, direct: true)
         #expect(result?.status == .stopped && b.asked.count == 1)
         #expect(s.did == ["press Ubuntu"] && s.row(14)?.value == "")
+    }
+
+    @Test(arguments: ["same blank field", "edited", "different field", "selection lost"])
+    func aSecondRedrawDiscardsTheStaleDiskInstruction(_ mode: String) async {
+        let s = wizard { page in
+            page.rows[3].id = 14
+            page.onRead = { next in
+                next.onRead = { _ in }
+                if mode == "different field" {
+                    next.rows[4].id = 15
+                } else {
+                    next.rows[3].id = 15
+                    if mode == "edited" { next.rows[3].value = "64" }
+                    if mode == "selection lost" { next.rows[1].selected = false }
+                }
+            }
+        }
+        if mode == "different field" { s.rows[4].value = "" }
+        let fresh = disk.replacingOccurrences(of: "14", with: "15")
+        let receipt = done.replacingOccurrences(of: "14", with: "15")
+        let (p, _) = pilot(Desk(s), [choose, disk, fresh, receipt])
+        let result = await p.run(goal, direct: true)
+        if mode == "same blank field" {
+            #expect(result?.status == .done && s.row(15)?.value == "32")
+            #expect(s.did == ["press Ubuntu", "set Disk size=32"])
+        } else {
+            #expect(result?.status != .done && s.did == ["press Ubuntu"])
+        }
+    }
+
+    @Test func aLateRebuildThatClearsTheImageCannotWriteTheDisk() async {
+        let s = wizard { page in
+            page.rows[3].id = 14
+            // The dependent field renders first; a later refresh clears the image choice.
+            page.onRead = { next in
+                next.onRead = { _ in }
+                next.rows[1].selected = false
+                next.rows[2].selected = true
+            }
+        }
+        let (p, _) = pilot(Desk(s), [choose, disk, done])
+        let result = await p.run(goal, direct: true)
+        #expect(result?.status != .done)
+        #expect(s.did == ["press Ubuntu"] && s.row(14)?.value == "")
+        #expect(s.row(2)?.selected == false && s.row(3)?.selected == true)
     }
 }

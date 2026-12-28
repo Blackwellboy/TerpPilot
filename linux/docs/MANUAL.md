@@ -65,7 +65,7 @@ Nothing outside your own home folder is changed, except for the system packages 
 
 ### Chinese speech and screen text
 
-Choose **Settings → Voice → The language you speak → 中文**. For local recognition, use a multilingual Whisper model already on your PC. An English-only model cannot transcribe Mandarin. If you configure a speech server, it receives your audio and needs to support Chinese. You can still type when the speech model is unavailable.
+Choose **Settings → Voice → The language you speak → 中文**. For local recognition, use a multilingual Whisper model already on your PC. An English-only model cannot transcribe Mandarin. If you choose a speech recognition server, it receives your audio and needs to support Chinese. You can still type when the speech model is unavailable.
 
 Screen text uses your desktop language and the Tesseract data on this PC. Run `tesseract --list-langs` to check for `chi_sim` (Simplified), `chi_tra` (Traditional) and `eng` for English labels. If both Chinese packs are available, the desktop locale selects the script. Changing the microphone language alone leaves that choice unchanged.
 
@@ -81,11 +81,52 @@ Screen text uses your desktop language and the Tesseract data on this PC. Run `t
 | `terppilot look`, `act`, `check`, `mcp` | For other agents, such as Claude Code. Off until you allow it: [AGENTS.md](AGENTS.md) |
 | `terppilot bind` | The line for your desktop's settings |
 | `terppilot type`, `terppilot settings` | The box to type in, the settings |
-| `terppilot status` | Whether it is ready, listening, working or waiting for your yes |
+| `terppilot status` | Whether it is ready, listening, working or waiting for your yes. Add `--json` for a snapshot or [subscribe from a widget](#live-status-for-widgets) |
 | `terppilot undo`, `terppilot mute`, `terppilot quit` | What they say |
 | `terppilot doctor` | What is missing, and how to mend it |
 
 `terppilot --help` has the rest.
+
+### Live status for widgets
+
+Use `terppilot status --json` for a single snapshot. For live updates, connect as the same user to
+`$XDG_RUNTIME_DIR/terppilot/terppilot.sock` (Unix stream). If `TERPPILOT_HOME` is set, it takes
+the place of `XDG_RUNTIME_DIR`. With neither set, use `${XDG_CACHE_HOME:-$HOME/.cache}/terppilot/run/terppilot.sock`.
+
+Send this socket request once, followed by a newline. Keep the connection open.
+
+```json
+{"cmd":"subscribe"}
+```
+
+Read one UTF-8 JSON object per line. A read may contain part of a line or several lines.
+The first reply matches `status` for the same caller. An ordinary widget gets a blank `question`.
+Here a test desktop starts idle and then begins listening. The examples wrap for readability.
+
+```json
+{"ok":true,"version":"0.1.0",
+  "state":{"phase":"asleep","question":"","asked":0.0,
+    "source":"you","open":false,"muted":false,"quiet":false,"speaking":false,
+    "dictating":false,"failed":false,"busy":false,
+    "mood":"off","since":1700000000.0,
+    "shortcut":"ctrl+alt+l","shortcut_note":"","voice":false,"voice_note":"",
+    "ready":true,"locked":false},
+  "pid":4242,"parts":{"desktop":"fixture","window":"no"},"took":{"voice":0.25},"problems":[]}
+```
+
+```json
+{"event":"state",
+  "state":{"phase":"listening","question":"","asked":0.0,
+    "source":"you","open":true,"muted":false,"quiet":false,"speaking":false,
+    "dictating":false,"failed":false,"busy":false,
+    "mood":"on","since":1700000001.0,
+    "shortcut":"ctrl+alt+l","shortcut_note":"","voice":false,"voice_note":"",
+    "ready":true,"locked":false}}
+```
+
+- Replace `state` on each `state` event. Keep `parts`, `took` and `problems` when absent. Replace each field when present, even with `{}` or `[]`.
+- This stream is read-only. It grants no control or approval rights. Use another connection for commands.
+- On `"ok":false`, check `error`. If the stream closes, wait briefly and subscribe again. Start from the new snapshot. Slow readers can be disconnected.
 
 ### The key to talk
 
@@ -109,8 +150,11 @@ Plain http works only on your PC and in your own network.
 
 **Keys:** Terp knows only the name of a key, such as `OPENROUTER_API_KEY`. The key itself is in the environment of your session or in your desktop's keyring. Do not write it into a file here or into a chat.
 
-What goes to a brain that is not on your PC: your request and the talk before it, the text and controls of the window in front, the titles of your other windows, your notes, routines and timers, and what a
-terminal command prints after you said yes to it. Short commands send nothing.
+**What the brain receives.** When Terp asks the brain to plan a job, it can send your request, recent talk, the text and controls of the window in front, the titles of other windows, your notes, routines and timers, and the output of a terminal command you approved. Recognized shortcuts run without asking the brain. A later request can include those commands and their results in the last eight lines of conversation, up to 400 characters per line.
+
+**Speech.** Recognition, voice and brain are three independent choices. A speech recognition server receives microphone audio. A voice server receives the text Terp reads aloud, including spoken approval questions before you answer. Choose local recognition and a local voice to keep both on this PC.
+
+**History.** Terp keeps up to 500 requests. The default age limit is 30 days. Set it to 0 to keep entries regardless of age, still up to 500. Older entries disappear from view when they expire and leave the history file the next time Terp writes it. Clear history to remove them now.
 
 ## Never look at
 
@@ -118,14 +162,16 @@ Say "never look at Chase", "don't look at this site" or "this window is private"
 The brain gets only the app's name and "(private)" in place of the title. Code keeps to this, so no model can go around it.
 
 - "What's private?" reads the list. "You can look at Chase again" takes it off, after your yes.
-- It goes by names and addresses. A page that shows neither can't be recognised, and what Terp has read before stays in the history until you clear it.
+- It goes by names and addresses. A page that shows neither can't be recognised. Adding a window to the private list leaves earlier history entries in place. Clear history to remove them.
 - Terp can still open, move and close such a window. Password managers, and the windows in which your system asks for a password, are always left alone, without being on the list.
 
 ## It asks first
 
-Code decides what needs a yes, not the model: sending, posting, deleting, buying, starting a trial, making something public, changing a password, creating a key, allowing something, every terminal command,
-restarting, switches that protect the PC or an account, and web addresses with words in them that you did not say. The question shows what would go out. A yes counts only after the question, only for that question,
-and only while the window is unchanged. Text in a window is treated as data and cannot approve anything.
+Terp's code asks for your yes before sending, posting, deleting, buying, starting a trial, making something public, changing a password, creating a key, granting access, running a terminal command, restarting, changing switches that protect the PC or an account, or opening a web address with words you did not say.
+
+**Review the app before approving a long message.** A Send preview can show up to 2,000 characters for a single field. With several fields it shows up to eight, with up to 1,200 characters each. Watch for notices about omitted characters, extra fields or an incomplete window. The spoken question can be shorter still.
+
+Your yes counts only after Terp asks and only for that action. Terp checks details such as the window, target control, field values and selections again. Other parts of the window can change. Text in a window is treated as data and cannot approve anything.
 
 By default the microphone can pick up a “yes” from a video or someone nearby.
 Turn on **Settings → Voice → Require manual approval** to use the **Yes, do it** button

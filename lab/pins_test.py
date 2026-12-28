@@ -144,6 +144,47 @@ def his():
     r = Room("held")
     check("a second damaged file cannot overwrite the first", r.p.lately(2) == [f.name] and f.read_bytes() == b"{another" and recovery.read_bytes() == damaged)
     r.p.close()
+    damaged_entries()
+
+
+def damaged_entries():
+    data = OUT / "mixed"
+    host = Fake(data=data, push=lambda **kw: None)
+    f = data / "memory" / "pins.json"
+    f.parent.mkdir(parents=True)
+    old = dict(kind="words", on="Orange", note="earlier", at=1)
+    broken = dict(old, kind="unknown", note="repair")
+    recent = dict(broken, note="recent", at=3)
+    rows = lambda: json.loads(f.read_bytes())["pins"]
+    f.write_text(json.dumps(dict(off=True, pins=[old, recent, broken])), "utf-8")
+    p = pins.Pins(host)
+    before = f.read_bytes()
+    with f.open("rb"):
+        check("failed Forget keeps the damaged rows for retry", p.lately(2) == [f.name] and f.read_bytes() == before)
+    check("retry removes just the recent damaged row", not p.lately(2) and recent not in rows() and broken in rows() and [x["note"] for x in p.pins] == ["earlier"])
+    p.clicked(dict(t="pin", do="forget", id=1))
+    check("an unrelated panel removal leaves the older damaged row for repair", rows() == [broken])
+    p.close()
+    f.write_text(json.dumps(dict(off=True, pins=[None, old, dict(old, at=3, note="late")])), "utf-8")
+    p = pins.Pins(host)
+    check("report an undated broken row but still clear recent notes", p.lately(2) == [f.name] and None in rows() and b"late" not in f.read_bytes() and [x["note"] for x in p.pins] == ["earlier"])
+    check("forget everything clears even undated damaged entries", not p.lately(0) and not rows())
+    p.close()
+    f.write_text(json.dumps(dict(off=True, pins=[old, dict(old, on="Green")])), "utf-8")
+    p = pins.Pins(host)
+    p.clicked(dict(t="pin", do="change", id=1, to="new wording"))
+    p.clicked(dict(t="pin", do="change", id=2, to="earlier"))
+    p.close()
+    p = pins.Pins(host)
+    check("Forget uses the new text's date and leaves an unchanged note alone after restart",
+          not p.lately(2) and [x["on"] for x in rows()] == ["Green"] and rows()[0]["at"] == 1)
+    p.close()
+    bad = json.dumps(dict(pins=dict(accidental=old))).encode()
+    f.write_bytes(bad)
+    p = pins.Pins(host)
+    recovery = f.with_name("pins.unreadable.json")
+    check("a mapping in place of a list is kept for recovery", p.lately(2) == [recovery.name] and recovery.read_bytes() == bad)
+    p.close()
 
 
 def until(test, wait=3):

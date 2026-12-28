@@ -105,6 +105,20 @@ def rights():
         check("only as administrator: not tried, and not right", [(r["what"], r["ok"]) for r in t.rows] == [("TerpPilot's own rights", None)], t.rows)
 
 
+def reported():
+    """An effect and the answer about it are independent results."""
+    with tempfile.TemporaryDirectory() as d:
+        t = real_test.Run.__new__(real_test.Run)
+        t.name, t.out, t.rows, t.server, t.picture = "terminal", Path(d), [], None, lambda name: None
+        for status, said, expected in (("fail", "The script has no more steps.", None),
+                                       ("fail", "It failed.", "done"), ("done", "Done.", "unproven"),
+                                       ("unproven", "I cannot tell.", "unproven"), ("done", "Done.", "done")):
+            t.call = lambda *a, **kw: dict(status=status, say=said, questions=[])
+            t.ask("a practice request", expect=expected)
+        check("a wrong answer or an exhausted script fails even if the effect passed",
+              [r["ok"] for r in t.rows] == [False, False, False, True, True], t.rows)
+
+
 def script():
     """The stand-in for the model must press what is called so now, not what had that number before. What changed is told in the app's own words."""
     s = real_test.Script; row = lambda i, name, role="Button": json.dumps(dict(id=i, role=role, name=name))
@@ -159,6 +173,6 @@ def firefox_form():
 
 
 if __name__ == "__main__":
-    refuses(); lists(); tables(); rows(); rights(); script(); firefox_form()
+    refuses(); lists(); tables(); rows(); rights(); reported(); script(); firefox_form()
     if FLOW: flow()
     print(f"{good}/{good + bad}"); sys.exit(bool(bad))

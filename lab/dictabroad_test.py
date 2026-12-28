@@ -218,6 +218,18 @@ was = tongue.code
 try:
     tongue.code = "zh"
     mandarin()
+    for tongue.code, line, next_words in (("es", "Nueva línea", "De acuerdo."), ("fr", "Nouvelle ligne", "Pour demain."), ("de", "Neue Zeile", "Für dich."), ("pt", "Nova linha", "Para você."), ("it", "Nuova riga", "Per oggi.")):
+        d = dictate.Dictation(Fake(desktop=Fake(front=None)))
+        d.on, d.show, d.raw = True, lambda *args: None, "Ana."
+        check("standalone " + line, d.command(line))
+        check("the next phrase cannot cancel " + line, d.all(next_words), "Ana.\n" + next_words)
+    tongue.code = "es"
+    d = dictate.Dictation(Fake(desktop=Fake(front=None)))
+    d.on, d.show, d.raw = True, lambda *args: None, "Vimos una"
+    check("a pause inside prose", d.command("nueva línea"), False)
+    d.settle()
+    check("after a long rest", d.command("nueva línea"))
+    check("standalone after settled text", d.old, "Vimos una\n")
     for tongue.code, said in WRITTEN.items():
         for heard, right in said.items():
             right = right or heard; right = FIRST.get(heard, right); got = dictate.written(heard)

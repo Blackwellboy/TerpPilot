@@ -76,10 +76,21 @@ class App:
 
 @functools.lru_cache(4096)
 def fold(text: str) -> str:
-    """Small letters, no accents, no signs, one blank between words."""
-    t = unicodedata.normalize("NFKD", text).replace("ß", "ss").replace("++", " plus plus ").replace("&", " and ").replace("’", "").replace("'", "")
-    t = "".join(c for c in t if unicodedata.category(c) != "Mn").casefold()
-    return " ".join(re.sub(r"[\W_]+", " ", unicodedata.normalize("NFC", t)).split())
+    """Fold Latin accents, retaining letters and vowel marks in other scripts."""
+    t = unicodedata.normalize("NFKD", text).replace("ß", "ss").replace("++", " plus plus ").replace("+", " plus ").replace("&", " and ").replace("’", "").replace("'", "")
+    if t.isascii():
+        return " ".join(re.sub(r"[\W_]+", " ", t.casefold()).split())
+    chars = []
+    keep_marks = False
+    for c in t:
+        kind = unicodedata.category(c)[0]
+        if kind == "M":
+            if keep_marks:
+                chars.append(c)
+        else:
+            keep_marks = kind == "L" and not unicodedata.name(c, "").startswith("LATIN ")
+            chars.append(c if kind in "LN" else " ")
+    return " ".join(unicodedata.normalize("NFC", "".join(chars).casefold()).split())
 
 
 def alike(a: str, b: str, least: float) -> bool:
@@ -596,10 +607,18 @@ class Apps:
         if _SAID.get(want) is ROLES["browser"] and _omarchy():
             # A launcher called "Browser" must not outrank the browser it forwards to.
             shown = [a for a in shown if a.id != "omarchy-browser"]
-        tight = want.replace(" ", "")
+        # Spaces inside words are optional, but 2.2 and 22 are distinct versions.
+        numbers = re.findall(r"\d+", want)
+
+        def compact(value: str) -> str:
+            if not numbers or " " not in value:
+                return value.replace(" ", "")
+            return re.sub(r"(?<!\d) | (?!\d)", "", value)
+
+        tight = compact(want)
         def exact(w: str) -> list[App]:
-            t = w.replace(" ", "")
-            return [a for a in shown if any(n == w or n.replace(" ", "") == t for n in a.names)]
+            t = compact(w)
+            return [a for a in shown if any(n == w or compact(n) == t for n in a.names)]
         # by its name, by what people call it, by its program, by its job
         if got := exact(want):
             return self._one(got, up)
@@ -608,7 +627,7 @@ class Apps:
                 return self._one(got, up)
         if want in ("libreoffice", "libre office") and (a := self._all.get("libreoffice-startcenter")):
             return a
-        if got := [a for a in shown if tight in (fold(a.program).replace(" ", ""), _tail(a).replace(" ", ""), fold(a.id).replace(" ", ""))]:
+        if got := [a for a in shown if tight in (compact(fold(a.program)), compact(_tail(a)), compact(fold(a.id)))]:
             plainest = [a for a in got if len(a.exec) == min(len(b.exec) for b in got)]
             return self._one(plainest, up)
         if want in ("activity", "music tui") and _omarchy():
@@ -630,6 +649,9 @@ class Apps:
             return self._one(got, up)
         if role or want in _VENDORS or len(tight) < 3:
             return None
+        # Never substitute a different numeric edition by prefix, word set or sound.
+        if numbers:
+            shown = [a for a in shown if any(re.findall(r"\d+", n) == numbers for n in a.names)]
         # by a part of its name, in whole words
         ends = [a for a in shown if any(n.startswith(want + " ") or n.endswith(" " + want) for n in a.names)]
         if ends:
@@ -637,6 +659,16 @@ class Apps:
         words = set(want.split())
         if len(words) > 1 and (got := [a for a in shown if any(words <= set((n + " " + " ".join(a.kinds)).split()) for n in a.names)]):
             return self._one(got, up)
+        # Don't mistake an explicit longer name for a typo in a shorter one.
+        # Exact names, aliases, programs and roles have already had their turn.
+        if any(want.startswith(n + " ") for a in shown for n in (*a.names, _tail(a)) if n):
+            return None
+        if numbers:
+            return None
+        # The phonetic and prefix heuristics below are for Latin spellings.
+        # A different final character may be the only distinction between two apps.
+        if not want.isascii() and any(c.isalpha() and not unicodedata.name(c, '').startswith('LATIN ') for c in want):
+            return None
         close = self._misheard(want, shown)
         if close:
             try:
@@ -837,7 +869,32 @@ class Apps:
 
     # -- starting --
 
+    @staticmethod
+    def _launch_key(app: App | None) -> tuple | None:
+        if app is None:
+            return None
+        return (app.id, app.name, app.path, tuple(app.exec), app.icon, app.hidden,
+                app.no_display_only, app.dbus, app.terminal, app.workdir)
+
+    def launch_identity(self, name: str) -> tuple | None:
+        """Capture the target before a step may wait for confirmation."""
+        return self._launch_key(self.find(name)) if not self.folder(name) else None
+
+    def _check_launch(self, app: App) -> None:
+        live = self.get(app.id)
+        # Directory timestamps miss in-place edits. Read only the selected entry again.
+        if live and live.path:
+            def available(program):
+                return os.access(program, os.X_OK) if program.startswith("/") else shutil.which(program) is not None
+
+            live, _ = self._read(live.path, live.id, _languages(), desktops(), available)
+        if self._launch_key(live) != self._launch_key(app):
+            with self._lock:
+                self._stamp = ()  # Let a fresh request see an edited file, even if its timestamp was restored.
+            raise Trouble(f"{app.name} could not be started: the installed app changed. Please ask again.")
+
     def start(self, app: App, token: str = "") -> Started:
+        self._check_launch(app)
         return self._start(app, [], token)
 
     def show(self, folder: Path, token: str = "") -> Started:
@@ -864,8 +921,11 @@ class Apps:
     def _start(self, app: App, uris: list[str], token: str) -> Started:
         if app.terminal:
             return _spawn(self._in_terminal(_expand(app, uris)), app, token)
-        if app.dbus and re.fullmatch(r"[A-Za-z_][\w-]*(\.[A-Za-z_][\w-]*)+", app.id) and self._activate(app, uris, token):
-            return Started(app)
+        if app.dbus and re.fullmatch(r"[A-Za-z_][\w-]*(\.[A-Za-z_][\w-]*)+", app.id):
+            if self._activate(app, uris, token):
+                return Started(app)
+            if not uris:  # D-Bus can take seconds before falling back to Exec.
+                self._check_launch(app)
         if not app.exec:
             raise Trouble(f"{app.name} could not be started")
         argv = _expand(app, uris)

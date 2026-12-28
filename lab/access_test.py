@@ -67,6 +67,16 @@ def silent():
 
 def counts():
     s = Call(); setup(); t, got = ask(s); s.pending["put"] = s.pending["at"]; yes(s); t.join(3); check("the usual way a spoken yes counts", got == [True], got)
+    for reply in ("yes?", "yes？", "yes؟", "yes\u037e", "yes‽", "yes⁇", "yes⁈", "yes⁉", "yes﹖", "yes❓", "go ahead？"):
+        t, got = ask(s)
+        s.pending["put"] = s.pending["at"]
+        yes(s, reply)
+        check(f"{reply} leaves the approval open", t.is_alive() and not got and s.pending and not s.pending["done"].is_set(), got)
+        if s.pending:
+            s.answer(False, "stop")
+        t.join(1)
+    t, got = ask(s); s.pending["put"] = s.pending["at"]; yes(s, "Yes!"); t.join(3)
+    check("a clear affirmative still approves", got == [True], got)
     for name, more in (("one key", dict(answer="key")), ("the resting mouse", dict(answer="rest"))):
         setup(**more); t, got = ask(s); s.pending["put"] = s.pending["at"]; n = len(s.said); yes(s); yes(s, "yes, do it"); check(f"{name}: a spoken yes does not count, and he hears why", t.is_alive() and len(s.said) == n + 2 and "count" in s.said[-1], s.said)
         for _ in range(4): yes(s)

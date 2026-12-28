@@ -78,6 +78,33 @@ def rules():
     s.mode = "dictate"; s.log("here", text="dear diary"); s.mode = ""
     s.feedback(dict(note="my password is tiger66"), None)
     check("the log, the bar and the feedback hold none of it", not re.search(r"tiger|diary", text() + str(s.pushed)), text())
+    # No actual clipboard. A private answer can be echoed, shortened or
+    # repeated in the next step even when the final answer is already hidden.
+    import host, sent, system
+    from unittest.mock import patch
+    marker = "FernLedgerPrivate492"
+    clipboard = object.__new__(system.System)
+    clipboard.host = Fake(private=lambda: host.Host.private(s.host))
+    clipboard.clip = Fake(look=lambda: ("text", marker + " and a second line"))
+    journal = sent.Book()
+    journal.begin("Use the clipboard")
+    with patch.object(sent, "BOOK", journal):
+        answer = clipboard.do_clipboard({}, None)
+        check("the private answer is still available in this turn", marker in answer and s.hush)
+        s.terppilot.window = None
+        s.on_step("step", step=dict(do="type", text=marker), name="", ok=True, ms=7)
+        s.on_step("repair", why="Could not enter " + marker)
+        s.log("hold", what="Paste", item=[marker], asked=1)
+        s.log("result", say=answer, status="answer", ms=8)
+        call, s.file = s.file, None
+        try:
+            s.on_step("step", step=dict(do="set", id=1, value=marker), name="Field", ok=False, ms=9)
+            s.hush = False
+            s.on_step("step", step=dict(do="type", text="Public orchid"), name="", ok=True, ms=10)
+        finally:
+            s.file, s.hush = call, False
+    check("private steps stay out of call logs, typed logs and recorded marks", marker not in text() + str(journal.list[-1].marks))
+    check("ordinary steps are still recorded", "Public orchid" in text() and "Public orchid" in str(journal.list[-1].marks))
     try: s.notes.add("My Netflix password is hunter2"); no = ""
     except pc.Trouble as e: no = str(e)
     check("a password is not remembered, and it says why", "never keep" in no and not s.notes.all(), no)

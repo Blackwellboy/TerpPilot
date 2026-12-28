@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import TerpCore
 
@@ -112,6 +113,48 @@ import Testing
             #expect(!manual.announcement.contains("xxx") && !manual.announcement.contains("Listening"))
             #expect(manual.announcement.contains(language == .fr ? "Vérifiez" : "prüfen"))
             #expect(manual.announcement.contains(language == .fr ? "Cliquez sur Oui" : "auf „Ja“ klicken"))
+        }
+    }
+}
+
+@Test func frenchPermissionRecoveryPreservesSystemDecisions() {
+    let app = URL(fileURLWithPath: "/Applications/Listening.app")
+    for pane in [HandsPane.name(26, 0), HandsPane.name(27, 0), HandsPane.name(27, 3)] {
+        for reach in [Trust.Reach.none, .some, .all] {
+            for asked in [false, true] {
+                let en = HandsPane.Recovery(app, named: "Listening", reach: reach, asked: asked, pane: pane)
+                let fr = HandsPane.Recovery(app, named: "Listening", reach: reach, asked: asked, pane: pane, language: .fr)
+                #expect(fr.app == en.app && fr.prompt == en.prompt)
+                #expect((fr.hint == nil) == (en.hint == nil))
+                #expect(fr.label == (en.prompt ? "Autoriser" : "Ouvrir Réglages"))
+                if let hint = fr.hint { #expect(hint.contains("rouvrez cette copie")) }
+            }
+        }
+        #expect(HandsPane.help("Listening", bundled: true, .some, pane, language: .fr).contains("Listening"))
+        #expect(HandsPane.turnOn("Listening", bundled: false, pane, language: .fr).contains("terminal"))
+    }
+    #expect(HandsPane.title(HandsPane.name(26, 0), language: .fr) == "Accessibilité")
+    #expect(HandsPane.turnOn("Listening", bundled: true, HandsPane.name(27, 3), language: .fr).contains("Ajoutez Listening avec +"))
+    for path in ["/Volumes/Image/TerpPilot.app", "/private/AppTranslocation/example/d/TerpPilot.app"] {
+        let r = HandsPane.Recovery(URL(fileURLWithPath: path), named: "TerpPilot", reach: .none,
+                                   asked: false, readOnly: true, language: .fr)
+        #expect(r.label == "Ouvrir Applications" && r.install?.contains("copiez") == true)
+        #expect(!r.prompt && r.app == nil && r.hint == nil)
+    }
+}
+
+@Test func frenchPictureHelpDistinguishesLocalRecognitionFromSharing() {
+    for input in [Doctor.WindowInput.apple, .antigravity, .textServer, .images] {
+        for enabled in [true, false] {
+            let text = input.sharing(pictures: enabled, language: .fr)
+            #expect(text.contains("texte"))
+            #expect(input.sharing(pictures: enabled, language: .de) == input.sharing(pictures: enabled))
+            switch input {
+            case .apple: #expect(text.contains("sur ce Mac"))
+            case .antigravity: #expect(text.contains("Google"))
+            case .textServer: #expect(text.contains("serveur") && !text.contains("Google"))
+            case .images: #expect(text.contains(enabled ? "envoyer les captures" : "captures sont désactivées"))
+            }
         }
     }
 }

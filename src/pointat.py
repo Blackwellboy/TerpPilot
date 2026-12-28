@@ -143,8 +143,11 @@ def beneath(text):
 def matched(said, heard):
     """The time of each word of his request, from what these ears heard. The voice service may have written some of it another way."""
     names, m = [(bare(x[0]) or [""])[0] for x in heard], len(said)
-    if 1 < m < len(names) and heard[-m][1] - heard[-m - 1][2] > PAUSE and all(heard[i][1] - heard[i - 1][2] <= PAUSE for i in range(1 - m, 0)):
-        alike = {"that": "this", "those": "these", "there": "here"}
+    start = len(names) - m
+    while m > 1 and start > 0 and names[start - 1] in ("um", "uh") and heard[start][1] - heard[start - 1][2] <= PAUSE:
+        start -= 1
+    if 1 < m and start > 0 and heard[start][1] - heard[start - 1][2] > PAUSE and all(heard[i][1] - heard[i - 1][2] <= PAUSE for i in range(1 - m, 0)):
+        alike = {"that": "this", "those": "these", "there": "here", "remove": "delete"}
         if all(alike.get(x, x) == alike.get(y, y) for x, y in zip(names[-m:], said)):
             names[-m:] = said                 # "delete this" again, heard as "delete that": the old exact match must not win
 
@@ -166,7 +169,12 @@ def when(times, first, last):
     """From when to when he said these words of the request. A word that was heard as another one lies between its neighbours."""
     got = [times[i] for i in range(first, last + 1) if i in times]
     if got:
-        return got[0][0], got[-1][1]
+        a, b = got[0][0], got[-1][1]
+        if first not in times and first - 1 in times and 0 < a - times[first - 1][1] < 1.5:
+            a = times[first - 1][1]
+        if last not in times and last + 1 in times and 0 < times[last + 1][0] - b < 1.5:
+            b = times[last + 1][0]
+        return a, b
     if first - 1 in times and last + 1 in times and times[last + 1][0] - times[first - 1][1] < 1.5:
         return times[first - 1][1], times[last + 1][0]
     if first - 1 in times and max(times) == first - 1:
@@ -185,6 +193,10 @@ def speed(path, at):
 
 def hurry(path, a, b):
     """Was he on the way to it while he said it? Then it is where he arrives and not where he came from."""
+    # Speed looks both ways. Do not discount a settled destination because
+    # the hand left it after the word, or arrived just as the word began.
+    path = path[:bisect.bisect(path, (b + .001,))]
+    a = max(a, b - .15)
     steps = max(1, int((b - a) / .03))
     return sum(speed(path, a + (b - a) * i / steps) for i in range(steps + 1)) / (steps + 1) > SLOW * .75
 
@@ -338,7 +350,11 @@ def fresh(thing):
         now = element(thing.el.BuildUpdatedCache(page.client().wanted))
     except (page.comtypes.COMError, ValueError, AttributeError):
         return None
-    return now if now.at[2] > now.at[0] else None
+    # A recycled control can still answer BuildUpdatedCache, even under
+    # the same runtime id. Follow movement, not a replacement action.
+    if (now.key, now.role, now.name, now.secret) != (thing.key, thing.role, thing.name, thing.secret):
+        return None
+    return now if now.at[2] > now.at[0] and now.at[3] > now.at[1] else None
 
 
 def above(thing, most=14):
@@ -568,16 +584,16 @@ class Pointat:
                 for f in fits:
                     f.top, f.point = under.top, (x, y)
                 out += fits
-        if act == "to" and not out:             # any place will do for a drawing
+        if act == "to" and not out and not under.leaf:   # a vanished control isn't a blank place
             out.append(Bag(key=("place",), ours=None, label="", role="Place", at=(x, y, x, y), top=under.top, id=None, el=None, point=(x, y), secret=False, line=""))
         return out
 
     # ---- one place on the screen --------------------------------------------------------
-    def rows(self, it):
+    def rows(self, it, force=False):
         """The controls of a window with their numbers, its plain words as well, as of now."""
-        if self.read and id(it) in self.read.rows:
+        if not force and self.read and id(it) in self.read.rows:
             return self.read.rows[id(it)]
-        getattr(it, "recent", it.read)()
+        (it.read if force else getattr(it, "recent", it.read))()
         rows = [r for r in it.body] + [t for t in it.tabs] if hasattr(it, "tap") else [dict(r, id=i) for i, r in it.rows.items()]
         if self.read:
             self.read.rows[id(it)] = rows
@@ -723,7 +739,12 @@ class Pointat:
                     return Sure(do="pointed")
                 if self.read:
                     self.read.rows, self.read.wins = {}, {}         # that was how it looked when he was asked
-                plan.what, plan.to = [self.now(t, window) for t in plan.what], plan.to and self.now(plan.to, window)
+                try:
+                    plan.what, plan.to = [self.now(t, window) for t in plan.what], plan.to and self.now(plan.to, window)
+                except Trouble:
+                    if plan.what[0].el:
+                        return self.changed()
+                    raise
                 return self.go(plan, window)
         if ask := beneath(text):
             if ask[0] == "copy" and "system" not in self.host.addons:
@@ -738,8 +759,20 @@ class Pointat:
             return Sure(do="pointed") if None not in spans and not idle(cmd.said[cmd.what[0]], self.trail.moved(spans[-1][1] + .9)) else None
         if cmd.act == "copy" and not cmd.noun and window is not None and self.marked(window):
             return None                         # what he marked is what he means, wherever the mouse came to lie
-        plan = self.plan(cmd, self.look(text, window), window.at["window_id"] if window is not None else None)       # none in front: he looks at his desktop
+        got = self.look(text, window)
+        plan = self.plan(cmd, got, window.at["window_id"] if window is not None else None)       # none in front: he looks at his desktop
+        if not plan and got and not got.used and got.late <= LATE and cmd.act in ("open", "put") and not cmd.many:
+            for ref in got.refs:
+                if ref.on and not idle(ref.word, ref.rest) and not fresh(ref.on[3].leaf):
+                    return self.changed()
         return self.go(plan, window) if plan else None
+
+    def changed(self):
+        """Ask again rather than pass a stale target to another way of pressing it."""
+        if self.read:
+            self.read.used = True
+        self.todo = Bag(act="changed")
+        return Sure(do="pointed", act="changed")
 
     def now(self, t, window):
         """The same thing as it is by the time he has answered. Meanwhile it can have moved, and in many windows its number is another one's then."""
@@ -776,12 +809,29 @@ class Pointat:
             self.read.used = True               # typed once more, the same words do not mean the same place
         if plan.act in ("open", "close") and len(plan.what) == 1 and one.id is not None and it is window and not (plan.verb == "open" and (one.role == "File" or self.twice(one, it))):       # a click only marks a file
             row = it.rows.get(one.id)
-            if row and one.role == "TabItem" and not row.get("web") and row in list(getattr(it, "tabs", ())):
-                self.show(one, .3 * (plan.act == "close"))
-                return reflex.Reflex("tab" if plan.act == "open" else "close tab", row, row["label"])
-            elif row:
-                self.show(one, .3)
+            if row:
+                tab = one.role == "TabItem" and not row.get("web") and row in getattr(it, "tabs", ())
+                expected = row["role"], row.get("label")
+                if not one.el:
+                    one.twins = len(self.twins(one, it))
+                self.show(one, 0 if tab and plan.act == "open" else .3)
+                # The outline gives time for another row to take this number.
+                # Re-resolve against a new reading, before the ordinary click
+                # path takes its first snapshot of the intended target.
+                self.rows(it, force=True)
+                try:
+                    one = self.now(one, it)
+                except Trouble:
+                    return self.changed()
+                row = it.rows.get(one.id)
+                if not row or (row["role"], row.get("label")) != expected:
+                    return self.changed()
+                if tab:
+                    if row.get("web") or row not in getattr(it, "tabs", ()):
+                        return self.changed()
+                    return reflex.Reflex("tab" if plan.act == "open" else "close tab", row, row["label"])
                 return reflex.Reflex("click", dict(row, id=one.id), row.get("label") or one.label)
+            return self.changed()               # never pass a missing row number to serve()
         if plan.act == "close" and one.role == "TabItem":
             return None
         self.todo = plan
@@ -856,12 +906,14 @@ class Pointat:
                     stops.append([key, s, s[0], n[0]])
             for key, s, came, went in stops:
                 if key and went > ref.span[0]:          # what it was on before "these" is none of them. One he came to as he began to speak is, or one where he stays for a while after that word
-                    order.setdefault(key, [s, 0.0])[1] += max(0.0, went - (came if came >= first - .4 else ref.span[0] + .15))
+                    # A return trip cannot turn two flybys into one deliberate stop.
+                    stayed = went - (came if came >= first - .4 else ref.span[0] + .15)
+                    if stayed >= STAYS:
+                        order.setdefault(key, s)
             things, done = {}, bool(stops and stops[-1][0]) and now - stops[-1][2] >= RESTS
-            for s, stayed in order.values():
-                if stayed >= STAYS:
-                    for t in self.meant(s, cmd.act, cmd, None)[:1]:
-                        things.setdefault(t.key, t)
+            for s in order.values():
+                for t in self.meant(s, cmd.act, cmd, None)[:1]:
+                    things.setdefault(t.key, t)
             if cmd.n and len(things) >= cmd.n and done or time.perf_counter() > end:
                 break
             L.check()                           # his words are done sooner than his hand
@@ -970,6 +1022,8 @@ class Pointat:
         plan, self.todo = self.todo, None
         if not isinstance(step, Sure) or not plan:
             raise Trouble("only his own words and his own mouse do this")
+        if plan.act == "changed":
+            return "That control changed. Could you point again?"
         if plan.act == "beneath":
             return self.beneath(plan)
         L, one = self.host.terppilot, plan.what[0]
@@ -1053,6 +1107,10 @@ class Pointat:
 
     def put(self, plan, one, it, name):
         to, L = plan.to, self.host.terppilot
+        if one.role != "File" and to.role != "Edit":
+            for t in (one, to):
+                if not t.el and t.id is not None:
+                    t.twins = len(self.twins(t, it))
         self.show(one, .3)
         self.show(to, .25)
         where = f'"{short(to.label)}"' if to.label else "there"
@@ -1069,6 +1127,13 @@ class Pointat:
             to = self.now(to, there)
             L.act(dict(do="set", id=to.id, value=text, **(dict(add=True) if (there.rows.get(to.id) or {}).get("value") else {})), there)
             return f"Put {short(text)} into {where}."
+        # The two outlines leave time for the list to move. Resolve both
+        # controls again before turning the points into a stroke.
+        if it.at["window_id"] != one.top or to.top != one.top:
+            raise Trouble("the window changed before I could drag that")
+        self.rows(it, force=True)
+        one, to = self.now(one, it), self.now(to, it)
+        L.check()
         r = w.RECT()
         c.windll.dwmapi.DwmGetWindowAttribute(w.HWND(one.top), 9, c.byref(r), 16)
         on = lambda p, a, b: min(max(p, a + min(6, (b - a) / 3)), b - min(6, (b - a) / 3))        # beside it still means it, but it has to be taken where it is
@@ -1077,19 +1142,29 @@ class Pointat:
             x0, y0, x1, y1 = t.at
             return [1000 * (on(t.point[0], x0, x1) - r.left) / (r.right - r.left), 1000 * (on(t.point[1], y0, y1) - r.top) / (r.bottom - r.top)]
         self.host.owner("drag").serve({"do": "drag", "from": part(one), "to": part(to)}, it)
-        return f"I dragged {name} to {where}" + ("." if self.lies(one, to, it) else ", but it does not lie there now, so have a look.")
+        there = self.lies(one, to, it)
+        L.check()
+        if there:
+            return f"I dragged {name} to {where}."
+        return f"I tried to drag {name}, but I can't confirm it reached {where}."
 
     def lies(self, one, to, it):
         """Is it where he wanted it? A page often makes it anew when it is dropped, so it is looked for by name."""
         end, name, mid = time.perf_counter() + .8, one.label or one.line, lambda at: ((at[0] + at[2]) / 2, (at[1] + at[3]) / 2)
-        was_in = away(to.at, *mid(one.at)) == 0
+        if not name:
+            return False
         while True:
-            it.read()
-            self.read = None
-            box = (fresh(to.el) if to.el else None) or to
-            for r in self.rows(it):
-                at = mid(box_of(r))
-                if (r.get("label") or "") == name and (away(at * 2, *to.point) < 30 or not was_in and away(box.at, *at) < 8):
+            rows = self.rows(it, force=True)
+            # A point is still a point. A named target must still be there,
+            # and its old coordinates are no evidence once it has moved.
+            try:
+                box = self.now(to, it)
+            except Trouble:
+                return False
+            rows = [r for r in rows if r["role"] == one.role and (r.get("label") or "") == name]
+            if len(rows) == 1:
+                at = mid(box_of(rows[0]))
+                if math.dist(mid(one.at), at) > 3 and away(box.at, *at) < (30 if box.role == "Place" else 8):
                     return True
             if time.perf_counter() > end:
                 return False

@@ -42,9 +42,19 @@ def rules():
     check("AI/ML API is named by its own host, and only that one", [parts.goes(dict(use="api", maker="openai", address=a)) for a in ("https://api.aimlapi.com/v1", "https://api.aimlapi.com.example.test/v1", "https://openrouter.ai/api/v1")]
           == ["AI/ML API (aimlapi.com), and through it to whoever runs the model", "api.aimlapi.com.example.test", "OpenRouter (openrouter.ai), and through it to whoever runs the model"], 0)
     mart = dict(use="api", maker="openai", address="https://api.martllm.com/v1")
+    for dot in ("\u3002", "\uff0e", "\uff61"):
+        domain = "api.martllm.com".replace(".", dot)
+        check("non-ASCII DNS separators keep public services remote", not parts.near(domain) and not parts.beside(domain)
+              and parts.full(domain).startswith("https://") and parts.bare(dict(mart, address="http://" + domain)) == domain, domain)
+        check("a local suffix stays local", parts.near("studio" + dot + "lan") and parts.beside("studio" + dot + "lan"))
     two = parts.leaves({**own, "brain": {**own["brain"], **mart}, "thinker": {**own["thinker"], "use": "claude"}})
     check("MartLLM's address, typed in by hand: who may read it, who else gets it, and that sellers can be unverified", "independent seller who may be able to read it and to Anthropic." in two and "has not verified" in two
           and parts.goes({**mart, "address": "https://api.martllm.com.example.test/v1"}) == "api.martllm.com.example.test" and "MartLLM" not in parts.leaves(own), two)
+    for host in ("API.MARTLLM.COM.", "api\u3002martllm\uff0ecom\uff61"):
+        manual = dict(mart, address=f"https://{host}:443/v1")
+        notice = parts.leaves({**own, "brain": manual})
+        check("equivalent gateway names keep the seller warning: " + host,
+              "independent seller" in notice and "has not verified" in notice, notice)
     example = parts.read(Path(parts.HERE).parent / "setup.example.toml")
     check("the example file changes nothing until somebody edits it", example == own, example)
     for text, says in [('[brain]\nuse="gemini"', "can be claude, chatgpt, api, local"), ('[brains]\nuse="claude"', "no part called [brains]"), ('[brain]\nmodle="x"', "no setting called modle"),

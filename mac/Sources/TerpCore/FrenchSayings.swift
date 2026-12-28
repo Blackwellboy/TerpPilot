@@ -124,6 +124,7 @@ extension Sayings {
         "Remind me in ten minutes to call mom": "Remind me in ten minutes to appeler maman",
         "Remind me every Monday at 6 pm to go to the gym": "Remind me every Monday at 6 pm to aller à la salle de sport",
         "As soon as it says Uploaded, open Calculator": "As soon as it says Terminé, open Calculator",
+        "Add an order for Ada, two brass gears, high priority": "Add an order for Ada, deux engrenages en laiton, priorité haute",
         "Add milk and eggs to my shopping list": "Add lait and œufs to my shopping list",
         "Put in Reminders: pay rent on the first": "Put in Reminders: payer le loyer le premier",
         "Make a note in Notes called ideas that says buy a boat": "Make a note in Notes called Projet that says bateau bleu",
@@ -209,11 +210,17 @@ extension Sayings {
               match.question || !text.contains("?") && !text.contains("？") else { return text }
         // An edited example is the user's own request. Never replace its
         // names or text with the catalogue defaults on a loose match.
-        if let literal = match.literal, line != literal, line != literal.lowercased() {
+        // Recognition often capitalizes only the first word. Preserve edits
+        // to the actual spelling, accents and punctuation of literal text.
+        func matches(_ example: String) -> Bool {
+            line == example || line == example.lowercased() ||
+                line == example.prefix(1) + example.dropFirst().lowercased()
+        }
+        if let literal = match.literal, !matches(literal) {
             // Speech can omit the example's punctuation (Rappelle-moi →
             // Rappelle moi). Don't discard punctuation added by the user.
             let spoken = literal.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: ", ", with: " ")
-            guard line == spoken || line == spoken.lowercased() else { return text }
+            guard matches(spoken) else { return text }
         }
         return match.command
     }

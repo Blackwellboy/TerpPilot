@@ -231,14 +231,25 @@ class HermesAdapter(Adapter):
                 raise ConnectError(_MISSING)
             return home, tuple(argv)
 
+    @staticmethod
+    def _check_workspace(cwd):
+        try:
+            folder = Path(cwd)
+            if folder.is_dir() and str(folder.resolve()) == cwd:
+                return
+        except (OSError, RuntimeError):
+            pass
+        raise ConnectError(_CHANGED)
+
     def _connect(self, cwd, home, expected=None):
         argv = self._argv or launcher()
         if not argv:
             raise ConnectError(_MISSING)
         if expected and (home, tuple(argv)) != expected:
             raise ConnectError("The active Hermes profile or installation changed. Choose the chat again.")
-        if home != self.home() or not Path(cwd).is_dir() or str(Path(cwd).resolve()) != cwd:
+        if home != self.home():
             raise ConnectError(_CHANGED)
+        self._check_workspace(cwd)
         env = dict(os.environ, HERMES_HOME=str(home), PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
         # Start away from the user's project. Only the ACP session works there.
         return self._factory(argv, str(Path(__file__).resolve().parent), env=env)
@@ -248,16 +259,20 @@ class HermesAdapter(Adapter):
             raise ConnectError("Choose the model in Hermes before starting a chat.")
         if not cwd or not Path(cwd).is_absolute() or not text.strip():
             raise ConnectError("I need a working folder and a message for Hermes.")
-        cwd = str(Path(cwd).resolve())
+        # Agents already resolved and displayed the folder before approval.
+        # A second resolution must never replace it with a new junction target.
+        cwd = str(Path(cwd)) if expected_profile is not None else str(Path(cwd).resolve())
         with self._lock:
             cancelled = self._until_forget(cancelled)
             self._check(cancelled)
             home = self.home()
         wire = self._connect(cwd, home, expected_profile)
         try:
+            self._check_workspace(cwd)
             self._check(cancelled)
             result = wire.rpc("session/new", dict(cwd=cwd, mcpServers=[]), timeout=45)
             ident = result.get("sessionId") if isinstance(result, dict) else None
+            self._check_workspace(cwd)
             with self._lock:
                 self._check(cancelled)
                 if home != self.home() or not isinstance(ident, str) or not _ID.fullmatch(ident) or ident in self._chats:
@@ -299,9 +314,11 @@ class HermesAdapter(Adapter):
                 replay.append(dict(role=role, text=""))
             replay[-1]["text"] = (replay[-1]["text"] + content["text"])[:_MAX_TEXT]
 
+        self._check_workspace(c.cwd)
         self._check(cancelled)
         result = wire.rpc("session/load", dict(sessionId=c.id, cwd=c.cwd, mcpServers=[]), timeout=45,
                           update=update if c.clipped and not c.history else None)
+        self._check_workspace(c.cwd)
         with self._lock:
             self._check(cancelled)
             if not isinstance(result, dict) or result.get("sessionId", c.id) != c.id or self._chat(conv) is not c:
@@ -396,6 +413,7 @@ class HermesAdapter(Adapter):
                     turn.answer = (turn.answer + str(chunk.get("text") or ""))[-_MAX_TEXT:]
                 c.revision += 1
         try:
+            self._check_workspace(c.cwd)
             with self._lock:
                 self._check(cancelled)
                 if turn.cancelled or self._chats.get(c.id) is not c:
