@@ -50,6 +50,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 
 ### Fixed
 
+- **Copying a table takes its first row along.** With short headings in capitals, such as ID and QT, the first row was left out without a word and all others moved up by one. And a choice of rows that names none no longer copies all of them.
 - **One question about what happened while TerpPilot was closed.** Let a watched file finish and a planned request come due while it is closed. On opening it again, the last file's follow-up could come in a separate question.
 - **A search helper that starts late shuts down too.** Start offline, reconnect and quit just as the connection comes back. The helper could stay running after you quit.
 - **Long strings of commands are read faster.** Try saying "Turn it up and turn it up and turn it up" with more steps after it.

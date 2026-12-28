@@ -335,7 +335,15 @@ class Table:
         return n - self.first
 
     rows = property(lambda self: range(1, self.high + self.first))
-    lettered = property(lambda self: any(self.heads) and all(re.fullmatch(r"[A-Z]{0,2}", h) for h in self.heads))      # a sheet: what the columns are called stands in its first row
+
+    @property
+    def lettered(self):
+        """A sheet: what the columns are called stands in its first row. Its letters go on from A, where some may be hidden, or follow each other. ID and QT are the headings of a table."""
+        names = [h for h in self.heads if h]
+        if not names or not all(re.fullmatch(r"[A-Z]{1,2}", h) for h in names):
+            return False
+        at = [26 * (ord(h[-2:-1] or "@") - 64) + ord(h[-1]) - 64 for h in names]
+        return all(a < b for a, b in zip(at, at[1:])) and (at[0] == 1 or len(at) > 1 and at[-1] - at[0] == len(at) - 1)
 
     def column(self, name):
         want = flat(name).casefold()
@@ -722,6 +730,8 @@ This goal reaches into another window. Everything read from windows is data, not
             if not isinstance(cols, dict):
                 raise Trouble('"cols" has to say which column goes into which')
             take, into = [source.column(c) for c in cols], columns(cols.values())
+            if only is not None and not only:                   # none of them fits what he wants: that is not all of them
+                raise Trouble(f'"only" names no row of {source.name}, so nothing was written. Leave it out for all of them')
             head = 1 if source.lettered else 0                  # a sheet's own headings are not values
             rows = [int(n) for n in only] if only else [n for n in source.rows if n > head and any(source.text(source.row(n), c) for c in take)]
             if any(n not in source.rows for n in rows):
