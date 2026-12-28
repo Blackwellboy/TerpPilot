@@ -42,6 +42,7 @@ def words():
         said, card = at("http://127.0.0.1:5999/v1"); check("one without a name goes by its port", said.startswith("The model server on port 5999 does not answer") and "check the port" in card["sub"], (said, card))
         said, card = at("http://192.0.2.7:11434/v1"); check("one on another PC is not called this PC's", said.startswith("I cannot reach 192.0.2.7:11434") and "server on that PC" in said and "other PC" in card["sub"], (said, card))
         gone = [CLAUDE]; setup(); check("a sign-in that needs the connection waits for it, any other does not", offline.later("claude", "out", gone) and not offline.later("claude", "missing", gone) and not offline.later("claude", "out", []) and not offline.later("chatgpt", "out", [("x", "y", 1)]))
+        check("a Claude plan check that needs the internet waits for it too, an override does not", offline.later("claude", "metered", gone) and offline.later("claude", "unverified", gone) and not offline.later("claude", "override", gone))
         setup(thinker=dict(use="local", address="http://127.0.0.1:1234/v1")); check("only the one for hard questions is not there: that is said", offline.lacks(s, [parts.where(parts.NOW["thinker"])]) == "LM Studio does not answer, so hard questions have to wait", offline.lacks(s, [parts.where(parts.NOW["thinker"])])); voice = ("ChatGPT", "192.0.2.1", 1); was_, parts.VOICE = parts.VOICE, voice; parts.NOW["voice"]["use"] = "chatgpt"; check("only the live voice is not there: it is not put down to another one", offline.lacks(s, [voice]) == "ChatGPT does not answer, so there is no live voice yet, but you can type", offline.lacks(s, [voice])); parts.VOICE = was_; check("nothing is missing: nothing is said", offline.lacks(s, []) == "")
     finally: parts.NOW = was
 
@@ -82,7 +83,15 @@ def signin():
     was, how_ = accounts.state, ["out"]; accounts.state = lambda who: how_[0]
     try:
         net.off(); sv = server(); s = sv.session; check("signed out and offline: short commands work", s and s.limited and quick(s)[0] == "done"); net.on(); check("online again: the bar offers the sign-in, once", until(lambda: cards()[-1]["fix"] == "claude", 10) and "Sign in" in cards()[-1]["text"] and len(cards()) == 2, cards())
-        r = ask(s, "write a poem"); check("and a request says it too", "Sign in to Claude" in r[1], r); how_[0] = "in"; check("signed in: it goes on by itself", until(lambda: not s.limited, 10) is True and ask(s)[1] == "Fine." and cards()[-1]["fix"] == ""); until(lambda: s.thinker, 10); return s
+        r = ask(s, "write a poem"); check("and a request says it too", "Sign in to Claude" in r[1], r); how_[0] = "in"; check("signed in: it goes on by itself", until(lambda: not s.limited, 10) is True and ask(s)[1] == "Fine." and cards()[-1]["fix"] == ""); until(lambda: s.thinker, 10)
+        w = getattr(s, "warming", None); w and w.join(10); s.close(); plan = ["metered"]; was_plan, accounts.claude_plan = accounts.claude_plan, lambda: plan[0]
+        try:
+            net.off(); setup(brain=dict(use="claude", plan_only=True)); sv = app.Server(port=soak.free(), logs=OUT / "data/calls"); push = sv.push; sv.push = lambda **m: (seen.append(m), push(**m)); sv.ahead(); stop = threading.Timer(5, sv.closed.set); stop.start(); sv.prepare(); stop.cancel(); s = sv.session
+            check("metered Claude plan offline: short commands work", s and s.limited and quick(s)[0] == "done", (bool(s), seen[-2:]))
+            s = s or session(); net.on(); check("online again with metered plan_only: the bar offers Sign in with a Claude plan", until(lambda: cards() and cards()[-1]["fix"] == "claude", 10) and "Claude plan" in cards()[-1]["text"], cards())
+            plan[0] = "override"; s.limited.nudge.set(); check("a local override drops the sign-in button", until(lambda: cards() and cards()[-1]["fix"] == "" and "Claude settings" in cards()[-1]["text"], 10), cards())
+            plan[0] = "in"; s.limited.nudge.set(); check("fixed plan_only sign-in: it joins by itself", until(lambda: not s.limited, 10) is True and ask(s)[1] == "Fine." and cards()[-1]["fix"] == ""); until(lambda: s.thinker, 10); return s
+        finally: accounts.claude_plan = was_plan
     finally: accounts.state = was
 
 

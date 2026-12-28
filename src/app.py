@@ -5711,12 +5711,12 @@ class Server:
                     return self.sign_said(who, "")
                 if now == "in" and (out or code == 0) or now == "unknown" and code == 0:         # one that ChatGPT or Claude refuses still looks like a sign-in, so "in" alone says nothing
                     return self.signed(who)
-                out = out or now in ("out", "key", "missing")
+                out = out or now in ("out", "key", "missing", "metered", "unverified", "override")
                 if self.signing.get(who) is not mine:           # he clicked again meanwhile, and that one is watched by another of these
                     return
                 if code is not None:
                     self.signing[who] = 0
-                    self.sign_said(who, "It was not finished. Click to try again" if code and (now or accounts.required(who)) != "in" or code and not began or now in ("out", "key", "missing") else "")
+                    self.sign_said(who, "It was not finished. Click to try again" if code and (now or accounts.required(who)) != "in" or code and not began or now in ("out", "key", "missing", "metered", "unverified", "override") else "")
                     return self.choices.found and self.choices.look()          # the program itself may be there now
                 for _ in range(15):
                     # If startup just failed, this window now has to notice the sign-in.
