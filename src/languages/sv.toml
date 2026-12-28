@@ -626,6 +626,7 @@ blank = "lucka"
 [sv.cards]
 "Send to Hermes in T3 Code" = "Skicka till Hermes i T3 Code"
 "Send to Hermes Agent" = "Skicka till Hermes Agent"
+"Send to T3 Code" = "Skicka till T3 Code"
 "Start a Hermes thread in T3 Code" = "Starta en tråd med Hermes i T3 Code"
 "Start a chat in Hermes Agent" = "Starta en chatt i Hermes Agent"
 "Stop Hermes in {}" = "Stoppa Hermes i {}"
