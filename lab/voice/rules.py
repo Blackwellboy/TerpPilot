@@ -1204,6 +1204,24 @@ def chatter_before_it_as_a_phrase_of_its_own():         # the voice service alre
     here(s, "Go to home."); time.sleep(.2); text = "Go to home"; hear(s, text); hand(s, text); time.sleep(.3); return one and [g for g, _ in ran][1:] == ["Go to home."] and not s.unsaid()
 def second_hearing(late=0.0, second="Open the calculator and then tell me what 47 times 12 is", first="Open the calculator and then tell me what 40 sounds 12 is."):
     s = fresh(); here(s, first); s.whole(first, s.piece[1], s.epoch); threading.Timer(late, lambda: part(s, second)).start(); a = time.perf_counter(); r = s.second(first); return r, time.perf_counter() - a
+def rename_asks_when_short_or_prefix_word_differs():
+    import pc, shutil, system, tempfile
+    d = Path(tempfile.mkdtemp())
+    try:
+        f = d / "report.pdf"; f.write_text("x"); g = d / "Draft"; g.mkdir()
+        s = object.__new__(system.System); s.files, s.kept, s.home, s.halt, s.every = Fake(dirty=set()), dict(done=[]), None, False, []; s.save = lambda: None
+        def asks(path, order, to):
+            asked = []; s.found = [str(path)]; s.host = Fake(said=order, order=order, approve=lambda what, *a: asked.append(what) and False, terppilot=Fake(past=Fake(add=lambda *a, **k: None)))
+            try: s.do_file(dict(n=1, how="rename", to=to), None)
+            except (pc.Declined, pc.Trouble): pass
+            return bool(asked)
+        return (asks(f, "rename report to plan a", "plan_b") and asks(f, "rename report to plan", "plans")
+                and asks(f, "rename report to a", "b") and asks(g, "rename draft to v2.0", "v2.1")
+                and f.exists() and not (d / "plan_b.pdf").exists()
+                and not asks(f, "rename report to plan a", "plan_a") and (d / "plan_a.pdf").exists())
+    finally:
+        shutil.rmtree(d, True)
+
 def misheard_words_are_put_right():
     r, took = second_hearing(); late, _ = second_hearing(.3); never, waited = second_hearing(2); same, _ = second_hearing(second="Open the calculator and then tell me what 40 sounds twelve is")
     return r == late == "Open the calculator and then tell me what 47 times 12 is" and took < .1 and never is None and waited < .7 and same is None
@@ -2414,24 +2432,6 @@ def a_project_yes_is_for_one_waiting_question():
 def a_project_reply_waits_for_a_clear_yes():
     return project_reply("No.") and project_reply("Stop.")
 
-def rename_asks_when_short_or_prefix_word_differs():
-    import pc, shutil, system, tempfile
-    d = Path(tempfile.mkdtemp())
-    try:
-        f = d / "report.pdf"; f.write_text("x"); g = d / "Draft"; g.mkdir()
-        s = object.__new__(system.System); s.files, s.kept, s.home, s.halt, s.every = Fake(dirty=set()), dict(done=[]), None, False, []; s.save = lambda: None
-        def asks(path, order, to):
-            asked = []; s.found = [str(path)]; s.host = Fake(said=order, order=order, approve=lambda what, *a: asked.append(what) and False, terppilot=Fake(past=Fake(add=lambda *a, **k: None)))
-            try: s.do_file(dict(n=1, how="rename", to=to), None)
-            except (pc.Declined, pc.Trouble): pass
-            return bool(asked)
-        return (asks(f, "rename report to plan a", "plan_b") and asks(f, "rename report to plan", "plans")
-                and asks(f, "rename report to a", "b") and asks(g, "rename draft to v2.0", "v2.1")
-                and f.exists() and not (d / "plan_b.pdf").exists()
-                and not asks(f, "rename report to plan a", "plan_a") and (d / "plan_a.pdf").exists())
-    finally:
-        shutil.rmtree(d, True)
-
 bad = 0
 came = {}
 CALLS = (swallowed_answer_is_told_again, heard_answer_is_not_told_again, question_after_an_order_is_what_runs, words_after_a_pause_do_not_run_the_first_ones_again, order_is_pressed_once_with_the_real_planner, cancel_reaches_the_real_planner, new_order_ends_the_old_one, cancel_and_the_new_order_in_two_breaths, order_without_a_cancel_waits_its_turn)
@@ -2442,6 +2442,7 @@ TESTS += (only_the_current_request_names_the_attachment, replace_only_the_file_h
 TESTS += (a_close_follows_only_his_verified_opening, closing_many_windows_asks_once_with_all_of_them, one_yes_for_a_key_pressed_often_covers_only_the_same_question, a_resting_mouse_asks_before_a_risky_button,)
 TESTS += (shift_does_not_change_what_a_key_presses, enter_in_a_search_box_asks_in_no_language, keys_ask_under_any_name, a_click_counts_for_its_own_card,)
 TESTS += (voice_new_documents_need_a_new_yes,)
+TESTS += (rename_asks_when_short_or_prefix_word_differs,)
 TESTS += (longer_words_replace_a_possible_stop, only_the_latest_stop_timer_counts)
 TESTS += (a_replacement_during_playback_check_retires_stop, a_replacement_during_speaker_check_retires_yes)
 assert HALF in ("", "paint", "talk", "talk1", "talk2"), HALF
@@ -2464,7 +2465,6 @@ TESTS += (a_spent_command_can_be_spoken_again,)
 TESTS += (live_feedback_is_not_a_job, live_feedback_without_a_local_preview, offline_steering_does_not_widen_consent, new_command_takes_the_hands)
 TESTS += (steering_replay_keeps_only_the_new_command, a_final_hint_belongs_only_to_the_task_that_heard_it)
 TESTS += (switch_during_a_slow_answer, live_switches_and_side_commands)
-TESTS += (rename_asks_when_short_or_prefix_word_differs,)
 TESTS = [f for f in TESTS if not HALF or ("Paint" in f.__code__.co_names) == (HALF == "paint")]
 TESTS = TESTS[int(HALF[-1]) - 1::2] if HALF[-1:].isdigit() else TESTS         # talk1 and talk2: every other one of them, because all of them together take longer than one test may
 if __name__ == "__main__":
