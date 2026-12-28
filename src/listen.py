@@ -535,6 +535,7 @@ More: jump in the video, read on or from a part.'''
         self.flows = False                       # does the sound come in right now
         self.known, self.fetching, self.halted, self.refused = {}, None, False, 0.0     # refused: until when YouTube wants no more questions
         self.book, self.reading, self.turn = None, False, 0
+        self.selection_failed = False
         self.until, self.cut, self.ends = None, False, 0       # where to stop, if not at the end of the page; is the place known already; where the part ends that is being said
         self.voice, self.heard_at, self.loud = "", 0.0, 0.0     # of the part being read: the words so far, when the last one came, when the sound began
         self.request, self.upto = set(), 0.0            # the words that started the reading, and up to when his words are dealt with
@@ -956,6 +957,7 @@ More: jump in the video, read on or from a part.'''
         self.until, self.cut = end, False
         self.request, self.asked, self.upto, self.voice = words.clean(self.host.said), time.monotonic(), self.host.s.wrote, ""
         self.book, self.reading, self.turn = book, True, self.turn + 1
+        self.selection_failed = False
         threading.Thread(target=self.aloud, args=(book, self.turn), daemon=True).start()
 
     def aloud(self, book, turn):
@@ -1097,9 +1099,14 @@ More: jump in the video, read on or from a part.'''
         """Which text, from which sentence on, and where to stop: what he marked, what is at his cursor, or a paragraph or sentence of what it read last."""
         book = self.book
         if source == "marked":
+            # Keep the bookmark for "continue reading". Until a reading starts,
+            # "read that again" must not replay a different selection.
+            self.selection_failed = True
             book = self.plain("what you marked", self.marked(window), window)
             return book, 0, len(book.rows)
         if way in readalong.WAYS and book and (going or way.startswith("again") or (not way.startswith("this") or not book.piecemeal and time.monotonic() - book.when < readalong.SOON) and self.stays(book, window)):
+            if self.selection_failed and way in ("again", "again paragraph", "last sentence"):
+                raise Trouble("I could not read the selection. Select the text again, or say continue reading for the earlier text.")
             spot = readalong.goto(book, way, going)
             if not spot:
                 raise Trouble("that was the last one" if way.startswith("next") else "there is nothing before that")
@@ -1118,9 +1125,10 @@ More: jump in the video, read on or from a part.'''
             if this >= len(book.rows):
                 raise Trouble("the cursor is at the end, so there is nothing after it")
             return book, this, None
-        blank = letters < 0 or this >= len(book.rows)
-        book.at = book.last = last if way == "last sentence" or blank else this
-        spot = readalong.goto(book, way)
+        out = letters < 0 or this >= len(book.rows) or letters and this > last and this in book.starts          # in no sentence: on an empty line, or behind the last one of a paragraph and a space
+        book.at = book.last = last if way == "last sentence" or out else this
+        between = out and (letters < 1 or way.endswith("sentence")) and way.startswith(("next", "previous"))
+        spot = readalong.beside(book, way, this) if between else readalong.goto(book, way)
         if not spot:
             raise Trouble("there is nothing after the cursor" if way.startswith("next") else "there is nothing before the cursor")
         return book, *spot

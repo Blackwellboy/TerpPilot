@@ -25,7 +25,7 @@ from pilot import CAPTION, Private
 
 AFTER, STEADY, LOOKS = (15, 30, 60), 2, .25        # seconds of quiet before a long job says how far it is: the first time, the second and the last; how old its last step has to be, or the result would have to wait for these words; how often that is looked at
 KEEPS = 180                 # seconds in which "go on" means what he cut off
-NOW = r"(?: (?:right now|now|please|thanks|thank you|terp ?pilot|terp|again|for me|exactly|bro|man))*"
+NOW = r"(?: (?:right now|(?<! just )now|please|thanks|thank you|terp ?pilot|terp|again|for me|exactly|bro|man))*"
 AGAIN = re.compile(r"(?:say|repeat) (?:that|it) (?:again|once more|one more time)|repeat (?:that|yourself|what you (?:just )?said|(?:the|your) (?:last )?(?:answer|sentence|question))|say again|come again|pardon(?: me)?|"
                    r"what (?:did you|was it you) (?:just )?(?:say|said)(?: again| just now)?|what was that(?: again)?|i (?:didn't|did not|couldn't) (?:quite )?(?:catch|hear) (?:that|you|it|what you said)|"
                    r"read (?:me )?(?:the|your) last (?:answer|message)(?: again)?")

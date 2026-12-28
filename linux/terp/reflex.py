@@ -78,7 +78,7 @@ _LOOSE = [(re.compile(p), says) for p, says in (
     (rf"(?:go|slide|move (?:the |this )?(?:page|screen))(?: (?:a (?:little|bit|little bit) )?(?:further|farther))? (?:down|lower){_AMOUNT}|(?:a (?:little|bit|little bit) )?(?:further|farther|lower) down", "scroll down"),
     (rf"(?:go|slide|move (?:the |this )?(?:page|screen))(?: back)? (?:up|higher){_AMOUNT}|(?:a (?:little|bit|little bit) )?(?:further|farther|higher) up", "scroll up"),
     (r"(?:give|do|hit)(?: (?:it|this|that|the page))?(?: a)?(?: quick)?(?: page)? (?:refresh|reload)", "refresh"),
-    (r"(?:hit|press) pause|put (?:it|this|that|the (?:music|song|video|movie)) on pause|pause (?:it|this|that|the (?:music|song|video|movie))(?: (?:for|just) (?:a|one) (?:sec|second|minute|min|moment|bit))|"
+    (r"(?:hit|press) pause|put (?:it|this|that|the (?:music|song|video|movie)) on pause|pause (?:it|this|that|the (?:music|song|video|movie))(?: (?:for|just) (?:(?:a|one) (?:sec|second|moment|bit)|a (?:minute|min))| just one (?:minute|min))|"
      r"stop playing(?: (?:it|this|that|the (?:music|song|video)))?|(?:stop|kill|cut) (?:the|this|that|my) (?:music|song|track|podcast)", "pause"),
     (r"(?:keep|continue|carry on|go on) playing(?: (?:it|this|that|the (?:music|song|video)))?|continue (?:the|this|that|my) (?:music|song|track|podcast|video|movie|episode)", "resume"))]
 
@@ -294,36 +294,40 @@ def says(r: Row, want: str) -> bool:
 
 # ---- windows side by side ----
 
-_SIDE = r"(?:(?:to|on|in|at) )?(?:the )?(left|right)(?:(?: |-)(?:hand )?(?:side|half))?(?: (?:of (?:the|my) screen))?(?: (third|two thirds))?(?: of (?:the|my) screen)?"
+_SIDE = r"(?:(?:to|on|in|at) )?(?:the )?(left|right)(?:(?: |-)(?:hand )?(?:side|(half)))?(?: (?:of (?:the|my) screen))?(?: (third|two thirds))?(?: of (?:the|my) screen)?"
 _TWO = re.compile(rf"(?:(?:put|move|place|snap|tile|show|have|i want) )?(.+?) {_SIDE}(?: and)?(?: then)?(?: (?:put|move|place|snap))? (.+?) {_SIDE}")
 _SINGLE = re.compile(rf"(?:put|move|place|snap|tile|dock) (.+?) {_SIDE}")
 _BESIDE = re.compile(r"(?:(?:put|show|place|tile|open|have) )?(.+?) (?:and|next to|beside) (.+?)(?: (?:side by side|next to each other|beside each other))|split (?:the |my )?screen (?:between|with) (.+?) and (.+)")
 _CORNER = re.compile(r"(?:put|move|place|snap|tile|dock) (.+?) (?:(?:to|on|in|at) )?(?:the )?((?:top|bottom|upper|lower) (?:left|right)|(?:top|bottom) half|middle third|cent(?:er|re)|middle)(?: corner)?(?: of (?:the|my) screen)?")
 _CENTER = re.compile(r"cent(?:er|re) (.+)")
 _OTHER = re.compile(r"(?:move|send|put|throw|bring|drag) (.+?) (?:over )?(?:to|on|onto) (?:the |my )?(?:other|second|next) (?:screen|monitor|display)")
-_BIG = re.compile(r"(maximi[sz]e|minimi[sz]e|un ?maximi[sz]e|full ?screen) (?:the |my )?(.+?)(?: (?:window|app))?")
+_BIG = re.compile(r"(maximi[sz]e|minimi[sz]e|un ?maximi[sz]e|full ?screen) (.+)")
 _SNAP = re.compile(r"(?:snap|tile|dock)(?: (?:it|this|that|the window|this window))?(?: to)?(?: the)? (left|right)|(left|right) half")
 _ITSELF = frozenset(("it", "this", "that", "this window", "that window", "window", "the window", "this one", "that one", "everything", "all", "current window", "this app"))
 
 
 def _name(s: str) -> str:
-    return re.sub(r"^(?:the|my) |(?: (?:window|app))$", "", s)
+    if s in ("the current app", "my current app"):
+        return "this app"                             # bare "Current" and "Current app" can still name the app
+    s = re.sub(r"^(?:the|my) ", "", s)
+    return s if s in _ITSELF else re.sub(r" (?:window|app)$", "", s)        # "the current window" is no app called Current
 
 
 def _arrange(said: str) -> list[dict] | None:
-    def spot(name: str, side: str, size: str | None, other: str | None = None) -> dict:
+    def spot(name: str, side: str, size: str | None, half: str | None = None, other: str | None = None) -> dict:
         name = _name(name)
-        return dict(name="" if name in _ITSELF else name, way=f"{side} {size or dict([('third', 'two thirds'), ('two thirds', 'third')]).get(other or '', 'half')}")
+        rest = {"third": "half" if half else "two thirds", "two thirds": "third"}.get(other or "", "half")        # what the other one leaves. A half that was said stays one, if there is room
+        return dict(name="" if name in _ITSELF else name, way=f"{side} {size or rest}")
     if len(said) > 100:
         return None
     if m := _BESIDE.fullmatch(said):
         return [spot(m[1] or m[3], "left", None), spot(m[2] or m[4], "right", None)]
-    if (m := _TWO.fullmatch(said)) and m[2] != m[5]:
-        return [spot(m[1], m[2], m[3], m[6]), spot(m[4], m[5], m[6], m[3])]
+    if (m := _TWO.fullmatch(said)) and m[2] != m[6]:
+        return [spot(m[1], m[2], m[4], m[3], m[8]), spot(m[5], m[6], m[8], m[7], m[4])]
     # "Move it to the right" may be about a shape in a drawing.
     aim = lambda a: a not in _ITSELF and not a.startswith("the ") or "window" in a or a.endswith(" app")
     if (m := _SINGLE.fullmatch(said)) and (aim(m[1]) or re.search(r"\b(?:half|thirds?|side|screen)\b", said)):
-        return [spot(m[1], m[2], m[3])]
+        return [spot(m[1], m[2], m[4])]
     if (m := _CORNER.fullmatch(said)) and aim(m[1]) or m and "screen" in said:
         way = {"center": "center", "centre": "center", "middle": "center"}.get(m[2], m[2].replace("upper", "top").replace("lower", "bottom"))
         return [dict(name="" if _name(m[1]) in _ITSELF else _name(m[1]), way=way)]
@@ -331,8 +335,13 @@ def _arrange(said: str) -> list[dict] | None:
         return [dict(name="" if _name(m[1]) in _ITSELF else _name(m[1]), way="center")]
     if m := _OTHER.fullmatch(said):
         return [dict(name="" if _name(m[1]) in _ITSELF else _name(m[1]), way="other screen")]
-    if (m := _BIG.fullmatch(said)) and _name(m[2]) not in _ITSELF:
-        return [dict(name=_name(m[2]), way="maximize" if m[1].startswith("max") else "minimize" if m[1].startswith("min") else "restore" if m[1].startswith("un") else "full screen")]
+    if m := _BIG.fullmatch(said):
+        name = _name(m[2])
+        if name in ("current window", "this app"):
+            name = ""
+        elif name in _ITSELF:
+            return None
+        return [dict(name=name, way="maximize" if m[1].startswith("max") else "minimize" if m[1].startswith("min") else "restore" if m[1].startswith("un") else "full screen")]
     return None
 
 
@@ -454,6 +463,7 @@ _SPELLED = re.compile(r"(?i)^\W*(?:(?:hey|terp|can you|could you|please|just|now
 _NO_SEARCH = re.compile(r"(?:(?:on|in|up|the|for) )*(?:it|this|that|these|those|him|her|them|one|something|anything|stuff|things?|up|on|here|bar|box|field|web|internet|(?:this|that|these|those) \w+)?(?: (?:up|on|here|else))*")
 _HUMS = re.compile(r"(?<![\w'’])(?:[Uu]m+|[Uu]h+m*|[Ee]rm+|[Hh]mm+)(?![\w'’])\s*")
 _QUOTED = re.compile(r"[\"“”]([^\"“”]+)[\"“”]")
+_CLIPPED = re.compile(r"(?i)['‘](?:\d\ds?|n|til|cause|em|twas|tis|round|bout)\b")         # an apostrophe, no quotation mark: '80s music, the class of '84, rock 'n roll
 _STAND = "quotedwords"
 _ENTERED = re.compile(r" and (?:hit|press) (?:enter|return)$")
 
@@ -514,11 +524,25 @@ def parts(text: str) -> list[str]:
     if (other := _foreign_parts(text)):
         return other
     out, at, hunting = [], 0, bool(_HUNT.match(said))
-    quoted = [m.span() for m in _QUOTED.finditer(text)]     # what stands in quotation marks is not taken apart
+    quoted = [m.span() for m in _QUOTED.finditer(text)]
+    # In "'80s music and open the kids' page" those are two apostrophes.
+    # A title like "'80s and play the next song'" ends at a query boundary.
+    sought = []
+    for literal in _SEARCH_LITERAL.finditer(text):
+        if _CLIPPED.match(literal[0]):
+            tail = text[literal.end():]
+            if not (re.fullmatch(r"[.!?,;\s]*", tail) or _THEN.match(tail) or _SENTENCE.match(tail)
+                    or re.match(rf"(?i)\s+on (?:{_WHERE})\b", tail)):
+                continue
+        sought.append(literal.span())
     # "Open Discord. Click general." The first has to be a command: "my sister moves on Monday. Write her a card" is one request.
     ends = list(_SENTENCE.finditer(text)) if _FIRM.match(said) else []
     for m in sorted([*_THEN.finditer(text), *ends], key=lambda m: m.start()):
-        if m.start() <= at or any(a < m.start() < b for a, b in quoted) or hunting and not out and m[1].lower() not in _AFTER_SEARCH:
+        if m.start() <= at or any(a < m.start() < b for a, b in (sought if hunting else quoted)):
+            continue
+        # "Search for give and take examples": a bare "and" can belong to what is looked for, "and also mute it" not. In the first search "then" can, too, unless that ended with a quotation mark
+        bare, ended = re.fullmatch(r"(?i)[\s,]*and\s+", m[0]) and m.end() == m.start(1), any(m.start() == b for _, b in sought)
+        if hunting and m[1].lower() not in _AFTER_SEARCH and (bare and not ended if out else bare or not ended):
             continue
         out.append(text[at:m.start()])
         at = m.end()
@@ -554,7 +578,8 @@ _POL = r"(?:(?:please|hey|ok|okay|and|also|terp),? )*"
 _TAIL = r"(?:,? (?:again|any ?more|ever|please|from now on|thanks|thank you))*[.!]*"
 _KEEPS = re.compile(rf"(?i)^{_POL}(?:remember|keep in mind|don['’]t forget|make a note|(?:when|whenever|every time|if) i say)\b")
 _NOTE = re.compile(rf"(?i){_POL}(?:remember|keep in mind|don['’]t forget|make a note|note)(?: that|:|,)? (?!to\b|me\b|when\b|how\b|what\b|where\b|who\b|why\b|this\b|it\b|the time\b)(.+?)[.!]*")
-_JOT = re.compile(rf"(?i){_POL}(?:take a note|make a note|note to self|note)(?: that|:|,) *(.+?)[.!]*")
+_JOT = re.compile(rf"(?i){_POL}(?:take a note|make a note|note to self|note)(?: that[,:]? |:|,) *(.+?)[.!]*")
+_AS_IT_IS = re.compile(r"[a-zµμ]+[A-Z]|[cdkmnµμ][mgl]\b")      # pH, kW, iPhone, mm: a capital in front would make another word or unit of it
 # "Forget it" ends something, "forget the milk" is anything, and an alarm is no note. Which note is meant, services/notes.py finds, and says if there is none.
 _DROP = re.compile(rf"(?i){_POL}(?:forget|stop remembering|don['’]t remember) (?:that(?= (?:i|i['’]\w+|my|we|our|he|she|they|his|her|their|it|the|there)\b| \w+ (?:is|are|was|has|likes|lives|works|wants)\b)|the (?:note|fact) (?:that|about)|what (?:i|you) (?:said|told you|know) about) (?!(?:one|bit|part|last|thing|timer|alarm|reminder)\b)(.+?)(?: any ?more)?[.!]*")
 _PHRASE = re.compile(rf"(?i){_POL}(?:when|whenever|every time|if) i say [\"“'‘]?([^,\"”“:]{{2,40}}?)[\"”'’]?[,:][\"”]? *(?:then |please |you should |i want you to |do this:? )*(.+?)[.!]*")
@@ -592,6 +617,10 @@ def _privacy(t: str) -> dict | None:
     return None
 
 
+def _capital(note: str) -> str:
+    return note if _AS_IT_IS.match(note) else note[0].upper() + note[1:]
+
+
 def kept(text: str) -> Step | None:
     """"Remember that ..." and "when I say ..., do ...": these have a fixed shape, so they need no model. Only for finished sentences."""
     t = text.strip()
@@ -606,9 +635,9 @@ def kept(text: str) -> Step | None:
         goals = [g for g in (x.strip() for x in _BETWEEN.split(m[2])) if g]
         return Step(do="routine", name=name, goals=goals) if goals else None
     if "?" not in t and len(_pieces(t)) == 1 and (m := _DROP.fullmatch(t)) and not _TRAILS.search(t) and len(clean(m[1])) > 2 and not re.match(r"(?:(?:i|we) (?:just |ever )?(?:said|asked|told|mentioned|wrote|did|talked)|(?:it|this) (?:ever )?happened)\b", clean(m[1])):
-        return Step(do="forget", note=m[1][0].upper() + m[1][1:])
-    if "?" not in t and len(_pieces(t)) == 1 and (m := _JOT.fullmatch(t) or _NOTE.fullmatch(t)) and not _TRAILS.search(t) and len(clean(m[1])) > 2 and clean(m[1]) not in ("this", "that", "these", "those", "him", "her", "them", "forget"):
-        return Step(do="remember", note=m[1][0].upper() + m[1][1:])
+        return Step(do="forget", note=_capital(m[1]))
+    if "?" not in t and len(_pieces(t)) == 1 and (m := _JOT.fullmatch(t) or _NOTE.fullmatch(t)) and not _TRAILS.search(t) and len(clean(m[1])) > 2 and clean(m[1]) not in ("this", "that", "that's", "that'll", "that'd", "these", "those", "him", "her", "them", "forget"):
+        return Step(do="remember", note=_capital(m[1]))
     return None
 
 
@@ -822,10 +851,13 @@ _LEFT = re.compile(r"how (?:long|much time|much)(?: longer)?(?: is| do i have| h
 
 
 def _timer(said: str, text: str, now: dt.datetime, full: bool) -> dict | None:
+    # plain() turns both ".5 minutes" and "-5 minutes" into "5 minutes".
+    if re.search(rf"(?<!\w)(?:[-−–—]\s*|[.,])\d+[- ]+{when.UNIT}\b", text, re.I):
+        return None
     spell = lambda what: ("to " + words.original(what[3:], text)) if what.startswith("to ") else words.original(what, text)
     if m := _SNOOZE.fullmatch(said):
         n = when.seconds(m[1]) if m[1] else 600
-        return dict(do="timer", snooze=round(n / 60)) if n and n >= 60 else None
+        return dict(do="timer", snooze=n / 60 if n % 60 else round(n / 60)) if n and n >= 60 else None
     if _LEFT.fullmatch(said):
         return dict(do="timer", list=True)
     if (m := _CANCEL.fullmatch(said)) and not JOINED.search(said):
@@ -1095,9 +1127,27 @@ def site_search(text: str) -> tuple[str, str] | None:
     return _SITE_HOSTS[site], words.original(term, text) if term and not quoted else ""
 
 
+_PRIVATE_TAIL = re.compile(
+    rf"(?i)(?:\s+on (?:{_WHERE})\b)?(?:[\s,.;!?]*\b(?:and then|and|then)\b,?\s+|[,.;!?]+\s+)"
+    r"(?:(?:can you|could you|please|also|just|now) )*(?:note|remember|forget|cancel|snooze|make a note)\b")
+
+
+def _private_after_search(text: str) -> bool:
+    """Never send a separate note or timer request as part of a quoted search."""
+    if _WHOLE.match(text) or _KEEPS.match(text.strip()):
+        return False
+    for literal in _SEARCH_LITERAL.finditer(text):
+        if _PRIVATE_TAIL.match(text, literal.end()):
+            before = _SEARCH_LITERAL.sub(f" {_STAND} ", text[:literal.start()]) + _STAND
+            clauses = re.split(r"(?i)\b(?:and|then)\b,?\s+|[.!;]\s+", before)
+            if any(_HUNT.match(plain(clause)) for clause in clauses):
+                return True
+    return False
+
+
 def local_search(text: str) -> bool:
     """Carry the shortcut's destination constraint through model fallback."""
-    if site_search(text):
+    if site_search(text) or _private_after_search(text):
         return True
     masked = _SEARCH_LITERAL.sub(f" {_STAND} ", text)
     said = plain(masked)
@@ -1220,8 +1270,16 @@ def _find(text: str, at: _Look, full: bool = False) -> list[dict] | None:
             return [step]
     if got := _timer(said, text, ctx.get("now") or dt.datetime.now(), full):
         return [got]
-    if (a := _arrange(said)) and all(at.there if not s["name"] else at.has(s["name"]) or at.runs(s["name"]) for s in a) and len({s["name"] for s in a}) == len(a):
-        if len(a) == 1 and not a[0]["name"] and a[0]["way"] in ("left half", "right half", "other screen"):
+    a = _arrange(said)
+    if a and any(not s["name"] for s in a) and _SEARCH_LITERAL.search(text):
+        # Keep "Current" in 'the "Current" app' a name even after plain() strips quotes.
+        masked = _arrange(plain(_SEARCH_LITERAL.sub(f" {_STAND} ", text))) or []
+        if [not s["name"] for s in a] != [not s["name"] for s in masked]:
+            if [clean(q[0][1:-1]) for q in _SEARCH_LITERAL.finditer(text)] != ["current"] or not any(s["name"] == _STAND for s in masked):
+                return None
+            a = [dict(s, name="current") if s["name"] == _STAND else s for s in masked]
+    if a and all(at.there if not s["name"] else at.has(s["name"]) or at.runs(s["name"]) for s in a) and len({s["name"] for s in a}) == len(a):
+        if len(a) == 1 and not a[0]["name"] and a[0]["way"] in ("left half", "right half", "other screen", "maximize", "minimize", "restore", "full screen"):
             return [_pc(a[0]["way"])]
         return [dict(do="arrange", windows=a)]
     if (m := _HOW.fullmatch(said)) and at.screen is not None and (path := menu_command(m[1] or m[2] or m[3], at.menu())):
@@ -1257,7 +1315,7 @@ def _find(text: str, at: _Look, full: bool = False) -> list[dict] | None:
     if at.there and rolls(text):
         return [dict(do="roll", way="up" if re.search(r"\bup\b", said) else "down", slow="slow" in said)]
     if m := _MANY.fullmatch(said):
-        step = _fixed(m[1])
+        step = None if re.match(r"play .*(?:song|track)$", m[1]) else _fixed(m[1])        # "play the next song twice": that one, two times. "Skip twice" is two songs on
         if step and (step["do"] == "scroll" and step["way"] in ("up", "down") and at.there or "page" not in m[2] and (act := step.get("act") or step.get("keys")) in ("louder", "quieter", "next", "previous", "brighter", "darker", "ctrl+plus", "ctrl+minus", "back") and (act not in _IN_BROWSER or at.browser)):
             return [step] * _TIMES[m[2]]
     if m := _UNDO_N.fullmatch(said):
@@ -1544,7 +1602,7 @@ def match(text: str, screen=None, desktop=None, context: dict | None = None) -> 
     text = " ".join((text or "").split())
     if not text or len(text) > 1000 or re.fullmatch(r"[\"“][^\"“”]*[\"”]\W*", text):
         return None
-    if launch_question(text):
+    if launch_question(text) or _private_after_search(text):
         return None
     if (phrase := words.mentioned(text)) and shortcut_mention(phrase, ctx.get("choice", 0), ctx.get("routines") or ()):
         return None

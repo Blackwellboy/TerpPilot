@@ -2,6 +2,30 @@
 
 Every release, the newest first. To get it, say "update yourself", or close TerpPilot and run `update.cmd` (before 0.5.0 only that): your settings and history stay. `.venv\Scripts\python src\doctor.py --report` says which one you have.
 
+### Fixed in the next preview (unreleased)
+
+- **Linux: snoozing for 90 seconds is 90 seconds,** not two minutes. And "a kitchen timer for five minutes called Pasta" is called Pasta.
+- **Linux: "the current window" is the one in front,** also when you have an app called Current. And "on the left half" is a half, whatever the other window gets.
+- **Linux: a note keeps its first word.** "Note Thatcham is our next stop" was kept as "Cham is our next stop", and pH and kW became PH and KW.
+- **Two files with the same name no longer replace each other.** You asked to move a scan.pdf from Downloads and one from the desktop into the same folder, and the second could put the first in the Recycle Bin. Now nothing is moved, and it tells you why.
+- **Tidying a folder includes online-only OneDrive files.** The confirmation count and move now use the same list. Undo checks that the file is still the one that moved.
+- **Long notes keep their ending.** The panel and the planner accept notes up to 4,000 characters and refuse longer ones. Removing a note leaves the others intact, even if two have the same text.
+- **"Choose print" in an open menu is Print, and not Print Preview.** Many programs underline a letter of each entry. If that letter was not the first one, TerpPilot did not know the entry by its name and could take one that begins the same. What deletes or sends still asks you first.
+- **"The field below Words to watch for" is looked for under that whole name.** If there was also a field called just "Words", a model that gets no picture was told the field below that one. The same with names such as "Save and close".
+- **"Play" goes on with the videos you paused, and with no other.** If you had paused two and one of them did not start again, the video in front of you started as well. Now it stays as it is, and you are told.
+- **"Read the previous paragraph" reads the one right before your cursor.** On an empty line, where the cursor is after you press Enter, it left that one out and read the one before it. Behind a space at the end of a paragraph, "read this paragraph" read the next one. On a web page, "read the next level 2 section" now takes one of level 2.
+- **Smaller points stay under their number.** Dictate a list with sub points where "1. " stands already, for example in Obsidian or on GitHub. The sub points became a list of their own between the numbers.
+- **An add-on made of words gets all of what you set for it.** A list or a text of more than 200 letters was cut off, often in the middle of a word, and nothing told you.
+- **"Am I free at the weekend?" leaves out what you marked as free.** It could say "Nothing at all on Saturday" and then name something on Saturday, because that entry is marked as free. "What do I have at the weekend?" still tells you everything.
+- **"What did you say just now?" and "What did you do just now?" are answered at once.** They went to the model, while "What did you just say?" did not. Now you hear the last answer again, or what it did, without a model.
+- **"Redo only step three" does only step three.** If a routine had stopped at that step, the steps after it ran as well. Now they wait until you say "go on".
+- **Linux: "Plan A" finds Plan A,** also when there is a Plan, and "the Dock folder" is Dock, not a newer Dock.v2 beside it.
+- **Linux: "17 - 4 = 13" is read out as a sum,** not as "17, 4 equals 13". And "the closing date is 07/11" is a date, not "07 out of 11".
+- **Linux: what you search for is not cut in two** when you put it in single quotation marks, as in 'keep calm and scroll down', or when the search comes second, as in "refresh, then search for give and take examples".
+- **Linux: "play the next song twice" no longer skips a song.** It went on by two. Your AI model takes that now. "Skip twice" still goes on by two.
+- **Linux keeps follow-up instructions out of quoted searches.** If you ask to search for "tea" and then save a note, the shortcut leaves the mixed request for the planner. Your configured model can still receive the request.
+- **Linux can pause speech on a loud, misheard “stop”.** In English, short sounds like “snap” can quiet the speaker while it talks. They do not cancel your job. Say “stop” to cancel.
+
 ## 0.5.0
 
 The biggest step so far. It understands what you point at, speaks five more languages at once, works in Firefox and in your terminals, puts captions on whatever plays, and tells you more often what it saw instead of what it hoped. There are also scores for ten small local models under 7B in [docs/MODELS.md](docs/MODELS.md): none is ready to plan alone yet.

@@ -143,7 +143,7 @@ VIDEO = [("skip ahead 30 seconds", "film 30"), ("go back a minute", "film -60"),
 TIMERS = [("Set a timer for 8 seconds for the pasta.", "timer 8 pasta"), ("Set a ten minute timer.", "timer 600"), ("set a 10-minute timer for the chicken", "timer 600 chicken"), ("start a pasta timer for ten minutes", "timer 600 pasta"), ("timer for half an hour", "timer 1800"), ("set a timer for an hour and a half", "timer 5400"),
           ("set a timer for 1 minute and 30 seconds", "timer 90"), ("remind me in ten minutes to call Mom", "timer 600 to call Mom"), ("remind me to check the oven in 5 minutes", "timer 300 to check the oven"), ("Can you set a timer for a minute?", "timer 60"), ("5 minute timer", "timer 300"), ("set a timer for two and a half hours", "timer 9000"),
           ("remind me in an hour about the laundry", "timer 3600 laundry"), ("remind me in an hour and a half to stretch", "timer 5400 to stretch"), ("set a timer for five no wait ten minutes", "timer 600"), ("cancel the timer", "timer timer"), ("cancel the pasta timer", "timer pasta timer"), ("cancel the kitchen alarm", "timer kitchen alarm"), ("stop my alarm", "timer alarm"),
-          ("cancel my 7 am alarm", "timer 7 am alarm"), ("cancel my 7am alarm", "timer 7am alarm"), ("cancel my alarm for 1", "timer 1 alarm"), ("cancel the one reminder", "timer one reminder"), ("turn off the alarm for 7:30", "timer 7:30 alarm"), ("cancel the ten minute timer", "timer ten minute timer"), ("cancel my morning alarm", "timer morning alarm"), ("cancel the last timer", "timer timer"), ("cancel all alarms", "timer all alarms"), ("how long is left on the timer?", "timer True"), ("snooze", "timer 10"), ("snooze for five minutes", "timer 5"), ("in twenty minutes remind me to take the pizza out", "timer 1200 to take the pizza out")]
+          ("cancel my 7 am alarm", "timer 7 am alarm"), ("cancel my 7am alarm", "timer 7am alarm"), ("cancel my alarm for 1", "timer 1 alarm"), ("cancel the one reminder", "timer one reminder"), ("turn off the alarm for 7:30", "timer 7:30 alarm"), ("cancel the ten minute timer", "timer ten minute timer"), ("cancel my morning alarm", "timer morning alarm"), ("cancel the last timer", "timer timer"), ("cancel all alarms", "timer all alarms"), ("how long is left on the timer?", "timer True"), ("snooze", "timer 10"), ("snooze for five minutes", "timer 5"), ("snooze the alarm for 90 seconds", "timer 1.5"), ("snooze it for two and a half minutes", "timer 2.5"), ("snooze for 120 seconds", "timer 2"), ("set a kitchen timer for five minutes called Pasta", "timer 300 Pasta"), ("start a new kitchen timer for five minutes named Bread", "timer 300 Bread"), ("set a quick timer for ten minutes for the tea", "timer 600 tea"), ("set a kitchen timer for five minutes", "timer 300"), ("start a new timer for five minutes", "timer 300"), ("set a timer for five minutes for the kitchen", "timer 300 kitchen"), ("remind me in ten minutes about the kitchen", "timer 600 kitchen"), ("set a pasta timer for ten minutes for the kids", "timer 600 pasta"), ("set a kitchen timer for five minutes for pasta and a timer for ten minutes", None), ("in twenty minutes remind me to take the pizza out", "timer 1200 to take the pizza out")]
 
 
 @pytest.mark.parametrize("text,want", [*SOUND, *SYSTEM, *WINDOWS, *APPS_, *PRESS, *SCROLL])
@@ -161,6 +161,40 @@ def test_so_much_louder_is_not_that_loud(text, want):
     assert do(text) == (want and [dict(do="pc", **want)])
 
 
+@pytest.mark.parametrize("text,want", [
+    ("put firefox on the left half and terminal on the right third", ("firefox", "left half", "terminal", "right third")), ("put terminal on the right third and firefox on the left half", ("terminal", "right third", "firefox", "left half")),
+    ("put firefox on the left and terminal on the right third", ("firefox", "left two thirds", "terminal", "right third")), ("firefox on the left side, terminal on the right two thirds", ("firefox", "left third", "terminal", "right two thirds")),
+    ("put firefox on the left half and terminal on the right two thirds", ("firefox", "left third", "terminal", "right two thirds")), ("firefox left half, terminal right", ("firefox", "left half", "terminal", "right half")), ("put the current window on the left third and firefox on the right", ("", "left third", "firefox", "right two thirds")), ("put the current window and firefox side by side", ("", "left half", "firefox", "right half")),
+    ("put the current window in the top right corner", ("", "top right")), ("center the current window", ("", "center")), ("put current on the left", ("current", "left half")), ("maximize current", ("current", "maximize")), ("maximize the firefox window", ("firefox", "maximize")), ("minimize the terminal app", ("terminal", "minimize")),
+    ("put the current window on the left", "left half"), ("move the current window to the right half", "right half"), ("move the current window to the other screen", "other screen"), ("maximize the current window", "maximize"), ("minimize the current window", "minimize"), ("maximize this app", "maximize")])
+def test_the_window_and_the_width_that_were_said(text, want, monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "APPS", APPS | {"current"})          # there is an app of that name, too
+    got = do(text)
+    assert got == (want and [pc(want)] if want is None or isinstance(want, str) else [dict(do="arrange", windows=[dict(name=n, way=w) for n, w in zip(want[::2], want[1::2])])])
+
+
+@pytest.mark.parametrize("text,want", [
+    ("maximize the current app", "maximize"), ("minimize my current app", "minimize"), ("minimize this app", "minimize"),
+    ("maximize current window", "maximize"), ("maximize my current window", "maximize"), ("unmaximize the current window", "restore"),
+    ("fullscreen the current window", "full screen"), ("put the current app on the left", "left half")])
+def test_focused_app_is_not_the_installed_app_named_current(text, want, monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "APPS", APPS | {"current"})
+    assert do(text) == [pc(want)]
+    assert do(text, "none") is None
+
+
+def test_current_app_name_beside_focused_app(monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "APPS", APPS | {"current"})
+    assert do("put the current app on the left half and Current on the right third") == [
+        dict(do="arrange", windows=[dict(name="", way="left half"), dict(name="current", way="right third")])]
+    assert do("maximize Current app") == [dict(do="arrange", windows=[dict(name="current", way="maximize")])]
+    assert do('maximize the "Current" app') == [dict(do="arrange", windows=[dict(name="current", way="maximize")])]
+    assert do('put the "Current" window on the left') == [dict(do="arrange", windows=[dict(name="current", way="left half")])]
+    assert do('put "the current app" on the right') is None
+    assert do('put the current window and "Current" side by side') == [
+        dict(do="arrange", windows=[dict(name="", way="left half"), dict(name="current", way="right half")])]
+
+
 @pytest.mark.parametrize("text,want", PAGES)
 def test_does_in_a_browser(text, want):
     assert short(do(text, "web")) == want
@@ -173,6 +207,20 @@ def test_does_with_a_video(text, want):
 
 @pytest.mark.parametrize("text,want", TIMERS)
 def test_timers(text, want):
+    assert short(do(text)) == want and short(do(text, "none")) == want
+
+
+@pytest.mark.parametrize("text,want", [
+    ("snooze for .5 minutes", None), ("snooze the timer for −90 seconds", None),
+    ("set a timer for -2 minutes", None), ("set a timer for .5 minutes", None),
+    ("start a -10-minute timer", None), ("snooze for 90 seconds", "timer 1.5"),
+    ("set a 10-minute timer for the chicken", "timer 600 chicken"),
+    ("set a timer for five minutes called K-9", "timer 300 K-9"),
+    ("set a pasta timer for five minutes for the rice and a timer for ten minutes", None),
+    ("set a pasta timer for five minutes called Pasta and another for ten minutes", None),
+    ("set a pasta timer for five minutes named Soup", "timer 300 Soup"),
+    ("set a pasta timer for five minutes for the kids", "timer 300 pasta")])
+def test_timer_keeps_the_whole_request(text, want):
     assert short(do(text)) == want and short(do(text, "none")) == want
 
 
@@ -740,6 +788,16 @@ cierra
 was kostet das""".split("\n")
 
 
+@pytest.mark.parametrize("text", ["play the next song twice", "Could you play the previous track three times?", "please play the last song a couple of times", "pause the music for one minute", "Would you mind pausing that for one minute?"])
+def test_how_often_and_how_long_is_not_dropped(text):
+    assert do(text) is None
+
+
+@pytest.mark.parametrize("text,want", [("skip twice", "next | next"), ("next song three times", "next | next | next"), ("go back a song twice", "previous | previous"), ("play the next song", "next"), ("play the last song", "previous"), ("pause it for a minute", "pause"), ("pause it, just one minute", "pause"), ("pause the music for one second", "pause")])
+def test_going_on_by_several_songs(text, want):
+    assert short(do(text)) == want
+
+
 @pytest.mark.parametrize("text", NOTHING)
 def test_left_to_the_brain(text):
     assert do(text) is None
@@ -935,6 +993,17 @@ def test_notes():
         assert reflex.kept(t) is None, t
 
 
+@pytest.mark.parametrize("text,note", [
+    ("Please note Thatcham is our next stop.", "Thatcham is our next stop"), ("Make a note thatched roofs need care.", "Thatched roofs need care"), ("note that Thatcham is our next stop", "Thatcham is our next stop"), ("Note that’ll be enough.", "That’ll be enough"),
+    ("make a note that's the last blue tile", "That's the last blue tile"), ("note to self: that's the last blue tile", "That's the last blue tile"), ("note that: the milk is out", "The milk is out"), ("note to self that's the last blue tile", None), ("take a note thatched roofs need care", None), ("note that's", None),
+    ("Make a note: kW is the power unit.", "kW is the power unit"), ("Keep in mind pH was seven.", "pH was seven"), ("remember that mm is short for millimetre", "mm is short for millimetre"), ("remember iPhone cases are in the drawer", "iPhone cases are in the drawer"),
+    ("Note that'd.", None), ("Make a note that’d!", None), ("Note that’d save time.", "That’d save time"),
+    ("Remember that μm is a unit", "μm is a unit"), ("Note µW per meter", "µW per meter"),
+    ("remember that kids eat at six", "Kids eat at six"), ("remember that cmd is a program", "Cmd is a program"), ("take a note that McDonald's closes at ten", "McDonald's closes at ten")])
+def test_a_note_keeps_its_first_word(text, note):
+    assert (reflex.kept(text) or {}).get("note") == note
+
+
 def test_private():
     name = lambda t: (lambda s: s and s["do"] == "private" and ("list" if s.get("list") else ("open " if s.get("off") else "shut ") + s["name"] + ("" if s["sure"] else "?")))(reflex.kept(t))
     assert name("Never look at Chase.") == "shut Chase" and name("don't look at chase dot com") == "shut chase.com" and name("this window is private") == "shut this" and name("don't look at the price") == "shut price?" and name("You can look at Chase again.") == "open Chase" and name("what's private?") == "list"
@@ -949,6 +1018,51 @@ def test_private():
     ("Write Ada that the door is stuck. Open the window instead.", 1), ("search for dr. who", 1), ("remind me in ten minutes to check the page and tell me what it says", 1), ("set a timer for ten minutes and open YouTube", 2), ("open Notes and pick a pen", 1), ("scroll to the top and hit play", 2),
     ("put Notes on the left two thirds and put Firefox on the right", 1), ("search for lofi and play the first one", 2), ('click "save and open" now', 1), ("type hello and open the door", 1), ("type hello and press enter", 2), ("add milk and look for eggs to my shopping list", 1), ("Abre Firefox y maximiza la ventana", 2), ("take a note: call mom and tell Sam", 1)])
 def test_parts(text, n):
+    assert len(reflex.parts(text)) == n
+
+
+@pytest.mark.parametrize("want", [
+    ["search for 'Stay! Read On'", "explain the title"], ["search for ‘Stay! Read On’", "explain the title"], ['search for "Stay! Read On"', "explain the title"], ["search for 'keep calm and scroll down'", "scroll up"], ["search for 'keep calm and scroll down' on youtube", "scroll up"], ["search for 'cats'", "refresh"], ["refresh", "search for 'Stay! Read On'", "explain the title"],
+    ["scroll up", "search for give and take examples", "explain the results"], ["refresh", "search for stop and go traffic"], ["refresh", "search for stop and go traffic", "refresh"], ["refresh", "search for cats", "open the first one"],
+    ["search for dogs' toys", "open the girls' page"], ["open 'Stay", "Play'", "scroll up"], ["search for '80s music", "open the kids' page"], ["search for 'til dawn", "open the girls' page"], ["search for the class of '84", "open the kids' page"], ["search for rock 'n roll", "open the kids' page"], ["search for 'twas the night", "open the kids' page"]])
+def test_what_is_looked_for_stays_whole(want):
+    joined = want[0] + "".join((" and " if p.startswith(("Play", "open the")) else " then ") + p for p in want[1:])
+    assert reflex.parts(joined) == want
+
+
+@pytest.mark.parametrize("suffix", [
+    "cancel the pasta timer", "cancel my alarm", "snooze my timer for five minutes",
+    "note that Thatcham is our next stop", "remember my code name is Thatcham", "forget the Thatcham note",
+])
+def test_private_followup_after_a_quoted_search(suffix):
+    for start in ("google 'tea' then ", "search for 'tea' then ", "search for “tea” and then please ",
+                  "search for ‘80s and skip twice’ on YouTube. ", "refresh then google 'tea' then "):
+        assert do(start + suffix, "web") is None
+        assert reflex.local_search(start + suffix)
+
+
+def test_quoted_search_and_timer_boundaries():
+    for title in ("Thatcham and cancel the pasta timer", "80s and note that Thatcham is home", "tea then remember this"):
+        said = f"search for '{title}' then skip twice"
+        assert short(do(said, "web")) == f"search 5 {title} | next | next"
+        assert not reflex.local_search(said)
+    said = "search for 'cancel my alarm' then set a timer for five minutes called K-9"
+    assert short(do(said, "web")) == "search 5 cancel my alarm | timer 300 K-9"
+    assert not reflex.local_search(said)
+    assert not reflex.local_search("make a note that 'tea' then remember the date")
+
+
+def test_a_search_in_single_quotation_marks():
+    assert short(do("search for '80s music and scroll down' then scroll up", "web")) == "search 5 80s music and scroll down | scroll up"
+    assert short(do("search for ‘80s and play the next song twice’ then skip twice", "web")) == "search 5 80s and play the next song twice | next | next"
+    assert reflex.parts("search for '80s music and open the kids' page") == ["search for '80s music", "open the kids' page"]
+    assert short(do("search for 'keep calm and scroll down'", "web")) == "search 5 keep calm and scroll down" and short(do("Search for 'Stay! Read On'. Refresh.", "web")) == "search 5 Stay! Read On | reload"
+    assert do("search for 'keep calm and scroll down' and mute it", "web") is None
+
+
+@pytest.mark.parametrize("text, n", [("Open YouTube and search for cats and also mute it", 3), ("refresh, then search for salt and pepper and please turn the volume down", 3), ("Refresh. Search for cats. And mute it.", 3), ('refresh, then search for "cats" and mute it', 3), ("Search for 'cats' and also mute it", 2), ("Search for '80s music. Open the kids' page.", 2),
+    ("refresh, then search for cats and mute it", 2), ("Search for 'cats' on YouTube. Refresh.", 1)])
+def test_an_order_after_a_search_is_not_looked_for(text, n):
     assert len(reflex.parts(text)) == n
 
 

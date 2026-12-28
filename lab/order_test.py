@@ -47,6 +47,24 @@ def before_1970():
 check("a scanned photo with a date before 1970: sorted by month and renamed like the others", before_1970)
 
 
+def namesakes():
+    """scan.pdf from two folders into a third: the second must not take the place of the first."""
+    one, two, other, to = put("twins/a/scan.pdf", b"one"), put("twins/b/Scan.pdf", b"two"), put("twins/b/other.pdf"), OUT / "twins/to"; to.mkdir()
+    asked, seen = [], []; s = system.System.__new__(system.System); s.fresh, s.newer, s.home, s.kept, s.halt = 0, lambda: None, None, dict(done=[]), False
+    s.host = Fake(said="move them to my documents", order="move them to my documents", approve=lambda what, item="": asked.append(what) or True); s.files = Fake(dirty=set(), places=dict(documents=[to]), where=lambda name: [to])
+    s.save, real, system.recycle = lambda: None, system.recycle, lambda *p, **k: seen.append(p)           # nothing of this may ever reach his bin
+    try:
+        for how in ("move", "copy"):
+            s.found = s.every = [str(one), str(other), str(two)]
+            try: s.do_file(dict(n="all", how=how, to="documents"), None)
+            except system.Trouble as e: seen.append(str(e))
+        s.found = s.every = [str(one), str(other)]; s.do_file(dict(n="all", how="move", to="documents"), None)
+        street = [str(put("twins/a/Straße.pdf")), str(put("twins/b/Strasse.pdf"))]; s.found = s.every = street; s.do_file(dict(n="all", how="copy", to="documents"), None)        # for Windows these are two names
+    finally: system.recycle = real
+    return len(seen) == 2 and all("2 of them are called scan.pdf" in x for x in seen) and not asked and two.read_bytes() == b"two" and sorted(os.listdir(to)) == ["Strasse.pdf", "Straße.pdf", "other.pdf", "scan.pdf"] and (to / "scan.pdf").read_bytes() == b"one"
+check("two files of the same name for one folder: said before anything moves, and neither takes the place of the other", namesakes)
+
+
 def edited():
     p = put("packs/draft/notes.txt", b"one")
     with zipfile.ZipFile(OUT / "packs/draft.zip", "w") as z: z.writestr("draft/notes.txt", b"one")
@@ -74,5 +92,76 @@ def one_of_them():
     got = [zipped, *named, *seen, agent]; print("    ", got)
     return got == ["Unpacked 1 file into single.", "One file has its old name back; 1 is gone", "One file has its old name back", "Connected. 1 scene", "Moving 1 file"]
 check("one file, one scene, one name: told as one", one_of_them)
+
+def only_in_the_cloud():
+    """OneDrive has "freed up space" on his desktop: those files are sorted like the others, and put back, without being fetched."""
+    import ctypes
+    folder = OUT / "Desktop"; far = [put("Desktop/IMG_20240712.jpg"), put("Desktop/plan.pdf")]; put("Desktop/here.txt"); real, limits = os.scandir, tidy.off_limits
+    s = system.System.__new__(system.System); s.home, s.kept, s.found, s.every, s.halt, s.host = None, dict(done=[]), [], [], False, Fake(said="tidy my desktop", approve=lambda *a: True)
+    s.files, s.save = Fake(dirty=set(), places=dict(desktop=[folder]), where=lambda name: [folder]), lambda: None
+    def cloud(p, how): ctypes.windll.kernel32.SetFileAttributesW(str(p), how)
+    for p in far: cloud(p, 0x1000)
+    os.scandir, tidy.off_limits = lambda d: [Row(e) for e in real(d)] if Path(d) == folder else real(d), lambda *a: None         # check.py puts this folder inside the project, and a project is not tidied
+    try: said = s.do_tidy({"in": "desktop"}, None)
+    finally: os.scandir, tidy.off_limits = real, limits
+    if "stayed" in said: return print("     it said:", said)
+    sorted_ = sorted(str(p.relative_to(folder)) for p in folder.rglob("*.*")); back = s.do_put_back({}, None)
+    def later(change):              # what happens to one of them while the question stands there
+        p = put("Desktop/late.pdf", b"one"); cloud(p, 0x1000); os.utime(p, (OLD, OLD)); before = tidy.file_mark(p, far=True), tidy.file_mark(p, far=True); time.sleep(.02); change(p)
+        return before[0] and before[0] == before[1] != tidy.file_mark(p, far=True)
+    def swapped(p): p.unlink(); put("Desktop/late.pdf", b"two"); cloud(p, 0x1000)
+    def inside(p): put("Desktop/late.pdf", b"two"); cloud(p, 0x1000)               # the same file, size and date, and other words in it
+    if not (later(swapped) and later(inside) and later(lambda p: cloud(p, 0x80))): return print("     a change was not seen")
+    return "3 files sorted" in said and sorted_ == ["Documents\\here.txt", "Documents\\plan.pdf", "Pictures\\IMG_20240712.jpg"] and back == "Put back 3 files." and all(p.exists() for p in far) and not any(map(tidy.file_mark, far))
+check("files that are only in the cloud are sorted after his yes, and nothing of them goes to the bin", only_in_the_cloud)
+
+def suffix_reserved():
+    """A suggested copy name is not allowed to take another selection's exact name."""
+    to = OUT / "suffix/to"
+    first, second = put("suffix/to/scan.pdf", b"first"), put("suffix/b/Scan (2).pdf", b"second")
+    asked, recycled = [], []
+    s = system.System.__new__(system.System)
+    s.fresh, s.home, s.kept, s.halt, s.save = 0, None, dict(done=[]), False, lambda: None
+    s.host = Fake(said="copy them to documents", order="copy them to documents", approve=lambda *a: asked.append(a) or False)
+    s.files = Fake(dirty=set(), places=dict(documents=[to]), where=lambda name: [to])
+    s.found = s.every = [str(first), str(second)]
+    original, system.recycle = system.recycle, lambda *p, **k: recycled.append(p)
+    try:
+        s.do_file(dict(n=[1, 2, 2], how="copy", to="documents"), None)
+    finally:
+        system.recycle = original
+    return not asked and not recycled and first.read_bytes() == (to / "scan (3).pdf").read_bytes() == b"first" and second.read_bytes() == (to / second.name).read_bytes() == b"second"
+check("a repeated selection transfers once and the generated name leaves explicit names free", suffix_reserved)
+
+
+def sorted_namesake():
+    """Another file in the sorted location must stay there. The original can still be put back later."""
+    import json
+    folder = OUT / "sorted"
+    a = put("sorted/report.pdf", b"first")
+    s = system.System.__new__(system.System)
+    s.home, s.kept, s.found, s.every, s.halt, s.save = None, dict(done=[]), [], [], False, lambda: None
+    s.host = Fake(said="tidy my documents", approve=lambda *a: True)
+    s.files = Fake(dirty=set(), places=dict(documents=[folder]), where=lambda name: [folder])
+    real, limits = os.scandir, tidy.off_limits
+    os.scandir, tidy.off_limits = lambda d: [Row(e) for e in real(d)] if Path(d) == folder else real(d), lambda *a: None
+    try:
+        s.do_tidy({"in": "documents", "bin": False}, None)
+    finally:
+        os.scandir, tidy.off_limits = real, limits
+    s.kept = json.loads(json.dumps(s.kept))
+    b, parked = folder / "Documents/report.pdf", folder / "original.pdf"
+    b.rename(parked)
+    put("sorted/Documents/report.pdf", b"other")
+    try:
+        s.do_put_back({}, None)
+    except system.Trouble:
+        pass
+    if a.exists() or not b.exists() or b.read_bytes() != b"other":
+        return False
+    b.rename(folder / "other.pdf")
+    parked.rename(b)
+    return s.do_put_back({}, None) == "Put back 1 file." and a.read_bytes() == b"first"
+check("undo after sorting ignores the namesake and still knows the original on retry", sorted_namesake)
 
 shutil.rmtree(OUT, True); print(f"{sum(good)}/{len(good)}"); sys.exit(not all(good))

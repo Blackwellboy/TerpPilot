@@ -83,13 +83,14 @@ def clock(said: str) -> tuple[int, str] | None:
     if i is None:
         return None
     total = seconds(m.groups()[i])
-    what = next((g for k, g in enumerate(m.groups()) if k != i and g), "")
+    labels = [g for k, g in enumerate(m.groups()) if k != i and g and not (k < i and set(g.split()) <= {"new", "quick", "kitchen", "simple"})]
+    if not 1 <= total <= 86400 or any(_TWICE.search(g) for g in labels):
+        return None                             # a second timer can hide in the part after the name
+    # "A pasta timer for the kids" is still pasta, but an explicit name wins.
+    named = said[m.end(i + 1):].startswith((" called ", " named ", " labeled "))
+    what = labels[-1 if named else 0] if labels else ""
     if what.startswith(("about ", "that ")):
         what = re.sub(r"^(?:about|that) (?:the |my |an? )?", "", what)
-    if what in ("new", "quick", "kitchen", "simple"):
-        what = ""
-    if not 1 <= total <= 86400 or _TWICE.search(what):
-        return None                             # two of them, or something else as well: that is for the brain
     return round(total), what
 
 

@@ -197,6 +197,11 @@ def slashed(m):
     return day(y and (y if len(y) == 4 else ("20" if y < "70" else "19") + y), a, b) or m[0]
 
 
+def dated(m):
+    """"The closing date is 07/11." But "up to date: 7/11" and "done by the due date: 7/11" count something."""
+    return m[0] if re.search(r"(?i)\b(?:(?:to|of|with|without|no|missing)[ -]|(?:to|of|by|on|at|for|from|before|after|past|since|until|with|without|have|has) (?:the|this|that|a) (?:(?!the )\w+ ){0,2})date(?: is|:| was) $", m.string[:m.start()]) else slashed(m)
+
+
 def code(m):
     """A commit, a wallet, a key: the beginning is enough to tell them apart."""
     return spaced(m[0].removeprefix("0x")[:4].upper()) + ", and so on,"
@@ -214,6 +219,25 @@ def unit(m):
         first, _, rest = word.partition(" ")            # miles per hour
         word = first + "s" + (" " + rest if rest else "")
     return f"{m[1]} {word}"
+
+
+def reckoned(m):
+    """A sum that comes out: "10 - 7 = 3" is not "10, 7 equals 3". But "9-5 = 8 hours" is from 9 to 5, and in "10 x 15 = 4 x 6" both are sizes."""
+    terms, result = [], m[2].replace(",", "")
+    for by, n in re.findall(rf"([-−–+*×x/÷]?) ?[$€£]?({NUM})", m[0]):
+        n = float(n.replace(",", ""))
+        if by and by in "*×x":
+            terms[-1] *= n
+        elif by and by in "/÷":
+            if not n:
+                return m[0]
+            terms[-1] /= n
+        else:
+            terms.append(n if by in ("", "+") else -n)
+    tolerance = .5 * 10.0 ** -len(result.partition(".")[2])  # it may be rounded
+    if not abs(sum(terms) - float(result) * (-1 if m[1] else 1)) < tolerance:
+        return m[0]
+    return re.sub(r" ([+*×x/÷]) | ?[-−–] ?", lambda s: {None: " minus ", "+": " plus ", "/": " divided by ", "÷": " divided by "}.get(s[1], " times "), m[0])
 
 
 def spoken(text, whole=False):
@@ -237,6 +261,9 @@ def spoken(text, whole=False):
     sub(r"\b([A-Za-z_]\w*)\(\)", r"\1")
     sub(r"(?<![\w-])--?(?=[A-Za-z][\w-]*)" if whole else r"(?<![\w-])--?(?=[A-Za-z][\w-]+)", "dash " if whole else "")
     sub(r"(?<!\w)_*[A-Za-z0-9]+(?:_+[A-Za-z0-9]+)+_*(?!\w)|(?<!\w)__\w+__(?!\w)|\b(?!mac[A-Z])[a-z]{2,}(?:[A-Z][a-z0-9]+)+\b", lambda m: name(m[0]))
+    # The result must be a single number, not the start of another size, range or fraction.
+    sub(r"(?<![\w.,/$€£-])[$€£]?\d[\d.,]*%?(?:(?: [-−–+*×x/÷] [$€£]?\d[\d.,]*%?)+|[-−–][$€£]?\d[\d.,]*%?)"
+        rf"(?= ?= ?([-−]?)[$€£]?({NUM})(?!\d|[.,]\d|%? ?[-−–+*×xX/÷:] ?[$€£]?\d))", reckoned)
     # money, dates, times
     sub(rf"({NUM})\s?([€£])(?!\d)", r"\2\1")
     sub(rf"([$€£])({NUM})(\s?[kKmMbB])?\s?[-–]\s?\1?(?={NUM})", r"\2\3 to \1")
@@ -245,7 +272,7 @@ def spoken(text, whole=False):
     sub(r"\$(?=[A-Z]{2,12}\b)", "")
     sub(r"\b((?:19|20)\d\d)-(\d\d)-(\d\d)(?:T(?=\d\d:\d\d))?", lambda m: (day(m[1], int(m[2]), int(m[3])) or m[0]) + (" at " if m[0].endswith("T") else ""))
     sub(r"(?<![\d/])(\d{1,2})/(\d{1,2})/(\d{4}|\d\d)(?![\d/])", slashed)
-    sub(r"(?i)(?<=\b(?:on|by) )(\d{1,2})/(\d{1,2})()(?![\d/])", slashed)
+    sub(r"(?i)(?:(?<=\b(?:on|by) )|(?<=\bdate is )|(?<=\bdate was )|(?<=\bdate: ))(\d{1,2})/(\d{1,2})()(?![\d/])", dated)
     sub(r"(?<=\d)\s?[-–]\s?(?=\d{1,2}:\d\d)", " to ")
     sub(r"(?i)(?<![\d:.])([01]?\d|2[0-3]):([0-5]\d)(?!:?\d)(?:\s?([ap])\.?m\b\.?)?", clock)
     sub(r"(?i)(?<![\d:.])(1[0-2]|0?[1-9])()\s?([ap])\.?m\b\.?", lambda m: f"{int(m[1])} {m[3].upper()} M" + ("." if m[0].endswith(".") and not re.match(r"\s*[a-z,;:.]", m.string[m.end():]) else ""))

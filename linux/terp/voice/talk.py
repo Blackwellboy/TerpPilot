@@ -24,6 +24,8 @@ DEFAULTS = dict(ears="local", ears_model="", ears_address="", ears_server_model=
                 language="en", speed=100, voice_level=100, mic="", mode="free", barge=True, echo="auto")
 DIGITS = {w: str(n) for n, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split())}
 STOP = re.compile(r"(?:(?:no|nah|okay|ok|hey|oh|wait|terp|please|just|now) )*(?:stop|cancel|quiet|be quiet|shut up|hush|enough|hold on|wait|never ?mind|no|nope|stop (?:it|that|talking|reading|there)|that's enough)(?: (?:please|now|it|that|thanks|thank you|stop|terp))*")
+# What "stop" was read as when it was said over the voice, from a loudspeaker. Alone, and loud, it is enough to be quiet, but it is no order.
+NEARLY = re.compile(r"so|sup|top|tap|snap|step|stomp|dump|start|start ?up|stab|stub|stamp|stuff|style")
 # What people say while somebody else talks. It asks for nothing.
 NOD = re.compile(r"(?:(?:m+(?:h+m+)*h*|h+m+|uh+ ?huh+|ah|aha|oh|okay|ok|yeah|yep|yes|yup|right|cool|nice|great|wow|got it|i see|all ?right|sure|exactly|interesting|perfect)(?: |$))+")
 # A key name, a singing voice or a preposition alone is weak evidence over playback.
@@ -71,6 +73,7 @@ class Echo:
 
     def __init__(self):
         self.mic: collections.deque = collections.deque(maxlen=60)       # (when, how loud) of the last 1.2 s
+        self.onset: collections.deque = collections.deque(maxlen=15)  # unmuted frames since the previous phrase
         self.lately: collections.deque = collections.deque(maxlen=150)   # how loud the last 3 s were, to know the room
         self.gain, self.late, self.over = 0.0, 0.0, 0                     # how loud the voice comes back, how much later, and for how many moments something was louder than that
 
@@ -106,6 +109,10 @@ class Echo:
             if on.sum() > 8:
                 self.gain, self.late = float(np.median(np.interp(grid, [t for t, _ in heard], [x for _, x in heard])[on] / out[on])), late_
         return best
+
+    def above(self, level: float) -> bool:
+        """Is this much louder than most of the last 3 s, the voice as it comes back included?"""
+        return bool(self.lately) and level > 4 * sorted(self.lately)[len(self.lately) * 8 // 10] + .02
 
     def somebody(self, played: list) -> bool:
         """Something is much louder than the voice and the room can be from here, for a tenth of a second: somebody talks over it.
@@ -182,6 +189,7 @@ class Talk:
         self.doubt: tuple[float, bool] | None = None    # it goes on, but what it held still for is still being read: the same two, for the alarms
         self.wary = False                               # too often: until the call ends, only "stop" counts while it talks
         self.stop_at = 0.0                              # when "stop" was heard over the voice, until it is clear whether that was all
+        self.top = 0.0                                  # how loud the loudest moment was of what is being heard
         self.out: queue.Queue = queue.Queue()
         threading.Thread(target=self._hand_over, name="voice-events", daemon=True).start()
         self.line: queue.Queue = queue.Queue()          # opening and closing take their turns: a quick double tap must not open twice, or leave the microphone on
@@ -357,6 +365,8 @@ class Talk:
             if hasattr(stream, "discard"):
                 stream.discard()
             self.before.clear()
+            self.echo.onset.clear()
+            self.top = 0.0
             self.ears.reset()
             self.stop_at = 0.0
             self.doing = ""
@@ -475,6 +485,8 @@ class Talk:
                 self._retire_capture()
             m.stop()
         self.before.clear()
+        self.echo.onset.clear()
+        self.top = 0.0
         self.ears.reset()
 
     def _close(self) -> None:
@@ -508,6 +520,9 @@ class Talk:
             return
         self._level(x)
         if self.held or self.settings["mode"] != "push" and self.live:
+            self.echo.onset.append(x)
+            if self.doing == "hearing":
+                self.top = max(self.top, x)
             self.ears.feed(frame, at)
             self.count += 1
             if self.count % 12 == 0 and self.tongue.speaking and not self.paused and self.echo.over == 0:
@@ -555,6 +570,7 @@ class Talk:
 
     def _begins(self) -> None:
         self.doing = "hearing"
+        self.top = max(list(self.echo.onset), default=0.0)
         if self._gives_way() and self.echo.alike(self.tongue.speaker.played) < .6:
             self._nobody()
             if not self.wary:
@@ -594,7 +610,7 @@ class Talk:
         self.doubt = None
         if not self.wary and len(self.alarms) == self.alarms.maxlen and self.alarms[-1][0] - self.alarms[0][0] < 120 and not all(n for _, n in self.alarms):
             self.wary = True
-            self._note("I keep hearing my own voice. Until you hang up, only “stop” interrupts me. Then try the sound check under Settings, Voice, or a headset.")
+            self._note("I have trouble hearing you while I talk. Until you hang up, only “stop” or the Stop button interrupts me. Headphones help. So can the sound check under Settings, Voice.")
 
     def _nothing(self) -> None:
         self.cold_hold = False
@@ -602,7 +618,8 @@ class Talk:
         self._over()
 
     def _over(self) -> None:
-        self.doing = ""
+        self.doing, self.top = "", 0.0
+        self.echo.onset.clear()
         if self.answers and not self.held:
             self.answers -= 1
             if not self.live and not self.answers:
@@ -622,11 +639,27 @@ class Talk:
         said = self.tongue.spoken
         return bool(said) and (not said[-1][0] or self.ears.began < said[-1][0] + .1)
 
+    def _nearly_stop(self, text: str, own: str) -> bool:
+        """Was that a "stop" that the voice from the loudspeaker has spoilt? Not after a question, where one word can be the answer."""
+        said = " ".join(words(text))
+        return bool(not self.wary and NEARLY.fullmatch(said) and self.tongue.speaking
+                    and "?" not in text and "?" not in own and said not in words(own)
+                    and self.settings["language"] in ("en", "") and self.echo.above(self.top))
+
     def _heard(self, text: str, final: bool, began: float | None = None) -> None:
         during = bool(self.tongue.waiting) and not self.held
         self.stop_at = 0.0 if final else self.stop_at
         own = "" if self.held else self._own()
-        left = not_own(text, own) if own else text
+        # The reader may say "startup" and be transcribed as "start up", or vice versa.
+        startup_echo = (during and own and "?" not in own and self.settings.get("language") in ("en", "")
+                        and " ".join(words(text)) in ("startup", "start up")
+                        and re.search(r"\bstart ?up\b", " ".join(words(own))))
+        if final and during and not startup_echo and self._nearly_stop(text, own):
+            self.doubt = None
+            self._cut_in()
+            self._over()
+            return
+        left = "" if startup_echo else not_own(text, own) if own else text
         said = " ".join(words(left))
         stop = bool(STOP.fullmatch(said))
         command = mandarin_stop(left)

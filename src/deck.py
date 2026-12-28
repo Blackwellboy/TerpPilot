@@ -24,7 +24,7 @@ TITLE = listen.TUBE                                     # while a page is drawn 
 PLAIN = re.compile(r"(?i)(play|pause|wiedergeben|wiedergabe|abspielen|pausieren|anhalten|reproducir|pausar|pausa|lire|lecture|mettre en pause|reproduzir|riproduci|metti in pausa)(?: video| \(k\)| \(space\))?")       # a site's own button, when it has just the one
 WINDOWS = "windows"
 TEST = os.path.basename(os.path.dirname(os.path.abspath(sys.argv[0]))) == "lab"      # a test never presses anything in a browser window that is not its own
-last = None, None, False                               # what was done last, play or pause, by whom (Windows, or these videos), and whether they were in windows further back. "Play" goes on with what "pause" stopped
+last = None, None, False                               # action, Windows or videos, and (on pause) whether further back or (on a partial resume) which foreground to leave alone
 since, LONG = 0.0, 3600                                 # and when. After an hour "play" is for the video in front, or for what Windows thinks of
 
 
@@ -247,8 +247,14 @@ def fresh_start():
     pc.player.forget()
 
 
+def foreground(d):
+    """The player a repeated 'play' could start by mistake after a partial resume."""
+    return (getattr(d.window, "at", {}).get("window_id"), where(d)) if d else None
+
+
 def media(act, window=None, skips="", halted=bool):
     """Raises pc.Trouble when nothing did it. skips: he said "skip", which means the advert while one runs, or "ad", which means nothing else. halted: has he said stop?"""
+    global last
     d = deck(window)
     if skips and d and past(d, window, halted):
         return
@@ -272,8 +278,15 @@ def media(act, window=None, skips="", halted=bool):
                 return                          # else the music goes on already, so it is not what he means
         except pc.Trouble:
             pass
-    if play and fresh and not (d and d.playing) and (last[2] or not d) and press(stopped(), True):       # not the one in front, when that stood still before
-        return
+    if play and fresh and last[0] == "partial" and not (d and d.playing) and foreground(d) == last[2] and playing(window):
+        return                                  # already playing, as for a video in front
+    if play and fresh and last[0] == "pause" and not (d and d.playing) and (last[2] or not d):       # not the one in front, when that stood still before
+        were = stopped()
+        if press(were, True):
+            return
+        if were and last[0] == "play":          # some of them go on: then no other one is started beside them
+            last = "partial", last[1], foreground(d)
+            raise pc.Trouble("one of the videos does not start, its button did nothing")
     if d and (d.playing != play and press([d], play) or play and d.playing):
         return
     why = None

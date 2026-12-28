@@ -255,6 +255,7 @@ def test_says():
         skip 3: skip step three | skip the twitch step | leave out step three | leave the Twitch step out | go on without step three | skip that step and go on
         skip 4: skip step four of the routine | go on with stream mode without step four
         again 1: do step one again | try the obs step once more | redo only step one
+        again 3: redo only step three | only retry step three | try only step three again | redo just the Twitch step | only redo that step | just try only step three of stream mode again
         over: start stream mode over | start the routine from the beginning | restart the routine | run stream mode again | do the whole routine again | start over with stream mode
         where: where did stream mode stop | which step failed | at which step did you stop | how many steps are left | what's left of stream mode | how far did you get with the routine | did the routine finish | which steps are left | why did the routine stop
         forget: forget that run | forget the rest of stream mode | don't finish the routine | drop the last run of stream mode

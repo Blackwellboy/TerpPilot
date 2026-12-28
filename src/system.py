@@ -2899,6 +2899,11 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
             return None
         if how not in ("move", "copy"):
             raise Trouble(f"I cannot {how!r} a file")
+        paths = list(dict.fromkeys(paths))  # a repeated selection is one transfer, too
+        called = [os.path.basename(p) for p in paths]
+        there = collections.Counter(map(os.path.normcase, called))
+        if twice := next((x for x in called if there[os.path.normcase(x)] > 1), None):         # each would ask to replace the one that has just arrived, as if that were an old file of his
+            raise Trouble(f"{there[os.path.normcase(twice)]} of them are called {twice}, and only one can have that name there, so I left all of them where they are")
         folder, made, path = self.files.where(to)[0], [], lambda x: str(x).replace("\\", "/").casefold()
         folder = Path(os.path.normpath(folder))     # "documents/../../Public" is not in his documents
         out = ".." in re.split(r"[\\/]", to)
@@ -2918,6 +2923,8 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
             made = [str(folder)]
             if how == "copy":
                 undo.folder(self.host, folder)
+        # A copy beside its original must leave the requested names of later files free.
+        reserved = {os.path.normcase(str(folder / name)) for name in called} if how == "copy" and len(paths) > 1 else set()
         self.halt, new = False, {}
         try:
             with self.noting(step, "moved", made) as did:
@@ -2925,7 +2932,7 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
                     try:
                         if self.halt:
                             raise Trouble("stopped")
-                        self.carry(p, str(folder / os.path.basename(p)), how == "move", did, new)
+                        self.carry(p, str(folder / os.path.basename(p)), how == "move", did, new, **(dict(reserved=reserved) if reserved else {}))
                     except Trouble as e:
                         raise type(e)(f"{e}. {i} of {len(paths)} were done by then" + ("; \"put the files back\" undoes that" if did else "")) if i else e
         finally:
@@ -2933,13 +2940,15 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
                 undo.made(self.host, list(new), "the copy" if len(new) == 1 else "the copies", was=new)
 
     @contextlib.contextmanager
-    def noting(self, step, what, made=(), plan=(), *, verify_moves=False):
+    def noting(self, step, what, made=(), plan=(), *, verify_moves=False, tidy_ids=None):
         """What is done to files in here is written down, also when it breaks off halfway, so it can be put back. step gets its number, and with that undo finds it.
         plan: all that is going to happen, written down first, for when the PC goes off in the middle of it."""
         did, one = [], dict(id=max([x["id"] for x in self.kept["done"]], default=0) + 1, at=time.time(), what=what, did=list(plan), made=list(made))
         if verify_moves:
             did = DragMoves()
             one["move_ids"] = did.identities
+        if tidy_ids is not None:
+            one["tidy_ids"] = tidy_ids
         self.kept["done"].append(one)
         plan and self.save()
         try:
@@ -3007,11 +3016,11 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         into, some = [os.path.basename(os.path.dirname(b)) for _, b in moves], lambda n: f"{n} file{'s' * (n != 1)}"
         what = [f"move {some(len(moves))} into folders"] * bool(moves) + [f"put {len(out)} in the Recycle Bin"] * bool(out)
         plan = [tidy.counted(into)] * bool(moves) + [f"Recycle Bin {len(out)}, {listed(dict.fromkeys(x for _, x in out))}: " + listed(os.path.basename(p) for p, _ in out)] * bool(out)
-        before = {p: tidy.file_mark(p) for p, _ in moves + out}
+        before = {p: tidy.file_mark(p) for p, _ in out} | {p: tidy.file_mark(p, far=True) for p, _ in moves}
         if not self.host.approve(f"Tidy {folder.name}: {listed(what)}", "\n".join(plan)):
             raise Declined("the user said no, so nothing was moved")
         def unchanged(a, b):
-            return before[a] is not None and not os.path.lexists(b) and before[a] == tidy.file_mark(a)
+            return before[a] is not None and not os.path.lexists(b) and before[a] == tidy.file_mark(a, far=True)
         end = time.perf_counter() + 3
         safe = [(p, why) for p, why in out if not self.halt and tidy.still_spare(p, why, before[p], end)]
         changed, out = len(out) - len(safe), safe
@@ -3019,7 +3028,9 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         ready = [(a, b) for a, b in moves if not self.halt and unchanged(a, b)]
         changed, moves = changed + len(moves) - len(ready), ready
         busy, made = 0, [d for d in dict.fromkeys(os.path.dirname(b) for _, b in moves) if not os.path.exists(d)]
-        with self.noting(step, f"tidied {folder.name}", made, [["move", a, b] for a, b in moves] + [["bin", p] for p, _ in out]) as did:
+        # Persist the original file numbers before moving. An address alone cannot identify a file at Undo.
+        ids = {b: list(before[a][2:4]) for a, b in moves}
+        with self.noting(step, f"tidied {folder.name}", made, [["move", a, b] for a, b in moves] + [["bin", p] for p, _ in out], tidy_ids=ids) as did:
             for a, b in moves:
                 if self.halt:
                     break
@@ -3169,6 +3180,10 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
                     ok = os.path.exists(b[0]) and (not os.path.lexists(a) or os.path.normcase(a) == os.path.normcase(b[0]))
                     if not guarded:
                         os.makedirs(os.path.dirname(a), exist_ok=True)
+                    if ok and "tidy_ids" in one:
+                        mark = tidy.file_mark(b[0], far=True)
+                        if not mark or not mark[3] or one["tidy_ids"].get(b[0]) != list(mark[2:4]):
+                            raise Trouble("I could not verify that it is still the file I sorted")
                     ok and self.carry(b[0], a, True, home=True, **(dict(expected=expected) if guarded else {}))
             except (OSError, Trouble) as e:
                 self.held = self.held or isinstance(e, PermissionError) or isinstance(e.__context__, PermissionError)      # another program has it open, and that ends
@@ -3206,7 +3221,7 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         self.save()
         return lost, why, count
 
-    def carry(self, a, b, move, did=None, new=None, stopped=None, home=False, *, expected=None):
+    def carry(self, a, b, move, did=None, new=None, stopped=None, home=False, *, expected=None, reserved=()):
         """Move, rename or copy one thing. What is already there is never replaced without a yes, and then it goes to the Recycle Bin. stopped: has he called it off, for who has a stop of its own. home: it goes back to where it was."""
         stopped = stopped or (lambda: self.halt)
         evidence, created = {}, {}
@@ -3258,7 +3273,7 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         real, ours = lambda p: os.path.normcase(os.path.realpath(p)), False
         same = os.path.normcase(a) == os.path.normcase(b) or os.path.exists(b) and real(a) == real(b)       # the second: one of them is said through a short name or a linked folder
         if same and not move:                   # it lies there already: the copy gets a name of its own beside it
-            b, same = tidy.free(b, folder=os.path.isdir(a)), False
+            b, same = tidy.free(b, reserved, folder=os.path.isdir(a)), False
         within = lambda x, y: real(x).startswith(real(y).rstrip(os.sep) + os.sep)
         if os.path.isdir(a) and within(b, a):   # the copy would find itself and never end
             raise Trouble(f"{os.path.basename(b)} would end up inside {os.path.basename(a)} itself")

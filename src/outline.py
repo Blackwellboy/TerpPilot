@@ -370,15 +370,27 @@ def laid(text, lead="", before="", many=True, sort=""):
     if not many:
         return lead, flat(lines)
     first, out, deep, round, dot = ITEM.fullmatch(lines[0]), [], "  ", sort == "forms", sort == "forms"
+    indent = None
     if (first or HEAD.fullmatch(lines[0])) and before.strip():
-        if first and re.fullmatch(rf"\s*(?:{MARK}|\u2022|\d+\))\s*", before):         # the program has begun the item already
+        there = before.strip()
+        if first and (re.fullmatch(rf"{MARK}|\u2022|\d+\)", there) or sort == "marks" and re.fullmatch(r"[0-9]{4,9}\.", there)):
             lines[0] = first[2]
-            lines[1:] = going_on(lines[1:], before.strip())
-            round, dot = round or before.strip()[-1] == ")", dot or before.strip() == "\u2022"
+            lines[1:] = going_on(lines[1:], there)
+            deep = " " * (len(there) + 1) if there[0].isdigit() else deep
+            if sort == "marks":
+                indent = before[:len(before) - len(before.lstrip(" \t"))]
+                if there != "- [ ]":          # the check box belongs to the text of the item
+                    width = len(before.expandtabs(4)) - len(indent.expandtabs(4))
+                    deep = " " * max(len(deep), width)
+            round, dot = round or there[-1] == ")", dot or there == "\u2022"
         else:
             lead = lead.rstrip(" ") + "\n"
     for i, line in enumerate(lines):
         m, head = ITEM.fullmatch(line), HEAD.fullmatch(line)
+        if i and indent is not None and not m:
+            m = re.fullmatch(r"([0-9]{4,9}\.) (.*)", line)         # going_on can cross 999
+            if not m:
+                indent = None
         if head:
             line = line if sort == "marks" else head[2]
         elif m:
@@ -391,7 +403,7 @@ def laid(text, lead="", before="", many=True, sort=""):
             elif not below:
                 deep = "  "
             line = deep * below + (mark.replace("-", "\u2022") if dot else mark) + " " * bool(body) + body
-        out.append(line)
+        out.append(indent + line if i and indent else line)
     return lead, "\n".join(out)
 
 

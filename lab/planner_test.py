@@ -56,6 +56,19 @@ desk = [(1, "Edit", "Email", 100, 100, 400, 130), (2, "Edit", "", 100, 160, 400,
 got = [lies(x, w) for x in ("Click the button at the bottom left", "Type ada@example.com in the field under Email", "Click the icon next to the search box", "Press save at the bottom right")]; check("where he says it is, is worked out for a brain that sees no picture", got == [[5], [2], [4], [6]], got)
 got = [spots.hint(x, w, w.describe()) for x in ("Save this", "Click align left", "Scroll to the bottom", "Go to the top of the page", "Read me the top story", "How much time is left", "Move the window to the left", "Drag it to the bottom right corner", "Turn right", "Open it right now", "")]
 check("a request without a place gets no word more, nor one whose left and right are a name or a way", not any(got), got)
+cols = laid((1, "Edit", "Words", 10, 10, 170, 40), (2, "Edit", "Length", 10, 60, 170, 90), (3, "Edit", "Words to watch for", 250, 10, 410, 40), (4, "Edit", "Notes", 250, 60, 410, 90), (5, "Button", "Save", 10, 300, 90, 330), (6, "Button", "Help", 100, 300, 180, 330),
+            (7, "Button", "Save and close", 400, 300, 500, 330), (8, "Button", "Discard", 510, 300, 600, 330), (9, "Edit", "Notes that wait", 700, 10, 860, 40), (10, "Edit", "Until", 700, 60, 860, 90))
+for goal, want in {"Fill in the field below Words to watch for": [4], "Type hello to Ada in the field under the Words to watch for field, then press Save": [4], "Fill in the field below Notes that wait with a date": [10], "Click the button to the right of Save and close": [8],
+                   "Fill in the field below Words": [2], "Fill in the field below Words with a number": [2], "Click the button to the right of Save and close the window": [6], "Click the button to the right of Save and then close it": [6]}.items():
+    check(f"a name with \"to\" or \"and\" in it, beside one that ends before that: {goal}", lies(goal, cols) == want, lies(goal, cols))
+for goal, want in [('Click the button to the right of "Save" and close', [6]), ('Click the button to the right of "Save and close" again', [8]),
+                   ('Fill the field below "Words to replace"', []), ('Type "Words" in the field below Words to watch for', [4]),
+                   ("Fill the field below Words to watch for now", [4]), ("Fill the field below the field named Words to watch for", [4])]:
+    check(f"a quoted name ends at its quote, and now can follow a whole name: {goal}", lies(goal, cols) == want, lies(goal, cols))
+anchors = laid((1, "Edit", "Link to file", 10, 10, 170, 40), (2, "Edit", "First", 10, 60, 170, 90), (3, "Hyperlink", "Link to file", 210, 10, 370, 40), (4, "Edit", "Second", 210, 60, 370, 90))
+for suffix, want in [("", [2, 4]), (" field", [2]), (" link", [4]), (" button", [])]:
+    goal = "Fill the field below the Link to file" + suffix
+    check(f"Link in the name does not rule out the field: {goal}", lies(goal, anchors) == want, lies(goal, anchors))
 two = laid((1, "Button", "Edit", 10, 10, 60, 30), (2, "Button", "Edit", 70, 10, 120, 30), (3, "Edit", "Name", 130, 10, 300, 30), (4, "Button", "Help", 900, 500, 960, 520)); check("where two fit both are told", lies("Click the button in the top left corner", two) == [1, 2], lies("Click the button in the top left corner", two))
 check("and nothing where the thing beside it is not there", not lies("Click the button next to the coupon field", w))
 paint = laid((1001, "Icon", "", 10, 560, 40, 590), (1002, "Text", "Help", 60, 560, 100, 590), (1003, "Text", "File", 0, 0, 40, 20), (1004, "Button", "Share", 800, 0, 900, 20), seen=True); paint.painted = paint.rows; told = spots.hint("Click the icon at the bottom left", paint, paint.describe())

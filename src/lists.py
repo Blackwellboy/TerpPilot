@@ -113,8 +113,19 @@ PLACE = rule(rf"(?:the )?({'|'.join(FIRST)})(?: (?:one|item|thing|entry|note))?"
 COUNTED = rule(rf"(?:the )?(?:{'|'.join(FIRST)}|number (?:\d+|\w+$))\b")
 
 
-def one(text, n=400):
+LIMIT = 4000
+
+
+def one(text, n=LIMIT):
     return re.sub(r"\s+", " ", str(text or "")).strip()[:n].rstrip()
+
+
+def complete(text):
+    # A shortened name could match a different note. Never use a prefix as the item.
+    item = one(text, None)
+    if len(item) > LIMIT:
+        raise Trouble("That entry is longer than 4,000 characters. Nothing changed. Use the text file for longer entries.")
+    return item
 
 
 def listed(some):
@@ -224,7 +235,7 @@ def clean(item, shop=False):
 
 def pieces(text, name):
     """The things in "milk, two bottles of wine and salt and pepper", or None when that is not certain."""
-    text = one(re.sub(r"(?i)(?:^|[\s,]++)\b(?:um+|uh+|uhm|hmm)\b,?", " ", text), 4000).strip(" ,.;:!")
+    text = one(re.sub(r"(?i)(?:^|[\s,]++)\b(?:um+|uh+|uhm|hmm)\b,?", " ", text)).strip(" ,.;:!")
     shop = name == SHOPPING
     text = re.sub(r",\s*please\s*,", ",", POLITE.sub("", text), flags=re.I)
     chore = re.sub(r"(?i)^(?:take|put)(?= )(?!.* (?:off|on)\b)", "do", text) if name == TODO else text      # "take out the trash" is a thing to do
@@ -504,7 +515,7 @@ class Lists:
             return "Which one? " * bool(self.names()) + self.lists()
         if re.search(r'[<>:"/\\|?*\x00-\x1f]', name) or name.strip(". ") != name:
             raise Trouble(f"a list cannot be called {name!r}")
-        items = [x for x in (clean(x, name == SHOPPING) for x in (items if isinstance(items, (list, tuple)) else [items])) if x]
+        items = [x for x in (clean(complete(x), name == SHOPPING) for x in (items if isinstance(items, (list, tuple)) else [items])) if x]
         do = dict(add=self.add, remove=self.remove, clear=self.clear, read=self.tell, has=self.has, copy=self.copy, open=self.open, change=self.change).get(act)
         if not do:
             raise Trouble(f"there is no {act!r} for a list, only add, remove, read, clear, copy and open")
@@ -562,7 +573,8 @@ class Lists:
             return lines
         self.save(name, put, sure if sure == "click" else True)
         if name == NOTES:
-            return "Noted: " + "; ".join(came) + "." if came else "That is in your notes already."
+            ends = lambda x: x if len(x) <= 400 else re.sub(r" \S*$", "", x[:300]) + " ... " + re.sub(r"^\S* ", "", x[-90:])        # he hears that the end of a long one is there too
+            return "Noted: " + "; ".join(map(ends, came)) + "." if came else "That is in your notes already."
         out = [f"Added {listed(came)} to {self.his(name)}."] if came else []
         out += [f"{cap(now)} now, it was {old}." for old, now in changed]
         out += [f"Already on {'it' if out else self.his(name)}: {listed(there)}."] if there else []
@@ -592,16 +604,26 @@ class Lists:
         gone = list(dict.fromkeys(gone))
         if not gone and not fewer:
             return f"Not on {self.his(name)}: {listed(missing) or 'that'}."
-        left = [x for x in self.items(name) if x not in gone]
+        def remaining(lines):
+            # A note may occur twice in a hand-edited file. Take one copy per requested note.
+            taking = set(gone)
+            for line in lines:
+                item = self.item(line)
+                if item not in taking:
+                    yield line
+                elif name == NOTES:
+                    taking.remove(item)
+
+        left = any(map(self.item, remaining(self.load(name)[2])))
         if not sure and not left and len(gone) > 1:         # all of them, one by one, is clearing it
             return self.clear(step, name, items, sure)
         self.allowed(sure, gone + [old for old, _ in fewer], TAKES, f"Take off {self.his(name)}", both=True)
         now = dict(fewer)
-        self.save(name, lambda lines, end: [x.replace(self.item(x), now.get(self.item(x), self.item(x)), 1) for x in lines if self.item(x) not in gone])
+        self.save(name, lambda lines, end: [x.replace(self.item(x), now.get(self.item(x), self.item(x)), 1) for x in remaining(lines)])
         return " ".join([f"Took {listed(gone)} off {self.his(name)}."] * bool(gone) + [f"{cap(new)} now, it was {old}." for old, new in fewer]) + (f" Not on it: {listed(missing)}." if missing else "") + ("" if left else " Nothing is left on it.")
 
     def change(self, step, name, items, sure):
-        to = clean(step.get("to"), name == SHOPPING)
+        to = clean(complete(step.get("to")), name == SHOPPING)
         hit = self.hits(name, items[0]) if items and to else []
         if len(hit) != 1:
             raise Trouble("it is not clear which one to change, or to what")
@@ -679,9 +701,11 @@ class Lists:
         """His own click in the panel, so nothing is asked."""
         name, item, do = self.called(one(d.get("name"), 40)), one(d.get("item")), d.get("do")
         if name and item and do == "add":
+            item = complete(d["item"])
             self.add({}, name, pieces(item, name) or [item], "click")
-        elif name and item and do == "remove":
-            self.save(name, lambda lines, end: [x for x in lines if one(self.item(x)) != item], "click")
+        elif name and item and do == "remove":  # all of it is compared, because two long notes can begin alike. What stands there twice goes once, as he clicked
+            at = lambda lines: next((n for n, x in enumerate(lines) if self.item(x) == d["item"]), len(lines))
+            self.save(name, lambda lines, end: lines[:at(lines)] + lines[at(lines) + 1:], "click")
         elif name and do == "open":
             self.open({}, name, [], True)
         self.show()

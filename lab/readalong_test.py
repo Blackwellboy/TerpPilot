@@ -250,10 +250,25 @@ for mark, way, want in (("comes on", dict(from_="here"), "It comes on Friday. Pl
                         ("comes on", dict(to="next paragraph"), "Best wishes from the shop"), ("comes on", dict(to="previous paragraph"), "Dear Anna,"), ("\r\nBest", dict(to="next paragraph"), "Best wishes from the shop")):
     L.book = None; cursor(mark); fresh(); serve(doc, **way); over(); check(f"in a document, the cursor at {mark.strip()!r}: {way}", said() == want, said())
 check("two minutes later the cursor counts again", L.stays(L.book, doc) and not (setattr(L.book, "when", L.book.when - 200) or L.stays(L.book, doc))); check("in another window as well", not L.stays(opens(web), doc) and not L.stays(opens(web), Win(url="http://y/")) and L.stays(opens(web), web))
+A, B, C = "The pond was still. It is deep.", "The ridge was dry.", "The park was full."
+for where, typed, ways in (("on the empty line behind what he wrote", f"{A}\r\n{B}\r\n|", {"previous paragraph": [B], "previous sentence": [B], "last sentence": [B], "this paragraph": [B]}), ("on an empty line between two", f"{A}\r\n{B}\r\n|\r\n{C}", {"previous paragraph": [B], "previous sentence": [B], "next paragraph": [C], "next sentence": [C]}),
+                           ("on an empty line above the first", f"|\r\n{A}\r\n{B}", {"next paragraph": ["The pond was still.", "It is deep."], "next sentence": ["The pond was still."]}),
+                           ("behind the last word and a space", f"{C}\r\n{A} |\r\n{B}", {"this paragraph": ["The pond was still.", "It is deep."], "previous paragraph": [C], "next paragraph": [B], "this sentence": ["It is deep."], "previous sentence": ["It is deep."], "next sentence": [B]})):
+    L.cursor = lambda window: (*typed.split("|"), (True, True))
+    for way, want in ways.items(): L.book = None; one, i, j = L.part("", way, doc, False); check(f"{where}: {way}", one.rows[i:j] == want, one.rows[i:j])
 L.book = None; cursor("Dear"); check("nothing before the first one", trouble(lambda: serve(doc, to="previous paragraph")) == "there is nothing before the cursor"); check("nothing read yet", trouble(lambda: serve(doc, to="again")) == "I have not read anything yet")
 H.addons["system"] = types.SimpleNamespace(selected=lambda window: "Rent is due.\nCall Ben."); fresh(); H.secret = 0; serve(doc, from_="marked"); over(); check("what he marked, and it stays out of the logs", said() == "Rent is due. Call Ben." and H.secret, said())
 fresh(); serve(doc, to="again"); over(); check("that again: all of it", said() == "Rent is due. Call Ben.", said()); cursor("comes on"); check("after that the next paragraph is the one behind the cursor", not L.stays(L.book, doc))
+fresh(); serve(Win(False, 33), to="again"); over(); check("switching windows alone still allows repeat", said() == "Rent is due. Call Ben.", said())
 H.addons["system"].selected = lambda window: ""; check("nothing marked", "nothing is selected" in trouble(lambda: serve(doc, from_="marked")))
+fresh(); other_doc = Win(False, 44)
+check("a new empty selection", "nothing is selected" in trouble(lambda: serve(other_doc, from_="marked")))
+for again in ("again", "again paragraph"):
+    check("a failed selection must not repeat the previous text", "selection" in trouble(lambda: serve(other_doc, to=again)) and not L.reading and not said(), said())
+H.addons["system"].selected = lambda window: "Paper flowers."
+serve(other_doc, from_="marked"); over(); fresh(); serve(other_doc, to="again"); over()
+check("a successful new selection can be repeated", said() == "Paper flowers.", said())
+H.addons["system"].selected = lambda window: ""
 for what, row in dict(password=dict(role="Edit", label="Password", focused=True, is_password=True), hidden=dict(role="Edit", label="", focused=True, is_password=True), code=dict(role="Edit", label="Security code", focused=True), card=dict(role="Edit", label="Card number", focused=True)).items():
     for way in (dict(from_="here"), dict(from_="marked"), dict(to="this sentence")): fresh(); check(f"never out of a box like that: {what}, {way}", "secret" in trouble(lambda: serve(Win(rows=[row]), **way)) and not H.v.said)
 gaming.closed = lambda *_: "that window is private"; shut = Win(); fresh(); check("never a window he keeps private, and it is not even read", all("private" in trouble(lambda: serve(shut, **way)) for way in (dict(from_="here"), dict(from_="marked"), dict(to="this paragraph"))) and not shut.reads and not H.v.said); gaming.closed = lambda *_: None

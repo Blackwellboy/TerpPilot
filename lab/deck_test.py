@@ -200,6 +200,17 @@ def plain():
     check("and play is for that one again, not for the one in front", not say("play") and log == [("far", "play")], log)
     new(); far, v = Video("far", True), Video("video", True); scene(v, [far]); say("pause"); scene(other := Video("other", False)); check("the one in front was stopped, and by now another one is in front: play is for that", not say("play") and log == [("other", "play")], log)
     new(); some = [Video("one", True), Video("two", True), Video("three", False)]; scene(None, some); check("two play: both stop, the third is left alone", not say("pause") and log == [("one", "pause"), ("two", "pause")], log)
+    new(); one, two, v = Video("one", True), Video("two", True), Video("video", False); scene(v, [one, two]); say("pause"); one.works = False; why = say("play")
+    check("two were stopped and one of them does not start: the other goes on, the one in front stays as it was, and he is told", "one of the videos does not start" in why and log == [("one", "play"), ("two", "play")] and two.playing and not v.playing, (why, log))
+    check("play again after the partial start leaves the one in front alone", not say("play") and not log and not v.playing and two.playing, log)
+    check("and pause is for the one that went on", not say("pause") and log == [("two", "pause")], log); two.works = False; check("that one does not start either: then it is the one in front", not say("play") and log[-1] == ("video", "play") and v.playing, log)
+    new(); one, two = Video("one", True), Video("two", True); scene(None, [one, two], music=False); say("pause"); two.works = False; check("nor is music started for the one that does not start", "one of the videos" in say("play") and log == [("one", "play"), ("two", "play")], log)
+    check("repeated play does not add music while the resumed video plays", not say("play") and not log and one.playing, log)
+    one.playing = False
+    check("the resumed one has stopped: play can start music again", not say("play") and log == [("music", "play")], log)
+    new(); one, two, v = Video("one", True), Video("two", True), Video("video", False); scene(v, [one, two]); say("pause"); two.works = False; say("play")
+    v.window.url = "https://other.example/"
+    check("a different video is in front after the partial start: play is for that one", not say("play") and log == [("video", "play")], log)
     new(); far = Video("far", True); scene(None, [far]); say("pause"); far.there = False; check("its page is gone: play says that it cannot", say("play") == SILENT and not log, log)
     new(); far = Video("far", True); scene(None, [far]); say("pause"); far.window.url = "https://other.example/"; check("another page is open there by now: nothing is pressed on it", say("play") == SILENT and not log, log)
     new(); scene(Video("video", False)); check("it stands still already: no failure, nothing pressed", not say("pause") and not log, log)

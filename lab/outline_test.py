@@ -125,6 +125,13 @@ def moods():
     check("sites", [at("chrome.exe", "https://" + x) for x in ("docs.google.com/document/d/x", "mail.google.com/mail", "app.slack.com/x", "github.com/a/b/issues", "www.notion.so/x", "news.example/", "github.com.evil.example/")], ["forms", "forms", "forms", "marks", "forms", "", ""])
     check("behind words on the same line it begins a line of its own", outline.laid("- Milk", " ", "I need"), ("\n", "- Milk")); check("  not on an empty line", outline.laid("- Milk", "", ""), ("", "- Milk"))
     check("  and where the editor has put the mark already, there are not two", [outline.laid(x, "", y) for x, y in (("- Milk\n- Eggs", "- "), ("1. Milk", "3. "), ("- [ ] Milk", "- [ ] "))], [("", "Milk\n- Eggs"), ("", "Milk"), ("", "Milk")])
+    check("  and the smaller points stand under the number that is there", [outline.laid(x, "", y)[1] for x, y in (("1. Fruit\n\t- Apples\n2. Bread\n\t- Rye", "1. "), ("1. Fruit\n\t- Apples\n2. Bread\n\t- Rye", "9. "), ("- Fruit\n\t- Apples", "10. "), ("- Fruit\n\t- Apples", "- "))],
+          ["Fruit\n   - Apples\n2. Bread\n   - Rye", "Fruit\n   - Apples\n10. Bread\n    - Rye", "Fruit\n    - Apples", "Fruit\n  - Apples"])
+    fruit = "1. Fruit\n\t- Apples\n2. Bread\n\t- Rye"
+    check("the existing Markdown list is inside another one", outline.laid(fruit, before="  9. ", sort="marks")[1], "Fruit\n     - Apples\n  10. Bread\n      - Rye")
+    check("the first indent includes the editor's tab", outline.laid(fruit, before="1.\t", sort="marks")[1], "Fruit\n    - Apples\n2. Bread\n   - Rye")
+    check("behind 999 the next number takes another place", outline.laid(fruit, before="999. ", sort="marks")[1], "Fruit\n     - Apples\n1000. Bread\n      - Rye")
+    check("a new list after a blank line gets its own margin", outline.laid("- Fruit\n\t- Apples\n\n- Bread", before="  - ", sort="marks")[1], "Fruit\n    - Apples\n\n- Bread")
     check("a mail with a list in it", styles.shape(outline.laid(written("Hi Tom, please bring: bullet point paint, bullet point brushes. End list. Best regards, Anna."), sort="forms")[1], "mail"), "Hi Tom,\n\nPlease bring:\n\u2022 Paint\n\u2022 Brushes\n\nBest regards,\nAnna")
     check("a chat with a list in it", styles.shape(box("Bring bullet point paint, bullet point brushes."), "chat"), "Bring:\n- Paint\n- Brushes")
     check("an empty item is still there when it is read again", [written(x) for x in ("-", "-\n\nCall me.", "\n- Milk")], ["-", "-\n\nCall me.", "\n- Milk"])

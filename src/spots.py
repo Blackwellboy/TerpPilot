@@ -18,7 +18,8 @@ THING = "|".join(SAID)
 CORNER = re.compile(rf"\b(?:(?:at|in|on) the (?:very |far )?(?:(?P<a>{UP}) (?:(?:on |in |to )?(?:the )?(?P<b>{SIDE}))?|(?P<c>{SIDE}|{UP}))(?: hand)?(?: (?:corner|side|edge))?(?! (?:of|from)\b)(?! \w+ of\b)|"
                     rf"(?:the|that|this) (?:very |far )?(?:(?P<d>{UP}) (?P<e>{SIDE})|(?P<f>{UP}|{SIDE}))(?: hand)?(?: corner)? (?P<k>{THING})\b)")
 BESIDE = re.compile(r"\b(?:(?:just |right |directly )?(?:(?:to|on) (?:the )?(?:far )?)?(?P<side>left|right)(?: hand)?(?: side)? of|(?:just |right |directly )?(?P<rel>next to|beside|below|underneath|beneath|under|above|over)) (?P<what>.+)")
-ENDS = re.compile(r"\b(?:and|then|please|with|to|so|if|because|in the|on the|at the|which|that)\b.*")
+END = r"\b(?:and|then|please|with|to|so|if|because|in the|on the|at the|which|that)\b"
+ENDS = re.compile(END + ".*")
 LITTLE = {"the", "a", "an", "my", "this", "that", "one", "of", "called", "named", "says", "text", "word", "label", "heading", "title", "option", "entry"}
 MOVES = re.compile(r"\b(?:scroll|snap|align|turn|rotate|drag|move|resize|swipe|put|flip|dock)\b")        # there the place is where something goes to, not where it is
 DOES = {"click", "press", "hit", "tap", "push", "open", "choose", "pick", "select", "tick", "untick", "check", "uncheck", "type", "write", "enter", "fill", "change", "set", "use", "play", "can", "could", "you", "please", "just", "now", "then", "go", "on", "in", "into", "to", "for", "me", "it", "and"}
@@ -86,14 +87,34 @@ def corner(rows, up, side):
     return there[:4] if up and side else there         # a whole toolbar can begin in a corner, and then its first few are meant
 
 
-def beside(rows, all_, way, what):
+def upto(what, names, goal):
+    """A quoted anchor has an explicit end. Otherwise prefer the longest complete label before the next instruction."""
+    candidates = sorted((n for n in names if n in what and ENDS.search(n)), key=len, reverse=True)
+    end = rf"(?= {END}| now$|$)"
+    for q in re.finditer(r'["“]([^"”]+)["”]', goal):
+        tail = flat(goal[q.start():])
+        if tail and (what == tail or what.endswith(" " + tail)) and all(w in LITTLE or w in SAID for w in what.removesuffix(tail).split()):
+            candidates, end = [flat(q[1])], r"(?= |$)"
+            break
+    for name in candidates:
+        if name and (m := re.match(rf"(?P<before>(?:(?:{'|'.join(LITTLE)}|{THING}) )*?){re.escape(name)}(?: (?P<after>{THING}|label|option|entry))?{end}", what)):
+            # A word *in* a name, like Link in "Link to file", says nothing about the kind of control.
+            kind = SAID.get(m["after"]) or next((SAID[w] for w in reversed(m["before"].split()) if w in SAID), None)
+            return m[0], name, kind
+    return ENDS.sub("", what).strip(), "", None
+
+
+def beside(rows, all_, way, what, called="", kind=None):
     """Those that lie on that side of what he names, the nearest on each side it can be."""
-    said = what.split()
-    kind = next((SAID[w] for w in reversed(said) if w in SAID), None)
-    name = " ".join(w for w in said if w not in LITTLE)
-    bare = " ".join(w for w in name.split() if w not in SAID)
-    by = [r for r in all_ if name and r[1] == name] or [r for r in all_ if bare and r[1] == bare and fits(r[3], kind)] or [r for r in all_ if bare and f" {bare} " in f" {r[1]} " and fits(r[3], kind)] or \
-         [r for r in all_ if bare and f" {bare} " in f" {r[1]} "]
+    if called:
+        by = [r for r in all_ if r[1] == called and fits(r[3], kind)]
+    else:
+        said = what.split()
+        kind = next((SAID[w] for w in reversed(said) if w in SAID), None)
+        name = " ".join(w for w in said if w not in LITTLE)
+        bare = " ".join(w for w in name.split() if w not in SAID)
+        by = [r for r in all_ if name and r[1] == name] or [r for r in all_ if bare and r[1] == bare and fits(r[3], kind)] or [r for r in all_ if bare and f" {bare} " in f" {r[1]} " and fits(r[3], kind)] or \
+             [r for r in all_ if bare and f" {bare} " in f" {r[1]} "]
     if not by or len(by) > 3:                    # which of them does he mean?
         return []
     out = []
@@ -136,9 +157,9 @@ def hint(goal, window, view):
     said, dark = spoken(goal, {r[1] for r in all_}), lambda some: [r for r in some if r[3] == "Icon"]
     if m := BESIDE.search(said):
         way = m["side"] or dict.fromkeys(("below", "underneath", "beneath", "under"), "below").get(m["rel"]) or dict.fromkeys(("above", "over"), "above").get(m["rel"], "next")
-        what = ENDS.sub("", m["what"]).strip()
+        what, called, anchor_kind = upto(m["what"], {r[1] for r in all_}, goal)
         name, kind = wanted(said[:m.start()])
-        found, words_ = beside(pool(can, name, kind), all_, way, what), said[m.start():m.start("what")] + what
+        found, words_ = beside(pool(can, name, kind), all_, way, what, called, anchor_kind), said[m.start():m.start("what")] + what
     elif (m := CORNER.search(said)) and not MOVES.search(said[:m.start()]):
         up, side = (WAY.get(next((m[k] for k in ks if m[k] in WAY and WAY[m[k]] in some), None)) for ks, some in (("acdf", ("top", "bottom")), ("bcef", ("left", "right"))))
         name, kind = wanted(said[:m.start()])

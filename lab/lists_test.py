@@ -208,6 +208,11 @@ def checked():
     r = Room(shopping="# Friday\r\n[x] tea\r\nmilk\r\n", yes=False); r.says("clear my shopping list"); check("what he ticked off goes too, so the question shows it", r.asked[0][1] == ["milk", "[x] tea"], r.asked)
     r.yes = True; r.says("clear my shopping list"); check("and then only his heading is left", r.file("shopping").read_bytes() == b"# Friday\r\n", r.file("shopping").read_bytes())
     r = Room(); r.says("take a note: gate B12"); r.says("take a note: gate B12"); check("the same note twice is one note", r.k.items("notes") == ["Gate B12"], r.k.items("notes"))
+    told = "The landlord comes on Friday and wants to see " + ", ".join(f"room {n} with its two windows" for n in range(1, 31)) + ", and the spare key is with Rosa"
+    r = Room(); said = r.says("Take a note: " + told); check("a note of 900 letters is kept to its last word, and he hears how it ends", r.k.items("notes") == [told] and len(told) > 900 and said.startswith("Noted: The landlord comes") and said.endswith("the spare key is with Rosa.") and len(said) < 450, (r.k.items("notes"), said))
+    r.says("Take a note: " + told + " and Omar"); r.k.clicked(dict(t="lists", do="remove", name="notes", item=told)); check("one of two long notes that begin alike is clicked away, and the other one stays", r.k.items("notes") == [told + " and Omar"], r.k.items("notes"))
+    far = "Gate code " + "and so on " * 420; r = Room(notes=f"{far}East\r\n{far}West\r\ntea\r\nmilk\r\ntea\r\n"); gone = lambda x: (r.k.clicked(dict(t="lists", do="remove", name="notes", item=x)), r.k.items("notes"))[1]
+    check("two notes of more than 4,000 letters that begin alike: only the one he clicks goes", gone(far + "West") == [far + "East", "tea", "milk", "tea"], [x[-30:] for x in r.k.items("notes")]); check("and of the same thing twice one click takes one", gone("tea") == [far + "East", "milk", "tea"], [x[-30:] for x in r.k.items("notes")])
     r = Room(); r.says("Take a note: two more chapters are due on Friday"); r.says("Take a note: two more chapters are due on Friday")
     check("'two more chapters' stays in the note, once", r.k.items("notes") == ["Two more chapters are due on Friday"], r.k.items("notes"))
     long = "a  thing " + "x" * 500; r = Room(shopping=f"{long}\r\nmilk\r\n"); r.says("add tea to my shopping list"); r.k.clicked(dict(t="lists", do="remove", name="shopping", item=long)); check("a long line with odd spaces can be clicked away", r.k.items("shopping") == ["milk", "tea"], r.k.items("shopping"))
@@ -237,6 +242,22 @@ def checked():
 
 def brain():
     """What a model may do: the same, but what it puts on or takes off has to come from him."""
+    full = "A" * 4000
+    raw = (full + "\r\nTea\r\nTea\r\n").encode()
+    r = Room(notes=raw)
+    r.host.clicked(dict(t="lists", do="add", name="notes", item=full + " West"))
+    check("an overlong entry reports the limit instead of dropping its tail", any("4,000" in m.get("text", "") for m in r.pushed) and r.file("notes").read_bytes() == raw)
+    for act in ("add", "remove"):
+        try:
+            r.k.serve(dict(do="list", act=act, list="notes", items=[full + " West"]))
+        except pc.Trouble as e:
+            check(f"the planner cannot {act} a truncated prefix", "4,000" in str(e) and r.file("notes").read_bytes() == raw)
+        else:
+            check(f"an overlong {act} must explain why it stopped", False)
+    r.l.spoken = "Remove Tea from my notes"; r.l.past.begin()
+    r.k.serve(dict(do="list", act="remove", list="notes", items=["Tea"]))
+    check("removing one note leaves its twin", lists.Lists(r.host).items("notes") == [full, "Tea"])
+    r.back(); check("undo restores both copies byte for byte", r.file("notes").read_bytes() == raw)
     r = Room(shopping="milk\r\neggs\r\n", yes=False); had = r.file("shopping").read_bytes()
     def does(said, **step):
         r.asked.clear(); r.l.spoken = said; r.l.past.begin()

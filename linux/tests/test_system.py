@@ -555,6 +555,80 @@ def test_find(pc, monkeypatch):
         pc.find({"words": "the file"})
 
 
+def test_find_what_is_called_exactly_that(pc):
+    home, shown = Path.home(), []
+    for i, p in enumerate(("Dock", "Plan A", "Plan B", "Notes for trip", "Notes for trip old", "Plan", "Dock.v2", "Plan A.pdf", "Plan.pdf", "Team.d", "Team.old", "Harbor.2026", "harbor_old", "Budget for trip.pdf", "Budget for trip old.pdf")):      # the newest last
+        (home / p).write_text("x") if p.endswith(".pdf") else (home / p).mkdir()
+        os.utime(home / p, (100 + i, 100 + i))
+    pc.show = lambda p, inside=False: shown.append((os.path.basename(p), inside)) or True
+    find = lambda words, kind="": (pc.find({"words": words, "kind": kind}), shown.pop())
+    for said, kind in (("Plan A", "folder"), ("the Plan A folder", ""), ("a Plan A folder", "")):
+        assert find(said, kind)[1] == ("Plan A", True)                              # not Plan
+    assert find("a plan folder")[1] == ("Plan", True)                               # "a" in front is only an article
+    said, got = find("Plan A.pdf")
+    assert got == ("Plan A.pdf", False) and "The first has exactly that name" in said
+    assert find("notes for a trip", "folder")[1] == ("Notes for trip", True)        # as it is said, not as it is written
+    (home / "Plan A.pdf").unlink()
+    said, got = find("Plan A.pdf")
+    assert got == ("Plan.pdf", False) and "exactly" not in said
+    assert find("Dock", "folder")[1] == ("Dock", True) and find("Dock v2", "folder")[1] == ("Dock.v2", True)       # only a file has an ending
+    assert find("the harbor folder")[1] == ("Harbor.2026", True) and find("the team folder")[1] == ("Team.old", False)      # if nothing else is called that, and only one
+    (home / "Notes for trip.old").mkdir()
+    assert find("notes for a trip", "folder")[1] == ("Notes for trip", True)        # not the newer one, which is only called that without its ending
+    for as_said in ("budget for a trip.pdf", "the budget for a trip pdf", "budget for a trip"):
+        said, got = find(as_said)
+        assert got == ("Budget for trip.pdf", False) and "The first has exactly that name" in said
+    (home / "Notes for a trip").mkdir()
+    assert find("notes for a trip", "folder")[1] == ("Notes for a trip", True)
+    (home / "Folder A").mkdir()
+    assert find("Folder A", "folder")[1] == ("Folder A", True)
+    for nothing in ("a file", "file a"):
+        with pytest.raises(Trouble):
+            pc.find({"words": nothing})
+
+
+def test_find_literal_names_before_stems_or_articles(pc):
+    home, shown = Path.home(), []
+    for i, name in enumerate(("Plan A.pdf", "Plan A.pdf.bak", "A Team", "Team", "A", "Vitamin notes.txt", "Dock.v2", "Dock.v3")):
+        p = home / name
+        if name.endswith((".pdf", ".bak", ".txt")):
+            p.write_text("x")
+        else:
+            p.mkdir()
+        os.utime(p, (100 + i, 100 + i))
+    pc.show = lambda p, inside=False: shown.append((os.path.basename(p), inside)) or True
+    assert "exactly" in pc.find({"words": "Plan A.pdf"})
+    assert shown.pop() == ("Plan A.pdf", False)
+    (home / "Plan A.pdf").unlink()
+    assert "exactly" not in pc.find({"words": "Plan A.pdf"})
+    assert shown.pop() == ("Plan A.pdf.bak", False)
+    pc.find({"words": "A Team folder"})
+    assert shown.pop() == ("A Team", True)
+    for words in ("A", "the A folder"):
+        pc.find({"words": words, "kind": "folder"})
+        assert shown.pop() == ("A", True)
+    assert "exactly" not in pc.find({"words": "Vitamin A notes"})
+    assert shown.pop() == ("Vitamin notes.txt", False)
+    assert "exactly" not in pc.find({"words": "the Dock folder"})
+    assert shown.pop() == ("Dock.v3", False)
+    (home / "A").rmdir()
+    assert pc.find({"words": "A", "kind": "folder"}).startswith("No folder")
+    assert not shown
+    (home / "Plan").mkdir()
+    assert "exactly" not in pc.find({"words": "the Plan A folder"})
+    assert shown.pop() == ("Plan", False)
+    for name in ("Dock.v2", "Dock.v3"):
+        (home / name).rmdir()
+    for stem in ("Dock", "Plan A"):
+        (home / (stem + ".v20")).mkdir()
+        for suffix in (".v2", " v2"):
+            assert "exactly" not in pc.find({"words": stem + suffix, "kind": "folder"})
+            assert shown.pop() == (stem + ".v20", False)
+        (home / (stem + ".v2")).mkdir()
+        pc.find({"words": stem + ".v2", "kind": "folder"})
+        assert shown.pop() == (stem + ".v2", True)
+
+
 TRASH = """
 import sys
 sys.path.insert(0, {here!r})

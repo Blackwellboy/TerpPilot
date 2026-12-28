@@ -332,6 +332,7 @@ def place(text, s, act, going):
     return hits[0] if len(hits) == 1 else None
 
 
+ALONE = re.compile(r"(?:(?:try|do|run|redo|retry) )?(?:only|just) ")
 FIX = re.compile(r"\bstep ((?:number )?[a-z0-9]+|twenty [a-z]+)((?: (?:oh|no|nope|wait|sorry|actually|i mean|i meant|make that|make it|or rather|scratch that))+) (?:(?:from|to|with|at) )?(?:the )?(?:step )?(?=((?:number )?[a-z0-9]+))")
 
 
@@ -400,7 +401,7 @@ def quick(said, run, going=False):
                     continue
                 if act == "without" and (going or s["state"][step] not in OPEN):
                     continue
-            got = settle(act, step, s, some, going, left_)
+            got = settle("alone" if act == "only" and ALONE.match(text) else act, step, s, some, going, left_)
             if got and not (righted and got not in ("resume", "again")):
                 return dict(act=got) if step is None or got in ("resume", "over", "where") else dict(act=got, step=step)
     return None
@@ -412,6 +413,8 @@ def settle(act, step, s, some, going, left_):
         return {"pause": "pause", "forget": "pause", "where": "where", "leave": "skip"}.get(act)
     if act in ("over", "from", "where"):
         return act
+    if act == "alone":                          # "redo only step three": he said that he wants nothing after it
+        return "again"
     if act == "only":                           # the one it broke off at: he wants the rest after it as well
         return "resume" if some and step == s["at"] == some[0] else "again"
     if act == "try":

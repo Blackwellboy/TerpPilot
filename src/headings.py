@@ -374,15 +374,16 @@ class Tree:
 class Talk:
     """Something that is told a few at a time. say(from, to) gives the words for some of it and what "the third one" of these is."""
 
-    def __init__(self, what, hwnd, key, n, say, few=FEW):
-        self.what, self.hwnd, self.key, self.n, self.say, self.few = what, hwnd, key, n, say, few
-        self.at = self.last = 0                 # where it goes on; where the last few began
+    def __init__(self, what, hwnd, key, n, say):
+        self.what, self.hwnd, self.key, self.n, self.say = what, hwnd, key, n, say
+        self.at, self.begun = 0, []             # where it goes on; where each part that was told began, because those of a text are not equally long
         self.those = []                         # what was said last, in this order
 
     def go(self, back=False):
         if back:
-            self.at = max(0, self.last - self.few)
-        self.last = self.at
+            self.at = self.begun[-2:][0] if self.begun else 0
+            del self.begun[-2:]
+        self.begun.append(self.at)
         text, self.those, self.at = self.say(self.at)
         return text
 
@@ -508,8 +509,8 @@ class Outline:
             self.places.pop(next(iter(self.places)))
         return out
 
-    def tell(self, tree, what, n, say, few=FEW):
-        self.talk = Talk(what, tree.hwnd, tree.key, n, say, few)
+    def tell(self, tree, what, n, say):
+        self.talk = Talk(what, tree.hwnd, tree.key, n, say)
         return self.talk.go()
 
     # ---- lists ------------------------------------------------------------
@@ -575,7 +576,7 @@ class Outline:
         if kind == "section" and way in ("next", "previous") and (h := under(items, at)) is not None:
             deep = items[h]["level"]
             at = h if there or way == "next" else at
-            fits = lambda n: items[n]["kind"] == "heading" and items[n]["level"] <= deep
+            fits = fits if level else lambda n: items[n]["kind"] == "heading" and items[n]["level"] <= deep         # "the next level 2 section" says itself how large
         all_ = [n for n in range(len(items)) if fits(n)]
         if not all_:
             if not tree.doc:                    # a program that does not tell, such as a word processor. The planner may know another way
@@ -666,7 +667,7 @@ class Outline:
                 size += len(rows[to])
                 to += 1
             return ("" if at else stop(told_of(head)) + " ") + " ".join(rows[at:to]) + ("" if to >= len(rows) else " Say more for the rest." if not at else ""), [], to
-        return self.tell(tree, "text", len(rows), say, 1)
+        return self.tell(tree, "text", len(rows), say)
 
     # ---- tables -----------------------------------------------------------
     def find_table(self, tree, place, nth=""):
@@ -702,7 +703,7 @@ class Outline:
             place["row"] = to - 1
             left = g.rows - to
             return ("" if at else first + " ") + " ".join(g.says(r) for r in range(at, to)) + (f" {many(left, 'more row')}." if left else " That was the last." if at else ""), [], to
-        return self.tell(tree, "row", g.rows, say, ROWS)
+        return self.tell(tree, "row", g.rows, say)
 
     def row(self, step, tree, place):
         x, _, _ = self.find_table(tree, place)

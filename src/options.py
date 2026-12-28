@@ -10,6 +10,7 @@ import unicodedata
 from types import MappingProxyType
 
 MANY, SOME = 24, 200            # options an add-on may have, and what one of them can be: so what it may do is not lost above a long list
+WHOLE = 8000                    # letters of what the user set for one of them, in the steps of an add-on in words
 FIELDS = ("is", "about", "one_of")
 SECRET = r"(?i)(?:^|_)(?:keys?|pins?|auth|credentials?|pass|pwd)\d*(?:$|_)|(?:api|private)_?key|cookie|bearer|passw|passphrase|passcode|token|secret"
 IN_WORDS = r"(?i)\b(?:api[ -]?keys?|passwords?|passphrases?|passcodes?|secrets?|(?:access|api|bearer|bot|auth) tokens?)\b"       # the same in the line about it
@@ -147,11 +148,18 @@ def typed(o, v):
     return v
 
 
-def shown(v):
+def shown(v, most=200):
     """The way he reads it on the settings page."""
     if isinstance(v, (list, tuple)):
-        return line(", ".join(v[:200])) or "nothing yet"
-    return str(v).lower() if isinstance(v, bool) else line(str(v)) or "nothing yet"
+        return line(", ".join(v[:200]), most) or "nothing yet"
+    return str(v).lower() if isinstance(v, bool) else line(str(v), most) or "nothing yet"
+
+
+def filled(o, v):
+    """The way it stands in a step. What he wrote himself is there to its end; of what the add-on brought, no more than he could read of it."""
+    if plain(v) == plain(o["is"]) or o.get("one_of") and not isinstance(v, (list, tuple)):
+        return shown(v)
+    return shown([line(x) for x in v] if o.get("one_of") else v, WHOLE)
 
 
 def line(text, most=200):

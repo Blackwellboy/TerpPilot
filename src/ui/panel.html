@@ -328,8 +328,11 @@ lists(){const out=el('div','page',head('Lists')),all=[...lists||[]];
   out.append(el('div','set list',el('div','',el('div','t',l.title),el('p','',n?n+(n===1?' thing':' things'):ty({shopping:'Say "add milk and eggs to my shopping list".','to-do':'Say "add call the dentist to my to-do list".',notes:'Say "take a note: the plumber comes Tuesday".'}[l.name]||'Nothing on it'))),n?el('div','do',copy,file):el('div')));
   for(const x of show){const off=drop('Remove','list/'+l.name+'/'+x,x,()=>send({t:'lists',do:'remove',name:l.name,item:x}));out.append(el('div','item plain',el('div','',el('div','t',x)),el('div','do',off)))}
   const more=rest(all_,n,12);if(more)out.append(more);
-  const k='add '+l.name,i=keyed(el('input'),k),f=el('form','say',i,of(el('button','b','Add'),l.title));f.style.margin='8px 0 26px';i.placeholder='Add to '+l.title.toLowerCase();i.setAttribute('aria-label',i.placeholder);i.value=typed.get(k)||'';i.oninput=()=>typed.set(k,i.value);
-  f.onsubmit=e=>{e.preventDefault();const item=i.value.trim();if(!item)return;typed.delete(k);i.value='';if(n>=12)open.add(all_);send({t:'lists',do:'add',name:l.name,item})};out.append(f)}
+  const k='add '+l.name,i=keyed(el('input'),k),f=el('form','say',i,of(el('button','b','Add'),l.title));f.style.margin='8px 0 26px';i.placeholder='Add to '+l.title.toLowerCase();i.setAttribute('aria-label',i.placeholder);i.value=typed.get(k)||'';
+  i.oninput=()=>{i.setCustomValidity('');typed.set(k,i.value)};
+  f.onsubmit=e=>{e.preventDefault();const item=i.value.trim();if(!item)return;
+   if([...item.replace(/\s+/g,' ')].length>4000){i.setCustomValidity('Use 4,000 characters or fewer, or open the text file for a longer entry.');i.reportValidity();return}
+   typed.delete(k);i.value='';if(n>=12)open.add(all_);send({t:'lists',do:'add',name:l.name,item})};out.append(f)}
  out.append(el('div','empty','Each list is a text file in data/lists on this PC, one thing per line.'));return out},
 usage(){const out=el('div','page',head('Usage')),u=U;if(!u)return out;
  const since=u.live?'This call':u.call.call?'Since the last call began':'Since TerpPilot started',sum=(d,n)=>Object.entries(d.by).filter(([who])=>who!=='This PC'||n===0).reduce((a,[,x])=>a+(n?x[1]+x[3]:x[0]),0),line=(t,d)=>el('tr','',el('th','',t),el('td','',d.call?lasts(d.call):'None'),el('td','',num(sum(d,0))),el('td','',num(sum(d,1))));

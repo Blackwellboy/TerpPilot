@@ -73,38 +73,66 @@ def search(words: list[str], folder: bool, home: Path, seconds: float = 2, stopp
     return list(hits)
 
 
-def ranked(paths: list[str], words: list[str]) -> tuple[list[str], int]:
-    """What is called exactly that comes first, then the newest: "harbor" is Harbor, not a newer harbor_old. And how many are called exactly that."""
+def ranked(paths: list[str], words: list[str], *, dotted: bool = False) -> tuple[list[str], int, bool]:
+    """Best names, count tied at the best positive rank, and whether that rank matches the name."""
     want = " ".join(words)
-    def same(p: str) -> bool:
+    loose = re.sub(r"\bfor a ", "for ", want.removeprefix("a "))   # a plan, notes for a trip, but not Vitamin A notes
+    def same(p: str) -> int:
         n = os.path.basename(p)
-        return want in (" ".join(split(n)), " ".join(split(os.path.splitext(n)[0])))
+        full, stem = (" ".join(split(x)) for x in (n, os.path.splitext(n)[0]))
+        if full == want:
+            return 5                                # Plan A.pdf before Plan A.pdf.bak
+        if full == loose:
+            return 3
+        if stem in (want, loose):
+            if dotted or os.path.isdir(p):
+                return 1                            # neither Plan A.pdf.bak nor the folder Dock.v2 has the exact name
+            return 4 if stem == want else 2
+        return 0
     def at(p: str) -> float:
         try:
             return os.stat(p).st_mtime
         except OSError:
             return 0
     all = sorted(((same(p), at(p), p) for p in paths), reverse=True)
-    return [p for _, _, p in all[:8]], sum(s for s, _, _ in all)
+    top = all[0][0] if all else 0
+    return [p for _, _, p in all[:8]], sum(0 < s == top for s, _, _ in all), top >= 2
 
 
 def find(said: str, kind: str, show: Callable[[str, bool], bool], home: Path | None = None, stopped: Callable[[], bool] = lambda: False) -> str:
     """show(path, inside): shows it in the file manager, or goes into the folder. False if it could not."""
     home = home or Path.home()
-    words = [w for w in split(said) if w not in ("the", "my", "file", "files", "a")]
+    tokens = split(said)
+    words = [w for w in tokens if w not in ("the", "my", "file", "files")]
     folder = kind == "folder" or len(words) > 1 and words[-1] in ("folder", "folders")      # "the harbor folder" is a folder called Harbor
-    if folder and len(words) > 1:
+    if folder and len(words) > 1 and words != ["folder", "a"]:     # "folder A" may be called just that
         words = [w for w in words if w not in ("folder", "folders")]
-    words = words[:6]
-    if not words:
+    sought = [w for w in words if w != "a"][:6]         # an "a" only tells which of them it is
+    if folder and words == ["a"] and tokens in (["a"], ["the", "a", "folder"]):
+        sought = ["a"]
+    if not sought:
         raise Trouble("say which words are in the name")
-    hits = search(words, folder, home, stopped=stopped)
+    hits = search(sought, folder, home, stopped=stopped)
+    if sought == ["a"]:
+        hits = [p for p in hits if fold(os.path.basename(p)) == "a"]   # never open an arbitrary folder containing a
     if not hits:
-        return f"No {'folder' if folder else 'file'} in the home folder has {' and '.join(words)} in its name."
-    best, exact = ranked(hits[:5000], words)
-    goes = folder and (exact == 1 or len(hits) == 1)            # going into a folder changes nothing. A file is only shown
+        return f"No {'folder' if folder else 'file'} in the home folder has {' and '.join(sought)} in its name."
+    dotted = bool(re.search(r"\w\.\w", said))
+    best, tied, exact = ranked(hits[:5000], words, dotted=dotted)
+    # A partial hit can still be shown. Don't enter Plan for Plan A even if it is the only hit.
+    single = len(hits) == 1 and ("a" not in words[1:] or "a" in split(os.path.basename(best[0])))
+    goes = folder and (tied == 1 or single)
+    if not exact and (dotted or any(re.fullmatch(r"v?\d+", w) for w in words)):
+        goes = False  # Dock may enter Dock.v2, but Dock.v2 must not enter Dock.v20
     shown = show(best[0], goes)
-    where = "" if not shown else "The first is open in the file manager." if goes else "The first has exactly that name and is shown in the file manager." if exact else "The newest is shown in the file manager."
+    where = ""
+    if shown:
+        if goes:
+            where = "The first is open in the file manager."
+        elif exact:
+            where = "The first has exactly that name and is shown in the file manager."
+        else:
+            where = "The first is shown in the file manager." if tied else "The newest is shown in the file manager."
     return f"Found {len(hits)}. " + (where + " " if where else "") + ", ".join(quote(os.fsencode(p.replace(str(home), "~", 1)).decode("utf-8", "replace")) for p in best)
 
 
