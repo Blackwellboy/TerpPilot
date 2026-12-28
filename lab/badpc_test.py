@@ -322,6 +322,15 @@ def tick_after_edits():
 
 
 def checkbox_identity():
+    for parent in (None, 9):
+        rows = {i: dict(role="RadioButton", selected=i in (0, 3), parent_index=parent)
+                for i in range(5)}
+        rows[2] = dict(role="Text", label="Another group")
+        check(f"independent options sharing parent {parent}",
+              pilot.radio_change(rows, 1) == {0: False, 1: True}
+              and pilot.radio_change(rows, 4) == {3: False, 4: True})
+        rows[1]["selected"] = True
+        check(f"pressing an active option changes nothing under {parent}", not pilot.radio_change(rows, 1))
     w = pilot.Window(None, 1, 1)
     w.title = "Settings"
     def form(*labels, hint="Home", duplicate=False):
@@ -344,6 +353,14 @@ def checkbox_identity():
     before = pilot.checkbox_form(w, 1)
     w.rows[0]["value"] = "Bob"
     check("an account selector changing value invalidates the choice", before != pilot.checkbox_form(w, 1))
+    w.rows[0] = dict(role="ComboBox", label="Course", value="Math", options=["Math", "Art", "Music"])
+    written = {(1, 0): ("set", "Art", "Course")}
+    expected = pilot.checkbox_form(w, 1, planned=written, previous=put(0, "Art"))
+    stale = pilot.checkbox_form(w, 1, planned=written, previous=put(2, "Art"))
+    w.rows[0]["value"] = "Art"
+    check("only the last named dropdown edit may land", expected == pilot.checkbox_form(w, 1) != stale)
+    w.rows[0]["value"] = "Music"
+    check("another dropdown value blocks the click", expected != pilot.checkbox_form(w, 1))
     w.rows[0] = dict(role="DataItem", label="Hours Row 3", value="4.0")
     expected = pilot.checkbox_form(w, 1, planned={(1, 0): ("set", "7.5", "Hours Row 3")})
     w.rows[0]["value"] = "7.5"

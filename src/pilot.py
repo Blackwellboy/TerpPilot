@@ -909,7 +909,30 @@ def chess_help(step, row):
     return step["do"] == "click" and bool(CHESS_HELP.search(called(row)))
 
 
-def checkbox_form(window, index, *, planned=None, pressed=None):
+def radio_change(rows, pressed):
+    """A switch to another option can also clear one selection in that group."""
+    radio = rows.get(pressed)
+    if not radio or radio["role"] != "RadioButton" or radio.get("selected") is not False:
+        return {}
+    # Independent sets can share a parent or have none. A heading or
+    # another field ends the run. Never predict changes beyond it.
+    selected = []
+    reached = False
+    for i, r in rows.items():
+        if r["role"] != "RadioButton" or r.get("parent_index") != radio.get("parent_index"):
+            if reached:
+                break
+            selected.clear()
+        elif r.get("selected") is True:
+            selected.append(i)
+        reached |= i == pressed
+    changed = {pressed: True}
+    if len(selected) == 1:
+        changed[selected[0]] = False
+    return changed
+
+
+def checkbox_form(window, index, *, planned=None, pressed=None, previous=None):
     """A native checkbox may move down when a strip of text appears above the form.
     Retain every section and account heading. Only a leading run of passive
     help notices can come and go. Parent links must still name the same rows."""
@@ -931,6 +954,7 @@ def checkbox_form(window, index, *, planned=None, pressed=None):
         first += 1
     ids = ids[first:]
     positions = {i: n for n, i in enumerate(ids)}
+    radio = radio_change(window.rows, pressed)
     form = []
     for i in ids:
         # The token is a handle for this snapshot only. Compare the row
@@ -942,11 +966,19 @@ def checkbox_form(window, index, *, planned=None, pressed=None):
         item.pop("focused", None)
         if i == pressed and i != index and r["role"] == "CheckBox" and type(r.get("selected")) is bool:
             item["selected"] = not r["selected"]
+        if i in radio:
+            item["selected"] = radio[i]
         # A preceding set can still be taking effect in a table. Only
         # accept the exact value written to the same numbered, named cell.
-        if planned and r["role"] in ("Edit", "DataItem") and not r.get("is_password"):
+        # A dropdown may have just been set. Only project that single
+        # named option from the immediately preceding step. A set can
+        # leave the original value in the snapshot without setting old.
+        choice = (r["role"] == "ComboBox" and previous and previous.get("do") == "set"
+                  and previous.get("id") == i and previous.get("value") in (r.get("options") or ()))
+        if planned and (r["role"] in ("Edit", "DataItem") or choice) and not r.get("is_password"):
             filled = planned.get((window.at["window_id"], i))
-            if filled and filled[0] == "set" and filled[2] and filled[2] == r.get("label"):
+            if (filled and filled[0] == "set" and filled[2] and filled[2] == r.get("label")
+                    and (not choice or previous["value"] == filled[1])):
                 item["value"] = filled[1]
         parent = item.get("parent_index")
         if parent is not None:
@@ -4283,8 +4315,23 @@ class TerpPilot:
                         meant = knew or (self.saw[1].get(step.get("id")) if self.saw[0] == self.window.at["window_id"] else None)
                         if meant is None and (row := self.window.rows.get(step.get("id"))):       # before anything is read anew, which can move the numbers
                             meant = row["role"], row.get("label")
+                        # A directional set can refresh an old view inside ticked().
+                        # Do not let that refresh silently select a different form.
+                        prior_form = None
+                        if (step["do"] == "set" and meant and meant[0] in ("CheckBox", "RadioButton")
+                                and isinstance(self.window, Window) and self.window.old
+                                and not (self.window.rows.get(step.get("id")) or {}).get("seen")):
+                            last = self.steps[-1] if self.steps else {}
+                            prior_target = horizon.target(self.window)
+                            prior_form = checkbox_form(self.window, step.get("id"), planned=self.filled,
+                                                       pressed=last.get("id") if last.get("do") == "click" else None, previous=last)
+                            if not prior_form:
+                                return finish("unproven", "I couldn't identify one control on the current form.")
                         if not (step := small.ticked(step, self.window, meant)):
                             continue            # it is on, or off, already
+                        if prior_form and (prior_target != horizon.target(self.window)
+                                           or checkbox_form(self.window, step.get("id")) != prior_form):
+                            return finish("unproven", "The form changed before I could choose that option.")
                         if why := self.form.before(step, self.window, meant, self.keeps(step, self.window, meant)):
                             raise Stop(why)
                         if why := self.heed.before(step, self.window, meant, self.form, self.goal, prompt):        # once in a job, so it costs neither a turn nor a repair
@@ -4401,7 +4448,8 @@ class TerpPilot:
                                     raise CountChanged("The control changed before I could press it.")
                                 return None if activation else current
                             pin["before_press"] = recheck
-                        elif step["do"] == "click" and row.get("role") == "CheckBox" and not row.get("seen") and not square:
+                        elif (step["do"] == "click" and not row.get("seen") and not square
+                              and (row.get("role") == "CheckBox" or row.get("role") == "RadioButton" and isinstance(self.window, Window))):
                             # ticked() turns a directional set into a toggle. The
                             # same click can now undo the requested state. Keep
                             # the original row through approval and highlighting.
@@ -4411,7 +4459,13 @@ class TerpPilot:
                             # behind. Expect only that sibling to have flipped.
                             last = self.steps[-1] if self.steps and getattr(self.window, "old", False) else {}
                             pressed = last.get("id") if last.get("do") == "click" else None
-                            box_form = checkbox_form(self.window, index, planned=self.filled, pressed=pressed)
+                            box_form = checkbox_form(self.window, index, planned=self.filled, pressed=pressed,
+                                                     previous=self.steps[-1] if self.steps else None)
+                            if box_form and original["role"] == "RadioButton" and pressed is not None:
+                                # The previous press may have deselected this exact option.
+                                change = radio_change(self.window.rows, pressed)
+                                if index in change:
+                                    original["selected"] = change[index]
                             if isinstance(self.window, Window) and not box_form:
                                 return finish("unproven", "I couldn't identify one checkbox on the current form.")
                             def recheck_box(resolved):
