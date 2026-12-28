@@ -35,11 +35,19 @@ def number_field(goal: str) -> tuple[str, str] | None:
     if len(goal) > 320 or "\n" in goal:
         return None
     line = flat(goal)
+    # A list of assignments has its own per-field value checks. Its last
+    # number is not the requested value for the entire form.
+    if "=" in line and _request(line):
+        return None
     if re.match(r"(?:the |my )?volume\b", line, re.I):
         line = "set " + line
     if put := re.fullmatch(r"(?:please )?put [+-]?\d+(?:[.,]\d+)?%? (?:in|into) (?:the )?(.{1,120}?)(?: field)?[.!]?", line, re.I):
         return put[1], ""
     match = _NUMBER_EDIT.fullmatch(line)
+    # A numeric suffix can be part of text ("set title to Volume 40")
+    # or of a phone number in a second clause ("the phone is +49 555").
+    if match and re.search(r"\bto |[,;] [^,;]+\bis \+?\d[\d -]*$", match[1], re.I):
+        return None
     return (match[1], (match[2] or "").rstrip(".!")) if match else None
 
 

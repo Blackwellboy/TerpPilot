@@ -5,6 +5,13 @@ from fake import FakeScreen, FakeServices, row
 from test_pilot import DONE, SET, make
 
 
+def test_volume_in_a_title_is_text():
+    s = FakeScreen([row(1, "field", "Title", ""), row(2, "field", "Voice volume", "7")])
+    p, _ = make(s, [SET(1, "Volume 40"), DONE({"id": 1, "value": "Volume 40"})], words=True)
+    result = p.run("Set title to Volume 40")
+    assert result.status == "done" and s.did == ["set Title=Volume 40"]
+
+
 @pytest.mark.parametrize("labels,goal,chosen,allowed", [
     (["Music volume", "Voice volume"], "Set the volume to 40", 1, False),
     (["Voice volume", "Music volume"], "Set volume to 40", 1, False),
