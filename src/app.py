@@ -1259,11 +1259,11 @@ class Session:
         with self.door:
             if call != self.call or self.state != "live":
                 return
-            slept = self.tick and time.monotonic() - self.tick > 12
+            last = time.monotonic()             # the two minutes begin now, and not once all of it is put away
+            slept = self.tick and last - self.tick > 12
             again = self.ringing = bool(back is not False and not slept and not self.mode and not self.alone and time.monotonic() - self.opened > 20)
             self.log("dropped", why=str(why)[:200], again=again)
             self.finish(ASLEEP if slept else "The connection dropped. I call back when it is there" if again else "" if back is False else "The connection dropped. Press Talk to go on", kept=True)
-        last = time.monotonic()
         end = last + BACK
         gone = lambda: self.state != "live" and self.call == call
         while again and gone():
