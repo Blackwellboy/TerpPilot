@@ -1204,9 +1204,39 @@ public final class Ears: @unchecked Sendable {
     /// Converts an input buffer to anti-aliased 16 kHz mono Float32 samples for speech server uploads.
     static func resampleForServer(_ b: AVAudioPCMBuffer, converter: inout AVAudioConverter?, single: inout AVAudioConverter?) -> [Float]? {
         if b.format == serverFormat { return extractMonoFloats(b) }
-        if let converted = fitBuffer(b, to: serverFormat, converter: &converter, single: &single),
-           let ch = converted.floatChannelData?[0], converted.frameLength > 0 {
-            return Array(UnsafeBufferPointer(start: ch, count: Int(converted.frameLength)))
+        // Large taps can leave AVAudioConverter holding enough output to
+        // skip its next input callback. Feed bounded slices to the same
+        // converter, preserving both interleaved and planar PCM layouts.
+        let limit = 4096, count = Int(b.frameLength)
+        guard count > limit else { return serverPacket(b, converter: &converter, single: &single) }
+        guard let part = AVAudioPCMBuffer(pcmFormat: b.format, frameCapacity: AVAudioFrameCount(limit)) else { return nil }
+        let bytes = Int(b.format.streamDescription.pointee.mBytesPerFrame)
+        let source = UnsafeMutableAudioBufferListPointer(b.mutableAudioBufferList)
+        var samples = [Float]()
+        for start in stride(from: 0, to: count, by: limit) {
+            let n = min(limit, count - start)
+            part.frameLength = AVAudioFrameCount(n)
+            let target = UnsafeMutableAudioBufferListPointer(part.mutableAudioBufferList)
+            guard bytes > 0, source.count == target.count else { return nil }
+            for i in source.indices {
+                guard let to = target[i].mData, let from = source[i].mData,
+                      (start + n) * bytes <= Int(source[i].mDataByteSize),
+                      n * bytes <= Int(target[i].mDataByteSize) else { return nil }
+                to.copyMemory(from: from.advanced(by: start * bytes), byteCount: n * bytes)
+            }
+            guard let chunk = serverPacket(part, converter: &converter, single: &single) else { return nil }
+            samples += chunk
+        }
+        return samples
+    }
+    private static func serverPacket(_ b: AVAudioPCMBuffer, converter: inout AVAudioConverter?, single: inout AVAudioConverter?) -> [Float]? {
+        if let converted = fitBuffer(b, to: serverFormat, converter: &converter, single: &single) {
+            // A short tail may not yield a whole sample yet. It has been
+            // accepted and must not also be emitted by the linear fallback.
+            if converted.frameLength == 0 { return [] }
+            if let ch = converted.floatChannelData?[0] {
+                return Array(UnsafeBufferPointer(start: ch, count: Int(converted.frameLength)))
+            }
         }
         return extractMonoFloats(b).map { SpeechServer.resampleTo16k($0, from: b.format.sampleRate) }
     }
