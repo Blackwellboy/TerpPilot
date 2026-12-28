@@ -2723,7 +2723,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
             if app == "t3" and thread.get("place"):
                 where = f"{title} in {thread['place']}" if tongue.code == "en" else f"{title} ({thread['place']})"
             if app == "t3" and thread.get("by") != "hermes":
-                return self.host.approve("Send to T3 Code", many=[where, *rows], **options)
+                return self.host.approve("Send to T3 Code", many=[where, *rows], literal_lines=True, **options)
             lines = [part for part in (where, thread.get("extra"), *rows) if part]
             return self.host.approve("Send to Hermes in T3 Code" if app == "t3" else "Send to Hermes Agent",
                                      many=lines, literal_lines=True, **options)
