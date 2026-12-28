@@ -2771,6 +2771,10 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         if agentlog.T3_CHAT.search(name):
             return [], []
         want, apps = [w for w in spelled(name) if w not in FILLER], [a for a, how in CALLED.items() if re.search(rf"\b(?:{how})\b", name)]
+        title = name
+        for app in apps:
+            title = re.sub(rf"\b(?:{CALLED[app]})\b", " ", title, count=1)
+        title = [w for w in spelled(title) if w not in FILLER]
         loose = re.search(r"\b(?:one|agent|chat|bot|session)\b", name)          # "what did the video say" is not about a chat called Video edit
         destination, hosted = agentlog.destination(name)
         required = None
@@ -2786,7 +2790,10 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
             if required is not None:
                 return (APPS.get(c["app"]) == destination and (not hosted or c.get("by") == "hermes")
                         and required <= Counter(spelled(c["title"])) and not self.veiled(c))
-            return c["app"] in apps or bool(want) and not apps and (want == [w for w in spelled(c["title"]) if w not in FILLER]
+            if apps:
+                # A chat that is named must match too, even if only one answer from that app has come in.
+                return c["app"] in apps and (not title or title == [w for w in spelled(c["title"]) if w not in FILLER])
+            return bool(want) and (want == [w for w in spelled(c["title"]) if w not in FILLER]
                                                                 or bool(loose and self.fit(want, [c])))
 
         return ([(k, a) for k, a in list(self.answers.items()) if mine(a["conv"]) and time.time() - a["at"] < (FRESH if a["heard"] else KEEP)],
@@ -4095,7 +4102,7 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         a = self.latest                         # "the rest" means an answer only right after one was read out
         m = REST.fullmatch(text) if a and time.time() - a["told"] < 300 else None
         if m and (not m["who"] or m["who"] in ("it", "they", "he", "she") or a in [x for _, x in self.about(m["who"])[0]]):
-            return dict(act="more")
+            return dict(act="more", of=[a["conv"]["app"], a["conv"]["id"]])
         m = SAID.fullmatch(text) if self.answers or self.open else None
         if m:
             got, waits = self.about(m["a"] or m["b"])

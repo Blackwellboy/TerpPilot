@@ -1454,6 +1454,35 @@ def project_sessions():
         attempt(step)
 
 
+def named_answers():
+    """An app can have several threads, even if only one has answered so far."""
+    from unittest.mock import patch
+    with patch.object(agents.parts, "stays", return_value=True):
+        a, h, apps = desk()
+    try:
+        billing = apps["codex"].list()[0]
+        login = dict(billing, id="x2", title="Login")
+        a.arrived(billing, "Invoice ready. Please check the currency and the total before sending.", "Invoice ready.")
+        assert not a.quick("what did the login thread in codex say")
+        assert not a.quick("what else did the login thread in codex say")
+        rest = a.quick("what else did the billing thread in codex say")
+        a.arrived(login, "Login works.", "Login works.")
+        assert rest and "check the currency" in a.serve(rest)
+        assert not a.quick("what did codex say")
+        step = a.quick("what did the billing thread in codex say")
+        assert step and "Invoice ready." in a.serve(step)
+        a.latest = a.answers["codex", "x2"]
+        del a.answers["codex", "x1"]
+        fails(lambda: a.serve(step), "no answer")
+        for i, title in enumerate(("Migration", "Codex migration", "Claude migration")):
+            a.arrived(dict(billing, id=str(i), title=title), title, title)
+        for name in ("codex", "claude"):
+            step = a.quick(f"what did the {name} migration thread in codex say")
+            assert step and a.serve(step).lower().endswith(name + " migration"), step
+    finally:
+        a.close()
+
+
 def chief():
     """What makes it more than a mailman: comparing, passing on, who waits and why, the rest on request, and nothing lost."""
     ask = lambda act, to, text, **more: dict(do="agent", act=act, to=to, text=text, **more)
@@ -1937,7 +1966,7 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["project"]:
         project_sessions()
     else:
-        groups = {"sessions": (first_words, long_work, two_helpers, offline, queue_recovery, queue_writes, waiting_chat, codex_waiting, project_sessions, chief),
+        groups = {"sessions": (first_words, long_work, two_helpers, offline, queue_recovery, queue_writes, waiting_chat, codex_waiting, project_sessions, named_answers, chief),
                   "on_it": (on_it,)}
         for group in sys.argv[1:] or groups:
             if group not in groups:
