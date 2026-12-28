@@ -50,6 +50,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 
 ### Fixed
 
+- **"Send the weekly report tomorrow" no longer starts it at once, for "morrow".** That happened with a routine you had shown it, such as "send the weekly report to Sam". A skill called formatting is no longer taken for one called matting, and a new name for one routine no longer changes what another one runs.
 - **One question about what happened while TerpPilot was closed.** Let a watched file finish and a planned request come due while it is closed. On opening it again, the last file's follow-up could come in a separate question.
 - **A search helper that starts late shuts down too.** Start offline, reconnect and quit just as the connection comes back. The helper could stay running after you quit.
 - **Long strings of commands are read faster.** Try saying "Turn it up and turn it up and turn it up" with more steps after it.

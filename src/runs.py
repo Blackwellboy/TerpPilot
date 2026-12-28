@@ -76,16 +76,15 @@ def anew(cue):
 
 
 def renamed(step, old, new, have, will):
-    """This step with the routine's new name, if it runs that one, perhaps inside a "repeat" or an "if". Every other step stays as it is."""
+    """This step with the routine's new name, if it runs that one, perhaps inside a "repeat" or an "if". One that runs another still has to run that one. Every other step stays as it is."""
     cue = cues.parse(step, have) or {}
     if cue.get("kind") == "run":
-        if cue["name"] != old:
-            return step
-        now = re.sub(rf"(?i)(?<!\w){re.escape(old)}(?!\w)", lambda _: new, step, count=1)
-        for x in (now, f"run {new}", f"run the {new} routine"):         # "run focus" can be the name of another one
-            if (cues.parse(x, will) or {}).get("name") == new:
+        was = cue["name"]
+        to, now = (new, re.sub(rf"(?i)(?<!\w){re.escape(old)}(?!\w)", lambda _: new, step, count=1)) if was == old else (was, step)
+        for x in (now, f"run {to}", f"run the {to} routine"):           # "run focus" can be the name of another one
+            if (cues.parse(x, will) or {}).get("name") == to:
                 return x
-        raise Trouble(f"another routine runs {old} in the step {step!r}, and with the new name that would be something else")
+        raise Trouble(f"another routine runs {was} in the step {step!r}, and with the new name that would be something else")
     for k in ("what", "then", "other") if cue.get("kind") in ("repeat", "if") else ():
         part = cue.get(k)
         if part and (now := renamed(part, old, new, have, will)) != part:
@@ -799,9 +798,9 @@ class Runs:
         self.start("", [(ask, None, cues.parse(ask)) if (cues.parse(ask) or {}).get("kind") in ("wait", "until") else (ask, None, None) for ask in step["steps"]])
 
     def callers(self, old, new):
-        """The other routines that run this one, with its new name in those steps."""
+        """The other routines that change with a new name: those that run this one, and those with a step that would now start it instead. old: None for a new routine."""
         have = list(self.state["routines"])
-        will, out = [new if n == old else n for n in have], {}
+        will, out = [n for n in have if n != old] + [new], {}
         for name, r in self.state["routines"].items():
             if name != old and not r.get("taught") and (steps := [renamed(x, old, new, have, will) for x in r["steps"]]) != r["steps"]:
                 out[name] = dict(r, steps=steps)

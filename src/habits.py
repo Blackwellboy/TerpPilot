@@ -794,7 +794,7 @@ After these, end with done and no expect.'''
         return self.names[near[0]]
 
     def store(self, name, steps, most=6, shown=None, instead=None, also={}):
-        """shown: what teach.py saw him do, by the words of each step. A step added or taken out by voice leaves the others as they are. instead: the name it had until now. also: other routines that change with it, and go back with it."""
+        """shown: what teach.py saw him do, by the words of each step. A step added or taken out by voice leaves the others as they are. instead: the name it had until now. also: other routines that change with it, and go back with it; without them the ones that need it for the new name."""
         said = key(name)
         if not said or len(said.split()) > most or words.is_stop(said) or words.is_goodbye(said) or words.verdict(said) is not None:
             raise Trouble("that cannot be a name for a routine")
@@ -807,7 +807,7 @@ After these, end with done and no expect.'''
         with self.lock:
             name = self.names.get(said, one(name))
             shown = shown or {k: v for k, v in self.state["routines"].get(name, {}).items() if k != "steps"}
-            self.change({name: dict(shown, steps=steps) if set(steps) & set(shown.get("taught", ())) else dict(steps=steps), **({instead: None} if instead and instead != name else {}), **also})
+            self.change({name: dict(shown, steps=steps) if set(steps) & set(shown.get("taught", ())) else dict(steps=steps), **(also or self.callers(None, name)), **({instead: None} if instead and instead != name else {})})
         return f"{name} is now: " + "; ".join(steps)
 
     def replaces(self, name, steps):
