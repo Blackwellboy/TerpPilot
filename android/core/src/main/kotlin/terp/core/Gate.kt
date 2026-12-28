@@ -22,13 +22,28 @@ object Gate {
 
         constructor(line: Line, action: Event.Hold.Action = Event.Hold.Action.NONE) : this(listOf(Part.Text(line)), action)
 
-        fun render(says: (Line) -> String): String = parts.flatMap { part ->
-            when (part) {
-                is Part.Raw -> part.text.lines()
-                is Part.Text -> says(part.line).lines()
-                is Part.Joined -> listOf(part.lines.joinToString(" ", transform = says))
+        internal fun checked(asked: Asked?): Prompt {
+            if (asked == null) return this
+            if (!asked.yes) return Prompt(listOf(Part.Joined(asked.byHandLines())) + parts.drop(1))
+            if (!asked.form) return this
+            val where = asked.app.site.ifBlank { asked.app.name }
+            val place = if (asked.page.isBlank()) where else Line(Line.Key.PLACE_WITH_TITLE, where, asked.page)
+            return Prompt(listOf(Part.Text(Line(Line.Key.GATE_SEND_FORM, place))) + parts.drop(1), Event.Hold.Action.SEND)
+        }
+
+        fun render(says: (Line) -> String, again: Boolean = false): String {
+            val rendered = parts.flatMap { part ->
+                when (part) {
+                    is Part.Raw -> part.text.lines()
+                    is Part.Text -> says(part.line).lines()
+                    is Part.Joined -> listOf(part.lines.joinToString(" ", transform = says))
+                }
             }
-        }.joinToString("\n")
+            val lines = if (!again) rendered else rendered.toMutableList().apply {
+                add(minOf(1, size), says(Line(Line.Key.SOMETHING_CHANGED_LOOK_AGAIN)))
+            }
+            return lines.joinToString("\n")
+        }
     }
 
     private val hidden = Regex("""\p{Cf}""")
@@ -433,7 +448,18 @@ object Gate {
         }
     }.map { it.value }.toList()
 
+    // What [Facts] asks about a place or a name. The lists stay in one file.
+    internal fun chats(pack: String) = chat.containsMatchIn(pack)
     internal fun phones(pack: String) = dialer.containsMatchIn(pack)
+    internal fun permits(pack: String) = "permission" in pack
+    internal fun shares(pack: String, title: String) = receivers.containsMatchIn(pack) || quickShare.containsMatchIn(plain(title))
+    internal fun denied(name: String) = denies.matches(name)
+    internal fun priced(name: String) = price.matches(name)
+    internal fun message(r: Row, pack: String): Boolean {
+        val box = plain(r.label + " " + r.hint)
+        return !subject.containsMatchIn(box) && (chats(pack) || writes.containsMatchIn(box) || writesAbroad.containsMatchIn(box))
+    }
+    private val subject = Regex("""^(?:subject|title|betreff|objet|asunto|assunto|oggetto|onderwerp|temat|amne|emne|konu|тема|件名|제목|主题|主旨|الموضوع|विषय|subjek)(?![\p{L}\p{N}])""")
     internal fun switched(value: String): Boolean? = when (plain(value)) {
         "true", "on", "1", "yes", "checked" -> true
         "false", "off", "0", "no", "unchecked" -> false
@@ -443,6 +469,52 @@ object Gate {
     private fun unknown(r: Row): Boolean {
         val n = plain(title(r))
         return anonymous.matches(n) || word.find(n) == null
+    }
+
+    // A risky word or nearby text can demand a question. Neither tells us the effect of a generic press.
+    private val direct = Regex("""(?:turn (?:on|off)|enable|disable) \p{L}[\p{L}\p{N} ‐‑-]*|log out|sign out|emergency call|sos|notruf|power off|restart|reboot""")
+
+    fun knownPress(asked: Asked): Boolean = with(asked) {
+        word.isNotBlank() && when (how) {
+            Asked.How.ON, Asked.How.OFF -> true
+            Asked.How.SET -> body.isNotBlank()
+            Asked.How.TAP -> direct.matches(word.trim().lowercase())
+            else -> false
+        }
+    }
+
+    internal fun effect(asked: Asked, page: Seen, target: Row, act: String): Asked {
+        if (asked.deed != Asked.Deed.PRESS || !asked.yes) return asked
+        if (!unknown(target) && knownPress(asked) && (target.kind != Kind.CHECKBOX || target.selected != null || act == "set")) return asked
+        saving(asked, page, target, act)?.let { return it }
+        val missing = asked.copy(unknown = setOf(Asked.Part.WHAT))
+        // Only an explicit submit on a simple, complete form. No guesses from a resource id, a gesture or an earlier screen.
+        if (act != "click" || target.kind != Kind.BUTTON || title(target).trim().lowercase() !in setOf("submit", "submit form", "send form") ||
+            page.partial || page.dialog != null || page.app.isBlank() || (target.web || page.url.isNotBlank()) && asked.app.site.isBlank() ||
+            asked.total != null || asked.to.isNotEmpty() || asked.things.isNotEmpty() || asked.body.isNotBlank() || asked.boxes.isEmpty()) return missing
+        if (page.rows.any { it.secret || it != target && it.kind !in setOf(Kind.TEXT, Kind.FIELD, Kind.AREA) ||
+                money.containsMatchIn(plain(it.label + " " + it.value)) || payment.containsMatchIn(plain(it.label)) }) return missing
+        val fields = page.rows.filter { it.kind.holdsText }.map { Typed(title(it), it.value) }
+        if (fields != asked.boxes || fields.any { it.box.isBlank() || it.text.isBlank() } || fields.distinctBy { it.box }.size != fields.size) return missing
+        return asked.copy(deed = Asked.Deed.SEND, form = true)
+    }
+
+    /**
+     * “Save” under a form says what it does. The card then shows every box with something in it and everything that is chosen.
+     * Not where it could cost something, where the page names somebody it would go to, or where a box cannot be shown.
+     */
+    private fun saving(asked: Asked, page: Seen, target: Row, act: String): Asked? {
+        if (act != "click" || target.kind != Kind.BUTTON || plain(title(target)) !in saves || page.partial || page.dialog != null || page.app.isBlank() ||
+            (target.web || page.url.isNotBlank()) && asked.app.site.isBlank() || asked.total != null || asked.to.isNotEmpty()) return null
+        val others = page.rows.filter { it != target }
+        if (others.any { it.secret || money.containsMatchIn(plain(it.label + " " + it.value)) || payment.containsMatchIn(plain(it.label)) }) return null
+        val boxes = others.filter { it.kind.holdsText && it.value.isNotBlank() }.map { Typed(title(it), it.value) }
+        if (boxes.isEmpty() || others.any { it.kind == Kind.CHECKBOX && it.selected == null }) return null
+        // A list and a slider show what is chosen as their value.
+        val chosen = others.filter { !it.kind.holdsText && it.kind != Kind.TAB && (it.selected == true || it.kind in setOf(Kind.POPUP, Kind.SLIDER)) }
+            .map { r -> title(r).let { if (r.value.isBlank() || r.value == it) it else "$it: ${r.value}" } }
+        if (chosen.any { it.isBlank() }) return null
+        return asked.copy(deed = Asked.Deed.SAVE, body = "", boxes = boxes, things = (asked.things + chosen).distinct())
     }
 
     private fun press(step: Step, r: Row, s: Screen, typed: Typed?, spoken: String, known: String, written: List<Typed> = emptyList()): Prompt? {
@@ -1136,7 +1208,13 @@ object Gate {
 
     /** [spoken] is the user's words. [known] is everything else shown to the brain, including earlier screens. */
     fun risk(step: Step, s: Screen, typed: Typed? = null, spoken: String = "", known: String = ""): String? {
-        return riskPrompt(step, s, typed, spoken, known)?.render(Line::toString)
+        val prompt = riskPrompt(step, s, typed, spoken, known) ?: return null
+        if (step.act !in setOf("click", "hold", "key")) return prompt.render(Line::toString)
+        // A screen alone has no display size. Do not infer a recipient from the position of a toolbar.
+        val page = Seen.read(s, 0, 0)
+        val target = page.row(if (step.act == "key") page.focus else step.id)
+        val asked = Facts.read(step, page, target, known)
+        return prompt.checked(asked?.takeIf { it.deed == Asked.Deed.SEND }).render(Line::toString)
     }
 
     private val keeps = Regex("""\b(?:remember|memori[sz]e|note|keep in mind|don['’]?t forget|routine|always|never|save)\b""")

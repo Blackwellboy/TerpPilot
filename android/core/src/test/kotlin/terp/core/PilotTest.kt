@@ -14,7 +14,7 @@ class PilotTest {
     private val edited = """{"do":"done","expect":[{"id":1,"value":"Hello Mia"}],"say":"Ready."}"""
     private val failed = """{"do":"fail","say":"I could not do that."}"""
     private val goal = "Send Mia a greeting"
-    private val form = FakePhone(listOf(message, send, next, Row(4, Kind.TEXT, "To: Mia"))).apply {
+    private val form = FakePhone(listOf(message, send, next, Row(4, Kind.TEXT, "To: Mia"), Row(8, Kind.TEXT, "Attached: Card.pdf"))).apply {
         onPress = { r ->
             if (r == send) {
                 replace(message)
@@ -81,18 +81,23 @@ class PilotTest {
     }
 
     @Test fun `a yes is dropped for changes anywhere in the approved context`() = runBlocking {
-        val changes = listOf<FakePhone.() -> Unit>(
-            { replace(message.copy(value = "different")) }, { replace(send.copy(label = "Send twice")) },
-            { replace(row(4)!!.copy(label = "To: Priya")) }, { rows += Row(6, Kind.TEXT, "Total $80") },
-            { key++ }, { url = "https://example.org" }, { dialog = listOf("Ready?") },
+        val others = listOf<FakePhone.() -> Unit>(
+            { replace(send.copy(label = "Send twice")) }, { rows += Row(6, Kind.TEXT, "Total $80") },
+            { key++ }, { url = "https://example.org" }, { app = "Mail" }, { pack = "example.mail" },
             { selection = "changed" }, { partial = true }, { focus = 3 }, { width++ }, { closed = "Private." }
         )
-        for (change in changes) {
+        // The same button would send something else now, so there is a new question. The old yes is as dead as before.
+        val facts = listOf<FakePhone.() -> Unit>(
+            { replace(message.copy(value = "different")) }, { replace(row(4)!!.copy(label = "To: Priya")) }, { dialog = listOf("Ready?") }, { title = "Park plans" }
+        )
+        for (change in others + facts) {
             val phone = FakePhone(form.rows)
             val model = Prepared(press + saved, press)
-            pilot(model, phone) { phone.change(); true }.run(goal)
+            val before = holds.size
+            pilot(model, phone) { if (holds.size == before + 1) { phone.change(); true } else false }.run(goal)
             assertTrue(phone.did.isEmpty())
             assertEquals(1, model.asked.size)
+            assertEquals(if (change in facts) 2 else 1, holds.size - before)
         }
     }
 
@@ -462,7 +467,7 @@ class PilotTest {
 
     @Test fun `a file's source folder is not the requested destination`() = runBlocking {
         for (goal in listOf("Send Priya Report.pdf from my Downloads", "Could you send Priya Report.pdf from my Downloads, please?")) {
-            val phone = FakePhone(listOf(Row(1, Kind.BUTTON, "Send")), "Files", "com.android.documentsui")
+            val phone = FakePhone(listOf(Row(1, Kind.BUTTON, "Send"), Row(2, Kind.TEXT, "To: Priya"), Row(3, Kind.TEXT, "Report.pdf")), "Files", "com.android.documentsui")
             phone.onPress = { pack = "example.mail"; rows = listOf(Row(7, Kind.TEXT, "Message sent")) }
             val plan = Prepared("""{"do":"click","id":1}{"do":"done","expect":[{"shows":"Message sent"}]}""")
             val previous = holds.size

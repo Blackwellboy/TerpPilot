@@ -1,5 +1,6 @@
 package terp.core
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -7,11 +8,33 @@ import org.junit.runners.Parameterized
 
 @RunWith(Parameterized::class)
 class LocalRequestsTest(private val phrase: String, private val row: Row, private val step: Step?) {
-    @Test fun `understood as a whole or left alone`() {
+    @Test fun localRequest() = runBlocking {
         val phone = if (row.kind == Kind.CHECKBOX) FakePhone(listOf(row), "Settings", "com.android.settings").apply { title = "Advanced features" }
             else FakePhone(listOf(row))
-        assertEquals(step?.let { Move.Do(listOf(it)) }, Reflexes.read(phrase, phone, phone.apps()))
-        if (step != null) assertEquals(step.act in setOf("click", "message", "dial"), Gate.risk(step, phone, spoken = phrase) != null)
+        val holds = mutableListOf<Event.Hold>()
+        if (step != null) assertEquals(Move.Do(listOf(step)), Reflexes.read(phrase, phone, phone.apps()))
+        val result = Pilot(phone, phone, { null }, { null }, { holds += it; false }).run(phrase)
+        if (step == null) {
+            assertTrue(holds.isEmpty() && phone.did.isEmpty() && phone.served.isEmpty())
+            assertNotEquals(Status.DONE, result.status)
+        } else {
+            assertFalse(result.usedModel)
+            if (step.act in setOf("click", "message", "dial")) {
+                assertEquals(Status.DECLINED, result.status)
+                assertEquals(Gate.risk(step, phone, spoken = phrase), holds.single().question)
+                assertTrue(phone.did.isEmpty() && phone.served.isEmpty())
+                val yes = Pilot(phone, phone, { null }, { null }, { true }).run(phrase)
+                assertEquals(Status.DONE, yes.status)
+                if (step.act == "click") {
+                    assertEquals(listOf("press " + row.label), phone.did)
+                    assertEquals(!row.selected!!, phone.row(1)!!.selected)
+                } else assertEquals(listOf(step), phone.served)
+            } else {
+                assertEquals(Status.DONE, result.status)
+                if (step.act == "set") assertEquals(step.string("value"), phone.row(1)!!.value)
+                else assertEquals(listOf(step), phone.served)
+            }
+        }
     }
 
     companion object {

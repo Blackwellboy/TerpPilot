@@ -117,4 +117,13 @@ class PageShapesTest {
         assertNotNull(flip("Share my location with everyone", "Off"))
         assertNull(flip("Dark mode"))
     }
+
+    @Test fun `beside a list on a tablet the open chat says who it goes to`() {
+        fun at(id: Int, kind: Kind, label: String, left: Int, top: Int, right: Int, value: String = "") = Row(id, kind, label, value, box = Box(left, top, right, top + 70))
+        val phone = FakePhone(listOf(at(1, Kind.TEXT, "Tom Reed", 80, 40, 500), at(2, Kind.BUTTON, "Search", 520, 40, 600), at(3, Kind.TEXT, "Mia Park", 760, 40, 1200),
+            at(4, Kind.BUTTON, "More options", 1880, 40, 1960), at(5, Kind.AREA, "Message", 700, 1080, 1800, "I am late"), at(6, Kind.BUTTON, "Send", 1820, 1080, 1960)), "Messages", "com.google.android.apps.messaging")
+        phone.width = 2000; phone.height = 1200
+        val seen = Seen.read(phone, 2000, 1200)
+        assertEquals(listOf(Asked.Who("Mia Park")), Facts.read(Step("do" to "click", "id" to 6), seen, seen.row(6))!!.to)
+    }
 }

@@ -1,6 +1,6 @@
 package terp.core
 
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -22,6 +22,26 @@ class PilotDestinationTest {
         assertNull(Gate.ruledOut(Step("do" to "message", "to" to "2025550112", "text" to "Never send it"), phone, goal))
         assertNotNull(Gate.ruledOut(step, phone, "$goal . Don't text"))
         assertNull(Gate.ruledOut(step, phone, goal))
+    }
+
+    @Test fun `a scrolled Practice draft cannot silently lose its recipient`() = runBlocking {
+        val draft = Row(1, Kind.FIELD, "Message", "See you soon")
+        val send = Row(2, Kind.BUTTON, "Send", code = "send_button")
+        val phone = FakePhone(listOf(draft, send), "Practice", "com.onlyterp.practice")
+        val holds = mutableListOf<Event.Hold>()
+        Pilot(phone, phone, { null }, { null }, { holds += it; true }).run("Press Send")
+        val warning = "I cannot see who this goes to."
+        assertTrue(warning in holds.single().question && draft.value in holds.single().question)
+        assertEquals(Event.Hold.Action.NONE, holds.single().action)
+        assertTrue(phone.did.isEmpty())
+        val click = Step("do" to "click", "id" to 2)
+        for (label in listOf("Send", "SEND", "")) {
+            phone.rows = listOf(draft, send.copy(label = label))
+            assertTrue(warning in Gate.risk(click, phone)!!)
+            phone.rows += Row(3, Kind.TEXT, "Priya", code = "chat_title")
+            val visible = Gate.risk(click, phone)!!
+            assertTrue("Priya" in visible && warning !in visible)
+        }
     }
 
     @Test fun `a refusal stops every consequential press`() = runBlocking {

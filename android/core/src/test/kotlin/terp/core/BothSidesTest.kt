@@ -104,4 +104,22 @@ class BothSidesTest {
         assertEquals("refused", press("Open Mia's contact but don't send a message", "Message"))
         assertEquals("refused", press("Draft a message to Mia but don't text her", "Text"))
     }
+
+    @Test fun `a page that never stands still can be used, but only what was checked is touched`() = runBlocking {
+        fun page(n: Int, name: String) = listOf(Row(1, Kind.BUTTON, name), Row(2, Kind.TEXT, "00:12.$n"))
+        suspend fun press(goal: String, name: String, seconds: Boolean = false, later: FakePhone.() -> Unit = {}): FakePhone {
+            var n = 10
+            val phone = FakePhone(page(n, name) + if (seconds) listOf(Row(4, Kind.AREA, "Message", "Hello"), Row(5, Kind.TEXT, "To: Mia")) else emptyList())
+            phone.onRead = { n++; rows = rows.map { if (it.id == 2) it.copy(label = if (seconds) "0:$n" else "00:12.$n") else it } }
+            Pilot(phone, phone, { null }, { null }, { true }, { if (it is Event.Touch && !it.amber) phone.later() }).run(goal)
+            return phone
+        }
+        assertEquals(listOf("press Lap"), press("press Lap", "Lap").did)
+        assertEquals(emptyList<String>(), press("press Lap", "Lap") { replace(rows[0].copy(label = "Reset")) }.did)
+        assertEquals(emptyList<String>(), press("press Lap", "Lap") { replace(rows[0].copy(code = "app:id/btn_delete")) }.did)
+        assertEquals(emptyList<String>(), press("press Lap", "Lap") { dialog = listOf("Delete all laps?") }.did)
+        // After a yes only a clock may have gone on.
+        assertEquals(listOf("press Send"), press("press Send", "Send", seconds = true).did)
+        assertEquals(emptyList<String>(), press("press Send", "Send", seconds = true) { replace(rows.last().copy(label = "To: Tom")) }.did)
+    }
 }

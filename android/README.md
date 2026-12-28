@@ -43,6 +43,10 @@ Short requests need no model and no waiting. Rules read them, on the phone itsel
 
 **English knows the most.** The other 20 languages have the everyday ones: back, home, scrolling, volume, timers, alarms, the time, sums and opening an app.
 
+## Before you say yes
+
+For a press like "press Send", the question names the recipient, the app and the exact message on the screen. For a purchase it looks for the total. The model can't fill in a missing name or price. If a detail is missing, there is no yes, and the last press is yours.
+
 ## How it works through a longer request
 
 "Write to Mia that I'm running late" takes several steps. A model plans them, and `Pilot.kt` does them one at a time. All the model can do is write down steps. It can't touch anything itself.
@@ -50,7 +54,7 @@ Short requests need no model and no waiting. Rules read them, on the phone itsel
 1. **Look.** It reads the screen in front and gives the model a list, such as `[12] button "Send"`. What stands in a password box is never on it, and sign-in codes are blanked out where it recognises them. If the phone is locked, or the address of a page has sign-in details in it, it stops right here.
 2. **One step.** The model picks from that list: "press 12". A number that wasn't on the list doesn't count. If another page has opened meanwhile, or number 12 is no longer the same button, nothing is pressed.
 3. **Look again.** It reads the screen after every press and after everything it types. A new window stops the steps that were still to come, and so does an error message. The model then has to go on from what is there now. It knows error messages in English best, and a few words of them in six other languages.
-4. **Ask.** If there is a question for you, everything waits. A no ends the request. After a yes it looks once more. If anything on the screen changed while you were thinking, that yes no longer counts. If the press then fails, it stops and doesn't try another way.
+4. **Ask.** If there is a question for you, everything waits. A no ends the request. After a yes it looks once more. If anything on the screen changed while you were thinking, that yes no longer counts, unless it was only a clock or a timer that went on. A different recipient or total can bring up a new question. If the press then fails, it stops and doesn't try another way.
 5. **Stop.** Once it has pressed or typed something, it only says "done" if the screen shows something new that speaks for it. Otherwise it tells you that it couldn't confirm it. If nothing seems to have happened, it doesn't press the same button again. You can stop it at any moment, also while it waits for your answer. It gives up by itself after three plans that went wrong, twelve looks, sixty steps, or 90 seconds without a word from the model.
 
 **Some things hold whatever the model writes.** "Draft this but don't send it" is never sent. A password box is never filled in. "Open Samsung Pass" is refused in any language, and the icon of such an app isn't pressed either. If a password manager or a locked folder is in front anyway, the app has to say so, and then nothing on it is read. A request that mentions a password is turned down before a model sees it.
@@ -66,6 +70,8 @@ What reads and touches a real phone, and shows you the question, is the app's pa
 | `Gate.kt` | The decision. Start here |
 | `Orders.kt` | The words for sending, buying, deleting and so on, language by language |
 | `Tongue.kt` | Which languages a phone is set to, and what that means for a word |
+| `Facts.kt`, `Asked.kt`, `Deeds.kt`, `Money.kt` | What a press would do, to whom and for how much |
+| `Countdown.kt` | Telling a clock that went on from a page that changed |
 | `Trust.kt` | Which words count as a yes or a no |
 | `Screen.kt`, `Step.kt` | What a screen and a step look like. The app fills them in |
 | `Reflex.kt` | Short requests. Start here for those |
@@ -94,7 +100,7 @@ It looks for private words, builds `core` and runs its tests. The first run down
 
 ## What comes next
 
-1. The rest of `core/`, a part at a time: questions that say what a yes would do, "wait" and "no, the other one" while it works, private apps and history, connecting a model, more answers without one, and the conversation itself.
+1. The rest of `core/`, a part at a time: "wait" and "no, the other one" while it works, private apps and history, connecting a model, more answers without one, and the conversation itself.
 2. The app itself, once it has proved itself on a real phone.
 
 Google Play doesn't allow an app that plans and acts by itself through Accessibility. So it will be an APK to download here.

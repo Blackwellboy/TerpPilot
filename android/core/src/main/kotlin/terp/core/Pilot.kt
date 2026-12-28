@@ -27,6 +27,7 @@ class Pilot(
     private data class Choice(val screen: Seen, val rows: List<Row>, val until: Long)
     private data class Which(val question: Reflexes.AppChoice, val until: Long)
     private data class Edit(val screen: Seen, val after: Row, val reverse: Step)
+    private data class Question(val prompt: Gate.Prompt, val asked: Asked? = null, val action: Event.Hold.Action = prompt.action)
     private enum class FilledForm { DIALLER, DRAFT }
     private var choice: Choice? = null
     /** The apps the last question was about. The next words can be the name of one. */
@@ -122,12 +123,16 @@ class Pilot(
         var lastPress: Pair<Step, Seen>? = null
         var repairs = 0
         var failedProof = false
+        /** The screen changed while a question waited, so a second one was asked. What the brain says about it at the end can be out of date. */
+        var renewed = false
         var approved = false
         var usedFiles = false
         val request = goal.flat.removeSuffix(".")
         val folder = folderRequest.matchEntire(request)?.groupValues?.get(1)?.let(::folderName)
         var filledForm: FilledForm? = null
         var declinedForm: Line? = null
+        /** The question behind the yes that was given last, until the next step. */
+        var agreed: Question? = null
         private val epoch = stops.get()
 
         fun finish(status: Status, say: String, aloud: String = say, english: String = say): Outcome {
@@ -459,10 +464,11 @@ class Pilot(
             return finish(if (englishLines.isEmpty()) Status.ANSWER else Status.DONE, shown, shown, english)
         }
 
-        suspend fun confirm(question: Gate.Prompt, box: Box?) {
+        suspend fun confirm(question: Question, box: Box?, again: Boolean) {
             currentCoroutineContext().ensureActive()
-            val canonical = question.render(Line::toString)
-            val hold = Event.Hold(question.render(says), box, question.action, canonical)
+            val canonical = question.prompt.render(Line::toString, again)
+            val text = question.prompt.render(says, again)
+            val hold = Event.Hold(text, box, question.asked, again, question.action, canonical)
             if (box != null) emit(Event.Touch(box, true))
             try {
                 emit(hold)
@@ -495,13 +501,13 @@ class Pilot(
             }
         }
 
-        suspend fun question(step: Step, w: Window): Gate.Prompt? = runInterruptible {
+        suspend fun question(step: Step, w: Window): Question? = runInterruptible {
             val s = w.screen
             val context = known.joinToString("\n")
             if (s == null) {
                 if (usedModel) throw Trouble(Line(Line.Key.OPEN_READABLE_SCREEN))
-                if (step.act == "go") return@runInterruptible Gate.addressPrompt(step.need("url"), spoken, context)
-                return@runInterruptible Gate.gravePrompt(step) ?: ReflexApps.questionPrompt(step)
+                if (step.act == "go") return@runInterruptible Gate.addressPrompt(step.need("url"), spoken, context)?.let { Question(it) }
+                return@runInterruptible (Gate.gravePrompt(step) ?: ReflexApps.questionPrompt(step))?.let { Question(it) }
             }
             fun risk(action: Step): Gate.Prompt? {
                 Gate.ruledOutLine(action, s, goal)?.let { throw Blocked(it) }
@@ -510,35 +516,110 @@ class Pilot(
                 return Gate.riskPrompt(action, s, typed, spoken, context, written)
             }
             val raw = risk(step) ?: ReflexApps.questionPrompt(step)
-            if (step.act !in gestures) return@runInterruptible raw
-            val page = w.seen ?: throw Trouble(changedLine)
-            val target = Gate.at(step, s, page.width, page.height)
+            val page = w.seen
+            if (step.act !in gestures) {
+                if (raw == null) return@runInterruptible null
+                return@runInterruptible asking(raw, page?.let { Facts.read(step, it, it.row(if (step.act == "key") it.focus else step.id), context) })
+            }
+            val target = Gate.at(step, s, (page ?: throw Trouble(changedLine)).width, page.height)
             val mapped = target?.let { risk(Step("do" to "click", "id" to it.id)) }
             val base = raw ?: Gate.Prompt(Line(Line.Key.GATE_TOUCH_PLACE), when {
                 step.act == "swipe" -> Event.Hold.Action.SWIPE
                 step.string("how") == "hold" -> Event.Hold.Action.HOLD
                 else -> Event.Hold.Action.TAP
             })
-            if (mapped == null) base else Gate.Prompt(base.parts + mapped.parts,
+            val combined = if (mapped == null) base else Gate.Prompt(base.parts + mapped.parts,
                 mapped.action.takeUnless { it == Event.Hold.Action.NONE } ?: base.action)
+            asking(combined, Facts.read(step, page, page.row(target?.id), context))
+        }
+
+        fun actionOf(prompt: Gate.Prompt, asked: Asked?): Event.Hold.Action {
+            if (asked?.yes == false) return Event.Hold.Action.NONE
+            if (prompt.action != Event.Hold.Action.PRESS || asked == null) return prompt.action
+            return when (asked.deed) {
+                Asked.Deed.SEND, Asked.Deed.POST -> Event.Hold.Action.SEND
+                Asked.Deed.DELETE -> Event.Hold.Action.DELETE
+                Asked.Deed.ALLOW -> Event.Hold.Action.ALLOW
+                Asked.Deed.CALL -> Event.Hold.Action.CALL
+                Asked.Deed.SHARE -> Event.Hold.Action.SHARE
+                Asked.Deed.PAY -> Event.Hold.Action.PAY
+                Asked.Deed.BUY -> if (orderWord.containsMatchIn(Gate.plain(asked.word))) Event.Hold.Action.ORDER else Event.Hold.Action.BUY
+                Asked.Deed.INSTALL -> Event.Hold.Action.INSTALL
+                Asked.Deed.BOOK, Asked.Deed.SAVE, Asked.Deed.PRESS -> Event.Hold.Action.PRESS
+            }
+        }
+
+        // Without a yes the first line says why, and what the user can do. The rest is what could be read.
+        fun asking(prompt: Gate.Prompt, asked: Asked?): Question {
+            return Question(prompt.checked(asked), asked, actionOf(prompt, asked))
+        }
+
+        /** The same control on the same page, which would do something else now. A new question can be asked for it. Anything else drops the yes. */
+        fun changed(step: Step, old: Seen?, new: Seen?): Boolean {
+            if (old == null || new == null || new.partial || step.act in gestures || old.key != new.key || old.pack != new.pack || old.app != new.app || old.url != new.url) return false
+            val enter = step.act == "key"
+            val before = old.row(if (enter) old.focus else step.id) ?: return false
+            val after = new.row(if (enter) new.focus else step.id) ?: return false
+            return after.copy(box = before.box, value = if (enter) before.value else after.value) == before
         }
 
         suspend fun authorized(step: Step, first: Window, box: Box?): Window {
-            val q = question(step, first) ?: return first
-            if (first.seen?.partial == true) throw Trouble(Line(Line.Key.CHECK_WHOLE_SCREEN))
-            permit(step, first, q, box)
-            try {
-                val fresh = look()
-                if (first.seen == fresh.seen && question(step, fresh) == q) return fresh
-            } catch (_: Trouble) {
-                // Failure to read back a yes is terminal, even if a new plan might work.
+            var w = first
+            agreed = null
+            var q = question(step, w) ?: return w
+            for (round in 0..3) {
+                if (w.seen?.partial == true) throw Trouble(Line(Line.Key.CHECK_WHOLE_SCREEN))
+                val since = now()
+                permit(step, w, q, if (round == 0) box else w.seen?.let { it.row(if (step.act == "key") it.focus else step.id) }?.box, round > 0)
+                val asked = q.asked
+                if (asked?.yes == false) throw Blocked(asked.byHandLines())
+                // Read it all again. The yes was for what stood there.
+                val (fresh, next) = try { look().let { it to question(step, it) } } catch (_: Trouble) { break }
+                // What does not touch the page, such as a message to somebody, does not depend on what changes in the same window.
+                if (next == q && (w.seen == fresh.seen || asked == null && step.act !in actions && w.seen?.key == fresh.seen?.key && w.seen?.pack == fresh.seen?.pack ||
+                        asked?.deed !in priced && Countdown.goesOn(w.seen, fresh.seen, now() - since))) {
+                    agreed = q
+                    return fresh
+                }
+                if (next?.asked == null || next.asked == asked || !changed(step, w.seen, fresh.seen)) break
+                renewed = true
+                w = fresh
+                q = next
             }
+            // Failure to read back a yes is terminal, even if a new plan might work.
             throw Blocked(Line(Line.Key.SCREEN_CHANGED_DROPPED_YES))
         }
 
-        suspend fun permit(step: Step, w: Window, q: Gate.Prompt, box: Box?) {
+        /** The highlight took a moment, and a clock or a video on the page never stands still. What is touched still has to be what was checked:
+         * after a yes the whole page, but for a clock that went on, and without a question the same control where the gate still asks nothing. */
+        suspend fun still(step: Step, old: Seen?, w: Window, row: Row?, ms: Long): Boolean {
+            val new = w.seen ?: return false
+            if (old == null || row == null || step.act in gestures) return false
+            agreed?.let { return it.asked?.deed !in priced && Countdown.goesOn(old, new, ms) && question(step, w) == it }
+            return old.samePage(new) && !new.partial && old.focus == new.focus && old.selection == new.selection &&
+                new.row(row.id)?.let { Countdown.same(row, it, ms) } == true && besideTheSame(old, new, row, ms) && question(step, w) == null
+        }
+
+        /** A list uses its rows again: the same "Select" can stand beside another file a moment later. Where several are called alike, all that stands between
+         * it and the next one on both sides counts too. And what the user named has to stand there still. */
+        fun besideTheSame(old: Seen, new: Seen, row: Row, ms: Long): Boolean {
+            val said = Gate.plain(goal)
+            if (old.rows.any { r -> r.id != row.id && (r.kind == Kind.TEXT || r.kind == Kind.ROW) && r.label.length > 2 && Gate.plain(r.label) in said && new.row(r.id)?.let { Countdown.same(r, it, ms) } != true }) return false
+            fun Row.alike() = kind == row.kind && label == row.label && code == row.code
+            if (old.rows.count { it.alike() } < 2 && new.rows.count { it.alike() } < 2) return true
+            fun Seen.around(): List<Row> {
+                val at = rows.indexOfFirst { it.id == row.id }
+                val from = (at - 1 downTo maxOf(0, at - 12)).firstOrNull { rows[it].alike() } ?: maxOf(-1, at - 13)
+                val to = (at + 1..minOf(rows.size - 1, at + 12)).firstOrNull { rows[it].alike() } ?: minOf(rows.size, at + 13)
+                return rows.subList(from + 1, to)
+            }
+            val (before, after) = old.around() to new.around()
+            return before.size == after.size && before.zip(after).all { (a, b) -> Countdown.same(a, b, ms) }
+        }
+
+        suspend fun permit(step: Step, w: Window, q: Question, box: Box?, again: Boolean) {
             try {
-                confirm(q, box)
+                confirm(q, box, again)
             } catch (e: Declined) {
                 val page = w.seen
                 val edit = edits.lastOrNull()
@@ -599,9 +680,9 @@ class Pilot(
                 w = look()
                 if (w.seen?.samePage(shown) != true || w.seen.partial) throw Trouble(changedLine)
             }
-            val page = w.seen
+            var page = w.seen
             val atCursor = step.act == "type" || step.act == "key" && PhoneKey.of(step.need("keys")) == PhoneKey.ENTER
-            val row = when {
+            var row = when {
                 byId -> page?.row(step.id) ?: throw Trouble(changedLine)
                 atCursor -> page?.row(page.focus)
                 else -> null
@@ -618,7 +699,7 @@ class Pilot(
             if (step.act == "swipe") place(step, page ?: throw Trouble(changedLine), "to")
             val spot = if (gesture) place(step, page ?: throw Trouble(changedLine)) else null
             if (gesture && (page != shown || picture == null)) throw Trouble(Line(Line.Key.NEED_NEW_PICTURE))
-            val box = spot?.let { Box(it.first - 12, it.second - 12, it.first + 12, it.second + 12) } ?: row?.box
+            var box = spot?.let { Box(it.first - 12, it.second - 12, it.first + 12, it.second + 12) } ?: row?.box
 
             if (lastPress?.let { (prior, old) ->
                     (prior.act == step.act && prior.id == step.id && prior.string("keys") == step.string("keys")) &&
@@ -633,11 +714,21 @@ class Pilot(
                 if (gesture && !still.contentEquals(picture)) throw Blocked(changedLine)
                 w = look()
                 if (page != w.seen) throw Blocked(changedLine)
+            } else if (page != w.seen) {
+                // Another question was asked, and the yes is for this page.
+                page = w.seen
+                row = page?.row(if (atCursor) page.focus else row?.id)
+                box = row?.box
             }
             if (box != null && step.act != "mark") {
+                val since = now()
                 emit(Event.Touch(box))
                 w = look()
-                if (page != w.seen) throw Blocked(changedLine)
+                if (page != w.seen) {
+                    if (!still(step, page, w, row, now() - since)) throw Blocked(changedLine)
+                    page = w.seen
+                    row = page?.row(if (atCursor) page.focus else row?.id)
+                }
             }
             val s = w.screen
             val target = row?.let { s?.row(it.id) ?: throw Trouble(changedLine) }
@@ -872,7 +963,7 @@ class Pilot(
                                 failedProof = true
                                 throw Trouble(Line(Line.Key.CHECKS_NO_RESULT))
                             }
-                            return if (end.say.isBlank()) finish(Status.DONE, shownLines.last(), shownLines.last(), englishLines.last())
+                            return if (end.say.isBlank() || renewed) finish(Status.DONE, shownLines.last(), shownLines.last(), englishLines.last())
                                 else finish(Status.DONE, end.say)
                         }
                         in going -> {
@@ -1115,11 +1206,14 @@ class Pilot(
         val changedLine = Line(Line.Key.SCREEN_CHANGED_LOOK)
         val uncertainLine = Line(Line.Key.UNCERTAIN)
         val silentLine = Line(Line.Key.BRAIN_SILENT)
+        val orderWord = Regex("""\b(?:order|bestell\w*|pedido|commande|ordina|zam[oó]w\w*|best[aä]ll\w*|bestil\w*|sipari[sş]|заказ\w*|замовлен\w*|đặt hàng)\b|注文|주문|下单|下單|طلب|ऑर्डर|pesanan""")
         val sentence = Regex("""[.!?…]["”’)]*\s+(?=\S)""")
         val presses = setOf("click", "hold")
         val gestures = setOf("point", "swipe")
         val byNumber = presses + setOf("set", "mark")
         val actions = byNumber + gestures + setOf("scroll", "type", "key")
+        /** Where another time on the page can mean another table or another train. */
+        val priced = setOf(Asked.Deed.BOOK, Asked.Deed.BUY, Asked.Deed.PAY)
         val going = setOf("open", "go", "message", "dial", "event", "navigate", "settings")
         val endings = setOf("look", "see", "done", "answer", "think", "ask", "fail")
         val adjustable = setOf("volume", "louder", "quieter", "mute", "unmute", "flashlight on", "flashlight off",

@@ -183,7 +183,7 @@ class PilotPromisesTest {
     }
 
     @Test fun `a yes that could not be used is not followed by another try`() = runBlocking {
-        val phone = FakePhone(listOf(Row(1, Kind.BUTTON, "Send")))
+        val phone = FakePhone(listOf(Row(1, Kind.BUTTON, "Send"), Row(2, Kind.TEXT, "To: Priya"), Row(3, Kind.AREA, "Message", "Hello")))
         phone.onPress = { throw Trouble("That button went away.") }
         val planner = Planner(press)
         assertEquals(Status.FAIL, pilot(phone, planner).run("Send it").status)

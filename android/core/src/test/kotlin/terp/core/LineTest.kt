@@ -75,6 +75,37 @@ class LineTest {
         val move = Reflexes.read("what time is it", null, emptyList()) as Move.Tell
         assertEquals(Key.TIME_IS, move.line!!.key)
         assertTrue(tagged(move.line!!).startsWith("T:TIME_IS("))
+
+        val asked = Asked(Asked.Deed.SEND, "Send", Asked.App("WhatsApp", "com.whatsapp"), unknown = setOf(Asked.Part.WHO))
+        assertEquals("I cannot see who this goes to. Please check in WhatsApp and press “Send” there yourself.", asked.byHand)
+        assertEquals("T:ASKED_WHO_TO() T:ASKED_CHECK_APP_PRESS(WhatsApp,Send)", asked.byHand(tagged))
+    }
+
+    @Test fun `before and after yes comparison and question identity never use shown text`() {
+        val constantSays: (Line) -> String = { "SAME" }
+        val to = Row(1, Kind.TEXT, "Priya", code = "toolbar_title", box = Box(40, 100, 880, 180))
+        val msg = Row(2, Kind.FIELD, "Message", "Meet at 5", box = Box(40, 900, 880, 1000))
+        val send = Row(3, Kind.BUTTON, "Send", box = Box(900, 900, 1060, 1000))
+        val phone = FakePhone(listOf(to, msg, send), "Chats", "example.chats")
+        val holds = mutableListOf<Event.Hold>()
+
+        // Even when says collapses every Line to "SAME", changing Priya -> Mia after yes MUST re-ask
+        val outcome = runBlocking {
+            withTimeout(5000) {
+                Pilot(phone, phone, { null }, { null }, { hold ->
+                    holds += hold
+                    if (holds.size == 1) {
+                        phone.replace(to.copy(label = "Mia"))
+                        true
+                    } else false
+                }, says = constantSays).run("press send")
+            }
+        }
+        assertEquals(Status.DECLINED, outcome.status)
+        assertTrue(phone.did.isEmpty())
+        assertEquals(2, holds.size)
+        assertEquals(listOf(false, true), holds.map { it.again })
+        assertEquals(listOf(listOf(Asked.Who("Priya")), listOf(Asked.Who("Mia"))), holds.map { it.asked!!.to })
     }
 
     @Test fun `approval card action enum is explicit on Event Hold and View across languages`() {
@@ -90,11 +121,24 @@ class LineTest {
             return requireNotNull(captured) { "Expected hold for $step" }
         }
 
-        // A press has the name of its button, and only four of those are sure.
+        // Button verbs work regardless of screen language (English, German, Arabic)
         val toPriya = Row(2, Kind.TEXT, "Priya", code = "toolbar_title")
         val body = Row(3, Kind.FIELD, "Message", "Hello")
-        for ((label, action) in listOf("Send" to Action.SEND, "Delete" to Action.DELETE, "Place order" to Action.ORDER, "Allow" to Action.ALLOW, "Senden" to Action.PRESS, "Pay $9.99" to Action.PRESS))
-            assertEquals(label, action, holdFor(listOf(Row(1, Kind.BUTTON, label), toPriya, body), Step("do" to "click", "id" to 1)).action)
+        assertEquals(Action.SEND, holdFor(listOf(Row(1, Kind.BUTTON, "Send"), toPriya, body), Step("do" to "click", "id" to 1)).action)
+        assertEquals(Action.SEND, holdFor(listOf(Row(1, Kind.BUTTON, "Senden"), toPriya, body), Step("do" to "click", "id" to 1)).action)
+        assertEquals(Action.DELETE, holdFor(listOf(Row(1, Kind.BUTTON, "Löschen"), Row(2, Kind.TEXT, "Draft 1")), Step("do" to "click", "id" to 1)).action)
+        assertEquals(Action.DELETE, holdFor(listOf(Row(1, Kind.BUTTON, "حذف"), Row(2, Kind.TEXT, "Draft 1")), Step("do" to "click", "id" to 1)).action)
+        assertEquals(Action.ORDER, holdFor(listOf(Row(1, Kind.BUTTON, "Place order"), Row(2, Kind.TEXT, "Coffee $4.50")), Step("do" to "click", "id" to 1)).action)
+        assertEquals(Action.BUY, holdFor(listOf(Row(1, Kind.BUTTON, "Buy now"), Row(2, Kind.TEXT, "Book $12.00")), Step("do" to "click", "id" to 1)).action)
+        assertEquals(Action.PAY, holdFor(listOf(Row(1, Kind.BUTTON, "Pay $9.99"), Row(2, Kind.TEXT, "Invoice #4")), Step("do" to "click", "id" to 1)).action)
+        assertEquals(Action.ALLOW, holdFor(listOf(Row(1, Kind.BUTTON, "Allow")), Step("do" to "click", "id" to 1), dialog = listOf("Allow Shop to access camera?")).action)
+        assertEquals(Action.INSTALL, holdFor(listOf(Row(1, Kind.BUTTON, "Install"), Row(2, Kind.TEXT, "Calculator")), Step("do" to "click", "id" to 1)).action)
+        assertEquals(Action.CALL, holdFor(listOf(Row(1, Kind.BUTTON, "Call Priya"), Row(2, Kind.TEXT, "+61 400 111 222")), Step("do" to "click", "id" to 1)).action)
+
+        // Unknown recipient -> asked.yes == false -> Action.NONE
+        val unknown = holdFor(listOf(Row(1, Kind.BUTTON, "Send"), body), Step("do" to "click", "id" to 1))
+        assertFalse(unknown.asked!!.yes)
+        assertEquals(Action.NONE, unknown.action)
 
         // Non-button prompts
         assertEquals(Action.DRAFT, holdFor(emptyList(), Step("do" to "message", "to" to "Priya", "text" to "Hi")).action)

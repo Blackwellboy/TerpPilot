@@ -11,10 +11,12 @@ sealed interface Event {
     data object Thinking : Event
     /** [act]: the name of the step, for those who must not repeat [what]. */
     data class Did(val what: String, val ok: Boolean = true, val ms: Long = 0, val act: String = "") : Event
-    /** Waiting for the user's yes to this. [action]: what the affirmative button does. [canonical]: the untranslated question. */
+    /** Waiting for the user's yes to this. [asked]: the same as facts, if a control is pressed. If they have no yes, a yes only means "I do it myself". [again]: something in it changed after the last yes. [action]: what the affirmative button does. [canonical]: the untranslated question. */
     data class Hold(
         val question: String,
         val at: Box? = null,
+        val asked: Asked? = null,
+        val again: Boolean = false,
         val action: Action = Action.NONE,
         val canonical: String = question,
     ) : Event {

@@ -75,6 +75,7 @@ data class Line(val key: Template, val args: List<Any> = emptyList()) {
         FILES_SHOWING_FOLDER("Files is showing %1\$s.", "s"),
         CONFIRM_FILES_MENU("I could not confirm the Files menu."),
         FILES_OTHER_CATEGORIES("Files shows %1\$s alongside other categories.", "s"),
+        SOMETHING_CHANGED_LOOK_AGAIN("Something changed. Please look again."),
         NOTHING_TO_UNDO("I have nothing here to undo."),
         UNDO_CHANGED("That changed since I worked on it, so I stopped."),
         OPEN_READABLE_SCREEN("Open a readable screen first."),
@@ -242,7 +243,7 @@ data class Line(val key: Template, val args: List<Any> = emptyList()) {
         STEP_UNREADABLE("Could not read a step"),
         STEP_ASKED_APP_OPEN("Asked Android to open an app"),
 
-        // Gate and ReflexApps
+        // Gate, ReflexApps and Asked.byHand
         PLACE_OWN("my own window"),
         PLACE_THIS_APP("this app"),
         PLACE_WITH_TITLE("%1\$s (“%2\$s”)", "ss"),
@@ -255,6 +256,7 @@ data class Line(val key: Template, val args: List<Any> = emptyList()) {
         GATE_PARTIAL_WINDOW("I could not read all of this window."),
         GATE_OPEN_URL("Open “%1\$s” and give the site everything in this address?", "s"),
         GATE_SEARCH("Search for “%1\$s” in %2\$s?", "ss"),
+        GATE_SEND_FORM("Send this form to %1\$s?", "s"),
         GATE_PRESS("Press %1\$s in %2\$s?", "ss"),
         GATE_LONG_PRESS("Long press %1\$s in %2\$s?", "ss"),
         GATE_PRESS_ENTER_ON("Press Enter on %1\$s in %2\$s?", "ss"),
@@ -344,7 +346,26 @@ data class Line(val key: Template, val args: List<Any> = emptyList()) {
         RULED_OUT_REMEMBER("You asked me not to remember it."),
         RULED_OUT_OPEN("You asked me not to open it."),
         RULED_OUT_CANCEL("You asked me not to cancel it."),
-        RULED_OUT_CHANGE("You asked me not to change it.");
+        RULED_OUT_CHANGE("You asked me not to change it."),
+        ASKED_WHO_CALL("I cannot see who this calls."),
+        ASKED_WHO_TO("I cannot see who this goes to."),
+        ASKED_WHICH("There is more than one %1\$s, and I cannot see which one this is.", "s"),
+        ASKED_WHAT_SEND("I cannot see what this would send."),
+        ASKED_WHAT_POST("I cannot see what this would post."),
+        ASKED_WHAT_SHARE("I cannot see what this would share."),
+        ASKED_WHAT_CALL("I cannot see who this would call."),
+        ASKED_WHAT_BUY("I cannot see what this would buy."),
+        ASKED_WHAT_PAY("I cannot see what this would pay."),
+        ASKED_WHAT_BOOK("I cannot see what this would book."),
+        ASKED_WHAT_DELETE("I cannot see what this would delete."),
+        ASKED_WHAT_INSTALL("I cannot see what this would install."),
+        ASKED_WHAT_ALLOW("I cannot see what this would allow."),
+        ASKED_WHAT_PRESS("I cannot tell what this will do."),
+        ASKED_TOTAL("I cannot see what this costs."),
+        ASKED_CHECK_APP_PRESS("Please check in %1\$s and press “%2\$s” there yourself.", "ss"),
+        ASKED_CHECK_APP_DO("Please check in %1\$s and do it there yourself.", "s"),
+        ASKED_CHECK_HERE_PRESS("Please check in the app and press “%1\$s” there yourself.", "s"),
+        ASKED_CHECK_HERE_DO("Please check in the app and do it there yourself.");
 
         val resource: String get() = "core_" + name.lowercase(Locale.ROOT)
     }

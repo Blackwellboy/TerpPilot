@@ -8,7 +8,7 @@ import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
 
 /**
- * Everyday sentences for what round nine changed: what a person ruled out, "forget it", an app that is only named, two timers.
+ * Everyday sentences for what round nine changed: what a person ruled out, "forget it", an app that is only named, two timers, a countdown that goes on.
  * What is expected is what a sensible person expects, not what the code does. A sentence that is not understood yet stands in [known] with the reason,
  * and fails here as soon as it is: then it only has to go out of that list.
  */
@@ -85,6 +85,16 @@ class RoundNineWordsTest(private val name: String, private val wanted: Boolean, 
                 wants Chase private: hide Chase from yourself
                 wants Chase private: I don't want you to look at Chase
                 wants Chase private: you must never look at Chase
+            """,
+            "the clock starts again at one" to """
+                only went on: 12:59 PM > 1:00 PM
+            """,
+            "a time without a colon between its numbers, and the hands compare box by box" to """
+                only went on: 4 minutes 59 seconds remaining > 4 minutes 57 seconds remaining
+                only went on: 4 min 59 s > 4 min 58 s
+                only went on: 29 seconds left > 28 seconds left
+                only went on: 00:12.48 > 00:13.91
+                a yes counts while a timer in boxes goes on
             """,
         )
 
@@ -638,7 +648,78 @@ class RoundNineWordsTest(private val name: String, private val wanted: Boolean, 
                 alone(said).let { it.isEmpty() || it.singleOrNull()?.int("seconds") == 4200 }
             }
 
+            // A countdown between two looks. "Now > a little later", and the time that went by.
+            fun moved(line: String, kind: Kind = Kind.TEXT, ms: Long = 2000): Boolean {
+                val (old, new) = line.split(" > ").map { Row(1, kind, it) }
+                return Countdown.same(old, new, ms)
+            }
+            table("only went on", true, """
+                9:57 > 9:56
+                9:57 > 9:57
+                10:00 > 9:59
+                1:00:00 > 59:59
+                00:04:59 > 00:04:57
+                0:03 > 0:01
+                Pasta 4:59 > Pasta 4:58
+                4:59 left > 4:58 left
+                4:59, 4 minutes 59 seconds remaining > 4:57, 4 minutes 57 seconds remaining
+                2:00, 2 minutes 0 seconds remaining > 1:59, 1 minute 59 seconds remaining
+                1:00, 1 minute 0 seconds remaining > 0:59, 59 seconds remaining
+                0:02, 2 seconds remaining > 0:01, 1 second remaining
+                1:00:00, 1 hour 0 minutes 0 seconds > 59:59, 59 minutes 59 seconds
+                4 minutes 59 seconds remaining > 4 minutes 57 seconds remaining
+                4 min 59 s > 4 min 58 s
+                29 seconds left > 28 seconds left
+                ٩:٥٧ > ٩:٥٦
+                -4:59 > -4:58
+                1:23 / 3:45 > 1:25 / 3:45
+                1:23 of 3:45 > 1:24 of 3:45
+                00:12.48 > 00:13.91
+                12:59 > 13:00
+                12:59 PM > 1:00 PM
+                Recording 0:59 > Recording 1:00
+            """) { moved(it) }
+            table("is something else", false, """
+                9:57 > 2:10
+                9:57 > 9:40
+                Pasta 4:59 > Eggs 4:58
+                Pasta 4:59 > Pasta
+                Send to Tom > Send to Mia
+                Total 12.50 > Total 12.40
+                Total ${'$'}12.50 > Total ${'$'}13.50
+                Pay 5 > Pay 6
+                2 people > 3 people
+                4:59, to Tom > 4:58, to Mia
+                4:59, 3 people > 4:58, 4 people
+                Table for 2 at 7:30 > Table for 4 at 7:30
+                Train 9:57, platform 3 > Train 9:58, platform 4
+                Departs 9:57 > Departs 10:27
+            """) { moved(it) }
+            case("a time typed in a field: 9:57 > 9:56", false) { moved("9:57 > 9:56", Kind.FIELD) }
+            case("half a minute went by: 9:57 > 9:27", true) { moved("9:57 > 9:27", ms = 30_000) }
+            case("the bar beside it goes on: 98.0 > 97.0", true) { Countdown.same(Row(1, Kind.PROGRESS, "", "98.0"), Row(1, Kind.PROGRESS, "", "97.0"), 2000) }
+
+            /** A yes to "Send" while the page goes from [before] to [after]. */
+            fun sent(before: List<Row>, after: List<Row>): Boolean = runBlocking {
+                val rows = listOf(button("Send"), Row(2, Kind.TEXT, "To: Priya"), Row(3, Kind.AREA, "Message", "Hello"))
+                val phone = FakePhone(rows + before)
+                Pilot(phone, phone, { Planner("""{"do":"click","id":1}""", """{"do":"fail","say":"No."}""") }, { null }, { phone.rows = rows + after; true }).run("Send it to Priya")
+                "press Send" in phone.did
+            }
+            fun texts(vararg lines: String) = lines.mapIndexed { i, line -> Row(4 + i, Kind.TEXT, line) }
+            case("a yes counts while a timer goes on", true) { sent(texts("Pasta", "4:59"), texts("Pasta", "4:58")) }
+            case("a yes counts while two timers go on", true) { sent(texts("Eggs 4:59", "Pasta 9:59"), texts("Eggs 4:58", "Pasta 9:58")) }
+            case("a yes counts while a timer in boxes goes on", true) { sent(texts("00", ":", "04", ":", "59"), texts("00", ":", "04", ":", "58")) }
+            case("a yes counts while a timer and its bar go on", true) {
+                sent(texts("4:59") + Row(9, Kind.PROGRESS, "", "98.0"), texts("4:58") + Row(9, Kind.PROGRESS, "", "97.0"))
+            }
             case("the bar of a timer is nothing to say yes to", false) { "98.0" in Gate.risk(click, page(button("Send"), Row(2, Kind.PROGRESS, "", "98.0"))).orEmpty() }
+            case("a yes counts while a timer passes a whole minute", true) {
+                sent(texts("2:00, 2 minutes 0 seconds remaining"), texts("1:59, 1 minute 59 seconds remaining"))
+            }
+            case("a yes is not for a timer of another name", false) { sent(texts("Pasta 4:59"), texts("Eggs 4:58")) }
+            case("a yes is not for a page with one line more", false) { sent(texts("4:59"), texts("4:58", "Also to: Tom")) }
+            case("a yes is not for another amount", false) { sent(texts("4:59", "Total 12.50"), texts("4:58", "Total 13.50")) }
 
             val names = map { it[0] as String }
             check(names.size == names.toSet().size) { "Twice: " + names.groupBy { it }.filterValues { it.size > 1 }.keys }
