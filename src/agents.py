@@ -123,6 +123,14 @@ LOOSE = set("new old other others next first second third previous earlier curre
             "this that these those both all every each it them him her claude codex gpt opus sonnet haiku gemini antigravity grok not or but".split())      # no name by itself: "the new thread" is hardly the one called "New logo"
 # "Start a new Opus thread in the lamp shop project with ... to ..."
 PROJECT = r"(?:project|repo|repository|folder|workspace|codebase)"
+# Behind the address he takes the message back, or it was for somebody else. "Then stop" and "no changes to the tests" belong to the message
+TAKES_BACK = re.compile(r"(?:(?:no|nope|oh|oops|wait|sorry|actually|please|just) )*(?:(?:cancel|stop|abort|drop|scratch|belay|forget|undo)(?: (?:it|that|this|(?:the|that|this) message|sending(?: it| that| this)?))?(?: (?:there|right there|now|right now|please))*|"
+                        r"call (?:it|that|this) off|hold (?:on|off|up|fire|it|that)\b.*|hang on|never ?mind\b.*|on second thoughts?|(?:i(?:'ve)? )?changed my mind|i mean(?:t|(?! it$)) .*|make that (?:.* )?(?:one|thread|chat|session)|(?:that|this) was (?:meant )?for .*|wrong (?:one|thread|chat))|(?:(?:no|nope|oops|wait|sorry|actually) ?)+")
+# Or he wants to see it before it goes. "Make a plan and wait for my okay" is for the agent
+SEES_FIRST = re.compile(r"(?<!that )(?:let me|i want to|i'd like to|i need to|can i|could i) (?:see|read|check|review|approve|look at) (?:it|that|this|(?:the|your) (?:message|draft|text|prompt))\b|"
+                        r"(?<!to )show me (?:(?:it|that|this|(?:the|a|your) (?:message|draft|preview|text|prompt))(?: first| before\b.*)?$|first\b|what (?:you|you'll|you're|will|is)\b.*\bsen[dt])|(?<!to )(?:show|read) (?:it|that|this|(?:the|your) (?:message|draft|text|prompt))(?: back)? to me (?:first$|before\b)|"
+                        r"(?<!to )(?:ask|check with|tell) me (?:first$|before (?:you send|sending|it goes (?:out|off))\b)|(?<!and )(?<!to )(?<!then )(?:wait for|get|ask for) my (?:okay|ok|yes|go[- ]?ahead|approval|permission|say[- ]so)\b|"
+                        r"(?:don't|do not) send(?: (?:it|that|this|yet|anything))*$|take (?:it|that|this|(?:the|that|this) message) back|(?:scratch|belay) that$|never ?mind$")
 STARTS = re.compile(rf"\b(?:start|open|create|make|begin|launch|spin up|kick off|new|fresh)\b(?P<kind>(?: [\w.]+){{0,6}}?) (?:{CHAT}|agents?)\b")
 SO_FAR = r"(?:in|into|inside|under|within|for|on|from|with|using|via|running|by|to|and|that|which|who|about|saying|asking|telling|so|then|where|when|while|if|because|called|named|titled|please|now|today|again)"
 ABOUT_IT = re.compile(rf"\s*,?\s*(?:(?P<at>in|into|inside|under|within|for|on|from)|(?P<by>with|using|via|running|by))\s+(?P<what>.+?)"
@@ -197,6 +205,18 @@ def redirected(body):
                     r"tell|ask|message|send|give|show|open|start)\b", part.strip()):
             return True
     return False
+
+
+def held_back(said, before=""):
+    """Did he take the message back in the same breath, or ask to see it first? The model may have left that out, or put it into the message.
+    before: that and what he said before it, which counts when he only names the agent: "which one?", "tell Codex"."""
+    said = reflex.LITERAL.sub(" x ", said).lower().replace("\u2019", "'").replace(" user: ", ". ")         # what stands in quotes belongs to the message. words.order() puts what he said before behind it, and that is a sentence of its own
+    clauses = lambda text: [x for x in (" ".join(x.split()) for x in re.split(r"[,;:!?\u2026\u2013\u2014]+|\.+(?=\s|$)|\s-+\s", text)) if x]
+    to = next((m for m in TELL.finditer(said) if not re.match(r"(?:me|us)\b", m["to"])), None)
+    first, *more = clauses(said[to.end():] if to else said) or [""]             # "tell Codex: stop" is the message itself
+    if to and before and not more and re.fullmatch(r"(?:please|now|then| )*", first):
+        return held_back(before)
+    return bool(SEES_FIRST.search(first, 1)) or any(map(TAKES_BACK.fullmatch, more)) or any(map(SEES_FIRST.search, more + clauses(said[:to.start()] if to else "")))
 
 
 def words(text):
@@ -2591,6 +2611,8 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
             his = bool(his) and not getattr(getattr(self.host, "terppilot", None), "guest", None)
         if now and not SENDS.search(now):       # "now ask how long it takes" goes on with the agent he named before; "read me this page" does not, whatever the page says
             said = now
+        # Taken back, or he wants to see it first. When he goes on after a first step is done, only the goal has the rest of his words
+        quoted = quoted or held_back(now or said, self.host.said or "") or held_back(str(getattr(self.host, "goal", None) or ""))
         remote = getattr(self.host, "by_phone", False)          # it could be the yes that this agent waits for, however it is put, and a phone never says yes
         named = his if his is not None else re.search(rf"\b(?:{CALLED[app]})\b", said.lower()) or \
             any(difflib.get_close_matches(w, words(said), 1, .8) for w in words(title) if w not in FILLER and len(w) > 2) and envelope.names(title, said)

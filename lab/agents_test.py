@@ -15,6 +15,7 @@ sys.path.insert(0, ROOT)
 import agents                                                                   # noqa: E402
 import horizon                                                                  # noqa: E402
 import pc                                                                       # noqa: E402
+import words                                                                    # noqa: E402
 from agents import APPS, ME, NOTE, Agents, brief, promises, spoken, upto                      # noqa: E402
 from agent_connect.core import DONE, IDLE, NEEDS_YOU, WORKING, Adapter, ConnectError, NotOpen, receipt_for      # noqa: E402
 from agent_connect.hub import Hub                                               # noqa: E402
@@ -781,6 +782,17 @@ def offline():
     assert page in h.asked[-1] and "Research" in h.asked[-1] and len(apps["grok"].sent) == n
     fails(lambda: a.serve(dict(do="agent", act="send", to="Codex", text="Check the top posts")), "nothing was sent")
     assert not apps["codex"].sent
+    for said in ("Tell Codex to check the top posts, scratch that", "Tell Codex to check the top posts. Let me see it first"):       # taken back in the same breath
+        h.said = said; fails(lambda: a.serve(dict(do="agent", act="send", to="Codex", text="Check the top posts")), "nothing was sent")
+    # he wants to see it first and is asked which agent, or he says so when a first step is done: the same words that src/pilot.py gives
+    for wish, asks in ((", show me the draft first", True), (", read it to me first", True), ("", False)):
+        for goal, on in (("Codex", ""), ("Tell Codex, please", ""), ("Tell Codex to do it", ""), ("Tell Codex to check the top posts", wish))[::1 if asks else 3]:
+            b, k, own = made(); first = "Tell Codex to check the top posts" if on else "Tell the agent to check the top posts" + wish; talk = ["user: " + first] + ["assistant: Which agent do you mean?", "user: " + goal] * (goal != first)
+            k.goal = goal + on; k.said = " ".join([k.goal, *(x for x in talk if x.startswith("user:"))]); k.order = words.order(goal, talk); send = lambda: b.serve(dict(do="agent", act="send", to="Codex", text="Check the top posts"))
+            fails(send, "nothing was sent") if asks else send(); assert bool(own["codex"].sent) != asks == bool(k.asked), (first, goal, on, k.asked)
+            b.close()
+    assert not apps["codex"].sent
+    h.said = "message the research bot and tell it to check the top posts"
     h.yes = True
     a.serve(dict(do="agent", act="send", to="Codex", text="Check the top posts"))
     assert len(apps["codex"].sent) == 1
