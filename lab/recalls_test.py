@@ -208,6 +208,16 @@ def short_and_numbers():
     check("forget plan A shows only plan A notes", r.asked[-1][2] == ["My plan A is Berlin", "My plan A is called Harbor"], r.asked[-1])
     r.says("Forget everything about my project v2.0")
     check("forget project v2.0 shows only v2.0 notes", r.asked[-1][2] == ["My project v2.0 is due Monday", "My project v2.0 is called Orion", "My project v2.0 one year ago"], r.asked[-1])
+    # only the other one is stored: it is not the one he names, so it must not go, and least of all without a card
+    for note, *words_of_his in (("My plan B is Rome", "Forget what you know about my plan A", "Forget the note about my plan A", "Forget what I told you about my plan A"),
+                                ("My project v2.0.1 is due Friday", "Forget what you know about my project v2.0", "Forget the note about my project v2.0"),
+                                ("My room 20 is red", "Forget what you know about my room 2", "Forget the note about my room two")):
+        for text in words_of_his:
+            r = Room("other_label", note); r.says(text)
+            check(f"{text}: {note} stays, and nothing is asked", r.m.notes.all() == [note] and not r.asked, (r.m.notes.all(), r.asked))
+    for note, text in (("My plan A is Berlin", "Forget the note about my plan A"), ("My project v2.0 is due Monday", "Forget the note about my project v2.0"), ("My room 2 is blue", "Forget the note about my room two")):
+        r = Room("same_label", note, "I like jazz"); r.says(text)
+        check(f"{text}: that one goes", r.m.notes.all() == ["I like jazz"], (r.m.notes.all(), r.asked))
 
 
 asking(); forgetting(); whole_way(); learned(); panel(); round_two(); long_notes(); real_run(); short_and_numbers()

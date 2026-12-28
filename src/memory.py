@@ -262,7 +262,7 @@ class Memory:
             return dict(do="remember", note=note[:1].upper() + note[1:]) if (fine or tastes.clear(note)) and not cut else None
         m = DROP.fullmatch(text)
         want = m and KNOWN.search(text) and not words.has_order(m[1]) and words.about(american(m[1]))
-        hits = [n for n in self.notes.all() if want <= words.about(american(n))] if want else []
+        hits = [n for n in self.notes.all() if want <= words.about(american(n)) and recalls.labelled(m[1], n)] if want else []
         if hits and (re.match(r"(?:i|we) ", m[1]) or FACT.search(OWNS.sub("", m[1]))) and bool(AGAINST.search(m[1])) != bool(AGAINST.search(hits[0])):
             return None                         # "forget that I eat pork" is not the note that he does not
         return self.rid(text, m[1], want, hits[0]) if len(hits) == 1 else None      # with several, the brain asks which

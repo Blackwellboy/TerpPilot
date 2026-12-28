@@ -71,6 +71,12 @@ def tags(text):
     return out
 
 
+def labelled(topic, note):
+    """Do the letter and the number of what he named stand in this note as well?"""
+    n, t = digits(OWN.sub("", topic)), note.casefold().replace("’", "'")
+    return all(re.search(rf"\b{re.escape(a)}[\s_-]+{re.escape(b)}(?:'s)?(?![\w'])", t) for a, b in tags(topic)) and (not re.search(r"\d", n) or words.same_numbers(n, digits(t)))
+
+
 def mine(topic):
     """"Me and my dog" is about the dog. Gives what is left, and whether he said that it is his."""
     bare = re.sub(r"^(?:me|myself) and |,? and (?:me|myself)$", "", topic)
