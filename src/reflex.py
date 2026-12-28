@@ -1403,7 +1403,7 @@ PRIVATE = re.compile(rf"(?:(?:all|through|across|in|inside|on|of) )*(?:{_SPOT}|f
 
 # The same in the five other languages, where the words after "search for" stay as he said them. One of these is enough, and the brain looks at the rest
 THEIRS = re.compile(r"(?i)\b(?:mein(?:e[mnrs]?)?|unser(?:e[mnrs]?)?|datei(?:en)?|ordner|"
-                    r"(?:(?:e ?)?mails?|nachricht(?:en)?) (?:von|vom|an|mit)|im (?:postfach|posteingang|chat|chatverlauf|verlauf|kalender)|in den (?:downloads|dokumenten|(?:e ?)?mails|nachrichten|chats|notizen)|auf der festplatte|"
+                    r"(?:(?:e ?)?mails?|nachricht(?:en)?) (?:von|vom|an|mit)|im (?:postfach|posteingang|chat|chatverlauf|verlauf|kalender)|in den (?:downloads|dokumenten|(?:e ?)?mails|nachrichten|chats|notizen|kontakten)|auf (?:der festplatte|dem (?:computer|pc|rechner|laptop|desktop))|(?:in|auf) (?:whatsapp|telegram|outlook|gmail|teams|onedrive|dropbox)|"
                     r"mis?|nuestr[oa]s?|archivos?|carpetas?|mon|ma|mes|nos|notre|fichiers?|dossiers?|meus?|minhas?|noss[oa]s?|arquivos?|ficheiros?|pastas?|"
                     r"mi[oae]|miei|nostr[oaie]|file|cartell[ae]|en los contactos)\b")
 
