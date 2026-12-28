@@ -417,6 +417,32 @@ OTHER_PLACE = re.compile(r"\b(?:(?:in|on|from) (?:(?:the|my|that|another|a) (?:[
 def across(rows):
     """The same rows without what only two of them give away together: "Your code is:" and the code below it, or a key that goes on in the next line."""
     rows = list(rows)
+    # A screen reader can get the label, the separator and the value
+    # as three distinct rows. Check before pairwise masking loses the label.
+    for n in range(len(rows) - 2):
+        label = rows[n][-80:].strip()
+        if not privacy.HINT.search(label):
+            continue
+        at = n + 1
+        if re.fullmatch(r"(?i)(?:is|ist|est|es|è|é)?\s*[:=]|is|ist|est|es|è|é", rows[at].strip()):
+            label += " " + rows[at].strip()
+            at += 1
+        if not re.search(r"(?i)(?:[:=]|\b(?:is|ist|est|es|è|é))$", label):
+            continue
+        # A short digit group on its own can finish the preceding value.
+        end = at + 1
+        if len(rows[at]) <= 64:
+            while end < min(at + 8, len(rows)) and re.fullmatch(r"\d{1,4}", rows[end].strip()):
+                end += 1
+        if at == n + 1 and end == at + 1:
+            continue
+        value = " ".join(row.strip() for row in rows[at:end])
+        if end > at + 1 and re.fullmatch(r"[\d ]+", value):
+            value = value.replace(" ", "")
+        masked = privacy.scrub(label + " " + value)
+        if privacy.GONE in masked and privacy.GONE not in label and masked != label + " " + value:
+            rows[at:end] = [privacy.GONE] * (end - at)
+            rows[end - 1] += masked.partition(privacy.GONE)[2]
     for n in range(len(rows) - 1):
         for gap in "", " ":
             start, cut = rows[n].rfind(" ", 0, max(0, len(rows[n]) - 200)) + 1, rows[n + 1].find(" ", 200)

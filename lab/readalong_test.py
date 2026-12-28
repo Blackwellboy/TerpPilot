@@ -176,6 +176,16 @@ sb = listen.Listen.open(L, one); listen.whole, listen.main = was
 sgot = " ".join(sb.rows)
 check("split codes, split bearer values and U+FFFC secrets are hidden before Book", not re.search(r"825914|734819|619204|554433|Tulip|4242|MIIE|MADE_UP|HALF1|HALF2|FFFC", sgot) and sb.head("825914") is None and sb.head("619204") is None and privacy.GONE in sgot, (sgot, sb.heads))
 check("split-secret page keeps ordinary sentences around them", "Priya tests the bakery checkout." in sgot and "Tom checks the counter" in sgot and "front desk when the doors open at seven." in sgot, sgot)
+for item, hidden in (("Your verification code\nis:\n723951", "723951"), ("Your verification code is:\n723\n951", "723|951"),
+                     ("Your password is:\nTulip\n451", "Tulip|451"), ("Your password\nis:\nTulip451", "Tulip451"),
+                     ("Your verification code\nis:\n7\n2\n3\n9\n5\n1", "[723951]")):
+    listen.whole, listen.main = lambda _: long + "\n" + item + "\n" + long, lambda _: []
+    split = " ".join(listen.Listen.open(L, one).rows)
+    listen.whole, listen.main = was
+    check("a label, separator and value on separate rows stay private", not re.search(hidden, split) and "shop" in split, item)
+check("an ordinary sentence after the split value stays readable",
+      listen.across(["Your verification code", "is:", "723951. Keep this sentence."])[-1] == privacy.GONE + ". Keep this sentence.")
+check("ordinary columns are unchanged", listen.across(["Postcode", "is:", "4000"]) == ["Postcode", "is:", "4000"])
 t_body = Win(); t_body.doc, t_body.title = object(), "Your verification code is: - Example"
 listen.whole, listen.main = lambda _: f"991122. Keep this message private on your desk.\n{long}", lambda _: []
 tb0 = listen.Listen.open(L, t_body); listen.whole, listen.main = was
