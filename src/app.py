@@ -3422,13 +3422,23 @@ class Session:
         if card.get("many") and re.search(r"\bone\b", " ".join(words.clean(text))) and not what.endswith((" this one", " this row")):
             return True
         label = re.sub(r"^(?:Press|Answer) |[\"\u201c\u201d]", "", re.split(r': "|(?<=\w) "', what.replace('Press "', "Press ", 1))[0])         # not what is written in the message
-        asked, said = {card.get("does"), effects.DOES.get(effects.effect(label))}, effects.effect(text)
+        asked, own = {card.get("does"), effects.DOES.get(effects.effect(label))}, tongue.code in tongue.FILES
         drops, sends = effects.DOES["delete"], {effects.DOES["send"], effects.DOES["post"]}
-        # "Envoie-le" only answers a question about sending, even when the button says "Delete" in another language.
-        if tongue.wants("yes_send", text) and not sends & asked or tongue.wants("yes_delete", text) and drops not in asked:
+        send, drop = tongue.wants("yes_send", text), tongue.wants("yes_delete", text) or own and tongue.wants("drop", text)
+        # "Envoie-le" only answers a question about sending, even when the button says "Delete" in another language. Not all the buttons of a language with a file of its own are known, so there it has to be a question about the opposite.
+        if not own and (send and not sends & asked or drop and drops not in asked):
+            return True
+        said = {effects.effect(text), send and "send", drop and "delete"}
+        # Veto only. UI labels may be in a different language from the reply.
+        # Consult the control name, never a quoted message or an item on a list.
+        button = label.strip().casefold()
+        if "delete" in said and button and any(button == lang.get("bar", {}).get("Send", "").casefold() for lang in tongue.ALL.values()):
+            return True
+        if said & {"send", "post"} and (re.fullmatch(r"Clear your (?:notes|.+ list), \d+ things?", what)
+                or button in {"изтрий", "suprimeix", "smazat", "διαγραφή", "מחיקה", "izbriši", "törlés", "șterge", "odstrániť", "ลบ"}):
             return True
         gives = bool(asked & (sends | {effects.DOES["buy"]})) or re.match(r"(?i)(?:post|submit|reply|tweet|comment|share|transfer)\b", label)         # "Post" alone has no kind of its own
-        return said == "delete" and bool(gives) and drops not in asked or said in ("send", "post") and drops in asked and not sends & asked
+        return "delete" in said and bool(gives) and drops not in asked or bool(said & {"send", "post"}) and drops in asked and not sends & asked
 
     def live(self, p):
         """Is OBS live, and can this not be taken back? Then only his hand says yes: on a stream anybody can pay to have a yes read out, and the sound need not come from this PC."""
