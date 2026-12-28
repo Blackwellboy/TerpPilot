@@ -218,6 +218,29 @@ def spelled(text, signs=False):
     return "".join(c if i in kept or unicodedata.category(c)[0] in "LMN" else " " for i, c in enumerate(text)).split()
 
 
+def spoken_title(name):
+    """The app and title of a spoken reply request. Only remove words framing the title."""
+    text = " ".join(spelled(name, True))
+    title, app = Agents.title_place(text, CALLED)
+    title = re.sub(r"^(?:the|my|a|an) ", "", title)
+    if app == "t3" and re.fullmatch(AN_APP, title):
+        return app, None                       # "Codex in T3 Code" names a provider, no thread
+    if app == "t3" and agentlog.destination(text)[1]:
+        title = re.sub(r" in hermes(?: agent)?$", "", title)
+    if not app:
+        for key, how in CALLED.items():
+            if found := re.match(rf"(?:{how})\b", title):
+                app, title = key, title[found.end():].strip()
+                if title in ("actually", "already", "really", "exactly", "finally"):
+                    title = ""
+                break
+    if re.search(rf"(?:^| ){CHAT}$", title):
+        title = re.sub(rf"(?:^| ){CHAT}$", "", title)
+    else:
+        title = re.sub(rf"^{CHAT} (?:called |named |about (?:the )?)?", "", title)
+    return app, title or None
+
+
 def title_numbers(want, title):
     """Reserve each identifier for one match. Ordinary words may still be misspelled."""
     def groups(words):
@@ -465,6 +488,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
             t3.can_read = lambda row: not self.veiled(row)
         self.open, self.last = {}, {}           # (app, id, number) -> what we wait for; app -> (conversation, when it last was the one he dealt with)
         self.answers, self.latest = {}, None    # (app, id) -> the last answer from there, and how much of it he has heard; which one was read out last
+        self.answer_ids = itertools.count(1)    # two replies can arrive in the same clock tick
         self.sums, self.reads = 0, None         # which summary is the one that he waits for, and which one is being put together
         self.offered = []                       # what a call that is being opened begins with
         self.checks = set()                     # chats for which he was asked once whether to check their work
@@ -784,11 +808,13 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         if near:
             raise pc.Trouble(f"Do you mean {clear(near['title'], 50)} in {APPS[near['app']]}? That is another name, so I did nothing yet")
 
-    @staticmethod
-    def project_answer(text, choices):
+    def project_answer(self, text, choices):
         """A project on its own answers a recent question only."""
         if not choices or time.time() - choices[0] >= 120:
             return []
+        title, _, place = text.rpartition(" in ")
+        if title and (named := [r for r in self.in_title(title, [], choices[1]) if spelled(r.get("place") or "") == spelled(place)]):
+            return named
         said = " ".join(spelled(text))
         return [r for r in choices[1] if (p := " ".join(spelled(r.get("place") or "")))
                 and said in (p, f"the one in {p}", f"the {p} one")]
@@ -817,7 +843,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         whole = self.in_title(name, [], rows)
         if not whole and title:
             whole = self.in_title(re.sub(rf" {CHAT}$", "", title) + " in " + place, [], rows)
-        if whole:
+        if whole and not answer:             # an answer belongs to the offered threads, not a new title
             return whole, name
         if answer:
             title, place = answer[0]["title"], answer[0]["place"]
@@ -828,9 +854,9 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
             if len(called) > 1:
                 raise self.unclear(fits if len(fits) > 1 else called)
             raise pc.Trouble("Which thread and project do you mean?")
-        return fits, title
+        return [dict(fits[0], _named_project=True)], title
 
-    def find(self, name, reach=False, newest=False, only=None, window=None, first=False, digest=False, *, complete=False):
+    def find(self, name, reach=False, newest=False, only=None, window=None, first=False, digest=False, *, complete=False, named_read=False):
         """The one conversation he means. Two that fit equally well is a question, never a guess.
         newest: only to read there, so with nothing but the app's name the one used last will do. only: the apps to look in. window: the one in front of him, when that is known.
         first: of several that wait for him, or are done, the newest will do."""
@@ -1031,7 +1057,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
             if len(fits) > 1:
                 raise self.unclear(fits, apps)
             return self.pull_target(fits[0], route, name, only, turn)
-        if digest and len(fits) > 1:
+        if (digest or named_read) and len(fits) > 1:
             raise self.unclear(fits, apps)
         if reach and len(fits) == 1 and not pull and not self.surely(more if several else want, fits[0]["title"]):
             raise pc.Trouble(f"Do you mean {clear(fits[0]['title'], 50)} in {APPS[fits[0]['app']]}? It only sounds like that, so nothing is sent yet")
@@ -1545,6 +1571,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
 
     def go(self, step, window=None, conv=None, *, panel_turn=None):
         """Brings a thread up in the window of its app, as a click on it there does. conv: this one, whatever the step says."""
+        turn = self.turn
         if not conv:
             to = " ".join(map(str, step["to"])) if isinstance(step.get("to"), list) else str(step.get("to") or "")
             if TERN.search(to) and self.digest_target(to.lower())[1] != "t3":
@@ -1574,6 +1601,8 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
                 raise pc.Trouble(why)
         try:                                    # opened once more it would stand in the app's history twice, and "go back" would lead to itself
             show = where is not window or self.here(where, now=True) != conv["id"]
+            if panel_turn is None and conv.get("_named_project"):
+                panel_turn = turn                 # the project may have changed while raising the app
             if panel_turn is not None:
                 conv = self.still_open(conv)
                 if not conv or self.off.is_set() or self.turn != panel_turn:
@@ -1987,7 +2016,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
                     raise pc.Trouble("Which agent app do you want me to check?")
                 app = request["app"]
             observe = getattr(step, "observe", None)
-            return self.status(app=app, observe=observe) if act == "status" else self.waiting(app=app, observe=observe, omit=self.but_this(step, window))
+            return self.status(app=app, observe=observe) if act == "status" else self.waiting(app=app, observe=observe, other=step.get("other"), window=window)
         if act == "doing":
             return self.works(step, window)
         if act in ("told", "day"):
@@ -1995,7 +2024,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         if act == "go":
             return self.go(step, window)
         if act == "which":
-            return self.which(step, self.but_this(step, window))
+            return self.which(step, window)
         if act == "catchup":
             return self.catch_up(step, window)
         if act == "pulls":
@@ -2036,7 +2065,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         if act == "changed":
             return self.changed(self.find(names[0], newest=True), step.get("folder") or "")
         if act == "read":
-            return self.read(self.find(names[0], newest=True, window=window))
+            return self.read(self.read_target(original, names[0], window))
         if act == "watch":
             return "; ".join(self.watch(self.find(n, window=window)) for n in names)
         if act == "check":
@@ -2172,7 +2201,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
             if self.veiled(c) or self.turn != dispatch_turn or cancelled():
                 raise ChangedThread()
             with agentlog.asking() as asks[k]:
-                if c["app"] == "hermes" or c.get("by") == "hermes":
+                if c["app"] == "hermes" or c.get("by") == "hermes" or c.get("_named_project"):
                     self.allow(text, c["title"], c["app"], True, his[k], thread=c)
                 else:
                     title = f'{c["title"]} ({c["extra"]})' if c["app"] == "omp" else c["title"]
@@ -2687,6 +2716,8 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
             where = title
             if app == "t3" and thread.get("place"):
                 where = f"{title} in {thread['place']}" if tongue.code == "en" else f"{title} ({thread['place']})"
+            if app == "t3" and thread.get("by") != "hermes":
+                return self.host.approve("Send to T3 Code", many=[where, *rows], **options)
             lines = [part for part in (where, thread.get("extra"), *rows) if part]
             return self.host.approve("Send to Hermes in T3 Code" if app == "t3" else "Send to Hermes Agent",
                                      many=lines, literal_lines=True, **options)
@@ -3071,6 +3102,32 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         once = lambda got: list({p["id"]: p for p in got}.values())
         return once(full), [p for p in once(maybe) if p not in full], [x for x in models if x], odd, left
 
+    def read_target(self, original, proposed, window):
+        """After a local answer miss, the planner cannot replace the chat he asked about."""
+        text = re.sub("^" + KINDLY, "", " ".join(spelled(original, True))).removesuffix(" please")
+        if said := SAID.fullmatch(text):
+            name = said["a"] or said["b"]
+        elif rest := REST.fullmatch(text):
+            name = rest["who"]
+        elif direct := re.fullmatch(rf"read (?:me )?(.+\b{CHAT}\b.*)", text):
+            name = direct[1]
+        else:
+            name = None
+        if not name or name in ("it", "they", "he", "she"):
+            return self.find(proposed, newest=True, window=window)
+        app, title = spoken_title(name)
+        if not title:
+            return self.find(APPS[app] if app and app != "t3" else name, newest=True, window=window)
+        conv = self.find(name, window=window, named_read=True)
+        # A near match, a missing sign, or a different host is not permission to read.
+        if conv.get("place"):
+            title = title.removesuffix(" in " + " ".join(spelled(conv["place"])))
+        want, have = spelled(title, True), spelled(conv["title"], True)
+        if (app and conv["app"] != app or not Counter(want) <= Counter(have)
+                or not title_numbers(want, have)):
+            raise pc.Trouble("Which chat do you mean? I couldn't verify the name.")
+        return conv
+
     def read(self, conv):
         try:
             if conv["app"] == "hermes":
@@ -3131,17 +3188,17 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         out += [x.rstrip(".") for x in (self.unheard(app=app), self.held(app=app)) if x]
         return re.sub(r"\?\.", "?", ". ".join(out or ["None of your agents is working, and none is waiting for you"]) + ".")
 
-    def but_this(self, step, window):
+    def but_this(self, window):
         """"Which other threads": the app and id of the one that is open, to leave it out. On any other page of T3 Code there is none."""
-        if not step.get("other"):
-            return None
         if (here := self.here(window, now=True)) is None:
+            self.about_these([])
             raise pc.Trouble("I cannot see which thread is open in T3 Code")
         return ("t3", here) if here else None
 
-    def which(self, step, omit=None):
+    def which(self, step, window=None):
         """"Which threads are done": by name. omit: the app and id of one that he does not mean."""
         got, warnings = self.overview(step.get("app"), show=False)
+        omit = self.but_this(window) if step.get("other") else None  # the open thread can change while listing
         rows = sorted((r for a in got if a["ok"] for r in a["rows"] if r["state"] == step["state"] and (r["app"], r["id"]) != omit), key=lambda r: -when(r.get("updated")))
         self.about_these([] if warnings else rows)
         if step.get("app") and not got[0]["ok"]:
@@ -3200,11 +3257,11 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
             return ""
         return agentlog.brief(agentlog.Cover(agentlog.Turn(text, windows=({}, {}))).all(text), 140)
 
-    def waiting(self, app=None, observe=None, omit=None):
+    def waiting(self, app=None, observe=None, *, other=False, window=None):
         """"Who is waiting for me": by name, with what each one wants. app: only there. omit: as in which()."""
         got, warnings = self.overview(app, observe)
+        omit = self.but_this(window) if other else None
         need = sorted((r for a in got if a["ok"] for r in a["rows"] if r["state"] == NEEDS_YOU and (r["app"], r["id"]) != omit), key=lambda r: -when(r.get("updated")))
-        self.about_these([] if warnings else need)
         out = [f"{count(len(need))} waiting for you." if len(need) > 1 else "" if need else f"None of {'the others' if omit else 'your agents'} is waiting for you."]
         for r, asks in zip(need[:3], self.pool.map(self.asks, need[:3])):
             out.append(f"{self.name(r)}{' asks: ' + asks.removeprefix('It asks: ') if asks.startswith('It asks: ') else ' needs you.' if not asks else ': ' + asks}")
@@ -3213,7 +3270,11 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         if warnings and not need:
             out.clear()
         out.extend(warning + "." for warning in warnings)
-        return " ".join(x for x in out + [self.unheard(app=app), self.held(app=app)] if x)
+        if other and need and self.but_this(window) != omit:  # reading a question can take time too
+            self.about_these([])
+            raise pc.Trouble("The open thread changed while I was checking. Please ask again.")
+        self.about_these([] if warnings else need)
+        return " ".join(x for x in out + [self.unheard(app=app, omit=omit), self.held(app=app, omit=omit)] if x)
 
     def asks(self, conv):
         """What does one that waits for him want? Its last question, or that a step of its work waits for his OK."""
@@ -3232,10 +3293,10 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         ask = next((x for x in reversed(said) if x.endswith("?")), said[-1])
         return "It asks: " + (ask if len(ask) < 170 else ask[:170].rsplit(" ", 1)[0] + "...")
 
-    def unheard(self, new=None, told=True, *, app=None):
+    def unheard(self, new=None, told=True, *, app=None, omit=None):
         """Answers that came while no call was open. Told once; the rest of it stays there for "what did it say"."""
         new = [a for a in (list(self.answers.values()) if new is None else new) if not a["heard"]
-               and (not app or a["conv"].get("app") == app) and not self.veiled(a["conv"])]
+               and (not app or a["conv"].get("app") == app) and (a["conv"].get("app"), a["conv"].get("id")) != omit and not self.veiled(a["conv"])]
         for a in new if told else []:
             a["heard"] = True
         if len(new) == 1:
@@ -3257,9 +3318,9 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         self.unheard(self.offered)
         self.missing.clear()
 
-    def held(self, *, app=None):
+    def held(self, *, app=None, omit=None):
         with self.lock:
-            names = [name for k in self.kept if (not app or k.get("app") == app)
+            names = [name for k in self.kept if (not app or k.get("app") == app) and (k.get("app"), k.get("id")) != omit
                      and time.time() - k["at"] < KEEP and (name := self.meant_for(k, ""))]
         return f"I still have a message for {' and '.join(names[:2])}." if names else ""
 
@@ -3276,6 +3337,8 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
 
     def more(self, step):
         a = self.answers.get(tuple(step.get("of") or ())) if "of" in step else self.latest
+        if "reply_id" in step and (not a or a.get("reply_id") != step["reply_id"] or time.time() - a["at"] >= (FRESH if a["heard"] else KEEP)):
+            raise pc.Trouble("There is no answer to read on from. Please ask again.")
         if not a or self.veiled(a["conv"]) or "digest" in a["conv"] and not self.same_chats(a["conv"]["of"]):
             raise pc.Trouble("there is no answer to read on from")
         if step.get("again"):
@@ -3290,6 +3353,29 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         name = name.lower()
         if agentlog.T3_CHAT.search(name):
             return [], []
+        app, subject = spoken_title(name)
+        if app and subject and not agentlog.destination(name)[1]:
+            # A thread without a reply can still be the one he named. Include
+            # the known titles before choosing between an exact and a partial match.
+            need = spelled(subject, True)
+            answers = [(k, a) for k, a in list(self.answers.items()) if k[0] == app and time.time() - a["at"] < (FRESH if a["heard"] else KEEP)]
+            waits = [x for x in list(self.open.values()) if x["what"] == "answer" and x["conv"]["app"] == app]
+            known = {k[1]: a["conv"] for k, a in answers}
+            known.update((x["conv"]["id"], x["conv"]) for x in waits)
+            known.update((r["id"], r) for group in self.known if group["app"] == app for r in group["rows"])
+            matches, exact = [], []
+            for row in known.values():
+                have = spelled(row["title"], True)
+                if have == need:
+                    exact.append(row)
+                elif Counter(need) <= Counter(have) and title_numbers(need, have):
+                    matches.append(row)
+            if len(exact or matches) != 1:
+                return [], []
+            chosen = (exact or matches)[0]
+            def same(x):
+                return self.digest_identity(x["conv"]) == self.digest_identity(chosen) and not self.veiled(x["conv"])
+            return [(k, a) for k, a in answers if same(a)], [x for x in waits if same(x)]
         want, apps = [w for w in spelled(name) if w not in FILLER], [a for a, how in CALLED.items() if re.search(rf"\b(?:{how})\b", name)]
         title, app = self.digest_target(name)       # "the claude migration thread in codex" is in Codex
         if app and not (app == "t3" and any(re.search(rf"\b(?:{CALLED[a]})\b", title) for a in apps)):         # "claude in t3 code" names two programs and no chat
@@ -4257,7 +4343,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         self.push("answer", conv, text=text)
         self.last[conv["app"]] = conv, time.time()
         if mine["team"]:                        # only what came of all of them is said
-            self.answers[key] = dict(conv=conv, text=text, at=time.time(), pos=0, heard=True, told=0.0)
+            self.answers[key] = dict(conv=conv, text=text, at=time.time(), pos=0, heard=True, told=0.0, reply_id=next(self.answer_ids))
             return self.settle(mine["team"], key, text)
         if not text:
             return pc.news(self.host, f"{self.name(conv)} is done, but wrote nothing back.")
@@ -4297,7 +4383,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
 
     def arrived(self, conv, text, start):
         """Say the start of it and keep the rest for when he asks."""
-        a = dict(conv=conv, text=text, at=time.time(), pos=0, heard=True, told=time.time())
+        a = dict(conv=conv, text=text, at=time.time(), pos=0, heard=True, told=time.time(), reply_id=next(self.answer_ids))
         with self.lock:
             if "digest" in conv and self.veiled(conv):
                 return
@@ -4692,13 +4778,17 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
             return step
         a = self.latest                         # "the rest" means an answer only right after one was read out
         m = REST.fullmatch(text) if a and time.time() - a["told"] < 300 else None
-        if m and (not m["who"] or m["who"] in ("it", "they", "he", "she") or a in [x for _, x in self.about(m["who"])[0]]):
-            return dict(act="more", of=[a["conv"]["app"], a["conv"]["id"]])
+        if m:
+            if m["who"] and m["who"] not in ("it", "they", "he", "she"):
+                got, waits = self.about(m["who"])
+                if waits or len(got) != 1 or got[0][1] is not a:
+                    return None
+            return dict(act="more", of=[a["conv"]["app"], a["conv"]["id"]], reply_id=a.get("reply_id"))
         m = SAID.fullmatch(text) if self.answers or self.open else None
         if m:
             got, waits = self.about(m["a"] or m["b"])
             if len(got) == 1 and not waits:
-                return dict(act="more", of=list(got[0][0]), again=True)
+                return dict(act="more", of=list(got[0][0]), again=True, reply_id=got[0][1].get("reply_id"))
             if len(waits) == 1:                 # asked, and not there yet
                 return dict(act="yet", name=self.name(waits[0]["conv"]), since=waits[0]["since"], owed=bool(waits[0].get("owed")))
         return None

@@ -777,22 +777,33 @@ class T3Adapter(Adapter):
             asked = [w for w in asked if w not in ("hermes", "hermesagent", "agent")]
         version = " ".join(w for w in asked if w.isdigit())             # "6.3" and "6" are that, and "3" or "3.6" is not
 
-        def fits(pick):
-            pick = " ".join(re.findall(r"[a-z]+|\d+", " ".join(pick).lower()))
-            return all(w in pick for w in asked if not w.isdigit()) and (not version or bool(re.search(rf"(?<!\d )\b{version}\b", pick)))
+        def words(name):
+            return re.findall(r"[a-z]+|\d+", name.lower())
         used = sorted((t for t in shell.get("threads") or [] if not self._inside(t) and t.get("modelSelection") and not t.get("deletedAt")),
                       key=lambda t: (t.get("projectId") == project, when(t.get("latestUserMessageAt")) or when(t.get("createdAt"))), reverse=True)
         if hermes and default:
             used.insert(0, {"projectId": project, "modelSelection": default})
         best = None
         for t in used:
-            if hermes and self._by(t, providers) != "hermes":
+            by = self._by(t, providers)
+            if hermes and by != "hermes":
                 continue
             pick = str(t["modelSelection"].get("instanceId") or ""), str(t["modelSelection"].get("model") or "")
-            if _ID.fullmatch(pick[0]) and _MODEL.fullmatch(pick[1]) and fits(pick):
-                best = best or pick
-                if not asked or pick[0] == best[0] and re.findall(r"[a-z]+|\d+", pick[1].lower()) == asked:
-                    return "--provider", pick[0], "--model", pick[1]        # GPT 6.3 before GPT 6.3 mini, with the same provider
+            if not _ID.fullmatch(pick[0]) or not _MODEL.fullmatch(pick[1]) or best and pick[0] != best[0]:
+                continue
+            provider, model = words(pick[0]), words(pick[1])
+            terms = provider + model
+            if not all(w in terms or w == by for w in asked if not w.isdigit()):
+                continue
+            if version and not re.search(rf"(?<!\d )\b{version}\b", " ".join(terms)):
+                continue
+            best = best or pick
+            # A provider alone means the last model. It can also qualify the model on either side.
+            if not asked or asked == provider or asked == [by]:
+                break
+            for name in (model, words(pick[1].rsplit("/", 1)[-1])):
+                if any(asked == prefix + name or asked == name + prefix for prefix in ([], provider, [by])):
+                    return "--provider", pick[0], "--model", pick[1]
         if best:
             return "--provider", best[0], "--model", best[1]
         if want:

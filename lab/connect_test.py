@@ -482,6 +482,17 @@ def codex_cleared():
     more["items"].insert(1, dict(type="userMessage", clientId="C", content=[dict(type="text", text="and the tests")]))
     turns[:] = [more]
     check("what is added while it works belongs to the same answer", ad.answer(fresh, receipt_for("Check the build", id="A"))["text"] == "The build passed.")
+    for ident in (None, "", "repeated"):
+        mine = turn("A", "Check the build", "Build done.")
+        later = turn("B", "Another question", "Separate answer.")
+        mine["id"] = later["id"] = ident
+        turns[:] = [later, mine]
+        ticket = receipt_for("Check the build", id="A")
+        check(f"distinct turns even with unreliable IDs ({ident!r})", ad.answer(fresh, ticket)["text"] == "Build done.")
+        mine["items"].pop()
+        check("no answer borrowed from another turn", ad.answer(fresh, ticket)["text"] == "")
+        later["items"].pop(0)
+        check("a continuation with no new user message still counts", ad.answer(fresh, ticket)["text"] == "Separate answer.")
 
 
 def codex_status():

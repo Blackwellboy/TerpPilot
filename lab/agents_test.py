@@ -1606,6 +1606,71 @@ def named_answers():
         step = a.quick("what did the redirect thread in codex say")
         assert step and "The redirect works." in a.serve(step), step
         assert not a.quick("what did the redirect tablet thread in codex say")
+        for name in ("finally", "actually", "T3 migration", "C++"):
+            assert not a.quick(f"what did the {name} thread in codex say")
+        with patch.object(agents.time, "time", return_value=time.time()):
+            a.arrived(login, "First answer. More details.", "First answer.")
+            read = a.quick("what did the login thread in codex say")
+            rest = a.quick("what else did the login thread in codex say")
+            assert read and rest
+            a.arrived(login, "Replacement. Different details.", "Replacement.")
+            for step in (read, rest):
+                fails(lambda: a.serve(step), "no answer")
+        a.arrived(dict(login, id="other"), "Other login.", "Other login.")
+        assert not a.quick("what else did the login thread in codex say")
+        assert not a.quick("what did the login thread in codex say")
+    finally:
+        a.close()
+
+
+def planned_reads():
+    """A planner may shorten a request after a cache miss. Never read another chat."""
+    from unittest.mock import patch
+    question = "What did the Login thread in Codex say?"
+    reads = []
+
+    def read(conv, **how):
+        reads.append((conv["app"], conv["id"]))
+        return [dict(role="agent", text="Synthetic reply from " + conv["title"])]
+
+    apps = dict(codex=App("codex", [("bill", "Billing", IDLE, 5, "")]),
+                claude=App("claude", [("other", "Login", IDLE, 5, "")]))
+    for app in apps.values():
+        app.read = read
+    host = Host()
+    with patch.object(agents.parts, "stays", return_value=True):
+        a = Agents(host, Hub(apps))
+
+    def check(said, proposed, target=None):
+        host.order = said
+        reads.clear()
+        step = dict(do="agent", act="read", to=proposed)
+        if target is None:
+            fails(lambda: a.serve(step))
+            assert not reads, (said, proposed, reads)
+        else:
+            assert "Synthetic reply" in a.serve(step)
+            assert reads == [("codex", target)], (said, proposed, reads)
+
+    try:
+        assert not a.quick(question.lower().rstrip("?"))
+        for proposed in ("Codex", "Billing in Codex", "Login in Claude"):
+            check(question, proposed)
+        check("What else did the Login thread in Codex say?", "Codex")
+        check("Read the Login thread in Codex", "Codex")
+        check("What did Codex say?", "Codex", "bill")
+        rows = apps["codex"].rows
+        rows.append(("login", "Login", IDLE, 20, ""))
+        check(question, "Login in Codex", "login")
+        check(question, "Billing in Codex", "login")
+        rows.append(("old", "Login", IDLE, 5 * 86400, ""))
+        check(question, "Login in Codex")
+        rows[:] = [("redirect", "Fix login redirect", IDLE, 5, "")]
+        check(question, "Codex", "redirect")
+        rows[:] = [("c", "C", IDLE, 5, "")]
+        check("What did the C++ thread in Codex say?", "C")
+        rows[:] = [("swapped", "Invoice 13 sprint 12", IDLE, 5, "")]
+        check("What did the Invoice 12 sprint 13 thread in Codex say?", "Codex")
     finally:
         a.close()
 
@@ -2099,7 +2164,7 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["project"]:
         project_sessions()
     else:
-        groups = {"sessions": (first_words, long_work, two_helpers, offline, queue_recovery, queue_writes, cancelled_drafts, waiting_chat, delivery_privacy, codex_waiting, project_sessions, named_answers, chief),
+        groups = {"sessions": (first_words, long_work, two_helpers, offline, queue_recovery, queue_writes, cancelled_drafts, waiting_chat, delivery_privacy, codex_waiting, project_sessions, named_answers, planned_reads, chief),
                   "on_it": (on_it,)}
         for group in sys.argv[1:] or groups:
             if group not in groups:

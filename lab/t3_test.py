@@ -960,6 +960,12 @@ def connection():
     pick = lambda want, *used: a._model("p1", want, dict(threads=[thread(f"m{i}", "x", 10 * i, modelSelection=dict(instanceId=by, model=model)) for i, (by, model) in enumerate(used)]), {}, None)[1::2]
     for used, there in (((("work", "gpt-6.3-mini"), ("codex", "gpt-6.3"), ("work", "gpt-6.3")), ("work", "gpt-6.3")), ((("work", "gpt-6.3-mini"), ("codex", "gpt-6.3")), ("work", "gpt-6.3-mini"))):
         check("two providers: it stays with the one he used last", pick("GPT 6.3", *used) == there, pick("GPT 6.3", *used))
+    for want in ("Codex GPT 6.3", "GPT 6.3 with Codex"):
+        check(f"provider and model: {want}", pick(want, ("codex", "gpt-6.3-mini"), ("codex", "gpt-6.3")) == ("codex", "gpt-6.3"))
+    check("the model after a namespace", pick("GPT 6.3", ("codex", "openai/gpt-6.3-mini"), ("codex", "openai/gpt-6.3")) == ("codex", "openai/gpt-6.3"))
+    check("a provider alias beside the model", pick("Claude Opus", ("claudeAgent", "opus-mini"), ("claudeAgent", "opus")) == ("claudeAgent", "opus"))
+    check("a provider alone keeps its latest choice", pick("Codex", ("codex", "gpt-6.3-mini"), ("codex", "codex")) == ("codex", "gpt-6.3-mini"))
+    check("mini is not miniature", "Pick it once" in says(lambda: pick("GPT 6.3 mini", ("codex", "gpt-6.3-miniature"))))
     n = len(W.calls)
     for want in ("gemini", "gpt 3.6", "gpt 6.31", "gpt 3"): check(f"{want}, which he never used there: he is told, and nothing starts", "Pick it once in T3 Code" in says(lambda: a.new("Hello", title="x", cwd="p1", model=want)) and len(W.calls) == n)
     check("a folder that is no project", "no project" in says(lambda: a.new("Hello", cwd=str(HOME))))
@@ -1065,6 +1071,36 @@ def stands():
     g.read = lambda: SimpleNamespace(url=""); said = says(lambda: s("which other threads in t3 code are working")); check("nobody can tell which one is open: he is told", "cannot see which thread is open" in said, said); del g.read
     g.at = "b2"; codex = a.hub.apps["codex"].rows; codex.append(("b2", "Same number", WORKING, 0, "")); said = s("which other agents are working"); check("one with the same id in another app stays", "Same number" in said and "Firefox" not in said, said); codex.pop()
     real, a.overview = a.overview, lambda *x, **k: (real(*x, **k)[0], ["I could only check some sessions in T3 Code"]); said = s("which other threads in t3 code are working"); check("a short list never says that there is none", said == "I could only check some sessions in T3 Code.", said); a.overview = real
+    # The open thread can change while the list or a waiting question is read.
+    def switched(*args, **kw):
+        answer = real(*args, **kw)
+        g.at = "b2"
+        return answer
+    g.at, a.overview = "a1", switched
+    try:
+        said = s("which other threads in t3 code are working")
+        check("he switched while checking the list", "None" in said and "Firefox" not in said, said)
+    finally: a.overview = real
+    def reading(r):
+        g.at = r["id"]
+        return "It asks: Print the draft?"
+    ask, a.asks = a.asks, reading
+    try:
+        said = says(lambda: s("which other threads in t3 code are waiting"))
+        check("he switched to the question while checking", "changed" in said and "Print" not in said and a.that_one(True) is None, said)
+    finally: a.asks = ask
+    row = next(r for app in a.known if app["app"] == "t3" for r in app["rows"] if r["id"] == "mcp:d4")
+    key = ("t3", row["id"])
+    a.answers[key] = dict(conv=row, text="Synthetic unseen answer", at=time.time(), pos=0, heard=False, told=0.0)
+    try:
+        said = s("which other threads in t3 code are waiting")
+        check("the excluded thread's answer stays unheard", "Nightly" not in said and "Synthetic" not in said and not a.answers[key]["heard"], said)
+        said = s("which threads in t3 code are waiting")
+        check("the ordinary question still hears it", "Synthetic unseen answer" in said and a.answers[key]["heard"], said)
+    finally:
+        a.answers.pop(key)
+        a.latest = None
+        g.at = "b2"
     check("which threads are done", "Price list in T3 Code" in s("which threads are done") and "Research" in s("which threads are done"), s("which threads are done"))
     check("who waits: with what it wants", "Nightly report in T3 Code: It wants your OK for a step there." in s("who's waiting for me"), s("who's waiting for me"))
     check("how are my threads: in one sentence", "waiting for you" in s("what are my threads doing"), s("what are my threads doing"))
@@ -1391,11 +1427,29 @@ def by_project():
             shown.clear()
             check(f"open after the answer {reply}", "Which one" in question and step and says(lambda: a.serve(step, g)) is None
                   and shown == (["a1"] if "lamp" in reply else ["b2"]), (question, step, shown))
-        find("the login page thread")
-        W.threads[1]["id"] = "replacement"
+        for reply in ("weather notes", name):
+            find("the login page thread")
+            W.threads[1]["id"] = "replacement"
+            a.hub["t3"]._last = 0.0, None
+            check(f"the one offered is gone: {reply}", "Which" in find(reply))
+            W.threads[1]["id"] = "b2"
+            a.hub["t3"]._last = 0.0, None
+        W.threads.append(thread("d4", "Weather notes", 30))
         a.hub["t3"]._last = 0.0, None
-        check("the one offered is gone", "Which" in find("weather notes"))
-        W.threads[1]["id"] = "b2"
+        find("the login page thread")
+        check("a project answer is not another title", find("weather notes") == "b2")
+        W.threads.pop()
+        a, h, g, _, shown = made(at="c3")
+        def move_while_opening(_):
+            W.threads[1]["projectId"] = "p1"
+            a.hub["t3"]._last = 0.0, None
+            return g
+        h.desktop.open = move_while_opening
+        try:
+            result = says(lambda: a.serve(dict(act="go", to=name), None))
+            check("still the same project before opening", "Trouble" in str(result) and not shown, (result, shown))
+        finally:
+            W.threads[1]["projectId"] = "p2"
         a, h, g, _, shown = made(at="c3")
         step = quick(a, "open " + name, g)
         check("open by title and project at once", step and says(lambda: a.serve(step, g)) is None and shown == ["b2"], (step, shown))
@@ -1408,7 +1462,7 @@ def by_project():
         before = sent()
         send = lambda: a.serve(dict(act="send", to=name, text="Run the tests"), g)
         says(send)
-        check("he sees it before it goes out", h.asked and sent() == before, h.asked)
+        check("he sees the project before it goes out", h.asked and "weather notes" in h.asked[-1].lower() and sent() == before, h.asked)
         h.yes = True
         says(send)
         check("after yes it goes to that project", sent() == before + ["b2"], sent()[len(before):])
