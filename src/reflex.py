@@ -1419,7 +1419,7 @@ PRIVATE = re.compile(rf"(?:(?:all|through|across|in|inside|on|of) )*(?:{_SPOT}|f
 
 # The same in the five other languages, where the words after "search for" stay as he said them. One of these is enough, and the brain looks at the rest
 THEIRS = re.compile(r"(?i)\b(?:mein(?:e[mnrs]?)?|unser(?:e[mnrs]?)?|datei(?:en)?|ordner|"
-                    r"(?:(?:e ?)?mails?|nachricht(?:en)?) (?:von|vom|an|mit)|im (?:postfach|posteingang|chat|chatverlauf|verlauf|kalender)|in den (?:downloads|dokumenten|(?:e ?)?mails|nachrichten|chats|notizen)|auf der festplatte|"
+                    r"(?:(?:e ?)?mails?|nachricht(?:en)?) (?:von|vom|an|mit)|im (?:postfach|posteingang|chat|chatverlauf|verlauf|kalender)|in den (?:downloads|dokumenten|(?:e ?)?mails|nachrichten|chats|notizen|kontakten)|auf (?:der festplatte|dem (?:computer|pc|rechner|laptop|desktop))|(?:in|auf) (?:whatsapp|telegram|outlook|gmail|teams|onedrive|dropbox)|"
                     r"mis?|nuestr[oa]s?|archivos?|carpetas?|mon|ma|mes|nos|notre|fichiers?|dossiers?|meus?|minhas?|noss[oa]s?|arquivos?|ficheiros?|pastas?|"
                     r"mi[oae]|miei|nostr[oaie]|file|cartell[ae]|en los contactos)\b")
 
@@ -1452,6 +1452,8 @@ def search_name(text, choosing):
 
 def local_search(text):
     """A local source stays local when the planner takes over from the shortcut."""
+    if tongue.code != "en" and tongue.known(tongue.code).local_search(text):
+        return True
     masked, exact = held(text)
     said = plain(masked)
     m = HUNT.fullmatch(said)
@@ -1459,6 +1461,8 @@ def local_search(text):
         return False
     topic = next(g for g in (m[2], m[4], m[6], m[9]) if g) if m else said
     scope = topic.replace(HELD + " ", "") if exact else topic
+    if tongue.code != "en" and THEIRS.search(scope):
+        return True
     if _MAIL_LOOKUP.match(said) or _TAB_SCOPE.search(masked) or _PERSONAL_SOURCE.search(scope):
         return True
     if _APP_LESSON.fullmatch(topic) or _MEDIA_TITLE.fullmatch(topic):
