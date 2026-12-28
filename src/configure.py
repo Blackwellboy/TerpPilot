@@ -1260,7 +1260,7 @@ def setup(a):
                 chosen = dict(same_api_model=True)    # never pin a second copy of the API route
                 a.brain = "api"
             else:
-                chosen = dict(use=a.brain, model=hard)
+                chosen = dict(use=a.brain, model=hard) if hard and hard != parts.MODELS[a.brain][1] else {}
             if a.voice == "grok":
                 a.voice = "local"
                 replies = dict(use="local", engine="server", address=SERVICES["XAI"], key="XAI_API_KEY", speaker="eve")
@@ -1297,10 +1297,10 @@ def setup(a):
     if voice == "local" and hears.get("use") == "off":
         hears = dict(hears, use="small")
     previous = had.get("thinker", {})
-    thinker = chosen or previous
+    thinker = previous if chosen is None else chosen
     # An inherited route must not carry an old key to the new API.
     moved = now and not same and brain == "api" and not same_api(now, table)
-    reset = not chosen and (brain != source or moved and not previous.get("use"))
+    reset = chosen is None and (brain != source or moved and not previous.get("use"))
     if reset:
         # The link follows the planner even through a non-API setup. No model,
         # key, endpoint or other provider settings should travel with it.
@@ -1310,7 +1310,9 @@ def setup(a):
         thinker["sees"] = False
     if verify and brain == "claude":
         # The picker offered a subscription, even if Claude Code is installed later.
-        table["plan_only"] = thinker["plan_only"] = True
+        table["plan_only"] = True
+        if thinker:
+            thinker["plan_only"] = True
     elif current and a.brain == "claude" and not a.yes and sys.stdin.isatty():
         # Only an explicit interactive -Brain claude may relax a saved subscription requirement.
         roles = [name for role, name in (("brain", "planning"), ("thinker", "hard questions")) if current[role].get("plan_only")]
