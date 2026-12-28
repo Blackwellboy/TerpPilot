@@ -42,6 +42,7 @@ def words():
         said, card = at("http://127.0.0.1:5999/v1"); check("one without a name goes by its port", said.startswith("The model server on port 5999 does not answer") and "check the port" in card["sub"], (said, card))
         said, card = at("http://192.0.2.7:11434/v1"); check("one on another PC is not called this PC's", said.startswith("I cannot reach 192.0.2.7:11434") and "server on that PC" in said and "other PC" in card["sub"], (said, card))
         gone = [CLAUDE]; setup(); check("a sign-in that needs the connection waits for it, any other does not", offline.later("claude", "out", gone) and not offline.later("claude", "missing", gone) and not offline.later("claude", "out", []) and not offline.later("chatgpt", "out", [("x", "y", 1)]))
+        check("a Claude plan check that needs the internet waits for it too, an override does not", offline.later("claude", "metered", gone) and offline.later("claude", "unverified", gone) and not offline.later("claude", "override", gone))
         setup(thinker=dict(use="local", address="http://127.0.0.1:1234/v1")); check("only the one for hard questions is not there: that is said", offline.lacks(s, [parts.where(parts.NOW["thinker"])]) == "LM Studio does not answer, so hard questions have to wait", offline.lacks(s, [parts.where(parts.NOW["thinker"])])); voice = ("ChatGPT", "192.0.2.1", 1); was_, parts.VOICE = parts.VOICE, voice; parts.NOW["voice"]["use"] = "chatgpt"; check("only the live voice is not there: it is not put down to another one", offline.lacks(s, [voice]) == "ChatGPT does not answer, so there is no live voice yet, but you can type", offline.lacks(s, [voice])); parts.VOICE = was_; check("nothing is missing: nothing is said", offline.lacks(s, []) == "")
     finally: parts.NOW = was
 
@@ -82,7 +83,15 @@ def signin():
     was, how_ = accounts.state, ["out"]; accounts.state = lambda who: how_[0]
     try:
         net.off(); sv = server(); s = sv.session; check("signed out and offline: short commands work", s and s.limited and quick(s)[0] == "done"); net.on(); check("online again: the bar offers the sign-in, once", until(lambda: cards()[-1]["fix"] == "claude", 10) and "Sign in" in cards()[-1]["text"] and len(cards()) == 2, cards())
-        r = ask(s, "write a poem"); check("and a request says it too", "Sign in to Claude" in r[1], r); how_[0] = "in"; check("signed in: it goes on by itself", until(lambda: not s.limited, 10) is True and ask(s)[1] == "Fine." and cards()[-1]["fix"] == ""); until(lambda: s.thinker, 10); return s
+        r = ask(s, "write a poem"); check("and a request says it too", "Sign in to Claude" in r[1], r); how_[0] = "in"; check("signed in: it goes on by itself", until(lambda: not s.limited, 10) is True and ask(s)[1] == "Fine." and cards()[-1]["fix"] == ""); until(lambda: s.thinker, 10)
+        w = getattr(s, "warming", None); w and w.join(10); s.close(); plan = ["metered"]; was_plan, accounts.claude_plan = accounts.claude_plan, lambda: plan[0]
+        try:
+            net.off(); setup(brain=dict(use="claude", plan_only=True)); sv = app.Server(port=soak.free(), logs=OUT / "data/calls"); push = sv.push; sv.push = lambda **m: (seen.append(m), push(**m)); sv.ahead(); stop = threading.Timer(5, sv.closed.set); stop.start(); sv.prepare(); stop.cancel(); s = sv.session
+            check("metered Claude plan offline: short commands work", s and s.limited and quick(s)[0] == "done", (bool(s), seen[-2:]))
+            s = s or session(); net.on(); check("online again with metered plan_only: the bar offers Sign in with a Claude plan", until(lambda: cards() and cards()[-1]["fix"] == "claude", 10) and "Claude plan" in cards()[-1]["text"], cards())
+            plan[0] = "override"; s.limited.nudge.set(); check("a local override drops the sign-in button", until(lambda: cards() and cards()[-1]["fix"] == "" and "Claude settings" in cards()[-1]["text"], 10), cards())
+            plan[0] = "in"; s.limited.nudge.set(); check("fixed plan_only sign-in: it joins by itself", until(lambda: not s.limited, 10) is True and ask(s)[1] == "Fine." and cards()[-1]["fix"] == ""); until(lambda: s.thinker, 10); return s
+        finally: accounts.claude_plan = was_plan
     finally: accounts.state = was
 
 
@@ -139,9 +148,60 @@ def comes():
     s.limited.nudge.set(); until(lambda: not s.limited, 10); until(lambda: s.thinker, 10); r = ask(s, "set a timer for ten minutes and write a poem about it"); check("and then all of it", r[0] in ("done", "answer"), r); s.close(); net.off(); setup(); s = session(); n = len(s.timers.list); r = ask(s, "set a timer for ten minutes and write a poem about trains"); check("half of a request is a short command: he is not told that all is done", r[0] == "error" and "cannot reach" in r[1], (r, len(s.timers.list) - n)); net.on(); until(lambda: not s.limited, 10); until(lambda: s.thinker, 10); return s
 
 
+def delayed_search():
+    """A request can get there between assigning the warm-up thread and starting it."""
+    from unittest.mock import patch
+    s = object.__new__(app.Session)
+    setup = {"brain": {"use": "claude", "plan_only": True}}
+    s.search_setup = lambda: setup
+    s.terppilot = Fake(halted=False, gone=lambda: False)
+    s.searcher, s.gone = None, False
+    made, closed, requests = [], [], []
+
+    def make(*args):
+        helper = Fake(gone=lambda: False, close=lambda: closed.append(helper))
+        made.append(helper)
+        return helper
+
+    class Worker:
+        def __init__(self, target, daemon):
+            self.target = target
+
+        def is_alive(self):
+            return False
+
+        def start(self):
+            if self is s.warming:
+                requests.append(s.mind_for("web"))
+                self.target()
+
+    s.search_brain = make
+    with patch.object(app, "threading", Fake(Thread=Worker)), patch.object(app, "parts", Fake(now=lambda: setup, NOW=setup)):
+        s.warm_search()
+        check("a delayed warm-up leaves the request's helper alone", len(made) == 1 and requests[0] is s.searcher and not closed)
+        def quit_during_check():
+            s.gone = True
+            return False
+        s.searcher.gone = quit_during_check
+        try:
+            s.mind_for("web")
+        except app.Halt:
+            pass
+        else:
+            check("a request cannot take the helper after quit", False)
+
+
 def race():
     """What is just being started when something else happens may not stay alive with nobody who knows it."""
-    net.off(); setup(); s = session(); go, new = threading.Event(), s.new_thinker; s.new_thinker = lambda *a: go.wait(20) and new(*a); net.on(); until(lambda: not s.limited, 12); until(lambda: s.warming.is_alive() or s.searcher, 5); s.warming.join(10); s.close(); go.set(); time.sleep(1.5); check("closed just after it joined: nothing stays", until(lambda: not soak.kids("claude"), 3) is True, len(soak.kids("claude")))
+    delayed_search()
+    net.off(); setup(); s = session(); go, waiting, new, search = threading.Event(), [], s.new_thinker, s.search_brain
+    def held(role, make):
+        b = make(); waiting.append((role, threading.current_thread())); go.wait(20); return b
+    s.new_thinker, s.search_brain = lambda: held("thinker", new), lambda: held("search", search)
+    net.on(); check("both helpers are starting", until(lambda: sorted(role for role, _ in waiting) == ["search", "thinker"], 12) is True and not s.limited)
+    s.close(); go.set()
+    for _, t in waiting: t.join(10)
+    check("closed just after it joined: nothing stays", all(not t.is_alive() for _, t in waiting) and until(lambda: not soak.kids("claude"), 3) is True, len(soak.kids("claude")))
     net.off(); setup(); s = session(); go, made, new = threading.Event(), [], s.new_thinker
     def slow(*a): made.append(1); go.wait(20); b = new(*a); len(made) > 1 and threading.current_thread().name == "asks" and time.sleep(1.5); return b
     s.new_thinker = slow; net.on(); until(lambda: made, 12); box = []; t = threading.Thread(target=lambda: box.append(s.mind_for("")), daemon=True, name="asks"); t.start(); until(lambda: len(made) > 1 and hasattr(s, "warming"), 5); go.set(); t.join(20); s.warming.join(10); check("a hard question while the thinker starts: one is kept", until(lambda: len(soak.kids("claude")) <= 3, 3) and box and box[0] is s.thinker and not box[0].gone(), len(soak.kids("claude"))); s.close()

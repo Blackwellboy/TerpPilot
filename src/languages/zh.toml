@@ -663,6 +663,7 @@ blank = "空格"
 [zh.cards]
 "Send to Hermes in T3 Code" = "在 T3 Code 里发送给 Hermes"
 "Send to Hermes Agent" = "发送给 Hermes Agent"
+"Send to T3 Code" = "发送给 T3 Code"
 "Start a Hermes thread in T3 Code" = "在 T3 Code 里与 Hermes 开启新会话"
 "Start a chat in Hermes Agent" = "在 Hermes Agent 里开始聊天"
 "Stop Hermes in {}" = "在 {} 里停止 Hermes"

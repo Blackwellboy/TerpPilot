@@ -787,6 +787,7 @@ blank = "חסר"
 [he.cards]
 "Send to Hermes in T3 Code" = "לשלוח ל-Hermes ב-T3 Code"
 "Send to Hermes Agent" = "לשלוח ל-Hermes Agent"
+"Send to T3 Code" = "לשלוח ל-T3 Code"
 "Start a Hermes thread in T3 Code" = "לפתוח שרשור עם Hermes ב-T3 Code"
 "Start a chat in Hermes Agent" = "להתחיל שיחה ב-Hermes Agent"
 "Stop Hermes in {}" = "לעצור את Hermes ב-{}"

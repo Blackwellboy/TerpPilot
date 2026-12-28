@@ -717,6 +717,7 @@ blank = "खाली जगह"
 [hi.cards]
 "Send to Hermes in T3 Code" = "T3 Code में Hermes को भेजना"
 "Send to Hermes Agent" = "Hermes Agent को भेजना"
+"Send to T3 Code" = "T3 Code को भेजना"
 "Start a Hermes thread in T3 Code" = "T3 Code में Hermes के साथ एक थ्रेड शुरू करना"
 "Start a chat in Hermes Agent" = "Hermes Agent में चैट शुरू करना"
 "Stop Hermes in {}" = "{} में Hermes को रोकना"
