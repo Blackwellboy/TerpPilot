@@ -225,7 +225,9 @@ final class Shortcut {
         let success = binding.select(index, refresh: refresh) {
             var key: EventHotKeyRef?
             let hotKey = EventHotKeyID(signature: 0x54455250, id: candidate)
-            guard handler != nil, RegisterEventHotKey(UInt32(c.code), UInt32(c.mods), hotKey, GetApplicationEventTarget(), 0, &key) == noErr else { return nil }
+            // Carbon otherwise lets another app share the microphone shortcut.
+            // An occupied chord must fail before we give up the previous one.
+            guard handler != nil, RegisterEventHotKey(UInt32(c.code), UInt32(c.mods), hotKey, GetApplicationEventTarget(), UInt32(kEventHotKeyExclusive), &key) == noErr else { return nil }
             return key
         }
         if success { listening = candidate }
