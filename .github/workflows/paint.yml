@@ -38,12 +38,7 @@ jobs:
       - name: Cua Driver, which reads the window
         shell: powershell
         run: |
-          $f = "$env:RUNNER_TEMP\cua-driver.ps1"
-          Invoke-WebRequest -UseBasicParsing https://cua.ai/driver/install.ps1 -OutFile $f
-          $env:CUA_DRIVER_RS_VERSION = [regex]::Match((Get-Content src\install.ps1 -Raw), "CUA_DRIVER_RS_VERSION = '([\d.]+)'").Groups[1].Value         # the one that people get
-          powershell -NoProfile -ExecutionPolicy Bypass -File $f -NoAutoStart -NoConnect -NoTest
-          Get-ChildItem "$env:LOCALAPPDATA\Programs\Cua" -Recurse -Filter *.exe | Select-Object FullName | Out-String
-          exit 0
+          & .\.github\install-driver.ps1
       - name: Draw in it
         run: python lab/paint_test.py seen/paint
       - uses: actions/upload-artifact@v5
