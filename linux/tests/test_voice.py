@@ -137,7 +137,7 @@ def _while_working(language, own, *phrases, barge=False):
 
     t = SimpleNamespace(tongue=SimpleNamespace(waiting=bool(own)), held=False, stop_at=0, paused=False, wary=False, doubt=None,
                         settings=dict(language=language, barge=barge), _own=lambda: own, _send=send,
-                        _go_on=lambda nod=False, final=True: None, _over=lambda: None, _cut_in=lambda: events.append("cut"))
+                        _go_on=lambda nod=False, final=True: None, _over=lambda: None, _cut_in=lambda: events.append("cut"), _nearly_stop=lambda text, own: False)
     for text, final in phrases:
         talk.Talk._heard(t, ears.tidy(text), final)
     return events
@@ -350,6 +350,49 @@ def test_real_stop_final_after_a_new_answer_is_still_no_alarm(monkeypatch):
     t._heard("Stop.", True)
     assert not t.alarms and not t.fooled
     assert got == [("heard", "Stop.")]
+
+
+def said_over(monkeypatch, text, loud=.12, own=SAID, talks=True, final=True, **settings):
+    """Somebody says a word over the voice, which comes back at .002. Was it hushed, and what was sent?"""
+    t, got = over_an_answer(monkeypatch, own)
+    t.settings.update(settings)
+    hushed = []
+    t.tongue.hush = lambda: (hushed.append(1), ("", ""))[1]
+    if not talks:
+        t.tongue.speaking, t.tongue.waiting, t.tongue.spoken, t.tongue.recent = False, [], [], lambda seconds: ""
+    monkeypatch.setattr(t.ears, "feed", lambda *a: None)
+    monkeypatch.setattr(t.echo, "somebody", lambda played: False)
+    frame = lambda level: (np.ones(320) * level * 32768).astype(np.int16).tobytes()
+    for level in [.002] * 140 + [loud] * 7:
+        t._frame(frame(level))
+    t._begins()
+    for level in [loud] * 4 + [.002] * 20:
+        t._frame(frame(level))
+    t._heard(text, final)
+    return bool(hushed), [what for kind, what in got if kind == "heard"]
+
+
+@pytest.mark.parametrize("text", ["So", "Snap.", "Tap.", "Start.", "Startup.", "Start up.", "Stab", "stuff.", "Style.", "Dump."])
+def test_what_a_loud_stop_turns_into_makes_it_quiet(monkeypatch, text):
+    """From a laptop's loudspeaker and microphone: one in three was read like that, or worse. It only stops talking: a job goes on, and no brain is asked what "Snap" means."""
+    assert said_over(monkeypatch, text) == (True, [])
+    assert said_over(monkeypatch, text, barge=False) == (True, [])
+
+
+@pytest.mark.parametrize("text, how", [("Snap.", dict(loud=.02)),                            # its own voice, or a television
+                                       ("Snap.", dict(final=False)),                         # it can still become "Snap the window left"
+                                       ("Start.", dict(own="Press the button that says start.")),
+                                       ("So", dict(language="de")),
+                                       ("Mail.", {}), ("Yeah.", {}), ("Right.", {})])
+def test_what_does_not_make_it_quiet(monkeypatch, text, how):
+    assert said_over(monkeypatch, text, **how) == (False, [])
+
+
+def test_the_same_words_still_count_as_what_they_are(monkeypatch):
+    assert said_over(monkeypatch, "Start.", talks=False) == (False, ["Start."])              # nobody talks over anything
+    assert said_over(monkeypatch, "Start.", own="What should the timer do?") == (True, ["Start."])     # an answer
+    assert said_over(monkeypatch, "Start the music.") == (True, ["Start the music."])
+    assert said_over(monkeypatch, "Stop.") == (True, ["Stop."])
 
 
 # ---- the sound check ----
@@ -1345,6 +1388,7 @@ def test_queued_voice_approval_requires_the_same_capture(monkeypatch, change):
     voice = talk.Talk.__new__(talk.Talk)  # no audio or event threads
     voice.wary = False
     voice.doubt = None
+    voice.echo = talk.Echo()
     voice.live, voice.closed, voice.held, voice.paused, voice.muted = True, False, False, False, False
     voice.capture_done, voice.capture_cutoff, voice.answers, voice.stop_at = False, 0., 0, 0.
     voice.trouble = voice.shown = voice.doing = ""
