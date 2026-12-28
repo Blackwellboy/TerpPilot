@@ -206,7 +206,9 @@ def lesson(s): s.host.guide.lesson = Fake(open=True, lending=None, request="", n
 def reading(s, on): b = listen.Book("Candles", "https://a.example/", [(True, "Wax"), (False, "Wax melts. It burns."), (True, "Price"), (False, "Four euros.")]); b.at = 2; s.host.listen.book, s.host.listen.reading = b, on
 def drawing(s): d = s.host.draw; d.made, d.drawn_at = [dict(k="ring", batch=1, glue=None, id="a"), dict(k="arrow", batch=1, glue=None, id="b")], time.time()
 def agent(s): s.host.workers.all = [Fake(id="a", name="laptop", state="working", boss=None, ended=None, private=False, step="reading", result="", files=[], begun=time.time(), stop=lambda *a: None, fields=dict)]
-def answered(s): s.host.agents.latest = dict(told=time.time(), text="One. Two. Three.", at=1)
+def answered(s):
+    s.host.agents.latest = a = dict(conv=dict(app="codex", id="read-out", title="Login"), told=time.time(), text="One. Two. Three.", at=time.time(), pos=0, heard=True)
+    s.host.agents.answers = {("codex", "read-out"): a}
 def tidied(s): s.host.system.kept["done"] = [dict(id=1, at=time.time(), what="Tidied downloads", did=[], made=[])]
 def running(s): s.active = "a long job"
 def rolling(s): s.terppilot.roll.on = True
@@ -422,7 +424,7 @@ def before(s, page="social", what=None):
     h.agenda.feeds, h.draw.script, h.tunes.last, h.gamefeed.last, h.gamefeed.tells = [], None, None, {}, []; [vars(h.gamefeed).pop(n, None) for n in ("front", "open")]
     h.onair.state, h.onair.on, h.hearsay.clip, s.rest = {}, None, None, None; vars(h.chores).pop("near", None); vars(s.line).pop("rows", None); vars(s.line).pop("act", None)
     [vars(a).pop(n, None) for a, n in ((h.inbox, "on"), (h.obs, "there"), (h.obs, "reach"), (h.listen, "on"), (h.hello, "level"), (h.skills, "there"))]
-    s.terppilot.past, h.guide.lesson, h.listen.book, h.listen.reading, h.agents.latest, h.workers.all = undo.Past(), None, None, False, None, []
+    s.terppilot.past, h.guide.lesson, h.listen.book, h.listen.reading, h.agents.latest, h.agents.answers, h.workers.all = undo.Past(), None, None, False, None, {}, []
     h.system.found, h.system.every, h.system.kept, h.draw.made, h.teach.watch, h.teach.draft = [], [], dict(layouts={}, done=[]), [], None, None
     h.habits.state.update(routines={}, watchers=[], schedules=[], course={}); h.habits.names, h.habits.lately = {}, ("", 0); h.habits.running = set(); h.habits.lesson.end()
     s.notes.save([])
