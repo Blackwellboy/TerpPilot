@@ -918,7 +918,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         if digest and not apps and any(self.missing_source(a) for a in got):
             raise pc.Trouble("I could not check every app. Which app and session do you mean?")
         if "tern" not in apps and (not digest or any(rule.fullmatch(text) for rule in (THIS, OTHER, THAT, STANDS))):
-            if there := self.placed(text, pull, got, named, window, newest or first and not pull):      # not by its name: "the other thread"
+            if there := self.placed(text, pull, got, named, window, newest or first and not pull, newest):      # not by its name: "the other thread"
                 if route and (there["app"] == "t3" or reach):
                     return self.pull_target(there, route, name, only, turn)
                 return there
@@ -1412,8 +1412,8 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         """What he said, without the names of the apps."""
         return " ".join(re.sub(rf"(?: (?:in|on|of|from))?(?: the| my)? (?:{'|'.join(CALLED.values())})\b", "", " " + text.replace("'", "")).split())
 
-    def placed(self, text, pull, got, named=(), window=None, first=False):
-        """The thread that he names by where it is or how it stands, or nothing. pull: the pull request that he names it by. named: the apps that he said with it. first: of several the newest will do."""
+    def placed(self, text, pull, got, named=(), window=None, first=False, reads=False):
+        """The thread that he names by where it is or how it stands, or nothing. pull: the pull request that he names it by. named: the apps that he said with it. first: of several the newest will do. reads: he only asks about it."""
         said = self.without(text)
         if (n := pull) and not set(named) - {"t3"}:        # "the thread for PR 133"
             late = next((a for a in got if a["app"] == "t3" and not a["ok"]), None)
@@ -1480,7 +1480,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         whose = set(named) - {"t3"}             # "the Claude thread in T3 Code that is waiting": one of T3 Code, where Claude works
         fits = lambda r: not named or (r["app"] == "t3" and (not whose or r.get("by") in whose) if "t3" in named else r["app"] in named)
         rows = sorted((r for a in got if a["ok"] for r in a["rows"] if r["state"] == state and fits(r)), key=lambda r: -when(r.get("updated")))
-        if another or first and len(rows) > 1:  # he wants to go there, so not the one that he is in
+        if another or first and len(rows) > 1 and not (reads and re.search(r"\b(?:latest|newest)\b", said)):       # he wants to go there, so not the one that he is in
             rows = [r for r in rows if r is not now and r["id"] != here]
         if not rows:
             raise pc.Trouble(f"none of {'the others' if another else 'them'} {({NEEDS_YOU: 'is waiting for you', DONE: 'finished in the last hour', WORKING: 'is working'})[state]}")

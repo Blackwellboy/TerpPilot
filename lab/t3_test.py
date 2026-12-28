@@ -1103,6 +1103,9 @@ def stands():
         g.at = "b2"
     check("which threads are done", "Price list in T3 Code" in s("which threads are done") and "Research" in s("which threads are done"), s("which threads are done"))
     check("who waits: with what it wants", "Nightly report in T3 Code: It wants your OK for a step there." in s("who's waiting for me"), s("who's waiting for me"))
+    W.threads.append(thread("m6", "Draw the map", 5000, status="running")); a.hub["t3"]._last = 0.0, None
+    for at in ("a1", "m6", "b2"): g.at = at; said = s("what is the newest working t3 code thread doing"); check(f"the newest one that works, with {at} open", "Firefox" in said and "map" not in said, said)
+    check("to go there it is still not the one that is open", a.find("the newest working thread in T3 Code", window=g, first=True)["id"] == "m6"); W.threads.pop(); a.hub["t3"]._last = 0.0, None
     check("how are my threads: in one sentence", "waiting for you" in s("what are my threads doing"), s("what are my threads doing"))
     a.hub.apps["codex"].rows.append(("x9", "The same as T3 shows", IDLE, 5, "")); real = a.hub.apps["codex"].list; a.hub.apps["codex"].list = lambda limit=20: [dict(r, kind="T3 Code" if r["id"] == "x9" else "cli") for r in real(limit)]
     check("what Codex does for T3 Code stands there once and not twice", "x9" not in {r["id"] for x in a.look() for r in x["rows"]}); (HOME / "userdata" / "server-runtime.json").rename(HOME / "gone.json")
