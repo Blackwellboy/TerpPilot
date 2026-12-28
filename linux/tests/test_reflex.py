@@ -955,7 +955,7 @@ def test_parts(text, n):
 @pytest.mark.parametrize("want", [
     ["search for 'Stay! Read On'", "explain the title"], ["search for ‘Stay! Read On’", "explain the title"], ['search for "Stay! Read On"', "explain the title"], ["search for 'keep calm and scroll down'", "scroll up"], ["search for 'keep calm and scroll down' on youtube", "scroll up"], ["search for 'cats'", "refresh"], ["refresh", "search for 'Stay! Read On'", "explain the title"],
     ["scroll up", "search for give and take examples", "explain the results"], ["refresh", "search for stop and go traffic"], ["refresh", "search for stop and go traffic", "refresh"], ["refresh", "search for cats", "open the first one"],
-    ["search for dogs' toys", "open the girls' page"], ["open 'Stay", "Play'", "scroll up"]])
+    ["search for dogs' toys", "open the girls' page"], ["open 'Stay", "Play'", "scroll up"], ["search for '80s music", "open the kids' page"], ["search for 'til dawn", "open the girls' page"]])
 def test_what_is_looked_for_stays_whole(want):
     joined = want[0] + "".join((" and " if p.startswith(("Play", "open the")) else " then ") + p for p in want[1:])
     assert reflex.parts(joined) == want
@@ -964,6 +964,12 @@ def test_what_is_looked_for_stays_whole(want):
 def test_a_search_in_single_quotation_marks():
     assert short(do("search for 'keep calm and scroll down'", "web")) == "search 5 keep calm and scroll down" and short(do("Search for 'Stay! Read On'. Refresh.", "web")) == "search 5 Stay! Read On | reload"
     assert do("search for 'keep calm and scroll down' and mute it", "web") is None
+
+
+@pytest.mark.parametrize("text, n", [("Open YouTube and search for cats and also mute it", 3), ("refresh, then search for salt and pepper and please turn the volume down", 3), ("Refresh. Search for cats. And mute it.", 3), ('refresh, then search for "cats" and mute it', 3), ("Search for 'cats' and also mute it", 2), ("Search for '80s music. Open the kids' page.", 2),
+    ("refresh, then search for cats and mute it", 2), ("Search for 'cats' on YouTube. Refresh.", 1)])
+def test_an_order_after_a_search_is_not_looked_for(text, n):
+    assert len(reflex.parts(text)) == n
 
 
 def test_plain():

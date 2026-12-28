@@ -454,6 +454,7 @@ _SPELLED = re.compile(r"(?i)^\W*(?:(?:hey|terp|can you|could you|please|just|now
 _NO_SEARCH = re.compile(r"(?:(?:on|in|up|the|for) )*(?:it|this|that|these|those|him|her|them|one|something|anything|stuff|things?|up|on|here|bar|box|field|web|internet|(?:this|that|these|those) \w+)?(?: (?:up|on|here|else))*")
 _HUMS = re.compile(r"(?<![\w'’])(?:[Uu]m+|[Uu]h+m*|[Ee]rm+|[Hh]mm+)(?![\w'’])\s*")
 _QUOTED = re.compile(r"[\"“”]([^\"“”]+)[\"“”]")
+_CLIPPED = re.compile(r"(?i)['‘](?:\d0s|til|cause|em)\b")         # an apostrophe, no quotation mark: '80s music
 _STAND = "quotedwords"
 _ENTERED = re.compile(r" and (?:hit|press) (?:enter|return)$")
 
@@ -514,14 +515,15 @@ def parts(text: str) -> list[str]:
     if (other := _foreign_parts(text)):
         return other
     out, at, hunting = [], 0, bool(_HUNT.match(said))
-    quoted, sought = ([m.span() for m in rule.finditer(text)] for rule in (_QUOTED, _SEARCH_LITERAL))      # what stands in quotation marks is not taken apart, and in a search single ones count too
+    quoted, sought = ([m.span() for m in rule.finditer(text) if not _CLIPPED.match(m[0])] for rule in (_QUOTED, _SEARCH_LITERAL))      # what stands in quotation marks is not taken apart, and in a search single ones count too
     # "Open Discord. Click general." The first has to be a command: "my sister moves on Monday. Write her a card" is one request.
     ends = list(_SENTENCE.finditer(text)) if _FIRM.match(said) else []
     for m in sorted([*_THEN.finditer(text), *ends], key=lambda m: m.start()):
         if m.start() <= at or any(a < m.start() < b for a, b in (sought if hunting else quoted)):
             continue
-        # "Search for give and take examples": a bare "and" can belong to what is looked for. So can "then" in the first search, unless that ended with a quotation mark
-        if hunting and m[1].lower() not in _AFTER_SEARCH and (m[0].strip(" ,.;").lower() == "and" or not out and all(m.start() != b for _, b in sought)):
+        # "Search for give and take examples": a bare "and" can belong to what is looked for, "and also mute it" not. In the first search "then" can, too, unless that ended with a quotation mark
+        bare, ended = re.fullmatch(r"(?i)[\s,]*and\s+", m[0]) and m.end() == m.start(1), any(m.start() == b for _, b in sought)
+        if hunting and m[1].lower() not in _AFTER_SEARCH and (bare and not ended if out else bare or not ended):
             continue
         out.append(text[at:m.start()])
         at = m.end()
