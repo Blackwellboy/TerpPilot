@@ -1,0 +1,87 @@
+package terp.core
+
+import java.math.BigDecimal
+import java.math.RoundingMode
+
+private val small = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" ")
+private val tens = "twenty thirty forty fifty sixty seventy eighty ninety".split(" ")
+private val hyphen = Regex("(?<=[a-z])-(?=[a-z])")
+
+internal fun spokenInt(words: String): Int? {
+    if (words.isEmpty()) return null
+    if (words.all { it in '0'..'9' }) return words.toIntOrNull()
+    val parts = words.replace(hyphen, " ").split(" ")
+    fun belowHundred(p: List<String>): Int? {
+        if (p.size !in 1..2) return null
+        if (p.size == 1) small.indexOf(p.first()).takeIf { it >= 0 }?.let { return it }
+        val ten = tens.indexOf(p.first())
+        if (ten < 0) return null
+        val unit = if (p.size == 1) 0 else small.indexOf(p.last()).takeIf { it in 1..9 } ?: return null
+        return 10 * (ten + 2) + unit
+    }
+    if (parts.getOrNull(1) != "hundred") return belowHundred(parts)
+    val hundreds = if (parts.first() == "a") 1 else small.indexOf(parts.first()).takeIf { it in 1..9 } ?: return null
+    if (parts.size == 2) return 100 * hundreds
+    val rest = belowHundred(parts.drop(if (parts[2] == "and") 3 else 2)) ?: return null
+    return (100 * hundreds + rest).takeIf { rest > 0 }
+}
+
+private val decimal = Regex("""(?:\d{1,15}(?:\.\d{1,10})?|\.\d{1,10})""")
+private val question = Regex("^(?:(?:tell me )?(?:what's|what is|how much is|what does) |calculate |compute |work out )")
+private val operator = Regex(""" (?:plus|minus|times|multiplied by|divided by|over|percent of|per cent of|x) | ?(?:[+*/×÷−]|-(?![a-z])|% of) ?""")
+private val addition = Regex("add (.+) (?:to|and) (.+)")
+private val subtract = Regex("subtract (.+) from (.+)")
+private val multiply = Regex("multiply (.+) by (.+)")
+private val divide = Regex("divide (.+) by (.+)")
+
+private fun amount(s: String): BigDecimal? {
+    val n = if (s.startsWith("-")) s.drop(1) else s.removePrefix("negative ")
+    val value = if (decimal.matches(n)) n.toBigDecimal() else spokenInt(n)?.toBigDecimal() ?: return null
+    return if (s != n) value.negate() else value
+}
+
+/** One operation only. Never round an operand or execute the user's text as code. */
+internal fun sumAnswer(s: String): String? {
+    if (s.length > 160) return null
+    val words = s.replaceFirst(question, "")
+    val (first, sign, second) = when {
+        words.startsWith("add ") -> {
+            val m = addition.matchEntire(words) ?: return null
+            Triple(m.groupValues[1], "+", m.groupValues[2])
+        }
+        words.startsWith("subtract ") -> {
+            val m = subtract.matchEntire(words) ?: return null
+            Triple(m.groupValues[2], "-", m.groupValues[1])
+        }
+        words.startsWith("multiply ") -> {
+            val m = multiply.matchEntire(words) ?: return null
+            Triple(m.groupValues[1], "*", m.groupValues[2])
+        }
+        words.startsWith("divide ") -> {
+            val m = divide.matchEntire(words) ?: return null
+            Triple(m.groupValues[1], "/", m.groupValues[2])
+        }
+        else -> {
+            val m = operator.find(words, 1) ?: return null
+            Triple(words.take(m.range.first), m.value.trim(), words.drop(m.range.last + 1))
+        }
+    }
+    val a = amount(first) ?: return null
+    val b = amount(second) ?: return null
+    var approximate = false
+    val result = when (sign) {
+        "+", "plus" -> a + b
+        "-", "−", "minus" -> a - b
+        "*", "times", "×", "x", "multiplied by" -> a * b
+        "percent of", "per cent of", "% of" -> (a * b).movePointLeft(2)
+        "/", "÷", "over", "divided by" -> {
+            if (b.signum() == 0) return null
+            val quotient = a.divide(b, 8, RoundingMode.HALF_UP)
+            approximate = (quotient * b).compareTo(a) != 0
+            if (approximate && quotient.signum() == 0) return null
+            quotient
+        }
+        else -> return null
+    }
+    return (if (approximate) "About " else "") + result.stripTrailingZeros().toPlainString()
+}

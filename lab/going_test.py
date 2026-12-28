@@ -53,6 +53,30 @@ r = l.run("Change Kim's seats to three.", people, 8, desk); r = l.run("Kim Osei.
 check("but not when it answers a question", not pressed and r["say"] == "Three seats for Kim Osei.", (r, pressed))
 r = l.run("Kim Osei.", people, 8, desk); check("and once that is settled it is pressed again", pressed == [1], (r, pressed))
 
+# Stop can win while an answer is already on its way, or the provider
+# can break off. Neither gives a bare corrected name permission to click.
+for late in (True, False):
+    l = ready('{"do":"ask","say":"Which Kim?"}', '{"do":"answer","say":"Three seats for Kim Adler."}')
+    goal = "Change Kim's seats to three."
+    talk = ["user: " + goal, "assistant: Which Kim?"]
+    l.run(goal, people, 8, desk)
+    ask = l.brain.ask
+    def interrupted(text, on_text=None, picture=None):
+        l.halted = True
+        if not late:
+            raise RuntimeError("request cancelled")
+        on_text('{"do":"answer","say":"Late answer."}\n')
+        return dict(final="", text="")
+    l.brain.ask = interrupted
+    r = l.run("Kim Osei.", people, 8, desk, talk)
+    check(f"Stop suppresses the answer (late={late})", r["status"] == "stopped" and "Late answer" not in r["say"] and not pressed, r)
+    l.brain.ask = ask
+    r = l.run("Kim Adler.", people, 8, desk, talk)
+    check(f"the new name still answers the question (late={late})", not pressed and r["say"] == "Three seats for Kim Adler." and "Which Kim?" in l.brain.asked[-1], (r, pressed))
+    pressed.clear()
+    l.run("Click Kim Osei.", people, 8, desk)
+    check(f"an explicit click still works (late={late})", pressed == [1], pressed)
+
 for goal, answers in (("What is new over there?", ('{"do":"go","url":"https://news.example/a"}', '{"do":"answer","say":"no"}')), ("Go to youtube.", ())):
     l = ready(*answers)
     def slow(*a): l.halted = True; raise pilot.Stop("he said stop while the page was on its way")

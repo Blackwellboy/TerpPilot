@@ -48,6 +48,19 @@ HOME_NOTES = ["My dog is called Rex", "My dog is afraid of thunder", "Rex is all
 
 
 def asking():
+    places = ["I live in Berlin", "We currently live near Potsdam"]
+    keep = ["I live for jazz", "I live as a musician", "I live from my savings", "I work for Harbor"]
+    s = Room("residence", *places, *keep, yes=False)
+    check("where I live excludes phrases about interests and income", (s.quick("Do you remember where I live?") or {}).get("notes") == places)
+    check("where I work still recognizes an employer", (s.quick("Do you remember where I work?") or {}).get("notes") == [keep[-1]])
+    forget = "Forget everything about where I live"
+    s.says(forget)
+    check("only residences are offered and no keeps all notes", s.asked and s.asked[-1][2] == places and s.m.notes.all() == places + keep, s.asked)
+    s.yes = True
+    s.says(forget)
+    check("yes forgets only the residences", s.m.notes.all() == keep, s.m.notes.all())
+    s.back()
+    check("undo restores the residences", sorted(s.m.notes.all()) == sorted(places + keep))
     r = Room("asking", *HOME_NOTES); DOG = HOME_NOTES[:3]
     for said, want in (("What do you know about my dog?", DOG), ("what do you remember about my dogs", DOG), ("Hey Terp, tell me what you know about my dog please", DOG), ("What have I told you about my dog?", DOG), ("read me the notes about my dog", DOG),
                        ("what did I tell you about work", ["I work at Harbor"]), ("What do you know about my work?", ["I work at Harbor"]), ("Do you remember my editor's name?", ["My editor's name is Priya"]), ("what is my editor's name", ["My editor's name is Priya"]), ("do you know what my dog is called", DOG[:1]),

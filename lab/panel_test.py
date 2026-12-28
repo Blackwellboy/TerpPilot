@@ -64,6 +64,72 @@ def rows():
     check("going from page to page was the whole request, so Undo can try to go back", (p.preview() or {}).get("text") == "Undo can try to restore where you were." and not ran)
 
 
+def history_order():
+    """A slow panel read must not replace newer answers or put forgotten ones back."""
+    for case in ("reply", "forgotten", "new session", "forget without refresh"):
+        started, resume = threading.Event(), threading.Event()
+        s, sent, slow = Quiet(), [], []
+        def first():
+            slow.append(threading.current_thread())
+            started.set()
+            if not resume.wait(5):
+                raise TimeoutError("History fixture did not release its first read")
+            return [dict(say="old")]
+        server = types.SimpleNamespace(session=s, logs=OUT, history=first, push=lambda **m: sent.append(m))
+        app.Server.asks(server, dict(t="history"))
+        try:
+            assert started.wait(5)
+            want = []
+            if case in ("reply", "forgotten"):
+                want = [[dict(say="new")] if case == "reply" else []]
+                server.history = lambda: want[0]
+                app.Server.asks(server, dict(t="history"))
+                assert until(lambda: sent)
+            elif case == "new session":
+                server.session = Quiet()
+            else:
+                s.history_revision = object()
+        finally:
+            resume.set()
+        slow[0].join(5)
+        check("Latest History only: " + case, not slow[0].is_alive() and [m["rows"] for m in sent] == want, sent)
+
+
+def speech_retry():
+    """Let a new answer or Forget arrive while narration catches up to a voice retry."""
+    from unittest.mock import patch
+    for case in ("current", "another", "same words", "forgotten", "new question", "call ended", "reconnected"):
+        s = app.Session.__new__(app.Session)
+        heard = []
+        s.active, s.mode, s.state, s.lastly = None, False, "live", "old"
+        s.voice, s.host = types.SimpleNamespace(say=heard.append), object()
+        s.log = lambda *a, **k: None
+        s.aside = lambda: False
+        s.last = old = ("old", 1.)
+        newer = ("old" if case == "same words" else "new", 2.)
+
+        def catch_up(*args, **kwargs):
+            if case in ("another", "same words"):
+                s.last, s.lastly = newer, newer[0]
+            elif case == "forgotten":
+                s.last, s.lastly = None, ""
+            elif case == "new question":
+                s.active = "next"
+            elif case == "call ended":
+                s.state = "idle"
+            elif case == "reconnected":
+                s.speech_cut += 1
+
+        with patch.object(app.door, "ask", catch_up), patch.object(app.access, "reads", lambda: False), \
+                patch.object(app.tongue, "say", lambda x: x), patch.object(app.silent, "typed", lambda x: x):
+            s.tell_again()
+            check("Speech retry: " + case, heard == (["old"] if case == "current" else []), heard)
+            if case in ("another", "same words"):
+                check("The new answer owns its own retry", s.last is newer and s.lastly == newer[0])
+            if case == "forgotten":
+                check("Forgotten words stay forgotten", not s.lastly and s.last is None)
+
+
 def cut_lines():
     """Copied from a page or a document, a text can have line ends in it that are none in the file."""
     logs = OUT / "cut"; logs.mkdir(); said = ["find a\u2028b", "find a\u0085b", "find a\u20285\u2028b", "open weather"]; line = lambda kind, **f: json.dumps(dict(at=time.time(), kind=kind, **f), ensure_ascii=False) + "\n"
@@ -300,30 +366,35 @@ def opening():
             await asyncio.wait_for(s.other(w, role), 3)
             return w.got
 
+        def checked(messages):
+            # The independent ears setting can arrive after the update response.
+            reply, = (m for m in messages if m.get("t") == "checked version")
+            return reply
+
         with patch.object(app.parts, "version", return_value="0.4.22"), patch.object(app.renew, "newest") as newest:
             newest.return_value = ("0.5.0", "0" * 64)
             check("an overlay cannot ask for an update check", not await click("overlay") and not newest.called)
             out = await click()
             check("the installed version comes first, even with automatic checks off", out[0]["version"] == "0.4.22" and not out[0]["news"], out)
             check("two clicks share one check and never issue a command", newest.call_count == 1 and not asked
-                  and out[-1] == dict(t="checked version", now="0.4.22", to="0.5.0"), (out, asked))
+                  and checked(out) == dict(t="checked version", now="0.4.22", to="0.5.0"), (out, asked))
             for version in ("0.4.22", "0.4.9"):
                 newest.return_value = (version, "0" * 64)
-                check("no offer for " + version, (await click())[-1]["to"] == "")
+                check("no offer for " + version, checked(await click())["to"] == "")
             newest.side_effect = pc.Trouble("unreachable")
-            check("offline is different from up to date", (await click())[-1] == dict(t="checked version", failed=True))
+            check("offline is different from up to date", checked(await click()) == dict(t="checked version", failed=True))
             s.session.host.addons.clear()
-            check("a disabled updater stays off", (await click())[-1].get("unavailable") and newest.call_count == 4 and not asked)
+            check("a disabled updater stays off", checked(await click()).get("unavailable") and newest.call_count == 4 and not asked)
             s.session = None
             newest.reset_mock()
             newest.side_effect = None
             newest.return_value = ("0.5.0", "0" * 64)
             with patch.object(app.parts, "addons", return_value=[]) as enabled:
-                check("before sign-in, disabled still means no request", (await click())[-1].get("unavailable") and not newest.called)
+                check("before sign-in, disabled still means no request", checked(await click()).get("unavailable") and not newest.called)
                 enabled.return_value = ["renew"]
                 out = await click()
                 check("before sign-in, only the version and manual instructions", newest.call_count == 1 and not asked
-                      and out[-1] == dict(t="checked version", now="0.4.22", to="0.5.0", setup=True), out)
+                      and checked(out) == dict(t="checked version", now="0.4.22", to="0.5.0", setup=True), out)
             part.look()
             check("asking aloud marks the offer as requested", notices[-1].get("requested") and notices[-1]["to"] == "0.5.0")
             part.line("0.5.0")
@@ -392,4 +463,4 @@ def opening():
 
 
 if __name__ == "__main__":
-    pages(); opening(); rows(); cut_lines(); order(); answers(); again(); jobs(); coming_up(); timers(); change_keys(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))
+    pages(); opening(); rows(); history_order(); speech_retry(); cut_lines(); order(); answers(); again(); jobs(); coming_up(); timers(); change_keys(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))

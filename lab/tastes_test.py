@@ -55,6 +55,18 @@ def notes():
     check("of two meanings neither, unless the later one says that it is new", not get("I call Trello the board", "when I say the board I mean Miro") and get("I call Trello the board", "Actually the board is Miro now")[("name", "board")] == "Miro")
     videos = "My videos are on YouTube"; check("where his videos are and what plays them are two things", memory.topic(videos) != memory.topic("My video player is VLC") == ("kind", "video"), memory.topic(videos))
     check("taken back", not get("I use Spotify for music.", "I don't use Spotify anymore.") and not get("When I say tunes I mean Spotify", "Don't call Spotify tunes anymore"))
+    for short, long in (("Visual Studio", "Visual Studio Code"), ("Notepad", "Notepad++"), ("Opera", "Opera GX"), ("YouTube", "YouTube Music"),
+                        ("Notion", "Notion Calendar"), ("Outlook", "Outlook Calendar"), ("Google", "Google Keep"), ("Google", "Google Drive"),
+                        ("Google", "Google Calendar"), ("Google", "Google Chrome")):
+        pair = (f"When I say the desk I mean {short}", f"When I say the booth I mean {long}")
+        check(f"two distinct apps: {short}, {long}", get(*pair) == {("name", "desk"): short, ("name", "booth"): long})
+        got = get(*pair, f"I don't use {long} anymore.")
+        check(f"only {long} was taken back", got == {("name", "desk"): short}, got)
+        check(f"both {short} and {long} were taken back", not get(*pair, f"I don't use {long} or {short} anymore."))
+    check("a longer spelling of the same app still revokes it", not get("My browser is Chrome", "I don't use Google Chrome anymore."))
+    check("OBS Studio still names OBS", not get("When I say the studio I mean OBS", "I don't use OBS Studio anymore."))
+    check("an editor at work does not change the notes app", get("My notes app is Obsidian", "My editor is Cursor", "At work I use Notepad++.") == {("kind", "notes"): "Obsidian"})
+    check("a calendar at work does not change mail", get("My mail app is Thunderbird", "My calendar is Fantastical", "At work I use Outlook Calendar.") == {("kind", "mail"): "Thunderbird"})
     check("another one at work: which one, nobody knows", not get("My browser is Firefox.", "At work I use Edge.") and get("My browser is Firefox.", "Theo prefers Chrome."))
     for when in ("I use Edge at work", "I use Edge for work", "At work I use Edge"):
         check(f"a browser just for work leaves both the name and the choice open: {when}", not get("My browser is Brave", when) and not get("When I say my browser I mean Brave", when) and not get(when, "My browser is Brave"))
@@ -232,6 +244,59 @@ def kept():
     check("a favourite is the same topic", memory.topic("My favourite browser is Brave") == memory.topic("My browser is Firefox") == memory.topic("Firefox is my main browser"))
 
 
+def recheck_apps():
+    """Preferences and confirmations keep their selection even when the inventory changes."""
+    class Catalog(Desk):
+        open = desktop.Desktop.open
+        def __init__(self, app):
+            super().__init__()
+            self.apps, self.sent, self.items = None, [], []
+            self.hands = Fake(call=lambda tool: dict(ok=True, data=dict(apps=list(self.items))))
+            self.quit = lambda: False
+            self.title = app
+            self.replace("first")
+
+        def replace(self, *folders):
+            self.items = [dict(name=self.title, launch_path=f"{folder}\\{self.title}.exe") for folder in folders]
+
+        def windows(self, age=2): return self.up
+        def start(self, path): self.sent.append(path)
+        def front_of(self, x): self.sent.append(x["title"]); return window(51)
+        def met(self, x): return window(50)
+        def arriving(self, *args):
+            yield [dict(pid=50, window_id=50, title=self.title, app_name=self.title + ".exe")]
+
+    passing = desktop.native.passing
+    try:
+        desktop.native.passing = lambda *args: False
+        for ask in (False, True):
+            app, note, goal = ("TeamViewer", "The box is what I call TeamViewer", "open the box") if ask else ("Brave", "My browser is Brave", "open my browser")
+            for change in ("same", "removed", "replaced", "duplicate", "stop", "decline" if ask else "preference"):
+                desk, room, cards = Catalog(app), Room("recheck", note), []
+                desk.installed()     # cached answer from an earlier lookup
+                def change_now():
+                    if change == "removed": desk.replace()
+                    if change == "replaced": desk.replace("second")
+                    if change == "duplicate": desk.replace("second", "first")
+                    if change == "preference": room.m.notes.save(["My browser is Firefox"])
+                    if change == "stop": room.l.halted = True
+                def agree(what, items):
+                    cards.append(what)
+                    change_now()
+                    return change != "decline"
+                def show(event, **more):
+                    if event == "doing" and not ask: change_now()
+                room.l.emit, room.l.approve = show, agree
+                room.l.brain.answers = [json.dumps(dict(do="open", app=app, say="Opening it."))]
+                result = room.l.run(goal, PAGE, 5, desk, quick=not ask) or {}
+                expected = {"same": "done", "stop": "stopped", "decline": "declined"}.get(change, "ask")
+                check(f"{goal}, {change} during {'approval' if ask else 'preview'}",
+                      desk.sent == ([f"first\\{app}.exe"] if change == "same" else []) and result.get("status") == expected
+                      and cards == ([f"Open {app}"] if ask else []), (desk.sent, cards, result.get("status")))
+    finally:
+        desktop.native.passing = passing
+
+
 def told():
     r = Room("told", "When I say the studio I mean OBS", "My browser is Brave", "I use Spotify for music", "My dog is called Rex"); line = lambda said: tastes.line(said, r.m)
     check("the brain hears it when the request uses the word", line("start recording in the studio") == '\nFrom his notes: "studio" is his name for "OBS"', line("start recording in the studio"))
@@ -240,5 +305,5 @@ def told():
     r.m.notes.save(['The studio is what I call O"B\\S']); check("quotes in a name end nothing", json.dumps('O"B\\S') in line("the studio") or not line("the studio"), line("the studio"))
 
 
-[f() for f in (notes, corrections, commands, quick, outsiders, nearly, fixed, kept, told)]
+[f() for f in (notes, corrections, commands, quick, outsiders, nearly, fixed, kept, told, recheck_apps)]
 print(f"{good}/{good + bad}", flush=True); __import__("os")._exit(bad > 0)

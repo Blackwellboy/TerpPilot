@@ -95,7 +95,10 @@ class Host:
     def __init__(s):
         s.data, s.quiet, s.known, s.pushed, s.addons, s.secret = Path(tempfile.mkdtemp()), False, [], [], {}, 0
         s.s = types.SimpleNamespace(active=None, pending=None, speaking=False, playing=0.0, wrote=0.0, raw="", recent=[], rest=None, terppilot=types.SimpleNamespace(guest=None), ears=types.SimpleNamespace(model=None, talking=False, failed=None))
-        s.v = s.s.voice = Voice(s); s.server = types.SimpleNamespace(session=None); s.choices = types.SimpleNamespace(one=threading.Lock(), server=s.server); s.listen = listen.Listen(s)
+        s.v = s.s.voice = Voice(s); s.server = types.SimpleNamespace(session=None)
+        s.choices = choices.Choices.__new__(choices.Choices)
+        s.choices.one, s.choices.server, s.choices.good = threading.Lock(), s.server, {}
+        s.listen = listen.Listen(s)
     def say(s, t, exact=False): s.v.said.append(t); threading.Thread(target=s.go, args=(t.split(),), daemon=True).start()
     def go(s, all_):
         time.sleep(.03); s.s.speaking = s.s.playing = True

@@ -144,7 +144,13 @@ class Face:
             ui.release(), ui.unmark(), ui.numbers([])
         elif what == "answered":
             ui.answered(bool(more.get("yes")))
-        if what == "rest":
+        if what == "history":
+            if more.get("failed_clear"):
+                message = "I couldn't clear the history. Please try again."
+                if self.app.state().get("phase") == "holding":
+                    ui.note(message)
+                else:
+                    ui.show("trouble", text=message)
             ui.refresh("history")
 
     # ---- the window tells ----
@@ -435,7 +441,12 @@ class Face:
         late.start()
         began = time.monotonic()
         try:
-            return "" if b.ask("Reply with the word ready only.").strip() else "It answered with nothing."
+            answer = b.ask("Reply with the word ready only.").strip()
+            if not answer:
+                return "It answered with nothing."
+            if not b.ended or answer.casefold() not in ("ready", "ready.", "ready!"):
+                return "It replied, but did not return the expected word “ready”. Check the model and its settings."
+            return ""
         except Exception as e:
             return "It did not answer within a minute." if time.monotonic() - began > 59 else sentence(e)
         finally:

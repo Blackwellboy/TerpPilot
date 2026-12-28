@@ -115,6 +115,22 @@ def words_():
             want = ("2026-" * (len(want[0]) == 11) + want[0], *want[1:], *("Alarm", None)[len(want) - 2:]); bad += got != want
             if got != want: ok(text, False, (got, want))
         ok(f"{len(SAID)} ways to say it: {len(SAID) - bad} at the right moment", not bad and len(SAID) >= 40); ok("each in less than 5 ms", max(times) < 5, max(times)); print(f"     slowest {max(times):.2f} ms, median {sorted(times)[len(times) // 2]:.2f} ms")
+        for text in ("wake me every 30 minutes", "set an alarm every 2 hours", "wake me every 10 minutes for 30 minutes", "set an alarm every 2 hours until noon"):
+            ok("no indefinite alarm: " + text, not when.asked(text))
+        for text in ("remind me every 10 minutes for 30 minutes to stretch", "remind me every ten minutes to drink water for thirty minutes",
+                     "set a reminder every 5 minutes for 90 mins", "remind me every hour to check the oven for 1.5 hours",
+                     "remind me every 5 minutes to move for another 30min", "remind me every minute to check for a few minutes",
+                     "remind me every 5 minutes for 3 times to move", "every 5 minutes remind me to stretch three times"):
+            hit = find(text)
+            ok("no indefinite reminder: " + text, not (hit and hit.kind == "timer"), hit)
+        for text in ("set a reminder for every 10 minutes to stretch", "remind me every ten minutes to check for updates",
+                     "remind me to call Sam every ten minutes", "remind me every ten minutes to wait for the second bus",
+                     "remind me to go for a walk every ten minutes"):
+            hit = find(text)
+            ok("an open interval: " + text, hit and hit.kind == "timer" and hit.value.get("every") == 10, hit)
+        for job in ("wait for a second bus", "ask for a second opinion"):
+            ok("ordinal in reminder subject", when.asked("remind me every ten minutes to " + job) == {"every": 10, "for": "to " + job})
+        ok("a second alone is still a limit", not when.asked("remind me every ten minutes for a second"))
         for text in BRAIN:
             hit = find(text); ok("for the brain: " + text, not (hit and hit.kind == "timer"), hit)
         for text, want in {"wake me in twenty minutes": 1200, "wake me in 1.5 hours": 5400, "set an alarm for twenty minutes from now": 1200, "set an alarm for an hour and a half": 5400}.items(): r = find(text); ok(text, r and r.value == dict(seconds=want, alarm=True), r)
@@ -194,6 +210,11 @@ print("once")
 
 
 def clock_():
+    t = when.row(dict(every=1.01), 1700000000.0)
+    rings = [t["at"] + n * 60.6 for n in range(14)]
+    ok("fractional minutes keep all fourteen Windows reminders distinct", when.ahead(t) == rings)
+    ok("catch up at the second ring", when.catch_up(t, rings[1]) == (rings[1], rings[2]))
+    ok("a millisecond early still waits for the second ring", when.catch_up(t, rings[1] - .001) == (rings[0], rings[1]))
     env = dict(os.environ, TZ="EST5EDT"); r = subprocess.run([sys.executable, "-c", CHANGE, os.path.dirname(os.path.abspath(when.__file__))], capture_output=True, text=True, env=env).stdout.strip()
     ok("every day at nine stays nine when the clocks change, both ways", "'13 09:00', '14 09:00', '15 09:00', '16 09:00'" in r and "'31 09:00', '01 09:00', '02 09:00', '03 09:00'" in r and "92, " in r and "94, " in r, r)
     ok("the night the clocks go back: ten to two, said in the second hour of it, is in ten minutes, and what is over twice is over", r.endswith("'10 min', '10 min', '10 min', 'that time is already over', '50 min']"), r)

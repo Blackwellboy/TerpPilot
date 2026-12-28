@@ -133,6 +133,8 @@ class Mic:
     def __init__(self, on_frame: Callable[[bytes], None], on_trouble: Callable[[str, str], None] = lambda kind, text: None, device: str = "", *, pinned: bool = False):
         self.on_frame, self.on_trouble, self.device = on_frame, on_trouble, device
         self.pinned = pinned
+        self._batch = object()
+        self.delivery_lock = threading.RLock()  # Talk shares its lock before start()
         self.frame_end = 0.0             # monotonic time of the last sample, before any queues
         self.lock, self.job, self.trouble, self.used = threading.Lock(), None, "", ""
 
@@ -157,6 +159,11 @@ class Mic:
             job[0].set()
             if job[1] is not threading.current_thread():
                 job[1].join(2)
+
+    def discard(self) -> None:
+        """Retire a pending recorder read, including any unfinished frame."""
+        with self.delivery_lock:
+            self._batch = object()
 
     def command(self, how: str, device: str) -> list[str]:
         """The program that writes the sound to its output."""
@@ -209,7 +216,7 @@ class Mic:
         except OSError:
             return "none", NO_TOOL
         self.used = f"{how} {device}".strip()
-        rest, watch = b"", Zeros(self, device)
+        rest, watch, batch = b"", Zeros(self, device), self._batch
         try:
             fd, last = p.stdout.fileno(), time.monotonic()
             while not end.is_set():
@@ -218,16 +225,24 @@ class Mic:
                     if time.monotonic() - last > STUCK:
                         return "gone", GONE
                     continue
+                if batch is not self._batch:
+                    rest, batch = b"", self._batch
                 got = os.read(fd, 65536)
                 if not got:
                     break
                 last = time.monotonic()
+                if batch is not self._batch:
+                    continue
                 rest += got
-                while len(rest) >= BYTES and not end.is_set():
+                while len(rest) >= BYTES and batch is self._batch and not end.is_set():
                     frame, rest = rest[:BYTES], rest[BYTES:]
-                    self.frame_end = last - len(rest) / (2 * RATE)   # a single read may contain many frames
-                    watch.see(frame)
-                    self.on_frame(frame)
+                    with self.delivery_lock:
+                        if batch is not self._batch or end.is_set():
+                            break
+                        self.frame_end = last - len(rest) / (2 * RATE)   # a single read may contain many frames
+                        watch.see(frame)
+                        if batch is self._batch and not end.is_set():
+                            self.on_frame(frame)
         finally:
             p.kill()
             said = p.communicate(timeout=2)[1] if not p.stderr.closed else b""
@@ -242,13 +257,23 @@ class Mic:
         import sounddevice as sd
         watch, last = Zeros(self, device), [time.monotonic()]
 
+        # A retry reuses this Mic and its stop event, but not this callback.
+        active = True
+
         def take(data, frames, when, status):
+            if not active or end.is_set():
+                return
+            batch = self._batch
             last[0] = time.monotonic()
             lag = when.currentTime - when.inputBufferAdcTime - frames / RATE if when.inputBufferAdcTime else 0.0
-            self.frame_end = last[0] - max(0.0, lag)
             frame = bytes(data)
-            watch.see(frame)
-            self.on_frame(frame)
+            with self.delivery_lock:
+                if not active or end.is_set() or batch is not self._batch:
+                    return
+                self.frame_end = last[0] - max(0.0, lag)
+                watch.see(frame)
+                if batch is self._batch and not end.is_set():
+                    self.on_frame(frame)
         self.used = f"{how} {device}".strip()
         try:
             with sd.RawInputStream(samplerate=RATE, blocksize=FRAME, channels=1, dtype="int16", device=device or None, latency="low", callback=take):
@@ -257,6 +282,9 @@ class Mic:
                         return "gone", GONE
         except Exception as e:
             return ("taken", TAKEN) if "busy" in str(e).casefold() or "unavailable" in str(e).casefold() else ("none", NONE)
+        finally:
+            with self.delivery_lock:
+                active = False
         return "gone", GONE
 
 

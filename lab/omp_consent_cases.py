@@ -17,7 +17,7 @@ def run(check):
     rows = [login]
 
     def approve(what, *args, **kwargs):
-        cards.append(what)
+        cards.append("\n".join((what, *kwargs.get("many", ()))))        # its heading and its lines
         if changes:
             changes.pop()()
         return host.yes

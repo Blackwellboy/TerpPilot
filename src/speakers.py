@@ -358,7 +358,8 @@ class Speakers:
             parts = [echo(mic[i:i + 24], loud[i:i + 24 + LATEST]) for i in {*range(0, len(mic) - 24, 8), len(mic) - 24} if mic[i:i + 24].sum(1).max() > full]
             return sum(map(bool, parts)) >= .75 * len(parts) > 0 or no
         # A word or two of his are easily lost in a long piece of a video, so that is looked at second by second
-        parts = [(mic[i:i + 64], loud[i:i + 64 + LATEST]) for i in range(0, len(mic) - 63, 32)]
+        last = len(mic) - 64
+        parts = [(mic[i:i + 64], loud[i:i + 64 + LATEST]) for i in (*range(0, last, 32), last)]
         return all(echo(m, l, sure) for m, l in parts if m.sum(1).max() > full) or no
 
     def wait(self, end, most=WAIT):

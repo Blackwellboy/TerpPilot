@@ -170,8 +170,11 @@ class Late:
                 self.done(rows)
 
     def done(self, rows):
+        """Take only rows still waiting. A successful skip cannot also go to work."""
         with self.lock:
-            self.rows = [r for r in self.rows if not any(r is x for x in rows)]
+            taken = [r for r in rows if any(r is x for x in self.rows)]
+            self.rows = [r for r in self.rows if not any(r is x for x in taken)]
+            return taken
 
     def put(self, rows, news, asks):
         now, gone = time.time(), self.gone
@@ -189,8 +192,7 @@ class Late:
             rows = [r for r in rows if any(r is x for x in self.rows)]
         at_once = [r for r in rows if r["harmless"] and r["why"] != "after" and now - r["at"] <= STALE]          # when it was that a watch would have seen it nobody knows
         rows = [r for r in rows if not any(r is x for x in at_once)]
-        if at_once:
-            self.done(at_once)
+        if at_once and (at_once := self.done(at_once)):
             self.over(at_once)
             news = news + [f"This was for {clock(at_once[0]['at'], True, now)}, I do it now: {cut(at_once[0]['ask'])}." if len(at_once) == 1 else f"These are late, I do them now: {listed([cut(r['ask']) for r in at_once])}."]
             threading.Thread(target=self.go, args=(at_once,), daemon=True).start()
@@ -204,9 +206,7 @@ class Late:
             with self.lock:
                 self.news = (news if time.monotonic() - asked < 6 else []) + self.news         # he has not heard those yet
             return
-        with self.lock:                         # one he took out while he answered is not among them
-            rows = [r for r in rows if any(r is x for x in self.rows)]
-        self.done(rows)
+        rows = self.done(rows)
         self.host.log("late", yes=yes, n=len(rows))
         self.over(rows, yes is not None)
         if yes is None:

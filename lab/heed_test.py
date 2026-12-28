@@ -103,6 +103,22 @@ for _ in range(5):
     h = heed.Heed(); h.before(dict(do="click", id=3), w, ("ListItem", w.rows[3]["label"]), f, MON); h.after(); begun = time.perf_counter(); h.before(dict(do="click", id=w.id(SAVE)), w, ("Button", SAVE), f, MON); spent.append(1000 * (time.perf_counter() - begun))
 check("a list of 1,500 rows as well, when the wrong one is selected", sorted(spent)[2] < 6, spent)
 
+# A match at the very end still counts. A second distinct match makes the
+# intended row ambiguous, while duplicates and later columns do not.
+h = heed.Heed()
+h.hear(MON)
+h.row = "Ada Nowak"
+for i, label in enumerate((", Tom Smith", " ;Tom Smith", " (Tom Smith)", " | Tom Smith")):
+    w.rows[i]["label"] = label
+check("a later column cannot name a person", not h.wrong_row(w))
+w.rows[1499]["label"] = "Tom Becker, Pottery"
+w.rows[1498]["label"] = "  Tom Becker | Friday"
+check("the same first cell is one candidate", "Tom Becker" in h.wrong_row(w))
+w.rows[1497]["label"] = "Tom Smith; painting"
+check("two different Toms do not pick one for him", not h.wrong_row(w))
+h.rows = ["Tom Smith, earlier"]
+check("a row already visited does not compete", "Tom Becker" in h.wrong_row(w))
+
 
 # ---- the whole planner in the practice windows, with a brain that writes given steps ------
 def windows():

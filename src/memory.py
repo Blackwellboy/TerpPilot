@@ -299,10 +299,12 @@ class Memory:
             took = (bytes_of(self.notes.path) or b"", self.ways, self.meant) if bare else bool(whole)
             add = [n for n in add if n.casefold() not in [x.casefold() for x in had if x not in drop]]
             old = {n: self.notes.new.get(n) for n in drop}
-            if whole and not "".join(self.notes.lines(True)).strip():
-                keep(self.notes.path, whole[0])
+            if whole:
+                before = bytes_of(self.notes.path)
+            if whole and not "".join(self.notes.decode(before or b"")).strip():
+                self.notes.replace(whole[0], before)
             else:                               # he has told something new since then: only the notes come back, below it
-                self.notes.save([n for n in had if n not in drop] + add, bare)
+                self.notes.save([n for n in had if n not in drop] + add, bare, expected=had)
             if bare or whole:
                 self.ways, self.meant = ({**whole[1], **self.ways}, whole[2] + self.meant) if whole else ({}, [])
                 self.save()
@@ -380,6 +382,8 @@ class Memory:
             return
         had, said = self.notes.all(True), self.host.said or ""
         if step.get("all"):
+            if self.unread:
+                raise Trouble(f"I could not read {self.path.name} when I started, so I left everything alone. Close the program that holds it, start me again and say it once more.")
             counted = self.counted()
             if not counted and not self.ways and not self.meant and not "".join(self.notes.lines(True)).strip():
                 return "There was nothing in my memory about you."
@@ -417,7 +421,7 @@ class Memory:
             return False
 
     def tell(self, step=None):
-        notes = self.notes.all()
+        notes = self.notes.all(True)
         if not notes:
             return "Nothing yet. Say remember, and then what I should know."
         more = len(notes) - 6
@@ -740,7 +744,7 @@ class Memory:
                     full = one(d.get("to"), None)
                     if full and not any(n.casefold() == full.casefold() for n in left):
                         left.insert(had.index(note), full)
-                    self.notes.save(left)
+                    self.notes.save(left, expected=had)
                     if note not in left:
                         removed.add(note)
                     self.host.know("They changed what you know about them. " + (f"It is now: {to}" if to else f"Forget this: {one(note)}"))
