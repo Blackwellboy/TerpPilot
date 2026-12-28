@@ -296,6 +296,15 @@ check("what is nowhere on the page is not pressed either", told[4:] == ['scroll 
 key, told = bench.Script(['click <Add#3>', 'click <Add#0>']), []; low = low.replace("One more", "Add")
 for text in (top, low, low, top): told.append(key.ask(text, lambda line: None)["text"])
 check("one that is further down is counted on, and none is counted twice", told == ["scroll down\nlook", "click 4", "scroll top\nlook", "click 1"], told)
+def date_key(parts, first="", plan='key tab\ntype "12092026"\nlook'):
+    page = first + '[4] edit "Due date"\n' + "\n".join(f'[{i}] spinner "{part} Due date"' for i, part in enumerate(parts, 5))
+    return bench.Script([plan]).ask(page, lambda line: None)["text"]
+
+mdy, dmy = ["Month", "Day", "Year"], ["Day", "Month", "Year"]
+check("the key follows the date fields on the page", date_key(dmy) == 'key tab\ntype "09122026"\nlook' and date_key(mdy) == 'key tab\ntype "12092026"\nlook')
+check("the year can come first", date_key(["Year", "Month", "Day"]) == 'key tab\ntype "20261209"\nlook')
+check("leave an earlier field and an incomplete date alone", date_key(dmy, '[2] edit "Number"\n') == date_key(mdy) == date_key(dmy[:2]))
+check("leave unrelated typing alone", date_key(dmy, plan='type "12092026"') == 'type "12092026"')
 check("the 48 jobs are the ones the published results were made with", bench.VERSION == "787b6bab", bench.VERSION)
 second, version = bench.jobs("second"); check("a second set of 12, packed, none of them in the first", len(second) == 12 and not {t["goal"] for t in second} & {t["goal"] for t in TASKS} and not any(t["goal"] in (bench.HERE / "second.txt").read_text("utf-8") for t in second) and version == "787b6bab+caed533c", version)
 folder = next((p for p in (bench.HERE.parent / "results", bench.HERE.parent / "release/public/results") if list(p.glob("*-bench-*.json"))), None)

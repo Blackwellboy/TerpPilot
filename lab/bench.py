@@ -288,6 +288,14 @@ class Script:
             if len(hits) > int(nth or 0): return str(hits[int(nth or 0)])
             lost.append((label, nth, hits, rows)); return "99999"
         plan = self.answers.pop(0) if self.answers else 'done "Done."'; out = re.sub(r"(?<=[ ])<(.+?)>(?=\s|$)", number, plan)
+        # The key tabs into the first field and writes dates as MMDDYYYY.
+        # Chrome presents the parts in the order used on this PC.
+        if page and (date := re.match(r'key tab\ntype "(\d\d)(\d\d)(\d{4})"(?=\n|$)', out)):
+            fields = [(role, name) for _, role, name in seen if role != "tab"]
+            if len(fields) >= 4 and fields[0][0] == "edit" and "(cursor here)" not in text:
+                digits = {("spinner", part + " " + fields[0][1]): value for part, value in zip(("Month", "Day", "Year"), date.groups())}
+                if set(fields[1:4]) == digits.keys():
+                    out = out[:date.start(1)] + "".join(digits[field] for field in fields[1:4]) + out[date.end(3):]
         if unsure: self.above = []; self.answers.insert(0, plan); out = "scroll top\nlook"
         elif re.search(r"\b99999\b|^window 999$", out, re.M) and self.again < 3:          # a list that is just being drawn again is empty for a moment. A model would look again too
             self.again += 1; self.answers.insert(0, plan); time.sleep((.3, .8, 2)[self.again - 1]); out = "look"
