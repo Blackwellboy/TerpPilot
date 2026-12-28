@@ -305,6 +305,21 @@ def tick_after_edits():
           nights.value == "4" and cot.selected and parking.selected and
           [x[2] for x in pc.log if x[1] == "click"] == ["Cot", "Parking"], (result["say"], pc.log))
 
+    pc = PC(0, restless=False)
+    nights = Control("Edit", "Nights", value="1")
+    rooms = Control("Edit", "Rooms", value="2")
+    cot = Control("CheckBox", "Cot", selected=False)
+    cot.on = lambda: cot.is_.update(selected=not cot.selected)
+    handle = pc.open(Win("Room", nights, rooms, cot))
+    def reversed_fields(m, text):
+        if m.turn > 1:
+            return [dict(do="fail", say="No more steps.")]
+        return [put(m.id("Rooms"), "3"), put(m.id("Nights"), "4"), click(m.id("Cot")), dict(do="look")]
+    result, model = job(pc, "Three rooms for four nights with a cot", handle, reversed_fields)
+    check("field zero keeps its own edit even when changed second",
+          cot.selected and {i: text for (_, i), (_, text, _) in model.job.filled.items()} == {0: "4", 1: "3"}
+          and [x[2] for x in pc.log if x[1] == "click"] == ["Cot"], (result["say"], pc.log))
+
 
 def checkbox_identity():
     w = pilot.Window(None, 1, 1)

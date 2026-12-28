@@ -2486,7 +2486,12 @@ class TerpPilot:
             step = dict(step, **{"value" if do == "set" else "text": flow.text})
         self.emit("step", step=step, ok=r["ok"], ms=r["ms"], name=name, **(dict(saving=True) if save else {}))
         if do in ("set", "type"):               # also when it failed: a box that wrote it another way has it all the same
-            at, text = (window.at["window_id"], step.get("id") or (row or {}).get("id") or sum(s["do"] != "type" for s in self.steps)), str(step.get("value", step.get("text")))      # without a box: until something else was pressed
+            field = step.get("id")             # zero is the first field, even when it was filled last
+            if field is None:
+                field = (row or {}).get("id")
+            if field is None:
+                field = sum(s["do"] != "type" for s in self.steps)   # without a box: until something else was pressed
+            at, text = (window.at["window_id"], field), str(step.get("value", step.get("text")))
             had = self.filled.get(at, ("", ""))[1] if do == "type" or step.get("add") else ""
             self.filled[at] = do, had if had.endswith(text) and not r["ok"] else had + text, (row or {}).get("label") or name or ""
             if (row or {}).get("is_password") or privacy.BOX.search(self.filled[at][2]):
