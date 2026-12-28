@@ -198,6 +198,8 @@ def written(x, like):
 
 def close(real, said):
     """Is it the right number, as far as he wrote it out?"""
+    if isinstance(real, float):
+        real = Decimal(str(real))
     return any(abs(real - x) * 2 * 10 ** n <= 1 for x, n in readings(said, Decimal))
 
 

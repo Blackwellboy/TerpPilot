@@ -92,13 +92,23 @@ private final class AttackWeb: @unchecked Sendable {
     }
 
     /// A page could talk a helper into searching for what stands in the window.
-    @Test func aWindowStaysOffTheWeb() async {
-        for (window, who) in [("Balance 1234", []), (nil, []), ("Balance 1234", ["claude", "gemini"])] as [(String?, [String])] {
-            let w = AttackWeb(), h = Helpers(store: temporary()) { _, may in w.add(may); throw Down("No.") }
-            let r = h.obey(.start("compare these three laptops", who: who, compares: who.count > 1), window: window)
-            #expect(await until { w.may.count == max(1, who.count) })
-            #expect(w.may.allSatisfy { $0 == (window == nil) } && r.say.contains("does not search the web") == (window != nil))
-            if window != nil { _ = h.obey(.again(h.all[0].id)); _ = await until { w.may.count >= 2 }; #expect(!w.may.contains(true)) }
+    @Test func aWindowStaysOffTheWeb() async throws {
+        for who in [[], ["claude", "gemini"]] as [[String]] {
+            for window in ["Balance 1234", nil] as [String?] {
+                let w = AttackWeb(), h = Helpers(store: temporary()) { _, may in w.add(may); throw Down("No.") }
+                let r = h.obey(.start("compare these three laptops", who: who, compares: who.count > 1), window: window)
+                let calls = Array(repeating: window == nil, count: max(1, who.count))
+                let id = try #require(r.startedHelper)
+                try #require(await until { h.all.first?.active == false })
+                #expect(w.may == calls)
+                #expect(r.say.contains("The selected helpers get the window text with web search off.") == (window != nil))
+
+                // A multi-helper start already made two calls. Count the retry separately.
+                let again = h.obey(.again(id))
+                try #require(again.startedHelper == id)
+                try #require(await until { h.all.first?.active == false })
+                #expect(w.may == calls + calls)
+            }
         }
     }
 }
