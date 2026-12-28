@@ -22,6 +22,7 @@ HERE = [re.compile(x) for x in (            # with "on this page" there is no do
     rf"(?:find|look for|search for|locate|jump to|go to|scroll(?: down| up)? to) {THING}(?P<w>.+?) {BROWSER}(?: please| for me)*", rf"(?:(?:find|search|look) {BROWSER}|search (?:this|the) (?:page|article|document)) for {THING}(?P<w>.+?)(?: please| for me)*")]
 PHRASE = re.compile(r"(?:words?|text|phrase|says) $")              # he gives the words themselves, not what they are about
 NOT = {"no", "not", "non", "nie", "ne", "ni", "ej", "pas", "\u043d\u0435", "\u043d\u0438"}          # with one of these the others mean the opposite
+LETTER = r"[^\W\u0e00-\u0eff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]"          # or a number. In Thai, Japanese, Chinese and Korean a word can go on without being another one
 FIND = [re.compile(x) for x in (
     rf"(?:scroll|keep scrolling|go)(?: down| up)?(?: the page)?(?: until| till) (?:you|i|we) (?:see|find|get to|reach|hit|can see) {THING}(?P<w>.+)",
     rf"scroll(?: down| up| back)*(?: all the way)? to {THING}(?P<w>.+)", r"(?:control|ctrl) f (?P<w>.+)")]
@@ -47,7 +48,7 @@ def said_in(row):
 def rank(row, want):
     """Exactly these words come first, then a heading with them, and then the order of the page."""
     name = re.sub(r"^(?:\d+ )+|(?: \d+)+$", "", said_in(row))
-    return 0 if name == want else 1 if row["heading"] and re.search(rf"\b{re.escape(want)}", name) else 2
+    return 0 if want in (name, said_in(row)) else 1 if row["heading"] and re.search(rf"\b{re.escape(want)}", name) else 2
 
 
 def goes_on(a, b):
@@ -107,10 +108,12 @@ def places(page, text, exact=False):
         # a link and the words in it are one place, and stand beside each other here
         return [r for n, r in enumerate(out) if not any(m != n and pages.inside(r["at"], out[m]["at"]) and (out[m]["at"] != r["at"] or m < n) for m in range(max(0, n - 6), min(len(out), n + 7)))]
     want = " ".join(words.clean(text))
-    for what in dict.fromkeys((text, want, want.removesuffix("s"))):
+    first, last = (LETTER if exact or x in NOT else r"\d" for x in (want.split(" ")[0], want.split(" ")[-1]))
+    for what in dict.fromkeys((text, want) if exact else (text, want, want.removesuffix("s"))):
         hits = ask(what) if len(what) > 1 else []
-        if exact:                               # "available refunds" is not in "unavailable refunds"
-            hits = [r for r in hits if re.search(rf"(?<!\w){re.escape(' '.join(words.clean(what)))}", said_in(r))]
+        if " " in want:                         # "available refunds" is not in "unavailable refunds", "gate 5" not in "Gate 50" and "no lessons" not in "Piano lessons"
+            same = re.compile(rf"(?:(?<!{first})|(?!{first})){re.escape(what.casefold())}(?:(?<=[^\W\d])s)?(?:(?<!{last})|(?!{last}))")
+            hits = [r for r in hits if same.search(r["label"].casefold())]
         if hits:
             for n, r in enumerate(hits):        # what is a heading has to be asked one by one
                 r["heading"] = n < 80 and "level=" in (r["el"].CurrentAriaProperties or "")
@@ -183,11 +186,12 @@ class Surf:
             return go("find", text=self.last.text, step=-1 if "previous" in m[0] else 1, **({"exact": True} if self.last.exact else {}))
         sure = next((m for rule in HERE for m in [rule.fullmatch(whole)] if m), None)
         m = sure or next((m for rule in FIND for m in [rule.fullmatch(text)] if m), None)
-        what = re.sub(r"^(?:the|a|an|some|any|where it says) ", "", m["w"]) if m else ""
-        what = re.sub(r" (?:section|part|heading)$", "", what)
-        if what and what not in EDGES and what not in reflex.IT and what.split()[-1] not in reflex.UNFINISHED and len(what.split()) <= 6 and not re.match(r"(?:about|where|when|how|what|who|why)\b", what):
-            exact = " " in what and (PHRASE.search(m.groupdict().get("how") or "") or m["w"].startswith("where it says "))
-            return go("find", text=what, brief=True, **({} if sure else dict(loose=True)), **({"exact": True} if exact else {}))
+        exact = m and (PHRASE.search(m.groupdict().get("how") or "") or re.match("where it says ", m["w"]))          # then "any" and "section" are his words too
+        what = re.sub(rf"^(?:the|a|an{'' if exact else '|some|any'}|where it says) ", "", m["w"]) if m else ""
+        if not exact or exact[0] in ("text ", "word "):         # "the text formatting section" is a part of the page
+            what = re.sub(r" (?:section|part|heading)$", "", what)
+        if what and what not in EDGES and what not in reflex.IT and what.split()[-1] not in reflex.UNFINISHED and len(what.split()) <= 6 + bool(exact) and not re.match(r"(?:about|where|when|how|what|who|why)\b", what):
+            return go("find", text=what, brief=True, **({} if sure else dict(loose=True)), **({"exact": True} if exact and " " in what else {}))
         return None
 
     def serve(self, step, window):
