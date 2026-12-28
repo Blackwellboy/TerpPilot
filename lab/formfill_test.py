@@ -362,6 +362,5 @@ def by_itself():
 
 
 if __name__ == "__main__":
-    meanings(); names(); one_by_one(); classic(); tick_recheck(); his_alone(); faults(); through(); asks(); way_out(); by_itself(); in_the_app()
-    meanings(); names(); misheard(); one_by_one(); classic(); his_alone(); faults(); through(); asks(); way_out(); by_itself(); in_the_app()
+    meanings(); names(); misheard(); one_by_one(); classic(); tick_recheck(); his_alone(); faults(); through(); asks(); way_out(); by_itself(); in_the_app()
     print("all good" if not bad else f"{len(bad)} wrong: {bad}"); sys.stdout.flush(); __import__("os")._exit(bool(bad))
