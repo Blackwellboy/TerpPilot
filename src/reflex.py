@@ -52,8 +52,8 @@ FIXED = [(re.compile(p), kind, value) for p, kind, value in (
     (r"mute(?: (?:it|this|that|the (?:sound|volume|pc|computer|video|stream|music)))?|(?:(?:turn|switch) )?(?:the )?(?:sound|audio) off|(?:turn|switch) off the (?:sound|audio|volume)", "pc", "mute"), (r"(?:(?:turn|switch) )?(?:the )?(?:sound|audio) (?:back )?on|(?:turn|switch) (?:back )?on the (?:sound|audio)|un ?mute(?: (?:it|this|that|the (?:sound|volume|pc|computer|video|stream|music)))?", "pc", "unmute"),
     (rf"(?:turn {PITCH} (?:back )?up|turn up (?!(?:it|that|this)\b){PITCH}|volume up|(?:raise|increase) (?:the |my )?(?:volume|sound)|(?:make {PITCH} )?louder)(?: {LITTLE})?|(?:make {PITCH} )?{LITTLE} louder", "pc", "louder"),
     (rf"(?:turn {PITCH} (?:back )?down|turn down (?!(?:it|that|this)\b){PITCH}|volume down|(?:lower|reduce|decrease) (?:the |my )?(?:volume|sound|music)|(?:make {PITCH} )?quieter)(?: {LITTLE})?|(?:make {PITCH} )?{LITTLE} quieter", "pc", "quieter"),
-    (r"(?:minimize|minimise)(?: (?:it|this|that|the window|this window))?", "pc", "minimize"),
-    (r"(?:maximize|maximise|full ?size)(?: (?:it|this|that|the window|this window))?", "pc", "maximize"),
+    (r"(?:minimize|minimise)(?: (?:it|this|that|the (?:active |current )?window|this window))?", "pc", "minimize"),
+    (r"(?:maximize|maximise|full ?size)(?: (?:it|this|that|the (?:active |current )?window|this window))?", "pc", "maximize"),
     (r"(?:erase|clear|delete|remove|scratch|undo)(?: all)?(?: of)? (?:it|that|this|the text|that text|what (?:you|i)(?: just)? (?:wrote|typed|said)|everything)", "erase", None),
     (r"(?:(?:make|put|get) (?:it|this|that|the video) (?:in |on |into |to )?|go )?full ?screen(?: (?:it|this|that|mode|the (?:video|window|stream)))?", "full", None),
     (r"(?:exit|leave|get out of|end|close|stop|turn off)(?: the)? full ?screen(?: mode)?|full ?screen off|un ?full ?screen(?: (?:it|this|that))?", "unfull", None),
@@ -98,6 +98,8 @@ ROLL_TAIL = re.compile(r" (?:(?:all the way )?to the (?:end|bottom)$|(?:until|ti
 PACE = re.compile(r"(?:(?:go|scroll|make it(?: go)?|keep going) )?(?:a (?:little|bit|little bit) |much |way |even )?(faster|slower|quicker)(?: (?:a (?:little|bit)|a little bit))?|(speed|slow)(?: (?:it|this|that))? (?:up|down)(?: (?:a (?:little|bit)|a little bit))?|slow it down")
 AIM = re.compile(r"(?:(click|press|tap|hit|push)(?: on)?|(?:go|take me|bring me|get me|get)(?: back)?(?: over)? (?:to|on)|(?:go)|open(?: up)?|launch|show(?: me)?|switch(?: back| over)? to|check|pull up|bring up|select) "
                  r"(?:(?:the|my|that|this|a) )?(.+)")
+FOLDER_NAME = r"(?:downloads|documents|desktop|pictures|videos|music) folder"
+FOLDER = re.compile(rf"(?:open(?: up)?|show me|go to|take me to|pull up|bring up) (?:(?P<whose>my|the) )?(?P<folder>{FOLDER_NAME})(?: (?:please|for me|thanks|thank you))*")
 STARTS = re.compile(r"(?:start(?: up)?|fire up|boot up) (?:the |my )?(.+?)(?: app)?")          # only what is installed under that name: "start the video" and "start recording" are something else
 SCREEN = rf"(?!(?:the |my |your )?(?!left|right|main|primary|first|other|second |next)\w+ one$)({monitors.NAME})"        # "drag this to the top one", "the third one": that can be a row or a column, so it takes the word screen
 OPEN_ON = re.compile(rf"(?:open(?: up)?|launch|start|show(?: me)?|pull up|bring up) (?:the |my )?(.+?) (?:up )?(?:on|to|onto|over on) {SCREEN}")
@@ -395,7 +397,9 @@ def lasting(seconds):
 # "Install, uh, install VLC", "add an event... add an event called dinner": he began, stopped and began again with the same words. Only with an "uh" or dots between them and with more behind it, so "skip... skip" is two
 LEFT_OFF = re.compile(r"(?i)^(\W*)([a-z][\w']*(?: [\w']+){0,5})(?:,? (?:uh|um|uhm|erm),?|\.\.\.|\u2026) (?=\2 \w)")
 # The whole of it is taken back at its end: "watch me do this, never mind", "switch the sound to my headphones, no, don't". No part of a name, a title or a question
-TAKES_BACK = re.compile(r"(?i)\w[^\w'\"\u201d]*[,.;!?\u2026][\s.]*(?:(?:oh|uh|um|okay|ok)[\s,]+)*(?:no,? wait|wait,? no|never ?mind|scratch that|forget it|actually,? no|no,? (?:don['\u2019]t|stop)|no\. stop)[\s.!]*$")
+# Only dots and whitespace may follow the final separator before the next word.
+# Backtracking to an earlier dot just rescans the same gap on long pauses.
+TAKES_BACK = re.compile(r"(?i)\w(?>[^\w'\"\u201d]*[,.;!?\u2026])[\s.]*(?:(?:oh|uh|um|okay|ok)[\s,]+)*(?:no,? wait|wait,? no|never ?mind|scratch that|forget it|actually,? no|no,? (?:don['\u2019]t|stop)|no\. stop)[\s.!]*$")
 
 
 def smooth(text):
@@ -470,6 +474,8 @@ HUSHES = re.compile(r"(?:(?:turn|make|set|put) (?:it|this|that|the (?:volume|sou
 def ended(said):
     """Without what is only said along with it. "Mute it in Chrome" is about Chrome and not about the whole PC, so there the place stays."""
     m = END.search(said)
+    if m and re.search(r"\b(?:chrome|browser|tab|page|site|website)\b", m[0]) and BRIGHT.fullmatch(said[:m.start()]):
+        return said                         # a change inside the browser is not a change to every monitor
     return said if not m or HUSHES.match(EASY.sub("", said)) and re.search(r"\b(?:chrome|browser)\b", m[0]) else said[:m.start()]
 
 
@@ -625,7 +631,7 @@ def half(text):
 THEN_ON = r"\b(?:and then|and|then)\b,?\s+(?:(?:after that|afterwards|finally|quickly|if you (?:can|could))\b,?\s+)*"
 SOFTLY = r"(?:(?:(?:can|could|would|will) you|i (?:want|need) you to|please|also|just|now|let's|go ahead and|maybe|uh|um|uhm|er)\b,?\s+)*"
 THEN = re.compile(rf"[\s,.;]*{THEN_ON}(?={SOFTLY}"
-                  r"(tell|open|go|click|play|search|scroll|refresh|reload|pause|read|write|close|show|find|type|press|turn|what|give|like|check|look|summarize|explain|mute|skip|(?:pick|choose|select)(?= (?:a|an|the|one|any|some|something|whatever|me|out)\b)|"
+                  r"(tell|open|go|google(?=\s+how\s+to\b)|click|play|search|scroll|refresh|reload|pause|read|write|close|show|find|type|press|turn|what|give|like|check|look|summarize|explain|mute|skip|(?:pick|choose|select)(?= (?:a|an|the|one|any|some|something|whatever|me|out)\b)|"
                   r"(?:hit|press) (?:play|pause|enter)\b|unmute|unpause|resume|rewind|fast forward|drag|move|switch|let me know|see|describe|full ?screen|maximize|minimize|put|make|set|start|post|send|reply|delete|buy|follow)\b)", re.I)
 # A note runs to the end of what he says, and "call mom and tell Sam about Friday" can be one thing for a list. Neither is taken apart into requests.
 WHOLE = re.compile(r"^\W*(?:(?:hey|ok|okay|terp ?pilot|terp|can you|could you|please|also|and|now|so|um|uh|just)\W+)*(?:(?:(?:take|make|leave)(?: me)? (?:a|another)(?: quick| new)? note\b(?!(?: down)?(?: that)? (?:my|our|i|we)\b)|jot (?:this |that )?down\b|write (?:this|that) down\b|note to (?:self|myself)\b)\W*\w|"
@@ -637,6 +643,7 @@ SUMMED = re.compile(rf"(?:read|go (?:over|through)|look (?:over|through|at)|chec
 AFTER_SEARCH = r"(?:tell|open(?! (?:late|now|all|on|till|until|\d+)\b)|click|play|read|scroll|what(?! (?:they|you|he|she|we|i|it|to|people)\b)|summarize|explain|give|(?:pick|choose|select)(?= (?:a|an|the|one|any|some|something|whatever|me|out)\b))\b"
 ITS_OWN = (r"(?:(?:open|click|play|read|tell|give|pick|choose|select|close|pause|mute|unmute|show|find|check|send|press|type|save|print|copy|download|email|refresh|reload|skip)(?: on)? (?:it|that|this|these|those|them|the|me|us|one|my)\b|"
            r"what(?:'s| is| are) the\b|summari[sz]e (?:it|that|this|them|the)\b|go (?:to|back)\b|switch (?:to|back)\b|look (?:at|up|for)\b|scroll (?:up|down|to)\b|turn (?:it|the (?:volume|sound|music)|up|down)\b|(?:add|put) (?:it|that|them) (?:to|on|in|into)\b|let me know\b)")
+HUNTS = re.compile(r"\b(?:search|look|google)", re.I)
 AFTER_HUNT = re.compile(rf"[\s,.;]*(?:{THEN_ON}(?={SOFTLY}(?:{AFTER_SEARCH}|{ITS_OWN}|search (?:for|up|on)\b|google\b))|\b(?:and )?then\b,?\s+(?={SOFTLY}(?:close|pause|play|open|mute|go|start|stop|make|set|put)\b)|,\s+(?={SOFTLY}{ITS_OWN}))", re.I)
 # "Show and tell", "point and click": a name, not two requests. "Stop and go back" is none.
 PAIR = re.compile(r"\b(?:show and tell|wait and see|plug and play|point and click|press and play|pause and play (?:icons?|buttons?|symbols?)|stop and (?:go|start|look|read|think)|start and stop|open and close|give and take|look and see|kiss and make up|pick and (?:choose|select)|"
@@ -713,7 +720,11 @@ def parts(text):
         if one not in LEAD_IN:
             out.append(text[at:m.start()])
         at = pos
-        hunting = bool(HUNT.match(plain(text[at:])))
+        # Polite lead-ins can be arbitrarily long. Stop looking at the next
+        # command boundary, after the verb (so "go ahead and" stays together).
+        following = THEN.search(text, m.end(1)) if m.re is THEN else None
+        end = following.start() if following else len(text)
+        hunting = bool(HUNTS.search(text, at, end) and HUNT.match(plain(text[at:])))
     if out:                                     # he takes something back behind it, or it is all for later: none of it is done before somebody has understood the whole
         rest = LITERAL.sub(" ", text if HUNT.match(plain(out[0])) else text[len(out[0]):])
         if TAKEN.search(rest) or ALL_LATER.search(LITERAL.sub(" ", text[at:])):
@@ -1131,7 +1142,8 @@ def loudness(said):
 
 LIGHT = r"(?:the |my )?(?:screen |monitor )?brightness(?: of (?:the|my) (?:screen|monitor))?"
 SOME = rf"(?: {LITTLE})?"
-BRIGHT = re.compile(rf"(?:(?:set|turn|put|bring) )?{LIGHT} (?:(up|down){SOME}|(?:(?:up |down )?(?:to |at ))?(.+?)(?: percent)?)|(dim|brighten) (?:the |my )?(?:screens?|monitors?|brightness){SOME}|"
+BRIGHT = re.compile(rf"(?:(?:set|turn|put|bring) )?{LIGHT} (?:(up|down){SOME}|(?:(?:up |down )?(?:to |at ))?(.+?)(?: percent)?)|(dim|brighten(?: up)?) (?:the |my )?(?:screens?|monitors?|displays?|brightness){SOME}|"
+                    rf"make (?:the|my) (?:screen|monitor|display){SOME} (?P<look>brighter|dimmer|darker|less bright)|"
                     rf"(?:turn |bring )?(?P<way>up|down|raise|increase|lower|reduce|decrease) {LIGHT}(?:{SOME}| to (?P<at>.+?)(?: percent)?| by (?P<by>.+?)(?: percent)?)")
 BRIGHTER = re.compile(rf"(?:(?:set|turn|put|bring) )?{LIGHT} (?P<way>up|down) (?:by )?(?P<by>.+?)(?: percent)?")       # "brightness up ten" is ten more than now, and not ten
 
@@ -1140,7 +1152,9 @@ def brightness(said):
     """Recognize a brightness control without loading Windows or looking at a monitor."""
     ways = dict(up="up", raise_="up", increase="up", brighten="up", down="down", lower="down", reduce="down", decrease="down", dim="down")
     if m := BRIGHT.fullmatch(said):
-        way, exact = ways.get(m[1] or m[3] or (m["way"] or "").replace("raise", "raise_")), m[2] or m["at"]
+        if m["look"]:
+            return dict(act="brightness", to="up" if m["look"] == "brighter" else "down")
+        way, exact = ways.get(m[1] or (m[3] or "").removesuffix(" up") or (m["way"] or "").replace("raise", "raise_")), m[2] or m["at"]
         by, to = number(m["by"] or ""), number(exact) if exact else way
         if to is not None and (by or not m["by"]):
             return dict(act="brightness", to=to, **(dict(by=by) if by else {}))
@@ -1608,6 +1622,8 @@ def find(text, page, look=None, desktop=None):
         return Reflex("down to", "Comments", "the comments")
     for rule, kind, value in FIXED:
         if rule.fullmatch(said):
+            if value in ("minimize", "maximize") and (online or re.search(r"\b(?:tab|page|site|website)\b", raw)):
+                return None                         # the active window need not be the browser he named
             if kind == "next tab":
                 at = next((i for i, t in enumerate(tabs) if t["selected"]), None)
                 return Reflex("tab", tabs[(at + value) % len(tabs)], tabs[(at + value) % len(tabs)]["label"]) if at is not None and len(tabs) > 1 else None
@@ -1674,6 +1690,7 @@ def find(text, page, look=None, desktop=None):
         return Reflex("app", alone, alone) if titled(alone) and not called(alone, look()) else None
     want, press, tab = aim[2].removesuffix(" tab"), bool(aim[1]), aim[2].endswith(" tab")
     name = place(want) if place(want) in SITES else place(re.sub(r" (?:app|website|site)$", "", want))       # "what's app" ends in app as well
+    folder = name.endswith(" folder") and re.fullmatch(FOLDER_NAME, name)
     if not press and (want in THINGS or tab and want in ("new", "another", "a new", "empty", "blank")):          # "open a new tab" is not the link called New
         return None
     if tab and not press and (want in WHICH_TAB or want in FIRSTS):
@@ -1698,9 +1715,9 @@ def find(text, page, look=None, desktop=None):
         far = desktop.elsewhere(lambda found: tab_for(name, found, recent), page and page.at["window_id"]) if named and desktop else None
         if far:                                     # already open in another window: never open it twice
             return Reflex("far tab", (far[0], far[1]["id"]), far[1]["label"])
-        if desktop and not tab and name not in HOMES and ONLINE.search(" ".join(words.clean(text))) and desktop.has(name):
+        if desktop and not folder and not tab and name not in HOMES and ONLINE.search(" ".join(words.clean(text))) and desktop.has(name):
             return None                             # "open Calculator in Chrome"
-        if desktop and not tab and not online and not any(name in group for group in SAME) and desktop.has(name):
+        if desktop and not folder and not tab and not online and not any(name in group for group in SAME) and desktop.has(name):
             return Reflex("app", name, name)
         if desktop and not tab and name in HOMES:
             return Reflex("go", HOMES[name], name)
@@ -1724,6 +1741,15 @@ def find(text, page, look=None, desktop=None):
     if r:
         return Reflex("click", r, r["label"])
     t = tab_for(want, tabs, recent) if press and tab else None if press else tab_for(bare_, tabs)
+    if desktop and not t and folder:
+        # Desktop.open resolves these names as Windows folders even if an app or window shares the name.
+        m = FOLDER.fullmatch(START.sub("", raw))
+        if not m or called(want, rows):
+            return None
+        short = m["folder"].removesuffix(" folder")
+        if m["whose"] != "my" and (called(short, rows) or any(r["role"] in PRESSABLE and lead(r) == short for r in rows)):
+            return None
+        return Reflex("app", m["folder"], m["folder"])
     return Reflex("tab", t, t["label"]) if t else Reflex("app", name, name) if not press and not tab and titled(name) else None
 
 
