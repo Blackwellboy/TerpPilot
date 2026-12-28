@@ -135,6 +135,16 @@ with patch.object(sys.stdin, "isatty", return_value=True), patch.object(welcome,
         check("saved and reloaded " + plan, actual == picker.return_value[:4], actual)
         check("only a Claude plan needs Claude verification " + plan,
               all(loaded[role].get("plan_only", False) == (plan != "chatgpt") for role in ("brain", "thinker")))
+        # Default subscription models stay linked to planning, so switching brain in Settings moves hard questions too.
+        moved = parts.read(said={**configure.before(), "brain": dict(use="local", model="offline")})
+        check("default subscription thinker follows planning " + plan,
+              "thinker" not in configure.before() and moved["thinker"] == moved["brain"], configure.before())
+    fresh()
+    picker.return_value = ("claude", parts.MODELS["claude"][0], parts.MODELS["claude"][0], "none", {})
+    go("--welcome", found=pc("in", "in"))
+    custom_hard = parts.read()
+    check("an explicit non-default subscription thinker is kept with plan_only",
+          custom_hard["thinker"]["model"] == parts.MODELS["claude"][0] and custom_hard["thinker"].get("plan_only") is True, custom_hard["thinker"])
     fresh()
     picker.return_value = (*welcome.profile("both"), {})
     go("--welcome", found=pc("missing", "in"))

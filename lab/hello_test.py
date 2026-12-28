@@ -101,9 +101,14 @@ def rules():
     shortcuts()
     H = Hello(host())
     q = lambda text: (H.quick(reflex.plain(text), None) or {}).get("act")
-    for text in ("What can you do?", "Hey Terp, what can you do here?", "help", "Help me out", "What can I say to you?", "what all can you do on this page", "how do I use you", "Show me what you can do."):
+    H.host.goal = "Tell me what you can do and show me how to get started"
+    check("there is more than a request for ideas", not asking(H, reflex.parts(reflex.gist(H.host.goal))[0]))
+    del H.host.goal, H.host.asked
+    for text in ("What can you do?", "Hey Terp, what can you do here?", "help", "Help me out", "What can I say to you?", "what all can you do on this page", "how do I use you", "Show me what you can do.",
+                 "What can you help me with?", "What sort of things can you help me with?", "Tell me what you can do please."):
         check(f"asks what it can do: {text}", q(text) == "ideas", q(text))
-    for text in ("What can you do about the noise?", "What can I do about this error?", "help me write an email", "what can I do", "what should I say", "Can you help Ada?", "what can you tell me about Rome", "open help", "what else", "give me some more ideas", "help me", "what can I do here", "what can I do with this"):
+    for text in ("What can you do about the noise?", "What can I do about this error?", "help me write an email", "what can I do", "what should I say", "Can you help Ada?", "what can you tell me about Rome", "open help", "what else", "give me some more ideas", "help me", "what can I do here", "what can I do with this",
+                 "What can you help me with in maths?", "Tell me what you can do about my laptop", "Can you help me with this?"):
         check(f"does not: {text}", q(text) is None, q(text))
     t = time.perf_counter(); [H.quick("add an order for ada two brass gears high priority", None) for _ in range(1000)]
     check("costs next to nothing on every request", time.perf_counter() - t < .05, time.perf_counter() - t)

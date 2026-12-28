@@ -737,6 +737,45 @@ def denied():
                   and "private-" not in str(shown) + str(page.tried) and not request.called)
 
 
+def fixed_model_rows():
+    """Try and Use must match the model named on each row without a text box."""
+    from unittest.mock import patch
+    page = choices.Choices.__new__(choices.Choices)
+    page.good, page.found, page.lists, page.tried = {}, None, {}, {}
+    page.halt, page.say, page.claude_plan = threading.Event(), lambda *_: None, lambda: None
+    key = "ANTHROPIC_API_KEY"
+    local = dict(use="local", model="offline", sees=False)
+    paid = dict(use="api", maker="anthropic", key=key, sees=False)
+    with patch.dict(os.environ, ANTHROPIC_BASE_URL=""), patch.object(choices.configure, "setup_snapshot", return_value=None), \
+            patch.object(choices.welcome, "override", return_value=""), patch.object(parts, "has", lambda k: k == key), \
+            patch.object(choices, "raw", lambda: page.said()), patch.object(choices, "trial") as trial:
+        trial.return_value = dict(said="ok")
+        for kind in ("anthropic", "claude", "chatgpt"):
+            provider = paid if kind == "anthropic" else dict(use=kind, sees=False)
+            first, second = parts.MODELS[kind]
+            row_id = "key " + key if kind == "anthropic" else kind
+            page.known = {row_id: dict(provider, model=second)}
+            for role, brain, thinker, expected in (
+                    ("brain", local, dict(provider, model=second), first),
+                    ("thinker", dict(provider, model=first), local, second),
+                    ("thinker", local, dict(provider, model=first), first)):
+                saved = []
+                page.said = lambda: dict(brain=dict(brain), thinker=dict(thinker))
+                page.put = lambda settings, **kw: saved.append(parts.read(said=settings))
+                row = next(r for r in page.rows(parts.read(said=page.said())) if r["id"] == row_id)
+                # panel.html sends the raw role model or an empty string when the row has none.
+                request = dict(what=role, id=row_id, model=row.get("model", {}).get(role, ""))
+                trial.reset_mock()
+                page.to_mind(request, True)
+                page.to_mind(request, False)
+                models = [call.args[1] for call in trial.call_args_list] + [s[role] for s in saved]
+                check(f"{kind} {role} shows, tries and saves {expected}",
+                      row["usual"][role] == parts.called(expected) and len(saved) == 1 and len(models) == 3
+                      and all(m["model"] == expected and choices.source(m) == row_id and not m["sees"]
+                              and bool(m.get("plan_only")) == (kind == "claude") for m in models),
+                      (row["usual"][role], [m["model"] for m in models]))
+
+
 def key_routes():
     """No file, account, environment lookup or transport. Record the destinations of List, Try and Use."""
     from unittest.mock import patch
@@ -1068,7 +1107,7 @@ def rules():
         def __init__(self, name): self.name, self.shut = name, False
         def close(self): self.shut = True
     made, new = [], lambda: (made.append(Mind(parts.now()["brain"]["model"])), time.sleep(.4), made[-1])[-1]
-    s = type("S", (), dict(terppilot=type("L", (), dict(busy=threading.Lock(), brain=Mind("old"), sent=0))(), host=type("H", (), dict(addons={}))(), goals=0, pondering=False, rests=lambda _: None, thinker=Mind("old"), searcher=None, log=lambda *_, **k: None, new_brain=lambda _: new(), new_thinker=lambda _: new(), search_brain=lambda _: new()))()
+    s = type("S", (), dict(terppilot=type("L", (), dict(busy=threading.Lock(), brain=Mind("old"), sent=0))(), host=type("H", (), dict(addons={}))(), goals=0, pondering=False, rests=lambda _: None, thinker=Mind("old"), searcher=None, searching=threading.Lock(), gone=False, log=lambda *_, **k: None, new_brain=lambda _: new(), new_thinker=lambda _: new(), search_brain=lambda _: new()))()
     for do, now in ((app.Session.refresh, lambda: s.terppilot.brain.name), (app.Session.renew, lambda: s.thinker.name), (app.Session.warm_search, lambda: s.searcher and s.searcher.name)):
         parts.NOW = parts.read(said=dict(brain=dict(use="claude"))); made.clear(); t = threading.Thread(target=do, args=(s,)); t.start(); until(lambda: made); parts.NOW = parts.read(said=dict(brain=dict(use="local", model="mine"))); until(lambda: made[0].shut and now() in ("mine", None)); time.sleep(.2); t.join()
         check(f"{do.__name__}: the model he left does not come back", now() in ("mine", None) and made[0].shut, (now(), [(m.name, m.shut) for m in made]))
@@ -1213,4 +1252,5 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["others"]: others(); sys.exit()
     if sys.argv[1:] == ["window"]: window(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))
     trial_auth()
+    fixed_model_rows()
     screenshot_choice(); repair_consent(); damaged_at_the_start(); vision_lookup(); claude_plan(); signed_in_while_looking(); denied(); key_routes(); told(); nearby(); mend(); rules(); print(f"{good}/{good + bad}"); sys.stdout.flush(); os._exit(int(bad > 0))
