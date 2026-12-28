@@ -40,9 +40,10 @@ class ThreadList(list):
 class History(list):
     """A normal message list that can report a provider's shorter read limit."""
 
-    def __init__(self, messages, *, clipped):
+    def __init__(self, messages, *, clipped, turns=()):
         super().__init__(messages)
         self.clipped = bool(clipped)
+        self.turns = list(turns)        # the turn of each message, where the app says so. Not part of the messages: nobody else is shown it
 
 
 class ConnectError(Exception):
@@ -145,7 +146,10 @@ class Adapter:
     def answer(self, conv: dict, receipt: dict) -> dict:
         """{"done", "text"}: what the agent wrote after our message, and whether it is finished."""
         pos, msgs = self._mine(conv, receipt)
-        texts = [m["text"] for m in msgs[pos + 1:] if m["role"] == "agent" and (m.get("text") or "").strip()] if pos >= 0 else []
+        turns = getattr(msgs, "turns", ())
+        # He can write there himself, and that turn may be over too before anybody looks. What comes from there on answers him, not us.
+        end = next((i for i in range(pos + 1, len(turns)) if turns[i] != turns[pos] and msgs[i]["role"] in ("user", "inbox")), len(msgs)) if pos >= 0 else 0
+        texts = [m["text"] for m in msgs[pos + 1:end] if m["role"] == "agent" and (m.get("text") or "").strip()] if pos >= 0 else []
         return {"seen": pos >= 0, "done": pos >= 0 and not self.busy(conv), "text": texts[-1] if texts else ""}
 
     def _mine(self, conv: dict, receipt: dict, msgs: Optional[List[dict]] = None):

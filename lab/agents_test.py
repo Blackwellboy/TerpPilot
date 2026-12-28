@@ -1574,6 +1574,42 @@ def project_sessions():
         attempt(step)
 
 
+def named_answers():
+    """An app can have several threads, even if only one has answered so far."""
+    from unittest.mock import patch
+    with patch.object(agents.parts, "stays", return_value=True):
+        a, h, apps = desk()
+    try:
+        billing = apps["codex"].list()[0]
+        login = dict(billing, id="x2", title="Login")
+        a.arrived(billing, "Invoice ready. Please check the currency and the total before sending.", "Invoice ready.")
+        assert not a.quick("what did the login thread in codex say")
+        assert not a.quick("what else did the login thread in codex say")
+        for plain in ("what did codex say", "what did codex actually say", "did codex already answer", "what did codex in t3 code say"):
+            assert a.quick(plain), plain            # a word that names no chat changes nothing
+        rest = a.quick("what else did the billing thread in codex say")
+        a.arrived(login, "Login works.", "Login works.")
+        assert rest and "check the currency" in a.serve(rest)
+        assert not a.quick("what did codex say")
+        step = a.quick("what did the billing thread in codex say")
+        assert step and "Invoice ready." in a.serve(step)
+        a.latest = a.answers["codex", "x2"]
+        del a.answers["codex", "x1"]
+        fails(lambda: a.serve(step), "no answer")
+        for i, title in enumerate(("Migration", "Codex migration", "Claude migration")):
+            a.arrived(dict(billing, id=str(i), title=title), title, title)
+        for name in ("codex", "claude"):
+            step = a.quick(f"what did the {name} migration thread in codex say")
+            assert step and a.serve(step).lower().endswith(name + " migration"), step
+        # He says a part of a long title
+        a.arrived(dict(billing, id="long", title="Fix login redirect on mobile"), "The redirect works.", "The redirect works.")
+        step = a.quick("what did the redirect thread in codex say")
+        assert step and "The redirect works." in a.serve(step), step
+        assert not a.quick("what did the redirect tablet thread in codex say")
+    finally:
+        a.close()
+
+
 def chief():
     """What makes it more than a mailman: comparing, passing on, who waits and why, the rest on request, and nothing lost."""
     ask = lambda act, to, text, **more: dict(do="agent", act=act, to=to, text=text, **more)
@@ -2063,7 +2099,7 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["project"]:
         project_sessions()
     else:
-        groups = {"sessions": (first_words, long_work, two_helpers, offline, queue_recovery, queue_writes, cancelled_drafts, waiting_chat, delivery_privacy, codex_waiting, project_sessions, chief),
+        groups = {"sessions": (first_words, long_work, two_helpers, offline, queue_recovery, queue_writes, cancelled_drafts, waiting_chat, delivery_privacy, codex_waiting, project_sessions, named_answers, chief),
                   "on_it": (on_it,)}
         for group in sys.argv[1:] or groups:
             if group not in groups:

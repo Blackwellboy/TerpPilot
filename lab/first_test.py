@@ -423,6 +423,19 @@ def crossed():
     app.Session = lambda *a: hold.wait(5) and Fake(own=set(), host=Fake(addons={}), wake=Fake(use=lambda *a: None))
     threading.Thread(target=s.prepare, daemon=True).start(); until(lambda: last("broken")); s.sign_in("claude"); until(lambda: windows); now["claude"] = "in"; until(lambda: last("warming"), 5)
     windows[0].code = 1; time.sleep(.6); check("signed in, and he closed that window himself: nothing says that it was not finished", not s.under["claude"], s.under); hold.set()
+    was_plan, plan = accounts.claude_plan, ["metered"]
+    accounts.claude_plan = lambda: plan[0]
+    try:
+        s, seen, last, windows = rig(["claude"], dict(claude="in"), dict(brain=dict(use="claude", plan_only=True), voice=dict(use="none")))
+        s.session = Fake(); s.sign_in("claude"); until(lambda: windows); time.sleep(.4); plan[0] = "in"
+        check("plan_only metered sign-in completes as soon as the subscription is active", until(lambda: last("signed in").get("who") == "Claude", 3), seen[-2:])
+        s.closed.set()
+        s, seen, last, windows = rig(["claude"], dict(claude="in"), dict(brain=dict(use="claude", plan_only=True), voice=dict(use="none")))
+        s.stuck = lambda: None; plan[0] = "metered"; s.sign_in("claude"); until(lambda: windows); time.sleep(.4); windows[0].code = 0
+        check("plan_only sign-in that ends still metered tells the user it was not finished", until(lambda: last("broken").get("why", "").startswith("It was not finished"), 3), last("broken"))
+        s.closed.set()
+    finally:
+        accounts.claude_plan = was_plan
 
 
 def no_way():

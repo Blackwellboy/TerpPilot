@@ -63,6 +63,9 @@ def words_alone():
               "next", "last", "the last window seat on the plane", "make it bigger", "make the text bigger", "make the window", "move the window", "move the mouse left a bit", "move it left a bit", "start", "click start", "the start menu is broken", "click the start button", "close all tabs", "close this tab", "close it", "close", "close all pop up windows", "close all the Photoshop windows",
               "what's on the menu", "what's in the train", "restore the file", "restore my windows backup", "bring it back", "the second one", "go to the second one", "the second window", "window two", "close the second one", "more", "the rest", "what else", "tell me more", "a bigger window", "show me the money", "we should close the window of opportunity",
               "go to the last tab", "minimize the window", "maximize the window", "don't close the window"): check(f"left alone: {t}", not q(t), q(t))
+    for t, act in {"Could you minimize the current window?": "minimize", "maximise the active window": "maximize", "minimise the active window": "minimize", "maximize the current window": "maximize"}.items():
+        hit = reflex.find(t, at); check(t, not q(t) and hit and (hit.kind, hit.value) == ("pc", act), hit)
+    for t in ("minimize the other window", "maximize the current window in ten minutes", "maximize the current window of opportunity"): check(t, not reflex.find(t, at))
     for t in ("show desktop", "minimize everything", "hide all windows", "bring them back", "bring everything back", "restore the windows"):
         check(f"stays with system.py: {t}", any(p.fullmatch(reflex.plain(t)) for p, _ in system.CERTAIN) and not q(t), q(t))
     check("snapping stays there too", bool(system.SNAP.fullmatch("move the window left")) and list(hosting.ADDONS).index("windowing") > list(hosting.ADDONS).index("system"))

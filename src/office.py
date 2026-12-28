@@ -47,6 +47,9 @@ TOTAL_PARTS = re.compile(r'''(?ix)"(?:[^"]|"")*" | (?P<total>\b(?:(?:SUM|AVERAGE
     (?P<cells>\$?[A-Z]{1,3}\$?\d+(?:\s*:\s*\$?[A-Z]{1,3}\$?\d+)?) (?![\w.(])''')
 MONEY_UNIT = rf"(?:{effects.COIN}|{effects.COIN_AFTER}|NZD|MXN|ZAR|HKD|SGD|dollars?|euros?|pounds?|francs?)"
 NUMBER_TEXT = re.compile(rf"(?i)\W*+(?:{MONEY_UNIT}\W*+)?\d[\d.,'’\s]*+\W*+(?:{MONEY_UNIT}\W*+)?")  # also 1 250,50 and CHF 1’250.50
+ISO_DAY = re.compile(r"\d{4}-\d\d-\d\d(?: \d\d:\d\d)?")
+TEXT_DATE = re.compile(r"(?:\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}[./-]\d{1,2}[./-]\d{1,2})(?: \d{1,2}:\d\d(?::\d\d)?)?")
+UNPADDED_DATE = re.compile(r"(?:\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}[./-](?:\d[./-]\d{1,2}|\d{1,2}[./-]\d))(?: \d{1,2}:\d\d(?::\d\d)?)?")
 MANY = 10                                   # replacing more filled cells than this is asked first, as a "Replace all" button is
 MAX_CELLS = 200000                          # bound the range before the program builds an array of it
 PIECE = 6000                                # letters of a long text the planner gets at once
@@ -1411,8 +1414,19 @@ They are checked here, so end with done and no checks. Answer questions about th
                     raise Trouble(f"{letters(x)}{r + 1} combines other rows in the table, so I cannot safely sort it")
         down, column = bool(step.get("down")), (first, col, last, col)
         now = [v for v, in app.values(column)]
-        if sum(isinstance(v, str) and bool(re.fullmatch(r"\d{1,2}[./-]\d{1,2}[./-]\d{2,4}", v)) for v in now) > len(now) / 2:
+        pairs = [(v, row[col - box[1]]) for v, row in zip(now, rows)]
+        is_num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+        real_date = lambda v, f: isinstance(v, str) and bool(ISO_DAY.fullmatch(v)) and (is_num(f) or isinstance(f, str) and (f.startswith("=") or bool(re.fullmatch(r"-?\d+(?:\.\d+)?", f))))
+        is_text_date = lambda v, f: isinstance(v, str) and not real_date(v, f) and bool(TEXT_DATE.fullmatch(v.strip()))
+        is_unpadded = lambda v, f: isinstance(v, str) and not real_date(v, f) and bool(UNPADDED_DATE.fullmatch(v.strip()))
+        has_dates = any(real_date(v, f) for v, f in pairs)
+        if has_dates and (bad := next((r for r, (v, f) in enumerate(pairs, first + 1) if is_text_date(v, f)), None)):
+            raise Trouble(f"{letters(col)}{bad} is a date kept as text, so it would not sort with the real dates in {name}. Make it a real date first")
+        filled = [(v, f) for v, f in pairs if v != ""]
+        if filled and sum(is_unpadded(v, f) for v, f in filled) > len(filled) / 2:
             raise Trouble(f"the dates in {name} are only text, so they would be sorted by their first digit. Write them as real dates first")
+        if any(is_num(v) for v in now) and (bad := next((r for r, v in enumerate(now, first + 1) if isinstance(v, str) and NUMBER_TEXT.fullmatch(v)), None)):
+            raise Trouble(f"{letters(col)}{bad} looks like a number but is text, so it would not sort with the numbers in {name}. Make them all numbers, or all text, first")
 
         def go():
             app.sort(area, col, down)
@@ -1420,8 +1434,9 @@ They are checked here, so end with done and no checks. Answer questions about th
                 if app.formulas((first, x, last, x)) != [[row[x - box[1]]] for row in rows]:
                     raise Trouble(f"the shares in column {letters(x)} no longer refer to the right rows")
             after = [v for v, in app.values(column)]
-            order = [v for v in after if isinstance(v, (int, float))]
-            if order != sorted(order, reverse=down) or len(after) - after.count("") != len(now) - now.count(""):
+            order = [v for v in after if is_num(v)]
+            dated = [v for v in after if isinstance(v, str) and ISO_DAY.fullmatch(v)] if has_dates else []
+            if order != sorted(order, reverse=down) or dated != sorted(dated, reverse=down) or len(after) - after.count("") != len(now) - now.count(""):
                 raise Trouble("a filter hides some of the rows, and those would stay where they are. Clear the filter first, then sort" if app.filtered() else
                               "it did not come out sorted. There may be merged cells, or formulas that point at other rows")
             return f"Sorted {last - first + 1} rows by {name}." + " The first row stayed on top as the heading." * guessed

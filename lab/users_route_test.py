@@ -87,9 +87,11 @@ MODEL = [
     # taken back at the very end
     "Search receta de arroz, mejor no", "search for tickets, olvídalo", "search for train fares, déjalo", "close the calculator and open Discord, mejor no",
     "pause the video, never mind", "turn the volume to fifty. No. Stop.", "mute it, no, don't", "open Discord, actually no", "close the calculator... forget it",
+    "open my downloads folder in Chrome", "open my downloads folder on OneDrive", "open the Documents folder on this page", "show me my pictures from Friday", "open my music", "click the Videos folder",
     # another name, not another spelling
     "Click Christina", "Open Contacts"]
 AT_ONCE = {
+    "Open my Downloads folder": ["app downloads folder"], "Can you open the Documents folder?": ["app documents folder"], "show me my music folder please": ["app music folder"], "go to the Pictures folder": ["app pictures folder"],
     # he stops and begins again with the same words
     "google error, uh google error 0x80070005": ["site google results for error 0x80070005"], "search for Drop the, um, search for Drop the Mic": ["search results for drop the mic"], "volume to... volume to forty": ["pc volume 40"], "open Word... open Excel": ["app word", "app excel"],
     "set a timer for ten minutes, um, set a timer for ten minutes and mute it": ["timer 10 minutes", "pc mute"],
@@ -131,6 +133,12 @@ for said in ("watch me do this, never mind", "switch the sound to my headphones,
     if not reflex.TAKES_BACK.search(said): bad.append((said, "is not taken back"))
 for said in ("play Never Mind", "never mind", "No. Stop.", "tell Sam I said no", "stop, please", "note to self: say never mind", 'type "yes, never mind"'):
     if reflex.TAKES_BACK.search(said): bad.append((said, "takes nothing back"))
+# a page can have a folder of that name too, such as Google Drive: "my" is his own on this PC, else somebody has to look which one he means
+drive = Page()
+drive.body = [row(1, "Hyperlink", "Downloads")]
+for said, want in {"Open my Downloads folder": "app", "Open the Downloads folder": None, "Go to the Pictures folder": "app"}.items():
+    got = reflex.find(said, drive, desktop=Desktop())
+    if (got and got.kind) != want: bad.append((said, "on a page with Downloads", got, "should be", want))
 for b in bad:
     print("WRONG", *b)
 print(f"{len(MODEL) + len(AT_ONCE) - len(bad)} of {len(MODEL) + len(AT_ONCE)}")

@@ -8,6 +8,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 
 ### New
 
+- **More short commands that need no model.** For your Windows folders, and to make the current window bigger or smaller. Try this: "Open my Downloads folder."
 - **Your version and updates, under the logo.** The panel shows which version you have, tells you when a newer one is out, and updates with one click and your yes. From 0.4.22 or older, close TerpPilot and run `update.cmd` once to get there. Try this: "Update yourself."
 - **Point while you talk.** "This", "these three" and "there" mean what your mouse was on at that word. It outlines what it understood first, and asks when two things are equally near. Try this: "Put this there."
 - **Everyday requests in five more languages, at once.** German, Spanish, French, Portuguese and Italian need no model for them any more, and what it asks you a yes for is in your language. Choose it in Settings, Language. Try this: "Weck mich morgen um halb acht."
@@ -49,7 +50,23 @@ The biggest step so far. It understands what you point at, speaks five more lang
 
 ### Fixed
 
+- **A wrong choice at Save is told.** You say "Set seats to 4, set note to lunch, set room to Oak and save it", and the form still shows another room when Save is pressed. It said that all was done. Now it names that last box.
+- **Hard questions follow the model you choose for planning.** After a first start with a Claude or ChatGPT plan, choosing another model for planning in the settings left the hard questions on the old plan.
+- **Short commands work without internet for Claude plans too.** If TerpPilot only had your plan to go by and could not check it offline, it waited at the start instead of running short commands. The Sign in button also stays until you are signed in.
+- **Searching your notes works right after one was saved.** Saving a note in a folder inside your vault made TerpPilot ask for the full path of the vault, until the list of folders had been read again.
+- **You can ask politely for a note in a vault.** "Can you" or "please" in front of the request made it fail, and so did a dot in the name of the note, such as v2.0.
+- **Renaming a file checks every word of the new name.** If the new name differs from what you said by a single letter, such as plan b instead of plan a, it asks first. Names that Windows can't use, such as con, are refused before anything is touched.
+- **You hear the answer of the chat you named.** Ask what the login thread in Codex said while only another Codex chat had answered, and you got that other answer. Now another chat's answer is not taken for it.
+- **Sorting a table stops at a date or number that is only text.** Excel and Calc put such a cell at the end without a word. Now nothing is moved, and TerpPilot names the first cell that is in the way.
+- **The check before you send reads more dates.** With a wrong weekday, "Tuesday 24/7/2026" passed, because 24/7 was taken for "around the clock". So did a day that does not exist, such as Friday, February 29, 2025.
+- **"I attached the invoice for last month" without a file is noticed before you send.** The word "last" was taken to mean that you had sent it with an earlier mail.
+- **TerpPilot notices more wrong entries before it saves a form.** You asked for thirty seats and the model put in 3, or it changed the right number to a wrong one, or it chose another entry than "Four Seasons" or "O'Malley" from a list. None of that was noticed.
+- **"Make my screen brighter" works without a model.** So do "make the screen a bit darker" and "dim my display". Before, only sentences such as "brighten the screen" did.
+- **A question about your calendar no longer swallows the rest of what you said.** "What do I have on Friday and open Notepad" only answered the question. Now both are done. And "Can you check if I'm free tomorrow?" is answered at once, without a model.
+- **A web page that is read aloud leaves out passwords and keys,** as text you marked did before. "Read this web page aloud" needs no model any more, and when you name another tab, it does not read the one in front.
 - **A reminder can name a notes app.** The notes are not read for that any more. Try this: "Remind me in ten minutes to check my Obsidian notes."
+- **Codex can finish two turns between checks.** Answer its question and let a queued message run. If both finished before the next check, the chat could disappear from "How are my agents doing?" and the answer never came.
+- **"Catch me up on this thread" in T3 Code** works even when 80 other threads are newer. It could find the thread you had open and then lose it while checking again for the summary.
 - **Linux checks the original window before filling in a form.** If you ask Copilot to find Sam’s number in your contacts and put it in the open form, switching back to the form no longer counts as finishing the job. If the tab or record changes, Copilot stops before typing.
 - **Linux resumes unfinished setup.** If you press Talk or reopen TerpPilot before clicking Done, you return to your place in setup. Click Done, then press Talk to start listening.
 - **Windows asks which volume to change.** With a local model, try "Set the volume to 40" in a form with Music volume and Voice volume. TerpPilot asks which one you mean before changing either.
@@ -58,11 +75,14 @@ The biggest step so far. It understands what you point at, speaks five more lang
 - **A message to an AI chat counts as sent when it stands there.** The chat says "Working..." while it answers, and TerpPilot waited until that was over, or for ten seconds. In the practice chat it says "Sent" after a little over one second now. "Sending..." and "Queued" are still waited for.
 - **"Go back" and "go forward" at once in apps that are no browser,** when the window has exactly one such button. The model had to look for it before. Explorer and the Windows settings can now use the buttons' internal names in other languages. In older Explorer, TerpPilot looks for the three Alt shortcuts together on the toolbar.
 - **Linux: the voice no longer stutters at the beginning of an answer.** In a room with a fan, or with a microphone that is boosted too far, it could take the noise or its own voice for somebody talking over it, and begin again and again. You can still talk over it. Only if it keeps hearing itself does it say so, and then just "stop" interrupts it until you hang up. A new sound check, under Settings, Voice, turns such a microphone down for you. Try this: "What can you do?"
+- **A new thread in T3 Code gets the model you name.** If you asked for GPT 6.3 and had used GPT 6.3 mini last, it started with mini.
 - **"Saved" is only said when it is true.** It looks at the file on the disk or at what the window itself says. If it cannot tell, or the program refused, it says that and why.
 - **What it did is compared with what you said before "done".** Half of it done, Friday chosen when you said Monday, or a field changed that you never mentioned: it looks once more and puts it right, or tells you what is missing.
+- **"Which other threads in T3 Code are running?" leaves out the one you have open.** It used to be in the answer.
 - **It looks again before it says done.** "Turn on both spelling and grammar" is not over with one of the two boxes. "Set the seats to four, set the note to lunch and save it" is not over without a press on Save, and not while the last box you named is still empty.
 - **A video, a stream or another PC in the room cannot say yes for you.** When TerpPilot is not sure that it was you, it asks you to say it again or to click. A "stop" that a stream alert reads out stops nothing, and yours still does.
 - **While you are live in OBS or share your screen, notes, lists, your day and your notifications are hidden,** and it asks before it reads any of them out. While you are live in OBS, anything that cannot be taken back also needs a click or a key, not a spoken yes. You can switch both off in Settings.
+- **"What is this thread in T3 Code doing?" is about that thread only.** You could hear about all the others instead.
 - **The whole name of a thread or chat counts when you send a message.** With "Update" and "T3 Code Update" both open in T3 Code, "Tell the T3 Code Update thread to run the tests" went to Update. C, C++, C# and F# are names of their own now. If two fit equally well, it asks.
 - **Stop is understood the way people say it:** "What are you doing? Stop!", "stop you're deleting the wrong ones", "hang on", and "nein stopp", "mais arrête" or "para tío" in the other languages. The reason you give is passed on.
 - **Longer jobs.** TerpPilot used to stop after eight turns, even in the middle of a game. Now it keeps going while it can see progress. You can also ask it to [watch a window or your sessions](docs/COMMANDS.md) for changes. Say "Watch this window until I say stop."

@@ -52,7 +52,7 @@ WHEN = [re.compile(x) for x in (
 BARE = re.compile(rf"{W}{GAP}(?P<d>\d{{1,2}})(?:st|nd|rd|th)\b(?= ?(?:[.,;:!?)\u2013-]|$|\n)| (?:at|from|to|until|till|and|or|if|is|for|with|we|i|in|works|would)\b)|"
                   rf"\b(?P<w2>{WHOLE}),? (?:den|dem|der) (?P<d2>\d{{1,2}})\.(?! ?\d)|"
                   rf"\b(?P<w3>{WHOLE}),? (?:dia |le )?(?P<d3>\d{{1,2}})(?= ?(?:[;!?)]|[.,](?!\d)|$|\n)| (?:a|as|a las|alle|dalle) \d)")
-NEVER = [re.compile(rf"(?<![\d.,:/-]){D}{OF}{M}{Y}"), re.compile(rf"\b(?:on|by|until|from|before|after) (?P<at>){M} {D}{Y}(?= ?(?:[.,;:!?)]|$|\n)| at\b)")]
+NEVER = [re.compile(rf"(?<![\d.,:/-]){D}{OF}{M}{Y}"), re.compile(rf"(?:\b(?:on|by|until|from|before|after) |{W}{GAP})(?P<at>){M} {D}{Y}(?= ?(?:[.,;:!?)]|$|\n)| at\b)")]
 NEXT = {0: "today heute aujourd'hui hoy hoje oggi", 1: "tomorrow morgen demain manana amanha domani"}
 RELATIVE = either(x for v in NEXT.values() for x in v.split())
 SOON = re.compile(rf"\b(?P<r>{RELATIVE})(?: ?\((?P<w1>{WHOLE})\)|, (?P<w2>{WHOLE})(?=,)| (?P<w3>{WHOLE})\b(?!'|-)(?= (?:at|um) |[.,!?)]|$|\n))|\b(?P<w4>{WHOLE}) \((?P<r2>{RELATIVE})\)")
@@ -118,6 +118,8 @@ SENT = re.compile(r"(?:find|see|check|review|have a look at|take a look at)\b(?:
 NONE = re.compile(r"\b(?:not|no|never|nothing|without|\w+n't|cannot|forgot|if|strings|emotionally|kein\w*|nicht|ohne|pas|sans|sin|nao|sem|senza|non)\b")
 OTHERS = re.compile(r"(?:\b(?:you|he|she|they|tu|vous|du|sie|voce)(?:'ve| have| had| also| just| hast| haben| has| avez)* |\b(?:your|his|her|their|dein\w*|ihr\w*|euer\w*|votre|ton|tu|su|seu|sua|tuo|suo) (?:\w+ )?|\bthank(?:s| you)(?: so much| a lot)? for (?:the |this )?|\b(?:i|we)(?:'ve| have)? (?:got|received|read|saw|opened|signed) (?:the )?)$")
 EARLIER = re.compile(r"\b(?:you sent|resend|(?:from|by) you|too (?:big|large)|yesterday|last|earlier|previous|gestern|hier|ayer|ontem|ieri)\b|https?:|www\.")
+# "I attached last month's sales report": the report is that old, not the mail it went with.
+PERIOD = re.compile(rf"^ (?:(?:is|are) )?(?:last (?:week|month|quarter|year)'s (?:\w+ ){{0,2}}{DOCUMENT.pattern}|(?:\w+ ){{0,3}}{DOCUMENT.pattern} for last (?:week|month|quarter|year)\b)")
 QUOTE = re.compile(r"(?m)^(?:on .{5,200}\bwrote ?:|am .{5,150}\bschrieb\b.{0,120}:|le .{5,150}\ba ecrit ?:|el .{5,150}\bescribio ?:|em .{5,150}\bescreveu ?:|il .{5,150}\bha scritto ?:|-{2,} ?(?:original message|forwarded message|ursprungliche nachricht|weitergeleitete nachricht|message d'origine|mensaje original|mensagem original|messaggio originale).*|_{10,}|(?:from|von|de|da): .+\n(?:sent|date|to|gesendet|datum|an|envoye|enviado|para|data|inviato|a): .+) *$")
 
 
@@ -246,7 +248,7 @@ def dates(letter, today):
                 ways = [(int(g["d"]), MONTH[g["m"]])]
             else:
                 x, z = int(g["a"]), int(g["b"])
-                if (x, z) in ((24, 7), (9, 5)) or g.get("s") == "." and not (g.get("e") or g["y"]):      # around the clock, nine to five; half past ten
+                if not g["y"] and ((x, z) in ((24, 7), (9, 5)) or g.get("s") == "." and not g.get("e")):      # around the clock, nine to five; half past ten
                     continue
                 ways = [(x, z), (z, x)] if g.get("s") == "/" else [(x, z)]
             seen.append((a, b))
@@ -255,6 +257,9 @@ def dates(letter, today):
             if year:
                 found = [datetime.date(year, mo, d) for d, mo in ways if d <= calendar.monthrange(year, mo)[1]]
                 real = found[0] if found and not any(x.weekday() == DAY[g["w"]] for x in found) else None
+                if not found and g.get("a") and len(g["y"]) == 4 and (g.get("s") != "." or x > 12):        # 04.24.2026 can have the month first
+                    at = min(m.start("y"), m.start("a")); quote = letter.cut(at, b)
+                    yield Slip("day", quote, at, say("The day {} does not exist.", quote), "?", 4)
             elif re.match(r" \d{3,4}\b", low[b:]):              # in the year 1307
                 continue
             else:                               # "in 2019 we met on Friday, 14 June"
@@ -437,7 +442,7 @@ def missing(letter):
     for m in ATTACHED.finditer(letter.low):
         a = max(letter.low.rfind(x, 0, m.start()) + len(x) if x in letter.low[:m.start()] else 0 for x in ("\n", ". ", "! ", "? "))
         front, back = letter.low[a:m.start()], re.split(r"\n|[.!?](?:\s|$)", letter.low[m.end():], maxsplit=1)[0]
-        if NONE.search(" ".join(front.split()[-6:])) or OTHERS.search(front) or EARLIER.search(front + m[0] + back) or m[0] == "attached" and not (SENT.search(front) or DOCUMENT.search(front + back)):
+        if NONE.search(" ".join(front.split()[-6:])) or OTHERS.search(front) or EARLIER.search(front + m[0] + PERIOD.sub("", back)) or m[0] == "attached" and not (SENT.search(front) or DOCUMENT.search(front + back)):
             continue
         return m.span()
 

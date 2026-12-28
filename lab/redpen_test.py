@@ -34,6 +34,12 @@ def plain():
     for name, m in [*GOOD.items(), *TRICKY.items()]:
         check(f"no mistake: {name}", lambda: seen(found(m)) == [] or seen(found(m)), 50)
     check("20 and 20", lambda: len(BAD) == 20 == len(GOOD))
+    for date in ("9/5/2025", "24/7/26", "9.5.2025", "2026-07-24"):
+        check(f"with a year it is a date: {date}", lambda: [s.note.split()[-1] for s in found(mail("Tuesday " + date))] == ["Friday"] and not found(mail("Friday " + date)))
+    for date in ("February 29, 2025", "29 February 2025", "2026-02-29", "31/04/2026", "04/31/2026", "29.02.2025"):
+        check(f"an impossible date: {date}", lambda: [s.say for s in found(mail("Friday, " + date))] == [f"The day {date} does not exist."])
+    for text in ("Thursday, February 29, 2024", "Thursday, 2024-02-29", "Thursday, 29/02/2024", "Thursday, 02/29/2024", "We answer Monday 24/7 and Tuesday 9/5.", "Friday 13.30.00 and Friday 04.24.2026."):
+        check(f"nothing wrong with it: {text}", lambda: not found(mail(text)))
     told, sheet, whole = [], redpen.Sheet, redpen.whole
     h = types.SimpleNamespace(private=lambda: None, addons={}, say=lambda t, **k: told.append(t), log=lambda *a, **k: None, s=types.SimpleNamespace(active=None), brain=lambda k: types.SimpleNamespace(ask=lambda q: dict(final='{"none":true}')))
     box = sheet.__new__(sheet); box.hwnd, box.to, box.cc, box.subject = 1, None, None, None
@@ -43,6 +49,10 @@ def plain():
         redpen.Redpen(h).serve({}, object())
     check("longer than the model gets: it says so", lambda: "only checked the spelling of the first part" in told[0] and told[1] == "I found no mistakes." or told)
     check("longer than the other checks get too", lambda: "only checked part of the text" in told[2] or told[2])
+    for text in ("I attached the invoice for last month.", "I have attached last week's invoice.", "Attached is last year's report.", "I attached last month's sales report.", "I have attached the signed contract for last quarter."):
+        check(f"last month is the file's: {text}", lambda: [s.kind for s in found(mail(text))] == ["file"] and not found(mail(text, files=["report.pdf"])))
+    for text in ("I attached the invoice last month.", "See the attached file in last week's email.", "I attached last week's invoice yesterday.", "I attached the invoice you asked for last week.", "I attached the report to last week's mail."):
+        check(f"attached to an earlier mail: {text}", lambda: not found(mail(text)))
     check("nothing but a quoted letter", lambda: "Click into the text" in told[3] or told[3])
     text = "Please bring teh blue folder."
     for reply in ("", "Sorry, I couldn't read it.", '{"quote":"teh","right":', '{"none":false}',

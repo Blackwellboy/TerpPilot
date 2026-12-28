@@ -974,6 +974,9 @@ def named_markdown():
         hit = ask('Find my Obsidian note named "Roadmap 42" in my Work vault.')
         assert r"Projects\Roadmap 42.md" in hit and "142" not in hit and "private text" not in hit
         assert ask("Search my Work vault for Roadmap 42.") == hit
+        for polite in ("Search in my Obsidian Work vault for Roadmap 42", "Can you search in my Obsidian Work vault for Roadmap 42?", "Hey Terp, could you search in my Obsidian Work vault for Roadmap 42, please?"):
+            assert across.file_note(polite), polite            # it is about a file, so it is not asked which open note is meant
+        assert not across.file_note("Can you use my shopping list from the Obsidian vault?")
         assert ask('Search my Work vault for "Roadmap 42".') == hit
         assert ask('Search my Work vault for Roadmap 42.md') == hit
         files.dirs[str(docs / "Work Vault")] = []
@@ -1102,11 +1105,12 @@ def refresh_vault():
             return Fake(st_file_attributes=flags, st_size=9, st_ctime=1, st_mtime=2)
         return Fake(name=name, stat=inspect, path=str(work / name), is_dir=lambda **kw: False, is_file=lambda **kw: True)
     saved = entry("Saved.txt")
-    rows, visits = [saved], []
+    sub = downloads / "Sub"
+    rows, sub_rows, visits = [saved], [], []
     def listing(path):
         visits.append(path)
-        assert path in (work, downloads)
-        return contextlib.nullcontext(rows if path == downloads else [entry("Budget.md")])
+        assert path in (work, downloads, sub)
+        return contextlib.nullcontext(rows if path == downloads else sub_rows if path == sub else [entry("Budget.md")])
     with patch.object(system, "k", Fake(GetDriveTypeW=lambda root: 3)), patch.object(os, "scandir", listing), \
             patch.object(os, "lstat", return_value=Fake(st_file_attributes=0)) as inspect, \
             patch.object(files, "fresh", side_effect=AssertionError), patch("builtins.open", side_effect=AssertionError):
@@ -1144,8 +1148,45 @@ def refresh_vault():
         assert "full path" in said(find) and files.dirty
         rows = [saved]
         assert find() == ["Budget.md"] and not files.dirty
+        # Creating a file in a subfolder updates that subfolder's mtime in its parent,
+        # and NTFS may flush that parent update only when the subfolder is scanned.
+        def folder(name, ctime=1, mtime=2):
+            return Fake(name=name, stat=lambda *, follow_symlinks: Fake(st_file_attributes=0x10, st_size=0, st_ctime=ctime, st_mtime=mtime), path=str(downloads / name), is_dir=lambda **kw: True, is_file=lambda **kw: False)
+        files.dirs[changed], files.dirs[str(sub)] = [("Sub", "folder", 0, 1, 2)], []
+        def flushed():
+            yield saved
+            files.dirty.add(changed)
+        sub_rows, rows = flushed(), [folder("Sub", 1, 9)]
+        files.dirty.add(str(sub))
+        assert find() == ["Budget.md"] and not files.dirty
+        files.dirty.add(changed)
+        rows = [folder("Sub", 8, 9)]            # a replaced folder keeps a different creation time
+        assert "full path" in said(find) and files.dirty
+        # The folder that lies deepest is looked at first, because that look changes the date of the one above it.
+        class TopFirst(set):
+            def __iter__(self): return iter(sorted(set.__iter__(self), key=len))
+        files.dirs[changed], files.dirs[str(sub)] = [("Sub", "folder", 0, 1, 2)], []
+        files.dirty, sub_rows, rows = TopFirst((changed, str(sub))), [saved], [folder("Sub", 1, 9)]
+        visits.clear()
+        assert find() == ["Budget.md"] and visits.index(sub) < visits.index(downloads), visits
     return True
 check("a small local file change refreshes a short vault name without following links or losing changes", refresh_vault)
+
+def watched_changes():
+    """Obsidian writes its own files in .obsidian all the time. Nothing in there is ever looked through, so it says nothing about the notes."""
+    import win32file
+    files = object.__new__(system.Files)
+    files.handles, files.dirty, files.blind, files.halt = [], set(), {}, False
+    told = iter(([(3, r"Work\.obsidian\workspace.json"), (3, r"Code\.git\refs\main"), (3, r"Work\Projects\Plan.md")], [(1, ".hidden.md"), (3, r"Work\.trash")], []))
+    def changes(*a):
+        got = next(told)
+        files.halt = not got
+        return got
+    with patch.object(win32file, "CreateFile", return_value=1), patch.object(win32file, "ReadDirectoryChangesW", changes):
+        files.watch(r"C:\Docs")
+    assert files.dirty == {r"C:\Docs\Work\Projects", r"C:\Docs", r"C:\Docs\Work", r"C:\Docs\*"}, files.dirty
+    return True
+check("a change in a folder that starts with a dot does not count, one beside it does", watched_changes)
 
 def folder_of(name):
     f = object.__new__(system.Files); f.places, f.dirs = {}, {}
@@ -1186,14 +1227,31 @@ def local_filenames():
             with patch.object(files, "markdown", return_value=["Roadmap 42.md"]) as lookup:
                 assert "Roadmap 42.md" in ask('Search my Work vault for "Roadmap 42"', "find")
                 lookup.assert_called_once_with("Roadmap 42", "Work")
+                for polite, want in (("Can you search my Work vault for Roadmap 42?", ("Roadmap 42", "Work")),
+                                     ("Hey Terp, search my Work vault for Roadmap 42, please.", ("Roadmap 42", "Work")),
+                                     ("Can you find my Obsidian note Roadmap 42 in Work?", ("Roadmap 42", "Work")),
+                                     ("Search my Work vault for v2.0", ("v2.0", "Work")),
+                                     ("Search my Work vault for v2.0.md", ("v2.0.md", "Work")),
+                                     ("Search my Work.2026 vault for Q1.2026", ("Q1.2026", "Work.2026"))):
+                    lookup.reset_mock()
+                    assert "Roadmap 42.md" in ask(polite, "find")
+                    lookup.assert_called_once_with(*want)
+                lookup.reset_mock()
                 app.found, app.every = ["previous"], ["previous"]
-                for request in ('Search my Obsidian vault for "Budget"', 'Search my vault for Budget',
-                                'Search my Work or Home vault for Budget', 'Search my Work vault for "../Budget"',
-                                'Search my Work vault for "Budget" via example.com', 'Search my Work vault for Budget on Bing'):
+                for request in ('Search my Obsidian vault for "Budget"', 'Can you search my Obsidian vault for "Budget"?',
+                                'Search my vault for Budget', 'Search my Work or Home vault for Budget',
+                                'Search my Work vault for "../Budget"', 'Search my Work vault for "Budget" via example.com',
+                                'Search my Work vault for Budget on Bing'):
                     assert "one local folder" in ask(request, "find")
                     assert not app.found and not app.every
+                for blocked in ("Do not. Search my Work vault for Roadmap 42",
+                                "If I call. Search my Work vault for Roadmap 42",
+                                'Type "Search my Work vault for Roadmap 42"',
+                                "Search my Work vault for Budget. Open Notepad.",
+                                "Search my Work vault for a..b"):
+                    assert system.named_note(blocked) is None
                 assert "off the web" in ask('Search my Work vault for "Budget" on Google')
-                lookup.assert_called_once()
+                lookup.assert_not_called()
             assert "off the web" in ask('Okay. Search my computer for "Budget 42.xlsx" on Google.')
             for request in ('Search my Documents folder for "Budget" on Google', 'Search for "Budget" in my Downloads folder on YouTube',
                             'Search my Obsidian vault for "Budget" on Google', 'Search my local files for "Budget" on Google'):
@@ -1380,5 +1438,81 @@ def kept_out(path):
     s = Fake(host=Fake(system=Fake(files=Fake(roots=[D]))))
     with instead((privacy, "names", Fake(all=lambda: [])), (papers, "os", Fake(path=ntpath))): return bool(papers.Papers.secret(s, D + path))
 check("  and a folder called after passwords is left alone there too, however deep", lambda: kept_out("Passwords\\old\\bank\\x.pdf") and not kept_out("Taxes\\old\\bank\\x.pdf"))
+def rename_blank():
+    d = Path(tempfile.mkdtemp(dir=HOME)); f = d / "report.pdf"; f.write_text("x")
+    s = mine(save=lambda: None); s.host.said = "rename report to something"
+    for bad in ("", ".", "..", ".pdf", "..pdf"):
+        s.found = [str(f)]
+        got = said(lambda: s.do_file(dict(n=1, how="rename", to=bad), None))
+        assert "cannot be a file name" in got and f.exists(), f"accepted {bad!r}: {got!r} {os.listdir(d)}"
+    return True
+def rename_reserved():
+    d = Path(tempfile.mkdtemp(dir=HOME)); f = d / "report.pdf"; f.write_text("x")
+    s = mine(save=lambda: None); s.host.said = "rename report to something"
+    for bad in ("con", "NUL", "com1", "lpt9", "con.2025", "con .pdf"):
+        s.found = [str(f)]
+        got = said(lambda: s.do_file(dict(n=1, how="rename", to=bad), None))
+        assert "cannot be a file name" in got and f.exists(), f"single accepted {bad!r}: {got!r}"
+    for bad in ("con", "NUL", "con.2025", "lpt1.log", "aux .2026"):
+        got = said(lambda: tidy.names([str(f)], swap=("report", bad)))
+        assert "cannot be a file name" in got, f"tidy.names swap accepted {bad!r}: {got!r}"
+    for bad in ("con.{n}", "con.2025"):
+        got = said(lambda: tidy.names([str(f)], bad))
+        assert "cannot be a file name" in got, f"tidy.names pattern accepted {bad!r}: {got!r}"
+    assert tidy.names([str(f)], swap=("report", "console")) and tidy.names([str(f)], swap=("report", "com10"))
+    return True
+def rename_folder_dot():
+    d = Path(tempfile.mkdtemp(dir=HOME)); folder = d / "Draft"; folder.mkdir(); (folder / "a.txt").write_text("a")
+    s = mine(save=lambda: None); s.found, s.host.said = [str(folder)], "rename draft to v2"
+    s.do_file(dict(n=1, how="rename", to="v2."), None)
+    assert os.path.basename(s.found[0]) == "v2" and (d / "v2").is_dir(), f"folder trailing dot: {s.found}"
+    assert not s.returned(s.kept["done"][-1])[0] and folder.is_dir(), f"folder undo failed: {os.listdir(d)}"
+    return True
+def rename_asks():
+    d = Path(tempfile.mkdtemp(dir=HOME)); f = d / "report.pdf"; f.write_text("x"); folder = d / "Draft"; folder.mkdir()
+    s = mine(save=lambda: None)
+    s.host.approve = lambda what, item="": (s.host.asked.append(what), False)[1]
+    for path, order, target, must_ask in (
+        (f, "rename report to plan a", "plan_b", True),
+        (f, "rename report to plan", "plans", True),
+        (f, "rename report to plan", "planet", True),
+        (f, "rename report to a", "b", True),
+        (folder, "rename draft to v2.0", "v2.1", True),
+        (f, "rename report to plan a", "plan_a", False),
+        (f, "rename report to plan", "plan", False),
+        (f, "rename report to draft two", "draft 2", False),
+        (folder, "rename draft to v2.0", "v2.0", False),
+    ):
+        s.found, s.host.said, s.host.asked = [str(path)], order, []
+        got = said(lambda: s.do_file(dict(n=1, how="rename", to=target), None))
+        assert bool(s.host.asked) == must_ask, f"order={order!r} target={target!r} asked={s.host.asked} got={got}"
+        if not must_ask:
+            assert not s.returned(s.kept["done"][-1])[0], f"undo failed for {target!r}"
+        assert path.exists(), f"{path.name} missing after {target!r}"
+    return True
+def rename_asks_after_earlier_talk():
+    """The running program keeps his earlier requests behind the current one. A name from one of those is not what he says now."""
+    d = Path(tempfile.mkdtemp(dir=HOME)); f = d / "report.pdf"; f.write_text("x")
+    s = mine(save=lambda: None)
+    s.host.approve = lambda what, item="": (s.host.asked.append(what), False)[1]
+    for before, order, target, must_ask in (
+        ("Rename the draft to plan b", "Rename the report to plan a", "plan b", True),
+        ("Open a new tab", "Rename the report to plan b", "plan a", True),
+        ("Set a timer for 3 minutes", "Rename the report to version 2", "version 3", True),
+        ("Rename the draft to plan b", "Rename the report to plan a", "plan a", False),
+        ("Set a timer for 3 minutes", "Rename the report to version 2", "version 2", False),
+    ):
+        s.found, s.host.order, s.host.said, s.host.asked = [str(f)], order, f"{order} user: {order} user: {before}", []
+        got = said(lambda: s.do_file(dict(n=1, how="rename", to=target), None))
+        assert bool(s.host.asked) == must_ask, f"before={before!r} order={order!r} target={target!r} asked={s.host.asked} got={got}"
+        if not must_ask:
+            assert not s.returned(s.kept["done"][-1])[0], f"undo failed for {target!r}"
+        assert f.exists(), f"{f.name} missing after {target!r}"
+    return True
+check("single-file rename refuses empty and dot-only names", rename_blank)
+check("single-file and batch rename refuse Windows device names", rename_reserved)
+check("folder rename strips trailing dots to match Windows and undo", rename_folder_dot)
+check("rename confirmation catches short, prefix and dotted-folder differences", rename_asks)
+check("a name from an earlier request is not the one he says now", rename_asks_after_earlier_talk)
 
 print(f"{sum(good)}/{len(good)}"); shutil.rmtree(HOME, True); sys.stdout.flush(); os._exit(0 if all(good) else 1)

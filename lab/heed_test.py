@@ -74,6 +74,13 @@ WRONG = [("Move Tom to photography.", ["Tom", ("Course", "Pottery"), ("Course", 
          ("Delete Lena Fischer.", ["Tom", SAVE], '"Lena Fischer", but the row "Tom Becker'), ("Tom wants a vegetarian lunch.", ["Tom", "Vegetarian lunch", "Parking space", SAVE], '"Parking space" was ticked'),
          ("Tom's coming on Monday with three.", ["Tom", ("Seats", "5"), "Monday", SAVE], 'says 3, but "5"')]        # the window shows the 5 by then, because the model put it there
 for goal, steps, has in WRONG: why = job(goal, *steps); check(f"wrong: {goal}", has in why and "|" not in why, why or "quiet")
+why = job("Book thirty seats, thirty seats please.", ("Seats", "3"), SAVE); check("three is only a part of thirty", 'says 30, but "3"' in why, why)
+why = job("Book three seats.", ("Seats", "3"), ("Seats", "5"), SAVE); check("what stands there last counts", 'says 3, but "5"' in why, why)
+why = job("Book three seats.", ("Seats", "5"), ("Seats", "3"), SAVE); check("the number was put right", not why, why)
+why = job("Book three seats.", ("Seats", "3"), ("Comment", "3"), ("Comment", ""), ("Name", "Tom 77"), SAVE); check("cleared in one box, it still stands in the other", not why, why)
+for course in ("O\u2019Malley", "Four Seasons"):
+    w = Form(courses=[course, "Drawing"]); why = job(f"Choose {course}.", ("Course", "Drawing"), SAVE, window=w); check(f"a name that starts like {course}", f'says "{course}"' in why, why)
+    w = Form(courses=["Drawing", course]); why = job(f"Choose {course}.", ("Course", course), SAVE, window=w); check(f"{course} is right", not why, why)
 # ---- quiet when it is right ---------
 RIGHT = [(MON, ["Tom", "Monday", "Parking space", SAVE]), ("Tom comes the day after Tuesday.", ["Tom", "Friday", "Wednesday", SAVE]), ("Tom can't come on Monday any more, take the last day.", ["Tom", "Friday", SAVE]), ("Tom wants the same course as Lena.", ["Tom", ("Course", "Watercolour"), SAVE]),
          ("Tom möchte jetzt am Montag kommen und braucht einen Parkplatz.", ["Tom", "Monday", "Parking space", SAVE]), ("Tom viene el lunes con tres personas.", ["Tom", "Monday", ("Seats", "3"), SAVE]), ("Tom kommt mit drei Leuten.", ["Tom", ("Seats", "4"), SAVE]),
@@ -83,9 +90,27 @@ RIGHT = [(MON, ["Tom", "Monday", "Parking space", SAVE]), ("Tom comes the day af
          ("Ada takes three seats and Tom comes on Monday.", ["Ada", ("Seats", "3"), "Vegetarian lunch", "Vegetarian lunch", SAVE, "Tom", "Monday", SAVE]), ("Not on Wednesday but on Friday, please.", ["Tom", "Friday", SAVE]),
          ("Tom's coming on Monday now.", ["Tom", ("Seats", "1"), "Monday", SAVE]), ("Put Tom in the course where they make cups.", ["Tom", ("Course", "Bookbinding"), ("Course", "Pottery"), SAVE]), ("Tom may come on Friday.", ["Tom", "Friday", SAVE]),
          ("Make it the cheapest course for Tom.", ["Tom", ("Course", "Bookbinding"), SAVE]), ("Tom's number of seats is two, he said, and his lunch is without meat.", ["Tom", ("Seats", "2"), "Vegetarian lunch", SAVE]), ("Tom kommt mit drei Leuten, Telefon 4471.", ["Tom", ("Seats", "3"), SAVE]), ("Two seats for Tom and one for his wife.", ["Tom", ("Seats", "3"), SAVE]), ("Do that.", ["Tom", "Friday", SAVE]),
+         ("The price for Tom is four eighty.", ["Tom", ("Comment", "4.80"), SAVE]), ("The price for Tom is four eighty now.", ["Tom", ("Comment", "4,8"), SAVE]), ("Tom was born in 1995, put that in the comment.", ["Tom", ("Comment", "95"), SAVE]), ("The price for Tom is 1.5 million now.", ["Tom", ("Comment", "1500000"), SAVE]),
+         ("The room for Tom is four eighty.", ["Tom", ("Comment", "480"), SAVE]), ("Tom's phone is 0171 4470.", ["Tom", ("Comment", "01714470"), SAVE]), ("Put in the code 482 for Tom.", [("Name", "4"), ("Seats", "8"), ("Comment", "2"), SAVE]),
          ("Move it to three.", ["Tom", ("Comment", "15:00"), SAVE]), ("Move it to 5pm.", ["Tom", ("Comment", "18:00"), SAVE]), ("Tom wants the 4K course.", ["Tom", ("Comment", "3840"), SAVE]), ("Me, Tom and the baby at eight.", ["Tom", ("Seats", "3"), SAVE]),
          ("Monday is too early for Tom.", ["Tom", "Friday", SAVE]), ("Tell my sister that Tom is coming.", ["Ada", ("Comment", "Tom is coming"), SAVE])]
 for goal, steps in RIGHT: why = job(goal, *steps); check(f"right: {goal}", not why, why)
+
+
+def boxes(*names, options=()):
+    """A form of nothing but these boxes. options: they are lists, with these in them."""
+    w = Form(people={}, days=[]); w.real = dict(enumerate([*(dict(role="ComboBox" if options else "Edit", label=x, value="") for x in names), dict(role="Button", label=SAVE)])); w.options = {i: options for i in range(len(names)) if options}; return w.read()
+
+
+# The same number in another unit, a year in two digits, a code in single boxes: right as well
+for goal, *steps in (("The parcel is 2000 grams.", ("Weight (kg)", "2")), ("The bottle has 500 ml.", ("Litres", "0.5")), ("Set the opacity to 50%.", ("Opacity", "0.5")), ("The budget is 500,000.", ("Budget", "500k")), ("Use the 500,000 budget.", ("Budget in thousands", "500")),
+                     ("The card expires in February 2027.", ("Month", "02"), ("Year", "27")), ("The card expires in March 2027.", ("Month", "03"), ("Year", "27")), ("The card expires in March 2027.", ("Expiry", "03/27")),
+                     ("The code is 42.", ("Digit 1", "4"), ("Digit 2", "2")), ("The code is 48 21.", ("Digit 1", "4"), ("Digit 2", "8"), ("Digit 3", "2"), ("Digit 4", "1")), ("Use the 4821 PIN.", ("PIN 4", "1"), ("PIN 3", "2"), ("PIN 2", "8"), ("PIN 1", "4")),
+                     ("Set up thirty seats in ten rows.", ("Seats per row", "3"), ("Rows", "10")), ("Move it to three.", ("Hour", "3"), ("Hour", "15")), ("He is five feet tall.", ("Height (cm)", "5"), ("Height (cm)", "152"))):
+    why = job(goal, *steps, SAVE, window=boxes(*dict.fromkeys(x for x, _ in steps))); check(f"right: {goal} {steps}", not why, why)
+why = job("The table for my family is at ten.", ("People", "Four"), SAVE, window=boxes("People", options=["Two", "Four", "Ten"])); check("ten o'clock is not ten people", not why, why)
+for goal, name, value, has in (("Book thirty seats.", "Seats", "300", 'says 30, but "300"'), ("Order 150 chairs, please, and one table.", "Chairs", "50", 'says 150, but "50"'), ("It is for twenty people.", "Number of people", "2", 'says 20, but "2"')):
+    why = job(goal, (name, value), SAVE, window=boxes(name)); check(f"wrong: {goal} {value}", has in why, why or "quiet")
 why = job("My mum in Graz is ill, get me a ticket from Linz.", ("Course", "Linz"), SAVE, window=Form(courses=["Graz", "Linz", "Vienna"])); check("\"from\" can also be a place to start", not why, why)
 for said in ("Fill it in for Tom.", "Fill in the form for Tom.", "Please fill out this sign-up form for Tom", "fill the rest in for Tom", "Complete the form for Tom."): why = job(said, "Tom", ("Seats", "2"), "Parking space", SAVE); check(f"the whole form is his wish: {said}", not why, why)
 for said in ("Fill in the name for Tom.", "Fill it with lunch for Tom?", "Tom needs a parking space."): why = job(said, "Tom", ("Seats", "2"), ("Name", "Tom"), "Vegetarian lunch", "Parking space", SAVE); check(f"one field is: {said}", '"Seats" was changed' in why, why)

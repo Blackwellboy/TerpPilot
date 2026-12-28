@@ -409,6 +409,32 @@ def sentences(text):
     return out
 
 
+ALOUD = re.compile(r"read (?:me |out |out loud |aloud )?(?:this|the)(?: whole| entire| full)? (?:article|(?:web ?)?page|story|blog post)"
+                   r"(?: (?:to me|out loud|aloud|out|for me|please|for now|right now|now|real quick|quickly|thanks|thank you|terp ?pilot|terp|mate|if you (?:can|could)|(?:can|could|will|would) you))*")
+OTHER_PLACE = re.compile(r"\b(?:(?:in|on|from) (?:(?:the|my|that|another|a) (?:[\w'-]+ ){0,2}?(?:tab|window|browser|screen|monitor)|(?:google )?(?:chrome|edge|firefox|brave|vivaldi|opera))|(?:in|on) that (?:page|screen|site|website))\b")
+
+
+def across(rows):
+    """The same rows without what only two of them give away together: "Your code is:" and the code below it, or a key that goes on in the next line."""
+    rows = list(rows)
+    for n in range(len(rows) - 1):
+        for gap in "", " ":
+            start, cut = rows[n].rfind(" ", 0, max(0, len(rows[n]) - 200)) + 1, rows[n + 1].find(" ", 200)
+            a, b, rest = rows[n][start:], rows[n + 1][:cut] if cut > 0 else rows[n + 1], rows[n + 1][cut:] if cut > 0 else ""
+            if not b or not privacy.HINT.search(a[-80:]):       # as quick as it can be: most rows end here
+                break
+            if not gap and not re.search(r"[A-Za-z_][\w.~+/=-]*$", a):      # two numbers in two rows are two numbers
+                continue
+            # A sentence that goes on is no secret. "Postcode" above a table of numbers is not either, but a code that stands alone is, and so is what follows a colon
+            look = privacy.scrub if not a.strip("0123456789 -") or " " not in b or re.search(r"(?:[:=]|\b(?:is|ist|est|es|è|é))$", a) else privacy.sure
+            whole, alone = look(a + gap + b), look(a)
+            if whole == alone + gap + look(b) or alone.endswith(privacy.GONE) and (gap or " " in b):
+                continue
+            at = max(0, whole.find(privacy.GONE, max(0, len(os.path.commonprefix((whole, alone + gap + look(b)))) - len(privacy.GONE))))
+            rows[n], rows[n + 1] = (rows[n][:start] + whole[:at]).rstrip() or privacy.GONE, whole[at:] + rest
+    return rows
+
+
 def article(text):
     """What a person would read out of a page's text: (is it a heading, words), without menus, buttons and lists of links."""
     rows = [re.sub(r"\[(?:\d+|edit|citation needed)\]|\ufffc", "", " ".join(x.split())).strip() for x in re.split(r"[\r\n]+", text)]
@@ -739,7 +765,8 @@ More: jump in the video, read on or from a part.'''
     def about(self, step, window):
         self.video(window)
         plain = SHORT.search(str(step.get("ask") or "short version"))
-        return self.ask(f"The video is called {json.dumps(re.sub(r' - YouTube.*$', '', window.title), ensure_ascii=False)}.\n"
+        title = privacy.sure(" ".join(re.sub(r" - YouTube.*$", "", window.title).split()))
+        return self.ask(f"The video is called {json.dumps(title, ensure_ascii=False)}.\n"
                         f"The user is watching it and wants: {json.dumps(str(step.get('ask') or 'the short version'), ensure_ascii=False)}\nIn his own words: {json.dumps(self.host.said[:400], ensure_ascii=False)}\n"
                         "Write what a friend who saw it would say out loud: the point first, then what matters, with the real numbers and names. No list, no times unless he asked where, "
                         "no \"this video\". The short version is three or four short sentences; a question gets one or two. If the transcript does not say it, say that.", self.script(window), bool if plain else None)
@@ -834,11 +861,20 @@ More: jump in the video, read on or from a part.'''
         if not window.doc:
             raise Trouble("there is no page to read out here")
         size = lambda blocks: sum(len(t) for head, t in blocks if not head)
-        best = article(whole(window.doc))
-        best = next((x for x in map(article, main(window.doc)) if size(x) > .35 * size(best)), best)        # what the page itself calls the article, if it holds enough of it
+        # A password, a key or a code is not said out loud, as in marked text: in a call the voice would take it off this PC. Before it is cut up, because a key can have many lines,
+        # and with one space where there are several, because that is how it is read out and what the rules look for
+        def text(x):
+            bits = re.split(r"( ?[\r\n\ufffc][\s\ufffc]*)", re.sub(r"[^\S\r\n]+", " ", x))       # a picture in a line cuts it in two as well
+            bits[::2] = across(bits[::2])
+            return article(privacy.scrub("".join(bits)))
+
+        best = text(whole(window.doc))
+        best = next((x for x in map(text, main(window.doc)) if size(x) > .35 * size(best)), best)        # what the page itself calls the article, if it holds enough of it
         if size(best) < 200:
             raise Trouble("there is no article on this page to read out")
-        title = re.sub(r"\s+[-|–—]\s+[^-|–—]{2,40}$", "", words.site(window.title))
+        title = " ".join(re.sub(r"\s+[-|–—]\s+[^-|–—]{2,40}$", "", words.site(window.title)).split())
+        title, *said = map(privacy.scrub, across([title, *(t for _, t in best)]))       # and once more as it will be said: article() takes out the likes of "[12]"
+        best = [(head, t) for (head, _), t in zip(best, said)]
         book = Book(title, window.url, best if best[0][0] and best[0][1].casefold() in title.casefold() else [(True, title)] + best)
         book.hwnd = window.at["window_id"]
         return book
@@ -1025,9 +1061,10 @@ More: jump in the video, read on or from a part.'''
                 key.add(n)
                 inside = not re.search(r"(?i)-----END\b", row)
         book.keys = key
-        if at in key or end is not None and (key & set(range(at, end)) or privacy.secret(" ".join(book.rows[at:end]))):
+        rows = across(book.rows)
+        if at in key or end is not None and (key & set(range(at, end)) or rows[at:end] != book.rows[at:end] or privacy.secret(" ".join(rows[at:end]))):
             raise Trouble(HIDDEN)
-        book.rows = [privacy.GONE * (n - 1 not in key) if n in key else privacy.scrub(x) for n, x in enumerate(book.rows)]
+        book.rows = [privacy.GONE * (n - 1 not in key) if n in key else privacy.scrub(x) for n, x in enumerate(rows)]
         return book, at, end
 
     def part(self, source, way, window, going):
@@ -1048,7 +1085,7 @@ More: jump in the video, read on or from a part.'''
         blocks, n, letters = readalong.around(before, after, rows, sure[0])
         if not blocks:
             raise Trouble("there is no text to read out here")
-        book = Book(re.sub(r" - (?:Google Chrome|Microsoft\W+Edge|Brave)$", "", window.title), getattr(window, "url", ""), blocks)
+        book = Book(privacy.scrub(" ".join(re.sub(r" - (?:Google Chrome|Microsoft\W+Edge|Brave)$", "", window.title).split())), getattr(window, "url", ""), blocks)
         book.hwnd, book.piecemeal = window.at["window_id"], True
         this, last = readalong.sentence(book, n, letters)
         if source == "here":
@@ -1198,13 +1235,25 @@ More: jump in the video, read on or from a part.'''
         u.GetWindowTextW(w.HWND(window.at["window_id"]), name, 300)
         return TUBE.search(name.value) is not None
 
+    def wish(self, text):
+        """His own words for this step, also what stood before them ("In the News tab."), and whether another step follows."""
+        goal, asked = reflex.smooth(getattr(self.host, "goal", "") or ""), getattr(self.host, "asked", "") or text
+        flat = lambda x: " ".join(words.clean(x))
+        if flat(asked) not in flat(goal):       # an older wish
+            return asked, False
+        steps = reflex.parts(goal)
+        return asked if steps and flat(asked) == flat(steps[-1]) else goal, any(flat(asked) == flat(p) for p in steps[:-1])
+
+    def elsewhere(self, text):
+        return bool(OTHER_PLACE.search(" ".join(words.clean(self.wish(text)[0]))))
+
     def quick(self, text, window):
         go, hit = lambda act, **more: dict(do="listen", act=act, **more), None
         if re.fullmatch(r"what(?:'d| did) (?:he|she|they|the guy|that guy)(?: just)? say(?: just(?: now)?| there| right(?: now)?| again)?|what was that(?: he| she| they)(?: just)? said", text):
             return go("just", seconds=20, last=True) if self.ring.loud and time.monotonic() - self.ring.loud < 25 else None
         there, since = window is not None, time.monotonic() - self.book.when if self.book and self.book.when else 1e9
         if hit := readalong.asks(text, self.reading, since, there):
-            return hit
+            return None if hit.get("act") == "read" and self.elsewhere(text) else hit
         if (hit := readalong.voice(text, self.reading)) and not getattr(getattr(self.host.s, "terppilot", None), "guest", None):
             return go("voice", aloud=True, **hit)
         if self.book and (self.reading or self.book.at and since < readalong.LONG) and readalong.ON.fullmatch(text) and self.goes_first(text, window):
@@ -1218,10 +1267,13 @@ More: jump in the video, read on or from a part.'''
         if self.book and (self.reading or not self.tube(window)):
             hit = re.fullmatch(r"(?:skip|jump|go)(?: ahead| forward| back| down)? to the (?:part|section|bit) (?:about|on|where (?:it|he|she|they) (?:talks?|says?) (?:about )?)(.{3,60})", text)
             if hit:
-                return go("read", to=hit[1].strip())
-        if window is not None and hasattr(window, "tap") and re.fullmatch(r"read (?:me |out )?(?:this|the)(?: whole| entire| full)? (?:article|page|story|blog post)(?: (?:to me|out loud|aloud|out|for me))*", text):
+                return None if not self.reading and self.elsewhere(text) else go("read", to=hit[1].strip())
+        if window is not None and hasattr(window, "tap") and ALOUD.fullmatch(text):
+            whole, more = self.wish(text)
+            if more or not ALOUD.fullmatch(reflex.START.sub("", " ".join(words.clean(reflex.ADDED.sub("", whole))))):
+                return None                     # "read this page and tell me the main point": the brain needs the whole request. "Read the page in the News tab": plain() leaves the place out, so his own words have to be nothing more than this
             return go("read")
-        if not re.search(r"\b(?:video|part|bit|point|where|when)\b", text) or not self.tube(window):
+        if not re.search(r"\b(?:video|part|bit|point|where|when)\b", text) or not self.tube(window) or self.elsewhere(text):
             return None
         if re.fullmatch(r"(?:give me |what's |tell me )?(?:the |a )?(?:short|quick|tldr)(?: version| summary)?(?: of| for| on)? (?:this|the) video|(?:summari[sz]e|sum up|tldr) (?:this|the) video(?: for me)?", text) and words.wants_words(text):      # else its answer would only be shown, not said
             return go("video", ask="the short version")

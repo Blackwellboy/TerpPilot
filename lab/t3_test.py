@@ -953,6 +953,13 @@ def connection():
     a.new("Call the bank about 12", cwd="p1"); args = W.calls[-1][0]; check("without a title T3 Code finds one, and nothing of the text stands on the command line", args == ["thread", "start", "p1", "-", "--title", "New thread", "--generate-title"], args); W.threads.pop()
     W.old = True; a.new("Hello", cwd="p1"); W.old = False; check("an older T3 Code that cannot do that", W.calls[-1][0] == ["thread", "start", "p1", "-", "--title", "New thread"], W.calls[-1]); W.threads.pop()
     for want, there in (("Opus", "opus[1m]"), ("Claude", "opus[1m]"), ("codex", "gpt-6.3"), ("GPT 6.3", "gpt-6.3"), ("gpt 6", "gpt-6.3")): a.new("Hello", title="x", cwd="p1", model=want); check(f"with {want}", W.calls[-1][0][-1] == there, W.calls[-1]); W.threads.pop()
+    W.threads.append(thread("small", "Short notes", 0, modelSelection=dict(instanceId="codex", model="gpt-6.3-mini"))); a.list()
+    for want, there in (("GPT 6.3", "gpt-6.3"), ("GPT 6.3 mini", "gpt-6.3-mini"), ("Codex", "gpt-6.3-mini")):
+        a.new("Hello", cwd="p1", model=want); check(f"the exact model if he named it: {want}", W.calls[-1][0][-1] == there, W.calls[-1][0]); W.threads.pop()
+    W.threads.pop()
+    pick = lambda want, *used: a._model("p1", want, dict(threads=[thread(f"m{i}", "x", 10 * i, modelSelection=dict(instanceId=by, model=model)) for i, (by, model) in enumerate(used)]), {}, None)[1::2]
+    for used, there in (((("work", "gpt-6.3-mini"), ("codex", "gpt-6.3"), ("work", "gpt-6.3")), ("work", "gpt-6.3")), ((("work", "gpt-6.3-mini"), ("codex", "gpt-6.3")), ("work", "gpt-6.3-mini"))):
+        check("two providers: it stays with the one he used last", pick("GPT 6.3", *used) == there, pick("GPT 6.3", *used))
     n = len(W.calls)
     for want in ("gemini", "gpt 3.6", "gpt 6.31", "gpt 3"): check(f"{want}, which he never used there: he is told, and nothing starts", "Pick it once in T3 Code" in says(lambda: a.new("Hello", title="x", cwd="p1", model=want)) and len(W.calls) == n)
     check("a folder that is no project", "no project" in says(lambda: a.new("Hello", cwd=str(HOME))))
@@ -1033,6 +1040,14 @@ def there():
     s("which threads in t3 code are waiting"); goes("go there", "mcp:d4"); s("which threads in t3 code are working"); goes("take me there please", "b2"); s("which threads in t3 code are waiting for me"); goes("open that thread", "mcp:d4")
     check("is it done yet: how that one stands", "waits for you" in s("is it done yet"), s("is it done yet")); check("one by its name", "Price list in T3 Code is done, since " in s("is the price list thread done yet"), s("is the price list thread done yet"))
     check("one that did nothing for a day", "Old login idea in T3 Code is not working. The last of it was" in s("what is the old login thread doing"), s("what is the old login thread doing")); check("one that works", "Fix Firefox menu in T3 Code is working" in s("hows the firefox thread going"), s("hows the firefox thread going"))
+    g.at = "c3"; said = s("is this thread done yet"); check("just this thread, even when others are working", "Price list in T3 Code is done" in said and "Firefox" not in said, said)
+    g.at = "a1"; said = s("is it done yet"); check("just that one after he went elsewhere", "Price list in T3 Code is done" in said and "Firefox" not in said, said)
+    h.terppilot = SimpleNamespace(window=g); g.at = "c3"; said = s("what is this thread in t3 code doing"); check("this thread with the app named", "Price list in T3 Code is done" in said and "Firefox" not in said, said)
+    g.at = "a1"; said = s("what is that thread in t3 code doing"); check("that thread with the app named", "Price list in T3 Code is done" in said and "Firefox" not in said, said)
+    said = s("what is t3 code doing"); check("the app alone is still all of them", "Firefox" in said and "Nightly report" in said, said)
+    g.at = ""; said = says(lambda: s("what is this thread in t3 code doing")); check("on the page of a new thread he is told that none is open", "cannot see which thread is open" in said and "Firefox" not in said, said); g.at = "a1"
+    a.meant = None, 0.0; a.last.pop("t3", None); said = says(lambda: s("what is that thread in t3 code doing")); check("none was spoken of: he is asked which one", "which thread do you mean" in said and "Firefox" not in said, said)
+    W.threads.append(thread("w1", "Plan this session", 90)); a.look(); said = s("hows the plan this session thread going"); check("one with \"this\" in its name goes by its name", "Plan this session in T3 Code is" in said, said); W.threads.pop(); a.look(); s("is the price list thread done yet")
     a.meant = a.meant[0], time.time() - 200; check("minutes later it can be anything", quick(a, "go there", g) is None and quick(a, "is it done yet", g) is None); a.about_these([1, 2]); check("two were named: neither", quick(a, "go there", g) is None)
     for text in ("is the banana thread done yet", "is the download done yet", "is it raining", "what is the thread doing"): check(f'"{text}" is not for here', quick(a, text, g) is None, quick(a, text, g))
     a.known = [x for x in a.known if x["app"] != "t3"]; other = SimpleNamespace(app="olk.exe", url="", text="")
@@ -1043,6 +1058,13 @@ def there():
 def stands():
     W.talk["mcp:d4"] = [("user_message", "Send the report"), ("approval_request", None)]; a, h, g, *_ = made(); s = lambda text: a.serve(quick(a, text, g), g)
     check("which threads are working, in T3 Code", s("which threads in t3 code are working") == "One is working in T3 Code: Fix Firefox menu.", s("which threads in t3 code are working"))
+    for at, how, omit in (("b2", "working", "Firefox"), ("mcp:d4", "waiting", "Nightly report"), ("c3", "done", "Price list")):
+        g.at = at; said = s(f"which other threads in t3 code are {how}"); check(f"other threads that are {how}: leave out this one", "None" in said and omit not in said, said)
+    g.at = "a1"; check("the one working is elsewhere", "Firefox" in s("which other threads in t3 code are working"))
+    g.at = ""; said = s("which other threads in t3 code are working"); check("on the page of a new thread none is open, and none is left out", "Firefox" in said, said)
+    g.read = lambda: SimpleNamespace(url=""); said = says(lambda: s("which other threads in t3 code are working")); check("nobody can tell which one is open: he is told", "cannot see which thread is open" in said, said); del g.read
+    g.at = "b2"; codex = a.hub.apps["codex"].rows; codex.append(("b2", "Same number", WORKING, 0, "")); said = s("which other agents are working"); check("one with the same id in another app stays", "Same number" in said and "Firefox" not in said, said); codex.pop()
+    real, a.overview = a.overview, lambda *x, **k: (real(*x, **k)[0], ["I could only check some sessions in T3 Code"]); said = s("which other threads in t3 code are working"); check("a short list never says that there is none", said == "I could only check some sessions in T3 Code.", said); a.overview = real
     check("which threads are done", "Price list in T3 Code" in s("which threads are done") and "Research" in s("which threads are done"), s("which threads are done"))
     check("who waits: with what it wants", "Nightly report in T3 Code: It wants your OK for a step there." in s("who's waiting for me"), s("who's waiting for me"))
     check("how are my threads: in one sentence", "waiting for you" in s("what are my threads doing"), s("what are my threads doing"))
@@ -1349,6 +1371,72 @@ def full_names():
         for t, title in zip(W.threads, was): t["title"] = title
 
 
+def by_project():
+    was = W.threads
+    W.threads = [thread("a1", "Login page", 40), thread("b2", "Login page", 10, "p2"), thread("c3", "Price list", 60, "p2")]
+    W.projects.append(dict(id="p7", title="Codex tools", workspaceRoot=W.projects[0]["workspaceRoot"]))
+    try:
+        name = "the login page thread in weather notes"
+        a, h, g, _, shown = made(at="c3")
+        def find(to, **more):
+            return says(lambda: a.find(to, window=g, **more)["id"])
+        for reply in (name, "the one in weather notes", "weather notes", "the weather notes one", "Weather-Notes", "the one in lamp shop"):
+            question = find("the login page thread")
+            got = find(reply)
+            check(f"Which one? {reply}", "Which one" in question and got == ("a1" if "lamp" in reply else "b2"), (question, got))
+        check("a project alone without a question is no title", "Trouble" in find("weather notes"))
+        for reply in ("weather notes", "the one in lamp shop", "the weather notes one", "the login page thread in lamp shop"):
+            question = says(lambda: a.serve(quick(a, "open the login page thread", g), g))
+            step = quick(a, reply, g)
+            shown.clear()
+            check(f"open after the answer {reply}", "Which one" in question and step and says(lambda: a.serve(step, g)) is None
+                  and shown == (["a1"] if "lamp" in reply else ["b2"]), (question, step, shown))
+        find("the login page thread")
+        W.threads[1]["id"] = "replacement"
+        a.hub["t3"]._last = 0.0, None
+        check("the one offered is gone", "Which" in find("weather notes"))
+        W.threads[1]["id"] = "b2"
+        a, h, g, _, shown = made(at="c3")
+        step = quick(a, "open " + name, g)
+        check("open by title and project at once", step and says(lambda: a.serve(step, g)) is None and shown == ["b2"], (step, shown))
+        step = quick(a, "is " + name + " done yet", g)
+        check("ask for the state by title and project", step and step["act"] == "doing" and find(step["name"], only=["t3"]) == "b2", step)
+        a.read = lambda r: r["id"]
+        check("read the one in that project", says(lambda: a.serve(dict(act="read", to=name), g)) == "b2")
+        a, h, g, *_ = made("tell " + name + " to run the tests", at="c3")
+        sent = lambda: [c[0][2] for c in W.calls if c[0][:2] == ["thread", "send"]]
+        before = sent()
+        send = lambda: a.serve(dict(act="send", to=name, text="Run the tests"), g)
+        says(send)
+        check("he sees it before it goes out", h.asked and sent() == before, h.asked)
+        h.yes = True
+        says(send)
+        check("after yes it goes to that project", sent() == before + ["b2"], sent()[len(before):])
+        check("no project of that name", "Which one" in find("the login page thread in winter notes"))
+        W.threads.append(thread("d4", "Login page", 20, "p2"))
+        a, *_ = made()
+        check("two in that project", "Which one" in find(name, reach=True))
+        find("the login page thread")
+        check("the short answer still fits two", "Which one" in find("weather notes"))
+        W.threads[-1] = thread("d4", "Login page in weather notes", 20)
+        a, *_ = made()
+        for to in ("the login page in weather notes thread", name):
+            check(f"the whole title wins: {to}", (got := find(to, reach=True)) == "d4", got)
+        W.threads[-1] = thread("d4", "Login page", 20, "p7")
+        a, *_ = made()
+        check("an app's name in a project", (got := find("the login page thread in codex tools", reach=True)) == "d4", got)
+        find("the login page thread")
+        check("the same in a short answer", (got := find("codex tools")) == "d4", got)
+        W.projects[-1]["title"] = "Codex"
+        a, *_ = made()
+        find("the login page thread")
+        check("the whole project name is an app's name", (got := find("the one in codex")) == "d4", got)
+        check("the project named beside T3 Code", (got := find("the login page thread in codex in T3 Code")) == "d4", got)
+    finally:
+        W.threads = was
+        W.projects.pop()
+
+
 def last_hour():
     """"Read the last hour and give me a summary": of the thread that is open, and what he missed is everywhere."""
     a, h, g, *_ = made(at="c3"); mind = []; h.live = True; hides = privacy.names.hides
@@ -1373,6 +1461,14 @@ def last_hour():
     g.at = "c3"; g.read()
     try: privacy.names.hides = lambda app, title="": "it" if "lamp-shop" in str(title).lower() else ""; a.look(); to, first, asked = hears("What did I miss?"); check("the threads of a private project are left out", "ten now" not in asked and "login works" not in asked, (first, asked[-300:]))
     finally: privacy.names.hides = hides; a.look()
+    W.threads[2]["pullRequests"] = [dict(number=17, snapshot=dict(state="open"))]
+    W.threads.extend(thread(f"new{i}", f"Job {i}", i) for i in range(80))
+    try:
+        to, first, asked = hears("Catch me up on this thread")
+        check("an older thread is checked again beyond the panel before the summary", "Price list in T3 Code" in first and "ten now" in asked, first)
+    finally:
+        del W.threads[-80:]
+        W.threads[2].pop("pullRequests")
 
 
 if __name__ == "__main__":
@@ -1382,4 +1478,5 @@ if __name__ == "__main__":
     question_receipts()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Server); PORT = server.server_address[1]; threading.Thread(target=server.serve_forever, daemon=True).start(); home(PORT)
     thread_coverage(); claude_registry(); codex_pages(); watch_access(); watch_requests(); watch_simultaneous(); provider_and_receipts(); custom_providers(); launch_preflight(); bound_references(); connection(); places(); there(); stands(); sends(); meanwhile(); by_name(); last_hour(); whole_titles(); full_names()
+    by_project()
     print("t3: " + (f"{len(BAD)} bad: {BAD}" if BAD else "all good") + f", after {time.time() - START:.0f} s"); sys.stdout.flush(); os._exit(bool(BAD))

@@ -136,12 +136,13 @@ PAGES = {"settings", "search", "projects", "archive", "usage", "home"}       # w
 HOW = r"waiting|waits?|blocked|stuck|needs? (?:me|my \w+)|done|finished|ready|working|running|busy"
 STANDS = re.compile(rf"(?:(?:the|a|any|my|last|latest|newest|first|next|other) )*(?:{CHAT} (?:that|which|who)(?: ?s| is| are| has| have| just| still| already| now)* (?P<how>{HOW})(?: (?:on|for) (?:me|my \w+))?(?: (?:right now|now|already|at the moment))?|(?P<how2>waiting|blocked|stuck|done|finished|working|running|busy) {THREAD})")
 state_of = lambda how: NEEDS_YOU if how.startswith(("wait", "block", "stuck", "need")) else DONE if how in ("done", "finished", "ready") else WORKING
-WHICH = re.compile(r"(?:(?:hey|so|okay|ok|and) )*(?:which|what)(?: of my| other)? (?:agents?|threads?|chats?|sessions?|conversations?)(?: in (?P<app>.+?))? (?:are|is|have|has)(?: all| just| still| already)* (?P<how>done|finished|ready|working|running|busy|waiting|blocked|stuck)"
+WHICH = re.compile(r"(?:(?:hey|so|okay|ok|and) )*(?:which|what)(?: of my|(?P<other> other))? (?:agents?|threads?|chats?|sessions?|conversations?)(?: in (?P<app>.+?))? (?:are|is|have|has)(?: all| just| still| already)* (?P<how>done|finished|ready|working|running|busy|waiting|blocked|stuck)"
                    r"(?: in (?P<app2>.+?))?(?: (?:right now|now|already|yet|so far))*")
 SHOW = re.compile(r"(?:(?:hey|okay|ok|can you|please) )?(?:show me|show|open|open up|pull up|bring up) (?:all )?(?:of )?my agents(?: panel| list)?(?: please)?")
 
 # "Is the login thread done yet?"
-YET = re.compile(rf"(?:(?:hey|so|okay|ok|and) )*(?:(?:is|has|did) (?P<a>.+? {CHAT}|it) (?:still |already )?(?:done|finished?|ready|working|running|busy|waiting|stuck)|(?:hows|how is|whats the status of|what is the status of) (?P<b>.+? {THREAD})(?: doing| going| coming along)?|what(?:s| is) (?P<c>.+? {THREAD}) (?:doing|working on|up to))(?: yet| now| already| right now| on me)?")
+AT_PROJECT = r"(?: in .+)?"
+YET = re.compile(rf"(?:(?:hey|so|okay|ok|and) )*(?:(?:is|has|did) (?P<a>.+? {CHAT}{AT_PROJECT}|it) (?:still |already )?(?:done|finished?|ready|working|running|busy|waiting|stuck)|(?:hows|how is|whats the status of|what is the status of) (?P<b>.+? {THREAD}{AT_PROJECT})(?: doing| going| coming along)?|what(?:s| is) (?P<c>.+? {THREAD}{AT_PROJECT}) (?:doing|working on|up to))(?: yet| now| already| right now| on me)?")
 SENDS = re.compile(r"(?i)\b(?:tell|ask|let|give|show)\b(?! (?:me|us)\b)|\b(?:send|reply|answer|respond|write|message|forward|pass|paste|post|say)\b")
 
 
@@ -451,6 +452,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
     pull_turn, retry_eyes = 0, False            # a cancelled lookup cannot create another watch
     wording, draft = {}, None                   # nothing is being worked out for him, see write_out()
     AGAIN = .5                                  # seconds after his no in which he may already have said what should be different
+    choices = None                              # the threads behind the last "Which one?"
     LOOKS, AWAY = 8, 20                         # seconds between two looks for a closed chat; how many misses until he is told
     WATCHES, READS, HOLDS = 30, 12, 30          # seconds between two looks who waits for him; how long he has a question to himself that is in front of him; how long one waits for him to finish
 
@@ -782,10 +784,57 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         if near:
             raise pc.Trouble(f"Do you mean {clear(near['title'], 50)} in {APPS[near['app']]}? That is another name, so I did nothing yet")
 
+    @staticmethod
+    def project_answer(text, choices):
+        """A project on its own answers a recent question only."""
+        if not choices or time.time() - choices[0] >= 120:
+            return []
+        said = " ".join(spelled(text))
+        return [r for r in choices[1] if (p := " ".join(spelled(r.get("place") or "")))
+                and said in (p, f"the one in {p}", f"the {p} one")]
+
+    def names_project(self, name, rows):
+        title, _, place = name.rpartition(" in ")
+        return title and any(spelled(r.get("place") or "") == spelled(place) for r in self.in_title(title, [], rows))
+
+    def in_project(self, text, rows, choices):
+        """Use the whole title first. Only then try the words after 'in' as a project."""
+        name, app = self.digest_target(text)
+        if app and app != "t3":
+            if not self.project_answer(text, choices):
+                return
+            name, app = text, "t3"              # "the one in Codex" when that was the project offered
+        title, _, place = name.rpartition(" in ")
+        answer = self.project_answer(name, choices)
+        if not answer and (not title or not app and any(re.fullmatch(rf"(?:the |my )?(?:{how})(?: (?:desktop|app|window))*", place) for how in CALLED.values())):
+            return
+        if app:
+            rows = [r for r in rows if r["app"] == app]
+        threads = [r for r in rows if r["app"] == "t3"]
+        called = self.in_title(answer[0]["title"] if answer else title, [], threads)
+        if not called and not answer:
+            return
+        whole = self.in_title(name, [], rows)
+        if not whole and title:
+            whole = self.in_title(re.sub(rf" {CHAT}$", "", title) + " in " + place, [], rows)
+        if whole:
+            return whole, name
+        if answer:
+            title, place = answer[0]["title"], answer[0]["place"]
+        fits = [r for r in called if spelled(r.get("place") or "") == spelled(place)]
+        if answer and (len(answer) != 1 or len(fits) != 1 or self.digest_identity(answer[0]) != self.digest_identity(fits[0])):
+            fits = []
+        if len(fits) != 1:
+            if len(called) > 1:
+                raise self.unclear(fits if len(fits) > 1 else called)
+            raise pc.Trouble("Which thread and project do you mean?")
+        return fits, title
+
     def find(self, name, reach=False, newest=False, only=None, window=None, first=False, digest=False, *, complete=False):
         """The one conversation he means. Two that fit equally well is a question, never a guess.
         newest: only to read there, so with nothing but the app's name the one used last will do. only: the apps to look in. window: the one in front of him, when that is known.
         first: of several that wait for him, or are done, the newest will do."""
+        choices, self.choices = self.choices, None
         text = " ".join(re.findall(r"(?:[^\W_]|')+", str(name).lower()))
         if agentlog.T3_CHAT.search(text):
             raise pc.Trouble("T3 Chat is separate from T3 Code. Which app do you mean?")
@@ -870,8 +919,18 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
                     raise pc.Trouble("None of those agents in Tern is in that state")
                 want = []
         called = other = []
+        by_name = not digest and not hosted and not pull and not several and "tern" not in apps
+        if by_name and (choices or " in " in text) and (not only or "t3" in only):
+            if project := self.in_project(text, [r for a in got for r in a["rows"]], choices):
+                called, title = project
+                if reach and not apps:
+                    self.require_lists(got)
+                rows, apps = called, list(dict.fromkeys(r["app"] for r in called))
+                want = [w for w in spelled(title) if w not in FILLER]
+                if any(a.get("partial") for a in got if a["app"] in apps):
+                    raise pc.Trouble("I could only check some of the chats. I can't verify which one you mean.")
         whole_name = ""
-        if want and not digest and not hosted and not pull and not several and "tern" not in apps:
+        if by_name and want and not called:
             whole_name = " ".join(spelled(name, True))
             _, scope = self.title_place(whole_name, apps)
             if scope:
@@ -979,9 +1038,11 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         if len(fits) == 1 or newest and not want:
             return fits[0]
         # For a read, recency can settle it. A message needs him to say "latest" himself.
-        first, second = (time.time() - when(r.get("updated")) for r in fits[:2])
-        if re.search(r"\b(?:latest|newest|last|most recent)\b", text) or not reach and first < 86400 and second > 3 * 86400:
+        recent, second = (time.time() - when(r.get("updated")) for r in fits[:2])
+        if re.search(r"\b(?:latest|newest|last|most recent)\b", text) or not reach and recent < 86400 and second > 3 * 86400:
             return fits[0]
+        if all(r["app"] == "t3" and r["title"] == fits[0]["title"] for r in fits):
+            self.choices = time.time(), [dict(r) for r in fits], first
         raise self.unclear(fits, apps)
 
     @staticmethod
@@ -1490,7 +1551,9 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
                 return self.bring_up(self.find(to, window=window, first=True), step)
             other = next((a for a, how in CALLED.items() if a != "t3" and re.search(rf"\b(?:{how})\b", to.lower())), None)
             if other and not re.search(rf"\b(?:{CALLED['t3']})\b", to.lower()):
-                raise pc.Trouble(f"I can open a chat by its name in T3 Code or Tern only, not in {APPS[other]}")
+                if not self.project_answer(to, self.choices) and not self.names_project(to.lower(), [r for a in self.known if a["app"] == "t3" for r in a["rows"]]):
+                    raise pc.Trouble(f"I can open a chat by its name in T3 Code or Tern only, not in {APPS[other]}")
+                to += " in T3 Code"
             if not to.strip():
                 raise pc.Trouble("which thread do you mean?")
             conv = self.find(to, only=["t3"] if "t3" in self.hub.apps else None, window=window, first=True)
@@ -1923,16 +1986,16 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
                 if app and request["app"] != app:
                     raise pc.Trouble("Which agent app do you want me to check?")
                 app = request["app"]
-            report = self.status if act == "status" else self.waiting
-            return report(app=app, observe=getattr(step, "observe", None))
+            observe = getattr(step, "observe", None)
+            return self.status(app=app, observe=observe) if act == "status" else self.waiting(app=app, observe=observe, omit=self.but_this(step, window))
         if act == "doing":
-            return self.works(step)
+            return self.works(step, window)
         if act in ("told", "day"):
             return agentlog.answer(step, self.host, [dict(key=self.key(r), name=self.name(r), at=when(r.get("updated"))) for a in self.known for r in sorted(a["rows"], key=lambda r: -when(r.get("updated"))) if not self.veiled(r)])
         if act == "go":
             return self.go(step, window)
         if act == "which":
-            return self.which(step)
+            return self.which(step, self.but_this(step, window))
         if act == "catchup":
             return self.catch_up(step, window)
         if act == "pulls":
@@ -3068,29 +3131,39 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         out += [x.rstrip(".") for x in (self.unheard(app=app), self.held(app=app)) if x]
         return re.sub(r"\?\.", "?", ". ".join(out or ["None of your agents is working, and none is waiting for you"]) + ".")
 
-    def which(self, step):
-        """"Which threads are done": by name."""
+    def but_this(self, step, window):
+        """"Which other threads": the app and id of the one that is open, to leave it out. On any other page of T3 Code there is none."""
+        if not step.get("other"):
+            return None
+        if (here := self.here(window, now=True)) is None:
+            raise pc.Trouble("I cannot see which thread is open in T3 Code")
+        return ("t3", here) if here else None
+
+    def which(self, step, omit=None):
+        """"Which threads are done": by name. omit: the app and id of one that he does not mean."""
         got, warnings = self.overview(step.get("app"), show=False)
-        rows = sorted((r for a in got if a["ok"] for r in a["rows"] if r["state"] == step["state"]), key=lambda r: -when(r.get("updated")))
+        rows = sorted((r for a in got if a["ok"] for r in a["rows"] if r["state"] == step["state"] and (r["app"], r["id"]) != omit), key=lambda r: -when(r.get("updated")))
         self.about_these([] if warnings else rows)
         if step.get("app") and not got[0]["ok"]:
             return f"{APPS[step['app']]}: {got[0]['why']}"
         what = "finished in the last hour" if step["state"] == DONE else "working"
         warning = " ".join(w + "." for w in warnings)
         if not rows:
-            return warning or f"None {'has ' if step['state'] == DONE else 'is '}{what}."
+            return warning or f"None{' of the others' if omit else ''} {'has ' if step['state'] == DONE else 'is '}{what}."
         head = count(len(rows)) + " working" if step["state"] == WORKING else f"{count(len(rows)).rsplit(' ', 1)[0]} {what}"
         same = len({r["app"] for r in rows}) == 1
         names = [short(r["title"]) if same else self.name(r) for r in rows[:4]]
         answer = f"{head}{' in ' + APPS[rows[0]['app']] if same else ''}: {', '.join(names)}{f' and {len(rows) - 4} more' if len(rows) > 4 else ''}."
         return f"{answer} {warning}" if warning else answer
 
-    def works(self, step):
+    def works(self, step, window=None):
         """"What is Claude working on": by name, with what each one was asked last."""
         app, name, warnings = step["app"], step["name"], []
-        if [w for w in spelled(re.sub(rf"\b(?:{CALLED[app]})\b", " ", name)) if w not in FILLER]:
+        said = spelled(re.sub(rf"\b(?:{CALLED[app]})\b", " ", name))
+        one = app == "t3" and re.search(rf"\b(?:this|that) {CHAT}\b", " ".join(said))         # "this thread" is just one, whatever the others do
+        if one or [w for w in said if w not in FILLER]:
             try:
-                r = self.find(name, newest=True, only=[app], complete=True)
+                r = self.find(name, newest=True, only=[app], complete=True, window=window)
             except pc.Trouble:
                 self.about_these([])
                 raise
@@ -3127,12 +3200,12 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
             return ""
         return agentlog.brief(agentlog.Cover(agentlog.Turn(text, windows=({}, {}))).all(text), 140)
 
-    def waiting(self, app=None, observe=None):
-        """"Who is waiting for me": by name, with what each one wants. app: only there."""
+    def waiting(self, app=None, observe=None, omit=None):
+        """"Who is waiting for me": by name, with what each one wants. app: only there. omit: as in which()."""
         got, warnings = self.overview(app, observe)
-        need = sorted((r for a in got if a["ok"] for r in a["rows"] if r["state"] == NEEDS_YOU), key=lambda r: -when(r.get("updated")))
+        need = sorted((r for a in got if a["ok"] for r in a["rows"] if r["state"] == NEEDS_YOU and (r["app"], r["id"]) != omit), key=lambda r: -when(r.get("updated")))
         self.about_these([] if warnings else need)
-        out = [f"{count(len(need))} waiting for you." if len(need) > 1 else "" if need else "None of your agents is waiting for you."]
+        out = [f"{count(len(need))} waiting for you." if len(need) > 1 else "" if need else f"None of {'the others' if omit else 'your agents'} is waiting for you."]
         for r, asks in zip(need[:3], self.pool.map(self.asks, need[:3])):
             out.append(f"{self.name(r)}{' asks: ' + asks.removeprefix('It asks: ') if asks.startswith('It asks: ') else ' needs you.' if not asks else ': ' + asks}")
         if len(need) > 3:
@@ -3218,6 +3291,14 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         if agentlog.T3_CHAT.search(name):
             return [], []
         want, apps = [w for w in spelled(name) if w not in FILLER], [a for a, how in CALLED.items() if re.search(rf"\b(?:{how})\b", name)]
+        title, app = self.digest_target(name)       # "the claude migration thread in codex" is in Codex
+        if app and not (app == "t3" and any(re.search(rf"\b(?:{CALLED[a]})\b", title) for a in apps)):         # "claude in t3 code" names two programs and no chat
+            apps = [app]
+        else:
+            title = name
+            for app in apps:
+                title = re.sub(rf"\b(?:{CALLED[app]})\b", " ", title, count=1)
+        title = [w for w in spelled(agentlog.T3.sub(" ", title)) if w not in FILLER and w not in ("actually", "already", "really", "exactly", "finally")]
         loose = re.search(r"\b(?:one|agent|chat|bot|session)\b", name)          # "what did the video say" is not about a chat called Video edit
         destination, hosted = agentlog.destination(name)
         required = None
@@ -3233,7 +3314,10 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
             if required is not None:
                 return (APPS.get(c["app"]) == destination and (not hosted or c.get("by") == "hermes")
                         and required <= Counter(spelled(c["title"])) and not self.veiled(c))
-            return c["app"] in apps or bool(want) and not apps and (want == [w for w in spelled(c["title"]) if w not in FILLER]
+            if apps:
+                # A chat that is named must match too, even if only one answer from that app has come in.
+                return c["app"] in apps and Counter(title) <= Counter(spelled(c["title"]))
+            return bool(want) and (want == [w for w in spelled(c["title"]) if w not in FILLER]
                                                                 or bool(loose and self.fit(want, [c])))
 
         return ([(k, a) for k, a in list(self.answers.items()) if mine(a["conv"]) and time.time() - a["at"] < (FRESH if a["heard"] else KEEP)],
@@ -3320,7 +3404,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         if not rows:
             return True
         wanted = {(r["app"], r["id"]): self.digest_identity(r) for r in rows}
-        for a in self.look(only=list(dict.fromkeys(r["app"] for r in rows))):
+        for a in self.look(only=list(dict.fromkeys(r["app"] for r in rows)), exhaustive=True):
             if not a["ok"]:
                 continue
             for r in a["rows"]:
@@ -4440,6 +4524,9 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         rows, raw = [r for a in self.known if a["app"] == "t3" for r in a["rows"]], reflex.smooth(str(getattr(self.host, "asked", "") or text)).lower()
         if not rows or reflex.ONLINE.search(raw):               # "open the login page in Chrome" gets here without its end
             return None
+        choices = self.choices
+        if choices and choices[2] and self.t3s(window) and time.time() - choices[0] < 120 and (self.project_answer(text, choices) or self.names_project(text, choices[1])):
+            return dict(act="go", to=f"{text} in T3 Code")
         if self.t3s(window) and LAST.fullmatch(text):
             return dict(act="go", to="the other thread in T3 Code")
         if BACK.fullmatch(text) and self.t3s(window) and any(r.get("seen") for r in rows) and not getattr(window, "hasty", False) and self.here(window) == "":
@@ -4461,6 +4548,8 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         elif not (OTHER.fullmatch(name) or STANDS.fullmatch(name) or (n := pulls.thread_of(name)) and self.with_pull(n, rows)):
             want = [w for w in spelled(name) if w not in FILLER]
             fits = self.fit(want, rows, spelled(name)) if want else []         # "open settings in T3 Code" is no thread, unless one is called just that
+            if not fits and re.search(rf"\b{THREAD}\b", name) and self.names_project(name, rows):
+                return dict(act="go", to=to if named else f"{to} in T3 Code")
             if not fits or not re.search(rf"\b{CHAT}\b", name) and (not named and len(want) < 2 or all(want != [w for w in spelled(r["title"]) if w not in FILLER] for r in fits)):
                 return None
         return dict(act="go", to=to if named else f"{to} in T3 Code")
@@ -4574,12 +4663,15 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         at_t3 = self.t3s(window) or bool(re.search(r"\bthreads?\b", text)) and any(a["app"] == "t3" and a["rows"] for a in self.known)      # a thread, a chat or a session can be many other things
         if (m := len(text) < 160 and WHICH.fullmatch(text)) and (app(at) if (at := m["app"] or m["app2"]) else at_t3 or re.search(r"\bagents?\b", text)):
             state = state_of(m["how"])
-            return dict(act="waiting", **(dict(app=which(at)) if at else {})) if state == NEEDS_YOU else dict(act="which", state=state, **(dict(app=which(at)) if at else {}))
+            where = dict(app=which(at)) if at else {}
+            if m["other"] and self.t3s(window) and where.get("app", "t3") == "t3":
+                where["other"] = True           # than the one he has open
+            return dict(act="waiting", **where) if state == NEEDS_YOU else dict(act="which", state=state, **where)
         if m := at_t3 and len(text) < 160 and YET.fullmatch(text):
             who = m["a"] or m["b"] or m["c"]
             name = re.sub(rf"(?: ?(?:in|on|of|from))? ?(?:the )?\b(?:{CALLED['t3']})\b", "", "that thread" if who == "it" else who).strip()
             known = [r for a in self.known if a["app"] == "t3" for r in a["rows"]]
-            if (r := self.lately()) and r["app"] == "t3" if THAT.fullmatch(name) else THIS.fullmatch(name) or OTHER.fullmatch(name) or self.fit([w for w in spelled(name) if w not in FILLER] or ["?"], known, spelled(name)):
+            if (r := self.lately()) and r["app"] == "t3" if THAT.fullmatch(name) else THIS.fullmatch(name) or OTHER.fullmatch(name) or self.names_project(name, known) or self.fit([w for w in spelled(name) if w not in FILLER] or ["?"], known, spelled(name)):
                 return dict(act="doing", app="t3", name=who if name != who and who != "it" else f"{name} in T3 Code")
         agents = re.sub(r"\bthread(s?)\b", r"agent\1", text) if at_t3 else text
         if STATUS.fullmatch(agents):
@@ -4601,7 +4693,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         a = self.latest                         # "the rest" means an answer only right after one was read out
         m = REST.fullmatch(text) if a and time.time() - a["told"] < 300 else None
         if m and (not m["who"] or m["who"] in ("it", "they", "he", "she") or a in [x for _, x in self.about(m["who"])[0]]):
-            return dict(act="more")
+            return dict(act="more", of=[a["conv"]["app"], a["conv"]["id"]])
         m = SAID.fullmatch(text) if self.answers or self.open else None
         if m:
             got, waits = self.about(m["a"] or m["b"])
@@ -4698,6 +4790,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
             self.pull_turn += 1
             self.eyes = []
             self.turn += 1
+            self.choices = None
             self.writing.clear()        # an old worker cannot remove the next turn's identical briefing
             removed, self.kept = (self.was["kept"] if self.was else []) + self.kept, []
             names = [k["name"] for k in removed]

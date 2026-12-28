@@ -249,8 +249,14 @@ def field_gap(goal, job, out):
             # Only a known option of this box. A list read after Save may belong to a new form.
             i, box = fields[0]
             options = box.get("options") or (() if pressed else getattr(job.window, "options", {}).get(i, ()))
-            if box.get("selected") or not any(str(o).casefold() == fill[2] for o in options):
+            choices = {str(o).casefold() for o in options}
+            if box.get("selected") or fill[2] not in choices:
                 fields = []
+            elif pressed and box.get("enabled") is not False and not box.get("is_password"):
+                # A receipt can also be for the old choice. Never press Save again to correct it.
+                chosen = str(box.get("value") or "").casefold()
+                if chosen and chosen in choices and chosen != fill[2]:
+                    return "", f"I pressed Save with a different choice for {box['label']}.", False
         # A tick or a radio choice can have the same label as the field.
         written = {s.get("id") for s in sets if s["do"] == "set"}
         if len(fields) == 1 and fields[0][0] not in written and (r := fields[0][1]).get("value") == "" and r.get("enabled") is not False and not r.get("is_password"):

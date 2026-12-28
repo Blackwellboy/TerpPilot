@@ -52,8 +52,8 @@ FIXED = [(re.compile(p), kind, value) for p, kind, value in (
     (r"mute(?: (?:it|this|that|the (?:sound|volume|pc|computer|video|stream|music)))?|(?:(?:turn|switch) )?(?:the )?(?:sound|audio) off|(?:turn|switch) off the (?:sound|audio|volume)", "pc", "mute"), (r"(?:(?:turn|switch) )?(?:the )?(?:sound|audio) (?:back )?on|(?:turn|switch) (?:back )?on the (?:sound|audio)|un ?mute(?: (?:it|this|that|the (?:sound|volume|pc|computer|video|stream|music)))?", "pc", "unmute"),
     (rf"(?:turn {PITCH} (?:back )?up|turn up (?!(?:it|that|this)\b){PITCH}|volume up|(?:raise|increase) (?:the |my )?(?:volume|sound)|(?:make {PITCH} )?louder)(?: {LITTLE})?|(?:make {PITCH} )?{LITTLE} louder", "pc", "louder"),
     (rf"(?:turn {PITCH} (?:back )?down|turn down (?!(?:it|that|this)\b){PITCH}|volume down|(?:lower|reduce|decrease) (?:the |my )?(?:volume|sound|music)|(?:make {PITCH} )?quieter)(?: {LITTLE})?|(?:make {PITCH} )?{LITTLE} quieter", "pc", "quieter"),
-    (r"(?:minimize|minimise)(?: (?:it|this|that|the window|this window))?", "pc", "minimize"),
-    (r"(?:maximize|maximise|full ?size)(?: (?:it|this|that|the window|this window))?", "pc", "maximize"),
+    (r"(?:minimize|minimise)(?: (?:it|this|that|the (?:active |current )?window|this window))?", "pc", "minimize"),
+    (r"(?:maximize|maximise|full ?size)(?: (?:it|this|that|the (?:active |current )?window|this window))?", "pc", "maximize"),
     (r"(?:erase|clear|delete|remove|scratch|undo)(?: all)?(?: of)? (?:it|that|this|the text|that text|what (?:you|i)(?: just)? (?:wrote|typed|said)|everything)", "erase", None),
     (r"(?:(?:make|put|get) (?:it|this|that|the video) (?:in |on |into |to )?|go )?full ?screen(?: (?:it|this|that|mode|the (?:video|window|stream)))?", "full", None),
     (r"(?:exit|leave|get out of|end|close|stop|turn off)(?: the)? full ?screen(?: mode)?|full ?screen off|un ?full ?screen(?: (?:it|this|that))?", "unfull", None),
@@ -98,6 +98,7 @@ ROLL_TAIL = re.compile(r" (?:(?:all the way )?to the (?:end|bottom)$|(?:until|ti
 PACE = re.compile(r"(?:(?:go|scroll|make it(?: go)?|keep going) )?(?:a (?:little|bit|little bit) |much |way |even )?(faster|slower|quicker)(?: (?:a (?:little|bit)|a little bit))?|(speed|slow)(?: (?:it|this|that))? (?:up|down)(?: (?:a (?:little|bit)|a little bit))?|slow it down")
 AIM = re.compile(r"(?:(click|press|tap|hit|push)(?: on)?|(?:go|take me|bring me|get me|get)(?: back)?(?: over)? (?:to|on)|(?:go)|open(?: up)?|launch|show(?: me)?|switch(?: back| over)? to|check|pull up|bring up|select) "
                  r"(?:(?:the|my|that|this|a) )?(.+)")
+FOLDER = re.compile(r"(?:open(?: up)?|show me|go to|take me to|pull up|bring up) (?:my |the )?((?:downloads|documents|desktop|pictures|videos|music) folder)(?: (?:please|for me|thanks|thank you))*")
 STARTS = re.compile(r"(?:start(?: up)?|fire up|boot up) (?:the |my )?(.+?)(?: app)?")          # only what is installed under that name: "start the video" and "start recording" are something else
 SCREEN = rf"(?!(?:the |my |your )?(?!left|right|main|primary|first|other|second |next)\w+ one$)({monitors.NAME})"        # "drag this to the top one", "the third one": that can be a row or a column, so it takes the word screen
 OPEN_ON = re.compile(rf"(?:open(?: up)?|launch|start|show(?: me)?|pull up|bring up) (?:the |my )?(.+?) (?:up )?(?:on|to|onto|over on) {SCREEN}")
@@ -1133,7 +1134,8 @@ def loudness(said):
 
 LIGHT = r"(?:the |my )?(?:screen |monitor )?brightness(?: of (?:the|my) (?:screen|monitor))?"
 SOME = rf"(?: {LITTLE})?"
-BRIGHT = re.compile(rf"(?:(?:set|turn|put|bring) )?{LIGHT} (?:(up|down){SOME}|(?:(?:up |down )?(?:to |at ))?(.+?)(?: percent)?)|(dim|brighten) (?:the |my )?(?:screens?|monitors?|brightness){SOME}|"
+BRIGHT = re.compile(rf"(?:(?:set|turn|put|bring) )?{LIGHT} (?:(up|down){SOME}|(?:(?:up |down )?(?:to |at ))?(.+?)(?: percent)?)|(dim|brighten(?: up)?) (?:the |my )?(?:screens?|monitors?|displays?|brightness){SOME}|"
+                    rf"make (?:the|my) (?:screen|monitor|display){SOME} (?P<look>brighter|dimmer|darker|less bright)|"
                     rf"(?:turn |bring )?(?P<way>up|down|raise|increase|lower|reduce|decrease) {LIGHT}(?:{SOME}| to (?P<at>.+?)(?: percent)?| by (?P<by>.+?)(?: percent)?)")
 BRIGHTER = re.compile(rf"(?:(?:set|turn|put|bring) )?{LIGHT} (?P<way>up|down) (?:by )?(?P<by>.+?)(?: percent)?")       # "brightness up ten" is ten more than now, and not ten
 
@@ -1142,7 +1144,9 @@ def brightness(said):
     """Recognize a brightness control without loading Windows or looking at a monitor."""
     ways = dict(up="up", raise_="up", increase="up", brighten="up", down="down", lower="down", reduce="down", decrease="down", dim="down")
     if m := BRIGHT.fullmatch(said):
-        way, exact = ways.get(m[1] or m[3] or (m["way"] or "").replace("raise", "raise_")), m[2] or m["at"]
+        if m["look"]:
+            return dict(act="brightness", to="up" if m["look"] == "brighter" else "down")
+        way, exact = ways.get(m[1] or (m[3] or "").removesuffix(" up") or (m["way"] or "").replace("raise", "raise_")), m[2] or m["at"]
         by, to = number(m["by"] or ""), number(exact) if exact else way
         if to is not None and (by or not m["by"]):
             return dict(act="brightness", to=to, **(dict(by=by) if by else {}))
@@ -1726,6 +1730,8 @@ def find(text, page, look=None, desktop=None):
     if r:
         return Reflex("click", r, r["label"])
     t = tab_for(want, tabs, recent) if press and tab else None if press else tab_for(bare_, tabs)
+    if desktop and not t and want.endswith(" folder") and (m := FOLDER.fullmatch(START.sub("", raw))) and not called(want, rows) and (" my " in f" {raw} " or not called(m[1].removesuffix(" folder"), rows)):       # plain() leaves out "in Chrome". Only the folders Desktop.open knows, and "the Downloads folder" can be the Downloads of this page
+        return Reflex("app", m[1], m[1])
     return Reflex("tab", t, t["label"]) if t else Reflex("app", name, name) if not press and not tab and titled(name) else None
 
 
