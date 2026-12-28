@@ -110,6 +110,9 @@ for x, y in kept.items(): setattr(c, x, y)
 # ---- running
 c.LAB = c.TOP = TOP
 once = "import os, sys\nfrom pathlib import Path\np = Path(__file__).with_suffix('.ran'); n = p.read_text() if p.exists() else ''; p.write_text(n + 'x')\n"
+put("addon_together_test.py", once); put("devaddons_test.py", "from pathlib import Path\nassert Path('addon_together_test.ran').is_file()\n")
+with contextlib.redirect_stdout(io.StringIO()): out = c.tests(["addon_together_test.py", "devaddons_test.py"], TOP, once=True)
+check("the start with every add-on is measured on its own, before the next timed test", not out, out)
 put("good_test.py", "print('1/1')\n"); put("wrong_test.py", "print('FAIL it adds up')\nraise SystemExit(1)\n"); put("busy_test.py", once + "print('' if n else 'FAIL in time')\nsys.exit(not n)\n"); put("rules.py", once + "print('FAIL a yes')\nsys.exit(1)\n")
 put("own_test.py", "import os, tempfile\nassert os.environ['TEMP'] in tempfile.mkdtemp() and 'none.toml' in os.environ['TERPPILOT_SETUP'] and os.environ['TERPPILOT_LAB']\n")
 with contextlib.redirect_stdout(io.StringIO()) as told: out = c.tests(["good_test.py", "wrong_test.py", "busy_test.py", "rules.py", "own_test.py"], TOP)

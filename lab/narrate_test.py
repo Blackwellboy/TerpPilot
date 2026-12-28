@@ -67,7 +67,7 @@ class Call:
     """A whole call without a window: the real session, planner loop, voice and add-on. The window plays what it is sent, as far as `plays` says."""
     def __init__(self, steps=False):
         self.shop, self.pushed, self.logs, self.plays, self.sounds = Shop(), [], [], True, queue.Queue(); threading.Thread(target=self.window, daemon=True).start()
-        s = self.s = app.Session.__new__(app.Session); s.data, s.alone, s.state, s.epoch, s.hush, s.goes_on = HOME, True, "live", 1, False, False
+        s = self.s = app.Session.__new__(app.Session); s.data, s.alone, s.state, s.epoch, s.hush, s.goes_on, s.ringing = HOME, True, "live", 1, False, False, False
         HOME.mkdir(parents=True, exist_ok=True); (HOME / "settings.json").write_text(json.dumps(dict(steps=steps)), "utf-8")
         s.jobs, s.pending, s.answered, s.active, s.lane, s.asking, s.outcome, s.asked = queue.Queue(), None, 0.0, None, threading.RLock(), threading.Lock(), None, (0.0, 0.0)
         s.quiet, s.moved, s.file, s.last, s.tell_front, s.head, s.goals, s.odd = None, 0, None, None, lambda: None, None, 0, {}
@@ -77,7 +77,7 @@ class Call:
         s.forget(); s.near = .08; self.brain = Script(); s.timers, s.memory = Fake(list=[], ringing=[]), Fake(told=lambda step: "")
         s.terppilot = TerpPilot(self.shop, self.brain, s.approve, s.on_step); s.host = s.terppilot.host = host.Host(s); self.n = s.host.addons["narrate"] = narrate.Narrate(s.host)
         s.names = lambda: []; s.refresh = lambda: None; s.look_on = lambda epoch: None
-        speech.choose = lambda tell=None: Stub(); self.v = s.voice = speech.LocalVoice(s.on_voice, self.push); s.voice.start(""); time.sleep(.1)
+        speech.choose = lambda *_: Stub(); self.v = s.voice = speech.LocalVoice(s.on_voice, self.push); s.voice.start("")
         reflex.EXTRA[:] = [s.host.shaped]; threading.Thread(target=s.work, daemon=True).start()
 
     def push(self, **m):
@@ -138,6 +138,7 @@ def phrases():
 
 def cut():
     c = Call(); c.plays = False; c.s.speak(FOUR); until(lambda: sum(bool(m.get("wav")) for m in c.pushed) >= 4); n = [m["n"] for m in c.pushed if m.get("wav")]
+    check("the stand-in read it", isinstance(c.v.engine, Stub), type(c.v.engine).__name__)
     c.v.spoke(n[0], False); c.v.spoke(n[0], True); c.v.spoke(n[1], False); c.v.spoke(n[1], True); c.v.spoke(n[2], False); c.v.paused(n[2], .3); c.hears("stop")
     line = c.s.recent[-2] if c.s.recent[-1][0] == "user" else c.s.recent[-1]
     check("cut off in sentence 3 of 4: what the brain is told ends where he stopped hearing it", line[1].startswith("The shop opens at nine. It closes at six. [The user cut in") and '"On Sunday it is closed. Parking is free."' in line[1], c.s.recent)

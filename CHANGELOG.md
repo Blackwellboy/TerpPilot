@@ -50,6 +50,10 @@ The biggest step so far. It understands what you point at, speaks five more lang
 
 ### Fixed
 
+- **One question about what happened while TerpPilot was closed.** Let a watched file finish and a planned request come due while it is closed. On opening it again, the last file's follow-up could come in a separate question.
+- **A search helper that starts late shuts down too.** Start offline, reconnect and quit just as the connection comes back. The helper could stay running after you quit.
+- **Long strings of commands are read faster.** Try saying "Turn it up and turn it up and turn it up" with more steps after it.
+- **Stopping a drag in a long list could still move the row.** Try saying "Stop" just as the list scrolls to the other row.
 - **A wrong choice at Save is told.** You say "Set seats to 4, set note to lunch, set room to Oak and save it", and the form still shows another room when Save is pressed. It said that all was done. Now it names that last box.
 - **Hard questions follow the model you choose for planning.** After a first start with a Claude or ChatGPT plan, choosing another model for planning in the settings left the hard questions on the old plan.
 - **Short commands work without internet for Claude plans too.** If TerpPilot only had your plan to go by and could not check it offline, it waited at the start instead of running short commands. The Sign in button also stays until you are signed in.

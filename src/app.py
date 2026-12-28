@@ -382,6 +382,7 @@ DRAW_FROM = "\nWhat it has to show: "
 class Session:
     """Everything behind one call window."""
     waking, gone = None, False              # the thread that fetches the thinker; is all of this over
+    searching = threading.Lock()            # held while a new searcher takes its place, and while close() looks which one there is
     standing = None                # an explicit request to watch until Stop, in this session only
     chess_report = ""              # one requested follow-up, kept in memory until return or Stop
     chess_saved = chess_revision = 0
@@ -637,16 +638,19 @@ class Session:
 
     def warm_search(self):
         def warm():
-            setup, new = parts.now(), None
+            setup, was, new = parts.now(), self.searcher, None
             try:
                 new = self.search_brain()
             except NoSearch:
                 pass                            # this setup does not offer web search
             except Exception:                   # it is tried again when it is needed
                 self.log("note", text="Web search couldn't start yet.")
-            if parts.NOW is setup:              # looked at, not read anew: the file may be broken just now
-                self.searcher = new
-            elif new:                           # he chose another one meanwhile
+            with self.searching:
+                late = self.gone or self.searcher is not was        # all of this has ended while it was starting, or another one is there by now
+                if parts.NOW is setup and not late:                 # looked at, not read anew: the file may be broken just now
+                    self.searcher = new
+                    return
+            if new:                             # or he chose another one meanwhile
                 new.close()
         self.warming = threading.Thread(target=warm, daemon=True)
         threading.Thread(target=tongue.warm, daemon=True).start()
@@ -4832,7 +4836,14 @@ class Session:
             if self.search_setup()["brain"] != setup["brain"]:
                 raise NoSearch("The model changed before I could search the web. Please ask again.")
             if self.searcher is None or self.searcher.gone():
-                self.searcher = self.search_brain(setup)
+                new = None if self.gone else self.search_brain(setup)
+                with self.searching:            # another one may have come meanwhile, from a new connection: that one stays
+                    if new and not self.gone and (self.searcher is None or self.searcher.gone()):
+                        self.searcher, new = new, None
+                if new:
+                    new.close()
+                if self.gone:                   # he quit while the question waited: nothing is started that nobody would close
+                    raise Halt("stop")
             return self.searcher
         else:
             if self.thinker is None and self.waking:        # still on its way since the start
@@ -4978,7 +4989,9 @@ class Session:
         self.speakers.close()
         pc.player.close()
         self.outside.close()
-        for b in (self.terppilot.brain, self.thinker, self.searcher):
+        with self.searching:                    # one that is just starting sees self.gone and closes itself
+            searcher = self.searcher
+        for b in (self.terppilot.brain, self.thinker, searcher):
             if b:
                 b.kill()
         self.hands.close()
