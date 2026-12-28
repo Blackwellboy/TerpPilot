@@ -116,6 +116,21 @@ check("he was done, and nothing is asked twice", done == [1, 2, 3] and len(more)
 l, window, log, done = make(steps); l.pointed = lambda g: ""
 r = l.run("five mats", window, 8, desk, [], head=lambda known: ("five mats", True), late=lambda: more.pop() if more else None)
 check("he goes on after the end, before the first step", done == [7, 8] and not more, (done, more, r))
+def adds(first, *more, talk=()):
+    """What counts as his order in the end, if he goes on when a step is done"""
+    l, window, log, done = make(steps); l.pointed = lambda g: ""; l.act = lambda step, w, *_: done.append(l.order); more, heard = list(more), [first]
+    def late():
+        if not done or not more: return ""
+        heard.append(more.pop(0)); return " ".join(heard)
+    l.run(first, window, 8, desk, [*talk, "user: " + first], late=late); return done[-1]
+mail, before = "open the mail from Tom", ["user: delete that mail", "assistant: Done."]
+for more in (["urgent"], ["and listen for my name"], ["and can you read it out too?"], ["no, open the other one"], ["and archive it", "and star it"]):
+    check(f"he goes on with {more} when a step is done: that is an order as well", adds(mail, *more) == " ".join([mail, *more]), adds(mail, *more))
+for more in (["and delete it"], ["and can you delete it too?"], ["and press delete"], ["and send it to Anna"], ["and buy two of them"], ["and star it, and unsubscribe"], ["but don't delete it"], ["and don\u2019t send it", "or delete it"], ["without deleting it"], ["ask me before you delete it"], ["I'll delete it myself"], ["is it safe to delete?"], ["he said delete it"], ["stop deleting things"], ["don\u00b4t delete it"], ["let me delete it"], ["Tom wants me to delete it"], ["the delete button looks odd"], ["anything but delete it"],
+             ["show it to me first, then delete it"], ["and delete it tomorrow"], ["and see whether to delete it"], ["and reply: delete it"]):
+    check(f"he goes on with {more}: no order to do it", adds(mail, *more) == mail, adds(mail, *more))
+check("\"open it again\" there means this mail, and brings no earlier request back", adds(mail, "and open it again", talk=before) == mail + " and open it again", adds(mail, "and open it again", talk=before))
+got = adds("the pasta one", "and the other one", talk=["user: cancel the timer", "assistant: Which one?"]); check("what he answered to still counts when he goes on", "cancel" in got and "the other one" in got, got)
 l, window, log, done = make(steps, slow=1); head = app.Head(""); l.pointed = lambda g: ""
 l.reflex = lambda goal, *a, **k: dict(status="done", say="", steps=[], quick=True) if goal == "volume up" else None
 threading.Timer(.1, over("volume up"), (l, head)).start(); start = time.time()

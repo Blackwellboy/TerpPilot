@@ -1594,5 +1594,18 @@ check("single-file and batch rename refuse Windows device names", rename_reserve
 check("folder rename strips trailing dots to match Windows and undo", rename_folder_dot)
 check("rename confirmation catches short, prefix and dotted-folder differences", rename_asks)
 check("a name from an earlier request is not the one he says now", rename_asks_after_earlier_talk)
+def zips_what_he_marked():
+    """He opened the folder a minute ago, marked a file and says "zip these": the marked one goes in, not the whole folder."""
+    import media, words
+    d = Path(tempfile.mkdtemp(dir=HOME)); [(d / n).write_text(n) for n in ("a.txt", "b.txt", "private.txt")]
+    def zipped(order, *before):
+        talk, m = [*before, "user: " + order], media.Media.__new__(media.Media); m.lock, m.kept, m.keep, made = threading.RLock(), dict(made=[]), lambda: None, []
+        m.host = Host(); m.host.order, m.host.said = words.order(order, talk), order + " " + " ".join(t for t in talk if t.startswith("user:"))
+        m.marked = lambda window: ([d / "a.txt"], d); m.job = lambda name, work: made.extend(work(Fake(check=lambda: None, note=lambda *a: None))[1])
+        m.do_zip({}, None)
+        with zipfile.ZipFile(made[0]) as z: got = len(z.namelist())
+        made[0].unlink(); return got
+    return zipped("zip these") == 1 and zipped("zip this folder") == 3 and zipped("zip these", "user: open the downloads folder", "assistant: Done.") == 1
+check("the marked files are zipped, not the folder he spoke of before", zips_what_he_marked)
 
 print(f"{sum(good)}/{len(good)}"); shutil.rmtree(HOME, True); sys.stdout.flush(); os._exit(0 if all(good) else 1)

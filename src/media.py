@@ -1346,7 +1346,7 @@ More: keep or cut a part, join, make smaller, best clips, thumbnail, length, zip
 
     def do_zip(self, e, window):
         files, folder = self.those(e, window)
-        if folder and re.search(r"\bfolder\b", self.host.said or "", re.I) and not (len(files) == 1 and files[0].is_dir()):
+        if folder and re.search(r"\bfolder\b", getattr(self.host, "order", "") or self.host.said or "", re.I) and not (len(files) == 1 and files[0].is_dir()):
             files = []                      # "this folder", though a file in it happens to be marked
         files = files or ([folder] if folder else [])
         if not files or files[0].parent == files[0]:
@@ -1459,7 +1459,8 @@ More: keep or cut a part, join, make smaller, best clips, thumbnail, length, zip
         for _, b in pairs:
             if b.exists() and os.path.normcase(b) not in own:
                 raise trouble(f"there already is a {b.name} in that folder, so I renamed nothing")
-        if not pointed or not re.search(r"renam|\bcall|\bnam(?:e|ing)\b", self.host.said or "", re.I):     # he did not point at these files one by one
+        order = getattr(self.host, "order", "") or self.host.said or ""             # not "call Anna" from a minute ago
+        if not pointed or not re.search(r"renam|\bcall|\bnam(?:e|ing)\b", order, re.I):     # he did not point at these files one by one
             if not self.host.approve(f"Rename {len(files)} files in {files[0].parent.name}", "\n".join(f"{a.name} becomes {b.name}" for a, b in pairs)):
                 raise trouble("the user said no, so nothing was renamed")
         self.swap(pairs)
