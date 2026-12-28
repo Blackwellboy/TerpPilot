@@ -553,6 +553,39 @@ def save_edits():
               and (not fault or result["status"] == "unproven"), pc.log)
 
 
+def repeat_choice():
+    global pc
+    for start in (True, False):
+        for between in ("edit", "nothing", "look"):
+            for correction in (True, False):
+                for lost in (True, False):
+                    p = pc = PC(16, restless=False)
+                    box = Control("CheckBox", "Gift wrap", selected=start)
+                    field = Control("Edit", "Message", value="")
+                    def flip():
+                        if not lost:
+                            box.is_["selected"] = not box.selected
+                    box.on = flip
+                    saved = []
+                    save = Control("Button", "Save", on=lambda: saved.append(box.selected))
+                    win = Win("Shipping", box, field, save)
+                    final = start if correction else not start
+                    state = "on" if final else "off"
+                    def plan(m, text):
+                        head = [click(m.id("Gift wrap"))]
+                        if between == "edit":
+                            head.append(put(m.id("Message"), "Hello"))
+                        if between == "look" and m.turn == 1:
+                            return head + [dict(do="look")]
+                        if m.turn > 1 + (between == "look"):
+                            return [dict(do="fail", say="Stop")]
+                        return (head if m.turn == 1 else []) + [
+                            put(m.id("Gift wrap"), state), click(m.id("Save")), dict(do="look")]
+                    job(p, "Toggle gift wrap, then make sure it is " + state + " and save", p.open(win), plan)
+                    check(f"wrap from {start} to {state} after {between}, lost {lost}",
+                          saved == [final] or lost and not saved, (saved, p.log))
+
+
 def checkbox_identity():
     for parent in (None, 9):
         rows = {i: dict(role="RadioButton", selected=i in (0, 3), parent_index=parent)
@@ -621,6 +654,23 @@ def checkbox_identity():
     w.rows[2]["selected"] = True
     check("an unrelated tick changes the form", expected != pilot.checkbox_form(w, 1))
 
+    for label, want, has, ok in (
+            ("Weight", "5", "5.00", True), ("Units", "1200", "1,200", True),
+            ("Price", "3,5", "3.50", True), ("City", "Port Vale", " Port   Vale ", True),
+            ("Weight", "1.500", "1.5", False), ("Weight", "-5", "5", False),
+            ("Price", "5", "5%", False), ("Reference", "5", "5.00", False),
+            ("Message", "Port Vale", "Port   Vale", False), ("Quantity", "5", "6", False)):
+        w.rows[0] = dict(role="Edit", label=label, value="old")
+        filled = {(1, 0): ("set", want, label)}
+        expected = pilot.checkbox_form(w, 1, planned=filled)
+        w.rows[0]["value"] = has
+        check(f"verify {label} {want} displayed as {has}",
+              pilot.same_checkbox_form(w, 1, expected, filled) == ok
+              and not pilot.same_checkbox_form(w, 1, expected, {}))
+        w.rows[2]["selected"] = not w.rows[2]["selected"]
+        check("formatting never hides another change " + label,
+              not pilot.same_checkbox_form(w, 1, expected, filled))
+
     def reset(*, number=True, moved=False, earlier=False, **changes):
         w = pilot.Window(None, 1, 1)
         w.title, w.options = "Dispatch", {0: ["Bike", "Truck"]}
@@ -672,6 +722,7 @@ if __name__ == "__main__":
     choices_then_press()
     save_edits()
     record_edits()
+    repeat_choice()
     mirrored_checks()
     restore_quantity()
     tick_after_edits()

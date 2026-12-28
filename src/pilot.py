@@ -980,7 +980,7 @@ def checkbox_form(window, index, *, planned=None, pressed=None, previous=None):
         item.pop("element_index", None)
         item.pop("element_token", None)
         item.pop("focused", None)
-        if i == pressed and i != index and r["role"] == "CheckBox" and type(r.get("selected")) is bool:
+        if i == pressed and (i != index or pending == (window.snapshot, i)) and r["role"] == "CheckBox" and type(r.get("selected")) is bool:
             item["selected"] = not r["selected"]
             if r.get("value") == str(r["selected"]):
                 item["value"] = str(item["selected"])  # some lists expose both representations
@@ -1006,6 +1006,34 @@ def checkbox_form(window, index, *, planned=None, pressed=None, previous=None):
             item["parent_index"] = positions[parent]
         form.append(item)
     return window.title, positions[index], form
+
+
+def same_checkbox_form(window, index, expected, filled):
+    """Allow display formatting only on the particular quantity or place just entered."""
+    actual = checkbox_form(window, index)
+    if not actual or not expected:
+        return False
+    if actual == expected:
+        return True
+    if actual[:2] != expected[:2] or len(actual[2]) != len(expected[2]):
+        return False
+    for i, old, new in zip(list(window.rows)[-len(actual[2]):], expected[2], actual[2]):
+        if old == new:
+            continue
+        label, want, has = old.get("label"), old.get("value"), new.get("value")
+        if (old["role"] != "Edit" or not label or old.get("is_password") or not want or not has
+                or not isinstance(has, str) or dict(old, value=has) != new
+                or filled.get((window.at["window_id"], i)) != ("set", want, label)
+                or twins(window, new) != [i]):
+            return False
+        kind = label.strip().rstrip(":").casefold()
+        if kind in ("city", "town", "state", "province", "country"):
+            if " ".join(want.split()) != " ".join(has.split()):
+                return False
+        elif (kind not in ("weight", "quantity", "amount", "price", "units", "length", "height", "width")
+              or not re.fullmatch(r"[-\d.,' ]+", has) or not proof.same_value(want, has)):
+            return False
+    return True
 
 
 def selected_record(window, previous, index, meant):
@@ -1042,7 +1070,7 @@ def selected_record(window, previous, index, meant):
     prior = selection()
     old = window.rows[prior[0]] if len(prior) == 1 else {}
     names = {i: (identity(r), r.get("value")) for i, r in window.rows.items()
-             if i > picked and r["role"] == "Edit" and r.get("value") and not r.get("is_password")}
+             if r["role"] == "Edit" and r.get("value") and not r.get("is_password")}
     selectors = {i: (identity(r), r.get("value"), r.get("options") or getattr(window, "options", {}).get(i) or ())
                  for i, r in window.rows.items() if r["role"] == "ComboBox" and r.get("value")}
     # The first record can populate an empty editor that had a default
@@ -1110,7 +1138,7 @@ def native_edit_save(window, step, form, filled):
     """Bind a native Save to the named edits in this form, before Form.before
     retires them. A later edit can reset an earlier one without a choice."""
     if (step["do"] != "click" or not isinstance(window, Window) or hasattr(window, "tap") or form.at != window.at["window_id"]
-            or len(form.mine) < 2):
+            or not form.mine):
         return
     index = step.get("id")
     button = window.rows.get(index) or {}
@@ -1119,7 +1147,9 @@ def native_edit_save(window, step, form, filled):
         return
     edits = {k: v for k, v in form.mine.items()
              if isinstance(k, tuple) and k[0] == "Edit" and k[1] and isinstance(v, str)}
-    if len(edits) < 2:
+    checks = {k: v for k, v in form.mine.items()
+              if isinstance(k, tuple) and k[0] == "CheckBox" and k[1] and type(v) is bool}
+    if len(edits) < 2 and not checks:
         return
 
     def identity(at, planned=None):
@@ -1148,7 +1178,7 @@ def native_edit_save(window, step, form, filled):
                 shape.append((i, value))
             elif r["role"] in ("ComboBox", "RadioButton", "CheckBox", "ListItem", "TabItem"):
                 shape.append((i, r.get("value"), r.get("selected")))
-            elif i != position and r["role"] not in ("Edit", "Group", "Header"):
+            elif i != position and r["role"] not in ("Edit", "Group", "Header", "List", "Pane"):
                 continue
             shape.append((i, tuple(r.get(f) for f in fields)))
         return title, position, shape
@@ -1179,6 +1209,7 @@ def native_edit_save(window, step, form, filled):
         current = window.rows.get(at)
         if (not original or not horizon.current_rows(window) or not current
                 or current.get("enabled") is False or current.get("seen") or identity(at) != original
+                or any(k not in boxes or boxes[k].get("selected") is not on for k, on in checks.items())
                 or any(k not in boxes or not matches(boxes[k], text) for k, text in edits.items())):
             raise CountChanged("The form changed before I could save it. Please check the fields.")
         if any(r["role"] == "Text" and re.match(r"(?i)^\s*error\s*:(?!\s*(?:none|0)\s*$)", r.get("label") or "")
@@ -4627,6 +4658,12 @@ class TerpPilot:
                                 and not after_choice(self.window, step["id"], self.steps[-1], self.filled)):
                             return finish("unproven", "The form changed after the dropdown selection.")
                         prior_form = None
+                        # Typing after a press doesn't refresh the checkbox.
+                        # Resolve even a seeming no-op against the new state.
+                        if (step["do"] == "set" and meant and meant[0] in ("CheckBox", "RadioButton")
+                                and isinstance(self.window, Window) and self.window.pending_press
+                                and self.window.pending_press[0] == self.window.snapshot):
+                            self.window.old = True
                         if (step["do"] == "set" and meant and meant[0] in ("CheckBox", "RadioButton")
                                 and isinstance(self.window, Window) and self.window.old
                                 and not (self.window.rows.get(step.get("id")) or {}).get("seen")):
@@ -4642,7 +4679,7 @@ class TerpPilot:
                             matches = [i for i, r in self.window.rows.items() if (r["role"], r.get("label")) == meant]
                             if (prior_target != horizon.target(self.window) or len(matches) != 1
                                     or step and step.get("id") != matches[0]
-                                    or checkbox_form(self.window, matches[0]) != prior_form):
+                                    or not same_checkbox_form(self.window, matches[0], prior_form, self.filled)):
                                 return finish("unproven", "The form changed before I could choose that option.")
                         if not step:
                             continue            # it is on, or off, already
@@ -4663,7 +4700,7 @@ class TerpPilot:
                         if why := self.form.before(step, self.window, meant, self.keeps(step, self.window, meant)):
                             raise Stop(why)
                         if before_box and (before_target != horizon.target(self.window)
-                                           or checkbox_form(self.window, step.get("id")) != before_box):
+                                           or not same_checkbox_form(self.window, step.get("id"), before_box, self.filled)):
                             return finish("unproven", "The checkbox changed when I refreshed the form.")
                         if why := self.heed.before(step, self.window, meant, self.form, self.goal, prompt):        # once in a job, so it costs neither a turn nor a repair
                             trouble, fault, turns = why, False, turns + 1
@@ -4811,7 +4848,7 @@ class TerpPilot:
                                 at = resolved["id"]
                                 if box_form:
                                     same = twins(self.window, original)
-                                    if len(same) != 1 or checkbox_form(self.window, same[0]) != box_form:
+                                    if len(same) != 1 or not same_checkbox_form(self.window, same[0], box_form, self.filled):
                                         raise CountChanged("The checkbox changed before I could press it.")
                                     if same[0] != at:
                                         raise Changed("The checkbox moved before I could press it.", dict(resolved, id=same[0]))
@@ -4882,7 +4919,7 @@ class TerpPilot:
                         except Changed as e:
                             # Drop the old approval. Only allow a new question for the
                             # same unique checkbox in an otherwise unchanged form.
-                            if "before_press" in pin and (not box_form or checkbox_form(self.window, e.step.get("id")) != box_form):
+                            if "before_press" in pin and (not box_form or not same_checkbox_form(self.window, e.step.get("id"), box_form, self.filled)):
                                 return finish("unproven", "The control changed while I was waiting for approval.")
                             prior = None
                             tapped = None
