@@ -189,6 +189,32 @@ def asked():
     ok("the same one twice is refused, another minute or other days are not", again and len(h.state["schedules"]) == 3, (again, h.state)); ok("  each has a number of its own", len({x["id"] for x in h.state["schedules"]}) == 3)
     h = plan(now); h.host.said = "what a nice day"; ok("he did not ask for it: nothing is planned", refused(lambda: do(h, at="10:00")) and not h.state["schedules"])
 
+    def left_out():
+        """Said the day before the clocks go forward, on the day itself, and long after."""
+        for at, text, first in (("02:30", "2:30 AM", (2027, 3, 14, 3, 30)), ("02:00", "2:00 AM", (2027, 3, 14, 3)), ("03:30", "3:30 AM", (2027, 3, 14, 3, 30)), ("01:59", "1:59 AM", (2027, 3, 14, 1, 59)), ("03:00", "3:00 AM", (2027, 3, 14, 3))):
+            for days, name in (("daily", "every day"), (["sun"], "Sun"), ("weekends", "weekends")):
+                h, x, note = one(T(2027, 3, 13, 23), at=at, days=days); yield (at, days), x["next"] == T(*first) and note == f"Scheduled {name} at {text}, while this app is open.", (on(x["next"]), note)
+                late = habits.Habits.when(dict(x, next=following(x, x["next"]))); yield (at, days, "the time after"), f"Scheduled {late}, while this app is open." == note, late
+    many("the hour that is left out: the first one is later, and what he hears is the time he said", left_out(), 30)
+    h = plan(T(2027, 3, 13, 23)); do(h, at="02:30", days="daily"); again = refused(lambda: do(h, at="02:30", days="daily")); other = refused(lambda: do(h, at="03:30", days="daily"))
+    ok("  so half past three is not the same as half past two, and half past two twice is", again and not other and [x["at"] for x in h.state["schedules"]] == ["02:30", "03:30"], (again, other, h.state["schedules"]))
+    was, habits.tongue.code = habits.tongue.code, "de"; got = [habits.Habits.when(dict(at=at, days=ALL, next=T(2027, 3, 14, 3, 30))) for at in ("02:30", "03:30")]; habits.tongue.code = was; ok("  also with a clock that counts to 24", got == ["every day at 2:30", "every day at 3:30"], got)
+    odd = [habits.Habits.when(dict(x, next=T(2027, 3, 14, 3, 30))) for x in (dict(days=ALL), dict(days=ALL, at="x"), dict(days=ALL, at=None))]; ok("  a line of the file without a time that can be read is still shown", odd == ["every day at 3:30 AM"] * 3, odd)
+
+    def twice():
+        """Said in the hour that comes twice. Only at the second half past one is it over for that day."""
+        half, after = T(2027, 11, 7, 1, 30), T(2027, 11, 8, 1, 30); first, second = T(2027, 11, 7, 1, 10), T(2027, 11, 7, 1, 10) + 3600
+        for now, step, want in ((first, dict(days="daily"), half), (first, dict(days=["sun"]), half), (first, {}, half), (first, dict(on="2027-11-07"), half), (second, dict(days="daily"), half + 3600), (second, dict(days=["sun"]), half + 3600), (second, dict(days="weekends"), half + 3600), (second, {}, half + 3600),
+                                (second, dict(on="2027-11-07"), half + 3600), (second, dict(days="weekdays"), after), (second, dict(days=["mon"]), after), (second, dict(on="2027-11-08"), after), (second + 1200, dict(days="daily"), after), (second + 1260, dict(days="daily"), after), (second + 1260, {}, after),
+                                (second + 1260, dict(days=["sun"]), T(2027, 11, 14, 1, 30)), (first + 1260, dict(days="daily"), half + 3600), (T(2027, 11, 7, 2, 10), dict(days="daily"), after), (T(2027, 11, 6, 12), dict(days="daily"), half), (T(2027, 11, 6, 1, 40), dict(days="daily"), half)):
+            h = plan(now); why = refused(lambda: do(h, at="01:30", **step)); yield (on(now), now - first, step), nexts(h) == [want], why or on(nexts(h)[0])
+        for at, want in (("01:05", T(2027, 11, 8, 1, 5)), ("00:30", T(2027, 11, 8, 0, 30)), ("01:10", T(2027, 11, 8, 1, 10)), ("02:00", T(2027, 11, 7, 2)), ("09:00", T(2027, 11, 7, 9))): h, x, _ = one(second, at=at, days="daily"); yield (at, "second hour"), x["next"] == want, on(x["next"])
+        for now, step in ((second + 1260, dict(at="01:30", on="2027-11-07")), (second, dict(at="01:05", on="2027-11-07")), (T(2027, 3, 14, 3, 40), dict(at="02:30", on="2027-03-14"))): h = plan(now); why = refused(lambda: do(h, **step)); yield (on(now), step), why == "that time is already over" and not h.state["schedules"], why
+    many("the hour that comes twice: in the second one, half past one is still ahead", twice(), 28)
+    for said, step, left in (("every day", dict(days="daily"), [T(2027, 11, 8, 1, 30)]), ("once", {}, [])):
+        h = one(T(2027, 11, 7, 1, 10) + 3600, at="01:30", **step)[0]; h.save(); h.zone = None; h.moved(); kept = nexts(h); goes(h, T(2027, 11, 7, 12), 600)
+        ok(f"  {said}: started again before it is due, it stays at the second one, and is done once that day", kept == [T(2027, 11, 7, 1, 30) + 3600] and [r[1] for r in h.ran] == kept and nexts(h) == left and not h.behind, (list(map(on, kept)), h.ran, nexts(h)))
+
 
 def runs():
     """Awake all the time, or asleep, closed and behind."""
@@ -280,6 +306,19 @@ def windows():
                 want = [dt.datetime.fromtimestamp(t) - 2 * M for t in (days_on(dt.datetime.fromtimestamp(first), at, days, len(its)) if days else [first])]
                 yield (at, days), its == want and root.find(f".//{NS}StartWhenAvailable").text == "false" and root.find(f".//{NS}Arguments").text.endswith("wake"), (its[:3], want[:3])
     many("Windows starts it two minutes before each of its times, also around midnight and on the right days", tasks(), 91)
+
+    def change():
+        """Asked for around the night on which the clocks go forward. host.said is his request twice and what he said before, as the program has it."""
+        for now in (T(2027, 3, 13, 12), T(2027, 3, 14, 1), T(2027, 3, 14, 12), T(2027, 11, 6, 12), T(2027, 11, 7, 1, 10) + 3600):
+            for at in ("02:30", "02:00", "02:01", "03:00", "03:01", "03:30", "01:30", "00:01"):
+                for days in ("daily", ["sun"], "weekdays"):
+                    h = plan(now); text = f"open my calendar {days if days == 'daily' else 'every week'} at {at}, even when you are closed"; h.host.said, h.host.order = f"{text} {text} set the volume to 40", text
+                    note = h.serve(dict(do="habit", act="schedule", request="open my calendar", at=at, days=days)); x = h.state["schedules"][0]; _, start, on_ = read(h.starter.rows["1"])
+                    later = [following(x, x["next"])]; [later.append(following(x, later[-1])) for _ in range(6)]; want = [dt.datetime.fromtimestamp(t) - 2 * M for t in later if dt.datetime.fromtimestamp(t).strftime("%H:%M") == at]
+                    yield (on(now), at, days), len(want) >= 6 and all(t.time() == start.time() and t.weekday() in on_ and t > start for t in want) and len(on_) == len(x["days"]), (str(start), on_, list(map(str, want[:2])))
+                    gone = dt.datetime.fromtimestamp(x["next"]) - 2 * M; yield (on(now), at, days, "the first"), gone - start == 60 * M * (gone.date() == dt.date(2027, 3, 14) and at in ("02:30", "02:00", "02:01")), (str(start), str(gone))
+                    row = h.starter.rows["1"]; h.woken = None; clock.now = x["next"]; h.due(); h.wakers(); yield (on(now), at, days, "after it was done"), h.starter.rows == {"1": row} and h.starter.puts == ["1"] and f" at {habits.clock(later[0], False)}, also when I am closed. Windows" in note, (h.starter.puts, note)
+    many("the clocks change on the first day: Windows starts it by the time he said on all the days after", change(), 360)
     now = T(2027, 5, 31, 12); daily = lambda **k: dict(request="send it", at="09:00", days=ALL, next=T(2027, 6, 1, 9), **k); h = plan(now, daily(wakes=True), daily(), daily(wakes=True)); h.starter.rows = {"1": "his", "77": "left over"}; h.wakers()
     ok("one that is there stays as he left it, one left over goes, a new one comes", h.starter.rows["1"] == "his" and set(h.starter.rows) == {"1", "3"} and h.starter.puts == ["3"], h.starter.rows); h.starter.list = lambda: 1 / 0; h.wakers(); ok("  nothing changed: Windows is not asked again", h.woken == {"1", "3"})
     ask = lambda h, **k: h.serve(dict(act="schedule", request="open my calendar", **k)); h = plan(now); h.host.said = "every day at nine open my calendar, even when you are closed"; ask(h, at="09:00", days="daily"); x = h.state["schedules"]

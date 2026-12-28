@@ -1091,9 +1091,15 @@ After these, end with done and no expect.'''
                 return t
 
     @staticmethod
+    def hour(x):
+        """The time of day he said for it. When the clocks go forward the next one may be at 3:30, but every day is still 2:30."""
+        at = x.get("days") and when.on_clock(x.get("at"))
+        return dt.time(*map(int, at.split(":"))) if at else dt.datetime.fromtimestamp(x["next"]).time()
+
+    @staticmethod
     def when(x):
-        t = time.localtime(x["next"])
-        clock = (time.strftime("%I:%M %p", t).lstrip("0") if tongue.code == "en" else f"{t.tm_hour}:{t.tm_min:02}") + ", also when I am closed" * bool(x.get("wakes"))
+        t, at = time.localtime(x["next"]), Habits.hour(x)
+        clock = (at.strftime("%I:%M %p").lstrip("0") if tongue.code == "en" else f"{at.hour}:{at.minute:02}") + ", also when I am closed" * bool(x.get("wakes"))
         if x.get("every"):
             return f"every {x['every']:g} minutes"
         if x.get("days"):
@@ -1123,7 +1129,10 @@ After these, end with done and no expect.'''
                 if not x["days"]:
                     raise Trouble("it needs days, such as weekdays or mon")
             try:
-                x["next"] = dt.datetime.fromisoformat(f"{step['on']}T{x['at']}").timestamp() if step.get("on") else self.following(x, now)
+                day = dt.datetime.fromisoformat(f"{step.get('on') or dt.datetime.fromtimestamp(now).date()}T{x['at']}")
+                x["next"] = day.timestamp() if step.get("on") else self.following(x, now)
+                if day.timestamp() <= now < (again := day.replace(fold=1).timestamp()) and day.weekday() in x.get("days", SPANS["daily"]):
+                    x["next"] = again           # the night the clocks go back has this time twice, and only the first one is over, see when.row
             except ValueError:
                 raise Trouble("that is not a date")
             if x["next"] <= now:
@@ -1303,7 +1312,7 @@ After these, end with done and no expect.'''
             for i in there - want.keys():
                 self.starter.drop(i)
             for i in want.keys() - there:           # one that is there stays as it is: he may have switched it off in Windows
-                at, days = dt.datetime.fromtimestamp(want[i]["next"]), want[i].get("days")
+                at, days = dt.datetime.combine(dt.datetime.fromtimestamp(want[i]["next"]), self.hour(want[i])), want[i].get("days")      # a time that is left out when the clocks go forward: Windows starts it right after the gap
                 first = at - EARLY
                 days = days and [(d - (first.date() < at.date())) % 7 for d in days]           # just after midnight: Windows starts it the evening before
                 self.starter.put(i, scheduler.xml([scheduler.quiet(), str(Path(scheduler.__file__).resolve()), "wake"], "Starts TerpPilot for something you planned. To end it, take that off TerpPilot's schedule.", days, first, late=False))
