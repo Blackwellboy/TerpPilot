@@ -160,6 +160,123 @@ def one_by_one():
     p = Page((E, "Total", dict(shut=True)), (E, "Name", dict(enabled=False)), (E, "City")); check("what cannot be written in is no field", [x.name for x in formfill.Form(p).all] == ["City"])
 
 
+def tick_recheck():
+    # The site can reuse ids when replacing the whole list.
+    for change in ("unchanged", "name", "list", "page", "tab", "hint", "unknown", "new receipt"):
+        w = Page((C, "Lunch", dict(selected=True)), (C, "Apples"))
+        w.tabs = [dict(id=9, selected=True)]
+        def update(r):
+            if len(w.done) != 1:
+                r["selected"] = False
+                return
+            r["selected"] = None
+            if change == "name": r["label"] = "Dinner"
+            if change == "list": w.body[1]["label"] = "Pears"
+            if change == "page": w.url += "#other"
+            if change == "tab": w.tabs[0]["id"] += 1
+            if change == "hint": r["hint"] = "for the other group"
+            if change == "unknown": r.pop("selected")
+            if change == "new receipt": r.update(label="Dinner", selected=False)
+        w.after = update
+        f, s, L = desk(w)
+        said = ask(f, w, "untick the lunch box")
+        ok = len(w.done) == 2 and said == "Lunch is not ticked now." if change == "unchanged" else len(w.done) == 1 and said.startswith("Trouble:")
+        check(f"second press and proof need the original tick box: {change}", ok, (w.done, said))
+    for answer in ("yes", "no"):
+        w = Page((C, "Lunch", dict(selected=None)), (C, "Apples"))
+        f, s, L = desk(w)
+        ask(f, w, "go through this form with me")
+        w.url += "#other"
+        said = tell(f, answer)
+        check(f"don't apply {answer} to a replacement form", not w.done and any("form" in x.lower() for x in said), (w.done, said))
+        f.stop()
+    for yes in (True, False):
+        w = Page((C, "Accept the terms", dict(selected=None)), (E, "Name"))
+        f, s, L = desk(w, yes)
+        ask(f, w, "go through this form with me")
+        said = tell(f, "yes")
+        check(f"half tick still requires approval: {yes}", len(f.asked_) == 1 and len(w.done) == int(yes) and w.body[0]["selected"] is (True if yes else None), (w.done, said))
+        f.stop()
+
+
+def misheard():
+    """The answer went in wrong, he hears it, and says so at the next field."""
+    for t in ("undo", "undo it", "take that back", "change it back", "that's wrong", "no, that's wrong", "wrong", "that's not what I said", "that isn't right", "you got that wrong", "undo that"):
+        for role in (E, C, D):
+            w = Page((E, "Street"), (role, "Next one", dict(value="Please select") if role == D else {}), (E, "City"), options={2: ["Red", "Blue"]}); f, s, L = desk(w); ask(f, w, "go through this form with me"); tell(f, "Main Treat"); said = tell(f, t)
+            check(f"{t!r} at the next field ({role}): back to the one before, and nothing goes into this one", w.done == [("set", "Street", "Main Treat")] and said and "It says: Main Treat." in said[-1], (said, w.done))
+    w = Page((E, "Street", dict(value="Old Road")), (E, "City")); f, s, L = desk(w); ask(f, w, "go through this form with me"); said = tell(f, "that's wrong", "Main Street"); check("said about what stands in this one: it asks for the right words", said[0] == "What should it say?" and w.done == [("set", "Street", "Main Street")], (said, w.done))
+    w = Page((E, "Comments"), (E, "City")); f, s, L = desk(w); ask(f, w, "go through this form with me"); tell(f, "The price is wrong"); check("a sentence with the word in it is an answer", w.done == [("set", "Comments", "The price is wrong")], w.done)
+    w = Page((E, "Comments"), (E, "City")); f, s, L = desk(w); ask(f, w, "go through this form with me"); tell(f, "type that's wrong"); check("and with type in front it is one as well", w.done == [("set", "Comments", "that's wrong")], w.done)
+
+
+def correction_context():
+    # No Undo is needed for the page to switch while waiting for the answer.
+    for role, label, answer, effect in ((E, "Street", "Main Street", ("set", "Street", "Main Street")),
+                                        (C, "Receipt", "yes", ("click", "Receipt", None)),
+                                        (D, "Period", "the second one", ("set", "Period", "Monthly"))):
+        for change in ("account", "title", "choices", "same"):
+            if change == "choices" and role != D: continue
+            w = Page((T, "Account Alice"), (T, "Mail"), (role, label), (E, "City"), options={3: ["Weekly", "Monthly"]})
+            w.title = "Account Alice"
+            w.tabs = [dict(id=1, selected=True)]
+            f, s, L = desk(w); ask(f, w, "go through this form with me")
+            if change == "account": w.body[0]["label"] = "Account Bob"
+            if change == "title": w.title = "Account Bob"
+            if change == "choices": w.options[3][1] = "Daily"
+            tell(f, answer)
+            check(f"{label} answer stays with its prompt ({change})",
+                  w.done == ([effect] if change == "same" else []) and f.busy() == (change == "same"), w.done)
+            f.stop()
+    for change in ("Text", "Heading", "title", "same"):
+        for when in ("before", "after"):
+            w = Page(("Heading" if change == "Heading" else "Text", "Account Alice"), ("Text", "Mail"), (E, "Street"), (E, "City"))
+            w.title = "Account Alice"
+            w.tabs = [dict(id=1, selected=True)]
+            f, s, L = desk(w); ask(f, w, "go through this form with me"); tell(f, "Main Treat")
+            for phase in ("before", "after"):
+                if when == phase:
+                    if change == "title": w.title = "Account Bob"
+                    elif change != "same": w.body[0]["label"] = "Account Bob"
+                if phase == "before": tell(f, "undo")
+            if f.busy(): tell(f, "Main Street")
+            expected = [("set", "Street", "Main Treat")]
+            if change == "same": expected.append(("set", "Street", "Main Street"))
+            check(f"same fields, account {change} {when} undo", w.done == expected and f.busy() == (change == "same"), w.done)
+            f.stop()
+    for instruction in ("undo", "that's wrong"):
+        for change in ("same", "previous field", "page", "later tab", "later hint"):
+            w = Page((E, "Street"), (E, "City")); w.tabs = [dict(id=4, selected=True)]
+            f, s, L = desk(w); ask(f, w, "go through this form with me"); tell(f, "Main Treat")
+            if change == "previous field": w.body[0]["label"] = "Company"
+            if change == "page": w.url += "#other"
+            tell(f, instruction)
+            if change == "later tab": w.tabs[0]["id"] = 5
+            if change == "later hint": w.body[0]["hint"] = "Billing address"
+            if f.busy(): tell(f, "Main Street")
+            expected = [("set", "Street", "Main Treat")]
+            if change == "same": expected.append(("set", "Street", "Main Street"))
+            check(f"{instruction}: correction stays with the original field ({change})",
+                  w.done == expected and (f.busy() if change == "same" else not f.busy() and "form changed" in s.voice.said[-1]), (w.done, s.voice.said))
+            f.stop()
+    w = Page((D, "Frequency", dict(value="Weekly")), (E, "Name"), options={1: ["Weekly", "Monthly"]})
+    f, s, L = desk(w); ask(f, w, "go through this form with me"); tell(f, "that's wrong", "Monthly")
+    check("correcting the filled drop-down stays there", w.done == [("set", "Frequency", "Monthly")], w.done); f.stop()
+    for cmd in ("that's wrong", "undo"):
+        w = Page((D, "Frequency", dict(value="Weekly")), (E, "Name"), options={1: ["Weekly", "Monthly"]})
+        f, s, L = desk(w); ask(f, w, "go through this form with me")
+        if cmd == "undo": tell(f, "skip")
+        tell(f, cmd)
+        w.options[1][1] = "Daily"
+        tell(f, "the second one")
+        check(f"{cmd}: a number cannot pick a replacement choice", not w.done and w.body[0]["value"] == "Weekly", (w.done, s.voice.said))
+        f.stop()
+    w = Page((C, "News", dict(selected=None)), (E, "Name"))
+    f, s, L = desk(w); ask(f, w, "go through this form with me"); tell(f, "yes", "undo")
+    check("undo revisits a partly ticked box without another press", f.walk.now.name == "News" and len(w.done) == 1 and w.body[0]["selected"] is True, w.done)
+    tell(f, "no"); check("an explicit correction changes just that box", len(w.done) == 2 and w.body[0]["selected"] is False and not w.body[1]["value"], w.done); f.stop()
+
+
 def classic():
     """A normal window: its controls get new numbers with every look, and nothing in it says what is required but the name."""
     class Window:
@@ -171,6 +288,25 @@ def classic():
     key = form.all[1].key; check("the same field after another look", form.read().find(key).name == "Name" and form.find(key).row["id"] == 23, form.find(key))
     f, s, L = desk(w); L.act = lambda step, window: w.done.append((step["do"], window.rows[step["id"]]["label"]))
     said = ask(f, w, "next field"), ask(f, w, "next field"), ask(f, w, "next field"); check("it remembers where he is when the window does not say", [x.split(",")[0] for x in said] == ["Size", "Name", "Course"] and "It says: Ada." in said[1], said); check("only a text box is clicked for it", w.done == [("click", "Name:")], w.done)
+    w.kept[-1]["selected"] = None
+    said = ask(f, w, "next field"); check("a half-ticked box in a classic window says partly ticked", "partly ticked" in said, said)
+    w.done.clear()
+    def flip_classic(step, window):
+        r = window.rows[step["id"]]; w.done.append((step["do"], r["label"]))
+        for k in w.kept:
+            if k["label"] == r["label"]: k["selected"] = {None: True, True: False, False: None}[k["selected"]]
+    L.act = flip_classic
+    said = ask(f, w, "untick the lunch box"); check("a half-ticked box in a classic window is clicked off, not skipped", said == "Lunch is not ticked now." and w.kept[-1]["selected"] is False and len(w.done) == 2, (said, w.kept[-1]["selected"], w.done))
+    w.kept[-1]["selected"] = True; w.done.clear()
+    def flip_three(step, window):
+        r = window.rows[step["id"]]; w.done.append((step["do"], r["label"]))
+        for k in w.kept:
+            if k["label"] == r["label"]: k["selected"] = {True: None, None: False, False: True}[k["selected"]]
+    L.act = flip_three
+    said = ask(f, w, "untick the lunch box"); check("a 3-state box going through partly ticked finishes unticking", said == "Lunch is not ticked now." and w.kept[-1]["selected"] is False and len(w.done) == 2, (said, w.kept[-1]["selected"], w.done))
+    w.kept[-1].pop("selected"); w.done.clear()
+    said = ask(f, w, "untick the lunch box")
+    check("an unreadable classic box is not confirmed off", not w.done and said.startswith("Trouble:"), (w.done, said))
 
 
 def his_alone():
@@ -293,5 +429,5 @@ def by_itself():
 
 
 if __name__ == "__main__":
-    meanings(); names(); one_by_one(); classic(); his_alone(); faults(); through(); asks(); way_out(); by_itself(); in_the_app()
+    meanings(); names(); misheard(); correction_context(); one_by_one(); classic(); tick_recheck(); his_alone(); faults(); through(); asks(); way_out(); by_itself(); in_the_app()
     print("all good" if not bad else f"{len(bad)} wrong: {bad}"); sys.stdout.flush(); __import__("os")._exit(bool(bad))

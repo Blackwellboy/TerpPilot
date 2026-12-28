@@ -19,12 +19,15 @@ import access
 import count
 import gaming
 import handover
+import horizon
 import page
 import plain
 import privacy
 import reflex
+import small
 import speech
 import tongue
+import undo
 import words
 from pc import Trouble
 from pilot import Halt, His, No, Private, Stop, Unheard, Unsure, called, secret
@@ -79,6 +82,7 @@ LOOSE = re.compile(r"(?i)\bforms?\b.*\b(?:with me|together|field by field|one by
 SKIP = re.compile(r"(?:(?:okay|ok|no|just|please) )*(?:skip|next|leave|keep|go on|move on)(?: (?:it|that|this|(?:this|that|the next)? ?(?:one|field|box)))?(?: (?:empty|out|alone|as it is|like that|the way it is|blank))?")
 BACK = re.compile(r"(?:(?:okay|ok|no|wait|please|sorry) )*(?:go )?back(?: (?:one|a field|one field|again))?|(?:go to )?(?:the )?(?:previous|last)(?: (?:one|field|box))|the (?:one|field) before")
 AGAIN = re.compile(r"(?:can you )?(?:say|read|repeat) (?:that|it)(?: again| to me)?|repeat|again|pardon|come again|what was that|what(?:'s| is) (?:this|the) (?:field|question)|(?:what|which) (?:field|box) (?:is (?:this|it|that)|am i in)|what(?:'s| is) (?:in it|in there)")
+AMISS = re.compile(r"(?:(?:no|nope|wait|oh|sorry) )*(?:(?:(?:that|this|it)(?:'s| is| was) not|(?:that|this|it) (?:isn't|wasn't)) (?:right|correct|it|what i (?:said|meant|wanted))|(?:(?:that|this|it)(?:'s| is| was) )?(?:wrong|incorrect)|not that(?: one)?|(?:you|it) (?:got|heard|understood) (?:it|that|me) wrong)")
 RUB = re.compile(r"(?:clear|empty|erase) (?:it|this|that)(?: (?:field|one|box))?|(?:delete|remove) what(?:'s| is) in it")
 OVER = re.compile(r"(?:(?:okay|ok|and|now|no|please) )*(?:finished|i'm finished|that's everything|that was (?:it|all|everything)|(?:end|leave|stop|quit|exit|cancel|close|forget|abandon) (?:with )?(?:the|this) form|"
                   r"(?:stop|quit) (?:filling(?: in| out)?|doing|going through) (?:the|this) form(?: in| out)?|quit|exit|(?:that's )?enough|stop this|let's stop(?: here| this)?|i (?:want|would like) to stop|(?:let|get) me out(?: of (?:here|this(?: form)?|the form))?)(?: please)?")
@@ -164,6 +168,14 @@ class Form:
         rows = self.whole()
         self.texts = [r for r in (self.window.body if self.page else rows) if r["role"] == "Text" and r.get("label") and place(r)]
         self.all = self.fields(rows)
+        # A replacement list can reuse every id, even that of its first tick box.
+        # Snapshot names rather than rows: the page can update them in place.
+        if any(f.kind == "tick" for f in self.all):
+            layout = tuple((f.kind, f.name) for f in self.all)
+            target = horizon.target(self.window)
+            for n, f in enumerate(self.all):
+                if f.kind == "tick":
+                    f.context = target, layout, n, f.row.get("label"), f.row.get("hint"), f.row.get("automation_id")
         return self
 
     def whole(self):
@@ -282,16 +294,17 @@ class Form:
         return f.must or any(asked(r, REQUIRED) is True for r in f.rows[:1])
 
     def ticked(self, f):
-        """Is the box ticked? None: partly, as the box over a list is when only some of the list are. Only a page tells that from an empty one."""
-        on = f.row.get("selected")
-        return None if on is None and self.page else bool(on)
+        """None means partly ticked. A missing reading is no evidence either way."""
+        if "selected" not in f.row or f.row.get("seen") and f.row["selected"] is None:
+            return "unknown"
+        return small.lit(f.row)
 
     def value(self, f):
         """What stands in it, for him to hear. Never of a box that is his."""
         if f.his:
             return ""
         if f.kind == "tick":
-            return {True: "ticked", False: "not ticked", None: "partly ticked"}[self.ticked(f)]
+            return {True: "ticked", False: "not ticked", None: "partly ticked", "unknown": "state unknown"}[self.ticked(f)]
         if f.kind == "choice":
             return next((words.shown(r.get("label")) for r in f.rows if r.get("selected")), "")
         now = self.window.value_of(f.row) if self.page and f.row.get("el") is not None else f.row.get("value")
@@ -318,9 +331,10 @@ class Form:
                 pass
         return [n for n in names if n and not NONE_YET.fullmatch(n)]
 
-    def tell(self, f, choices=False):
+    def tell(self, f, choices=False, some=None):
         """One field in a sentence or two: name, kind, whether it has to be filled in, and what stands in it."""
-        some = self.choices(f) if f.kind in ("choice", "list") else []
+        if some is None:
+            some = self.choices(f) if f.kind in ("choice", "list") and not f.his else []
         what = f"{len(some)} choices" if f.kind == "choice" else "box for you alone" if f.his else KIND[f.row["role"]]
         head = f"{f.name or 'A field without a name'}, {what}{', required' if self.required(f) else ''}"
         if f.his:
@@ -714,7 +728,18 @@ def put(host, form, f, value, ask=None):
     ask: called first when he is going to be asked about it."""
     if f.his:
         raise Trouble("that one is yours to fill in")
+    context = getattr(f, "context", None)
+
+    def check_box(box):
+        if context is not None:
+            if getattr(box, "context", None) != context or box.his:
+                raise Trouble("the form changed, so look at it again")
+            if form.ticked(box) == "unknown":
+                raise Trouble("I cannot tell whether that box is ticked")
+        return box
+
     f, L = form.bring(f), host.terppilot
+    check_box(f)
     if f.his:                                   # it was drawn anew on the way there
         raise Trouble("that one is yours to fill in")
     before = flat(form.value(f))
@@ -729,7 +754,7 @@ def put(host, form, f, value, ask=None):
     L.act(step, form.window)
     says = lambda g: flat(form.value(g))
     if f.kind == "tick":
-        want = lambda g: form.ticked(g) is value
+        want = lambda g: form.ticked(check_box(g)) is value
     elif f.kind == "choice":
         want = lambda g: says(g) == flat(value)
     else:                                       # the page may write it in its own way
@@ -737,11 +762,11 @@ def put(host, form, f, value, ask=None):
     now = form.later(f.key, want, 1.2 if f.kind in ("tick", "choice") else .4)
     if now is None and alone and len(anew := alike()) == 1:         # the page drew it anew, and there is only one of that name
         now = form.later(anew[0].key, want)
-    if partly and now and form.ticked(now) is (not value):         # the first press went the other way, so one more
+    if now and (partly and form.ticked(now) is (not value) or not partly and f.kind == "tick" and form.ticked(now) is None):         # the first press went the other way or into partly ticked, so one more
         if now.key != f.key and not (others and rest(now) == others):       # a box of that name among other fields can be of the next list
             raise Trouble("the form changed when that went in, so look at it again")
-        f = form.bring(now)
-        if form.ticked(f) is (not value):
+        f = check_box(form.bring(now))
+        if form.ticked(f) is (not value if partly else None):
             L.act(step_for(form, f, value), form.window)
         now = form.later(f.key, want, 1.2) or next((g for g in alike() if alone and len(alike()) == 1), None)
     if now is None:
@@ -907,7 +932,7 @@ class Walk:
         """Is this for the program, and not for the field?"""
         said = reflex.plain(tongue.en(text))
         raw = " ".join(words.clean(tongue.en(text)))
-        for do, rule in (("skip", SKIP), ("back", BACK), ("again", AGAIN), ("clear", RUB), ("clear", CLEAR), ("choices", CHOICES), ("empty", EMPTY), ("wrong", FAULTS), ("skip", NEXT), ("back", PREVIOUS), ("what", WHATS), ("done", OVER), ("done", words.DONE), ("back", words.SCRATCH)):
+        for do, rule in (("skip", SKIP), ("back", BACK), ("again", AGAIN), ("clear", RUB), ("clear", CLEAR), ("choices", CHOICES), ("empty", EMPTY), ("wrong", FAULTS), ("skip", NEXT), ("back", PREVIOUS), ("what", WHATS), ("done", OVER), ("done", words.DONE), ("back", words.SCRATCH), ("back", undo.SAID), ("amiss", AMISS)):
             if rule.fullmatch(said) or rule.fullmatch(raw):
                 return do
         if words.mode(raw) == "hold":
@@ -921,7 +946,7 @@ class Walk:
                 self.paused = False
                 self.go(self.now, "", stay=True)
             return
-        f = self.fresh()
+        f = self.fresh(do in ("back", "amiss"))
         if not f:
             return
         if do and f.kind in ("choice", "list") and not f.his and ((names := self.form.choices(f)) and nth(raw, names) or flat(raw) in map(flat, names)):
@@ -938,14 +963,30 @@ class Walk:
             text, raw = m[1], " ".join(words.clean(tongue.en(m[1])))        # "the answer is no", at a tick box
         getattr(self, "answer_" + f.kind)(f, text, raw)
 
-    def fresh(self):
+    def destination(self):
+        """What he heard, without keeping any answers. A different page can reuse all the field ids."""
+        window = self.form.window
+        rows = window.body if self.form.page else window.rows.values()
+        # A different account can use the same page, section and control ids.
+        headings = tuple((r["role"], r["label"]) for r in rows
+                         if r["role"] in ("Text", "Heading", "Group") and r.get("label") and not r.get("is_password"))
+        location = horizon.target(window), getattr(window, "title", ""), headings
+        return location, tuple(
+            (f.key, f.kind, f.name, f.his, f.row.get("hint"), f.row.get("automation_id")) for f in self.form.all)
+
+    def fresh(self, correcting=False):
         """The field he is asked about, as it is now. Nothing, and it is over, when the form has gone."""
         keys, url = {f.key for f in self.form.all}, str(getattr(self.form.window, "url", "") or "").split("#")[0]
         try:
             self.form.read()
         except (Trouble, Stop) as e:
             return self.end(f"I cannot read the form any more: {plain.why(e).rstrip('.')}. Nothing was sent.")
+        location, fields = self.destination()
+        if location != self.location or ((correcting or self.correcting) and fields != self.prompt):
+            return self.end("The form changed, so I stopped. I did not send it.")
         if f := self.form.find(self.now.key):
+            if self.now.kind == "tick" and getattr(f, "context", None) != self.now.context:
+                return self.end("The form changed, so I stopped. I did not send it.")
             return f
         now = str(getattr(self.form.window, "url", "") or "").split("#")[0]
         if not self.form.all or now != url and not keys & {f.key for f in self.form.all}:
@@ -965,8 +1006,11 @@ class Walk:
             except Trouble:
                 pass                                    # it can be filled in all the same, or that says why not
             self.host.terppilot.touch(f.row)
+            self.location, self.prompt = self.destination()
+            self.correcting = False
         self.fields.here = None
-        line = self.form.tell(f, True) + (f" {YOURS}." if f.his else "")
+        self.offered = tuple(self.form.choices(f)) if f.kind in ("choice", "list") and not f.his else ()
+        line = self.form.tell(f, True, self.offered) + (f" {YOURS}." if f.his else "")
         if why := self.form.fault(f):
             line += f" The page says: {stop(why)}"
         self.show(f"{self.at + 1} of {len(self.form.all)}: {f.name or 'no name'}")
@@ -983,6 +1027,14 @@ class Walk:
 
     def on_back(self, f, said):
         self.move(f, -1)
+        self.correcting = True
+
+    def on_amiss(self, f, said):
+        """Not what he said: that is about what he has just heard, so about what stands in this one, or if that is nothing about the answer before."""
+        if f.kind == "tick" or f.his or not self.form.value(f):
+            return self.on_back(f, said)
+        self.correcting = True
+        self.say("What should it say?") if f.kind == "text" else self.on_choices(f, said)
 
     def on_again(self, f, said):
         self.go(f, "", True)
@@ -991,6 +1043,7 @@ class Walk:
 
     def on_choices(self, f, said):
         names = self.form.choices(f) if f.kind in ("choice", "list") and not f.his else []
+        self.offered = tuple(names)
         self.say(self.form.offer(names) if names else "It does not say its choices before it is opened. Say the one you want." if f.kind == "list" else "There is nothing to choose in this one. Say what goes in.")
 
     def on_empty(self, f, said):
@@ -1045,6 +1098,8 @@ class Walk:
 
     def answer_choice(self, f, text, raw):
         names = self.form.choices(f)
+        if tuple(names) != self.offered:
+            return self.end("The choices changed, so I stopped. I did not send it.")
         had, hits = self.form.value(f), chosen(raw, names)
         if had and not hits and words.verdict(text) is True:
             return self.move(f, 1)
