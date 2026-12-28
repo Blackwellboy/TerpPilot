@@ -712,6 +712,7 @@ spares = ["[ยก]เลิก[การ](บล็อก|บล็อค)", "�
 [th.cards]
 "Send to Hermes in T3 Code" = "ส่งให้ Hermes ใน T3 Code"
 "Send to Hermes Agent" = "ส่งให้ Hermes Agent"
+"Send to T3 Code" = "ส่งให้ T3 Code"
 "Start a Hermes thread in T3 Code" = "เริ่มเธรดกับ Hermes ใน T3 Code"
 "Start a chat in Hermes Agent" = "เริ่มแชตใน Hermes Agent"
 "Stop Hermes in {}" = "หยุด Hermes ใน {}"

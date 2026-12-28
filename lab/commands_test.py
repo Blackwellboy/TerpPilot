@@ -74,9 +74,17 @@ REQUESTS = {"Open Hacker News and tell me the top story.": 2, "Open Discord. Cli
             'Search for "compare and select the best plan"': 1, "Search for \u201ccompare and open the best plan\u201d and play the first one": 2}
 FOR_THE_BRAIN += ["mark that: great fight", "mark that as read"]           # a chapter only while OBS records, see obs_test.py
 
+FOR_THE_BRAIN += ["Search Google for oven temperature actually cancel that", "Search Google for oven temperature actually do not search", "Search Google for oven temperature actually stop searching"]
+AT_ONCE['Search Google for "oven temperature actually cancel that"'] = ("site", "https://www.google.com/search?q=oven+temperature+actually+cancel+that")
+AT_ONCE["Search Google for brakes that actually stop"] = ("site", "https://www.google.com/search?q=brakes+that+actually+stop")
+
 # where one request ends and the next begins, to the word: what is cut wrongly is searched for, pressed or left out
 SPLITS = {"Search for running shoes and then close the other tab": ["Search for running shoes and then close the other tab"], "Search for shoes on Amazon and show me the cheapest one": ["Search for shoes on Amazon and show me the cheapest one"],
           "Search YouTube for cat videos, click the second one.": ["Search YouTube for cat videos", "click the second one."], "Search for Adele and turn it up": ["Search for Adele and turn it up"],
+          "Make my screen brighter and then search Google for oven temperature actually cancel that":
+              ["Make my screen brighter and then search Google for oven temperature actually cancel that"],
+          "Minimize the active window and then " + "please, uh, " * 18 + "search Google for oven temperature actually do not search":
+              ["Minimize the active window and then " + "please, uh, " * 18 + "search Google for oven temperature actually do not search"],
           "Minimize the active window and then " + "please, uh, " * 22 + "look for how to paint and close the window":
               ["Minimize the active window", "please, uh, " * 22 + "look for how to paint and close the window"],
           "Make my screen brighter and then please" + " " * 200 + "search for how to paint and close the window":
