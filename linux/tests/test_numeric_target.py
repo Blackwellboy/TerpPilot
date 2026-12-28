@@ -169,3 +169,32 @@ def test_volume_question_keeps_the_destination(reply, route):
         assert s.did == ["set Voice volume=40"] and not services.did
     else:
         assert result.status == "ask" and not services.did and not s.did
+
+
+@pytest.mark.parametrize("reply,chosen", [("Voice volume", 2), ("Music", 1), ("Voice volume", 1), ("system volume", None)])
+@pytest.mark.parametrize("stop", ["idle", "active"])
+def test_stop_cancels_a_volume_edit(reply, chosen, stop):
+    from types import SimpleNamespace
+    from terp.app import Assistant, Next
+
+    s = FakeScreen([row(1, "field", "Music volume", "7"), row(2, "field", "Voice volume", "8")])
+    services = FakeServices()
+    stale = SET(chosen, "40") if chosen else {"do": "pc", "act": "volume", "to": 40}
+    p, brain = make(s, [stale, DONE()], words=True, services=services)
+    q = p.run("Set the volume to 40")
+    assert q.status == "ask" and not s.did and not services.did
+    assistant = Assistant(SimpleNamespace(pilot=p, settings={}, services=None, voice=None, later=lambda fn: fn(), hush=lambda: None))
+    assistant.talk_ = ["user: Set the volume to 40", "terp: " + q.say]
+    if stop == "active":
+        assistant.job = Next("Voice volume")
+    assistant._stop()
+    talk = assistant.talk_
+    assert p.run(reply, quick=True, talk=talk) is None
+    result = p.run(reply, talk=talk)
+    assert not services.did and not s.did and result.status == "ask"
+    assert "cancelled" in result.say
+    brain.answers[:] = [[stale, DONE()]]
+    assert p.run(reply, talk=talk).status == "ask" and not s.did and not services.did
+    brain.answers[:] = [[SET(2, "25"), DONE({"id": 2, "value": "25"})]]
+    assert p.run("Set Voice volume to 25", talk=talk).status == "done"
+    assert s.did == ["set Voice volume=25"] and not services.did
