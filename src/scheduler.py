@@ -32,7 +32,7 @@ def quiet():
 def xml(command, about, days=None, at=None, late=True):
     """days: every week on these, 0 is Monday. at: the first time, a datetime. Without it only when it is asked for.
     late: work in the background, done as soon as it can be when the PC was off. Without it, it is for a moment that passes, and as quick as a program he starts."""
-    when = f"<StartBoundary>{at:%Y-%m-%dT%H:%M:%S}</StartBoundary><Enabled>true</Enabled>" if at else ""
+    when = f"<StartBoundary>{at.isoformat(timespec='seconds')}</StartBoundary><Enabled>true</Enabled>" if at else ""
     trigger = "" if not at else f"<TimeTrigger>{when}</TimeTrigger>" if not days else \
         f"<CalendarTrigger>{when}<ScheduleByWeek><WeeksInterval>1</WeeksInterval><DaysOfWeek>{''.join(f'<{DAYS[d]}/>' for d in days)}</DaysOfWeek></ScheduleByWeek></CalendarTrigger>"
     return ('<?xml version="1.0"?><Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">'

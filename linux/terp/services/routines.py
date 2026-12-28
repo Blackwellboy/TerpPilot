@@ -81,8 +81,8 @@ class Routines:
                 raise Trouble(f"that would be more than {ALL} things in a row")
         return out
 
-    def add(self, name: Any, goals: Any, old: str | None = None) -> str:
-        """`old`: the name or id it had before."""
+    def add(self, name: Any, goals: Any, old: str | None = None, *, original: dict | None = None) -> str:
+        """`old`: the name or id it had before, "" for a new one from the window. Without it, the one with this name is replaced."""
         name = plain(str(name or ""))
         name = re.sub(r" routine$", "", name) or name
         goals = [flat(str(g)) for g in ([goals] if isinstance(goals, str) else goals if isinstance(goals, (list, tuple)) else [])]
@@ -96,38 +96,65 @@ class Routines:
         if any(secret(g) for g in goals):
             raise Trouble("there is a password, a key or a card number in it, and I never keep those")
         before = self.all()
-        was = next((r for r in before if old and old in (r.id, r.name)), None) or next((r for r in before if r.name == name), None)
+        if old is not None and any(r.name == name and old not in (r.id, r.name) for r in before):
+            raise Trouble(f"there is already a routine {quote(name)}. This one needs another name")
+        if old:
+            matches = [r for r in before if old in (r.id, r.name)]
+            if len(matches) != 1:
+                raise Trouble("that routine changed. Open it again before saving")
+            was = matches[0]
+        else:
+            was = next((r for r in before if r.name == name), None) if old is None else None
+        if original is not None and (not was or vars(was) != original):
+            raise Trouble("that routine changed. Open it again before saving")
         made = Routine(name, goals, was.id) if was else Routine(name, goals)
-        rest = {r.name: r for r in before if not was or r.id != was.id} | {name: made}
-        for r in rest.values():                     # also the others: they may name this one
-            self._expand(r, rest, ())
-        if not was and len(before) >= MOST:
-            raise Trouble(f"there are {MOST} routines already. Remove one first")
-        self._put(made)
-        self.keep(lambda: self._put(was) if was else self.remove(made.id))
+        self._put(made, was)
+        self.keep(lambda: self._put(was, made) if was else self.remove(made.id, expected=made))
         return ""
 
-    def _put(self, r: Routine) -> None:
+    def _put(self, r: Routine, was: Routine | None = None) -> None:
         def do(d: list[dict]) -> list[dict]:
-            new, out = dict(name=r.name, goals=r.goals, id=r.id), []
-            for x in d:
-                if x["id"] == r.id:
-                    out.append(new)
-                elif x["name"] != r.name:
-                    out.append(x)
-            return out if new in out else out + [new]
+            # A second editor may have saved since all(). Undo must obey the
+            # same checks, against the rows read under the store lock.
+            rows = [Routine(x["name"], x["goals"], x["id"]) for x in d]
+            if [x for x in rows if x.id == r.id] != ([was] if was else []):
+                raise Trouble("that routine changed. Open it again before saving")
+            if any(x.name == r.name and x.id != r.id for x in rows):
+                raise Trouble(f"there is already a routine {quote(r.name)}. This one needs another name")
+            if not was and len(rows) >= MOST:
+                raise Trouble(f"there are {MOST} routines already. Remove one first")
+            rest = {x.name: x for x in rows if x.id != r.id} | {r.name: r}
+            for other in rest.values():
+                self._expand(other, rest, ())
+            new = dict(name=r.name, goals=r.goals, id=r.id)
+            return [new if x["id"] == r.id else x for x in d] if was else d + [new]
         self._change(do)
 
-    def drop(self, name: Any) -> str:
-        r = self.find(str(name or "")) or next((x for x in self.all() if x.id == name), None)
-        if not r:
+    def drop(self, name: Any, *, original: dict | None = None) -> str:
+        # Invocation shortcuts are not deletion aliases. After deleting
+        # "run studio", a retry must not also remove "studio".
+        text = str(name or "")
+        key = plain(text)
+        names = {key} if original is not None else {key, key.removesuffix(" routine")}
+        matches = [] if not key or words.mentioned(text) else [
+            r for r in self.all() if r.name in names or r.id == name]
+        if not matches:
             raise Trouble(f"there is no routine {quote(cut(str(name), 60))}")
-        self.remove(r.id)
+        if len(matches) != 1:
+            raise Trouble("there is more than one routine like that. I left them alone")
+        r = matches[0]
+        if original is not None and vars(r) != original:
+            raise Trouble("that routine changed. Open it again before deleting")
+        self.remove(r.id, expected=r)
         self.keep(lambda: self._put(r))
         return ""
 
-    def remove(self, id: str) -> None:
-        self._change(lambda d: [r for r in d if r["id"] != id and r["name"] != id])
+    def remove(self, id: str, *, expected: Routine | None = None) -> None:
+        def do(d: list[dict]) -> list[dict]:
+            if expected and [Routine(x["name"], x["goals"], id) for x in d if x["id"] == id] != [expected]:
+                raise Trouble("that routine changed. I left it alone")
+            return [x for x in d if x["id"] != id]
+        self._change(do)
 
     def facts(self) -> str:
         return "Routines: " + ", ".join(quote(r.name) for r in self.all()) if self.all() else ""

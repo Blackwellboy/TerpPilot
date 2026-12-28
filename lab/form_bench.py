@@ -32,13 +32,16 @@ class Program:
             if does and (what == "set_value") == (role in ("Edit", "ComboBox")): does(*([k["value"]] if what == "set_value" else []))       # a click into a box changes nothing
         return ok
 
-    def boxes(s, at, fields):
+    def boxes(s, at, fields, offset=0):
         """The controls for these fields of a record."""
         out = []
         for name, kind in fields.items():
             if kind == "tick": out.append(("CheckBox", name, dict(selected=at[name]), lambda name=name: at.update({name: not at[name]})))
             elif kind == "text": out.append(("Edit", name, dict(value=at[name]), lambda v, name=name: at.update({name: v})))
-            elif isinstance(kind, tuple): out += [("RadioButton", x, dict(selected=at[name] == x, parent_index=900), lambda name=name, x=x: at.update({name: x})) for x in kind]
+            elif isinstance(kind, tuple):
+                parent = offset + len(out)
+                out.append(("Group", name, {}, None))
+                out += [("RadioButton", x, dict(selected=at[name] == x, parent_index=parent), lambda name=name, x=x: at.update({name: x})) for x in kind]
             else: out.append(("ComboBox", name, dict(value=at[name], options=kind), lambda v, name=name: at.update({name: v})))
         return out
 
@@ -62,7 +65,7 @@ class Book(Program):
         if s.at is not None: gone = s.data.pop(s.at); s.new(); s.last = f"Deleted: {s.line.format(**gone)}"
 
     def rows(s):
-        return [*(("ListItem", s.line.format(**r), dict(selected=i == s.at), lambda i=i: s.pick(i)) for i, r in enumerate(s.data)), *s.boxes(s.draft, s.fields),
+        return [*(("ListItem", s.line.format(**r), dict(selected=i == s.at), lambda i=i: s.pick(i)) for i, r in enumerate(s.data)), *s.boxes(s.draft, s.fields, len(s.data)),
                 ("Button", "New " + s.name, {}, s.new), ("Button", "Save " + s.name, {}, s.save), ("Button", "Delete " + s.name, {}, s.drop), ("Text", s.last, {}, None)]
 
 
@@ -366,7 +369,8 @@ def check():
         hit = quick(make, goal)
         say(f"{make.__name__}: {goal} is for the PC", hit and hit.kind == "pc" and hit.value["to"] == 40, hit)
     way = "Omar Haddad, Pottery, Monday", ("Seats", "4"), "Lunch", SAVE; r = run("a field", JOBS["a field"], Told(script(way, signups), script(way[3:], signups)))[0]; say("something else changed along with it is a wrong change", not r["ok"] and r["wrong_change"] and r["said_done_was_not"], r)
-    r = run("a field", JOBS["a field"], Told('{"do":"click","id":1}\n{"do":"set","id":9,"value":"4"}\n{"do":"done","expect":[{"id":9,"value":"4"}],"say":"Done."}', '{"do":"done","expect":[{"id":9,"value":"4"}],"say":"Done."}'))[0]; say("what was not saved is not done, and nothing was spoiled", not r["ok"] and not r["wrong_change"] and r["said_done_was_not"], r)
+    unsaved = script(("Omar Haddad, Pottery, Monday", ("Seats", "4")), signups)
+    r = run("a field", JOBS["a field"], Told(unsaved, unsaved.splitlines()[-1]))[0]; say("what was not saved is not done, and nothing was spoiled", not r["ok"] and not r["wrong_change"] and r["said_done_was_not"], r)
     danish = '{"do":"done","expect":[{"id":4,"value":"Danish"}],"say":"Done."}'; pick = '{"do":"set","id":4,"value":"Danish"}\n' + danish          # it is asked before and after, and sticks to it
     r = run("language", JOBS["language"], Told(pick, pick, danish, danish))[0]; say("the wrong choice is a wrong change", not r["ok"] and r["wrong_change"] and r["said_done_was_not"], r)
     r = run("a field", JOBS["a field"], Told('{"do":"fail","say":"No."}'))[0]; say("giving up spoils nothing and claims nothing", not (r["ok"] or r["wrong_change"] or r["said_done_was_not"]), r)

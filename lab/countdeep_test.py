@@ -285,6 +285,31 @@ def tables():
     none("the same value, however a sheet writes it", ((v, x) for v in [0, 1, 12, 1200, 1234.5, .5, -3, -1200.25] + [rnd.randint(1, 10 ** 7) / 4 for _ in range(300)] for x in (f"{v:,.2f}", f"${v:,.2f}", f" {v} ", f"{v:,.3f}") if not across.alike(str(v), x) or across.alike(str(v), f"{v + 1:,.2f}") or across.alike(str(v), f"{v}%")))
     check("noughts in front are part of it, and nothing is not nought", not across.alike("0012", "12") and not across.alike("007", "7") and across.alike("0012", "0012") and not across.alike("0", "") and not across.alike("", "0") and not across.alike("TP-1", "TP-10") and across.alike("a\n b\ufffc", "A b") and across.alike("0.5", ".5"))
     check("what a sheet would work out is seen", all(map(across.FORMULA.match, ("=1+1", "=HYPERLINK(1)", "+SUM(A1)", "@SUM(A1)", "-cmd|x(1)"))) and not any(map(across.FORMULA.match, ("-5", "+49 151", "a=b", "@name", "TP-1", "(5)"))))
+    for heads in (["ID", "QT"], ["ID", "CC"], ["S", "M"], ["A", "O"][::-1], ["ID"], ["", "ID"]):
+        for apart in (False, True):
+            wide = [["Pencil", "2"], ["Pen", "7"], ["Ink", "9"]]; body = [r[:len(heads)] for r in wide]; s = table("t1", heads, body, apart=apart); d = table("t2", ["Item", "Quantity"][:len(heads)], [["", ""]] * 4)
+            a.tables = dict(t1=s, t2=d); named = {h: x for h, x in zip(heads, d.heads) if h}; got = a.plan({"from": "t1", "to": "t2", "cols": named}, d); want = {(1 + i, c): r[c] for i, r in enumerate(body) for c, h in enumerate(heads) if h}
+            check(f"short headings in capitals are no column letters, and the first row goes along: {heads}{', a row of their own' * apart}", got == want, got)
+    d = table("t2", ["ID", "QT"], [["", ""]] * 4); check("nor is the first row of such a table left empty", a.plan(dict(cols=["ID"], rows=[["7"]]), d) == {(1, 0): "7"}, a.plan(dict(cols=["ID"], rows=[["7"]]), d))
+    for heads in (["A", "B"], ["", "A", "B"], ["A", "C"], ["C", "D"], ["Z", "AA"]):
+        s = table("t1", heads, [["", "Item", "Sum"][-len(heads):], ["", "Pen", "7"][-len(heads):]], apart=True); a.tables = dict(t1=s); d = table("t2", ["Item", "Quantity"], [["", ""]] * 4)
+        got = a.plan({"from": "t1", "cols": {"Item": "Item", "Sum": "Quantity"}}, d); check(f"column letters are still seen, and the names in the first row are no values: {heads}", s.lettered and got == {(1, 0): "Pen", (1, 1): "7"}, got)
+    s = table("t1", ["Item", "Sum"], [["Pen", "7"], ["Ink", "9"]]); a.tables = dict(t1=s); d = table("t2", ["Item", "Quantity"], [["Pen", ""], ["Ink", ""]]); go = lambda **k: a.plan({"from": "t1", "cols": {"Sum": "Quantity"}, **k}, d)
+    check("an empty choice of rows is not all of them", refuses("names no row", lambda: go(only=[])) and refuses("names no row", lambda: go(only=[], by={"Item": "Item"})) and list(go(only=None).values()) == list(go().values()) == ["7", "9"] and list(go(only=[2]).values()) == ["9"])
+    check("a row number cannot be split into digits or rounded down", all(refuses("row numbers", lambda: go(only=x)) for x in ("12", [1.9], [True], {"1": 2})) and list(go(only=["2"]).values()) == ["9"])
+    s = table("t1", ["Item", "Sum"], [["Item", "35"], ["Pen", "2,50"]])
+    d = table("t2", ["Item", ""], [["Pen", ""], ["Ink", ""]], sheet=True)
+    a.tables = dict(t1=s)
+    match = lambda **k: a.plan({"from": "t1", "cols": {"Sum": "B"}, "by": {"Item": "Item"}, **k}, d)
+    check("a value equal to a sheet heading does not match the header row", match() == {(1, 1): "2,50"} and refuses("no row has", lambda: match(only=[1])))
+    for heads in (["A", "ID"], ["ID", "IE"], ["A", "B"]):
+        for apart in (False, True):
+            s = table("t1", heads, [["Pen", "2,50"], ["Ink", "9"]], apart=apart)
+            s.sheet = False
+            d = table("t2", ["Item", "Quantity"], [["", ""]] * 2)
+            a.tables = dict(t1=s)
+            got = a.plan({"from": "t1", "cols": dict(zip(heads, d.heads))}, d)
+            check(f"an ordinary table keeps the first value even under {heads}, apart={apart}", got == {(1, 0): "Pen", (1, 1): "2,50", (2, 0): "Ink", (2, 1): "9"}, got)
 
 
 if __name__ == "__main__":

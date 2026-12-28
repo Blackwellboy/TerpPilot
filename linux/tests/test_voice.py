@@ -135,9 +135,9 @@ def _while_working(language, own, *phrases, barge=False):
         if kind == "heard":
             Assistant._heard(job, *args, 1)
 
-    t = SimpleNamespace(tongue=SimpleNamespace(waiting=bool(own)), held=False, stop_at=0, paused=False, wary=False,
+    t = SimpleNamespace(tongue=SimpleNamespace(waiting=bool(own)), held=False, stop_at=0, paused=False, wary=False, doubt=None,
                         settings=dict(language=language, barge=barge), _own=lambda: own, _send=send,
-                        _go_on=lambda nod=False: None, _over=lambda: None, _cut_in=lambda: events.append("cut"))
+                        _go_on=lambda nod=False, final=True: None, _over=lambda: None, _cut_in=lambda: events.append("cut"))
     for text, final in phrases:
         talk.Talk._heard(t, ears.tidy(text), final)
     return events
@@ -252,6 +252,104 @@ def test_once_wary_only_stop_counts_over_the_voice(monkeypatch, text, ended, tak
     t.tongue = SimpleNamespace(speaking=not ended, waiting=[] if ended else [[1, SAID, 0]], spoken=[(ended, SAID)], recent=lambda seconds: SAID, hush=lambda: ("", ""), pause=lambda on: None)
     t._heard(text, True)
     assert got == ([text] if taken else [])
+
+
+def over_an_answer(monkeypatch, own=SAID):
+    """A call in which the voice talks, and what was heard and sent."""
+    got = []
+    t = talk.Talk(dict(ears="off", echo="off"))
+    monkeypatch.setattr(t, "_send", lambda what, *more: got.append((what, more[0])) if what in ("heard", "note") else None)
+    t.live, t.ears.began = True, 100.0
+    t.tongue = SimpleNamespace(speaking=True, waiting=[[1, own, 0]], spoken=[(0.0, own)], recent=lambda seconds: own, hush=lambda: ("", ""), pause=lambda on: None, speaker=SimpleNamespace(played=[]))
+    t.echo.alike = lambda played: 0.0
+    return t, got
+
+
+def test_a_stop_that_was_first_read_as_something_else_is_no_false_alarm(monkeypatch):
+    """From a real microphone: "Start.", and a moment later "Stop." After three of them only "stop" could interrupt it."""
+    t, got = over_an_answer(monkeypatch)
+    for first in ("Start.", "Startup.", "Start.", "Snap."):
+        t._talks()
+        t._begins()
+        assert t.paused
+        t._heard(first, False)
+        assert not t.paused                                     # it goes on at once, as before
+        t._heard("Stop.", True)
+        assert not t.wary and not t.alarms and not t.fooled
+    assert got == [("heard", "Stop.")] * 4
+
+
+def test_what_stays_nobody_counts_once(monkeypatch):
+    t, got = over_an_answer(monkeypatch)
+    for n in (1, 2, 3):
+        assert not t.wary
+        t._talks()
+        t._begins()
+        t._heard("Snap.", False)
+        assert len(t.alarms) == n - 1                           # not before it is settled
+        t._heard("Snap.", True)
+        assert len(t.alarms) == n and t.fooled == 1
+    assert t.wary and [what for what, _ in got] == ["note"]
+
+
+def test_a_phrase_that_never_ends_still_counts(monkeypatch):
+    """Its own voice in the microphone can go on and on. It must not hold still for that again and again."""
+    t, _ = over_an_answer(monkeypatch)
+    held = 0
+    t._talks()
+    for _ in range(6):
+        t._begins()
+        held += t.paused
+        t._heard("Snap.", False)
+    assert held == 2
+
+
+def test_pending_echo_is_not_charged_to_the_next_answer(monkeypatch):
+    t, _ = over_an_answer(monkeypatch)
+    t._talks()
+    t._begins()
+    t._heard("Start.", False)
+    t._silent()
+    t._talks()
+    t._heard("Snap.", True)
+    assert len(t.alarms) == 1
+    assert t.fooled == 0
+    for _ in range(2):
+        t._begins()
+        assert t.paused
+        t._heard("Snap.", True)
+    assert t.wary
+
+
+@pytest.mark.parametrize("trigger", ["_begins", "_over_it"])
+def test_resolving_third_alarm_does_not_pause_again(monkeypatch, trigger):
+    t, got = over_an_answer(monkeypatch)
+    t.echo.somebody = lambda played: True
+    for final in (True, True, False):
+        t._talks()
+        t._begins()
+        t._heard("Snap.", final)
+    assert not t.wary and not t.paused and len(t.alarms) == 2
+    getattr(t, trigger)()
+    assert t.wary and len(t.alarms) == 3
+    assert not t.paused
+    assert [event for event, _ in got] == ["note"]
+    t._spotted()
+    assert t.paused
+    t._heard("Stop.", True)
+    assert got[-1] == ("heard", "Stop.")
+
+
+def test_real_stop_final_after_a_new_answer_is_still_no_alarm(monkeypatch):
+    t, got = over_an_answer(monkeypatch)
+    t._talks()
+    t._begins()
+    t._heard("Start.", False)
+    t._silent()
+    t._talks()
+    t._heard("Stop.", True)
+    assert not t.alarms and not t.fooled
+    assert got == [("heard", "Stop.")]
 
 
 # ---- the sound check ----
@@ -724,12 +822,19 @@ def test_continues_after_a_pause(hearing, lead, complete):
     assert until(lambda: [x for x in got if x[1]]) == [(complete, True)]
 
 
-@pytest.mark.parametrize("tail", [("12 gig GPU instead of just doing a basic", "search?"),
-                                  ("12 gig GPU instead of just doing a", "basic search?")])
-def test_thinking_pauses_make_four_transcripts_but_one_request(hearing, tail):
+@pytest.mark.parametrize("parts", [
+    ("Are you able to find", "A specific", "12 gig GPU instead of just doing a basic", "search?"),
+    ("Are you able to find", "A specific", "12 gig GPU instead of just doing a", "basic search?"),
+    ("Are you able to find", "a specific", "twelve gig GPU instead of doing just a", "basic search"),
+    ("Can you find uh", "good pancake recipe"),
+    ("Are you able to find", "A specific", "twelve gig GPU instead of doing just a", "basic search?"),
+    ("Can you find uh", "good pancake recipe."),
+    ("Find a GPU instead of doing just a basic uh", "search on the web"),
+    ("What is the difference between a lake and a", "pond"),
+])
+def test_thinking_pauses_make_separate_transcripts_but_one_request(hearing, parts):
     from terp.app import Assistant
 
-    parts = ("Are you able to find", "A specific", *tail)
     requests = []
     a = Assistant(SimpleNamespace(settings={}, pilot=None, services=None, voice=None, routine=lambda t: None))
     a.open, a.phase, a._request = True, "listening", requests.append

@@ -22,7 +22,7 @@ the first part that gives None goes with all the rest to the brain (tell it what
     {"do":"type","text":"..."}        only said word for word ("type hello"), with a text box under the cursor
     {"do":"key","keys":"escape"}      escape, tab, enter, arrows, ctrl+c ... (enter can send something: the gate decides as for a brain's step)
     {"do":"mark","id":5}  {"do":"open","app":"Firefox"}  {"do":"go","url":"https://...","name":"youtube"}  {"do":"window","window":2}  {"do":"undo"} (with "n":3 or "all":true)
-    {"do":"pc","act":...}  act: volume (to: 0-100), louder, quieter, mute, unmute, mute microphone, unmute microphone, play, pause, next, previous, brightness (to: 0-100), brighter, darker,
+    {"do":"pc","act":...}  act: volume (to: 0-100), louder, quieter (by: so much), mute, unmute, mute microphone, unmute microphone, play, pause, next, previous, brightness (to: 0-100), brighter, darker (by: so much),
           dark mode, light mode, screenshot (with "of":"window" only the one in front), lock, sleep, screen off, restart, shut down, log out, empty trash, wifi on, wifi off, bluetooth on, bluetooth off,
           do not disturb on, do not disturb off, night light on, night light off, show desktop, overview, next workspace, previous workspace, workspace (to: 1-20), move to workspace (to: n, "next" or "previous"), airplane mode on, airplane mode off, sound output (to: "headphones"), battery, disk space, what is playing
           on the window in front: minimize, maximize, restore, full screen, leave full screen, close, left half, right half, other screen
@@ -30,7 +30,8 @@ the first part that gives None goes with all the rest to the brain (tell it what
     {"do":"timer","seconds":600,"for":"pasta"}                       a countdown. "for" can be missing; "to call mom" keeps its "to"
     {"do":"timer","at":"06:30","on":"2026-12-26","seconds":n,"alarm":true,"for":"..."}   once, at a clock time (local). "seconds" is how far away that is now. No "alarm": a reminder
     {"do":"timer","at":"09:00","days":[0,1,2,3,4],"for":"..."}       comes back; 0 is Monday      {"do":"timer","every":30,"for":"..."}  every so many minutes
-    {"do":"timer","cancel":"pasta"}   "timer", "alarm", "reminder": the only one there is. "all timers", "all alarms", "all reminders"      {"do":"timer","snooze":10}      {"do":"timer","list":true}  how long is left
+    {"do":"timer","cancel":"pasta"}   by its name, by when it rings or how long it was set for ("7 am alarm", "morning alarm", "ten minute timer"). "timer", "alarm", "reminder": the only one there is, if it can be called that. "all timers", "all alarms", "all reminders". While that one rings, it only goes quiet
+    {"do":"timer","snooze":10}      {"do":"timer","list":true}  how long is left
     {"do":"remember","note":"..."}  {"do":"forget","note":"..."}  {"do":"routine","name":"stream mode","goals":[...]}
     {"do":"private","name":"Chase","sure":true}  {"do":"private","list":true}  {"do":"private","name":..,"off":true,"sure":..}   not sure: only if desktop.has(name), as on the Mac
 ### Steps that only a reflex makes: the pilot does these itself

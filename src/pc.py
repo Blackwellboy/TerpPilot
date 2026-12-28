@@ -163,6 +163,28 @@ def later(host, text, still):
         time.sleep(.5)
 
 
+def preserve_damage(path, raw):
+    """Keep the original under the name known to Privacy. Never reuse it for different bytes."""
+    copy = path.with_name(f"{path.stem}.unreadable{path.suffix}")
+    try:
+        with copy.open("xb") as f:
+            f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())
+    except FileExistsError:
+        pass                                    # the same damaged file may have been read on a previous start
+    except OSError as e:
+        raise Busy(f"I could not save {copy.name}. Check the file and restart before saving changes") from e
+
+    def unchanged():
+        if bytes_of(copy) != raw:
+            raise Busy(f"Move {copy.name} to a safe place and restart before saving changes")
+        if bytes_of(path) != raw:
+            raise Busy(f"{path.name} changed during recovery. Restart to use the new file")
+    unchanged()
+    return unchanged
+
+
 def aside(path):
     """A file that makes no sense is kept beside the new one, in case he wants to repair it."""
     try:
@@ -599,9 +621,11 @@ class Timers:
         self.listed = {}                        # by the name of a line: under which moments Windows has it, each with its day, see when.days_of
         self.waits, self.ringing = waits, []        # waits: what has rung stays in ringing, and in the file, until he answers it
         self.unread = False                     # another program held the file at the start: nothing goes over it then, and Windows rings for what is in it
+        self.missing, self.recovering = "", None
+        damaged = False
         try:
-            raw, rows, damaged = bytes_of(self.path, 30) or b"[]", [], False
-            kept = json.loads(raw.decode("utf-8"))
+            raw, rows, damaged = bytes_of(self.path, 30), [], False
+            kept = [] if raw is None else json.loads(raw.decode("utf-8"))
             if not isinstance(kept, list):
                 raise ValueError("not a list of timers")
             for t in kept:
@@ -616,11 +640,22 @@ class Timers:
             self.ringing = [t for t in rows if "rang" in t] if waits else []
             self.paused = [t for t in rows if "left" in t]
             if damaged:
-                keep(self.path.with_name(f"{self.path.stem}.unreadable{self.path.suffix}"), raw)
+                if len(rows) < len(kept):       # else each of them still rings
+                    self.missing = "Some of your timers and reminders could not be read and will not ring"
         except Trouble:
             self.unread = True
+            self.missing = "Another program holds the file with your timers and reminders, so I do not know them until you start me again"
         except (ValueError, RecursionError):
-            self.unread = not aside(self.path)
+            damaged = True
+            self.missing = "Your timers and reminders could not be read, so I start without them"
+        if damaged:
+            try:
+                self.recovering = preserve_damage(self.path, raw)
+                if self.missing:
+                    self.missing += f". The file as it was is kept as {self.path.stem}.unreadable{self.path.suffix}"
+            except Trouble as e:
+                self.unread = True
+                self.missing = ". ".join(filter(None, (self.missing, str(e))))
         self._saved = tuple(self.list)         # a timer that only runs in memory can be cancelled even while writes fail
         self.poke, self.alarm, self.waker = k.CreateEventW(None, False, False, None), Alarm(), Alarm(True) if bell else None
         self.thread = threading.Thread(target=self.watch, daemon=True, name="timers")
@@ -632,7 +667,13 @@ class Timers:
     def write(self):
         if self.unread:
             raise Trouble(f"{self.path.name} could not be read when I started")
-        keep(self.path, json.dumps([dict(t, listed=self.listed[n]) if (n := self.name(t)) in self.listed else t for t in self.list] + self.paused + self.ringing, ensure_ascii=False))
+        rows = [dict(t, listed=self.listed[n]) if (n := self.name(t)) in self.listed else t for t in self.list] + self.paused + self.ringing
+        text = json.dumps(rows, ensure_ascii=False)
+        if self.recovering:
+            keep(self.path, text, before_replace=self.recovering)
+        else:
+            keep(self.path, text)
+        self.recovering = None
         self._saved = tuple(self.list)
 
     def save(self):
