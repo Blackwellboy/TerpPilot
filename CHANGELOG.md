@@ -50,6 +50,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 
 ### Fixed
 
+- **"マイクを切って" mutes your microphone.** "Turn the microphone off" ended the talk with TerpPilot in Japanese and left your microphone open in the call. In the other languages it muted it already.
 - **A yes only counts for what was asked, in every language.** Asked "Should I press Send?", the Japanese "はい、消して" (yes, delete it) counted as a yes, and "yes, send it" counted for a question about deleting. 22 languages had one of these gaps or both. Now the question stays open, as it already did in English. A plain yes works as before.
 - **A half-ticked box is not taken for an empty one.** The box above a list is half ticked when only some of the list are. Asked to untick it, TerpPilot found nothing to do. Now it unticks it and checks that. If the box is one that needs your yes, it still asks.
 - **A message to an agent that you take back in the same breath is not sent at once.** "Tell the login thread to run the tests, scratch that" or "..., let me see it first" could go out anyway. Now you see the message first.
