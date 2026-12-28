@@ -615,6 +615,11 @@ def kept():
     check("another program holds it at the start: not taken for none, and a new one does not get its number", "cannot be read right now" in said and "No backup" not in said and list(b2.plans) == ["2"] and set(W.rows) == {"1", "2"}, (said, b2.plans)); b2.look(); check("and it is there at the next look", set(b2.plans) == {"1", "2"} and not b2.unread and not h2.spoke, (b2.plans, h2.spoke))
     file.with_name("3.json").write_text("[1]"); h4 = Host(top / "data", {}); b4 = backup.Backup(h4, W, wait=9999); said = b4.list({}); b4.close()
     check("a list in place of a plan: he hears which backups still run", "is damaged" in said and "Documents" in said and "Pictures" in said and set(W.rows) == {"1", "2"}, said)
+    for broken in (dict(at="18:70"), dict(at="7 pm"), dict(at=None), dict(days=[7]), dict(days=["sun"]), dict(days=3), dict(days=None, on="2031-02-29")):
+        file.with_name("3.json").write_text(json.dumps(dict(json.loads(file.read_bytes()), id=3, what="Letters", days=[5, 6], at="18:40") | broken)); W.rows["3"] = dict(W.rows["1"]); h4 = Host(top / "data", {}); b4 = h4.addons["backup"] = backup.Backup(h4, W, wait=9999)
+        try: said = h4.ask("What backups do I have?")
+        except Exception as e: said = repr(e)
+        b4.close(); check(f"a time that does not exist hides no other backup, and he hears of it: {broken}", "is damaged" in said and "Documents to" in said and "Pictures to" in said and "Letters" not in said and set(W.rows) == {"1", "2"} and not file.with_name("3.json").exists(), said)
     file.with_name("3.json").write_bytes(file.read_bytes())
     h5 = Host(top / "data", {}); b5 = backup.Backup(h5, W, wait=9999); said = b5.list({}); b5.close()
     check("a plan with another backup's number cannot replace or stop that backup", "is damaged" in said and set(b5.plans) == set(W.rows) == {"1", "2"}, said)
