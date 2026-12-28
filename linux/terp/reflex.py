@@ -454,7 +454,7 @@ _SPELLED = re.compile(r"(?i)^\W*(?:(?:hey|terp|can you|could you|please|just|now
 _NO_SEARCH = re.compile(r"(?:(?:on|in|up|the|for) )*(?:it|this|that|these|those|him|her|them|one|something|anything|stuff|things?|up|on|here|bar|box|field|web|internet|(?:this|that|these|those) \w+)?(?: (?:up|on|here|else))*")
 _HUMS = re.compile(r"(?<![\w'’])(?:[Uu]m+|[Uu]h+m*|[Ee]rm+|[Hh]mm+)(?![\w'’])\s*")
 _QUOTED = re.compile(r"[\"“”]([^\"“”]+)[\"“”]")
-_CLIPPED = re.compile(r"(?i)['‘](?:\d0s|til|cause|em)\b")         # an apostrophe, no quotation mark: '80s music
+_CLIPPED = re.compile(r"(?i)['‘](?:\d\ds?|n|til|cause|em|twas|tis|round|bout)\b")         # an apostrophe, no quotation mark: '80s music, the class of '84, rock 'n roll
 _STAND = "quotedwords"
 _ENTERED = re.compile(r" and (?:hit|press) (?:enter|return)$")
 

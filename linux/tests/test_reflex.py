@@ -955,7 +955,7 @@ def test_parts(text, n):
 @pytest.mark.parametrize("want", [
     ["search for 'Stay! Read On'", "explain the title"], ["search for ‘Stay! Read On’", "explain the title"], ['search for "Stay! Read On"', "explain the title"], ["search for 'keep calm and scroll down'", "scroll up"], ["search for 'keep calm and scroll down' on youtube", "scroll up"], ["search for 'cats'", "refresh"], ["refresh", "search for 'Stay! Read On'", "explain the title"],
     ["scroll up", "search for give and take examples", "explain the results"], ["refresh", "search for stop and go traffic"], ["refresh", "search for stop and go traffic", "refresh"], ["refresh", "search for cats", "open the first one"],
-    ["search for dogs' toys", "open the girls' page"], ["open 'Stay", "Play'", "scroll up"], ["search for '80s music", "open the kids' page"], ["search for 'til dawn", "open the girls' page"]])
+    ["search for dogs' toys", "open the girls' page"], ["open 'Stay", "Play'", "scroll up"], ["search for '80s music", "open the kids' page"], ["search for 'til dawn", "open the girls' page"], ["search for the class of '84", "open the kids' page"], ["search for rock 'n roll", "open the kids' page"], ["search for 'twas the night", "open the kids' page"]])
 def test_what_is_looked_for_stays_whole(want):
     joined = want[0] + "".join((" and " if p.startswith(("Play", "open the")) else " then ") + p for p in want[1:])
     assert reflex.parts(joined) == want
