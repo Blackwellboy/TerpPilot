@@ -422,13 +422,13 @@ def test_cancel(timers):
 
 def test_the_only_one_left_is_not_cancelled_for_another_kind(timers):
     alarm, call, laundry, five = dict(at="07:00", every="day", alarm=True), {"at": "12:00", "for": "to call Ada"}, {"at": "12:00", "for": "laundry"}, dict(at="17:00")
-    for step, want in ((call, "12pm alarm"), (alarm, "7am reminder"), (alarm, "1 o'clock alarm")):        # nothing but another kind, or another hour, is there
+    for step, want in ((call, "12pm alarm"), (alarm, "7am reminder"), (alarm, "1 o'clock alarm"), (alarm, "1 alarm"), (alarm, "one reminder"), ({"at": "17:00", "for": "about the 7 am call"}, "7 am alarm"), ({"at": "17:00", "for": "morning pills"}, "morning alarm")):        # nothing but another kind, or another hour, is there
         timers.set(Step(**step))
         with pytest.raises(Trouble, match="no timer called"):
             timers.cancel(want)
         assert len(timers.all()) == 1
         timers.cancel("all")
-    for step, want, left in ((alarm, "timer", "the alarm at 07:00 tomorrow"), (alarm, "the reminder", "the alarm at 07:00 tomorrow"), (call, "alarm", 'the reminder "to call Ada"'), (call, "timer", 'the reminder "to call Ada"'),
+    for step, want, left in ((alarm, "timer", "the alarm at 07:00 tomorrow"), (alarm, "the reminder", "the alarm at 07:00 tomorrow"), (alarm, "last reminder", "the alarm at 07:00 tomorrow"), (call, "that alarm", 'the reminder "to call Ada"'), (call, "alarm", 'the reminder "to call Ada"'), (call, "timer", 'the reminder "to call Ada"'),
                              (laundry, "timer", 'the reminder "laundry"'), (dict(minutes=5), "alarm", "the timer at 10:05")):
         timers.set(Step(**step))
         with pytest.raises(Trouble, match=f"there is no {want.split()[-1]}, only {left}"):
@@ -596,8 +596,18 @@ def test_stop_only_matching_sounds(timers, clock):
     timers.cancel("all alarms")
     assert heard() == ["to call Mom"]
     assert [t["what"] for t in timers.all()] == ["11 am"]
+    with pytest.raises(Trouble):
+        timers.cancel("that alarm")  # only a reminder is ringing
+    assert heard() == ["to call Mom"] and len(timers.all()) == 1
     bell.hush()
     assert not heard()
+
+
+def test_one_is_a_time_when_a_kind_follows(timers):
+    for at in ("07:00", "13:00"):
+        timers.set({"at": at, "alarm": True})
+    timers.cancel("one alarm")
+    assert [timers.local(t["at"]).hour for t in timers.all()] == [7]
 
 
 def test_stop_does_not_hush_a_new_occurrence_during_selection(timers, clock):

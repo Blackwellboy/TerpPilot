@@ -119,30 +119,33 @@ EVERY = re.compile(rf"(?:(?P<all>every ?day|each day|daily|every single day)|(?:
                    rf"(?:every|each) {LIST}|on (?P<plural>(?:{'|'.join(DAYS)})s(?: and (?:on )?(?:{'|'.join(DAYS)})s)*)){OF_DAY.replace('<of>', '<of2>')}(?= |$)")
 OFTEN = re.compile(r"every (?:(?P<half>half (?:an )?hour)|(?:(?P<n>[a-z]+(?: [a-z]+)?|\d+) )?(?P<unit>minutes?|hours?))(?= |$)")
 # Behind something that comes back: where it ends, starts or leaves out a day. Nothing here can hold that, and without it, it rings for ever: "for ten days", "until Friday", "except Sunday"
-LIMIT = re.compile(rf"\b(?:the rest of|until|till|except|excluding|unless|apart from|other than|but not|not on|as of|(?<!to )only|today(?!'s)|(?<!for )(?<!plan )tomorrow(?!'s)|tonight|(?:start|beginn)ing|from (?:now|today|tomorrow|{'|'.join(DAYS)})|for (?:the )?(?:(?:next|rest) )?(?:of )?(?:[\w-]+ ){{0,2}}(?:days?|nights?|weeks?|months?|years?)|"
+LIMIT = re.compile(rf"\b(?:the rest of|until|till|except|excluding|unless|apart from|other than|but not|not on|as of|(?<!to )only|today(?!'s)|(?<!for )(?<!plan )tomorrow(?!'s)|tonight|(?:start|beginn)ing|from (?:now|today|tomorrow|{'|'.join(DAYS)})|through (?:the end|{'|'.join(MONTHS)})|for (?:about |at least )?(?:the )?(?:(?:next|rest) )?(?:of )?(?:[\w-]+ (?:of |or |to )?){{0,2}}(?:days?|nights?|weeks?|fortnights?|months?|years?)|"
                    rf"(?:on )?(?:week|work)(?:days?|ends?)|(?:{'|'.join(DAYS)})s?)\b")
 # A count, a calendar cutoff, or an interval too long to be a daily activity.
 COUNT = rf"(?:\d+|{SIXTY}|an?|a few|several|a couple(?: of)?)"
 SERIES_END = re.compile(rf"(?:^|\bfor )(?:the next )?{COUNT} (?:more )?(?:weeks?|fortnights?|months?|years?|days?|times?|occurrences?|doses?|sessions?)\b|"
                         rf"\b(?:through|thru|ending) (?:the )?(?:{'|'.join(MONTHS)}|{'|'.join(m[:3] for m in MONTHS)}|sept|\d+)\b")
-LONG_HOURS = re.compile(rf"(?:^|\bfor )(?P<n>\d+|{SIXTY}) (?:hours?|hrs?)\b")
-INTERVAL_LIMIT = re.compile(rf"\bfor (?:about |around )?(?:the next |the |another )?(?:{COUNT}|half an?)(?: (?:and )?a half)? (?:more )?(?:hours?|hrs?|minutes?|mins?|seconds?|secs?)\b|\b(?:once|twice|thrice|(?:\d+|{SIXTY}) (?:more )?times?)\b")
+ABOUT, SO_MANY = r"(?:about |around |at least |up to )?(?:the next |the |another )?", rf"(?:\d+(?:[ .]\d+)?|{SIXTY})"
+LONG_HOURS = re.compile(rf"(?:^|\bfor ){ABOUT}(?P<n>\d+|{SIXTY}) ?(?:hours?|hrs?|h)\b")
+INTERVAL_LIMIT = re.compile(rf"\bfor {ABOUT}(?:{SO_MANY}(?: (?:or|to) {SO_MANY})?|an?|half an?|(?:a )?few|several|(?:a )?couple(?: of)?)(?: (?:and )?a half)? ?(?:more )?(?:hours?|hrs?|(?<=[\d ])h|minutes?|mins?|seconds?|secs?)\b|\b(?:once|twice|thrice|(?:\d+|{SIXTY}) (?:more )?times?)\b")
 GO = r"(?:(?:set|make|create|add|give me|start|put on) )?(?:up )?(?:(?:me )?(?:an?|another|the|my) )?"
 CALLED = r"(?:to|about|that|for|called|named|labeled)"
 ALARMS = [re.compile(x) for x in (r"(?:wake|get) me(?: up)? (?P<rest>.+)", rf"{GO}(?:(?P<b>[a-z]+) )?alarm(?: clock)? (?P<rest>.+)", rf"{GO}(?P<when>.+?) alarm(?: clock)?(?: (?P<a>{CALLED} .+))?",
                                   r"(?P<when>.+) (?:wake|get) me(?: up)?(?: (?P<a>(?:to|for) .+))?")]
+NO_NAME = frozenset("cancel delete remove stop end kill clear drop disable dismiss silence mute skip forget unset move change edit pause snooze check".split())
 REMINDERS = [re.compile(x) for x in (r"remind me (?P<rest>.+)", rf"{GO}reminder(?: for me)? (?P<rest>.+)", r"(?P<when>.+?) remind me (?P<a>(?:to|about|that) .+)")]
 IN_SPAN = re.compile(rf"(?:in|for) (?P<span>{SPANS})(?: from now)?")
 VAGUE = re.compile(r"\b(?:this|these|those|every|each|next|weekly|monthly|yearly)\b|\b(?:to|about) (?:that|it)\b")       # the brain sees what is meant and can write it down
 OPEN = re.compile(r" (?:in the (?:morning|afternoon|evening)|this (?:morning|afternoon|evening)|at night)$")
 # Dates as they are typed: "Feb 29", "2028-02-29", "29/02/2028", "Tue". Nothing in here reads them (is 3/4 in March or in April?), and the signs between the numbers are gone by now
 SHORT, NTH, DAY_NO = "(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)", rf"(?:\d\d?(?:st|nd|rd|th)?|{any_of(UNITS)})", r"(?:0?[1-9]|[12]\d|3[01])"
-TYPED = rf"(?:(?:{SHORT} (?:the )?{NTH}|{NTH} (?:of )?{SHORT})(?: (?:20)?\d\d)?|20\d\d {DAY_NO} {DAY_NO}|{DAY_NO} {DAY_NO} 20\d\d|tues?|thu(?:rs?)?|fri)"
+TYPED = rf"(?:(?:{SHORT} (?:the )?{NTH}|{NTH} (?:of )?{SHORT})(?: (?:20)?\d\d)?|20\d\d {DAY_NO} {DAY_NO}|{DAY_NO} {DAY_NO} 20\d\d|tues?|weds|thu(?:rs?)?|fri)"
 BARE = rf"(?:{DAY_NO} {DAY_NO}(?: \d\d)?|mon|wed|sat|sun)"         # only a date behind "on" or "by": "read chapter 3/4", "enjoy the sun"
 # A day in front of "at 3" that is not understood: with the time alone it would ring today. "A ticket for Friday at five" is meant as it is
 DATED = re.compile(rf"\b(?:(?:by|to|from|on|after|before|until|till|since)(?: the)? (?:{'|'.join(DAYS)}|today|tomorrow|tonight|weekends?)|(?:days?|weeks?|months?) (?:from|after|before) [\w' ]+|new year'?s?(?: eve| day)?|(?:christmas|xmas|boxing|valentine'?s|mother'?s|father'?s)(?: eve| day)?|"
-                   rf"easter(?: \w+)?|halloween|thanksgiving|on (?:[\w']+ ){{0,3}}(?:birthday|anniversary|eve)|(?:day|end|beginning|start|middle) of (?:the |next |this )?(?:month|week|year|{'|'.join(MONTHS)})|(?:in|by|early|late) (?:{'|'.join(MONTHS)})|(?:{'|'.join(DAYS)}|the)(?: the)? (?:\d\d?(?:st|nd|rd|th)|{any_of(UNITS)})|"
-                   rf"(?:{'|'.join(MONTHS)}) (?:the )?\d\d?(?:st|nd|rd|th)?|(?:no|not) later than|(?:on|every|each) (?:(?:{'|'.join(DAYS)}|weekday|weekend) )?(?:mornings?|afternoons?|evenings?|nights?)|in the (?:mornings|afternoons|evenings)|(?:on )?(?:week|school|work)(?:nights|days)|(?:{'|'.join(DAYS)}|today|tomorrow) (?:week|fortnight)|{TYPED}|(?:on|by|before|after|until|till) {BARE}|by|until|till|before|after)$")
+                   rf"easter(?: \w+)?|halloween|thanksgiving|on (?:[\w']+ ){{0,3}}(?:birthday|anniversary|eve|day)|(?:day|end|beginning|start|middle) of (?:the |next |this )?(?:month|week|year|{'|'.join(MONTHS)})|(?:in|by|early|late) (?:{'|'.join(MONTHS)})|(?:{'|'.join(DAYS)}|the)(?: the)? (?:\d\d?(?:st|nd|rd|th)|{any_of(UNITS)})|"
+                   rf"(?:{'|'.join(MONTHS)}) (?:the )?\d\d?(?:st|nd|rd|th)?|(?:no|not) later than|(?:on|every|each) (?:(?:{'|'.join(DAYS)}|weekday|weekend) )?(?:mornings?|afternoons?|evenings?|nights?)|in the (?:mornings|afternoons|evenings)|(?:on )?(?:week|school|work)(?:nights|days)|(?:{'|'.join(DAYS)}|today|tomorrow) (?:week|fortnight)|{TYPED}|(?:on|by|before|after|until|till) {BARE}|by|until|till|before|after)(?:(?: in| of)? 20\d\d)?$")
+NTH_DAY = re.compile(rf"\b(?:first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th|(?<=the )last) (?:(?:business|work|working) day|weekday|weekend|{'|'.join(DAYS)}|(?:mon|tues?|weds?|thu(?:rs?)?|fri|sat|sun)(?= (?:of|in|at)\b))\b")
 FEAST = re.compile(r"\b(?:black|good|cyber|ash|palm|easter|fat|shrove|super bowl) (?:friday|monday|tuesday|wednesday|sunday)\b")       # days with a name of their own: "about Black Friday at 9" is not "Black", on Friday
 RELATIVE = re.compile(rf"\bin (?:an?|another|few|several|half|\d+|{SIXTY})(?: [\w-]+){{0,3}} (?:days?|weekdays?|weekends?|weeks?|fortnights?|months?|years?)\b")
 # Where a day or a time can begin at the end of what it is about: "a ticket for Friday" has none
@@ -305,13 +308,15 @@ def tail(text, alarm):
 
 def asked(said, now=None, full=False):
     """said: reflex.plain() of the words. Two things at once, or anything that is not clear, is for the brain."""
-    if not SPEAKS.search(said) or len(said) > 200:
-        return None
+    if not SPEAKS.search(said) or len(said) > 200 or NTH_DAY.search(said):
+        return None                             # "the first Monday of January at nine" is not just "at nine"
     said, now = re.sub(r"\b([ap]) m\b", r"\1m", re.sub(r"(?<=\d)(am|pm)\b", r" \1", said)), now or dt.datetime.now()
     for alarm, rule in [(True, x) for x in ALARMS] + [(False, x) for x in REMINDERS]:
         if not (m := rule.fullmatch(said)):
             continue
         d = m.groupdict()
+        if d.get("b") in NO_NAME:
+            return None                         # "cancel alarm at 7": one that is there, and no new one called "cancel"
         if alarm and "rest" in d and (span := IN_SPAN.fullmatch(d["rest"])) and (long := seconds(span["span"])):
             return dict(seconds=round(long), alarm=True) if 60 <= long <= 86400 else None        # "wake me in twenty minutes"
         got, name = split(d["rest"], alarm) if "rest" in d else (read(d["when"]), named(d["a"]))
@@ -335,7 +340,7 @@ def asked(said, now=None, full=False):
             ends = re.sub(r" for the (?:day|night)$", "", name) if "every" in got else name         # "every night at 11 to lock up for the night" has no end, "every hour ... for the night" has one
             if SERIES_END.search(ends) or any((int(m["n"]) if m["n"].isdigit() else number(m["n"])) >= 24 for m in LONG_HOURS.finditer(ends)):
                 return None
-            if LIMIT.search(ends) or re.match(r"(?:an? |the next |the )?(?:[\w-]+ )?(?:days?|nights?|weeks?|months?|years?)\b", ends) or "often" in got and INTERVAL_LIMIT.search(said):
+            if LIMIT.search(ends) or re.match(r"(?:an? |the next |the )?(?:[\w-]+ (?:of )?)?(?:days?|nights?|weeks?|fortnights?|months?|years?)\b", ends) or "often" in got and INTERVAL_LIMIT.search(said):
                 return None
         if got and "time" in got and not (got["time"]["part"] or got["time"]["noon"]) and OPEN.search(name):
             return None                         # "at nine to call Ana in the evening": is that nine in the evening, or what the call is?

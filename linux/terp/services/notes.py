@@ -37,7 +37,20 @@ def compatible(words: str, note: str) -> bool:
         return [w for w in parts if w and w not in SMALL and
                 (len(w) <= 2 or not w.replace("'", "").isalpha())]
 
+    def negative(parts):
+        return any(w in ("no", "not", "never", "cannot") or w.endswith("n't") for w in parts)
+
     said, saved = tokens(words), tokens(note)
+    # Topic requests ("shellfish") still work. A repeated statement
+    # must not fall through to its opposite ("I never eat shellfish").
+    denied = negative(said)
+    if denied != negative(saved):
+        # A literal substring can itself be what was denied: "allergic to
+        # nuts" in "not allergic to nuts". A narrower topic ("nuts") can
+        # still name the note without reversing the statement.
+        starts = [i for i in range(len(saved)) if saved[i:i + len(said)] == said]
+        if denied or not starts or any(i and negative(saved[i - 1:i]) for i in starts):
+            return False
     if any(w not in saved for w in said if not w.isascii()):
         return False
     requested = identifiers(said)

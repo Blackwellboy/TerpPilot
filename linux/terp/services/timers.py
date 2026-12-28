@@ -432,12 +432,16 @@ class Timers:
 
     def cancel(self, which: Any) -> str:
         all_, want = self.all(), "" if which is True else named(which)
+        want = re.sub(r"^(1|one)(?= (?:timer|alarm|reminder)$)", r"\1 o'clock", want)                # "the alarm for one" is no "that one"
         # Keep an explicit kind for names and partial names as well as times.
         # A reminder called "morning" must not win over the morning alarm.
         kind = re.search(r"^(?:timer|alarm|reminder)(?= at )|(?<= )(?:timer|alarm|reminder)$", want)
         if kind:
             want = (want[:kind.start()] + want[kind.end():]).strip()
-            all_ = [t for t in all_ if self._is(t, kind[0])]
+            if want in ("last", "that", "this", "it"):
+                want = kind[0]   # report a lone other kind, but never hush it
+            else:
+                all_ = [t for t in all_ if self._is(t, kind[0])]
         if quiet := self._silence(want, all_, kind[0] if kind else ""):
             return quiet
         if want in EACH:

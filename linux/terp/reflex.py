@@ -838,8 +838,6 @@ def _timer(said: str, text: str, now: dt.datetime, full: bool) -> dict | None:
             return None
         if _BY_DAY.fullmatch(name) and name not in when.PARTS:
             return None                         # "tomorrow's alarm": nobody calls one that, and the brain sees which it is
-        if m[3] in ("1", "one") or m[1] == "1":
-            return dict(do="timer", cancel=f"{spell(name)} o'clock {m[2]}")  # "for one" is a clock time, not "that one"
         # A reminder and an alarm can have the same name, just as they can share a time.
         return dict(do="timer", cancel=f"{spell(name)} {m[2]}" if name and name != "last" else m[2])
     if got := when.clock(said):
@@ -1298,14 +1296,13 @@ def _find(text: str, at: _Look, full: bool = False) -> list[dict] | None:
         if n > 30 and n < 100 and not m[3]:
             return None                             # "volume up seventy": up to seventy, or that much more? The second would be very loud
         return [_pc(dict(up="brighter", down="darker")[m[2]] if m[1] == "brightness" else dict(up="louder", down="quieter")[m[2]], by=n)]
-    if re.search(r"\b(?:volume|sound|brightness) (?:up|down) at \w+$", said):
-        return None                                 # "turn the volume up at eight" can be a time
-    if (m := _LEVEL.fullmatch(said)) and (n := number(next(g for g in m.groups() if g))) is not None:
-        if m[2] and re.match(r"turn (?:it|that|this) ", said) and (last := ctx.get("last")) and (change := _relative_level(plain(last))) and change[1] == "brightness":
-            return None                             # an unresolved correction must not fall back to volume
-        return [_pc("volume", to=n)]
-    if (m := _BRIGHT.fullmatch(said)) and (n := number(next(g for g in m.groups() if g))) is not None:
-        return [_pc("brightness", to=n)]
+    for rule, act in ((_LEVEL, "volume"), (_BRIGHT, "brightness")):
+        if (m := rule.fullmatch(said)) and (n := number(next(g for g in m.groups() if g))) is not None:
+            if 0 < n < 25 and re.search(r" (?:up|down) at (?!.* percent$)", said):
+                return None                         # "turn it up at eight" can be a time
+            if act == "volume" and m[2] and re.match(r"turn (?:it|that|this) ", said) and (last := ctx.get("last")) and (change := _relative_level(plain(last))) and change[1] == "brightness":
+                return None                             # an unresolved correction must not fall back to volume
+            return [_pc(act, to=n)]
     if (m := _OUTPUT.fullmatch(said)) and number((m[1] or m[2]).removesuffix(" percent")) is None and (m[2] or re.search(r"\b(?:headphones?|headset|speakers?|earbuds|airpods|hdmi|monitor|tv|usb|bluetooth|laptop|display|dock|soundbar)\b", m[1])):
         return [_pc("sound output", to=words.original(m[1] or m[2], text))]
     for rule, act in ((_WORKSPACE, "workspace"), (_SEND, "move to workspace")):

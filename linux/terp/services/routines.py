@@ -131,9 +131,18 @@ class Routines:
         self._change(do)
 
     def drop(self, name: Any, *, original: dict | None = None) -> str:
-        r = self.find(str(name or "")) or next((x for x in self.all() if x.id == name), None)
-        if not r:
+        # Invocation shortcuts are not deletion aliases. After deleting
+        # "run studio", a retry must not also remove "studio".
+        text = str(name or "")
+        key = plain(text)
+        names = {key} if original is not None else {key, key.removesuffix(" routine")}
+        matches = [] if not key or words.mentioned(text) else [
+            r for r in self.all() if r.name in names or r.id == name]
+        if not matches:
             raise Trouble(f"there is no routine {quote(cut(str(name), 60))}")
+        if len(matches) != 1:
+            raise Trouble("there is more than one routine like that. I left them alone")
+        r = matches[0]
         if original is not None and vars(r) != original:
             raise Trouble("that routine changed. Open it again before deleting")
         self.remove(r.id, expected=r)

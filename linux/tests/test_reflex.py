@@ -143,7 +143,7 @@ VIDEO = [("skip ahead 30 seconds", "film 30"), ("go back a minute", "film -60"),
 TIMERS = [("Set a timer for 8 seconds for the pasta.", "timer 8 pasta"), ("Set a ten minute timer.", "timer 600"), ("set a 10-minute timer for the chicken", "timer 600 chicken"), ("start a pasta timer for ten minutes", "timer 600 pasta"), ("timer for half an hour", "timer 1800"), ("set a timer for an hour and a half", "timer 5400"),
           ("set a timer for 1 minute and 30 seconds", "timer 90"), ("remind me in ten minutes to call Mom", "timer 600 to call Mom"), ("remind me to check the oven in 5 minutes", "timer 300 to check the oven"), ("Can you set a timer for a minute?", "timer 60"), ("5 minute timer", "timer 300"), ("set a timer for two and a half hours", "timer 9000"),
           ("remind me in an hour about the laundry", "timer 3600 laundry"), ("remind me in an hour and a half to stretch", "timer 5400 to stretch"), ("set a timer for five no wait ten minutes", "timer 600"), ("cancel the timer", "timer timer"), ("cancel the pasta timer", "timer pasta timer"), ("cancel the kitchen alarm", "timer kitchen alarm"), ("stop my alarm", "timer alarm"),
-          ("cancel my 7 am alarm", "timer 7 am alarm"), ("cancel my 7am alarm", "timer 7am alarm"), ("cancel my alarm for 1", "timer 1 o'clock alarm"), ("turn off the alarm for 7:30", "timer 7:30 alarm"), ("cancel the ten minute timer", "timer ten minute timer"), ("cancel my morning alarm", "timer morning alarm"), ("cancel the last timer", "timer timer"), ("cancel all alarms", "timer all alarms"), ("how long is left on the timer?", "timer True"), ("snooze", "timer 10"), ("snooze for five minutes", "timer 5"), ("in twenty minutes remind me to take the pizza out", "timer 1200 to take the pizza out")]
+          ("cancel my 7 am alarm", "timer 7 am alarm"), ("cancel my 7am alarm", "timer 7am alarm"), ("cancel my alarm for 1", "timer 1 alarm"), ("cancel the one reminder", "timer one reminder"), ("turn off the alarm for 7:30", "timer 7:30 alarm"), ("cancel the ten minute timer", "timer ten minute timer"), ("cancel my morning alarm", "timer morning alarm"), ("cancel the last timer", "timer timer"), ("cancel all alarms", "timer all alarms"), ("how long is left on the timer?", "timer True"), ("snooze", "timer 10"), ("snooze for five minutes", "timer 5"), ("in twenty minutes remind me to take the pizza out", "timer 1200 to take the pizza out")]
 
 
 @pytest.mark.parametrize("text,want", [*SOUND, *SYSTEM, *WINDOWS, *APPS_, *PRESS, *SCROLL])
@@ -154,7 +154,9 @@ def test_does(text, want):
 @pytest.mark.parametrize("text,want", [
     ("volume up 10", dict(act="louder", by=10)), ("turn the volume up ten percent", dict(act="louder", by=10)), ("volume down 20", dict(act="quieter", by=20)), ("turn the volume down by 40", dict(act="quieter", by=40)), ("turn my laptop's volume down five points", dict(act="quieter", by=5)),
     ("brightness up 20", dict(act="brighter", by=20)), ("turn the screen brightness down by ten percent", dict(act="darker", by=10)), ("volume up to 10", dict(act="volume", to=10)), ("turn the volume down to 20 percent", dict(act="volume", to=20)), ("volume 10", dict(act="volume", to=10)),
-    ("volume up max", dict(act="volume", to=100)), ("brightness down to 20", dict(act="brightness", to=20)), ("volume down half", dict(act="volume", to=50)), ("volume up seventy", None), ("turn the volume down at 10", None), ("brightness up 60", None)])
+    ("volume up max", dict(act="volume", to=100)), ("brightness down to 20", dict(act="brightness", to=20)), ("volume down half", dict(act="volume", to=50)), ("volume up seventy", None), ("turn the volume down at 10", None), ("brightness up 60", None),
+    ("turn it up at eight", None), ("turn the music down at nine", None), ("turn the volume down at twenty one", None), ("turn the brightness up at twenty two", None), ("turn it down at 8 percent", dict(act="volume", to=8)), ("turn it down at thirty", dict(act="volume", to=30)), ("turn the volume up at fifty", dict(act="volume", to=50)),
+    ("turn it down to eight", dict(act="volume", to=8)), ("set the volume at eight", dict(act="volume", to=8))])
 def test_so_much_louder_is_not_that_loud(text, want):
     assert do(text) == (want and [dict(do="pc", **want)])
 
@@ -188,7 +190,9 @@ def test_by_the_clock(text, want):
     ("remind me to call Ana tomorrow at 12 noon", {"at": "12:00", "on": "2026-12-26", "for": "to call Ana"}), ("remind me to call Ana on Sunday at noon", {"at": "12:00", "on": "2026-12-27", "for": "to call Ana"}), ("set an alarm for 12 noon", dict(at="12:00", on="2026-12-26", alarm=True)),
     ("remind me at twelve midnight to sleep", {"at": "00:00", "on": "2026-12-26", "for": "to sleep"}), ("remind me at ten to midnight to sleep", {"at": "23:50", "on": "2026-12-25", "for": "to sleep"}), ("remind me at ten to noon to leave", {"at": "11:50", "on": "2026-12-26", "for": "to leave"}),
     ("remind me to call at half past nine", {"at": "21:30", "for": "to call"}), ("remind me to buy a ticket for Friday at 5", {"at": "17:00", "on": "2026-12-25", "for": "to buy a ticket for Friday"}), ("remind me at 9 to pay rent by Friday", {"at": "21:00", "on": "2026-12-25", "for": "to pay rent by Friday"}),
-    ("remind me to enjoy the sun at 9", {"at": "21:00", "for": "to enjoy the sun"}), ("remind me to plan the week at 9", {"at": "21:00", "for": "to plan the week"})])
+    ("remind me to enjoy the sun at 9", {"at": "21:00", "for": "to enjoy the sun"}), ("remind me to plan the week at 9", {"at": "21:00", "for": "to plan the week"}),
+    ("remind me to pay rent on the first of January at 9", {"at": "09:00", "on": "2027-01-01", "for": "to pay rent"}), ("remind me at 5 to answer the mail from last Friday", {"at": "17:00", "on": "2026-12-25", "for": "to answer the mail from last Friday"}), ("remind me to look at the 2027 budget at 5", {"at": "17:00", "for": "to look at the 2027 budget"}),
+    ("remind me to buy the second sun cream at 5", {"at": "17:00", "for": "to buy the second sun cream"})])
 def test_noon_and_words_that_are_no_day(text, want):
     got = do(text)
     assert got and len(got) == 1 and {k: got[0].get(k) for k in want} == want
@@ -198,7 +202,8 @@ def test_noon_and_words_that_are_no_day(text, want):
     "remind me to pay rent on Feb 3 at 9", "remind me to pay rent on Jan 2nd at 9", "remind me to pay rent on the 3rd of Jan at 9", "remind me at 9 to pay rent on Feb 3", "remind me to pay on 2027-02-03 at 9", "remind me to call Ana on Tue at 9", "set an alarm for Feb 3 at 9",
     "set an alarm at 9 for Feb 3", "remind me to call Ana by Friday at 9", "remind me to call Ana on Christmas day at 9", "remind me to call Ana on Monday the 4th at 9", "remind me to call Ana at the end of the month at 9", "remind me to call Ana on my birthday at 9",
     "remind me to call Ana before Friday at noon", "remind me to call Ana in the mornings at 9", "remind me to call Ana on weeknights at 9", "remind me to pay rent Friday week at noon", "remind me about Black Friday at 9", "remind me to call Ana in two business days at 9",
-    "remind me to call mom at half seven tonight"])
+    "remind me to call mom at half seven tonight", "remind me to pay rent on the first Monday of January at 9", "remind me at 9 to pay rent on the last Friday of the month", "remind me to pay rent on the first Monday at 9", "remind me to pay rent on the first weekday of January at 9", "remind me to pay rent on the 2nd Tue of March at 9",
+    "remind me to call Ana on New Year's Day 2027 at 9", "remind me to call Ana on Christmas 2027 at 9", "set an alarm for Christmas Day 2027 at 7", "remind me to pay rent in March 2027 at 9", "remind me to call Ana on Australia Day at 9", "remind me to call Ana on Weds at 6 pm", "remind me at 9 to call Ana on Weds", "set an alarm for Weds at 7"])
 def test_a_day_that_is_not_understood_is_not_today(text):
     assert do(text) is None
 
@@ -224,14 +229,18 @@ def test_writes_nothing_by_itself(text):
 @pytest.mark.parametrize("text", [
     "remind me every day at 9 for ten days to take my pills", "remind me every day at 9 to take my pills for ten days", "remind me every day at 9 to water the plants until Friday", "remind me every weekday at 8 to stretch except Friday", "remind me every day at 9 to take my pills starting tomorrow",
     "remind me every Monday at 9 to pay for three weeks", "set a daily alarm for 7 for two weeks", "remind me every 2 hours for 30 minutes to stretch", "remind me every 20 minutes to stretch for 2 hours", "remind me every 30 minutes to stretch for an hour and a half", "remind me every hour to stretch for the rest of the day",
-    "remind me every hour to drink water today", "remind me every 30 minutes to stretch until 5", "remind me every 10 minutes to check the oven three times"])
+    "remind me every hour to drink water today", "remind me every 30 minutes to stretch until 5", "remind me every 10 minutes to check the oven three times",
+    "remind me every day at 9 to water the plants for a couple of days", "remind me every day at 9 for a couple of weeks to water the plants", "remind me every day at 9 to water the plants for a fortnight", "set an alarm every day at 7 for a fortnight", "remind me every day at 9 to water the plants for 48 hours",
+    "remind me every day at 9 for forty eight hours to water the plants", "wake me every day at 7 for 72 hrs", "remind me every day at 9 to water the plants for up to ten days", "remind me every day at 9 to water the plants for one or two weeks", "remind me every day at 9 to water the plants through the end of the month",
+    "remind me every 20 minutes to stretch for 2 hrs", "remind me every 20 minutes for 2hrs to stretch", "remind me every 20 minutes to stretch for 1.5 hours", "remind me every 20 minutes to stretch for 2 or 3 hours"])
 def test_what_has_an_end_does_not_come_back_for_ever(text):
     assert do(text) is None
 
 
 @pytest.mark.parametrize("text", [
     "remind me every day at 7 to work out for 30 minutes", "remind me every day at 9 to take my pill once", "remind me every night at 11 to lock up for the night", "remind me every weekday at 9 to check the calendar for today's meetings", "remind me every evening at 8 to plan for tomorrow",
-    "remind me every hour to drink water", "remind me every 30 minutes to drink a glass of water", "set an alarm every weekday at 7 for work", "remind me every day at 8 for my pills"])
+    "remind me every hour to drink water", "remind me every 30 minutes to drink a glass of water", "set an alarm every weekday at 7 for work", "remind me every day at 8 for my pills",
+    "remind me every day at 7 to work out for 2 hrs", "remind me every day at 7 to work out for a couple of hours", "remind me every day at 9 to check the 48 hour forecast", "remind me every Monday at 8 for garbage pickup day", "remind me every Friday at 5 to thank a couple of people", "remind me every Friday at 5 to plan the week"])
 def test_what_has_no_end_comes_back(text):
     got = do(text)
     assert got and len(got) == 1 and (got[0].get("days") or got[0].get("every"))
@@ -621,6 +630,7 @@ set an alarm
 cancel the meeting
 cancel my flight
 turn off tomorrow's alarm
+cancel alarm at 7 am
 cancel the alarm for tomorrow
 cancel the next alarm
 stop the timer in ten minutes
