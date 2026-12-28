@@ -199,6 +199,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 - The file you named is the one that is saved, attached or joined: "Join demo.mov and demo.mp4" joins the two, a yes to replacing one file counts for that one only, and a scan of several pages is not made smaller by losing some.
 - Without Cua Driver, the part that clicks and types, TerpPilot did not start at all. Now it talks, and says what is missing when a window is needed.
 - The guides were checked against the program sentence by sentence, above all what leaves your PC and what needs your yes. A page plays four recorded test runs again, one of them a mistake: [docs/demo](docs/demo/index.html).
+- **Logos and cut-out shapes in a drawing come out whole.** Many were torn into triangles of colour, such as the Discord, WhatsApp and Docker logos, and some icons were only half filled.
 
 ### Known gaps
 
