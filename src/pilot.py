@@ -1770,14 +1770,20 @@ class TerpPilot:
         if do not in ("remember", "forget", "feedback", "timer"):
             return None
         new, count = words.strange(note, self.spoken)
+        now = self.order or self.spoken         # "cancel the pasta timer" and "forget that" from before are no orders for what this page wants gone
+        missing, named = words.strange(note, now)
+        if named and not missing:               # but "and the egg timer" goes on with it: he names this one now
+            now = self.spoken
         slipped = disguise.slipped(note, self.spoken, getattr(self.window, "text", "") or "")        # one name from the screen among his own words changes all of it
         if do == "remember":
             return f'Remember "{whole(note)}"' if mail or len(new) > max(1, count / 3) or envelope.outside(note, self.spoken, self.window.text if self.window else "") or slipped else None
         if do == "timer" and step.get("cancel"):
-            return None if re.search(r"(?i)\b(?:cancel|stop|drop|end|forget|off|delete|remove|kill|clear|undo|scrap|back|never ?mind|don't need|no)\b", self.spoken) else f'Drop the timer "{whole(note)}"'
+            return None if re.search(r"(?i)\b(?:cancel|stop|drop|end|forget|off|delete|remove|kill|clear|undo|scrap|back|never ?mind|don't need|no)\b", now) else f'Drop the timer "{whole(note)}"'
         if do == "timer":
             return None if TIME.search(self.spoken) and len(new) <= max(1, count / 3) and not envelope.outside(note, self.spoken) and not slipped else f'Set {"an alarm" if step.get("alarm") else "a timer"} for "{whole(" ".join(filter(None, (str(step.get("at") or ""), note))))}"'
-        if len(new) < count or do == "forget" and re.search(r"(?i)\b(?:forget|erase|delete|remove|drop)\b", self.spoken):
+        if do == "forget" and not tongue.rid(now):
+            new = missing
+        if len(new) < count or do == "forget" and re.search(r"(?i)\b(?:forget|erase|delete|remove|drop)\b", now):
             return None
         return f'Forget "{whole(note)}"' if do == "forget" else f'Write down for whoever builds me "{whole(note)}"'
 
@@ -4641,6 +4647,8 @@ class TerpPilot:
                     self.window = None
                 game = horizon.match(goal, self.window, talk, launch=not self.steps) if progress else None
                 tries.clear()               # those were about the first half of it
+                if words.adds(goal.removeprefix(self.goal)):            # "and send it to Tom" means this request here, so no earlier one comes back with it
+                    self.order = "" if self.guest else self.order.replace(self.goal, goal, 1)
                 self.spoken, self.goal = "" if self.guest else spoken, goal
                 manual += "" if self.guest or not desktop else ahead()
                 if source and not fresh:

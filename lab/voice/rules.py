@@ -517,6 +517,15 @@ def shapes_on_paper():
     ink = scene.Scene(dict(screen=(0, 0, wide, high)), 1.0, dict(screen=(1000, 1000))); im = np.asarray(Image.open(io.BytesIO(strokes.painted(ink.place(shapes), (wide, high)))).convert("RGBA")).astype(int)
     red = (im[..., 3] > 128) & (im[..., 0] - im[..., 2] > 90); black = (im[..., 3] > 128) & (im[..., :3].max(2) < 90); ys, xs = np.nonzero(red)
     return abs(np.ptp(xs) - np.ptp(ys)) < 12 and abs(xs.mean() - 600) < 20 and abs(ys.mean() - 400) < 20 and black.sum() > 1000 and (im[..., 3] == 0).mean() > .9
+def an_undo_from_before_puts_no_file_back():       # "undo that", and then "read me this page", which wants more taken back
+    import undo
+    def asks(order, *before):
+        asked, talk = [], [*before, "user: " + order]; host = Fake(order=words.order(order, talk), said=order + " " + " ".join(t for t in talk if t.startswith("user:")), approve=lambda what: asked.append(what) or True)
+        undo.his_order(host, "Put back photo.png"); return bool(asked)
+    back = ["user: undo that", "assistant: Took back the last thing."]
+    return asks("read me this page") and asks("read me this page", *back) and asks("what is on", "user: bring my window back", "assistant: Done.") and not asks("undo that") and not asks("do that again", *back) and not asks("put the photo back", *back)
+
+
 def undo_goes_where_the_drawing_is():
     """"Undo that" after a drawing in Paint takes it off the page, whichever part of TerpPilot drew it. If he drew on, it stays, and he hears why."""
     import draw, undo
@@ -1204,6 +1213,17 @@ def chatter_before_it_as_a_phrase_of_its_own():         # the voice service alre
     here(s, "Go to home."); time.sleep(.2); text = "Go to home"; hear(s, text); hand(s, text); time.sleep(.3); return one and [g for g, _ in ran][1:] == ["Go to home."] and not s.unsaid()
 def second_hearing(late=0.0, second="Open the calculator and then tell me what 47 times 12 is", first="Open the calculator and then tell me what 40 sounds 12 is."):
     s = fresh(); here(s, first); s.whole(first, s.piece[1], s.epoch); threading.Timer(late, lambda: part(s, second)).start(); a = time.perf_counter(); r = s.second(first); return r, time.perf_counter() - a
+def a_marked_file_keeps_its_name_unless_he_says_so_now():        # "call Anna" or "what's the name of this song?" a minute ago is no order to rename
+    import media, pc, tempfile
+    d = Path(tempfile.mkdtemp()); f = d / "contract.pdf"; f.write_text("x")
+    def asks(order, *before):
+        talk, asked = [*before, "user: " + order], []
+        m = media.Media.__new__(media.Media); m.kept, m.keep, m.marked, m.swap = dict(renames=[]), lambda: None, lambda window: ([f], d), lambda pairs: None
+        m.host = Fake(order=words.order(order, talk), said=order + " " + " ".join(t for t in talk if t.startswith("user:")), approve=lambda what, item="": asked.append(what), addons={})
+        try: m.do_rename(dict(to="old"), None)
+        except (pc.Declined, pc.Trouble): pass
+        return bool(asked)
+    return asks("read me this page", "user: call Anna", "assistant: Done.") and asks("read me this page", "user: what's the name of this song?") and not asks("rename this to old") and not asks("call it old", "user: open the folder")
 def misheard_words_are_put_right():
     r, took = second_hearing(); late, _ = second_hearing(.3); never, waited = second_hearing(2); same, _ = second_hearing(second="Open the calculator and then tell me what 40 sounds twelve is")
     return r == late == "Open the calculator and then tell me what 47 times 12 is" and took < .1 and never is None and waited < .7 and same is None
@@ -2070,6 +2090,19 @@ def only_the_current_request_names_the_attachment():
         return False
     host.by_phone, host.order, host.said = False, "", ""       # a guest's request
     return not picker.his(plan, "bench plan.pdf")
+def a_folder_he_opened_before_is_not_handed_to_a_page():       # some pages take everything that is in it
+    import pickers
+    from unittest.mock import patch
+    def asks(order, *before):
+        talk, asked = [*before, "user: " + order], []
+        p = pickers.Pickers(Fake(order=words.order(order, talk), said=order + " " + " ".join(t for t in talk if t.startswith("user:")), approve=lambda what, *a: asked.append(what)))
+        p.where, p.open, p.place, p.confirm = lambda name: Path("C:/papers"), lambda *a: Fake(at=1), lambda b: "Chrome", lambda *a: None
+        with patch.object(pickers, "press", lambda *a: None):
+            try: p.folder({"in": "documents"}, None)
+            except pickers.Declined: pass
+        return bool(asked)
+    return (asks("upload my holiday pictures here", "user: open my documents folder", "assistant: Done.") and not asks("upload my documents folder here")
+            and not asks("documents", "user: upload a folder here", "assistant: Which folder?") and not asks("try it again", "user: upload my documents folder here", "assistant: The page did not take it."))
 def replace_only_the_file_he_agreed_to():
     import pickers
     from unittest.mock import patch
@@ -2118,6 +2151,17 @@ def the_last_buttons_of_the_web_ask():        # what shops, offices and job site
     link = lambda x: asks(x, "Hyperlink", "https://practice.test/x")
     return all(map(asks, ask.split("|"))) and not any(map(asks, free.split("|"))) and link("Cancel booking") and not any(map(link, ("Reserve", "How to delete your account", "Purchase history"))) and not asks("I accept the terms", "CheckBox")
 
+def what_he_took_back_before_takes_nothing_else():       # "cancel the pasta timer", "forget my old address", and then "read me this page", which wants more of that
+    def asks(step, order, *before):
+        from pilot import TerpPilot
+        L, talk = TerpPilot(None, None, None), [*before, "user: " + order]
+        L.order, L.spoken = words.order(order, talk), order + " " + " ".join(t for t in talk if t.startswith("user:"))
+        return bool(L.wanted(step))
+    drop, gone = dict(do="timer", cancel="call mom"), dict(do="forget", note="Allergic to penicillin")
+    timer, note = ["user: cancel the pasta timer", "assistant: Okay, I cancelled the pasta timer."], ["user: forget my old address", "assistant: Okay."]
+    return (asks(drop, "read me this page", *timer) and asks(gone, "read me this page", *note) and asks(gone, "read me this page", "user: am I allergic to penicillin?", "assistant: Yes.")
+            and not asks(drop, "cancel the timer for mom") and not asks(drop, "the one for mom", "user: cancel the timer", "assistant: Which one?") and not asks(gone, "forget that", "user: am I allergic to penicillin?", "assistant: Yes.")
+            and not asks(gone, "forget that I am allergic to penicillin") and not asks(drop, "and the call to mom", *timer))
 def list_edits_ask_while_sharing():
     import veil
     air = veil.Veil(Fake(s=Fake(real=False)))
@@ -2125,6 +2169,20 @@ def list_edits_ask_while_sharing():
     alone = asks("remove") or asks("change")
     air.why = "you are live"
     return not alone and asks("remove") and asks("change") and not asks("add")
+def an_order_for_his_list_counts_once():     # "add milk to my shopping list", and then "read me this page": what that page wants on the list is not his order
+    import lists, pc
+    def asks(how, items, order, *before, both=False):
+        talk, asked = [*before, "user: " + order], []
+        k = lists.Lists.__new__(lists.Lists); k.near, k.at = "shopping", time.time()
+        k.host = Fake(order=words.order(order, talk), said=order + " " + " ".join(t for t in talk if t.startswith("user:")), approve=lambda what, item="": asked.append(what))
+        try: k.allowed(False, items, how, "Change your shopping list", both)
+        except pc.Declined: pass
+        return bool(asked)
+    add, take = ["user: add milk to my shopping list", "assistant: Done."], ["user: take the milk off my shopping list", "assistant: Done."]
+    return (asks(lists.PUTS, ["gift cards"], "read me this page", *add) and asks(lists.TAKES, ["milk"], "read me this page", *take, both=True)
+            and not asks(lists.PUTS, ["200 g flour"], "add the ingredients of this recipe to my shopping list") and not asks(lists.PUTS, ["eggs"], "and eggs", *add)
+            and not asks(lists.PUTS, ["200 g flour"], "now put the ingredients on it", *add) and not asks(lists.TAKES, ["milk"], "take it off again", *add, both=True)
+            and not asks(lists.TAKES, ["milk"], "and the milk", "user: take the eggs off my shopping list", "assistant: Done.", both=True))
 def only_the_timer_he_named_goes():     # "cancel the pasta timer", and only the call to his mother is left
     import pc, tempfile
     t, put = pc.Timers(Path(tempfile.mkdtemp()) / "timers.json", lambda *a: None), []
@@ -2486,6 +2544,18 @@ def a_first_part_never_needs_a_yes():
     return ok or print("   ", bad, plain, held, through)
 
 
+def an_agent_deletes_only_what_he_says_now():       # "delete that mail" a minute ago lets no agent delete or send anything
+    import workers
+    def asks(ask, order, *before):
+        talk, asked = [*before, "user: " + order], []
+        team = Fake(host=Fake(order=words.order(order, talk), said=order + " " + " ".join(t for t in talk if t.startswith("user:")), approve=lambda what, *a: asked.append(what)))
+        try: workers.Workers.allow(team, ask, "Start an agent")
+        except workers.pc.Declined: pass
+        return bool(asked)
+    sort, mail = "Sort the invoices in the downloads by client and delete the old ones", ["user: delete that mail", "assistant: Done."]
+    return (asks(sort, "have an agent sort the invoices in my downloads by client", *mail) and not asks(sort, "have an agent sort the invoices in my downloads by client and delete the old ones")
+            and not asks("Sort the invoices in the downloads by client", "have an agent sort the invoices in my downloads by client", *mail)
+            and not asks(sort, "have an agent do it", "user: sort the invoices in my downloads by client and delete the old ones", "assistant: That takes a while."))
 def a_message_that_a_model_wrote_is_shown_whole_first():         # he named the agent, but these are not his words. Without the word "proper" they are, and go at once
     import agents_test
     text, cards = "Make the login page quicker.\nKeep how it looks.\nDo not add a package.\nTell me the time before and after.", []
@@ -2614,7 +2684,7 @@ CALLS = (swallowed_answer_is_told_again, heard_answer_is_not_told_again, questio
 HALF = sys.argv[1] if __name__ == "__main__" and sys.argv[1:] else ""         # paint: only those in the stand-in for Paint. talk: all the others. They take a minute each, so lab/check.py runs the halves side by side
 TESTS = (a_plain_yes_asks_under_a_question_in_every_language, half_a_sentence_is_no_yes, a_stop_is_heard_while_the_ears_write, talk_right_after_silent_waits_for_the_voice, a_voice_that_gave_up_ends_only_its_own, a_video_of_another_job_is_left_alone, a_text_that_arrives_as_keys_asks_like_a_key, the_account_address_hides_no_other_rule, a_note_goes_only_when_he_wants_it_gone, an_agents_command_is_asked_every_time, last_buttons_ask_in_every_language, a_next_that_places_the_order_asks, the_last_buttons_of_the_web_ask, only_the_timer_he_named_goes, a_routine_asks_before_it_replaces_a_long_text, only_he_goes_on_with_a_routine, renames_only_the_files_he_heard_of, a_no_tells_what_was_done_already, opening_is_not_all_of_it, one_step_of_two_is_not_all, no_guessing_in_a_menu, closed_is_proof, a_folder_without_being_told_so, no_and_then_something_else, a_no_ends_the_request, opens_folders_and_asks_for_programs, the_folder_with_that_very_name, proof_in_ordinary_windows, that_file_is_not_the_file_menu, report_after_a_stop, *CALLS, half_a_word_is_waited_for, what_this_pc_has_not_heard_yet_is_waited_for, cancel_is_told_from_content, stop_said_more_than_once, cancel_in_a_message_with_the_local_voice, cancel_in_a_message_after_a_pause, cancel_in_other_languages, cancel_at_a_question_is_a_no, a_question_of_his_is_no_yes, asked_back_he_hears_the_question_again, yes_with_a_no_in_it, no_and_what_else_he_says, stop_in_his_own_words, cancel_typed_in_the_bar, every_stop_counts, stop_counts_while_the_window_is_found, cancel_with_the_local_voice, taken_back_is_told_unless_something_new_began, two_things, the_rest_is_still_to_come, press_is_an_order, thinks_then_draws, said_like_news_but_meant_as_a_change, half_a_second_version_replaces_nothing, advice_goes_to_the_thinker, advice_while_the_first_half_is_not_taken_up, a_fact_for_the_voice_never_waits, half_a_sentence_corrects_nothing, on_hold_nothing_is_a_request, hold_on_while_it_works_is_no_hold, quiet_still_works_and_shows, yes_counts_while_quiet, dictation_types_and_ends, no_dictation_into_a_terminal, heard_twice_but_said_once, misheard_search_is_done_again, chatter_before_it_as_a_phrase_of_its_own, chatter_in_front, misheard_words_are_put_right, brain_starts_over_with_the_right_words, scrolling_ends_when_told, missed_request_still_runs, answered_instead_of_passed_on, odd_spacing_loses_no_words, still_talking_is_left_alone, passed_on_in_time_runs_once, order_after_a_remark, chat_is_left_alone, missed_answer_is_not_a_request, yes_to_another_question, right_question, button_that_changed_is_left_alone, quick_press_lands_on_the_button, quick_press_follows_a_button_that_moved, quick_press_drops_a_button_that_changed, quick_press_drops_when_something_lies_over_it, end_of_a_done_request_is_no_request, quick_press_drops_when_the_tab_changed, quick_press_obeys_stop, short_command_runs_before_the_voice_passes_it_on, passed_on_while_it_is_being_tried, not_for_here_goes_the_usual_way, same_short_command_twice, he_was_not_done_yet, short_command_and_then_some, heard_here_first, heard_here_and_a_bit_differently, heard_here_and_then_some, heard_here_twice, heard_here_in_the_middle_of_a_sentence, heard_here_behind_a_longer_request, heard_here_but_not_for_here, heard_here_while_the_voice_talks, heard_here_stops_at_once, two_spellings_of_a_number, long_order_starts_before_the_voice_passes_it_on, long_order_waits_while_he_goes_on, voice_was_faster_with_a_long_order, remark_after_the_deed, reacting_to_an_event_never_waits, complaint_is_not_a_request, heard_here_is_no_yes, complaint_is_written_down, late_goodbye_spares_the_next_call, deaf_call_starts_over, once, twice_if_said_twice, nothing_said, goes_on, late_word, stop_in_same_breath, stop_after_a_pause, yes_in_an_open_turn, leftover_of_a_yes, old_request_again, silent_voice_is_told_again, not_told_twice, yes_after, yes_before, yes_overlapping, yes_said_before_but_written_after, yes_and_is_not_over, yes_and_stop_ends_the_job, voice_cannot_say_yes, unclear, no, stop, stop_when_idle, freezes, a_half_heard_stop_holds_up_nothing_later, frozen_then_stopped, terminal_needs_a_yes, asked_to_hear_it_so_it_is_said, long_message_is_asked_about_shortly, a_call_starts_with_what_came_in_before, open_the_picture_is_not_the_pdf, drawings_meant_for_paint, a_tree_is_a_tree, shapes_on_paper, undo_goes_where_the_drawing_is, the_page_ends_where_paint_ends_it, nothing_on_the_page_is_drawn_over, it_lands_where_it_was_meant_to, undo_in_paint_spares_what_he_did_since, his_clipboard_waits_until_paint_has_taken_it, only_into_paint_itself, stopping_a_drawing_lets_the_model_go, an_old_drawing_never_reaches_a_new_one, sliders_over_the_page_hide_no_corner, ink_beside_the_page_is_taken_back, a_full_page_with_a_thin_margin_is_full, quiet_and_more_is_no_yes, quiet_and_a_request_beside_a_question_that_waits, programs_that_let_others_in_are_asked_about, not_quite_a_yes, a_question_about_the_same_thing_is_not_ours, stop_said_in_panic)
 TESTS += (a_question_about_another_button_is_not_ours, no_server_presses_in_his_game, many_tabs_close_only_after_a_yes_to_the_list)
-TESTS += (only_the_current_request_names_the_attachment, replace_only_the_file_he_agreed_to)
+TESTS += (only_the_current_request_names_the_attachment, replace_only_the_file_he_agreed_to, a_folder_he_opened_before_is_not_handed_to_a_page, a_marked_file_keeps_its_name_unless_he_says_so_now)
 TESTS += (a_close_follows_only_his_verified_opening, closing_many_windows_asks_once_with_all_of_them, one_yes_for_a_key_pressed_often_covers_only_the_same_question, a_resting_mouse_asks_before_a_risky_button,)
 TESTS += (shift_does_not_change_what_a_key_presses, enter_in_a_search_box_asks_in_no_language, keys_ask_under_any_name, a_click_counts_for_its_own_card,)
 TESTS += (voice_new_documents_need_a_new_yes,)
@@ -2624,27 +2694,27 @@ assert HALF in ("", "paint", "talk", "talk1", "talk2"), HALF
 TESTS += (a_page_in_a_usual_window_sends_with_enter,)
 TESTS += (a_message_that_speaks_of_a_pull_request_is_shown_first, a_chat_that_is_named_by_its_pull_request_is_shown_first_in_every_app)
 TESTS += (a_first_part_never_needs_a_yes, a_project_of_t3_code_that_he_did_not_name_is_shown_first)
-TESTS += (a_message_that_a_model_wrote_is_shown_whole_first,)
+TESTS += (a_message_that_a_model_wrote_is_shown_whole_first, an_agent_deletes_only_what_he_says_now)
 TESTS += (hermes_shows_the_folder_and_message_even_for_a_direct_request, hosted_hermes_shows_the_project_and_folder)
 TESTS += (a_hermes_follow_up_shows_the_host_and_project, a_guest_cannot_answer_in_hermes_or_t3_code)
 TESTS += (dictation_opens_once, dictation_passed_on_in_pieces, dictation_cannot_answer)
 TESTS += (speech_noticed_while_checking_a_yes, a_long_warning_in_a_coloured_target_is_heeded, a_file_goes_only_where_he_agreed,)
 TESTS += (words_for_omp_and_tern_go_out_unasked_only_when_they_are_his, a_guest_cannot_answer_in_a_terminal_agent)
-TESTS += (the_corners_are_no_yes_to_a_building, list_edits_ask_while_sharing,)
+TESTS += (the_corners_are_no_yes_to_a_building, list_edits_ask_while_sharing, an_order_for_his_list_counts_once,)
 TESTS += (only_the_latest_stop_timer_counts_during_a_first_part, dictation_and_a_withheld_final_retire_an_early_stop)
 TESTS += (a_pause_is_not_a_final_yes,)
 TESTS += (the_whole_answer_survives_a_pause,)
 TESTS += (a_project_yes_is_for_one_waiting_question, a_project_reply_waits_for_a_clear_yes)
 TESTS += (a_tk_menu_waits_for_his_spoken_yes,)
 TESTS += (a_spent_turn_without_a_final_does_not_take_the_next_request, a_spent_turn_keeps_a_real_continuation, a_visible_result_retires_the_earlier_answer)
-TESTS += (a_spent_command_can_be_spoken_again,)
+TESTS += (a_spent_command_can_be_spoken_again, an_undo_from_before_puts_no_file_back)
 TESTS += (live_feedback_is_not_a_job, live_feedback_without_a_local_preview, offline_steering_does_not_widen_consent, new_command_takes_the_hands)
 TESTS += (steering_replay_keeps_only_the_new_command, a_final_hint_belongs_only_to_the_task_that_heard_it)
 TESTS += (switch_during_a_slow_answer, live_switches_and_side_commands)
 TESTS += (pace_and_a_constraint_in_one_breath,)
 TESTS += (punctuation_only_final_finishes_its_own_direction, stop_playing_the_active_game)
 TESTS += (a_game_stop_needs_its_whole_turn,)
-TESTS += (joined_advice_outlives_the_first_preview,)
+TESTS += (joined_advice_outlives_the_first_preview, what_he_took_back_before_takes_nothing_else)
 TESTS = [f for f in TESTS if not HALF or ("Paint" in f.__code__.co_names) == (HALF == "paint")]
 TESTS = TESTS[int(HALF[-1]) - 1::2] if HALF[-1:].isdigit() else TESTS         # talk1 and talk2: every other one of them, because all of them together take longer than one test may
 if __name__ == "__main__":

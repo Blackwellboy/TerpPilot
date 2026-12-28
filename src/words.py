@@ -1178,6 +1178,22 @@ def order(goal, talk=()):
     return goal
 
 
+# "And can you listen for my name too" is an order. "But don't", "ask me before you open it", "I'll do it myself" and "is it safe?" are none
+COULD_YOU = re.compile(r"(?i)^\W*(?:(?:oh|wait|sorry|nope|no)\b\W*)+(?<=[,.!] )|\b(?:(?:can|could|will|would) you|i want you to)\b")
+ADDS_NONE = re.compile(r"(?i)^\W*or\b|\b(?:not?|never|nothing|none|nobody|neither|nor|without|except|unless|instead|rather|avoid|skip|leave|wait|hold|careful|before|until|later|already|if|when|whether|ask me|says?|said|forget about|(?:stop|quit) \w+ing|"
+                      r"i|we|he|she|they|myself|who|what|which|where|why|how|is|are|was|were|has|had|did|does|can|could|will|would|should|shall|must|may|might|maybe|cannot|(?:do|does|did|ca|wo|must|should)nt|"
+                      r"let|(?:stay|keep) away|hands off|explain|about|write|type|reply|answer|search|google|look (?:up|for))\b|n't\b|[\"\u201c\u201d\u201e\u00ab\u00bb]")
+# With one of these in it he is asked, as if he had not said it: whether "delete" is an order or only spoken about is his to say, not ours
+DEED = re.compile(r"(?i)\b(?:delet|remov|eras|wip|clear|trash|bin|throw|get rid|discard|drop|unsubscrib|uninstall|send|sent|shar|forward|publish|post|buy|purchas|order|book|pay|cancel|undo|forget|reset|sign|log|block|confirm|approv|accept|submit)\w*")
+
+
+def adds(text):
+    """He goes on after a first step is done. Do these words count as an order as well? Not where he rules something out, only speaks of it, or names something that cannot be taken back.
+    In other languages that is not known, so there it stays with what he said first."""
+    text = COULD_YOU.sub(" ", text.translate(TICKS))
+    return tongue.code == "en" and not ADDS_NONE.search(text) and not DEED.search(text)
+
+
 def same_start(first, whole):
     """Is this the beginning of the same sentence? Two listeners write "eight seconds" and "8 seconds", or hear a name differently."""
     part = whole[:len(first) + 1]
