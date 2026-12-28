@@ -40,6 +40,9 @@ def plain():
         check(f"an impossible date: {date}", lambda: [s.say for s in found(mail("Friday, " + date))] == [f"The day {date} does not exist."])
     for text in ("Thursday, February 29, 2024", "Thursday, 2024-02-29", "Thursday, 29/02/2024", "Thursday, 02/29/2024", "We answer Monday 24/7 and Tuesday 9/5.", "Friday 13.30.00 and Friday 04.24.2026."):
         check(f"nothing wrong with it: {text}", lambda: not found(mail(text)))
+    for date in ("February 29, 2025", "April 31, 2026"):
+        check(f"a full date in mid-sentence: {date}", lambda: [s.quote for s in found(mail(f"Friday, {date} works for me."))] == [date])
+    check("a real leap day in mid-sentence", lambda: not found(mail("Thursday, February 29, 2024 works for me.")))
     told, sheet, whole = [], redpen.Sheet, redpen.whole
     h = types.SimpleNamespace(private=lambda: None, addons={}, say=lambda t, **k: told.append(t), log=lambda *a, **k: None, s=types.SimpleNamespace(active=None), brain=lambda k: types.SimpleNamespace(ask=lambda q: dict(final='{"none":true}')))
     box = sheet.__new__(sheet); box.hwnd, box.to, box.cc, box.subject = 1, None, None, None
@@ -53,6 +56,8 @@ def plain():
         check(f"last month is the file's: {text}", lambda: [s.kind for s in found(mail(text))] == ["file"] and not found(mail(text, files=["report.pdf"])))
     for text in ("I attached the invoice last month.", "See the attached file in last week's email.", "I attached last week's invoice yesterday.", "I attached the invoice you asked for last week.", "I attached the report to last week's mail."):
         check(f"attached to an earlier mail: {text}", lambda: not found(mail(text)))
+    for text in ("I attached no files for last week.", "I attached zero invoices for last month.", "I attached neither report for last quarter.", "I attached yesterday the report for last month."):
+        check(f"no file promised here: {text}", lambda: not found(mail(text)))
     check("nothing but a quoted letter", lambda: "Click into the text" in told[3] or told[3])
     text = "Please bring teh blue folder."
     for reply in ("", "Sorry, I couldn't read it.", '{"quote":"teh","right":', '{"none":false}',

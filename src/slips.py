@@ -52,7 +52,8 @@ WHEN = [re.compile(x) for x in (
 BARE = re.compile(rf"{W}{GAP}(?P<d>\d{{1,2}})(?:st|nd|rd|th)\b(?= ?(?:[.,;:!?)\u2013-]|$|\n)| (?:at|from|to|until|till|and|or|if|is|for|with|we|i|in|works|would)\b)|"
                   rf"\b(?P<w2>{WHOLE}),? (?:den|dem|der) (?P<d2>\d{{1,2}})\.(?! ?\d)|"
                   rf"\b(?P<w3>{WHOLE}),? (?:dia |le )?(?P<d3>\d{{1,2}})(?= ?(?:[;!?)]|[.,](?!\d)|$|\n)| (?:a|as|a las|alle|dalle) \d)")
-NEVER = [re.compile(rf"(?<![\d.,:/-]){D}{OF}{M}{Y}"), re.compile(rf"(?:\b(?:on|by|until|from|before|after) |{W}{GAP})(?P<at>){M} {D}{Y}(?= ?(?:[.,;:!?)]|$|\n)| at\b)")]
+# A full year ends the date even in mid-sentence. Keep the punctuation check for a bare month and day.
+NEVER = [re.compile(rf"(?<![\d.,:/-]){D}{OF}{M}{Y}"), re.compile(rf"(?:\b(?:on|by|until|from|before|after) |{W}{GAP})(?P<at>){M} {D}{Y}(?(y)|(?= ?(?:[.,;:!?)]|$|\n)| at\b))")]
 NEXT = {0: "today heute aujourd'hui hoy hoje oggi", 1: "tomorrow morgen demain manana amanha domani"}
 RELATIVE = either(x for v in NEXT.values() for x in v.split())
 SOON = re.compile(rf"\b(?P<r>{RELATIVE})(?: ?\((?P<w1>{WHOLE})\)|, (?P<w2>{WHOLE})(?=,)| (?P<w3>{WHOLE})\b(?!'|-)(?= (?:at|um) |[.,!?)]|$|\n))|\b(?P<w4>{WHOLE}) \((?P<r2>{RELATIVE})\)")
@@ -442,7 +443,11 @@ def missing(letter):
     for m in ATTACHED.finditer(letter.low):
         a = max(letter.low.rfind(x, 0, m.start()) + len(x) if x in letter.low[:m.start()] else 0 for x in ("\n", ". ", "! ", "? "))
         front, back = letter.low[a:m.start()], re.split(r"\n|[.!?](?:\s|$)", letter.low[m.end():], maxsplit=1)[0]
-        if NONE.search(" ".join(front.split()[-6:])) or OTHERS.search(front) or EARLIER.search(front + m[0] + PERIOD.sub("", back)) or m[0] == "attached" and not (SENT.search(front) or DOCUMENT.search(front + back)):
+        if period := PERIOD.match(back):
+            if NONE.search(period[0]) or re.match(r" (?:zero|0|neither) ", back):
+                continue
+            back = back.replace("last ", "", 1)     # keep any other signs of an earlier mail
+        if NONE.search(" ".join(front.split()[-6:])) or OTHERS.search(front) or EARLIER.search(front + m[0] + back) or m[0] == "attached" and not (SENT.search(front) or DOCUMENT.search(front + back)):
             continue
         return m.span()
 
