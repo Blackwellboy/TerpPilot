@@ -184,8 +184,17 @@ def files():
     one, away, films = (put(OUT / "links" / x).parent for x in ("src/a.txt", "D/b.txt", "Films/c.txt")); (OUT / "links/to").mkdir(); two = {"from": [[str(one), "Documents"], [str(films), "Films"]]}; LINKS = {"Work": away, "My Music": away, "loop": one, "Films": films}
     for name, where in LINKS.items(): subprocess.run(["cmd", "/c", "mklink", "/J", str(one / name), str(where)], capture_output=True, creationflags=0x08000000)
     ctypes.windll.kernel32.SetFileAttributesW(str(one / "My Music"), 6); got = copies.run(plan(one, OUT / "links/to", **two)); said = backup.Backup.words(dict(what="Documents"), dict(got, began=time.time())); real = os.path.realpath
-    def broken(path): raise ctypes.WinError(1231)
-    os.path.realpath = broken; off = copies.run(plan(one, OUT / "links/to", **two)); os.path.realpath = real; [os.rmdir(one / x) for x in LINKS]
+    def broken(path, *, strict=False):
+        if not strict and os.path.basename(path) in LINKS:
+            raise ctypes.WinError(1231)
+        return real(path, strict=strict)
+    os.path.realpath = broken
+    try:
+        off = copies.run(plan(one, OUT / "links/to", **two))
+    finally:
+        os.path.realpath = real
+        for x in LINKS:
+            os.rmdir(one / x)
     check("a link to another place: left out, and said. Not Windows' own ones, nor one to what is copied anyway", got["links"] == 1 and got["new"] == 2 and "1 link in it leads somewhere else" in said, (got, said)); check("a link into a network that is not there does not end the backup", off["same"] == 2 and off["missing"] == 0, off)
     one = OUT / "f/at once"; (one / "to").mkdir(parents=True); want = {f"{n}/{i}.bin": put(one / n / f"{i}.bin", bytes([k]) * r_(i)).read_bytes() for k, n in enumerate(("Documents", "Pictures")) for i in range(150)}         # two plans, due at the same hour for the same drive
     for k, n in enumerate(("Documents", "Pictures")): (one / f"{k}.json").write_text(json.dumps(plan(one / n, one / "to", id=k + 1, **{"from": [[str(one / n), n]]})), "utf-8")
