@@ -36,7 +36,7 @@ u.WindowFromPoint.argtypes, u.WindowFromPoint.restype = [w.POINT], w.HWND
 u.GetAncestor.argtypes, u.GetAncestor.restype = [w.HWND, w.UINT], w.HWND
 VALUE = 30045
 THIS_ONE = r"\bon(?:to)? this (?:screen|monitor|display)\b"
-HERE = re.compile(rf"(?i)\b(?:again|it|that|more|time),? (?:right |over )?here\b(?!'s| (?:is|are)\b)|{THIS_ONE}")
+HERE = re.compile(rf"(?i)\b(?:again|it|that|more|time),? (?:right |over )?here\b(?!['\u2019]s| (?:is|are)\b)|{THIS_ONE}")
 PACE = 2.75             # words a second, for when nobody tells how far the voice has got
 
 ARTIST = """You are a great teacher at a whiteboard, drawing on the user's screen while you talk. Explain this: %(topic)s
