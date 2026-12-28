@@ -615,11 +615,43 @@ def kept():
     check("another program holds it at the start: not taken for none, and a new one does not get its number", "cannot be read right now" in said and "No backup" not in said and list(b2.plans) == ["2"] and set(W.rows) == {"1", "2"}, (said, b2.plans)); b2.look(); check("and it is there at the next look", set(b2.plans) == {"1", "2"} and not b2.unread and not h2.spoke, (b2.plans, h2.spoke))
     file.with_name("3.json").write_text("[1]"); h4 = Host(top / "data", {}); b4 = backup.Backup(h4, W, wait=9999); said = b4.list({}); b4.close()
     check("a list in place of a plan: he hears which backups still run", "is damaged" in said and "Documents" in said and "Pictures" in said and set(W.rows) == {"1", "2"}, said)
+    for broken in (dict(at="18:70"), dict(at="7 pm"), dict(at=None), dict(days=[7]), dict(days=["sun"]), dict(days=3), dict(days=None, on="2031-02-29"),
+                   dict(days=[-1]), dict(days=[True]), dict(days=[5.0, 6.0]), dict(days=[]), dict(days={}), dict(on="2031-02-29"),
+                   dict(days=None, on=20310229), dict(days=None, on="2032-02-29", at=1200), dict(days=None, on="2032-02-29", at="18:40+02:00")):
+        file.with_name("3.json").write_text(json.dumps(dict(json.loads(file.read_bytes()), id=3, what="Letters", days=[5, 6], at="18:40") | broken)); W.rows["3"] = dict(W.rows["1"]); h4 = Host(top / "data", {}); b4 = h4.addons["backup"] = backup.Backup(h4, W, wait=9999)
+        try: said = h4.ask("What backups do I have?")
+        except Exception as e: said = repr(e)
+        b4.close(); check(f"a time that does not exist hides no other backup, and he hears of it: {broken}", "is damaged" in said and "Documents to" in said and "Pictures to" in said and "Letters" not in said and set(W.rows) == {"1", "2"} and not file.with_name("3.json").exists(), said)
+    original = file.read_bytes()
+    from unittest.mock import patch
+    file.write_bytes(b"{")
+    h4 = Host(top / "data", {}); b4 = backup.Backup(h4, W, wait=9999)
+    try:
+        with patch.object(Path, "rename", side_effect=PermissionError("held")):
+            said = b4.list({})
+        check("no recovery file, no removal", "kept" in said and file.read_bytes() == b"{" and "1" in W.rows and "1" in b4.unread, said)
+        b4.fetch()
+        legacy = dict(json.loads(original), days=None, on=20320229, at="12:40")
+        file.write_text(json.dumps(legacy), "utf-8")
+        check("a valid numeric date repaired between fetch and report survives", not b4.spoiled() and b4.plans["1"] == legacy and "1" in W.rows and file.exists())
+    finally:
+        b4.close()
+    file.write_bytes(b"[" * 1200 + b"]" * 1200)
+    h4 = Host(top / "data", {}); b4 = backup.Backup(h4, W, wait=9999)
+    try:
+        check("a damaged nested plan leaves the other visible", set(b4.plans) == {"2"} and b4.unread.get("1"))
+        file.write_bytes(original)
+        said = b4.list({})
+        check("a repair before the first report survives", "Documents to" in said and "Pictures to" in said and not b4.unread
+              and set(W.rows) == {"1", "2"} and file.read_bytes() == original, said)
+    finally:
+        b4.close()
     file.with_name("3.json").write_bytes(file.read_bytes())
     h5 = Host(top / "data", {}); b5 = backup.Backup(h5, W, wait=9999); said = b5.list({}); b5.close()
     check("a plan with another backup's number cannot replace or stop that backup", "is damaged" in said and set(b5.plans) == set(W.rows) == {"1", "2"}, said)
     file.write_bytes(bytes(399)); (top / "data/backups/2.json").write_bytes(b""); h3 = Host(top / "data", {}); b3 = h3.addons["backup"] = backup.Backup(h3, W, wait=9999); check("damaged after a power cut: somebody looks after it", b3.thread and b3.thread.is_alive() and set(b3.unread) == {"1", "2"}); b3.look(); b3.look()
     check("he is told, once, and Windows lets go of them", len(h3.spoke) == 1 and "2 of your backups are damaged" in h3.spoke[0] and not W.rows and not list(file.parent.glob("[12].json")), (h3.spoke, W.rows)); check("and then there is none", "No backup is set up" in h3.ask("What backups do I have?")); [x.close() for x in (b, b2, b3)]
+    check("damaged plans kept for recovery", all(any(p.read_bytes() == raw for p in file.parent.glob(f"{i}.unreadable.*.json")) for i, raw in ((1, bytes(399)), (2, b""))))
 
 
 def windows():

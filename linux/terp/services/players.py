@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from ..core import Trouble, Unsure, cut, flat
 from .bus import Bus, Refused
-from .sound import fits, listed
+from .sound import for_app, listed
 
 HEAD, PATH = "org.mpris.MediaPlayer2.", "/org/mpris/MediaPlayer2"
 PLAYER = "org.mpris.MediaPlayer2.Player"
@@ -25,6 +25,7 @@ class Player:
     track: str
     can: dict
     pid: int = 0
+    owner: str = ""
 
     @property
     def what(self) -> str:
@@ -35,17 +36,21 @@ class Players:
     def __init__(self, bus: Bus):
         self.bus, self.last, self._dead = bus, "", {}
 
+    def _owner(self, name: str) -> str:
+        return self.bus.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus.GetNameOwner", "s", (name,), wait=.4)
+
     def _one(self, name: str) -> Player | None:
         if self._dead.get(name, 0) > time.monotonic():
             return None
         try:
-            p = self.bus.all(name, PATH, PLAYER, wait=.6, start=False)
+            owner = self._owner(name)
+            p = self.bus.all(owner, PATH, PLAYER, wait=.6, start=False)
         except Refused as e:
             if e.name.endswith(("NoReply", "Timeout")):         # it hangs. It is not asked again for a while, so that it holds up nobody
                 self._dead[name] = time.monotonic() + 20
             return None
         try:
-            root = self.bus.all(name, PATH, HEAD[:-1], wait=.4, start=False)
+            root = self.bus.all(owner, PATH, HEAD[:-1], wait=.4, start=False)
         except Refused:
             root = {}
         m = p.get("Metadata") or {}
@@ -53,7 +58,7 @@ class Players:
         entry = str(root.get("DesktopEntry") or "")
         app = str(root.get("Identity") or "") or re.sub(r"\.instance.*", "", name[len(HEAD):]).capitalize()
         return Player(name, app, entry, str(p.get("PlaybackStatus") or "Stopped"), str(m.get("xesam:title") or ""), ", ".join(map(str, by)) if isinstance(by, (list, tuple)) else str(by), str(m.get("mpris:trackid") or ""),
-                      {k: p.get(k) for k in ("CanPlay", "CanPause", "CanGoNext", "CanGoPrevious", "CanControl")}, self.bus.pid(name))
+                      {k: p.get(k) for k in ("CanPlay", "CanPause", "CanGoNext", "CanGoPrevious", "CanControl")}, self.bus.pid(owner), owner)
 
     def all(self) -> list[Player]:
         """In the order in which they were last used, as far as that is known."""
@@ -79,9 +84,7 @@ class Players:
         """Who is meant. Several only for "pause"."""
         all = self.all()
         if app:
-            rated = [(max(fits(app, p.app, p.entry + " " + p.bus[len(HEAD):].replace(".", " ")), fits(app, p.entry.rsplit(".", 1)[-1])), p) for p in all]
-            top = max((r for r, _ in rated), default=0)
-            all = [p for r, p in rated if r and r == top]
+            all = for_app(app, all, lambda p: p.entry)
             if not all:
                 raise Trouble(f"{cut(flat(app), 40)} has no player that is open")
         playing = [p for p in all if p.state == "Playing"]
@@ -98,7 +101,10 @@ class Players:
 
     def _tell(self, p: Player, what: str) -> None:
         try:
-            self.bus.call(p.bus, PATH, f"{PLAYER}.{what}", wait=2, start=False)
+            # A well-known MPRIS name can be reassigned after selection.
+            if not p.owner or self._owner(p.bus) != p.owner:
+                raise Trouble(f"{p.app} changed before I could control it")
+            self.bus.call(p.owner, PATH, f"{PLAYER}.{what}", wait=2, start=False)
         except Refused as e:
             raise Trouble(f"{p.app} did not take that: {e}") from None
         self.last = p.bus
@@ -107,7 +113,9 @@ class Players:
         end = time.monotonic() + seconds
         while True:
             now = self._one(p.bus)
-            if now and good(now):
+            if not now or now.owner != p.owner:
+                raise Unsure(f"{p.app} is no longer the same player")
+            if good(now):
                 return now
             if time.monotonic() > end:
                 return None
@@ -155,7 +163,7 @@ class Players:
 
     def _position(self, p: Player) -> int:
         try:
-            return int(self.bus.get(p.bus, PATH, PLAYER + ".Position", wait=.4, start=False))
+            return int(self.bus.get(p.owner, PATH, PLAYER + ".Position", wait=.4, start=False))
         except (Refused, TypeError, ValueError):
             return 0
 

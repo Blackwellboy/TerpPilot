@@ -824,7 +824,9 @@ class Files:
                     # or renamed indexed folder needs the same rescan as overflow.
                     if path is None or (action in (2, 4) and path in self.dirs):
                         self.dirty.add(root + "\\*")
-                    else:
+                        if path:                # a different tree can already have the same name by the next lookup
+                            self.dirty.add(path + "\\**")
+                    if path:                    # after a removal too: that rescan ends at the limit, and the folder can lie behind it
                         self.dirty.add(os.path.dirname(path))
         except pywintypes.error:
             self.halt or self.blind.setdefault(root, 0)
@@ -915,7 +917,14 @@ class Files:
                 t.start()
                 self.rounds = [x for x in self.rounds if x.is_alive()] + [t]
         self.waited(.3)                         # enough for a small folder, and for the top of a large one. Who finds nothing waits longer, see find()
+        # Discard removed subtrees before scanning their parents, in either notification order.
+        pending = []
         for d in [self.dirty.pop() for _ in range(len(self.dirty))]:
+            if d.endswith("\\**"):
+                self.forget(d[:-3])
+            else:
+                pending.append(d)
+        for d in pending:
             root = next((r for r in self.roots if under(d, r)), None)
             if d.endswith("\\*"):
                 self.walk(d[:-2], d[:-2])
@@ -3623,7 +3632,7 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         return [(now, 100, lambda v, way=ways[name], steps=steps: put_(way, steps, v)) for now, steps, name in seen if name in ways]
 
     def do_brightness(self, step, window):
-        every, to = self.lamps(), str(step.get("to") or "")
+        every, to = self.lamps(), "" if step.get("to") is None else str(step["to"])        # 0 is a brightness as well
         if not every:
             raise Trouble("none of these screens lets me change its brightness. One on a cable may need DDC/CI switched on in its own menu; the built-in one of a laptop may need its own graphics driver from Windows Update")
         if not to:
@@ -3656,17 +3665,20 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
             step["was"] = was
             undo.setting(self.host, "setting", "how your screens are joined", was, d.joined, lambda x: d.join(x) and until(lambda: d.joined() == x, 6, .1))
             return None
-        s = next(x for x in at if (x[0] == pc.screen_of(window.at["window_id"]) if window else x[3]))
-        if step.get("screen") and len(at) > 1:
-            s = pc.pick_screen(at, s[0], step["screen"])
+        s = next((x for x in at if (x[0] == pc.screen_of(window.at["window_id"]) if window else x[3])), None)
+        if not s:
+            raise Trouble("Windows cannot do that with the screens that are connected")
+        if step.get("screen") not in (None, "") and (len(at) > 1 or monitors.another(step["screen"])):         # with one left, "the second" is not there
+            s = pc.pick_screen(at, s[0], str(step["screen"]))      # numeric 0 must not turn into "over"
         name = d.name(s[0])                     # its handle can change with its size
         now, every = d.modes(name)
         if not to:
             return f"That screen shows {now[0]} by {now[1]} at {now[2]} hertz."
-        m, speed = re.match(r"(\d{3,5}) ?(?:x|by|×) ?(\d{3,5})", to), re.search(r"\b(\d{2,3}) ?(?:hz|hertz)\b", to)
+        m = re.match(r"(\d{3,5}) ?(?:x|by|×) ?(\d{3,5})", to)
+        speed = re.search(r"\b(\d+(?:[.,]\d+)?) ?(?:hz|hertz)\b", to[m.end() if m else 0:])
         wide = {"720p": (1280, 720), "1080p": (1920, 1080), "1440p": (2560, 1440), "2k": (2560, 1440), "4k": (3840, 2160)}.get(to.split()[0]) or m and (int(m[1]), int(m[2]))
-        speed = speed and int(speed[1])
-        if not wide and not speed:
+        speed = speed and float(speed[1].replace(",", "."))
+        if (speed is not None and speed < 2) or (not wide and speed is None):        # Windows reserves 0 and 1 for the default
             raise Trouble(f"I cannot set a screen to {step.get('to')!r}")
         same = [m for m in every if m[:2] == (wide or now[:2])]
         if not same:
@@ -3674,7 +3686,7 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         fit = [m for m in same if not speed or abs(m[2] - speed) <= 1]
         if not fit:
             raise Trouble(f"at that size this screen can do {listed(sorted({m[2] for m in same}))} hertz")
-        mode = min(fit, key=lambda m: abs(m[2] - (speed or now[2])))
+        mode = min(fit, key=lambda m: abs(m[2] - int(1.0005 * (speed or now[2]))))      # Windows lists 59.94 as 59, some screens only as 60. 59.997 means 60
         if mode == now:
             return "It is like that already."
         if not d.set(name, mode, keep=bool(step.get("back"))) or not until(lambda: d.modes(name)[0] == mode, 5, .1):

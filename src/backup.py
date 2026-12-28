@@ -140,6 +140,22 @@ def starts(p):
     return dt.datetime.fromisoformat(f"{p['on']}T{p['at']}")
 
 
+def valid_time(p):
+    """A stored plan runs immediately, on a date, or on weekdays. Never interpret a bad day as a Python list index."""
+    days, on, at = p.get("days"), p.get("on"), p.get("at")
+    if days is None and on is None and at is None:
+        return True
+    if not isinstance(at, str):
+        return False
+    if days is not None and (not isinstance(days, list) or any(type(d) is not int or not 0 <= d <= 6 for d in days)):
+        return False
+    if days:
+        dt.datetime.strptime(at, "%H:%M")       # accept the same clocks as rhythm()
+        return on is None
+    # Older one-off plans could have a numeric YYYYMMDD date. starts() knows both forms.
+    return type(on) in (str, int) and starts(p).tzinfo is None
+
+
 def rhythm(p):
     """When a plan runs, in words."""
     if p.get("days"):
@@ -170,10 +186,11 @@ class Backup:
             self.watch()
 
     # ---- the files ---------------------------------------------------------------
-    def fetch(self):
+    def fetch(self, *, damaged=False):
         """The plans that are not read yet. One that cannot be read must not take the others with it, and one that another program holds is tried again at every look: it is not gone."""
         with self.lock:
-            for id in [x for x, damaged in self.unread.items() if not damaged]:
+            bad = {}
+            for id in [x for x, broken in self.unread.items() if broken == damaged]:
                 try:
                     if (text := pc.bytes_of(self.dir / f"{id}.json")) is not None:
                         plan = json.loads(text.decode("utf-8"))
@@ -181,21 +198,55 @@ class Backup:
                             raise ValueError
                         if not isinstance(plan["from"], list) or not plan["from"] or not all(isinstance(pair, list) and len(pair) == 2 and all(isinstance(x, str) and x for x in pair) for pair in plan["from"]):
                             raise ValueError
+                        if not valid_time(plan):
+                            raise ValueError
                         self.plans[id] = plan
                     del self.unread[id]
                 except Trouble:
-                    pass
-                except ValueError:
+                    self.unread[id] = False     # a previously damaged file may be held open while being repaired
+                except (ValueError, LookupError, TypeError, RecursionError):
                     self.unread[id] = True
+                    if damaged:
+                        bad[id] = text
+            return bad
+
+    def aside(self, id, expected):
+        """On Windows rename fails if the destination exists. Never overwrite an earlier recovery or unlink a new plan."""
+        path = self.dir / f"{id}.json"
+        kept = self.dir / f"{id}.unreadable.{time.time_ns()}.json"
+        if kept.exists():
+            raise FileExistsError(kept)
+        path.rename(kept)
+        try:
+            same = kept.read_bytes() == expected
+        except OSError:
+            if not path.exists():
+                kept.rename(path)
+            raise
+        if path.exists():
+            return False                       # a replacement has already arrived
+        if not same:
+            kept.rename(path)                  # the repair won the race with the rename
+            return False
+        return True
 
     def spoiled(self):
         """What he hears about plans that nobody can read any more. Once: then they go, from Windows' list as well."""
         with self.lock:
-            gone = [x for x, damaged in self.unread.items() if damaged]
-            for id in gone:
+            gone = []
+            # The first read can be at startup, long before he asks about his backups.
+            for id, original in self.fetch(damaged=True).items():
+                try:
+                    if not self.aside(id, original):
+                        self.unread[id] = False
+                        self.fetch()
+                        continue
+                except OSError:
+                    continue                   # keep the number reserved, and retry without dropping the task
                 with contextlib.suppress(OSError):
                     self.tasks.drop(id)
-                    self.clear(dict(id=id))
+                    (self.dir / f"{id}.result.json").unlink(missing_ok=True)
+                gone.append(id)
                 del self.unread[id]
         many = len(gone) > 1
         return f"The {'plans' if many else 'plan'} for {len(gone) if many else 'one'} of your backups {'are' if many else 'is'} damaged, so {'they do' if many else 'it does'} not run any more. Set {'them' if many else 'it'} up again." if gone else ""
@@ -619,8 +670,13 @@ class Backup:
 
     def list(self, step):
         self.fetch()
+        damage = self.spoiled()
         habits, now = self.host.addons.get("habits"), self.there() if self.plans else {}
-        out = [f"{self.line(p)}. {self.last(p, now)}".strip() for p in self.plans.values()] + list(filter(None, [self.spoiled()])) + ["The plan for one of your backups cannot be read right now, because another program holds it."] * bool(self.unread)
+        out = [f"{self.line(p)}. {self.last(p, now)}".strip() for p in self.plans.values()] + list(filter(None, [damage]))
+        if any(self.unread.values()):
+            out.append("A damaged backup plan could not be put aside. Its file and task were kept.")
+        if False in self.unread.values():
+            out.append("The plan for one of your backups cannot be read right now, because another program holds it.")
         if not step.get("jobs") and (once := self.once(always=not out)):
             out.append(once + " Nothing is set up to run again." * (not out))
         if step.get("jobs") and habits and not (rest := habits.tell_list({}, None)).startswith("Nothing"):

@@ -518,11 +518,14 @@ class Lists:
     def allowed(self, sure, items, how, what, both=False):
         """The things or the order have to be in his own words, and for taking off both. What a page wants on his list is his to decide."""
         said = str(self.host.said or "")
+        now = str(getattr(self.host, "order", "") or said)          # "add milk to my list" a minute ago is no order to add what the page says now
         about = HIS.search(said)                # "this list of posts" is not one of his: it takes "my", or that he just spoke of one
         about = about and (self.recent() or about[0].casefold() not in ("list", "lists", "checklist") or re.search(r"(?i)\b(?:my|our)\b", said))
-        named = lambda x: (got := words.strange(amount(x)[3], said))[1] > len(got[0])          # "milk" is enough for "2 bottles of oat milk"
+        named = lambda x, by=said: (got := words.strange(amount(x)[3], by))[1] > len(got[0])          # "milk" is enough for "2 bottles of oat milk"
+        if both and all(named(x, now) for x in items):
+            now = said                          # but "and the milk" after "take the eggs off" goes on with it: he names it now
         veiled = getattr(getattr(self.host, "terppilot", None), "lifts", lambda step: "")(dict(items=items))          # one word of a private window is enough
-        if not veiled and (sure or about and (how.search(said) and all(map(named, items)) if both else how.search(said) or not any(words.strange(x, said)[0] for x in items))):
+        if not veiled and (sure or about and (how.search(now) and all(map(named, items)) if both else how.search(now) or not any(words.strange(x, said)[0] for x in items))):
             return
         if not self.host.approve(what + " from a private window" * bool(veiled), ", ".join(items)):
             raise Declined("he said no, so nothing was changed")
