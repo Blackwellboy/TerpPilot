@@ -2,6 +2,9 @@
 # Dutch parts its verbs, "zet het geluid uit", "doe Discord dicht", "zoek ... op": so many patterns have an end behind the {x}. "maar", "even" and "eens" can stand in the middle of nearly everything.
 
 [nl]
+local_sources = ["in mijn mail", "in mijn e-mail", "in mijn e-mails", "in mijn mails", "in mijn inbox", "in mijn postvak IN", "in mijn notities", "in mijn eigen notities", "mijn notities doorzoeken"]
+local_verbs = ["zoek", "zoeken", "doorzoek", "doorzoeken", "vind"]
+search_lessons = ["google hoe ik {source} kan zoeken", "google hoe je {source} kunt zoeken"]
 before = ["eerst", "vooraf", "van tevoren"]
 name = "Nederlands"
 english = "Dutch"

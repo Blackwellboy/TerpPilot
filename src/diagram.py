@@ -68,7 +68,7 @@ class Words:
 def formula(text):
     """A curve such as "2x^2 - sin(x)" as something that can be asked for its height: only numbers, x and a few functions, nothing else is ever run."""
     text = re.sub(r"^\s*(?:y|[a-z]\s*\(x\))\s*=", "", text.casefold()).replace("^", "**").replace("²", "**2").replace("³", "**3").replace("−", "-").replace("·", "*").replace("×", "*").replace("π", "pi").replace("√", "sqrt").replace("log10", "lg")
-    text = re.sub(r"(\d|\))\s*(?=[a-z(])", r"\1*", re.sub(r"\bx(?:\s*(?=\()|\s+(?=[a-z]))", "x*", text))
+    text = re.sub(r"(\d(?!e[-+]?\d)|\))\s*(?=[a-z(])", r"\1*", re.sub(r"\bx(?:\s*(?=\()|\s+(?=[a-z]))", "x*", text))          # 2x is 2*x, but 1e-3 is a number
     can = dict(lg=math.log10, sin=math.sin, cos=math.cos, tan=math.tan, sqrt=math.sqrt, exp=math.exp, log=math.log, ln=math.log, abs=abs, pi=math.pi, e=math.e)
     try:
         tree = ast.parse(text.strip(), mode="eval")
@@ -87,7 +87,7 @@ def formula(text):
             return float(y) if isinstance(y, (int, float)) and math.isfinite(y) else None
         except (ArithmeticError, ValueError, TypeError):
             return None
-    return at if run and any(at(v) is not None for v in (-2.3, -.7, .4, 1.6, 3.1)) else None
+    return at if run else None
 
 
 # ---- how big ----------------------------------------------------------------
@@ -595,7 +595,8 @@ class Pens:
                 strokes += lines
         size_ = lambda r: abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(r, r[1:] + r[:1])) / 2) if len(r) > 3 and math.dist(r[0], r[-1]) < 1.2 * k else 0
         for line in sorted(strokes, key=lambda r: -size_(r)):
-            self.line(line, stroke=(tone, shade), fill=inner if size_(line) > 9 * k * k else None, sw=max(1.6, 1.65 * k), rough=0, **more)
+            fill = inner if size_(line) > 9 * k * k else None
+            self.line(line, stroke=(tone, shade), fill=fill, closed=bool(fill), sw=max(1.6, 1.65 * k), rough=0, **more)
 
     def own(self):
         """What follows is one thing: picked up as one on the board."""
@@ -1012,6 +1013,7 @@ class Pens:
         num = [float(t) for t in n.words if re.fullmatch(r"-?\d+(?:\.\d+)?", t)]
         x0, x1 = num[:2] if len(num) > 1 and num[1] > num[0] else (-5, 5)
         runs = [(k, [(a, f(a)) for a in (x0 + (x1 - x0) * i / 240 for i in range(241))]) for k in n.kids if k.kind == "fn" for f in [formula(k.title)] if f]
+        runs = [(k, run) for k, run in runs if sum(b is not None for _, b in run) > 1]          # sqrt(x-4) has a curve only beyond 4
         dots = [(k, *[float(v) for v in k.words if re.fullmatch(r"-?\d+(?:\.\d+)?", v)][:2]) for k in n.kids if k.kind == "dot"]
         dots = [d for d in dots if len(d) == 3]
         seen = sorted([b for _, run in runs for _, b in run if b is not None] + [0.0]) + [d[2] for d in dots]
@@ -1028,7 +1030,8 @@ class Pens:
             self.add(**n.head.at(n.x, n.y))
         say, marks = lambda v: next((f"{v / m:.4g}{u}" for m, u in ((1e12, "T"), (1e9, "B"), (1e6, "M")) if m <= abs(v) < 1e15), f"{v:.10g}" if abs(v) < 1e4 else f"{v:,.0f}" if abs(v) < 1e6 else f"{v:.0e}"), []
         for a, b in ((x0, x1), (y0, y1)):                               # round numbers, at most eight of them however large they are
-            ten = 10.0 ** math.floor(math.log10((b - a) / 7))
+            interval = (b - a) / 7 or b - a                         # a subnormal span may be too small even to divide
+            ten = 10.0 ** math.floor(math.log10(interval)) or math.ulp(0.)
             step = next(s * ten for s in (1, 2, 5, 10, 20) if (b - a) / (s * ten) <= 7)
             marks.append([k * step for k in range(math.ceil(a / step - 1e-9), math.floor(b / step + 1e-9) + 1)])
         side = max([wide(say(v), 15) for v in marks[1]], default=0) + 14 if x0 >= 0 else 0              # with nothing left of zero the numbers stand beside the curves
@@ -1071,7 +1074,7 @@ class Pens:
                     parts += [[]] if parts[-1] else []
                 else:
                     parts[-1].append(put(a, b))
-            drawn.append((k, [q for part in parts for q in part]))
+            drawn.append((k, [q for part in parts if len(part) > 1 for q in part]))
             for part in (p for p in parts if len(p) > 1):
                 self.stage += .1
                 if "fill" in k.flags:
