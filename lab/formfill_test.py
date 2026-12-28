@@ -160,6 +160,45 @@ def one_by_one():
     p = Page((E, "Total", dict(shut=True)), (E, "Name", dict(enabled=False)), (E, "City")); check("what cannot be written in is no field", [x.name for x in formfill.Form(p).all] == ["City"])
 
 
+def tick_recheck():
+    # The site can reuse ids when replacing the whole list.
+    for change in ("unchanged", "name", "list", "page", "tab", "hint", "unknown", "new receipt"):
+        w = Page((C, "Lunch", dict(selected=True)), (C, "Apples"))
+        w.tabs = [dict(id=9, selected=True)]
+        def update(r):
+            if len(w.done) != 1:
+                r["selected"] = False
+                return
+            r["selected"] = None
+            if change == "name": r["label"] = "Dinner"
+            if change == "list": w.body[1]["label"] = "Pears"
+            if change == "page": w.url += "#other"
+            if change == "tab": w.tabs[0]["id"] += 1
+            if change == "hint": r["hint"] = "for the other group"
+            if change == "unknown": r.pop("selected")
+            if change == "new receipt": r.update(label="Dinner", selected=False)
+        w.after = update
+        f, s, L = desk(w)
+        said = ask(f, w, "untick the lunch box")
+        ok = len(w.done) == 2 and said == "Lunch is not ticked now." if change == "unchanged" else len(w.done) == 1 and said.startswith("Trouble:")
+        check(f"second press and proof need the original tick box: {change}", ok, (w.done, said))
+    for answer in ("yes", "no"):
+        w = Page((C, "Lunch", dict(selected=None)), (C, "Apples"))
+        f, s, L = desk(w)
+        ask(f, w, "go through this form with me")
+        w.url += "#other"
+        said = tell(f, answer)
+        check(f"don't apply {answer} to a replacement form", not w.done and any("form" in x.lower() for x in said), (w.done, said))
+        f.stop()
+    for yes in (True, False):
+        w = Page((C, "Accept the terms", dict(selected=None)), (E, "Name"))
+        f, s, L = desk(w, yes)
+        ask(f, w, "go through this form with me")
+        said = tell(f, "yes")
+        check(f"half tick still requires approval: {yes}", len(f.asked_) == 1 and len(w.done) == int(yes) and w.body[0]["selected"] is (True if yes else None), (w.done, said))
+        f.stop()
+
+
 def misheard():
     """The answer went in wrong, he hears it, and says so at the next field."""
     for t in ("undo", "undo it", "take that back", "change it back", "that's wrong", "no, that's wrong", "wrong", "that's not what I said", "that isn't right", "you got that wrong", "undo that"):
@@ -182,6 +221,25 @@ def classic():
     key = form.all[1].key; check("the same field after another look", form.read().find(key).name == "Name" and form.find(key).row["id"] == 23, form.find(key))
     f, s, L = desk(w); L.act = lambda step, window: w.done.append((step["do"], window.rows[step["id"]]["label"]))
     said = ask(f, w, "next field"), ask(f, w, "next field"), ask(f, w, "next field"); check("it remembers where he is when the window does not say", [x.split(",")[0] for x in said] == ["Size", "Name", "Course"] and "It says: Ada." in said[1], said); check("only a text box is clicked for it", w.done == [("click", "Name:")], w.done)
+    w.kept[-1]["selected"] = None
+    said = ask(f, w, "next field"); check("a half-ticked box in a classic window says partly ticked", "partly ticked" in said, said)
+    w.done.clear()
+    def flip_classic(step, window):
+        r = window.rows[step["id"]]; w.done.append((step["do"], r["label"]))
+        for k in w.kept:
+            if k["label"] == r["label"]: k["selected"] = {None: True, True: False, False: None}[k["selected"]]
+    L.act = flip_classic
+    said = ask(f, w, "untick the lunch box"); check("a half-ticked box in a classic window is clicked off, not skipped", said == "Lunch is not ticked now." and w.kept[-1]["selected"] is False and len(w.done) == 2, (said, w.kept[-1]["selected"], w.done))
+    w.kept[-1]["selected"] = True; w.done.clear()
+    def flip_three(step, window):
+        r = window.rows[step["id"]]; w.done.append((step["do"], r["label"]))
+        for k in w.kept:
+            if k["label"] == r["label"]: k["selected"] = {True: None, None: False, False: True}[k["selected"]]
+    L.act = flip_three
+    said = ask(f, w, "untick the lunch box"); check("a 3-state box going through partly ticked finishes unticking", said == "Lunch is not ticked now." and w.kept[-1]["selected"] is False and len(w.done) == 2, (said, w.kept[-1]["selected"], w.done))
+    w.kept[-1].pop("selected"); w.done.clear()
+    said = ask(f, w, "untick the lunch box")
+    check("an unreadable classic box is not confirmed off", not w.done and said.startswith("Trouble:"), (w.done, said))
 
 
 def his_alone():
@@ -304,5 +362,6 @@ def by_itself():
 
 
 if __name__ == "__main__":
+    meanings(); names(); one_by_one(); classic(); tick_recheck(); his_alone(); faults(); through(); asks(); way_out(); by_itself(); in_the_app()
     meanings(); names(); misheard(); one_by_one(); classic(); his_alone(); faults(); through(); asks(); way_out(); by_itself(); in_the_app()
     print("all good" if not bad else f"{len(bad)} wrong: {bad}"); sys.stdout.flush(); __import__("os")._exit(bool(bad))
