@@ -2771,9 +2771,13 @@ More: only deliver, compare several, new chat, tell him when one is done, pass o
         if agentlog.T3_CHAT.search(name):
             return [], []
         want, apps = [w for w in spelled(name) if w not in FILLER], [a for a, how in CALLED.items() if re.search(rf"\b(?:{how})\b", name)]
-        title = name
-        for app in apps:
-            title = re.sub(rf"\b(?:{CALLED[app]})\b", " ", title, count=1)
+        title, app = self.digest_target(name)       # "the claude migration thread in codex" is in Codex
+        if app:
+            apps = [app]
+        else:
+            title = name
+            for app in apps:
+                title = re.sub(rf"\b(?:{CALLED[app]})\b", " ", title, count=1)
         title = [w for w in spelled(title) if w not in FILLER]
         loose = re.search(r"\b(?:one|agent|chat|bot|session)\b", name)          # "what did the video say" is not about a chat called Video edit
         destination, hosted = agentlog.destination(name)
