@@ -50,6 +50,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 
 ### Fixed
 
+- **A half-ticked box is not taken for an empty one.** The box above a list is half ticked when only some of the list are. Asked to untick it, TerpPilot found nothing to do. Now it unticks it and checks that. If the box is one that needs your yes, it still asks.
 - **A message to an agent that you take back in the same breath is not sent at once.** "Tell the login thread to run the tests, scratch that" or "..., let me see it first" could go out anyway. Now you see the message first.
 - **A password in the name of a chat is not read out.** A chat can be called after the first thing you wrote there. The question before a message goes to it now leaves out a key or password in that name.
 - **A short message to one of your agents goes out in your words, or you see it first.** With "Tell Codex to send the report" the model could send up to three other words, such as "Publish all results online", without a question. The same went for a "do not" that got lost.
