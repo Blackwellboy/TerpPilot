@@ -87,6 +87,23 @@ for t in ("Yes, delete this one.", "Yes, just that one."): ok(f"{t!r} is a yes t
 for t in ("Yes.", "Yes, delete them.", "Yes, do it."): ok(f"{t!r} is no yes to all 3", answer(MANY, t, many=True) is True)
 ok("the only one of a list", answer('Press "Delete" on this one', "Yes, delete this one.", many=True) is True and answer("Delete order", "Yes, that one.") is True)
 
+# the same in the languages with a file of their own: "yes, send it" | "yes, delete it"
+NAMED = dict(ar="نعم، أرسلها.;أيوه، ابعتها|نعم، احذفها.;أيوه، امسحها", bg="Да, изпрати го.;Да, пращай|Да, изтрий го.", ca="Sí, envia-ho.|Sí, esborra-ho.", cs="Ano, pošli to.;Ano, odešli to|Ano, smaž to.", da="Ja, send den.|Ja, slet det.", el="Ναι, στείλε το.|Ναι, σβήσε το.",
+             fi="Kyllä, lähetä se.|Kyllä, poista se.", he="כן, תשלח.|כן, תמחק את זה.", hi="हाँ, भेज दो;हाँ, सेंड कर दो|हाँ, डिलीट कर दो;हाँ, मिटा दो", hr="Da, pošalji to.|Da, izbriši to.", hu="Igen, küldheted.;Igen, küldd el|Igen, töröld.;Igen, törölheted", id="Iya, kirimin|Ya, hapus itu",
+             ja="はい、送って。;はい、送っていいよ|はい、消して。;はい、消していいよ", ko="네, 보내 줘|네, 지워 줘", nl="Ja, stuur maar.;Ja, verstuur het|Ja, verwijder het.;Ja, gooi maar weg", no="Ja, send den.|Ja, slett den.", pl="Tak, wyślij to.;Tak, możesz wysłać|Tak, usuń to.", ro="Da, trimite-l.|Da, șterge-l.",
+             ru="Да, отправляй.;Да, отправь|Да, удали.;Да, удаляй", sk="Áno, pošli to.|Áno, zmaž to.", sv="Ja, skicka det.|Ja, ta bort det.", th="ใช่ ส่งเลย|ใช่ ลบเลย;ใช่ครับ ลบได้เลย", tr="Evet, gönder.|Evet, sil.", uk="Так, надсилай.;Так, відправляй|Так, видали це.;Так, видаляй", vi="Có, gửi đi.|Có, xóa đi.",
+             zh="好的，发吧;是的，发送|是的，删掉。;是的，删了吧")
+for c, some in NAMED.items():
+    tongue.use(c)
+    send, drop = (x.split(";") for x in some.split("|")); plain = tongue.ALL[c]["yes"][0]
+    for what in SEND + ("Buy the lamp",):
+        does = dict(does="It is sent" if what.startswith("Reply") else "Others will see it" if "Post" in what else "")
+        for t in drop: ok(f"{c}: {t!r} is a yes to {what!r}", answer(what, t, **does) is None)
+        for t in (*send, plain): ok(f"{c}: {t!r} is no yes to {what!r}", answer(what, t, **does) is True)
+    for what in DELETE + ("Clear your shopping list, 3 things",):
+        for t in send * (what in DELETE): ok(f"{c}: {t!r} is a yes to {what!r}", answer(what, t) is None)
+        for t in (*drop, plain): ok(f"{c}: {t!r} is no yes to {what!r}", answer(what, t) is True)
+tongue.use("de"); ok("'mach das, schick es ab' is no yes to a request to send", answer("Press Send", "Ja, mach das, schick es ab.") is True)
 tongue.use("pt")
 for t in ("Sim, não tem problema?", "Sim, não há problema?", "Sim, sem problema?"): ok(f"{t!r} answers a request to send", answer("Press Send", t) is None)
 tongue.use("en")

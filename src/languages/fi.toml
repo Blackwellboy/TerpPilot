@@ -607,6 +607,7 @@ blank = "aukko"
 "Your plan's live voice is used up for now, so this call uses this PC's own voice." = "Tilauksesi live-ääni on toistaiseksi käytetty, joten tämä puhelu käyttää tietokoneen omaa ääntä."
 
 [fi.wants]
+yes_send = ["lähetä"]
 routine = ["kun [mä |minä ]sanon", "(aina|joka kerta) kun", "(rutiini|rutiinin|rutiinia|rutiiniin|rutiinista|rutiinit|rutiiniksi)", "(makro|makron|makroa|makrot)", "(pikakomento|pikakomennon|oikotie)", "*tila", "(nimeä|kutsu) (se|tätä|tämä|sitä)", "(tallenna|tallentaa)", "(muista|muistaa|opettele|opetella|opi|oppia)", "(lisää|lisätä)", "(poista|poistaa|unohda|unohtaa)", "(muuta|muuttaa|muokkaa|muokata)", "(luo|luoda)", "(mä|minä) opetan", "(sen sijaan|sijasta)"]
 watch = ["(kerro|sano) [mulle|minulle|meille]", "(kertoa|sanoa) (mulle|minulle)", "(ilmoita|ilmoittaa|ilmoittaisitko|ilmoitatko)", "(varoita|varoittaa|muistuta|muistuttaa|herätä|herättää|hälytä|hälyttää) [mua|minua|mut|minut]", "(pidä|pitää) silmällä", "(tarkkaile|tarkkailla|valvo|valvoa|vahdi|vahtia|seuraa|seurata)", "joka [uusi|uudesta] (viesti|viestistä|sähköposti|sähköpostista)", "(kun|heti kun|jahka)", "(odota|odottaa) (että|kunnes|kun)", "(lopeta|lopettaa|peruuta|peruuttaa|peru|unohda|unohtaa)", "sano jotain"]
 told = ["(kerro|sano) [mulle|minulle|meille]", "(kertoa|sanoa) (mulle|minulle)", "sano jotain"]
