@@ -233,6 +233,9 @@ public final class Pilot: @unchecked Sendable {
         }
     }
     private var volumeQuestion: VolumeQuestion?
+    // Stop drops the number and the controls. Remember only that a short
+    // answer to a cancelled question must not become a planner request.
+    private var cancelledVolume = false
 
     private func adjustField(_ request: VolumeQuestion, named name: String, on s: Screen) async -> Outcome {
         let candidates = request.rows.filter { name == "volume" || Self.volumeName($0) == name }
@@ -317,6 +320,7 @@ public final class Pilot: @unchecked Sendable {
     public func forgetPlan() {
         lock.withLock {
             clarifying = false
+            if volumeQuestion != nil { cancelledVolume = true }
             volumeQuestion = nil
             if paused != nil { lostOffer = true }
             paused = nil
@@ -493,6 +497,7 @@ public final class Pilot: @unchecked Sendable {
             lock.withLock {
                 sideQuestion = nil
                 volumeQuestion = nil
+                cancelledVolume = false
                 // A partial transcript may be a probe. Only a completed new
                 // request retires an earlier offer, never a newer pause.
                 if direct && !more && fix == nil && marked == nil && before == pauseVersion
@@ -511,9 +516,9 @@ public final class Pilot: @unchecked Sendable {
         steps = []; ran = []; filled = []; shownAs = [:]; aged = false; started = Date(); waited = 0; typed = nil; picked = false; draft = quick || Reflexes.isErase(tongue.command(goal)) ? draft : nil; marking = nil; shownMark = false; moved = false; held = false; self.guest = guest; words = guest ? "" : goal + " " + talk.filter { $0.hasPrefix("user:") }.joined(separator: " "); told = []; hushed = []; heard = ""; served = 0; usedModel = false; firstLook = [:]; shownIDs = []; prior = [:]; last = nil; eyes = false; glance = nil; before = nil; firstGlance = [:]; playing = false; after = nil; tallies = []; bulked = []
         webCreation = nil
         screen = desktop.current(); spoken = goal
-        let pendingVolume = lock.withLock {
-            let previous = volumeQuestion
-            if !guest && !quick { volumeQuestion = nil }
+        let (pendingVolume, cancelledReply) = lock.withLock {
+            let previous = (volumeQuestion, cancelledVolume)
+            if !guest && !quick { volumeQuestion = nil; cancelledVolume = false }
             return previous
         }
         openedHere = nil
@@ -622,8 +627,11 @@ public final class Pilot: @unchecked Sendable {
         // or a planner can choose a different control. Leave named devices,
         // players and explicit system volume on their existing paths.
         if !guest, !more, fix == nil, Self.followTarget == nil,
-           pendingVolume != nil || goal.localizedCaseInsensitiveContains("volume") {
+           pendingVolume != nil || cancelledReply || goal.localizedCaseInsensitiveContains("volume") {
             let said = Reflexes.plain(goal)
+            if cancelledReply, ["voice", "music", "voice volume", "music volume"].contains(said) {
+                return quick ? nil : finish(.ask, "I stopped. Please say the volume field and a new level.")
+            }
             // Never let a field named “Stop volume” or “Open Notes volume”
             // turn a different command into an edit.
             let name = ["voice", "music"].contains(said) ? said + " volume" : said
