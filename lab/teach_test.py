@@ -265,6 +265,11 @@ def test_later():
         finally: host.desktop, t.looks, t.further = keep; t.hwnd = t.open_then = None
     got = two(0), two(3), two(999, title="Another letter"), two(999, asks=False, title="Another letter"); ok("Send in the letter he is in, not in the other one that is open", got == (1, 1, "stop", 2), got)
 
+    # which lesson a sentence starts: the blank begins with a word of its own
+    kept, host.habits.state["routines"] = host.habits.state["routines"], {n: dict(steps=["x"], blanks=dict.fromkeys(o), order=o) for n, o in (("book ...", ["label"]), ("bookmark ...", ["label"]), ("send the report to ...", ["to"]), ("turn on ...", ["what"]), ("message ... about ...", ["to", "subject"]), ("text ... ...", ["to", "body"]))}
+    got = {x: s and (s["name"], *s["with"].values()) for x in ("book amber", "bookmark amber", "send the report to Priya", "message Priya Nair about lunch", "send the report tomorrow", "send the report tonight", "turn online banking off", "message Priya aboutlunch", "text Priya hello") for s in [t.called(x)]}
+    ok("another word that only begins the same starts nothing", list(got.values()) == [("book ...", "amber"), ("bookmark ...", "amber"), ("send the report to ...", "priya"), ("message ... about ...", "priya nair", "lunch")] + [None] * 5, got); host.habits.state["routines"] = kept
+
     # "Next" and "Next" again, on a page that is slow
     def twice(after, asks=False):
         """The page moves on so many looks after the first press. Gives how many presses had gone before each page was looked at, or what he hears."""

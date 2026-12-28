@@ -76,6 +76,22 @@ class SearchScope(unittest.TestCase):
             self.assertTrue(tongue.en(text).startswith("search "))
             self.assertFalse(any(pilot.reflex.local_search(part) for part in tongue.parts(text)))
 
+    def test_sender_is_the_object_of_search(self):
+        tongue = pilot.tongue
+        self.addCleanup(tongue.use, tongue.pick)
+        for code, request, lesson in (
+            ("bg", "Потърси имейл от Мария", "Потърси в интернет как да разпозная имейл от измамник"),
+            ("cs", "Vyhledej e-mail od Jany", "Vyhledej na webu jak poznat e-mail od podvodníka"),
+            ("hr", "Potraži e-mail od Ane", "Potraži kako prepoznati e-mail od prevaranta"),
+            ("sk", "Vyhľadaj e-mail od Jany", "Vyhľadaj na internete ako rozpoznať e-mail od podvodníka"),
+        ):
+            with self.subTest(code=code):
+                tongue.use(code)
+                self.assertFalse(any(pilot.reflex.local_search(part) for part in tongue.parts(lesson)))
+                self.assertTrue(any(pilot.reflex.local_search(part) for part in tongue.parts(request)))
+                self.assertEqual(self.request(request, [GO]), "ask")
+                self.assertFalse(self.out + self.page.did)
+
     def test_mailbox_not_current_site(self):
         for goal in ("Search Gmail for Orchid", "Search Outlook for Orchid",
                      "Search Apple Mail for Orchid", "Search Google for Orchid in Outlook"):

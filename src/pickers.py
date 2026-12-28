@@ -467,7 +467,7 @@ More: a folder, several or found files, move a download.'''
 
     def folder(self, step, window):
         to = self.where(step.get("in") or "")
-        b, said = self.open(step, window, "folder"), set(words.clean(self.host.said or ""))
+        b, said = self.open(step, window, "folder"), set(words.clean(getattr(self.host, "order", "") or self.host.said or ""))       # not a folder he opened a minute ago
         if not any(x and said.issuperset(x) for x in (words.clean(to.name), words.clean(str(step.get("in"))))) and not self.host.approve(f"Choose the folder {to.name} for {self.place(b)}", str(to)):
             press(b.at, CANCEL)                 # some pages take everything that is in it
             raise Declined("the user said no, so no folder was chosen")

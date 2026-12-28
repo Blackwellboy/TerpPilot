@@ -1,6 +1,7 @@
 # Greek. The comment at the top of ../languages.toml explains every list, README.md the ones that are only here.
 # Capitals have no accents in Greek, so words of three letters, which keep theirs, stand here in both ways: "όχι" and "ΟΧΙ".
 [el]
+local_sources = ["στα email μου", "στις σημειώσεις μου", "στα εισερχόμενά μου", "στα μηνύματά μου"]
 before = ["πρώτα", "πριν", "προηγουμένως"]
 name = "Ελληνικά"
 english = "Greek"

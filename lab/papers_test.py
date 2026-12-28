@@ -96,6 +96,16 @@ def plain():
     def text(name): return papers.bits(papers.read(str(D / "Documents" / name)))
     check("a PDF by its pages, an empty one counts too", lambda: [p for p, _ in text("Lease 2024.pdf")] == ["page 1", "page 3"] and "One cat is allowed" in text("Lease 2024.pdf")[1][1])
     check("a Word file by its pages, with its tables", lambda: [p for p, _ in text("Work contract.docx")] == ["page 1", "page 2"] and "Bonus | 2,000 dollars" in text("Work contract.docx")[0][1])
+    import xml.etree.ElementTree as tree          # "^" is where a page ends, one string is one cell
+    def laid(*rows): return [(p, t) for p, t, _ in papers.running(tree.fromstring("<body><p><t>Top</t></p>" + "".join("<tbl><tr>" + "".join("<tc>" + "".join("<p><r><t>" + x.replace("^", "</t><lastRenderedPageBreak/><t>") + "</t></r></p>" for x in c.split("/")) + "</tc>" for c in row) + "</tr></tbl>" for row in rows) + "<p><t>End</t></p></body>"), set())][1:]
+    for what, row, want in (("inside a cell", ["The blue trail starts here./^The violet trail ends here."], [("page 1", "The blue trail starts here."), ("page 2", "The violet trail ends here."), ("page 2", "End")]),
+                            ("inside both cells of a row", ["Walks^and trails", "Two^hours"], [("page 1", "Walks | Two"), ("page 2", "and trails | hours"), ("page 2", "End")]),
+                            ("in front of a row", ["^Boiler", "2,000 dollars"], [("page 2", "Boiler | 2,000 dollars"), ("page 2", "End")]), ("in front of a row whose first cell is empty", ["", "^Boiler", "ok"], [("page 2", " | Boiler | ok"), ("page 2", "End")]),
+                            ("in front of a row and inside it", ["^Boiler", "Old^and loud"], [("page 2", "Boiler | Old"), ("page 3", " | and loud"), ("page 3", "End")]), ("in the second cell only", ["Boiler", "^loud"], [("page 1", "Boiler | "), ("page 2", " | loud"), ("page 2", "End")]),
+                            ("nowhere", ["Boiler", "", "Old/loud"], [("", "Boiler |  | Old loud"), ("", "End")])):
+        check(f"a page that ends {what}", lambda: laid(row) == want or print(laid(row)))
+    check("and each of several such rows", lambda: laid(["^One", "1"], ["Two", "2"], ["Three^more", "3"]) == [("page 2", "One | 1"), ("page 2", "Two | 2"), ("page 2", "Three | 3"), ("page 3", "more | "), ("page 3", "End")] or print(laid(["^One", "1"], ["Two", "2"], ["Three^more", "3"])))
+    odf = '<o:text xmlns:o="urn:oasis:names:tc:opendocument"><o:table-row><o:table-cell><o:p>One<o:soft-page-break/>Two</o:p></o:table-cell></o:table-row></o:text>'; check("the same in LibreOffice", lambda: papers.running(tree.fromstring(odf), set()) == [("page 1", "One", ""), ("page 2", "Two", "")])
     check("a Word file that does not know its pages, by its headings", lambda: text("Club rules.docx") == [('under "Guests"', "Guests\nGuests pay seven dollars.")])
     check("LibreOffice, slides in the order of the show", lambda: text("Loan.odt")[0] == ('under "Interest"', "Interest\nThe interest rate is 3.9 percent & fixed.") and text("Kickoff.pptx")[1] == ("slide 2", "Launch day is September 14"))
     check("a sheet with dates as dates, and the names of the columns on top", lambda: text("Shots.xlsx") == [("sheet Family", "Vaccine | Date | Price\nrow 2: Tetanus | 2022-05-08 | 12.3\nrow 3: Polio | 2009-07-06 | 0.3")] or print(text("Shots.xlsx")))
@@ -225,6 +235,19 @@ def plain():
     check("a table of 25,000 rows is read to its end", lambda: all("Rossi Garage" in papers.read(str(ROOT / x))[-1][1] for x in ("bank.csv", "bank.xlsx")))
     p = papers.Papers.__new__(papers.Papers); p.todo = (); told = lambda size, letters: (lambda f: p.gaps("x", f, f))({str(long): papers.File(size, 0, 0, letters, "")})
     check("one that is longer than I read is not told as read", lambda: (told(800_000, 1_100_000), told(9_000_000, 1_500_000), told(2_000_000, 3_000_000)) == ("I read all of bank.", *["I read only the first part of bank, because it is very long."] * 2) or print(told(800_000, 1_100_000), told(9_000_000, 1_500_000), told(2_000_000, 3_000_000)))
+    gappy, last = "Norway     spruce     " * 9, "Marmalade is orange."; made.docx(ROOT / "Manual.docx", [[gappy] * 20 + [last]]); made.docx(ROOT / "Leaflet.docx", [[gappy, last]]); (ROOT / "Atlas.pdf").write_bytes(b"x")
+    def kept(name, most=3000):
+        shelf = papers.Shelf(ROOT / "cut.db"); path, done = str(ROOT / name), patch.object(papers, "MOST", most); done.start(); fake = patch.object(papers.tidy, "pages", lambda path, most: ["Norway     spruce     " * 200][:1]); fake.start()
+        try:
+            shelf.take(path, 1, 1); f = shelf.files(); told = p.gaps("x", f, f), any(last in b.text for b in shelf.of(path))
+            with patch.object(papers, "read", side_effect=PermissionError): shelf.take(path, 1, 2)
+            f = shelf.files(); return *told, p.gaps("x", f, f) == told[0], f[path].letters < .9 * most
+        finally: done.stop(); fake.stop(); shelf.drop()
+    check("a file with many spaces that was cut: it says that this is only the first part, also while another program holds it", lambda: kept("Manual.docx") == ("I read only the first part of Manual, because it is very long.", False, True, True) or print(kept("Manual.docx")))
+    check("     a PDF too", lambda: kept("Atlas.pdf")[::2] == ("I read only the first part of Atlas, because it is very long.", True) or print(kept("Atlas.pdf")))
+    check("     and one that was read to its end is told as read", lambda: kept("Leaflet.docx")[:3] == ("I read all of Leaflet.", True, True) and kept("Manual.docx", 9000)[:3] == ("I read all of Manual.", True, True) or print(kept("Leaflet.docx"), kept("Manual.docx", 9000)))
+    paged = ROOT / "paged.docx"; made.docx(paged, [["One"], ["Two"]]); s = papers.Shelf(ROOT / "pages.db"); stamp = lambda x: (os.stat(x).st_size, os.stat(x).st_mtime); [s.take(str(x), *stamp(x)) for x in (few, paged, ROOT / "Leaflet.docx")]; s.db.execute("pragma user_version=10"); s.close()
+    check("a copy from the version before: only what knows its pages is read once more, and stays there until then", lambda: [s.files()[str(x)].size == stamp(x)[0] for x in (few, paged, ROOT / "Leaflet.docx")] == [True, False, True] and len(s.of(str(paged))) == 2); s.drop()
     s, was = papers.Shelf(ROOT / "before.db"), lambda x: (os.stat(x).st_size, os.stat(x).st_mtime); s.open(); [s.take(str(x), *was(x)) for x in (few, D / "Documents/old.txt")]; s.db.execute("pragma user_version=1"); s.close(); sizes = lambda: [s.files()[str(x)].size == was(x)[0] for x in (few, D / "Documents/old.txt")]
     check("a copy from the version before: only the tables are read once more, and only once", lambda: sizes() == [False, True] and s.search(["milk"]) and s.take(str(few), *was(few)) and (s.close(), sizes())[1] == [True, True] or print(sizes())); s.close()
 
@@ -282,6 +305,41 @@ def plain():
     check("one line for proof and answer", lambda: H.ask("What does my lease say about pets?", '1 "One cat is allowed" One cat is fine.') == "One cat is fine. That is in Lease 2024, page 3." or print(H.papers.outcome))
     check("stopped in the middle: nothing more is said", lambda: refuses(lambda: H.ask("What does my lease say about pets?", lambda t: (H.papers.stop(), cat(t))[1]), "stopped") and not H.spoken)
 
+    # ---- a number is all of it, and every proof has to stand somewhere
+    def holds(said, *texts): return [place for _, place in papers.Papers.check(f'1 "{said}"', [papers.Bit(9 * i, "Notes.docx", f"page {i + 1}", t) for i, t in enumerate(texts)])]
+    for said, there in (("The rail measures 25 metres", "The rail measures 2.5 metres."), ("The rail measures 2", "The rail measures 2.5 metres."), ("5 metres of rail are needed", "About 2.5 metres of rail are needed."), ("25 metres of rail", "In room 2 | 5 metres of rail"), ("25 metres of rail", "In room 2\n5 metres of rail"),
+                        ("The sample stays at 18 degrees", "The sample stays at -18 degrees."), ("18 degrees in the store", "It is \u221218 degrees in the store."), ("The sample stays at -18 degrees", "The sample stays at 18 degrees."), ("The balance is $40 today", "The balance is -$40 today."), ("18 degrees in the store", "It is 118 degrees in the store."),
+                        ("open from 1030 until noon", "Open from 10:30 until noon."), ("Take 12 cup of flour", "Take 1/2 cup of flour."), ("costs 148 dollars a month", "It costs 1,480 dollars a month."), ("about 5 inch of tape", "about .5 inch of tape"),
+                        ("Tickets cost $40 each", "Tickets cost \u00a340 each."), ("$40 each for a ticket", "\u00a340 each for a ticket"), ("Eintritt kostet 40 $", "Der Eintritt kostet 40 \u20ac."), ("A fee of $5 is due", "A fee of 5% is due.")):
+        check(f"{said!r} is not {there!r}", lambda: not holds(said, there) and holds(" ".join(there.split()), there) == ["page 1"])
+        check("     and the page that does say so is the one that is named", lambda: holds(said, there, "First. " + said + ".") == ["page 2"])
+    for said, there in (("The years 2024-2025 were dry", "The years 2024-\n2025 were dry."), ("the years 2024-2025, both dry", "The years 2024\u20132025: both dry"), ("COVID 19 rules for guests", "COVID-19 rules for guests"), ("Rent: 1,480 dollars", "Rent |  | 1,480 dollars"), ("it is 1 480 dollars a month", "It is 1\u00a0480 dollars a month"),
+                        ("18 months from the day of moving in", "Eighteen (18) months from the day of moving in"), ("at least 3 weeks", "\u2022 at least 3\nweeks"), ("Tetanus | 2022-05-08 12.3", "row 2: Tetanus | 2022-05-08 | 12.3"), ("We stay until 5", "We stay until 5."), ("Eintritt kostet 40 \u20ac", "Der Eintritt kostet 40 \u20ac 5 Kinder zahlen nichts"), ("\u20ac 80,00 totaal", "Maart 2 \u20ac 40,00 \u20ac 80,00 totaal"), ("Adult 18 \u00a340", "Adult | 18 | \u00a340"), ("Tickets cost \u00a340", "Tickets cost \u00a3 40 each"), ("40 each for a ticket", "\u00a340 each for a ticket"), ("he said \"no\" to it", "He said \u201cno\u201d to it")):
+        check(f"{said!r} is {there!r}", lambda: holds(said, there))
+    rails = [put("Documents/Rail north.txt", "The rail measures 2.5 metres."), put("Documents/Rail south.txt", "The rail measures 25 metres.")]; until(lambda: len(H.papers.look_round(["rail"], H.papers.turn)) == 13)
+    check("two papers that only differ in a number: the model sees both", lambda: H.ask("How long is the rail?", lambda t: f'{number(t, "The rail measures 25 ")} "The rail measures 25 metres"\nIt is 25 metres long.') == "It is 25 metres long. That is in Rail south." and "2.5 metres" in H.mind.asked[0] or print(H.papers.outcome)); [x.unlink() for x in rails]
+    ask, true, false = "Are pets allowed, and what do guests pay?", '1 "One cat is allowed"', '2 "Guests pay nine dollars"'; right = '2 "Guests pay seven dollars"'
+    for how, line in (("behind it", f"{true} {false}"), ("in front of it", f"{false} {true}"), ("with a full stop", f"{true} {false}."), ("on a line of its own", f"{true}\n{false}"), ("behind an and on a line of its own", f"{true}\nand {false}"), ("in a list", f"- {true}\n- {false}"), ("called a passage", f"Passage {true}.\nPassage {false}."), ("with something behind it", f"{true} {false} (page 1)"), ("with no words in it", f'{true} 2 "..."')):
+        check(f"one proof is right and one stands nowhere, {how}: not certain, and nothing is said before that", lambda: H.ask(ask, f"{line}\nGuests pay nine dollars. One cat is fine.").startswith("I am not certain") and len(H.spoken) == 1 or print(H.spoken))
+    check("     also when all of it is one line", lambda: H.ask(ask, f"{true} and {false} Guests pay nine dollars. One cat is fine.").startswith("I am not certain") or print(H.spoken))
+    for how, line in (("in one line", f"{true} {right}"), ("with a full stop", f"{true} and {right}."), ("each on its own line", f"{true}\n{right}"), ("each with a full stop, on its own line", f"{true}.\n{right}."), ("with an and on the next line", f"{true}\nand {right}")):
+        check(f"both are right, {how}: said at once, with both places", lambda: H.ask(ask, f"{line}\nGuests pay seven dollars. One cat is fine.") == 'Guests pay seven dollars. One cat is fine. That is in Lease 2024, page 3; and in Club rules, under "Guests".' and H.spoken[0] == "Guests pay seven dollars." or print(H.spoken))
+
+    # A distinct revision can sit behind a long run of copies, or beyond the part that was read.
+    book = papers.Papers.__new__(papers.Papers); book.host = F(system=F())
+    revisions = [f"Draft{i}/Rates.docx" for i in range(10)]
+    def revise(paths, changed=None, cut=False):
+        book.look_round = lambda *a: {p: papers.File(100, 20-i, 0, 100, papers.LONG if cut else "") for i, p in enumerate(paths)}
+        book.shelf = F(of=lambda p: [papers.Bit(9, p, "page 9", "Guests pay eight dollars" if p == changed else "Guests pay seven dollars")])
+        return book.one("Rates.docx", None, 1)
+    check("a tenth version is not discarded as another copy", lambda: revise(revisions, revisions[-1]) == [revisions[0], revisions[-1]])
+    check("matching partial texts do not prove that the files are copies", lambda: revise(revisions[:2], cut=True) == revisions[:2] and revise(revisions[:2]) == revisions[0])
+    places = [(papers.Bit(1, "Old/Lease.docx", "page 9", "Guests pay seven dollars"), "page 9"), (papers.Bit(3, "New/Lease.docx", "page 9", "Guests pay eight dollars"), "page 9")]
+    check("both versions on the same page are credited", lambda: papers.Papers.where(places) == "That is in Lease (Old), page 9; and in Lease (New), page 9." and papers.Papers.where(places[:1]) == "That is in Lease, page 9.")
+    check("a spaced minus cannot be left out", lambda: not holds("18 degrees in storage", "It stays at \u2212 18 degrees in storage") and holds("-18 degrees in storage", "It stays at \u2212 18 degrees in storage"))
+    check("a percentage cannot be cut after the digits", lambda: not holds("The charge is 40", "The charge is 40%") and holds("The charge is 40%", "The charge is 40%"))
+    check("a second source is checked before speech", lambda: H.ask(ask, f"{true}\nSource {false}\nGuests pay nine dollars. One cat is fine.").startswith("I am not certain") and len(H.spoken) == 1)
+
     # ---- one file, unopened
     H.said = "put the rent from my lease into the form"; check("the text of a file for the planner", lambda: (lambda t: t.startswith("Lease 2024.pdf, all of it:\n[page 1]") and "1,480 dollars" in t and "[page 3]" in t)(H.papers.serve(dict(do="papers", file="lease"), None)) and not H.asked)
     H.said = "what is the weather like"; check("a file he said nothing about: only with his yes", lambda: refuses(lambda: H.papers.serve(dict(do="papers", file="Loan.odt"), None), "said no") and H.asked == ["Read Loan.odt"])
@@ -294,6 +352,15 @@ def plain():
     check("summed up, with the file named in the request itself", lambda: H.ask("Sum up Lease 2024.pdf", "It is about a flat. One cat is fine.") == "It is about a flat. One cat is fine." and "1,480" in H.mind.asked[0] and "Guitar" not in H.mind.asked[0])
     put("Documents/Lease 2019.txt", "The old flat, 900 dollars, no pets at all.", 9999); check("two that fit equally: which one?", lambda: H.ask("sum up", file="lease") == "2 files fit: Lease 2024.pdf, Lease 2019.txt. Which one?" and not H.mind.asked or print(H.papers.outcome))
     put("Downloads/Lease 2024 (1).pdf", (D / "Documents/Lease 2024.pdf").read_bytes()); (D / "Documents/Lease 2019.txt").unlink(); check("the same file twice is one file", lambda: "page 3" in H.ask("Are pets allowed?", cat, file="lease")); (D / "Downloads/Lease 2024 (1).pdf").unlink()
+    (D / "Documents/Old").mkdir(); (D / "Downloads/New").mkdir(); weeks = lambda day, n=9: [[f"Workshop session {i}."] for i in range(1, n)] + [[f"The hall opens {day}."]]; program = [D / x / "Program.docx" for x in ("Documents/Old", "Downloads/New")]
+    def versions(old, new, open_="Program.docx"):
+        for path, pages, age in zip(program, (old, new), (9999, 5)): made.docx(path, pages); os.utime(path, (time.time() - age,) * 2)
+        H.system.files.dirty |= {str(x.parent) for x in program}; until(lambda: [H.papers.look_round([], H.papers.turn).get(str(x), F(time=0)).time for x in program] == [os.stat(x).st_mtime for x in program]); return H.ask("When does the hall open?", lambda t: f'{number(t, "The hall opens")} "The hall opens Friday"\nIt opens on Friday.', file=open_)
+    check("two versions that only differ on page 9: which one? The newer one first, and where each one is", lambda: versions(weeks("Monday"), weeks("Friday")) == "2 files fit: Program.docx in New, Program.docx in Old. Which one?" and not H.mind.asked and H.system.found == [str(x) for x in program[::-1]] or print(H.papers.outcome))
+    check('     and "the second one" is the older one', lambda: H.ask("When does the hall open?", lambda t: f'{number(t, "The hall opens")} "The hall opens Monday"\nOn Monday.', n=2) == "On Monday. That is in Program, page 9." or print(H.papers.outcome))
+    for old, new in (("for \u00a340", "for $40"), ("for 40 \u20ac", "for 40"), ("at 10:30", "at 1030"), ("at -5 degrees", "at 5 degrees"), ("for 2.5 hours", "for 25 hours")):
+        check(f"two versions, {old!r} and {new!r} on page 9: which one?", lambda: versions(weeks(old), weeks(new)).startswith("2 files fit") or print(H.papers.outcome))
+    check("the same long file twice is one file, the newer one", lambda: versions(weeks("Friday"), weeks("Friday")) == "It opens on Friday. That is in Program, page 9." and H.system.found == [str(program[1])] or print(H.papers.outcome, H.system.found)); [shutil.rmtree(x.parent) for x in program]
     check("no such file", lambda: refuses(lambda: H.papers.serve(dict(do="papers", file="zeppelin blueprints"), None), "no document like"))
 
     # ---- what changes, what cannot be read, what is none of its business

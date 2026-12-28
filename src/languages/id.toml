@@ -1,5 +1,6 @@
 # Indonesian, colloquial and standard. The parts are explained at the top of ../languages.toml and in README.md here.
 [id]
+local_sources = ["di email saya", "di catatan saya", "di kotak masuk saya", "di catatan pribadi saya"]
 ordinary = ["para"]
 before = ["dulu", "terlebih dahulu", "sebelumnya"]
 name = "Bahasa Indonesia"
