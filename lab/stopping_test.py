@@ -52,6 +52,50 @@ for local in (True, False):
     check(f"a fresh Stop cancels it (local={local})", not lined(s), s.pushed)
 
 
+def switches():
+    """A pause after Yes isn't permission to act while a correction is coming."""
+    import ears, numpy as np
+    from unittest.mock import patch
+    loud = np.tile(np.array([.04, -.04], np.float32), ears.FRAME // 2)
+    quiet = np.zeros(ears.FRAME, np.float32)
+    for start, correction, want, gap in (("Yes.", "cancel that", False, 12), ("Yeah.", "no.", False, 15),
+                                         ("Yes.", "cancel that", False, 20), ("Yes.", "", True, 22),
+                                         ("Yes.", "no problem.", True, 14), ("No.", "", False, 8), ("Stop.", "", False, 8)):
+        s = session()
+        at = now() - 8
+        p = s.pending = dict(what="Press Send", card={}, done=threading.Event(), at=at, put=at, shown=at, yes=False)
+        s.begins = s.nothing = lambda: None
+        s.running = lambda text: False       # only an open card, no work or other Stop handler
+        s.whose = Fake(doubt=lambda *a: False)
+        seen = []
+        def read(model, sound, names):
+            first = np.any((sound > .035) & (sound < .045))
+            second = sound.min() < -.05
+            return (start.rstrip(".") + ", " + correction if first else correction) if second else start
+        def deliver(text, began, ended, **kw):
+            seen.append(text)
+            s.settled(text, began, **kw)
+        s.turn_here = deliver
+        with patch.object(ears, "voices", return_value=lambda frame: 1.), patch.object(ears, "read", read), \
+                patch.object(app, "Ears", lambda *a, **k: ears.Ears(*a, model=Fake(), **k)), patch.object(ears.nearby, "shut") as shut:
+            finished = threading.Event()
+            shut.side_effect = lambda model: finished.set()
+            e = s.ears = s.new_ears(dict(voice=dict(use="local"), ears=dict(use="off", device="cpu")))
+            e.whose = None
+            try:
+                frames = [loud] * 12 + [quiet] * gap
+                if correction:
+                    frames += [1.5 * loud] * 13 + [quiet] * 24
+                e.sound.put((now(), np.concatenate(frames)))
+            finally:
+                e.close()
+                done = finished.wait(2)
+            check(f"pending {start} after {gap} frames then {correction!r}", done and not e.failed and p["done"].is_set() and p["yes"] is want and len(seen) == 1, (seen, p["yes"], e.failed))
+
+
+switches()
+
+
 def asks(s, what="Send the report"):
     out = []; t = threading.Thread(target=lambda: out.append(s.approve(what)), daemon=True); t.start(); until(lambda: s.pending and (s.told or s.pending["put"])); return t, out
 

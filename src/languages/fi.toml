@@ -653,6 +653,7 @@ spares = ["poista esto", "(poista|irrota) kiinnitys", "poista mykistys", "poista
 [fi.cards]
 "Send to Hermes in T3 Code" = "Lähettäisin viestin Hermes-agentille T3 Code -sovelluksessa"
 "Send to Hermes Agent" = "Lähettäisin viestin Hermes Agent -sovellukseen"
+"Send to T3 Code" = "Lähettäisin viestin T3 Code -sovellukseen"
 "Start a Hermes thread in T3 Code" = "Aloittaisin keskusteluketjun Hermes-agentin kanssa T3 Code -sovelluksessa"
 "Start a chat in Hermes Agent" = "Aloittaisin keskustelun Hermes Agent -sovelluksessa"
 "Stop Hermes in {}" = "Pysäyttäisin Hermes-agentin sovelluksessa {}"

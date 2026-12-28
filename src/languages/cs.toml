@@ -650,6 +650,7 @@ blank = "mezera"
 [cs.cards]
 "Send to Hermes in T3 Code" = "Poslat agentovi Hermes v T3 Code"
 "Send to Hermes Agent" = "Poslat do aplikace Hermes Agent"
+"Send to T3 Code" = "Poslat do aplikace T3 Code"
 "Start a Hermes thread in T3 Code" = "Začít nové vlákno s agentem Hermes v T3 Code"
 "Start a chat in Hermes Agent" = "Zahájit chat v aplikaci Hermes Agent"
 "Stop Hermes in {}" = "Zastavit agenta Hermes v {}"

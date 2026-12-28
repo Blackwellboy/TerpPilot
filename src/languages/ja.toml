@@ -672,6 +672,7 @@ blank = "空欄"
 [ja.cards]
 "Send to Hermes in T3 Code" = "T3 Code の Hermes に送信します"
 "Send to Hermes Agent" = "Hermes Agent に送信します"
+"Send to T3 Code" = "T3 Code に送信します"
 "Start a Hermes thread in T3 Code" = "T3 Code で Hermes とのスレッドを開始します"
 "Start a chat in Hermes Agent" = "Hermes Agent でチャットを開始します"
 "Stop Hermes in {}" = "{} で Hermes を停止します"

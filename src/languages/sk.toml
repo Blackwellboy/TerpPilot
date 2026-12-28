@@ -667,6 +667,7 @@ blank = "medzera"
 [sk.cards]
 "Send to Hermes in T3 Code" = "Poslať agentovi Hermes v T3 Code"
 "Send to Hermes Agent" = "Poslať do aplikácie Hermes Agent"
+"Send to T3 Code" = "Poslať do aplikácie T3 Code"
 "Start a Hermes thread in T3 Code" = "Začať nové vlákno s agentom Hermes v T3 Code"
 "Start a chat in Hermes Agent" = "Začať čet v aplikácii Hermes Agent"
 "Stop Hermes in {}" = "Zastaviť agenta Hermes v {}"

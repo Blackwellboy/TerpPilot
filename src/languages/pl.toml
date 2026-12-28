@@ -863,6 +863,7 @@ blank = "luka"
 [pl.cards]
 "Send to Hermes in T3 Code" = "Wysłać do agenta Hermes w T3 Code"
 "Send to Hermes Agent" = "Wysłać do aplikacji Hermes Agent"
+"Send to T3 Code" = "Wysłać do aplikacji T3 Code"
 "Start a Hermes thread in T3 Code" = "Rozpocząć nowy wątek z agentem Hermes w T3 Code"
 "Start a chat in Hermes Agent" = "Rozpocząć czat w aplikacji Hermes Agent"
 "Stop Hermes in {}" = "Zatrzymać agenta Hermes w {}"

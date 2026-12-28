@@ -636,6 +636,7 @@ blank = "buit"
 [ca.cards]
 "Send to Hermes in T3 Code" = "Enviar a Hermes a T3 Code"
 "Send to Hermes Agent" = "Enviar a Hermes Agent"
+"Send to T3 Code" = "Enviar a T3 Code"
 "Start a Hermes thread in T3 Code" = "Iniciar un fil amb Hermes a T3 Code"
 "Start a chat in Hermes Agent" = "Iniciar un xat a Hermes Agent"
 "Stop Hermes in {}" = "Aturar Hermes a {}"

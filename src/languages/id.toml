@@ -647,6 +647,7 @@ blank = "titik-titik"
 [id.cards]
 "Send to Hermes in T3 Code" = "Kirim ke Hermes di T3 Code"
 "Send to Hermes Agent" = "Kirim ke Hermes Agent"
+"Send to T3 Code" = "Kirim ke T3 Code"
 "Start a Hermes thread in T3 Code" = "Mulai utas baru dengan Hermes di T3 Code"
 "Start a chat in Hermes Agent" = "Mulai obrolan di Hermes Agent"
 "Stop Hermes in {}" = "Hentikan Hermes di {}"
