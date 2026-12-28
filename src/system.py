@@ -1086,44 +1086,47 @@ class Files:
 
     def refresh_vault_folders(self, local_entries, check):
         """A file save need not invalidate a vault name. Leave tree changes for fresh()."""
-        changed = tuple(itertools.islice(self.dirty, 5))
-        if len(changed) > 4:
-            return
-        left, end = 2_048, time.perf_counter() + .25
-        for d in changed:
-            check()
-            if d not in self.dirs or not any(under(d, r) for r in self.ready):
+        left, end, seen = 2_048, time.perf_counter() + .25, set()
+        while self.dirty:
+            changed = [d for d in itertools.islice(self.dirty, 5) if d not in seen]
+            if not changed or len(seen) + len(self.dirty) > 4:
                 return
-            old, rows = self.dirs[d], []
-            left -= len(old)
-            if left < 0 or time.perf_counter() >= end:
-                return
-            # Take the notification first so a new change during the scan survives.
-            self.dirty.discard(d)
-            try:
-                with local_entries(Path(d)) as entries:
-                    for e in entries:
-                        check()
-                        left -= 1
-                        if left < 0 or time.perf_counter() >= end:
-                            return
-                        s = e.stat(follow_symlinks=False)
-                        if s.st_file_attributes & stat.FILE_ATTRIBUTE_HIDDEN:
-                            continue
-                        if s.st_file_attributes & 0x441400:
-                            return
-                        kind = "folder" if s.st_file_attributes & stat.FILE_ATTRIBUTE_DIRECTORY else os.path.splitext(e.name)[1][1:].casefold()
-                        rows.append((e.name, kind, s.st_size, s.st_ctime, s.st_mtime))
+            for d in changed:
                 check()
-                if time.perf_counter() >= end or {r for r in old if r[1] == "folder"} != {r for r in rows if r[1] == "folder"}:
+                if d not in self.dirs or not any(under(d, r) for r in self.ready):
                     return
-                self.dirs[d] = rows
-            except (OSError, Trouble):
-                check()                         # Stop and the lookup deadline still take priority
-                return
-            finally:
-                if self.dirs.get(d) is not rows:
-                    self.dirty.add(d)
+                old, rows = self.dirs[d], []
+                left -= len(old)
+                if left < 0 or time.perf_counter() >= end:
+                    return
+                # Take the notification first so a new change during the scan survives.
+                seen.add(d)
+                self.dirty.discard(d)
+                try:
+                    with local_entries(Path(d)) as entries:
+                        for e in entries:
+                            check()
+                            left -= 1
+                            if left < 0 or time.perf_counter() >= end:
+                                return
+                            s = e.stat(follow_symlinks=False)
+                            if s.st_file_attributes & stat.FILE_ATTRIBUTE_HIDDEN:
+                                continue
+                            if s.st_file_attributes & 0x441400:
+                                return
+                            kind = "folder" if s.st_file_attributes & stat.FILE_ATTRIBUTE_DIRECTORY else os.path.splitext(e.name)[1][1:].casefold()
+                            rows.append((e.name, kind, s.st_size, s.st_ctime, s.st_mtime))
+                    check()
+                    # Saving a file inside a subfolder bumps only its mtime in the parent.
+                    if time.perf_counter() >= end or {(r[0], r[3]) for r in old if r[1] == "folder"} != {(r[0], r[3]) for r in rows if r[1] == "folder"}:
+                        return
+                    self.dirs[d] = rows
+                except (OSError, Trouble):
+                    check()                         # Stop and the lookup deadline still take priority
+                    return
+                finally:
+                    if self.dirs.get(d) is not rows:
+                        self.dirty.add(d)
 
     def markdown(self, title, where):
         """A named note in one local folder. Never ask the content index, recent files or Reader."""

@@ -1099,11 +1099,12 @@ def refresh_vault():
             return Fake(st_file_attributes=flags, st_size=9, st_ctime=1, st_mtime=2)
         return Fake(name=name, stat=inspect, path=str(work / name), is_dir=lambda **kw: False, is_file=lambda **kw: True)
     saved = entry("Saved.txt")
-    rows, visits = [saved], []
+    sub = downloads / "Sub"
+    rows, sub_rows, visits = [saved], [], []
     def listing(path):
         visits.append(path)
-        assert path in (work, downloads)
-        return contextlib.nullcontext(rows if path == downloads else [entry("Budget.md")])
+        assert path in (work, downloads, sub)
+        return contextlib.nullcontext(rows if path == downloads else sub_rows if path == sub else [entry("Budget.md")])
     with patch.object(system, "k", Fake(GetDriveTypeW=lambda root: 3)), patch.object(os, "scandir", listing), \
             patch.object(os, "lstat", return_value=Fake(st_file_attributes=0)) as inspect, \
             patch.object(files, "fresh", side_effect=AssertionError), patch("builtins.open", side_effect=AssertionError):
@@ -1141,6 +1142,20 @@ def refresh_vault():
         assert "full path" in said(find) and files.dirty
         rows = [saved]
         assert find() == ["Budget.md"] and not files.dirty
+        # Creating a file in a subfolder updates that subfolder's mtime in its parent,
+        # and NTFS may flush that parent update only when the subfolder is scanned.
+        def folder(name, ctime=1, mtime=2):
+            return Fake(name=name, stat=lambda *, follow_symlinks: Fake(st_file_attributes=0x10, st_size=0, st_ctime=ctime, st_mtime=mtime), path=str(downloads / name), is_dir=lambda **kw: True, is_file=lambda **kw: False)
+        files.dirs[changed], files.dirs[str(sub)] = [("Sub", "folder", 0, 1, 2)], []
+        def flushed():
+            yield saved
+            files.dirty.add(changed)
+        sub_rows, rows = flushed(), [folder("Sub", 1, 9)]
+        files.dirty.add(str(sub))
+        assert find() == ["Budget.md"] and not files.dirty
+        files.dirty.add(changed)
+        rows = [folder("Sub", 8, 9)]            # a replaced folder keeps a different creation time
+        assert "full path" in said(find) and files.dirty
     return True
 check("a small local file change refreshes a short vault name without following links or losing changes", refresh_vault)
 
