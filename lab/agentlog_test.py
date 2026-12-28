@@ -101,6 +101,12 @@ def hidden():
     finally: sent.BOOK.windows, sent.BOOK.veiled = keep, veiled
     t = BOOK.add("Codex/k", "Codex", "Keys", agentlog.Turn("use the key " + KEY), "Codex", "codex"); t.tell("-----BEGIN " + "PRIVATE KEY-----\nMIIabc123\nMIIdef456\n-----END PRIVATE KEY-----\nand " + KEY); v = turn("Codex/k"); check("keys are hidden, one of many lines too", KEY not in flat(v) and "MIIdef456" not in flat(v), v)
     check("nor said", KEY not in (r := agentlog.told(dict(act="told", of="Codex/k"))) and "MIIabc" not in r, r)
+    a, h, apps = made(); h.approve = lambda what, item="", many=(), **k: h.asked.append("\n".join([what, *many])); a.approve("Run the tests", f"Use the key {KEY} for the tests", "codex"); a.approve("Run the tests", f"Use the key {KEY}", "t3", thread=dict(place="shop", extra="C:\\work\\shop")); a.approve("Run the tests", "Fix the password reset", "codex")
+    a.look = lambda **k: [dict(app="hermes", ok=True, rows=[dict(app="hermes", id="h1", title=f"Use the key {KEY}", _live_turn="t")])]; a.require_lists = lambda got: None
+    try: a.cancel_hermes()
+    except agents.pc.Declined: pass
+    a.close()
+    check("nor asked, when the chat is called after what he wrote there first, and any other name stays", len(h.asked) == 4 and KEY[:12] not in str(h.asked) and "Use the key" in h.asked[0] and "Fix the password reset" in h.asked[2] and h.asked[3].startswith("Stop Hermes in 'Use the key"), h.asked)
     for i in range(300): BOOK.add(f"work/{i}", "", f"job {i}", agentlog.Turn("x")).tell("y" * 200_000)
     size = sum(t.size for x in BOOK.all.values() for t in x["turns"]); check("300 long ones: the oldest go", len(BOOK.all) == agentlog.KEEP and size <= agentlog.MOST + agentlog.ROOM and turn("work/299")["chars"] == 200_000, (len(BOOK.all), size))
     BOOK.forget(); old = BOOK.add("Codex/x", "Codex", "a", agentlog.Turn("old", at=time.time() - 3600), "Codex", "codex"); old.texts.append((time.time() - 3600, "old text", 8)); old.end("new answer"); BOOK.add("Codex/y", "Codex", "b", agentlog.Turn("new"), "Codex", "codex"); BOOK.forget(time.time() - 600)

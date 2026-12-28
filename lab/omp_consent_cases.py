@@ -66,6 +66,11 @@ def run(check):
                   and not sent and len(cards) == 1 and "other words" in cards[0])
             host.yes = True
             check("his yes permits the text he saw", request("check on OMP") and sent == [("one", "go on")] and len(cards) == 1)
+            for folder in (project, r"C:\work\blog"):          # what looks like a password takes the rest of the title with it, and not the folder
+                rows[0] = dict(login, title="Reset password: admin flow", extra=folder)
+                check("a password in the name, and the folder is still there: " + folder, request("check on OMP") and len(cards) == 1
+                      and "admin flow" not in cards[0] and f"password: (not kept) ({folder}) in OMP" in cards[0])
+            rows[0] = login
             for order in ("open OMP", "switch to the login chat in oh my pie"):
                 check(order + " sends nothing", not request(order) and not sent and not cards)
             rows.append(dict(login, id="two", title="Payment", _file="two.jsonl"))
@@ -145,6 +150,8 @@ def run(check):
                 check("new chat asks about title, folder and text", start() and len(cards) == 1
                       and all(x in cards[0] for x in ("Prices", project, "go on", "OMP"))
                       and sent == [("Prices", project, "go on", connection)])
+                check("a new one too, and in the folder only the secret is left out", request("start a new OMP chat", act="new", title="Reset password: admin flow", folder=r"C:\work\token=abc12345678\shop")
+                      and len(cards) == 1 and r'"Reset password: (not kept)" in C:\work\token=(not kept)\shop' in cards[0])
                 changes.append(lambda: private.add("shop"))
                 check("made private during approval", not start() and not sent and len(cards) == 1)
                 private.clear()

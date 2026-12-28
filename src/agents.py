@@ -1877,7 +1877,7 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
             raise pc.Trouble("There is no active Hermes turn here to stop.")
         if stopped():
             raise ChangedThread()
-        if not panel and not self.host.approve(f"Stop Hermes in {conv['title']!r}", "Work already done will remain"):
+        if not panel and not self.host.approve(f"Stop Hermes in {privacy.scrub(conv['title'])!r}", "Work already done will remain"):
             raise pc.Declined("Hermes is still working.")
         if stopped() or not (current := self.still_open(conv)) or stopped():
             raise ChangedThread()
@@ -2112,8 +2112,8 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
                 if c["app"] == "hermes" or c.get("by") == "hermes":
                     self.allow(text, c["title"], c["app"], True, his[k], thread=c)
                 else:
-                    title = f'{c["title"]} ({c["extra"]})' if c["app"] == "omp" else c["title"]
-                    self.allow(text, title, c["app"], bool(quoted), his[k])
+                    at = f' ({c["extra"]})' if c["app"] == "omp" else ""
+                    self.allow(text, c["title"] + at, c["app"], bool(quoted), his[k], at)
         asked = {}
         for n, e in shut.items():
             if self.turn != dispatch_turn or cancelled():
@@ -2578,9 +2578,9 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
                 return True
         return False
 
-    def allow(self, text, title, app, quoted=False, his=None, *, workspace=None, thread=None):
+    def allow(self, text, title, app, quoted=False, his=None, at="", *, workspace=None, thread=None):
         """He ordered it himself, by name, with these words: go. Anything else he sees and approves first, and always what another agent wrote.
-        his: whether he named it, if that is known. Gives whether he had to be asked."""
+        his: whether he named it, if that is known. at: the folder at the end of the title, as it stands there. Gives whether he had to be asked."""
         said, now = self.host.said or "", getattr(self.host, "order", None)
         if app == "omp":
             order = " ".join(words(now or agentlog.wish(self.host)))
@@ -2610,6 +2610,8 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
             kwargs["workspace"] = workspace
         if thread:
             kwargs["thread"] = thread
+        if at:
+            kwargs["at"] = at
         approved = self.approve(text, title, app, **kwargs)
         if not approved or turn != self.turn:
             if not approved and turn == self.turn and expiry and expiry.is_set():
@@ -2617,8 +2619,11 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
             raise pc.Declined("he did not say yes, so nothing was sent")
         return True
 
-    def approve(self, text, title, app, *, expiry=None, workspace=None, thread=None):
+    def approve(self, text, title, app, *, expiry=None, workspace=None, thread=None, at=""):
         options = {"expiry": expiry} if expiry is not None else {}
+        # It can be the first words that he wrote there, with a password in them, and this question is said out loud.
+        # The folder is looked at by itself, one name after the other: what looks like a password in the title hides all that stands behind it
+        title = privacy.scrub(title.removesuffix(at)) + re.sub(r"[^\\/]+", lambda m: privacy.scrub(m[0]), at)
         rows = [x for x in text.splitlines() if x.strip()]          # what is one line on the card is one line in the message
         if thread:
             where = title
@@ -2867,19 +2872,19 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
         if stopped():
             raise ChangedThread()
         with agentlog.asking() as asked:        # a project that he did not name and is not in: he sees which one it is
-            target = f"a new chat in {place}" if where else "a new chat"
+            target, at = f"a new chat in {place}" if where else "a new chat", ""
             if app == "tern":
-                target = self.launch_target(title, project, model or "the default agent")
+                target, at = self.launch_target(title, project, model or "the default agent"), f" in {project}"
                 if folder:
                     folder = str(project)
             elif app == "omp":
-                target = f'a new chat "{title}" in {project}'
+                target, at = f'a new chat "{title}" in {project}', f" in {project}"
             if app == "hermes":
                 self.allow(text, "a new Hermes chat", app, True, workspace=folder)
             elif uses_hermes:
                 self.allow(text, place, app, True, workspace=folder)
             else:
-                self.allow(text, target, app, bool(step.get("pack")) or not his)
+                self.allow(text, target, app, bool(step.get("pack")) or not his, None, at)
         if stopped():
             raise ChangedThread()
         if app == "hermes" and not step.get("folder"):
@@ -3841,12 +3846,12 @@ More: only deliver, compare several, new chat, say when one is done, pass on wha
                                      lambda conv=conv, queued=queued, waiting=waiting: waiting() and not self.veiled(conv) and not self.veiled(queued))
                             if not waiting() or self.veiled(conv) or self.veiled(queued):
                                 continue
-                        title = conv["title"]
+                        at = ""
                         if conv["app"] == "omp":
                             self.omp_destination(conv)
-                            title = f'{title} ({conv["extra"]})'
+                            at = f' ({conv["extra"]})'
                         with agentlog.asking() as asked:
-                            yes = not ask or self.approve(k["text"], title, conv["app"])
+                            yes = not ask or self.approve(k["text"], conv["title"] + at, conv["app"], **(dict(at=at) if at else {}))
                         if ask and waiting():
                             conv = self.still_open(conv)
                         if not waiting():
