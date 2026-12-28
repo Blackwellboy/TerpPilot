@@ -239,12 +239,14 @@ def lands(*said, more="", at=(100, 100, 900, 700)):
     return " ".join(sorted({dict(D0="left", D1="right")[n] for n, _ in h.boxes()}))
 LEFT, RIGHT, SEEN = "Explain the water cycle with a diagram on the left screen", "Explain the water cycle with a diagram on the right screen", "What is visible on the left screen?"
 for said, want in {(LEFT, "Could you do that again on the right screen?"): "right", (RIGHT, "Do it again on my left monitor please"): "left", (SEEN, RIGHT, "Can you do that again?"): "right", (RIGHT, SEEN, "Can you do that again?"): "right", (LEFT, RIGHT, "again"): "right", (RIGHT, LEFT, "again"): "left",
-                   (RIGHT, "thanks", "Do it once more"): "right", (RIGHT, "Can you do that again?"): "right", (RIGHT, "Do that again, there is a typo here"): "right", (LEFT, RIGHT, "Do that again on this screen"): "left", (LEFT, RIGHT, "Do it again here"): "left", (RIGHT, "Explain how a rocket works with a diagram"): "left", (SEEN, RIGHT): "right"}.items():
+                   (RIGHT, "thanks", "Do it once more"): "right", (RIGHT, "Can you do that again?"): "right", (RIGHT, "Do that again, there is a typo here"): "right", (LEFT, RIGHT, "Do that again on this screen"): "left", (LEFT, RIGHT, "Do it again here"): "left", (LEFT, RIGHT, "Do it again, here"): "left", (LEFT, RIGHT, "Do it again, here is a typo"): "right", (RIGHT, "Draw an arrow", "again"): "right", (RIGHT, "Explain how a rocket works with a diagram"): "left", (SEEN, RIGHT): "right"}.items():
     check(f"{' / '.join(said)}: on the {want} one", lands(*said) == want, lands(*said))
 check("the other way round, with his window on the right one", lands(RIGHT, "Do that again on the left screen", at=(2100, 100, 2900, 700)) == "left" and lands(LEFT, RIGHT, "Do that again on this screen", at=(2100, 100, 2900, 700)) == "right" and lands(LEFT, "What time is it?", at=(2100, 100, 2900, 700)) == "right")
 check("he names it after the first step has run", lands("Use my notes to explain the water cycle with a diagram", more="on the right screen") == "right")
 h, d = pen([(0, 0, *FHD), (1920, 0, *FHD)]); d.serve(dict(do="draw", shapes=BOARD, screen="right"), win()); h.goal = "Do that again, but simpler"; h.order = words.order(h.goal, ["user: " + x for x in (RIGHT, "Draw an arrow on the left screen", h.goal)])
 check("a change stays where the diagram is, whatever he named before", d.place(dict(change="simpler"), win(), d.batch)["name"] == "D1"); h.goal = h.order = "Make it simpler on the left screen"; check("  but not when he names one now", d.place(dict(change="simpler"), win(), d.batch)["name"] == "D0")
+h.goal = h.order = "Make it simpler on this screen"; check("  and this screen is the one his window is on", d.place(dict(change="simpler"), win(), d.batch)["name"] == "D0"); h.goal = h.order = "Make it simpler"
+check("  also when the planner says here or this, and without any it stays", [d.place(dict(change="simpler", **more), win(), d.batch)["name"] for more in (dict(screen="here"), dict(screen="this"), {}, dict(screen="right"))] == ["D0", "D0", "D1", "D1"])
 
 three = LAYOUTS["three in a row, main in the middle"][0]
 

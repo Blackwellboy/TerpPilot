@@ -35,7 +35,8 @@ u = native.u
 u.WindowFromPoint.argtypes, u.WindowFromPoint.restype = [w.POINT], w.HWND
 u.GetAncestor.argtypes, u.GetAncestor.restype = [w.HWND, w.UINT], w.HWND
 VALUE = 30045
-HERE = re.compile(r"(?i)\b(?:again|it|that|more|time) (?:right |over )?here\b|\bon(?:to)? this (?:screen|monitor|display)\b")
+THIS_ONE = r"\bon(?:to)? this (?:screen|monitor|display)\b"
+HERE = re.compile(rf"(?i)\b(?:again|it|that|more|time),? (?:right |over )?here\b(?!'s| (?:is|are)\b)|{THIS_ONE}")
 PACE = 2.75             # words a second, for when nobody tells how far the voice has got
 
 ARTIST = """You are a great teacher at a whiteboard, drawing on the user's screen while you talk. Explain this: %(topic)s
@@ -858,6 +859,8 @@ More: big text, arrows and shapes anywhere, charts, math, colours, change the di
         with self.lock:
             up = next((self.map[m["screen"]] for m in self.made if m["batch"] == batch), None)
         name = step.get("screen") or self.goes(step) or self.wished(not up)
+        if up and (monitors.word(name) == "here" if name else re.search("(?i)" + THIS_ONE, getattr(self.host, "goal", "") or getattr(self.host, "said", ""))):
+            return at                           # "make it simpler on this screen": where his window is, not where the diagram is
         return self.named(name, up or at) if name and len(self.map) > 1 else up or at
 
     def wished(self, back):
