@@ -35,6 +35,7 @@ u = native.u
 u.WindowFromPoint.argtypes, u.WindowFromPoint.restype = [w.POINT], w.HWND
 u.GetAncestor.argtypes, u.GetAncestor.restype = [w.HWND, w.UINT], w.HWND
 VALUE = 30045
+HERE = re.compile(r"(?i)\b(?:again|it|that|more|time) (?:right |over )?here\b|\bon(?:to)? this (?:screen|monitor|display)\b")
 PACE = 2.75             # words a second, for when nobody tells how far the voice has got
 
 ARTIST = """You are a great teacher at a whiteboard, drawing on the user's screen while you talk. Explain this: %(topic)s
@@ -855,9 +856,16 @@ More: big text, arrows and shapes anywhere, charts, math, colours, change the di
         """Where a new drawing goes: "show me on the left one", else where the one it takes the place of is (batch), else the monitor his window is on."""
         at = self.screen(window)
         with self.lock:
-            at = next((self.map[m["screen"]] for m in self.made if m["batch"] == batch), at)
-        name = step.get("screen") or self.goes(step) or monitors.said(getattr(self.host, "order", "") or getattr(self.host, "said", ""))
-        return self.named(name, at) if name and len(self.map) > 1 else at
+            up = next((self.map[m["screen"]] for m in self.made if m["batch"] == batch), None)
+        name = step.get("screen") or self.goes(step) or self.wished(not up)
+        return self.named(name, up or at) if name and len(self.map) > 1 else up or at
+
+    def wished(self, back):
+        """The screen he names for it in this request. back: else the one in what "do that again" points back to, see words.order: the last request for a drawing that names one comes before any other."""
+        first, *before = (getattr(self.host, "order", "") or getattr(self.host, "said", "")).split(" user: ")
+        whole = getattr(self.host, "goal", "") or first         # also what he added when a step had run
+        before = before[::-1] if back and not HERE.search(whole) else []
+        return next(filter(None, map(monitors.said, (whole, first, *filter(self.WHEN.search, before), *before))), None)
 
     def over(self, rects):
         """The monitor that has the middle of this, or nothing."""
