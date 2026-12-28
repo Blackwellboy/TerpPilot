@@ -310,7 +310,7 @@ def test_cancel_by_the_time_or_the_length(timers):
     for want in ("7 pm", "8", "9 am", "30 minute", "7 minute", "19:00"):
         with pytest.raises(Trouble, match="no timer called"):
             timers.cancel(want)
-    for want in ("7 am reminder", "7 am timer", "noon alarm", "10 minute alarm"):         # there is something at that time, but no such thing
+    for want in ("7 am reminder", "7am reminder", "7am timer", "noon alarm", "10 minute alarm", "1 o'clock alarm"):         # there is something at that time, but no such thing
         with pytest.raises(Trouble, match="no timer called"):
             timers.cancel(want)
     timers.set(Step(at="19:00", alarm=True))
@@ -355,6 +355,12 @@ def test_cancel(timers):
 
 def test_the_only_one_left_is_not_cancelled_for_another_kind(timers):
     alarm, call, laundry, five = dict(at="07:00", every="day", alarm=True), {"at": "12:00", "for": "to call Ada"}, {"at": "12:00", "for": "laundry"}, dict(at="17:00")
+    for step, want in ((call, "12pm alarm"), (alarm, "7am reminder"), (alarm, "1 o'clock alarm")):        # nothing but another kind, or another hour, is there
+        timers.set(Step(**step))
+        with pytest.raises(Trouble, match="no timer called"):
+            timers.cancel(want)
+        assert len(timers.all()) == 1
+        timers.cancel("all")
     for step, want, left in ((alarm, "timer", "the alarm at 07:00 tomorrow"), (alarm, "the reminder", "the alarm at 07:00 tomorrow"), (call, "alarm", 'the reminder "to call Ada"'), (call, "timer", 'the reminder "to call Ada"'),
                              (laundry, "timer", 'the reminder "laundry"'), (dict(minutes=5), "alarm", "the timer at 10:05")):
         timers.set(Step(**step))
