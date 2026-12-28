@@ -642,10 +642,11 @@ public final class Ears: @unchecked Sendable {
         cut(receipt.place, question: false, tell: true, expecting: receipt, finishing: finishing)?.taken
     }
 
-    /// A spoken yes must still own the last audio when claimed, even at key-up.
+    /// An interim "yes" can still become "yes, cancel that". Only the final
+    /// transcript that owns the last audio can authorize, even at key-up.
     /// Stop and refusals can use the ordinary receipt path.
     public func consumeApproval(_ receipt: Receipt) -> Phrase? {
-        cut(receipt.place, question: false, tell: true, expecting: receipt, approving: true)?.taken
+        cut(receipt.place, question: false, tell: true, expecting: receipt, finalOnly: true, approving: true)?.taken
     }
 
     /// A pause can settle an append, never a retraction. Keep the audio and
