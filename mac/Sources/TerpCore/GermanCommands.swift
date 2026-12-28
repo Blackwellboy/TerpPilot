@@ -97,7 +97,7 @@ enum GermanCommands {
     private static func germanNum(_ word: String) -> Int? {
         let clean = plainWords(word)
         if let v = Int(clean) { return v }
-        let extra = ["ein": 1, "eine": 1, "einen": 1, "dreissig": 30]
+        let extra = ["ein": 1, "eine": 1, "einen": 1, "einem": 1, "einer": 1, "dreissig": 30]
         if let v = extra[clean] { return v }
         for (k, v) in TongueTable.de.numbers where plainWords(k) == clean { return v }
         return nil
@@ -320,7 +320,7 @@ enum GermanCommands {
         "fahrenheit": "fahrenheit", "grad fahrenheit": "degrees fahrenheit", "f": "f", "kelvin": "kelvin",
     ]
     private static let unitPattern = Rule(#"^([-−]?\s*(?:\d+(?:[.,]\d+)?|\p{L}+))\s*(grad celsius|grad fahrenheit|\p{L}+)\s+(?:in|zu|auf)\s+(grad celsius|grad fahrenheit|\p{L}+)$"#)
-    private static let howManyUnit = Rule(#"^wie viele (\p{L}+) (?:sind|hat|passen in|stecken in) (\d+(?:[.,]\d+)?|\p{L}+) (\p{L}+)$"#)
+    private static let howManyUnit = Rule(#"^wie viele (\p{L}+) (?:sind(?: in)?|hat|passen in|stecken in) (\d+(?:[.,]\d+)?|\p{L}+) (\p{L}+)$"#)
 
     private static func translateUnits(_ expr: String) -> String? {
         let norm = expr.replacingOccurrences(of: "°c", with: " grad celsius")
@@ -341,8 +341,8 @@ enum GermanCommands {
     private static let calcToken = Rule(#"^[\d.,+\-−*/÷×x%\s()]+$"#)
     private static func translateSum(_ expr: String) -> String? {
         let hasOperator = expr.contains(where: { "+-−*/÷×%".contains($0) }) ||
-            Rule(#"\b(?:plus|minus|mal|geteilt durch|durch|prozent|quadratwurzel aus|wurzel aus|zum quadrat|hoch)\b"#).has(expr)
-        guard hasOperator else { return nil }
+            Rule(#"\b(?:plus|minus|mal|geteilt durch|durch|prozent|halfte von|quadratwurzel aus|wurzel aus|zum quadrat|hoch)\b"#).has(expr)
+        guard hasOperator, !expr.hasSuffix("halfte von") else { return nil }
         var s = " " + expr + " "
         s = s.replacingOccurrences(of: " quadratwurzel aus ", with: " square root of ")
             .replacingOccurrences(of: " wurzel aus ", with: " square root of ")
@@ -356,6 +356,7 @@ enum GermanCommands {
             .replacingOccurrences(of: " mal ", with: " times ")
             .replacingOccurrences(of: " zum quadrat", with: " squared")
             .replacingOccurrences(of: " hoch ", with: " to the power of ")
+            .replacingOccurrences(of: " die halfte von ", with: " half of ")
             .replacingOccurrences(of: " halfte von ", with: " half of ")
         s = Rule(#"(?<=\d),(?=\d)"#).replace(s, ".")
         s = s.split(separator: " ").map { w -> String in
