@@ -671,6 +671,7 @@ blank = "빈칸"
 [ko.cards]
 "Send to Hermes in T3 Code" = "T3 Code에서 Hermes에 보내기"
 "Send to Hermes Agent" = "Hermes Agent에 보내기"
+"Send to T3 Code" = "T3 Code에 보내기"
 "Start a Hermes thread in T3 Code" = "T3 Code에서 Hermes와 새 스레드 시작하기"
 "Start a chat in Hermes Agent" = "Hermes Agent에서 채팅 시작하기"
 "Stop Hermes in {}" = "{}에서 Hermes 중지하기"
