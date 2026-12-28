@@ -91,7 +91,8 @@ def themes() -> list[str]:
 def twin(name: str, dark: bool, all: list[str]) -> str:
     """The dark or light brother of a theme, or "" if there is none: Mint-Y-Aqua and Mint-Y-Dark-Aqua, Breeze Light and BreezeDark."""
     def kind(n: str) -> bool:
-        return bool(re.search("dark|night|black", n, re.I))
+        said = re.findall(r"(?i:dark)|(?:^|[-_ ])(?i:light)|Light", n)         # these count more than a name such as Tokyonight or Blackbird
+        return said[-1].lower() == "dark" if said else bool(re.search("night|black", n, re.I))
     def bare(n: str) -> str:
         return re.sub(r"[-_ ]", "", re.sub(r"dark(?:er|est)?|light(?:er)?|classic", "", n, flags=re.I)).lower()
     if kind(name) == dark:

@@ -375,6 +375,14 @@ def test_theme_twins():
     assert looks.twin("Mint-Y-Dark-Aqua", False, all) == "Mint-Y-Aqua" and looks.twin("Yaru", False, all) == "Yaru"
 
 
+def test_a_theme_with_night_in_its_name():
+    all = ["Tokyonight-Light", "Tokyonight-Dark", "Midnight-Light", "Midnight-Dark", "Blackbird-Light", "Blackbird-Dark", "Moonlight", "Moonlight-Dark", "Greybird"]
+    for light, dark in (("Tokyonight-Light", "Tokyonight-Dark"), ("Midnight-Light", "Midnight-Dark"), ("Blackbird-Light", "Blackbird-Dark"), ("Moonlight", "Moonlight-Dark")):
+        assert looks.twin(light, True, all) == looks.twin(dark, True, all) == dark and looks.twin(dark, False, all) == looks.twin(light, False, all) == light
+    assert looks.twin("Tokyo Night Light", True, ["Tokyo Night Light", "Tokyo Night"]) == "Tokyo Night"
+    assert looks.twin("Blackbird", True, ["Blackbird", "Greybird"]) == "Blackbird" and looks.twin("Blackbird", False, ["Blackbird", "Greybird"]) == ""        # dark, though it does not say so
+
+
 def test_dark_and_quiet(pc):
     if not looks.settings("org.gnome.desktop.interface", "color-scheme"):
         pytest.skip("no GNOME schemas")
