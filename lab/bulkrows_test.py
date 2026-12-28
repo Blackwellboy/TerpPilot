@@ -94,6 +94,56 @@ def ticking():
     check("the first three, and two of them could not be pressed yet: at the second try it is three, and it says so", [k for k, v in form.now.items() if v] == names[:3] and "Done, all 3" in b, (form.now, a, b))
 
 
+def gave_up():
+    """One went in, the next ones did not, and it stopped there. Those it had not begun are counted once, also when another try takes them on."""
+    P = lambda *some: [["Name"]] + [[f"P{n}"] for n in some]; STOP = "I stopped there"
+    def room(*off):
+        """off: the rows that the form does not take for now."""
+        form, off = Form("Name"), {f"P{n}" for n in off}; real = form.call
+        form.call = lambda what, element_token, value=None, **at: dict(ok=False, text="the box is busy") if what == "set_value" and value in off else real(what, element_token, value, **at)
+        r = Room(form); r.off, r.bar = off, []; r.push = lambda **m: r.bar.append(m["text"]); return r
+    ins = lambda r: sorted(x[0] for x in r.form.saved)
+    for size in 4, 5, 7:
+        for how, rows in ("the whole list", range(1, size + 1)), ("only what is missing", range(2, size + 1)):
+            r = room(2, 3, 4); a = r.go(P(*range(1, size + 1))); r.off.clear(); b = r.go(P(*rows))
+            check(f"{size} rows, stopped after the fourth, then {how}: all {size}, each once, and no word of stopping", f"1 of {size} done" in a and STOP in a and b.startswith(f"Done, all {size}") and STOP not in b and "Not done" not in b
+                  and r.bar[-1] == f"{size} of {size}" and ins(r) == [f"P{n}" for n in range(1, size + 1)], (a, b, r.bar, r.form.saved))
+    r = room(2, 3, 4); r.go(P(*range(1, 7))); a = r.go(P(*range(1, 7))); r.off.clear(); b = r.go(P(*range(1, 7)))
+    check("the same three do not go in at the second try either: it stopped there, said once, and the third try has all", "1 of 6 done" in a and a.count(STOP) == 1 and b.startswith("Done, all 6") and STOP not in b, (a, b))
+    r = room(2, 3, 4); r.go(P(*range(1, 7))); a = r.go(P(5, 6)); r.off.clear(); b = r.go(P(2, 3, 4))
+    check("first the ones it had not begun: the other three are still named, and it did go on", "3 of 6 done" in a and all(f"Not done: P{n}" in a for n in (2, 3, 4)) and STOP not in a and b.startswith("Done, all 6"), (a, b))
+    r = room(2, 3, 4); r.go(P(*range(1, 8))); r.off.clear(); a = r.go(P(2, 3, 4)); b = r.go(P(5, 6, 7))
+    check("first the three that did not go in: the ones it had not begun still count as not done", "4 of 7 done" in a and STOP not in a and b.startswith("Done, all 7"), (a, b))
+    r = room(2, 3, 4); r.go(P(*range(1, 7))); a = r.go(P(11, 12)); r.off.clear(); b = r.go(P(*range(1, 7)))
+    check("another list in between: what is missing from the first one still counts, and that it stopped there", "3 of 8 done" in a and a.count(STOP) == 1 and b.startswith("Done, all 8") and STOP not in b, (a, b))
+    r = room(2, 3, 4, 12, 13, 14); r.go(P(*range(1, 6))); a = r.go(P(*range(11, 16))); r.off.clear(); b = r.go(P(*range(1, 6))); c = r.go(P(*range(11, 16)))
+    check("two lists that both stopped: going on with one leaves the other as it was", "2 of 10 done" in a and a.count(STOP) == 2 and "6 of 10 done" in b and b.count(STOP) == 1 and c.startswith("Done, all 10") and STOP not in c, (a, b, c))
+    r = room(2, 3, 4); r.go(P(*range(1, 7))); r.off.clear(); breaks(r, 3); a = r.go(P(*range(1, 7))); r.push = lambda **m: None; b = r.go(P(*range(1, 7)))
+    check("the second try breaks off in the middle: the third has all six", "3 of 6 were done before that" in a and b.startswith("Done, all 6") and STOP not in b, (a, b))
+    r = room(2, 3, 4); rows = P(1, 2, 3, 4, 1); r.go(rows); r.off.clear(); b = r.go(rows)
+    check("a row that stands in the list twice, once before the stop and once behind it, goes in twice", ins(r) == ["P1", "P1", "P2", "P3", "P4"] and b.startswith("Done, all 5"), (b, r.form.saved))
+    r = room(2, 3, 4); r.go(P(*range(1, 7))); r.off.clear(); r.L.began = 2; b = r.go(P(*range(2, 7)))
+    check("a new request counts from the beginning", b.startswith("Done, all 5") and STOP not in b, b)
+    names = [f"Task {n}" for n in range(1, 7)]; form = Form(*names); form.kinds, form.now, off, real = dict.fromkeys(names, "CheckBox"), dict.fromkeys(names, False), {"Task 2", "Task 3"}, form.read
+    def read():
+        real()
+        for x in form.rows.values(): x["enabled"] = x["label"] not in off
+        return form
+    form.read = read; r = Room(form); read(); a = r.bulk.serve(dict(do="each", id=1), form); off.clear(); b = r.bulk.serve(dict(do="each", id=2), form)
+    check("boxes to tick, where it stops after two: all six at the second try", "1 of 6 done" in a and STOP in a and all(form.now.values()) and b.startswith("Done, all 6") and STOP not in b, (a, b, form.now))
+    posts, off, pressed = [f"About {x}" for x in ("cats", "dogs", "birds", "fish", "bees")], {"About dogs", "About birds"}, []; b = Room(Form("Name")).bulk
+    def go(label):
+        row = lambda n, x: dict(label=label, role="Button", id=n, selected=(label, x) in pressed)
+        def one(item, then, rest):
+            if item["parts"][0] in off: return "its button is off"
+            b.pressed.append((item["parts"], label)); pressed.append((label, item["parts"][0]))
+        b.items, b.asks, b.state, b.place, b.one = lambda *a: ([dict(parts=(x,), words=(x,), row=row(n, x)) for n, x in enumerate(posts, 1)], 0, []), lambda row: False, lambda row: 0, lambda: 0, one
+        return b.serve(dict(do="each", id=2), Fake(rows={2: row(2, posts[1])}, tap=1))
+    a = go("Like"); off.clear(); c = go("Save"); d = go("Like")
+    check("like these and save them, and it stopped at liking: saving the same ones does not make up for that", "1 of 5" in a and "6 of 10" in c and c.count(STOP) == 1, (a, c))
+    check("then the likes again: all ten, each pressed once", d.startswith("Done, all 10") and STOP not in d and len(pressed) == len(set(pressed)) == 10, (d, pressed))
+
+
 def two_lists():
     """"Like these three posts and save them": two buttons for the same things, and the first did not work for one of them."""
     posts = ["About cats", "About dogs", "About birds"]; b = Room(Form("Name")).bulk; b.web, b.window, b.terppilot = True, Fake(rows={}), b.host.terppilot; pressed = []
@@ -226,5 +276,5 @@ def ticks():
 
 
 if __name__ == "__main__":
-    for part in (again, ticking, two_lists, writes, slow, reloads, reloads_again, tables, ticks): print("--", part.__name__); part()
+    for part in (again, ticking, gave_up, two_lists, writes, slow, reloads, reloads_again, tables, ticks): print("--", part.__name__); part()
     print(f"{good}/{good + bad}"); sys.exit(bool(bad))

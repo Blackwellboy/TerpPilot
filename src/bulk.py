@@ -105,7 +105,8 @@ More: certain ids, a second button after each, columns by hand, rows he did hims
         self.upto_step = 0                     # as many presses are from the steps before this one
         self.done, self.left, self.total, self.unfit, self.notes, self.pressed = [], [], 0, 0, [], []       # left: (name, why)
         self.sent = []                      # the rows of a form that were sent off, each with what went into which field
-        self.missed, self.before, self.tried = [], [], []       # not done and not pressed either: (what it says, its entry in left); those of the tries before; what this try has taken on
+        self.missed, self.before, self.tried = [], [], []       # not done and not pressed either: (what it says, its entry in left or None if it was not begun, what was noted as it gave up); those of the tries before; what this try has taken on
+        self.ends = 0                       # how many had come to an end before this try
         self.was = {}                       # how each button was before its press
         self.book, self.silent = None, False                    # which rows went into this form, on the disk; silent: a form that never says whether it took one
         self.himself = {}                   # was this row in already, because he did it by hand? What he said to that
@@ -148,7 +149,7 @@ More: certain ids, a second button after each, columns by hand, rows he did hims
             self.fresh()
             self.again = False
         self.before, self.missed, self.tried = self.missed, [], []        # those can still be done now, so they are not counted before that is known
-        self.left = [x for x in self.left if not any(x is entry for _, entry in self.before)]
+        self.left = [x for x in self.left if not any(x is entry for _, entry, _ in self.before)]
         self.total -= len(self.before)
         if new:
             pass
@@ -156,6 +157,7 @@ More: certain ids, a second button after each, columns by hand, rows he did hims
             self.total, self.again = len(self.done) + len(self.left), True
         else:                               # "like those five and follow these two": a list of its own
             self.begun, self.kept, self.again, self.stood = self.total, self.notes, False, None
+        self.ends = len(self.done) + len(self.left)
         self.half, self.broke, self.grows = "", False, False
         self.window, self.web, self.where = window, hasattr(window, "tap"), None
         self.yes, self.dialog, L.report = (set(), set()), None, ""      # yes: the items and the buttons it was given for; dialog: the question that came after a press, and its words
@@ -185,14 +187,16 @@ More: certain ids, a second button after each, columns by hand, rows he did hims
         return L.report + "".join(f"\nNot done: {name}: {why}" for name, why in self.left[:40])
 
     def settle(self):
-        """What an earlier try had left out and this one did not take on is still not done."""
-        for parts, entry in self.before:
+        """What an earlier try had left out and this one did not take on is still not done. Where it did go on, it is no longer true that it stopped there."""
+        for parts, entry, note in self.before:
             hit = next((x for x in self.tried if self.same(x, parts, True)), None)
             if hit is not None:
                 self.tried.remove(hit)
+                for some in self.notes, self.kept:
+                    some[:] = [x for x in some if x is not note]         # this very one: another list can have ended with the same words
             else:
-                self.left.append(entry)
-                self.missed.append((parts, entry))
+                self.left += [entry] * bool(entry)
+                self.missed.append((parts, entry, note))
                 self.total += 1
         self.before = []
 
@@ -228,12 +232,14 @@ More: certain ids, a second button after each, columns by hand, rows he did hims
             return False
         self.left.append((name, why))
         if missed is not None:
-            self.missed.append((missed, self.left[-1]))
+            self.missed.append((missed, self.left[-1], None))
         self.wrong += why != GONE
         if self.wrong == most:
             if not self.done:
                 raise Trouble(f"it did not work for the first {most}: {why}")
-            self.notes.append(f"I stopped there, because the last {most} did not work.")
+            self.notes.append(note := f"I stopped there, because the last {most} did not work.")
+            rest = self.tried[len(self.done) + len(self.left) - self.ends:]         # not begun: they are in the total, and another try finds them again
+            self.missed = [(parts, entry, note) for parts, entry, _ in self.missed] + [(parts, None, note) for parts in rest]
         return self.wrong == most
 
     # ---- the list ---------------------------------------------------------
