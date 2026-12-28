@@ -822,7 +822,7 @@ def _timer(said: str, text: str, now: dt.datetime, full: bool) -> dict | None:
     spell = lambda what: ("to " + words.original(what[3:], text)) if what.startswith("to ") else words.original(what, text)
     if m := _SNOOZE.fullmatch(said):
         n = when.seconds(m[1]) if m[1] else 600
-        return dict(do="timer", snooze=round(n / 60)) if n and n >= 60 else None
+        return dict(do="timer", snooze=n / 60 if n % 60 else round(n / 60)) if n and n >= 60 else None
     if _LEFT.fullmatch(said):
         return dict(do="timer", list=True)
     if (m := _CANCEL.fullmatch(said)) and not JOINED.search(said):

@@ -336,6 +336,11 @@ def test_snooze(timers, clock):
     assert [at(timers, 0), at(timers, 1)] == ["2026-12-25 11:05", "2026-12-26 11:00"]
     clock.go(minutes=5)
     assert timers.due()[0].words == "Time for pills" and len(timers.all()) == 1
+    timers.snooze(1.5)
+    clock.go(89)
+    assert not timers.due()
+    clock.go(1)
+    assert timers.due()[0].words == "Time for pills"
 
 
 def test_a_full_disk_rings_once(timers, clock, monkeypatch):
