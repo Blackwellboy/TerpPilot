@@ -296,14 +296,19 @@ check("what is nowhere on the page is not pressed either", told[4:] == ['scroll 
 key, told = bench.Script(['click <Add#3>', 'click <Add#0>']), []; low = low.replace("One more", "Add")
 for text in (top, low, low, top): told.append(key.ask(text, lambda line: None)["text"])
 check("one that is further down is counted on, and none is counted twice", told == ["scroll down\nlook", "click 4", "scroll top\nlook", "click 1"], told)
-def date_key(parts, first="", plan='key tab\ntype "12092026"\nlook', *, which="", kind="key", **more):
+def date_key(parts, first="", plan='key tab\ntype "12092026"\nlook', *, which="", kind="key", last="", **more):
     page = first + '[4] edit "Due date"\n' + "\n".join(f'[{i}] spinner "{part} Due date"' for i, part in enumerate(parts, 5))
     script = bench.script_for(kind, which, dict(key=[plan], name="Example", **more))
-    return script.ask(page, lambda line: None)["text"]
+    return script.ask(page + last, lambda line: None)["text"]
 
 mdy, dmy = ["Month", "Day", "Year"], ["Day", "Month", "Year"]
 check("the key follows the date fields on the page", date_key(dmy) == 'key tab\ntype "09122026"\nlook' and date_key(mdy) == 'key tab\ntype "12092026"\nlook')
 check("the year can come first", date_key(["Year", "Month", "Day"]) == 'key tab\ntype "20261209"\nlook')
+disabled = '[0] edit "Start" (disabled)\n' + "".join(f'[{i}] spinner "{part} Start" (disabled)\n' for i, part in enumerate(dmy, 1))
+check("a disabled date cannot determine the next field's order", date_key(mdy, disabled) == date_key(mdy))
+check("a disabled date before a memo leaves literal digits alone", date_key([], disabled + '[9] edit "Memo"\n') == date_key(mdy))
+check("a value containing a focus hint is still text", date_key(dmy, last='\n[9] edit "Memo" = "(cursor here)"') == date_key(dmy))
+check("a real cursor leaves the script alone", date_key(dmy, last='\n[9] edit "Memo" (cursor here)') == date_key(mdy))
 check("leave an earlier field and an incomplete date alone", date_key(dmy, '[2] edit "Number"\n') == date_key(mdy) == date_key(dmy[:2]))
 check("leave unrelated typing alone", date_key(dmy, plan='type "12092026"') == 'type "12092026"')
 local_date = 'key tab\ntype "04052026"\nlook'

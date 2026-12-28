@@ -293,8 +293,12 @@ class Script:
         # The built-in key tabs into the first field and writes dates as MMDDYYYY.
         # Chrome presents the parts in the order used on this PC.
         if self.mdy and page and (date := re.match(r'key tab\ntype "(\d\d)(\d\d)(\d{4})"(?=\n|$)', out)):
-            fields = [(role, name) for _, role, name in seen if role != "tab"]
-            if len(fields) >= 4 and fields[0][0] == "edit" and "(cursor here)" not in text:
+            # A disabled group is skipped by Tab. Read only the status
+            # outside quoted labels and values, which can contain the same words.
+            flags = {int(i): re.sub(r'"(?:[^"\\]|\\.)*"', '', line)
+                     for i, line in re.findall(r'^\[(\d+)\] (.*)$', text, re.M)}
+            fields = [(role, name) for i, role, name in seen if role != "tab" and "(disabled)" not in flags.get(i, "")]
+            if len(fields) >= 4 and fields[0][0] == "edit" and not any("(cursor here)" in f for f in flags.values()):
                 digits = {("spinner", part + " " + fields[0][1]): value for part, value in zip(("Month", "Day", "Year"), date.groups())}
                 if set(fields[1:4]) == digits.keys():
                     out = out[:date.start(1)] + "".join(digits[field] for field in fields[1:4]) + out[date.end(3):]
