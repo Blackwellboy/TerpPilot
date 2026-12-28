@@ -50,6 +50,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 
 ### Fixed
 
+- **A picture that was a little too big is made to fit.** Ask for 200 KB with a picture just above that, and it could say "small enough already" and make nothing. A picture with a dot in front of its name, such as •logo.png, is found when it is open. And the biggest files it names are yours, also with hundreds of bigger ones of a game on the disk.
 - **One question about what happened while TerpPilot was closed.** Let a watched file finish and a planned request come due while it is closed. On opening it again, the last file's follow-up could come in a separate question.
 - **A search helper that starts late shuts down too.** Start offline, reconnect and quit just as the connection comes back. The helper could stay running after you quit.
 - **Long strings of commands are read faster.** Try saying "Turn it up and turn it up and turn it up" with more steps after it.

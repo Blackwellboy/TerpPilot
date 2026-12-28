@@ -152,7 +152,8 @@ def smaller(path, most=MB, side=SIDE):
         im = im.resize([max(1, round(x * min(.9, (most / len(data)) ** .5))) for x in im.size], 1)
     else:
         raise Trouble(f"it does not get as small as {size(most)}")
-    return None if len(data) >= os.path.getsize(path) * .95 else (data, ".png" if kind == "PNG" else ".jpg")
+    was = os.path.getsize(path)                 # one that was too big is worth every byte that made it fit
+    return None if was <= most and len(data) >= was * .95 else (data, ".png" if kind == "PNG" else ".jpg")
 
 
 NOTES = {0x10e, 0x10f, 0x110, 0x131, 0x132, 0x13b, 0x8298, 0x8769, 0x8825}     # what it shows, the camera, the program, the day, who made it, and the camera's own list and the place
@@ -339,7 +340,7 @@ class Chores:
     def shown(self, window):
         """The picture that is open in the window in front, by the name in its title."""
         m = NAMED.search(getattr(window, "title", "") or "")
-        return m[1].strip(" *•") if m else ""
+        return m[1].strip() if m else ""
 
     def near(self, window, said):
         """Is there a picture that "it" can be? Only from what is known already, because his ears wait for the answer. said: he names pictures. Those he found a while ago count only then: "make it smaller" in a letter is about the letter."""
@@ -390,9 +391,11 @@ class Chores:
             return name
         if not s:
             raise Trouble("mark it in its folder; the part that finds files by name is switched off")
-        low = name.casefold()
         hits = [p for p, *_ in s.files.find(os.path.splitext(name)[0], "picture")[0]]
-        exact = [p for p in hits if os.path.basename(p).casefold() == low] or [p for p in hits if os.path.splitext(os.path.basename(p))[0].casefold() == low]
+        for low in (name.casefold(), name.casefold().strip(" •")):         # a dot in front can be part of the name, or say in a title that it is not saved
+            exact = [p for p in hits if os.path.basename(p).casefold() == low] or [p for p in hits if os.path.splitext(os.path.basename(p))[0].casefold() == low]
+            if exact:
+                break
         if len(exact) != 1:
             raise Trouble(f"there are {len(exact)} pictures called {name}. Mark the right one in its folder" if exact else f"I found no picture called {name}")
         return exact[0]

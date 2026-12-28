@@ -128,9 +128,9 @@ class Count:
                     continue
                 self.ids.add(id)
             total += n
-            if n >= BIG:
+            if n >= BIG and self.his(big := os.path.join(path, name)):
                 with self.lock:
-                    heapq.heappush(self.big, (n, os.path.join(path, name)))
+                    heapq.heappush(self.big, (n, big))
                     len(self.big) > 300 and heapq.heappop(self.big)
         late = os.path.basename(path).casefold() in LATE
         with self.lock:
@@ -179,12 +179,16 @@ class Count:
                     out.append((node.path(), -n))
         return out
 
+    @staticmethod
+    def his(path):
+        """Can it be a file of his, by its name and place? Asked before one is kept, or the many big ones of a game would push his out."""
+        return os.path.splitext(path)[1][1:].casefold() in HIS and not re.search(r"\\(?:appdata|\$recycle\.bin|steamapps)\\", path, re.I)
+
     def files(self, most=8):
         """His biggest files, [(bytes, path)]. What belongs to Windows or a program is none of them."""
         with self.lock:
             every = sorted(self.big, reverse=True)
-        mine = (x for x in every if os.path.splitext(x[1])[1][1:].casefold() in HIS and not re.search(r"\\(?:appdata|\$recycle\.bin|steamapps)\\", x[1], re.I) and not tidy.windows_own(x[1]) and os.path.exists(x[1]))
-        return list(itertools.islice(mine, most))
+        return list(itertools.islice((x for x in every if not tidy.windows_own(x[1]) and os.path.exists(x[1])), most))
 
 
 def called(path, home=None):
