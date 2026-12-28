@@ -1006,6 +1006,69 @@ def checkbox_form(window, index, *, planned=None, pressed=None, previous=None):
     return window.title, positions[index], form
 
 
+def native_edit_save(window, step, form, filled):
+    """Bind a native Save to the named edits in this form, before Form.before
+    retires them. A later edit can reset an earlier one without a choice."""
+    if (step["do"] != "click" or not isinstance(window, Window) or hasattr(window, "tap") or form.at != window.at["window_id"]
+            or len(form.mine) < 2):
+        return
+    index = step.get("id")
+    button = window.rows.get(index) or {}
+    if (button.get("role") != "Button" or button.get("seen")
+            or not saves.names(button.get("label") or "")):
+        return
+    edits = {k: v for k, v in form.mine.items()
+             if isinstance(k, tuple) and k[0] == "Edit" and k[1] and isinstance(v, str)}
+    if len(edits) < 2:
+        return
+
+    def identity(at, planned=None):
+        # Include section headings: label and occurrence alone cannot tell
+        # two identically labelled fields apart if their owners changed.
+        # Compare relative positions after removing leading passive tips.
+        view = checkbox_form(window, at, planned=planned)
+        if not view:
+            return
+        title, position, rows = view
+        fields = ("role", "label", "parent_index", "automation_id", "runtime_id", "hint", "is_password")
+        shape = []
+        for i, r in enumerate(rows):
+            if r["role"] == "Text":
+                # A passive sum can update as the last quantity is entered.
+                if not r.get("actions") and re.fullmatch(r"(?i)total:\s*[$€£]?\s*[\d.,]+", r.get("label") or ""):
+                    r = dict(r, label="Total:")
+                elif (i > position and not r.get("actions")
+                      and re.fullmatch(r"(?i)draft|ready|no errors|error:\s*(?:none|0)", r.get("label") or "")):
+                    r = dict(r, label="")
+            elif r["role"] in ("ComboBox", "RadioButton", "CheckBox", "ListItem", "TabItem"):
+                shape.append((i, r.get("value"), r.get("selected")))
+            elif i != position and r["role"] not in ("Edit", "Group", "Header"):
+                continue
+            shape.append((i, tuple(r.get(f) for f in fields)))
+        return title, position, shape
+
+    original = identity(index, filled)
+
+    def recheck(resolved):
+        try:
+            window.read()
+        except Stop as e:
+            raise CountChanged("I couldn't check the fields again before saving.") from e
+        boxes = form.boxes(window)
+        at = resolved.get("id")
+        current = window.rows.get(at)
+        if (not original or not horizon.current_rows(window) or not current
+                or current.get("enabled") is False or current.get("seen") or identity(at) != original
+                or any(k not in boxes or boxes[k].get("value") is None
+                       or not proof.same_value(text, boxes[k]["value"]) for k, text in edits.items())):
+            raise CountChanged("The form changed before I could save it. Please check the fields.")
+        if any(r["role"] == "Text" and re.match(r"(?i)^\s*error\s*:(?!\s*(?:none|0)\s*$)", r.get("label") or "")
+               for r in window.rows.values()):
+            raise CountChanged("The form shows an error. I didn't press Save.")
+        return current
+    return recheck
+
+
 def after_choice(window, index, previous, filled):
     """A dropdown can put dependent fields back to their defaults. Read that
     transition before restoring a radio choice, never during a highlight."""
@@ -4445,6 +4508,7 @@ class TerpPilot:
                             before_target = horizon.target(self.window)
                             if not before_box:
                                 return finish("unproven", "I couldn't identify the checkbox before refreshing the form.")
+                        verify_save = native_edit_save(self.window, step, self.form, self.filled)
                         if why := self.form.before(step, self.window, meant, self.keeps(step, self.window, meant)):
                             raise Stop(why)
                         if before_box and (before_target != horizon.target(self.window)
@@ -4611,6 +4675,9 @@ class TerpPilot:
                                     raise CountChanged("The checkbox changed before I could press it.")
                                 return current
                             pin["before_press"] = recheck_box
+                        elif verify_save and not square:
+                            pin["bound"] = horizon.target(self.window)
+                            pin["before_press"] = verify_save
                         if counted_edit and step["do"] == "set":
                             # The planner's row number may now name another record.
                             # Only the resolved step can reserve this insertion.

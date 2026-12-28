@@ -372,6 +372,43 @@ def choices_then_press():
                   and route.value == "Express" and (not lost or result["status"] == "unproven"), pc.log)
 
 
+def save_edits():
+    global pc
+    for fault in ("", "reset", "error", "account", "selector", "footer", "radio"):
+        pc = PC(14, restless=False)
+        account = Control("Text", "Office")
+        city = Control("Edit", "City", value="")
+        quantity = Control("Edit", "Parcels", value="1")
+        status = Control("Text", "Ready")
+        store = Control("ComboBox", "Store", value="North", options=["North", "South"])
+        branch = Control("RadioButton", "Local", selected=True)
+        footer = Control("Text", "West")
+        def validate():
+            if fault == "selector":
+                store.is_["value"] = "South"
+            if fault == "radio":
+                branch.is_["selected"] = False
+            if fault == "footer":
+                footer.is_["label"] = "East"
+            if fault == "reset":
+                city.is_["value"] = ""
+            if fault == "error":
+                status.is_["label"] = "Error: invalid destination"
+            if fault == "account":
+                account.is_["label"] = "Home"
+        quantity.on = validate
+        handle = pc.open(Win("Delivery", account, city, quantity, Control("Button", "Save"), status, store, branch, footer))
+        def plan(m, text):
+            if m.turn > 1:
+                return [dict(do="fail", say="No retries.")]
+            return [put(m.id("City"), "Dover"), put(m.id("Parcels"), "2"), click(m.id("Save")), dict(do="look")]
+        result, _ = job(pc, "Enter Dover for the city and 2 parcels, then save", handle, plan)
+        check(f"validate the edits before saving: {fault or 'stable'}",
+              [x[2] for x in pc.log if x[1] == "set_value"] == ["City", "Parcels"]
+              and [x[2] for x in pc.log if x[1] == "click"] == ([] if fault else ["Save"])
+              and (not fault or result["status"] == "unproven"), pc.log)
+
+
 def checkbox_identity():
     for parent in (None, 9):
         rows = {i: dict(role="RadioButton", selected=i in (0, 3), parent_index=parent)
@@ -489,6 +526,7 @@ if __name__ == "__main__":
     begun = real.perf_counter()
     checkbox_identity()
     choices_then_press()
+    save_edits()
     tick_after_edits()
     for name, (do, bads) in CASES.items():
         for bad in bads:
