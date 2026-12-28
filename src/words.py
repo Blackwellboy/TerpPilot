@@ -1162,6 +1162,44 @@ AGAIN = re.compile(r"\b(?:do|run|start|begin|launch|play|try|continue|repeat|tel
 ASKING = set("what what's who who's where when why how which is are does do did can could read show tell look".split())
 
 
+def drop_order(order, spoken, note, *, timer=False):
+    """Mentioning a stored item is not an instruction to remove it."""
+    current, _, context = order.partition(" user: ")
+    if not timer and tongue.rid(current):
+        return True
+    if re.search(r"""[?？؟"“”]|\.{2}|…""", current):
+        return False
+    said = " ".join(clean(current))
+    if re.search(r"\b(?:no|not|never|instead|except|unless|wait|keep|don't|dont)\b", said):
+        return False
+    verb = r"cancel|stop|drop|end|delete|remove|clear|turn off" if timer else r"forget|erase|delete|remove|drop"
+    command = re.compile(rf"^(?:please )?(?:{verb})\b")
+    if not timer:
+        # A stored name can be corrected without repeating the old name.
+        stored = re.fullmatch(r"(?:the user's|my) (.+?) is called \w+", " ".join(clean(note)))
+        if stored:
+            topic = re.escape(stored[1])
+            if re.fullmatch(rf"actually my {topic} is called \w+ now|(?:please )?forget (?:everything about )?my {topic}", said):
+                return True
+    ignored = SMALL | ({"timer", "alarm", "reminder", "call"} if timer else {"note", "memory"})
+    target = set(clean(note)) - ignored
+    named = bool(target) and target.issubset(said.split())
+    if command.match(said):
+        return named or (not timer and said in ("forget that", "forget it")) or (timer and said.endswith((" timer", " alarm")) and not target)
+    if not timer or not named:
+        return False
+    # An answer to "Which one?" or "and the egg timer" can carry
+    # the previous verb, but never borrow it for a new question.
+    if not (context and said.startswith("the one for ") or said.startswith("and ")):
+        return False
+    if set(said.split()) - target - ignored - {"and", "one", "please"}:
+        return False
+    prior = (context or spoken).split(" user: ")
+    if prior and prior[-1] == current:
+        prior.pop()
+    return bool(prior and command.match(" ".join(clean(prior[-1]))))
+
+
 def order(goal, talk=()):
     """What of his words is an order right now: this request. What was said before counts only when he points back to it, or answers what we asked. After a yes to what we offered it is what he had said of that himself:
     our own words can come from the page, so a yes to them is none to a routine he never spoke of.
@@ -1176,6 +1214,22 @@ def order(goal, talk=()):
     if AGAIN.search(" ".join(said)) or answers and len(said) < 7 and said[:1] and said[0] not in ASKING:
         return " ".join([goal] + [t for t in talk if t.startswith("user: ")])
     return goal
+
+
+# "And can you listen for my name too" is an order. "But don't", "ask me before you open it", "I'll do it myself" and "is it safe?" are none
+COULD_YOU = re.compile(r"(?i)^\W*(?:(?:oh|wait|sorry|nope|no)\b\W*)+(?<=[,.!] )|\b(?:(?:can|could|will|would) you|i want you to)\b")
+ADDS_NONE = re.compile(r"(?i)^\W*or\b|\b(?:not?|never|nothing|none|nobody|neither|nor|without|except|unless|instead|rather|avoid|skip|leave|wait|hold|careful|before|until|later|already|if|when|whether|ask me|says?|said|forget about|(?:stop|quit) \w+ing|"
+                      r"i|we|he|she|they|myself|who|what|which|where|why|how|is|are|was|were|has|had|did|does|can|could|will|would|should|shall|must|may|might|maybe|cannot|(?:do|does|did|ca|wo|must|should)nt|"
+                      r"let|(?:stay|keep) away|hands off|explain|about|write|type|reply|answer|search|google|look (?:up|for))\b|n't\b|[\"\u201c\u201d\u201e\u00ab\u00bb]")
+# With one of these in it he is asked, as if he had not said it: whether "delete" is an order or only spoken about is his to say, not ours
+DEED = re.compile(r"(?i)\b(?:delet|remov|eras|wip|clear|trash|bin|throw|get rid|discard|drop|unsubscrib|uninstall|send|sent|shar|forward|publish|post|buy|purchas|order|book|pay|cancel|undo|forget|reset|sign|log|block|confirm|approv|accept|submit)\w*")
+
+
+def adds(text):
+    """He goes on after a first step is done. Do these words count as an order as well? Not where he rules something out, only speaks of it, or names something that cannot be taken back.
+    In other languages that is not known, so there it stays with what he said first."""
+    text = COULD_YOU.sub(" ", text.translate(TICKS))
+    return tongue.code == "en" and not ADDS_NONE.search(text) and not DEED.search(text)
 
 
 def same_start(first, whole):

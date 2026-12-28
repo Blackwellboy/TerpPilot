@@ -200,7 +200,7 @@ def svg(d):
             last = ("Q", c1)
         else:
             to, last = at(5), None
-            out[-1] += round_arc(now, to, v)[1:]
+            out[-1] += round_arc(now, to, v)[1:-1] + [to]         # exactly there: a hair beside it the outline would fall apart, and each piece be filled
         now = to
     return [line for line in out if len(line) > 1]
 
