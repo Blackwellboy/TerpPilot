@@ -735,15 +735,26 @@ def under(path, folder):
 
 
 NOTE_LOOKUP = re.compile(r"(?:please )?(?:find|locate|look for|where is) (?:the |my |a )?(?:obsidian|markdown) note\b", re.I)
-VAULT_WORDS = re.compile(r'[\w-]+(?: [\w-]+)*(?:\.(?:md|markdown))?', re.I)
+NOTE_LEAD = re.compile(
+    r"^(?:(?:hey|hi|okay|ok|alright|all right|thanks|thank you|terp ?pilot|terp|please|just|now|uh|um|uhm|er|"
+    r"(?:can|could|would|will) you|i (?:want|need) you to)(?:[,.]?\s+))+", re.I)
+VAULT_WORDS = re.compile(r'[\w-]+(?:\.[\w-]+)*(?: [\w-]+(?:\.[\w-]+)*)*', re.I)
 VAULT_JOIN = re.compile(r'\b(?:and|or|then|on|in|using|via|with|from|to|for|across|through)\b', re.I)
+
+
+def vault_clause(text):
+    """Strip polite openings from a note lookup without accepting negations or other clauses."""
+    if not isinstance(text, str) or len(text) > 600:
+        return ""
+    return NOTE_LEAD.sub("", text.strip().replace("“", '"').replace("”", '"'))
 
 
 def named_note(text):
     """Only a request to locate a named Markdown file, never to read or act on it."""
-    if not isinstance(text, str) or len(text) > 600:
+    text = vault_clause(text)
+    if not text:
         return None
-    text = text.strip().replace("“", '"').replace("”", '"')
+    text = re.sub(r'(?<!\bfor)(?:,\s+|\s+)please([?.!]*)$', r'\1', text, flags=re.I)
     if vault := reflex.VAULT_SEARCH.match(text):
         # Only one named folder and one filename. "My Obsidian vault" is
         # not permission to guess which folder, even if one is named Obsidian.
@@ -805,8 +816,16 @@ class Files:
             h = win32file.CreateFile(root, 1, 7, None, 3, 0x02000000, None)
             self.handles.append(h)
             while not self.halt:
-                for _, name in win32file.ReadDirectoryChangesW(h, 65536, True, 0x53) or [(0, None)]:
-                    self.dirty.add(os.path.dirname(os.path.join(root, name)) if name else root + "\\*")     # too much at once: everything there again
+                for action, name in win32file.ReadDirectoryChangesW(h, 65536, True, 0x53) or [(0, None)]:
+                    if name and any(x.startswith(".") for x in name.split("\\")[:-1]):
+                        continue                # .obsidian, .git: nothing in there is ever looked through
+                    path = os.path.join(root, name) if name else None
+                    # A replacement can retain the same creation time. A removed
+                    # or renamed indexed folder needs the same rescan as overflow.
+                    if path is None or (action in (2, 4) and path in self.dirs):
+                        self.dirty.add(root + "\\*")
+                    else:
+                        self.dirty.add(os.path.dirname(path))
         except pywintypes.error:
             self.halt or self.blind.setdefault(root, 0)
 
@@ -1090,44 +1109,48 @@ class Files:
 
     def refresh_vault_folders(self, local_entries, check):
         """A file save need not invalidate a vault name. Leave tree changes for fresh()."""
-        changed = tuple(itertools.islice(self.dirty, 5))
-        if len(changed) > 4:
-            return
-        left, end = 2_048, time.perf_counter() + .25
-        for d in changed:
-            check()
-            if d not in self.dirs or not any(under(d, r) for r in self.ready):
+        left, end, seen = 2_048, time.perf_counter() + .25, set()
+        while self.dirty:
+            pending = tuple(itertools.islice(self.dirty, 5))
+            changed = sorted((d for d in pending if d not in seen), key=len, reverse=True)     # what lies deepest first: looking there changes the date of the folder above
+            if not changed or len(seen) + len(self.dirty) > 4:
                 return
-            old, rows = self.dirs[d], []
-            left -= len(old)
-            if left < 0 or time.perf_counter() >= end:
-                return
-            # Take the notification first so a new change during the scan survives.
-            self.dirty.discard(d)
-            try:
-                with local_entries(Path(d)) as entries:
-                    for e in entries:
-                        check()
-                        left -= 1
-                        if left < 0 or time.perf_counter() >= end:
-                            return
-                        s = e.stat(follow_symlinks=False)
-                        if s.st_file_attributes & stat.FILE_ATTRIBUTE_HIDDEN:
-                            continue
-                        if s.st_file_attributes & 0x441400:
-                            return
-                        kind = "folder" if s.st_file_attributes & stat.FILE_ATTRIBUTE_DIRECTORY else os.path.splitext(e.name)[1][1:].casefold()
-                        rows.append((e.name, kind, s.st_size, s.st_ctime, s.st_mtime))
+            for d in changed:
                 check()
-                if time.perf_counter() >= end or {r for r in old if r[1] == "folder"} != {r for r in rows if r[1] == "folder"}:
+                if d not in self.dirs or not any(under(d, r) for r in self.ready):
                     return
-                self.dirs[d] = rows
-            except (OSError, Trouble):
-                check()                         # Stop and the lookup deadline still take priority
-                return
-            finally:
-                if self.dirs.get(d) is not rows:
-                    self.dirty.add(d)
+                old, rows = self.dirs[d], []
+                left -= len(old)
+                if left < 0 or time.perf_counter() >= end:
+                    return
+                # Take the notification first so a new change during the scan survives.
+                seen.add(d)
+                self.dirty.discard(d)
+                try:
+                    with local_entries(Path(d)) as entries:
+                        for e in entries:
+                            check()
+                            left -= 1
+                            if left < 0 or time.perf_counter() >= end:
+                                return
+                            s = e.stat(follow_symlinks=False)
+                            if s.st_file_attributes & stat.FILE_ATTRIBUTE_HIDDEN:
+                                continue
+                            if s.st_file_attributes & 0x441400:
+                                return
+                            kind = "folder" if s.st_file_attributes & stat.FILE_ATTRIBUTE_DIRECTORY else os.path.splitext(e.name)[1][1:].casefold()
+                            rows.append((e.name, kind, s.st_size, s.st_ctime, s.st_mtime))
+                    check()
+                    # Saving a file inside a subfolder bumps only its mtime in the parent.
+                    if time.perf_counter() >= end or {(r[0], r[3]) for r in old if r[1] == "folder"} != {(r[0], r[3]) for r in rows if r[1] == "folder"}:
+                        return
+                    self.dirs[d] = rows
+                except (OSError, Trouble):
+                    check()                         # Stop and the lookup deadline still take priority
+                    return
+                finally:
+                    if self.dirs.get(d) is not rows:
+                        self.dirty.add(d)
 
     def markdown(self, title, where):
         """A named note in one local folder. Never ask the content index, recent files or Reader."""
@@ -2590,7 +2613,7 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         kind, where = str(step.get("kind") or ""), step.get("in")
         goal = getattr(getattr(self.host, "terppilot", None), "goal", "")
         note = named_note(goal)
-        vault = isinstance(goal, str) and reflex.VAULT_SEARCH.match(goal.strip())
+        vault = bool(reflex.VAULT_SEARCH.match(vault_clause(goal)))
         if note or vault or kind.casefold() == "markdown note":
             # Only the user's current request can supply a title and scope, never a planner step.
             if not (note or vault) or (self.host.said or "").partition(" user:")[0].strip() != goal.strip():
@@ -2772,13 +2795,41 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
             raise Trouble(f"{label} did not open")
         return True
 
-    def allowed(self, how, what, to=""):
+    @staticmethod
+    def rename_matches(to, said, extension):
+        """Match the destination as a phrase. The article in 'a report' cannot supply the A in 'plan A'."""
+        def parts(text):
+            # A space between words can be a separator in the file name.
+            # Keep leading dots, other symbols, order and repeated words.
+            text = re.sub(r"(?<=[^\W_])[_.-](?=[^\W_])", " ", text.casefold())
+            return [words.DIGITS.get(w, w) for w in re.findall(r"[^\W_]+|_|[^\w\s]", text)]
+
+        verb = re.search(CLEAR["rename"], said, re.I)
+        phrase = re.split(r"(?i)\bto\s+", said[verb.end():] if verb else said)
+        if len(phrase) > 2:
+            return False
+        name = phrase[-1].strip()
+        if verb and len(phrase) == 1:
+            name = re.sub(r"(?i)^(?:it|that|this)\s+", "", name)
+        name = name.rstrip(".").strip()
+        wanted = parts(to)
+        for candidate in (name, re.sub(r"(?i),?\s+(?:instead|please)$", "", name)):
+            candidate = candidate.strip('"“”')
+            if extension and candidate.casefold().endswith(extension.casefold()):
+                candidate = candidate[:-len(extension)]
+            if parts(candidate) == wanted:
+                return True
+        return False
+
+    def allowed(self, how, what, to="", *, extension=""):
         """His own words were clear, or he says yes now. That includes where to: a file's name or a page can ask for that as well.
         "Put these side by side" a minute ago is no order to move a file, unless he says now where to: "to downloads instead"."""
         said, rule = self.host.said or "", re.compile(CLEAR[how], re.I)
         now = getattr(self.host, "order", "") or said
-        clear = disguise.ordered(rule, now) or to and not words.strange(to, now)[0] and rule.search(said) and not words.has_order(now) and not disguise.ASKS.search(" ".join(words.clean(now)))
-        if (not clear or words.strange(to, said)[0]) and not self.host.approve(what):
+        def odd(text):
+            return not self.rename_matches(to, text, extension) if how == "rename" else words.strange(to, text)[0]
+        clear = disguise.ordered(rule, now) or to and not odd(now) and rule.search(said) and not words.has_order(now) and not disguise.ASKS.search(" ".join(words.clean(now)))
+        if (not clear or odd(now if how == "rename" else said)) and not self.host.approve(what):
             raise Declined("the user said no, so nothing was changed")
 
     def do_file(self, step, window):
@@ -2825,11 +2876,14 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
             return self.rename(step, tidy.names(paths, to, step.get("swap")))
         if how == "rename":
             old = paths[0]
-            end = os.path.splitext(old)[1]
-            to += end if not to.casefold().endswith(end.casefold()) and os.path.isfile(old) else ""
-            if not to.strip(". ") or re.search(r'[<>:"/\\|?*\x00-\x1f]', to):
-                raise Trouble(f"{to!r} cannot be a file name")
-            self.allowed("rename", f"Rename {os.path.basename(old)} to {to}", os.path.splitext(to)[0])
+            end = os.path.splitext(old)[1] if os.path.isfile(old) else ""
+            raw = to
+            to = to.rstrip(". ")
+            stem = to[:-len(end)].rstrip(". ") if end and to.casefold().endswith(end.casefold()) else to
+            to = stem + end
+            if not stem.strip(". ") or re.search(r'[<>:"/\\|?*\x00-\x1f]', to) or tidy.reserved(stem):
+                raise Trouble(f"{(raw or to)!r} cannot be a file name")
+            self.allowed("rename", f"Rename {os.path.basename(old)} to {to}", stem, extension=end)
             self.halt = False
             with self.noting(step, "renamed") as did:
                 self.carry(old, os.path.join(os.path.dirname(old), to), True, did)
