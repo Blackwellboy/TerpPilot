@@ -428,37 +428,77 @@ SAVE_CLICK = re.compile(r"""(?:please\s+)?(?:click|press|choose|select|tap)(?:\s
 
 
 FIELD_QUESTION = "Which field should I change?"
+NEW_VALUE = "That change was stopped. Which field and new value should I use?"
 NUMERIC_EDIT = re.compile(r"(?i)(?:please )?(?:set|change|update|make) (?:the |my )?([\w -]+?) to ([-+]?\d+(?:[.,]\d+)?|[a-z -]+?)(?:%| percent)?(?:,? please)?[.!?]?")
 
 
-def numeric_target(goal):
+def numeric_edit(goal):
     """Only a direct field edit, not a description of a row or a multi-step job."""
     from reflex import number
     asked = NUMERIC_EDIT.fullmatch(" ".join(goal.split()))
     if asked and (re.search(r"\d", asked[2]) or number(flat(asked[2])) is not None):
-        return flat(asked[1])
-    return ""
+        return asked
+
+
+def numeric_target(goal):
+    return flat(asked[1]) if (asked := numeric_edit(goal)) else ""
 
 
 def numeric_reply(talk):
     """Only our immediately preceding field question can turn a bare label into an edit."""
-    return (len(talk) >= 2 and talk[-1].startswith("assistant: " + FIELD_QUESTION)
-            and talk[-2].startswith("user: ") and bool(numeric_target(talk[-2][6:])))
+    if len(talk) >= 2 and talk[-1].startswith("assistant: " + FIELD_QUESTION) and talk[-2].startswith("user: "):
+        return numeric_edit(talk[-2][6:])
 
 
-def numeric_field(goal, reply, row, rows, selected):
+def numeric_field(goal, reply, row, rows, selected, step, prior=None):
     """A model's choice of id cannot settle which of several named fields the user meant."""
-    wanted = numeric_target(goal)
-    if not wanted and reply:
+    def amount(edit):
+        from reflex import number
+        value = edit[2].replace(",", ".")
+        return value if re.search(r"\d", value) else str(number(flat(value)))
+
+    def matches(name):
+        exact = [r for r in fields if flat(r["label"]) == name]
+        return exact or [r for r in fields if flat(r["label"]).endswith(" " + name)]
+
+    requested = numeric_edit(goal)
+    wanted = flat(requested[1]) if requested else ""
+    # "Set size to 16 and height to 24" is two edits. Check both names
+    # before the first write, and keep each amount with its own field.
+    clauses = re.split(r"(?i)\s+and\s+(?:then\s+)?", goal.strip())
+    edits = []
+    if len(clauses) > 1 and (first := numeric_edit(clauses[0])):
+        edits = [first] + [numeric_edit(part) or numeric_edit("set " + part) for part in clauses[1:]]
+        if not all(edits):
+            edits = []
+    if not wanted and not edits and reply:
+        if NUMERIC_EDIT.fullmatch(" ".join(goal.split())):
+            return  # a new, nonnumeric edit such as "Set language to Dutch"
+        if reply == "cancelled":
+            raise Which(NEW_VALUE)
         wanted = re.sub(r"^(?:the |my )", "", flat(goal))
-    if not wanted:
+        requested = prior
+    if not wanted and not edits:
         return
     fields = [r for r in rows.values() if r.get("role") in FIELDS and r.get("label")]
-    exact = [r for r in fields if flat(r["label"]) == wanted]
-    matches = exact or [r for r in fields if flat(r["label"]).endswith(" " + wanted)]
-    if len(matches) == 1 and matches[0] is row:
+    proposed = str(step.get("value", "")).strip().rstrip("%").replace(",", ".")
+    if edits:
+        targets = {}
+        for edit in edits:
+            hits = matches(flat(edit[1]))
+            if len(hits) != 1 or id(hits[0]) in targets:
+                raise Which(FIELD_QUESTION + " Please give its full name.")
+            targets[id(hits[0])] = amount(edit)
+        if targets.get(id(row)) != proposed:
+            raise Which("Which value should go in each field?")
         return
-    if not matches and not reply and selected and (f" {wanted} " in f" {flat(selected)} " or re.search(r"\b(?:row|of|in|on|from|for)\b", wanted)):
+    hits = matches(wanted)
+    if len(hits) == 1 and hits[0] is row:
+        # Saying the field name answers which one, not how much.
+        if requested and amount(requested) != proposed:
+            raise Which(NEW_VALUE if reply == "cancelled" else "Which value should I use for that field?")
+        return
+    if not hits and not reply and selected and (f" {wanted} " in f" {flat(selected)} " or re.search(r"\b(?:row|of|in|on|from|for)\b", wanted)):
         return  # "Set the monitor arm to 3" after picking that order. Row identity is checked separately.
     raise Which(FIELD_QUESTION + " Please give its full name.")
 
@@ -466,9 +506,10 @@ def numeric_field(goal, reply, row, rows, selected):
 class Guard:
     """Second looks for one job. goal() and talk hold the user's own words, stop is what to raise so that the model hears about it."""
 
-    def __init__(self, goal, talk=(), stop=ValueError, note=lambda text: None, check=lambda: None, window=None, ran=(), switches=None):
+    def __init__(self, goal, talk=(), stop=ValueError, note=lambda text: None, check=lambda: None, window=None, ran=(), switches=None, field_question=""):
         self.goal, self.talk, self.stop, self.note = goal, [t for t in talk if not t.startswith("assistant:")], stop, note
-        self.field_reply = numeric_reply(talk)
+        self.field_request = None if field_question == "cancelled" else numeric_reply(talk)
+        self.field_reply = field_question or ("asked" if self.field_request else "")
         self.text = bool(TEXT.search(next((t for t in reversed(talk) if t.startswith("assistant:")), "")))       # his words may be the text that was asked for
         self.told, self.nudges = set(), 0       # what the model was told already; how often it was told something
         self.first, self.row = None, ""         # the controls at the start; the row that was clicked last
@@ -512,7 +553,7 @@ class Guard:
         if self.twins and do in ("click", "set", "menu", "key", "type"):        # the row is only selected so far, nothing is changed yet
             raise Which(f"Which one: {', or '.join(self.twins[:3])}?")
         if app and (do in ("set", "type") or do == "pc" and step.get("act") == "volume" or do == "click" and row and row["role"] in ("CheckBox", "RadioButton")):
-            numeric_field(self.goal(), self.field_reply, row, rows, self.row)
+            numeric_field(self.goal(), self.field_reply, row, rows, self.row, step, self.field_request)
         if do == "set" and row:
             return self.value(step, row, window, app)
         if do == "menu" and app:
