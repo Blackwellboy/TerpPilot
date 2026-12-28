@@ -23,6 +23,7 @@ schedule = ["{n} (ledna|února|března|dubna|května|června|července|srpna|zá
 not = ["(dobré|dnes|dneska|včera) ráno", "(dobrý|včera) večer", "(dobré|včera|dnes|dneska) (dopoledne|odpoledne) (jsem|jsme|byl|byla|bylo)", "včera (ráno|dopoledne|odpoledne|večer|v noci)"]
 
 [cs]
+sender_prefix = ["e-mail od", "email od", "mail od"]
 here = ["tady", "tu", "na této", "na tomto", "v tomto", "v této", "na téhle", "v tomhle"]
 before = ["nejdřív", "nejprve", "předtím", "napřed"]
 name = "Čeština"

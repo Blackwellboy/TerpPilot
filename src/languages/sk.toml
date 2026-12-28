@@ -2,6 +2,7 @@
 # What it says has no "-l som" and no "-l si" in it: those would make a he or a she of TerpPilot or of the user.
 
 [sk]
+sender_prefix = ["e-mail od", "email od", "mail od"]
 before = ["najprv", "najskôr", "predtým"]
 name = "Slovenčina"
 english = "Slovak"

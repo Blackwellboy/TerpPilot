@@ -235,6 +235,7 @@ class Words:
         # Keep personal sources separate from ambiguity, negation and other
         # reasons to decline a shortcut. The planner needs this distinction too.
         self.local_sources = re.compile(rf"(?:^| )(?:{either(d.get('local_sources', []))})(?: |$)")
+        self.sender_prefix = re.compile(rf"(?:{either(d.get('sender_prefix', []))}) .+")
         verbs = d.get("local_verbs")
         self.local_verbs = re.compile(rf"(?:^| )(?:{either(verbs)})(?: |$)") if verbs else None
         # Only a complete how-to about a known source. Never allow extra query words.
@@ -379,7 +380,9 @@ class Words:
         return self.forms[m[1]] + " " + text[where[m.end() - 1]:] if m and "," not in text[:where[m.end()]] else text         # "Cherche Moi, moche et méchant" is a film
 
     def local_query(self, query):
-        return query in self.local_exact or bool(self.local_sources.search(query))
+        # "Email from X" names a message. A public lesson about how to
+        # recognize email from scammers only mentions it inside the topic.
+        return query in self.local_exact or bool(self.local_sources.search(query) or self.sender_prefix.match(query))
 
     def source_lookup(self, said):
         # A request like “sök i min inkorg efter …” cannot match {site}, which

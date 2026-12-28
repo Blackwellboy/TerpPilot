@@ -1,4 +1,5 @@
 [hr]
+sender_prefix = ["e-mail od", "email od", "mail od"]
 ordinary = ["para"]
 before = ["prvo", "najprije", "prije toga"]
 name = "Hrvatski"

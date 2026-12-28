@@ -4,6 +4,7 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 
 ### Windows updates since 0.5.0
 
+- **More personal searches stay out of web search.** TerpPilot recognizes requests to look in your own notes or mail in fifteen more languages. If it cannot tell where to look, it asks. Your configured planning model can still receive the request.
 - **A cancelled timer is confirmed once.** While you talk with it, "Cancel the pasta timer", "five more minutes" and "stop watching" were answered twice with the same sentence.
 - **"In 2 hours" and "the 3 things" are not a time of day.** In Japanese, a reminder in two hours was set for two o'clock. In Spanish, "remind me of the 3 things I have to buy" was set for three. Now the model reads such a sentence.
 - **A birthday in 85 is in 1985.** In a date field, "3/14/85" became 2085. Two digits from 50 to 99 now mean the 1900s. If the field hides the century, Pilot leaves it alone.

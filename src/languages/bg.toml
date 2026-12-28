@@ -2,6 +2,7 @@
 # An article is an ending here, so [bg] the has only the words that stand in front of a name. "да" is a yes and also the "to" of "искам да ...": what ends with that is in no, never in yes.
 
 [bg]
+sender_prefix = ["имейл от"]
 before = ["първо", "преди това", "най-напред"]
 name = "Български"
 english = "Bulgarian"
