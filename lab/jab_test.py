@@ -266,6 +266,16 @@ def reading():
     check("a button without a name has the words of its tip", "Go back" in rows)
     check("what does not show, and scroll bars, are left out", "Hidden" not in tree and "Bar" not in tree)
     check("greyed out and ticked are told", rows["Grey"]["enabled"] is False and rows["Save"]["enabled"] is True and rows["Loud"]["selected"] is True and rows["Save"]["selected"] is None)
+    empty = {r["label"]: r["selected"] for r in look(bridge(Node("check box", "Copy", states="enabled,showing"), Node("radio button", "Friday", states="enabled,showing"), Node("push button", "Go"))[0])[1]["elements"]}
+    check("an empty box is off, and not half ticked", empty.get("Copy") is False and empty.get("Friday") is False and empty.get("Go", 0) is None, empty)
+    boxes = [Node("check box", name, states="enabled,showing,indeterminate" + extra) for name, extra in (("Some", ""), ("Both", ",checked"))]
+    cells = table(1, 4)
+    for cell, states in zip(cells.kids, ({"selected", "indeterminate"}, {"checked", "indeterminate"}, {"checked"}, set())):
+        cell.role, cell.name = "check box", ""
+        cell.states.update(states)
+    mixed, _ = look(bridge(*boxes, cells)[0])
+    check("a partly checked box stays mixed even with the checked flag", all(mixed[x.name]["selected"] is None for x in boxes))
+    check("unnamed checkbox cells say mixed independently of row selection", mixed.get("mixed, mixed, checked, not checked", {}).get("selected") is True, list(mixed))
     check("a field takes the label before it, without the colon", rows.get("Name", {}).get("value") == "Zoë 😀", list(rows))
     check("or the one right above it", rows.get("Town", {}).get("value") == "x", list(rows))
     check("and none that is far away", rows.get("", {}).get("frame", {}).get("y") == 300, list(rows))
