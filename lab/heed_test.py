@@ -95,6 +95,22 @@ RIGHT = [(MON, ["Tom", "Monday", "Parking space", SAVE]), ("Tom comes the day af
          ("Move it to three.", ["Tom", ("Comment", "15:00"), SAVE]), ("Move it to 5pm.", ["Tom", ("Comment", "18:00"), SAVE]), ("Tom wants the 4K course.", ["Tom", ("Comment", "3840"), SAVE]), ("Me, Tom and the baby at eight.", ["Tom", ("Seats", "3"), SAVE]),
          ("Monday is too early for Tom.", ["Tom", "Friday", SAVE]), ("Tell my sister that Tom is coming.", ["Ada", ("Comment", "Tom is coming"), SAVE])]
 for goal, steps in RIGHT: why = job(goal, *steps); check(f"right: {goal}", not why, why)
+
+
+def boxes(*names, options=()):
+    """A form of nothing but these boxes. options: they are lists, with these in them."""
+    w = Form(people={}, days=[]); w.real = dict(enumerate([*(dict(role="ComboBox" if options else "Edit", label=x, value="") for x in names), dict(role="Button", label=SAVE)])); w.options = {i: options for i in range(len(names)) if options}; return w.read()
+
+
+# The same number in another unit, a year in two digits, a code in single boxes: right as well
+for goal, *steps in (("The parcel is 2000 grams.", ("Weight (kg)", "2")), ("The bottle has 500 ml.", ("Litres", "0.5")), ("Set the opacity to 50%.", ("Opacity", "0.5")), ("The budget is 500,000.", ("Budget", "500k")), ("Use the 500,000 budget.", ("Budget in thousands", "500")),
+                     ("The card expires in February 2027.", ("Month", "02"), ("Year", "27")), ("The card expires in March 2027.", ("Month", "03"), ("Year", "27")), ("The card expires in March 2027.", ("Expiry", "03/27")),
+                     ("The code is 42.", ("Digit 1", "4"), ("Digit 2", "2")), ("The code is 48 21.", ("Digit 1", "4"), ("Digit 2", "8"), ("Digit 3", "2"), ("Digit 4", "1")), ("Use the 4821 PIN.", ("PIN 4", "1"), ("PIN 3", "2"), ("PIN 2", "8"), ("PIN 1", "4")),
+                     ("Set up thirty seats in ten rows.", ("Seats per row", "3"), ("Rows", "10")), ("Move it to three.", ("Hour", "3"), ("Hour", "15")), ("He is five feet tall.", ("Height (cm)", "5"), ("Height (cm)", "152"))):
+    why = job(goal, *steps, SAVE, window=boxes(*dict.fromkeys(x for x, _ in steps))); check(f"right: {goal} {steps}", not why, why)
+why = job("The table for my family is at ten.", ("People", "Four"), SAVE, window=boxes("People", options=["Two", "Four", "Ten"])); check("ten o'clock is not ten people", not why, why)
+for goal, name, value, has in (("Book thirty seats.", "Seats", "300", 'says 30, but "300"'), ("Order 150 chairs, please, and one table.", "Chairs", "50", 'says 150, but "50"'), ("It is for twenty people.", "Number of people", "2", 'says 20, but "2"')):
+    why = job(goal, (name, value), SAVE, window=boxes(name)); check(f"wrong: {goal} {value}", has in why, why or "quiet")
 why = job("My mum in Graz is ill, get me a ticket from Linz.", ("Course", "Linz"), SAVE, window=Form(courses=["Graz", "Linz", "Vienna"])); check("\"from\" can also be a place to start", not why, why)
 for said in ("Fill it in for Tom.", "Fill in the form for Tom.", "Please fill out this sign-up form for Tom", "fill the rest in for Tom", "Complete the form for Tom."): why = job(said, "Tom", ("Seats", "2"), "Parking space", SAVE); check(f"the whole form is his wish: {said}", not why, why)
 for said in ("Fill in the name for Tom.", "Fill it with lunch for Tom?", "Tom needs a parking space."): why = job(said, "Tom", ("Seats", "2"), ("Name", "Tom"), "Vegetarian lunch", "Parking space", SAVE); check(f"one field is: {said}", '"Seats" was changed' in why, why)
