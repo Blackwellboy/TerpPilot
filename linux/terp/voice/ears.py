@@ -88,6 +88,9 @@ def patience(text: str) -> float:
         return 1.2
     parts = [" ".join(words(p)) for p in re.split(r"(?<=[.!?])\s+", text) if words(p)]
     if ORDER.match(parts[-1]) or ORDER.match(parts[0]) or ASKS.match(parts[-1]) or "?" in text:
+        # "Delete it" can approve a pending action even though it misses SHORT.
+        if verdict(text) == "yes":
+            return .7
         return .4 if len(said.split()) > 1 else .6
     return .7 if len(said.split()) < 4 else 1.0             # somebody tells something: more is likely to come
 
@@ -407,6 +410,21 @@ DETECTOR_FAILURE = "The installed speech detector could not start. Hands-free co
 DETECTOR_HELP = "Hold the Talk shortcut while speaking or type. Check sherpa-onnx and vad.onnx, then restart TerpPilot."
 
 
+def clipped(sound) -> bool:
+    """Sustained saturation, including a clipped signal turned down by the mixer."""
+    if sound is None or not len(sound):
+        return False
+    if np.count_nonzero(np.abs(sound) >= .995) * 10 >= len(sound):
+        return True
+    # Reduced gain moves both flat rails inwards. Require a pile-up at
+    # both signed extrema, not just a quiet recording or a single peak.
+    low, high = sound.min(), sound.max()
+    if not low < 0 < high:
+        return False
+    below, above = np.count_nonzero(sound == low), np.count_nonzero(sound == high)
+    return min(below, above) * 50 >= len(sound) and (below + above) * 10 >= len(sound)
+
+
 class Gate:
     """Use Silero and the room level. Loudness alone is intentional only when no detector is installed."""
 
@@ -487,6 +505,7 @@ class Ears:
         self.jobs, self.model, self.spare, self.failed, self.fell = Latest(), None, None, "", 0.0
         self.missing_local = False
         self.detector_failed = False
+        self.clip_notice_after = 0.0
         self.ready, self.lock, self.up, self.holding, self.took = threading.Event(), threading.Lock(), False, False, .3
         self.talking, self.level, self.began, self.still = False, 0.0, 0.0, 0          # still: quiet windows since somebody talked
         self.last: dict = {}            # of the latest sentence: ended, told (monotonic seconds), took: for the tests and the doctor
@@ -565,7 +584,15 @@ class Ears:
                 self.note(f"The speech server {self.model.name} does not work: {e}. This PC listens by itself meanwhile.")
             said = self.spare.read(sound, language)
         self.took = .7 * self.took + .3 * (time.monotonic() - start)
-        return mend(tidy(said), self.names)
+        text = mend(tidy(said), self.names)
+        # Severely overloaded input can decode as a fluent "Yeah" even
+        # with no speech. Reject previews as well as finals, but keep Stop.
+        if text and clipped(sound) and not is_stop(text):
+            if start >= self.clip_notice_after:
+                self.clip_notice_after = start + 15
+                self.note("The microphone is clipping. Lower the input volume or use the keyboard.")
+            return ""
+        return text
 
     def _read(self, jobs: Latest) -> None:
         try:

@@ -628,6 +628,26 @@ class Reader:
         pass
 
 
+def test_clipped_noise_cannot_command_or_approve():
+    notes = []
+    e = ears.Ears(lambda *_: None, note=notes.append)
+    overloaded = np.zeros(16000, np.float32)
+    overloaded[::6] = .999
+    overloaded[::12] = -.999
+    for phrase in ("Yeah.", "Open Files."):
+        e.model = Reader(lambda _: phrase)
+        assert e._words(overloaded) == ""
+        assert e._words(overloaded * .5) == ""
+    assert len(notes) == 1 and "volume" in notes[0]
+    e.model = Reader(lambda _: "Stop.")
+    assert e._words(overloaded) == "Stop."
+    e.model = Reader(lambda _: "Yes.")
+    clean = np.linspace(-.8, .8, 16000, dtype=np.float32)
+    clean[::100] = 1  # occasional peaks are not sustained clipping
+    assert e._words(clean) == "Yes."
+    assert e._words(clean * .05) == "Yes."
+
+
 def sound(seconds, loud):
     n = round(seconds * 50)
     x = np.random.default_rng(0).normal(0, 1, 320) * loud * 32767
@@ -675,6 +695,7 @@ def test_phrase(hearing):
     ("Yes.", "Yes, cancel that."), ("Yeah.", "Yeah, no."), ("Sure.", "Sure, wait."),
     ("Please go ahead.", "Please go ahead, cancel that."), ("Sure please.", "Sure please, wait."),
     ("Send it now.", "Send it now, actually wait."),
+    ("Delete it.", "Delete it. Cancel."), ("Go for it.", "Go for it, wait."), ("Please do.", "Please do, actually wait."),
 ])
 def test_allow_a_correction_before_approval(hearing, lead, complete):
     e, got = hearing(lambda s: lead if s < 2 else complete)
