@@ -552,7 +552,8 @@ _POL = r"(?:(?:please|hey|ok|okay|and|also|terp),? )*"
 _TAIL = r"(?:,? (?:again|any ?more|ever|please|from now on|thanks|thank you))*[.!]*"
 _KEEPS = re.compile(rf"(?i)^{_POL}(?:remember|keep in mind|don['’]t forget|make a note|(?:when|whenever|every time|if) i say)\b")
 _NOTE = re.compile(rf"(?i){_POL}(?:remember|keep in mind|don['’]t forget|make a note|note)(?: that|:|,)? (?!to\b|me\b|when\b|how\b|what\b|where\b|who\b|why\b|this\b|it\b|the time\b)(.+?)[.!]*")
-_JOT = re.compile(rf"(?i){_POL}(?:take a note|make a note|note to self|note)(?: that|:|,) *(.+?)[.!]*")
+_JOT = re.compile(rf"(?i){_POL}(?:take a note|make a note|note to self|note)(?: that[,:]? |:|,) *(.+?)[.!]*")
+_AS_IT_IS = re.compile(r"[a-z]+[A-Z]|[cdkmnµ][mgl]\b")      # pH, kW, iPhone, mm: a capital in front would make another word or unit of it
 # "Forget it" ends something, "forget the milk" is anything, and an alarm is no note. Which note is meant, services/notes.py finds, and says if there is none.
 _DROP = re.compile(rf"(?i){_POL}(?:forget|stop remembering|don['’]t remember) (?:that(?= (?:i|i['’]\w+|my|we|our|he|she|they|his|her|their|it|the|there)\b| \w+ (?:is|are|was|has|likes|lives|works|wants)\b)|the (?:note|fact) (?:that|about)|what (?:i|you) (?:said|told you|know) about) (?!(?:one|bit|part|last|thing|timer|alarm|reminder)\b)(.+?)(?: any ?more)?[.!]*")
 _PHRASE = re.compile(rf"(?i){_POL}(?:when|whenever|every time|if) i say [\"“'‘]?([^,\"”“:]{{2,40}}?)[\"”'’]?[,:][\"”]? *(?:then |please |you should |i want you to |do this:? )*(.+?)[.!]*")
@@ -590,6 +591,10 @@ def _privacy(t: str) -> dict | None:
     return None
 
 
+def _capital(note: str) -> str:
+    return note if _AS_IT_IS.match(note) else note[0].upper() + note[1:]
+
+
 def kept(text: str) -> Step | None:
     """"Remember that ..." and "when I say ..., do ...": these have a fixed shape, so they need no model. Only for finished sentences."""
     t = text.strip()
@@ -604,9 +609,9 @@ def kept(text: str) -> Step | None:
         goals = [g for g in (x.strip() for x in _BETWEEN.split(m[2])) if g]
         return Step(do="routine", name=name, goals=goals) if goals else None
     if "?" not in t and len(_pieces(t)) == 1 and (m := _DROP.fullmatch(t)) and not _TRAILS.search(t) and len(clean(m[1])) > 2 and not re.match(r"(?:(?:i|we) (?:just |ever )?(?:said|asked|told|mentioned|wrote|did|talked)|(?:it|this) (?:ever )?happened)\b", clean(m[1])):
-        return Step(do="forget", note=m[1][0].upper() + m[1][1:])
-    if "?" not in t and len(_pieces(t)) == 1 and (m := _JOT.fullmatch(t) or _NOTE.fullmatch(t)) and not _TRAILS.search(t) and len(clean(m[1])) > 2 and clean(m[1]) not in ("this", "that", "these", "those", "him", "her", "them", "forget"):
-        return Step(do="remember", note=m[1][0].upper() + m[1][1:])
+        return Step(do="forget", note=_capital(m[1]))
+    if "?" not in t and len(_pieces(t)) == 1 and (m := _JOT.fullmatch(t) or _NOTE.fullmatch(t)) and not _TRAILS.search(t) and len(clean(m[1])) > 2 and clean(m[1]) not in ("this", "that", "that's", "that'll", "these", "those", "him", "her", "them", "forget"):
+        return Step(do="remember", note=_capital(m[1]))
     return None
 
 

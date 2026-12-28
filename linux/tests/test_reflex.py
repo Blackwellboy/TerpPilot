@@ -850,6 +850,15 @@ def test_notes():
         assert reflex.kept(t) is None, t
 
 
+@pytest.mark.parametrize("text,note", [
+    ("Please note Thatcham is our next stop.", "Thatcham is our next stop"), ("Make a note thatched roofs need care.", "Thatched roofs need care"), ("note that Thatcham is our next stop", "Thatcham is our next stop"), ("Note that’ll be enough.", "That’ll be enough"),
+    ("make a note that's the last blue tile", "That's the last blue tile"), ("note to self: that's the last blue tile", "That's the last blue tile"), ("note that: the milk is out", "The milk is out"), ("note to self that's the last blue tile", None), ("take a note thatched roofs need care", None), ("note that's", None),
+    ("Make a note: kW is the power unit.", "kW is the power unit"), ("Keep in mind pH was seven.", "pH was seven"), ("remember that mm is short for millimetre", "mm is short for millimetre"), ("remember iPhone cases are in the drawer", "iPhone cases are in the drawer"),
+    ("remember that kids eat at six", "Kids eat at six"), ("remember that cmd is a program", "Cmd is a program"), ("take a note that McDonald's closes at ten", "McDonald's closes at ten")])
+def test_a_note_keeps_its_first_word(text, note):
+    assert (reflex.kept(text) or {}).get("note") == note
+
+
 def test_private():
     name = lambda t: (lambda s: s and s["do"] == "private" and ("list" if s.get("list") else ("open " if s.get("off") else "shut ") + s["name"] + ("" if s["sure"] else "?")))(reflex.kept(t))
     assert name("Never look at Chase.") == "shut Chase" and name("don't look at chase dot com") == "shut chase.com" and name("this window is private") == "shut this" and name("don't look at the price") == "shut price?" and name("You can look at Chase again.") == "open Chase" and name("what's private?") == "list"
