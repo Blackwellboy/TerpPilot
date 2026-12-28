@@ -197,14 +197,18 @@ def test_writes_nothing_by_itself(text):
 @pytest.mark.parametrize("text", [
     "remind me every day at 9 for ten days to take my pills", "remind me every day at 9 to take my pills for ten days", "remind me every day at 9 to water the plants until Friday", "remind me every weekday at 8 to stretch except Friday", "remind me every day at 9 to take my pills starting tomorrow",
     "remind me every Monday at 9 to pay for three weeks", "set a daily alarm for 7 for two weeks", "remind me every 2 hours for 30 minutes to stretch", "remind me every 20 minutes to stretch for 2 hours", "remind me every 30 minutes to stretch for an hour and a half", "remind me every hour to stretch for the rest of the day",
-    "remind me every hour to drink water today", "remind me every 30 minutes to stretch until 5", "remind me every 10 minutes to check the oven three times"])
+    "remind me every hour to drink water today", "remind me every 30 minutes to stretch until 5", "remind me every 10 minutes to check the oven three times",
+    "remind me every day at 9 to water the plants for a couple of days", "remind me every day at 9 for a couple of weeks to water the plants", "remind me every day at 9 to water the plants for a fortnight", "set an alarm every day at 7 for a fortnight", "remind me every day at 9 to water the plants for 48 hours",
+    "remind me every day at 9 for forty eight hours to water the plants", "wake me every day at 7 for 72 hrs", "remind me every day at 9 to water the plants for up to ten days", "remind me every day at 9 to water the plants for one or two weeks", "remind me every day at 9 to water the plants through the end of the month",
+    "remind me every 20 minutes to stretch for 2 hrs", "remind me every 20 minutes for 2hrs to stretch", "remind me every 20 minutes to stretch for 1.5 hours", "remind me every 20 minutes to stretch for 2 or 3 hours"])
 def test_what_has_an_end_does_not_come_back_for_ever(text):
     assert do(text) is None
 
 
 @pytest.mark.parametrize("text", [
     "remind me every day at 7 to work out for 30 minutes", "remind me every day at 9 to take my pill once", "remind me every night at 11 to lock up for the night", "remind me every weekday at 9 to check the calendar for today's meetings", "remind me every evening at 8 to plan for tomorrow",
-    "remind me every hour to drink water", "remind me every 30 minutes to drink a glass of water", "set an alarm every weekday at 7 for work", "remind me every day at 8 for my pills"])
+    "remind me every hour to drink water", "remind me every 30 minutes to drink a glass of water", "set an alarm every weekday at 7 for work", "remind me every day at 8 for my pills",
+    "remind me every day at 7 to work out for 2 hrs", "remind me every day at 7 to work out for a couple of hours", "remind me every day at 9 to check the 48 hour forecast", "remind me every Monday at 8 for garbage pickup day", "remind me every Friday at 5 to thank a couple of people", "remind me every Friday at 5 to plan the week"])
 def test_what_has_no_end_comes_back(text):
     got = do(text)
     assert got and len(got) == 1 and (got[0].get("days") or got[0].get("every"))
