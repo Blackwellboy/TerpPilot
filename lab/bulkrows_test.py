@@ -223,8 +223,64 @@ def ticks():
     check("yes and no in his own language tick the box or leave it", r.form.saved == [("Ada", True), ("Bo", False), ("Cy", True), ("Dee", False), ("Eva", True)], r.form.saved)
     r = Room(form()); a = r.go([["Name", "Member"], ["Ada", "since May"], ["Bo", "yes"]])
     check("what is neither yes nor no is not taken for a no: that row is left out and named", r.form.saved == [("Bo", True)] and "since May" in a, (r.form.saved, a))
+    # half-ticked (3-state) boxes on both native and web forms
+    f = form(); f.now["Member"] = f.start["Member"] = None; f.read()
+    order = {None: True, True: False, False: None}
+    orig = f.call
+    f.call = lambda what, element_token, value=None, **at: (f.now.__setitem__("Member", order[f.now["Member"]]), dict(ok=True, text=""))[1] if what == "click" and f.rows[int(element_token.split(":")[1])]["label"] == "Member" else orig(what, element_token, value, **at)
+    r = Room(f); a = r.go([["Name", "Member"], ["Ada", "no"], ["Bo", "yes"]])
+    check("a half-ticked box is clicked off instead of skipped", r.form.saved == [("Ada", False), ("Bo", True)] and "all 2" in a, (r.form.saved, a))
+    f = form(); f.now["Member"] = f.start["Member"] = None; f.read()
+    orig2 = f.call
+    f.call = lambda what, element_token, value=None, **at: dict(ok=True, text="") if what == "click" and f.rows[int(element_token.split(":")[1])]["label"] == "Member" else orig2(what, element_token, value, **at)
+    r = Room(f); a = r.go([["Name", "Member"], ["Ada", "no"]])
+    check("a half-ticked box that never changes is not saved as off", r.form.saved == [] and "did not take" in a, (r.form.saved, a))
+    b = object.__new__(bulk.Bulk); b.web = True
+    row_of = lambda state: dict(role="CheckBox", label="Member", el=Fake(GetCurrentPropertyValue=lambda prop: state))
+    check("on a web page toggle state 2 is neither yes nor no", not b.holds(row_of(2), "no") and not b.holds(row_of(2), "yes") and b.holds(row_of(0), "no") and b.holds(row_of(1), "yes"))
+
+
+def tick_guard():
+    """The first press may redraw the form, or remove the checkbox state."""
+    class Changes(Form):
+        def __init__(self, change):
+            self.change, self.hits = change, []
+            super().__init__("Name", "Member")
+            self.kinds["Member"] = "CheckBox"
+            self.now["Member"] = self.start["Member"] = None
+
+        def read(self):
+            super().read()
+            if self.hits:
+                if self.change == "disabled":
+                    self.rows[2]["enabled"] = False
+                elif self.change == "window":
+                    self.at["window_id"] = 8
+                elif self.change == "unreadable":
+                    self.rows[2].pop("selected")
+            return self
+
+        def call(self, what, element_token, value=None, **at):
+            if what == "click" and element_token.endswith(":2"):
+                self.hits.append(at["window_id"])
+                self.now["Member"] = len(self.hits) == 1
+                return dict(ok=True, text="")
+            return super().call(what, element_token, value, **at)
+
+    for change in ("none", "disabled", "window", "unreadable"):
+        form = Changes(change)
+        result = Room(form).go([["Name", "Member"], ["Ada", "no"]])
+        want = ([0, 0], [("Ada", False)]) if change == "none" else ([0], [])
+        check(f"before a second checkbox press: {change}", (form.hits, form.saved) == want and "Error:" not in result,
+              (form.hits, form.saved, result))
+
+    b = object.__new__(bulk.Bulk)
+    b.web = True
+    box = dict(role="CheckBox", id=2, label="Member", hint="membership")
+    for changed in (dict(id=3), dict(label="Renew"), dict(hint="billing")):
+        check(f"another web box is not the one reviewed: {changed}", b.now(box, [dict(box, **changed)]) is None)
 
 
 if __name__ == "__main__":
-    for part in (again, ticking, two_lists, writes, slow, reloads, reloads_again, tables, ticks): print("--", part.__name__); part()
+    for part in (again, ticking, two_lists, writes, slow, reloads, reloads_again, tables, ticks, tick_guard): print("--", part.__name__); part()
     print(f"{good}/{good + bad}"); sys.exit(bool(bad))
