@@ -313,6 +313,10 @@ class Services(Protocol):
     def close(self) -> None: ...
 
 
+class WebLine(str):
+    """In-memory history from a completed web Q&A, eligible for its next follow-up."""
+
+
 @dataclass
 class Outcome:
     status: str                         # done, answer, ask, fail, declined, stopped, unproven, error

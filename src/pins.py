@@ -81,6 +81,13 @@ def of(x):
     return x["kind"], key(x["on"]), x.get("url")
 
 
+def stamp(x):
+    """A damaged entry may still have a usable date for Forget."""
+    at = x.get("at") if isinstance(x, dict) else None
+    if type(at) is int or type(at) is float and math.isfinite(at):
+        return at
+
+
 class Want:
     """How one name, or one error, is found again in a text."""
 
@@ -126,6 +133,7 @@ class Pins:
     def __init__(self, host):
         self.host, self.path, self.lock = host, host.data / "memory" / "pins.json", threading.RLock()
         self.pins, self.off, self.wants, self.n = [], False, {}, 0
+        self.damaged = []                       # never displayed, but an unrelated save must not destroy them
         self.anyway = False                     # he wants them although others can see his screen, until that is over
         self.notes, self.mute, self.armed, self.hooks = [], {}, 0, []
         self.hwnd, self.due, self.again, self.eye, self.last, self.calm, self.checked, self.moved = None, 0.0, 0.0, None, None, 0, 0.0, -9.0
@@ -140,8 +148,15 @@ class Pins:
             if (raw := pc.bytes_of(self.path)) is None:         # tries for a moment: a virus scanner looks at it just when the PC starts
                 return True
             kept = json.loads(raw.decode("utf-8-sig"))
-            good = [x for x in kept["pins"] if isinstance(x, dict) and all(isinstance(x.get(n), str) and x[n].strip() for n in ("on", "note")) and x.get("kind") in KINDS]
-            self.off, self.pins = kept.get("off") is True, [dict({n: x[n] for n in ("kind", "on", "note", "title", "app", "url") if isinstance(x.get(n), str)}, id=i, at=x["at"] if isinstance(x.get("at"), (int, float)) else 0) for i, x in enumerate(good, 1)]
+            if not isinstance(kept["pins"], list):
+                raise ValueError("expected a list of sticky notes")
+            good, damaged = [], []
+            for x in kept["pins"]:
+                if isinstance(x, dict) and all(isinstance(x.get(n), str) and x[n].strip() for n in ("on", "note")) and x.get("kind") in KINDS:
+                    good.append(dict({n: x[n] for n in ("kind", "on", "note", "title", "app", "url") if isinstance(x.get(n), str)}, id=len(good) + 1, at=stamp(x) or 0))
+                else:
+                    damaged.append(x)
+            self.off, self.pins, self.damaged = kept.get("off") is True, good, damaged
         except Trouble:
             return False
         except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
@@ -375,11 +390,15 @@ class Pins:
                     pass
                 except OSError:
                     held.append(recovery.name)
-            if any(x.get("at", 0) >= since for x in self.pins):
+            left = [x for x in self.pins if since and x.get("at", 0) < since]
+            damaged = [x for x in self.damaged if since and (stamp(x) or 0) < since]
+            if len(left) != len(self.pins) or len(damaged) != len(self.damaged):
                 try:
-                    self.keep([x for x in self.pins if x.get("at", 0) < since])
+                    self.keep(left, damaged=damaged)
                 except Trouble:
                     held.append(self.path.name)
+            if any(stamp(x) is None for x in damaged) and self.path.name not in held:
+                held.append(self.path.name)     # cannot promise when the unreadable part was written
         return held
 
     def stop(self):
@@ -392,7 +411,7 @@ class Pins:
             thread.join(3)
 
     # ---- the file, and the panel -------------------------------------------
-    def keep(self, pins, off=None):
+    def keep(self, pins, off=None, *, damaged=None):
         """The list from now on. In the file first: what is not kept is not promised."""
         with self.lock:
             if self.unread:
@@ -401,8 +420,9 @@ class Pins:
                 self.list()
                 raise Trouble("another program was holding your sticky notes, so I had not read them yet. " + ("It still does" if self.unread else "I have them now, say that again"))
             off = self.off if off is None else off
-            pc.keep(self.path, json.dumps(dict(off=off, pins=pins), ensure_ascii=False, indent=1))
-            self.pins, self.off, self.last = pins, off, None
+            damaged = self.damaged if damaged is None else damaged
+            pc.keep(self.path, json.dumps(dict(off=off, pins=pins + damaged), ensure_ascii=False, indent=1))
+            self.pins, self.off, self.last, self.damaged = pins, off, None, damaged
             self.gone([n for n in self.notes if any(x not in pins for x in n.pins)])        # also in the windows behind
             self.begin()
         self.list()
@@ -421,8 +441,10 @@ class Pins:
             hit = [x for x in self.pins if x["id"] == d.get("id")]
             if d.get("do") == "forget" and hit:
                 self.keep([x for x in self.pins if x not in hit])
-            elif d.get("do") == "change" and hit and one(d.get("to")):
-                self.keep([dict(x, note=one(d["to"])) if x in hit else x for x in self.pins])
+            elif d.get("do") == "change" and hit and (text := one(d.get("to"))):
+                # Forget uses the date of the text that is actually on disk.
+                self.keep([dict(x, note=text, at=time.time()) if x in hit and x["note"] != text else x
+                           for x in self.pins])
             elif d.get("do") in ("hide", "show"):
                 self.anyway = d["do"] == "show"
                 self.switch(d["do"] == "hide")

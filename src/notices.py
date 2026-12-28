@@ -67,6 +67,7 @@ ORDER = {x: n for some in ("first second third fourth fifth", "one two three fou
 HERE = re.compile(r"(?i)\b(?:on|in) (?:this|that|the|my) (?:\w+ )?(?:page|screen|site|website|window|tab)\b")        # then he means what is in front of him
 WHICH = r"(?:(?:it|that|that one|this one)|the (first|second|third|fourth|fifth)(?: one)?|(?:number|offer) (one|two|three|four|five|[1-5]))"
 TAKE, LEAVE = re.compile(rf"set up {WHICH}|set {WHICH} up"), re.compile(rf"(?:no to|don't offer|do not offer|never offer) {WHICH}(?: again)?")
+GREETING = re.compile(r"(?:hello|hi|hey|good (?:morning|afternoon|evening))(?: there)?(?:[ ,]+terp(?: ?pilot)?)?[ ,.!]+(?:please )?", re.I)
 
 Ask = collections.namedtuple("Ask", "kind key name")
 
@@ -410,20 +411,24 @@ class Notices:
         """What a yes to it makes: exactly this, and nothing that was counted since."""
         return [o.get(x) for x in ("name", "steps", "request", "at", "on")]
 
+    def spoken_mark(self, o):
+        # A panel refresh can change the time without changing the offer ID.
+        return mark("spoken", [json.dumps(self.promise(o), sort_keys=True)])
+
     def settle(self, o):
         with self.lock:
             marks = [mark("routine", x) for x in runs(o["keys"])] if o["kind"] == "routine" else [o["id"]]
             self.no = [*self.no, *(m for m in marks if m not in self.no)]
             self.save()
 
-    def take(self, id, click=False):
+    def take(self, id, click=False, spoken=None):
         """He said yes to it. From here on it is a habit like any other: habits.py keeps it, shows it, asks before what needs a yes, and removes it."""
         with self.taking:                       # two clicks are one yes
             if not (o := next((o for o in self.offers() if o["id"] == id), None)):
                 if click:
                     return self.show()          # the second click of two
                 raise Trouble("that one is not on offer any more")
-            if self.seen.get(id) != self.promise(o):
+            if self.seen.get(id) != self.promise(o) or spoken is not None and spoken != self.spoken_mark(o):
                 self.show()
                 raise Trouble("that offer has changed since you saw it. Look at it once more")
             past = undo.past(self.host)
@@ -472,6 +477,7 @@ class Notices:
     def quick(self, text, window=None):
         if HERE.search(text):
             return None
+        original = text
         raw, text = " ".join(re.findall(r"[\w']+", text.lower().replace("\u2019", "'"))), reflex.plain(text)
         no = {"no", "nope", "nah"}.intersection(raw.split())           # plain() drops it also after "Hey Terp", and a no must never set it up
         for act, rule in (("list", NOTICED), ("stop", STOP), ("clear", CLEAR), ("start", START)):
@@ -480,11 +486,18 @@ class Notices:
         if self.offered and time.time() - self.told_at < FRESH:
             if no and text.startswith("to ") and "no to " in raw:
                 text = "no " + text
+            # Strip a longer greeting only for an explicit refusal, never to set anything up.
+            if greeting := GREETING.match(original):
+                reply = original[greeting.end():].lower().replace("’", "'").rstrip(" .!")
+                if LEAVE.fullmatch(reply):
+                    text = reply
             for act, rule in (("take", TAKE), ("no", LEAVE)):
                 if m := not (no and act == "take") and rule.fullmatch(text):
                     n = next((ORDER[x] for x in m.groups() if x), len(self.offered) == 1 and 1)         # "it" is only clear when there is one
                     if n and n <= len(self.offered):
-                        return Sure(do="notice", act=act, id=self.offered[n - 1])
+                        step = Sure(do="notice", act=act, id=self.offered[n - 1])
+                        step.heard = self.offered
+                        return step
         return None
 
     def serve(self, step, window=None):
@@ -506,8 +519,11 @@ class Notices:
         if act in ("take", "no"):
             if not (o := next((o for o in offers if o["id"] == step.get("id")), None)):
                 raise Trouble("that one is not on offer any more")
-            return self.take(o["id"]) if act == "take" else self.leave(o)
-        self.told_at, self.offered = time.time(), [o["id"] for o in offers]
+            if getattr(step, "heard", None) is not self.offered or time.time() - self.told_at >= FRESH:
+                raise Trouble("please ask what I noticed again")
+            return self.take(o["id"], spoken=self.spoken[o["id"]]) if act == "take" else self.leave(o)
+        self.spoken = {o["id"]: self.spoken_mark(o) for o in offers}
+        self.told_at, self.offered = time.time(), list(self.spoken)
         self.show(offers)
         if not self.on():
             return "I am not noticing anything. Say start noticing to switch it on."

@@ -20,6 +20,7 @@ import math
 import re
 import time
 
+import tongue
 import when
 import words
 
@@ -336,6 +337,8 @@ FIX = re.compile(r"\bstep ((?:number )?[a-z0-9]+|twenty [a-z]+)((?: (?:oh|no|nop
 
 def meant(said):
     """ "go from step two, no wait, step three" is step three."""
+    if re.fullmatch(rf"{GO} (?:no wait|wait no|i mean) skip it", said):
+        return "skip it"
     m = FIX.search(said)
     return said[:m.start()] + "step " + said[m.end():] if m and (number(m[1]) or m[1] in HEARD) and number(m[3]) else said
 
@@ -359,6 +362,13 @@ def forms(said, s, going=False):
         it = swapped(rf"(?:(?:the|my|that) )?(?:whole )?{re.escape(name)}{tail}", said)
         if " " in name or re.search(r"\b(?:with|of) @", it) or going and re.fullmatch("(?:stop|end|quit|exit|cancel|abort) @", it):          # "restart Discord" is the program, also with a routine of that name
             yield it
+
+
+def tentative(text):
+    """Check before flattening. A quoted or tentative instruction is no order to resume."""
+    if tongue.QUOTATION.search(text) or re.search(r"…|\.{2,}", text):
+        return True
+    return bool(tongue.QUESTION.search(tongue.tidy(text)) and not re.match(r"(?i)^\s*(?:can|could|would|will) you\b", text))
 
 
 def quick(said, run, going=False):

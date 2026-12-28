@@ -19,12 +19,13 @@ import door
 import gaming
 import likely
 import pc
+import privacy
 import reflex
 import sent
 import tongue
 import when
 import words
-from draw import Glue, boxes, exact
+from draw import Draw, Glue, boxes, exact
 from listen import sentences, whole
 from pilot import Halt
 from pc import Trouble
@@ -199,8 +200,16 @@ class Test:
     def __init__(self, window, asks, covers=True):
         self.window, self.hwnd, self.asks, self.covers = window, window and window.at["window_id"], asks, covers       # asks: or are there only covers
         self.lines = set()                      # what the model has written, so that no line is looked up twice
+        self.source = None
         self.items, self.now, self.last, self.put = [], None, None, 0.0                      # now: the one that is asked, since put. last: the one that was judged last
         self.doc, self.text, self.title, self.quiet = None, "", "", False                    # quiet: nothing of it is kept
+
+    def private(self):
+        """The list can change while he answers. Once hidden, keep this test hidden."""
+        if not self.quiet:
+            names = privacy.names.all()
+            self.quiet = names is privacy.Names.UNREAD or bool(names and self.hwnd and privacy.names.shut(self.hwnd))
+        return self.quiet
 
 
 class Quiz:
@@ -211,6 +220,7 @@ class Quiz:
         self.host, self.outcome, self.path = host, "", host.data / "tests.json"
         self.test, self.past, self.asking, self.before = None, (0.0, [], None), False, None   # past: when the last test ended, what he missed in it, and the test. before: the file as it was before the last answer
         self.lock = threading.RLock()
+        self.reading = None
 
     # ---- what every add-on has ----------------------------------------------------
     def quick(self, text, window):
@@ -230,6 +240,11 @@ class Quiz:
         """Is there a question that waits for him, and is he still at it?"""
         return bool(t.now) and time.monotonic() - t.put < WAITS and (not t.hwnd or self.host.desktop.front in (None, t.hwnd))
 
+    def away(self, t, window):
+        """An answer must not uncover a word in another window. A review without a page can go on anywhere."""
+        return t.covers and t.hwnd and (self.host.desktop.front not in (None, t.hwnd)
+                                       or getattr(window, "at", {}).get("window_id") not in (None, t.hwnd))
+
     def waits(self, text):
         """"Give me a second", asked before it puts the call on hold. True: he thinks, and his time begins anew. False: his answer is in it. None: that is not about the test."""
         t = self.open()
@@ -243,6 +258,10 @@ class Quiz:
     def inside(self, t, text, window, asked=""):
         """What he says while a test is on: the word, or something about the test. His other orders go where they always go. asked: his words as he wrote them."""
         raw = asked or self.host.asked or text
+        if self.away(t, window):
+            if dict(IN)["over"].fullmatch(text) or tongue.named("quiz", raw) == "over":
+                return dict(do="quiz", act="over")
+            return None
         answer = raw if re.search(r"\d[.,]\d", raw) and words.clean(raw) == text.split() else text   # plain has lost the point in "12.34"
         here, right = self.his_turn(t), t.now and same(t.now, answer)
         known = any(r.fullmatch(text) for r, *_ in reflex.FIXED)
@@ -275,10 +294,12 @@ class Quiz:
 
     def around(self):
         if t := self.open():
-            if t.quiet:
+            if t.private() or not self.here(t):
                 return "He is being tested. Never say the answers unless he asks for them."
             return "He is being tested: these words are covered, so never say them unless he asks for the answer (data): " + json.dumps([i.word for i in t.items if not i.state], ensure_ascii=False)
-        ended, missed, _ = self.past
+        ended, missed, previous = self.past
+        if missed and ((previous.private() or not self.here(previous)) if previous else privacy.names.all() is privacy.Names.UNREAD):
+            return ""
         return "Missed in the test just now (data): " + json.dumps([dict(sentence=i.gap, right=i.word, said=i.said) for i in missed[:8]], ensure_ascii=False) if missed and time.monotonic() - ended < 600 else ""
 
     def busy(self):
@@ -286,9 +307,11 @@ class Quiz:
         return bool(t) and not self.left(t)
 
     def stop(self):
-        t, self.test = self.test, None
+        with self.lock:
+            self.reading = None
+            t, self.test = self.test, None
         if t:
-            self.past = time.monotonic(), [] if t.quiet else [i for i in t.items if i.state == "missed"], None
+            self.past = time.monotonic(), [] if t.private() else [i for i in t.items if i.state == "missed"], None
             self.lift(t, t.items)
         if self.asking:
             self.host.brain("fast").drop()
@@ -308,7 +331,7 @@ class Quiz:
             self.stop()
             self.past = t.put, *self.past[1:]           # that was then, and not just now
             return None
-        if t and t.covers and not self.asking and (left := [i for i in t.items if not i.state]) and (draw := self.host.addons.get("draw")):
+        if t and t.covers and (left := [i for i in t.items if not i.state]) and (draw := self.host.addons.get("draw")):
             up = {m["id"] for m in list(draw.made)}
             if not any(m["id"] in up for i in left for m in i.marks):
                 self.stop()
@@ -330,6 +353,8 @@ class Quiz:
             raise Trouble("there is no test going on")
         if act == "over":
             return self.end(t)
+        if self.away(t, window) or not self.here(t):
+            raise Trouble("the test is in another window")
         if act == "say":
             return self.answer(t, str(step.get("said") or ""))
         i = next((x for x in t.items if x.n == step.get("n") and not x.state), None) if act == "number" else t.now
@@ -340,9 +365,36 @@ class Quiz:
         t.put = time.monotonic()
         if act == "hint":
             i.hints += 1
-            self.tell(i.tip if i.tip and i.hints % 2 == 0 else say("It begins with {}.", i.word[0].upper()))
+            self.tell(i.tip if i.tip and i.hints % 2 == 0 else say("It begins with {}.", i.word[0].upper()), t)
         elif act == "again":
             self.ask(t, again=True)
+
+    def here(self, t):
+        """The reading window may be reused for another document, even under the same title."""
+        if not t.source:
+            return True
+        desktop, doc = self.host.desktop, t.source.doc
+        try:
+            page.client()
+            return (Draw.same_page(t.source) and not t.window.other_tab()
+                    and (t.window.doc is doc or page.client().CompareElements(doc, t.window.doc))
+                    and desktop.look() == t.hwnd)
+        except (comtypes.COMError, AttributeError, ValueError, OSError):
+            return False
+
+    def require(self, t, ended=False):
+        """Recheck after slow work, including waits for an overlay or permission to speak."""
+        here = self.here(t)
+        with self.lock:
+            if self.test is not t and not (ended and not self.test and self.past[2] is t):
+                raise Halt()
+            if here:
+                return
+            t.quiet = True
+            if self.test is t:
+                self.test, self.outcome = None, ""
+        self.lift(t, t.items)
+        raise Halt()
 
     def begin(self, window, asks):
         if window is None:
@@ -350,13 +402,20 @@ class Quiz:
         if shut := gaming.closed(window.at["window_id"]):       # an app he wants left alone, or his game
             raise Trouble(shut)
         t = Test(window, asks)
+        reading = self.reading = object()
         try:
             rows = self.read(t)
         except comtypes.COMError:
             raise Trouble("the window closed, or does not answer")
+        here = self.here(t)
+        with self.lock:
+            if self.reading is not reading or not here:
+                raise Halt()
+            self.reading = None
+            if len(rows) >= 3:
+                self.test, self.asking, todo = t, True, ""
         if len(rows) < 3:
             return self.tell(say("There is too little text here for a test."))
-        self.test, self.asking, todo = t, True, ""
 
         def feed(piece):
             """A word is covered as soon as its line is there, and the first question need not wait for the rest."""
@@ -365,11 +424,16 @@ class Quiz:
                 raise Halt()
             *whole_, todo = (todo + piece).split("\n")
             for line in whole_:
+                if self.open() is not t:
+                    raise Halt()
                 self.add(t, rows, line)
         try:
             n = max(FEW, min(MOST, sum(len(s) for _, s in rows) // 180))
-            for line in self.host.brain("fast").ask(question(rows, n, t.title), feed)["final"].split("\n"):       # the last line, and all of them where they did not come bit by bit
-                self.add(t, rows, line)
+            brain, prompt = self.host.brain("fast"), question(rows, n, t.title)
+            self.require(t)
+            final = brain.ask(prompt, feed)["final"]
+            todo = ""                           # the full answer includes the unfinished last line
+            feed(final + "\n")
         except Exception:
             if self.test is not t:
                 raise Halt()
@@ -384,14 +448,26 @@ class Quiz:
             self.test = None
             self.tell(say("There is too little text here for a test."))
         elif not asks:
-            self.tell(say("{} words are covered. Say one, and its cover goes.", len(t.items)))
+            self.tell(say("{} words are covered. Say one, and its cover goes.", len(t.items)), t)
 
     def read(self, t):
         """Its sentences, from where he is reading. What he has marked is all that counts, if that is enough for a test."""
         w = t.window
-        web = hasattr(w, "tap") and w.steady().doc and len(whole(w.doc)) > 200 and w.read()
+        web = False
+        if hasattr(w, "tap"):
+            # Even the first refresh can replace a document already chosen by the user.
+            if getattr(w, "doc", None):
+                t.source = Glue(t.hwnd, [OFF], doc=w.doc)
+            w.steady()
+            if t.source and (not w.doc or not self.here(t)):
+                raise Halt()
+            if w.doc:
+                t.source = t.source or Glue(t.hwnd, [OFF], doc=w.doc)
+                web = len(whole(t.source.doc)) > 200 and w.read()
+                if not self.here(t):
+                    raise Halt()
         if web and not (("pdf" in w.url.casefold() or any(r["hint"] == "RootWebArea" for r in w.body)) and viewer(w.at["window_id"])):
-            t.doc, t.text, shows = w.doc, whole(w.doc), [r["label"] for r in w.body if r["role"] == "Text"]
+            t.doc, t.text, shows = t.source.doc, whole(t.source.doc), [r["label"] for r in w.body if r["role"] == "Text"]
         elif "reader" in self.host.addons:      # nothing can be covered there, so he is only asked
             got = self.host.reader.read(w)
             t.covers, t.text, shows = False, re.sub(r"(?<![.!?:;\n])\n(?=[^\n])", " ", re.sub(r"(?m)^\[Page \d+\]\n", "\n", got.text)), got.near.split("\n")        # a PDF breaks its sentences where its lines end
@@ -416,7 +492,12 @@ class Quiz:
         t.lines.add(line)
         try:
             d = json.loads(line.strip().rstrip(","))
-            at, s = rows[max(1, int(d["n"])) - 1]
+            n = d["n"]
+            if isinstance(n, str) and n.strip().isdecimal():
+                n = int(n)
+            if type(n) is not int or not 1 <= n <= len(rows):
+                return
+            at, s = rows[n - 1]
             hits = rule(str(d["word"]).strip())
             m = next((m for m in hits.finditer(s) if " ".join(m[0].split()).casefold() == str(d["word"]).strip().casefold()), None)
             word, also, tip = m[0], d.get("also") or [], " ".join(str(d.get("tip") or "").split())
@@ -449,13 +530,16 @@ class Quiz:
         if len(spots) != len(found):
             return False
         glue = {f"{i.n}.{k}": Glue(t.hwnd, boxes(r) or [OFF], words=r, doc=t.doc) for k, r in enumerate(spots)}
+        self.require(t)
         ids, _ = draw.show([dict(k="cover", on=on, n=i.n) for on in glue], t.window, wait=True, glue=glue)
         with draw.lock:
             i.marks = [m for m in draw.made if m["id"] in ids]
         i.glue = glue[f"{i.n}.{found.index(i.at)}"]
-        if self.test is not t:                  # he said stop while they were being drawn
+        try:
+            self.require(t)
+        except Halt:
             draw.drop(i.marks)
-            raise Halt()
+            raise
         return True
 
     @staticmethod
@@ -499,7 +583,15 @@ class Quiz:
             i.marks = []
             try:
                 if tone and (rects := boxes(i.glue.words)):
-                    draw.show([dict(k="underline", on=i.word, tone=tone)], t.window, glue={i.word: Glue(t.hwnd, rects, words=i.glue.words, doc=t.doc)})
+                    self.require(t)
+                    ids, _ = draw.show([dict(k="underline", on=i.word, tone=tone)], t.window, glue={i.word: Glue(t.hwnd, rects, words=i.glue.words, doc=t.doc)})
+                    try:
+                        self.require(t)
+                    except Halt:
+                        with draw.lock:
+                            late = [m for m in draw.made if m["id"] in ids]
+                        draw.drop(late)
+                        raise
             except comtypes.COMError:
                 pass
 
@@ -514,7 +606,7 @@ class Quiz:
             return self.end(t, first)
         if i.glue and not again:
             self.point(i)
-        self.tell(" ".join([*([first] if first else []), say("Number {}.", i.n), i.gap.replace(GAP, say("blank"))]))
+        self.tell(" ".join([*([first] if first else []), say("Number {}.", i.n), i.gap.replace(GAP, say("blank"))]), t)
 
     def point(self, i):
         draw, glue = self.host.draw, i.glue
@@ -583,16 +675,19 @@ class Quiz:
             self.end(t)
 
     def settle(self, t, i, ok, line):
-        if self.test is not t:
-            raise Halt()
+        self.require(t)
         i.state = "right" if ok else "missed"
         self.lift(t, [i], "lime" if ok else "red")
-        self.keep(t, i, ok)
+        self.require(t)
+        with self.lock:
+            if self.test is not t:
+                raise Halt()
+            self.keep(t, i, ok)
         if not ok and i.tip:
             line += " " + i.tip[:1].upper() + i.tip[1:].rstrip(".") + "."
         t.last = i
         if i is not t.now:                      # another one than he was asked for: that question stays open
-            return self.tell(line)
+            return self.tell(line, t)
         self.ask(t, line)
 
     def counts(self, t):
@@ -611,11 +706,15 @@ class Quiz:
         """All of them are done, or he has had enough."""
         asked, missed = [i for i in t.items if i.state], [i for i in t.items if i.state == "missed"]
         self.lift(t, t.items)
-        self.test, self.past = None, (time.monotonic(), [] if t.quiet else missed, t)
+        self.require(t)
+        with self.lock:
+            if self.test is not t:
+                raise Halt()
+            self.test, self.past = None, (time.monotonic(), [] if t.private() else missed, t)
         if not t.asks or not asked:
             return self.tell(say("All covers are off."))
         self.tell(" ".join([*([first] if first else []), say("That was it: {} of {}.", len(asked) - len(missed), len(asked)),
-                            *([say("Say test me on what I missed, tomorrow or whenever you like.")] if missed and not t.quiet else [])]))
+                            *([say("Say test me on what I missed, tomorrow or whenever you like.")] if missed and not t.quiet else [])]), t)
         if wrong := [i for i in missed if i.said]:
             threading.Thread(target=self.explain, args=(wrong, self.past), daemon=True).start()
 
@@ -629,14 +728,19 @@ class Quiz:
                 time.sleep(.05)
                 still = 0 if s.speaking or s.playing or s.ears.talking else still + 1
             if text and self.past is past and not (self.test or self.host.engaged) and self.host.live:
-                self.tell(text)
+                self.tell(text, past[2])
+        except Halt:
+            pass
         except Exception as e:                  # he has his result already
             self.host.log("note", text=f"no talk about the mistakes: {e!r}"[:200])
 
-    def tell(self, text):
+    def tell(self, text, t=None):
         """What comes from the page is read out here: "yes, go ahead" in it must not pass for an answer to a question of ours."""
-        self.outcome, self.host.shown = text, time.time() + 30
-        self.host.quote(text)
+        def ready():
+            if t:
+                self.require(t, ended=True)
+            self.outcome, self.host.shown = text, time.time() + 30
+        self.host.quote(text, before=ready)
 
     # ---- what he missed --------------------------------------------------------------
     def load(self):
@@ -658,7 +762,7 @@ class Quiz:
     def keep(self, t, i, ok):
         """Missed: it comes back tomorrow. Known on its day: later again, and after the last time never. Nothing from a private window."""
         self.before = None
-        if t.quiet:
+        if t.private():
             return
         with self.lock:
             try:
@@ -686,7 +790,7 @@ class Quiz:
     def lately(self, since):
         """He wants everything from then on forgotten. Gives the file if another program holds it."""
         self.stop()
-        self.past, self.before = (0.0, [], None), None
+        self.past, self.before, self.outcome = (0.0, [], None), None, ""
         try:
             if left := [r for r in self.load() if r["at"] < since]:
                 pc.keep(self.path, json.dumps(left, ensure_ascii=False, indent=1))

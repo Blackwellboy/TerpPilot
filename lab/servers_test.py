@@ -118,6 +118,19 @@ def says(r, *what): return isinstance(r, Exception) and all(w in str(r) for w in
 
 
 def calls_():
+    LOG.write_text("")
+    scoped = Rig(notes="notes", said="look for milk in my notes", yes=True)
+    try:
+        scoped.do("search_notes", dict(query="milk"))
+        scoped.yes = False
+        try:
+            scoped.s.serve(dict(do="tool", name="search_notes", args=dict(query="milk"), _local_lookup=True), None)
+        except pilot.No:
+            pass
+        check("a local search asks again despite an active read grant",
+              len(scoped.asked) == 2 and "local search" in scoped.asked[-1][2] and len(calls()) == 1)
+    finally:
+        scoped.s.close()
     LOG.write_text(""); r = Rig(notes="notes", web="web", said="look for milk in my notes")
     a, b = r.do("search_notes", dict(query="milk")), r.do("delete_all"); check("he says no to reading and to deleting: the server never hears of it", isinstance(a, pilot.No) and isinstance(b, pilot.No) and len(r.asked) == 2 and not calls(), (a, b, r.asked, calls()))
     check("a tool that calls itself harmless asks as what it is", r.asked[1][0] == 'Use "delete_all" in notes' and "deleted" in r.asked[1][2], r.asked[1]); check("two servers with a tool of one name: it has to say which", says(r.do("get_note", dict(id="1")), "notes and web both") and len(r.asked) == 2)

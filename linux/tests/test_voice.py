@@ -126,7 +126,7 @@ def _while_working(language, own, *phrases, barge=False):
     """Drive the microphone and active-job callbacks without audio devices or a planner."""
     from terp.app import Assistant
     events = []
-    job = SimpleNamespace(open=True, muted=False, began=0, busy=True, parts=SimpleNamespace(pilot=None),
+    job = SimpleNamespace(open=True, muted=False, began=0, busy=True, _opening=None, parts=SimpleNamespace(pilot=None),
                           phase="working", watches=[], _voice=lambda *_: None, _stop=lambda: events.append("stop"),
                           _commit=events.append)
 
@@ -198,6 +198,18 @@ def test_a_noisy_room_is_nobody(monkeypatch):
         played.append((now[0], .1))
         assert not moment(fan() + (.02 if i > 5 else 0))
     assert any([moment(.12) for _ in range(6)])                 # and this is somebody
+
+
+def test_speaking_state_returns_after_a_false_interruption():
+    t = talk.Talk(dict(ears="off", echo="off"))
+    held = []
+    t.live, t.tongue = True, SimpleNamespace(speaking=True, speaker=SimpleNamespace(played=[]), pause=held.append)
+    t.echo.alike = lambda played: 0.0
+    t._begins()
+    assert t.paused and t.shown != "speaking"
+    t.held_at -= 2
+    t._over_it()
+    assert held == [True, False] and t.shown == "speaking"
 
 
 def test_fooled_twice_it_talks_on():
@@ -340,6 +352,25 @@ def test_sound_check_preserves_silent_channels_and_exact_undo(sound_server):
     sound_server.denied = False
     source.back()
     assert sound_server.raw == [65367, 0] and not source.changed
+
+
+@pytest.mark.parametrize("readback", ["manual", "unreadable", "partial"])
+def test_sound_check_undo_distinguishes_a_new_level_from_a_failed_read(sound_server, monkeypatch, readback):
+    sound_server.now = ["95%", "95%"]
+    source = check.Source()
+    source.set(55)
+    sound_server.now = ["95%", "95%"]
+    if readback == "unreadable":
+        sound_server.fixed = True
+    elif readback == "partial":
+        monkeypatch.setattr(check, "_volumes", lambda kind, name: (sound_server.raw[0],))
+    with pytest.raises(core.Down) as failure:
+        source.back()
+    if readback == "manual":
+        assert str(failure.value) == "The microphone level changed, so I left it alone."
+    else:
+        assert "couldn't check" in str(failure.value)
+    assert sound_server.now == ["95%", "95%"] and len(sound_server.set) == 1
 
 
 @pytest.mark.parametrize("change", ["user", "replacement", "denied"])
@@ -647,6 +678,8 @@ def test_waits_when_it_trails_off(hearing):
 
 @pytest.mark.parametrize("lead,complete", [("Can you?", "Can you open Notes?"), ("I want you.", "I want you to open Notes."), ("How about?", "How about opening Notes?"),
                                            ("Are you able to find?", "Are you able to find a GPU?"),
+                                           ("Remind me at five.", "Remind me at five to open Notes."),
+                                           ("Remind me in ten minutes.", "Remind me in ten minutes to call Ada."),
                                            ("Play a song by.", "Play a song by Adele."), ("Remind me tomorrow.", "Remind me tomorrow to call Ada.")])
 def test_continues_after_a_pause(hearing, lead, complete):
     e, got = hearing(lambda s: lead if s < 2 else complete)
@@ -655,10 +688,12 @@ def test_continues_after_a_pause(hearing, lead, complete):
     assert until(lambda: [x for x in got if x[1]]) == [(complete, True)]
 
 
-def test_thinking_pauses_make_four_transcripts_but_one_request(hearing):
+@pytest.mark.parametrize("tail", [("12 gig GPU instead of just doing a basic", "search?"),
+                                  ("12 gig GPU instead of just doing a", "basic search?")])
+def test_thinking_pauses_make_four_transcripts_but_one_request(hearing, tail):
     from terp.app import Assistant
 
-    parts = ("Are you able to find", "A specific", "12 gig GPU instead of just doing a basic", "search?")
+    parts = ("Are you able to find", "A specific", *tail)
     requests = []
     a = Assistant(SimpleNamespace(settings={}, pilot=None, services=None, voice=None, routine=lambda t: None))
     a.open, a.phase, a._request = True, "listening", requests.append
@@ -993,6 +1028,9 @@ def test_shortcut_through_capture_and_dispatch(monkeypatch, after_install, mode)
     monkeypatch.setattr(ears, "Local", Local)
     now = time.monotonic() + 1
     monkeypatch.setattr(application, "time", SimpleNamespace(monotonic=lambda: now, time=lambda: now))
+    # A held phrase begins at Ears.hold(), before any frames. Date that
+    # event on the same simulated clock as the key and the audio.
+    monkeypatch.setattr(ears, "time", application.time)
 
     def play(seconds, loud):
         nonlocal now
@@ -1268,6 +1306,213 @@ def test_only_the_current_microphone_can_interrupt_a_reply(monkeypatch):
         assert not voice.current_reply(first + .2)
     finally:
         voice.close()
+
+
+def _inert_talk(monkeypatch):
+    """Run Talk's real capture initialization without starting audio workers."""
+    with monkeypatch.context() as quiet:
+        quiet.setattr(talk, "threading", SimpleNamespace(
+            RLock=threading.RLock, Lock=threading.Lock, Thread=lambda **_: SimpleNamespace(start=lambda: None)))
+        quiet.setattr(talk.Talk, "_new_tongue", lambda self: None)
+        voice = talk.Talk({"ears": "local"})
+    voice.warm = lambda: None
+    voice.tongue = SimpleNamespace(speaking=False, waiting=False, recent=lambda _: "", hush=lambda: (None, ""))
+    return voice
+
+
+def _capture_call(monkeypatch, clock, ready=True):
+    """Queue the real Talk callbacks. Only the desktop, model and microphone are absent."""
+    from fake import FakeBrain, FakeDesktop, FakeScreen, FakeServices, row
+    from terp import app as application
+    from terp.pilot import Pilot
+
+    monkeypatch.setattr(application, "time", clock)
+    monkeypatch.setattr(talk, "time", clock)
+    monkeypatch.setattr(ears.Ears, "warm", lambda self: None)
+    voice = _inert_talk(monkeypatch)
+    screen = FakeScreen([row(1, "button", "Plus")], app="Home")
+    desk = FakeDesktop(screen, calculator=FakeScreen([], key=2, app="Calculator"))
+    brain = FakeBrain()
+    pilot = Pilot(desk, FakeServices(), lambda: brain, lambda web: brain)
+    pilot._settle = lambda: None
+    app = application.Assistant(SimpleNamespace(
+        settings={"ready": ready}, tests=False, voice=voice, services=None,
+        pilot=pilot, desktop=desk, wait_pilot=lambda _: pilot, routine=lambda _: None,
+        shut=lambda _: False, later=lambda *_: None, remember=lambda *_: None, hush=lambda: None,
+        brains=SimpleNamespace(warm=lambda: None), deaf=lambda: ""))
+    voice.tell = {"captured": app.captured, "state": app.voice_is}
+    voice._send = lambda event, *args: voice.tell.get(event) and voice.tell[event](*args)
+
+    def drain():
+        for _ in range(40):
+            if not app.job and app._line.empty():
+                break
+            fn, args, kwargs = app._line.get(timeout=2)
+            fn(*args, **kwargs)
+        assert not app.job and app._line.empty()
+
+    def say(at, text="Open Calculator", final=True):
+        voice.ears.began = at
+        voice.ears.heard(text, final)
+
+    app._shows.append(lambda _: None)
+    return app, voice, desk, screen, brain, drain, say
+
+
+@pytest.mark.parametrize("change", [
+    "closed", "setup", "before", "between", "hangup", "stop", "manual mute",
+    "retrying", "recovered", "muted", "preview", "pending launch", "pending suffix",
+    "held final", "held mute", "delay", "cold hold", "stop during retry",
+])
+def test_capture_must_belong_to_this_call(monkeypatch, change):
+    from fake import FakeScreen
+    now = 100.
+    clock = SimpleNamespace(monotonic=lambda: now, time=lambda: now + 1000)
+    app, voice, desk, screen, brain, drain, say = _capture_call(monkeypatch, clock, change != "setup")
+    if change != "closed":
+        app.talk()
+        drain()
+    now = 101.
+    if change in ("between", "hangup"):
+        app.hang_up()
+        drain()
+        now = 102.
+        app.talk()
+        drain()
+    if change == "stop":
+        app.stop()
+    if change == "manual mute":
+        app._mute(True)
+        app._mute(False)
+    if change.startswith("pending"):
+        app._installed = {"calculator", "calculator plus"}
+        desk.apps.add("calculator plus")
+        desk.others["calculator plus"] = FakeScreen([], key=3, app="Calculator Plus")
+    if change == "cold hold":
+        voice.capture_done = True  # model finishes a valid hold after the mic closes
+    if change == "stop during retry":
+        app.watches = [SimpleNamespace(repeat=True)]
+    now = 104.
+    onset = {"before": 99.9, "between": 101.2}.get(change, 100.8)
+    if change.startswith("held"):
+        app._captured("Scroll down", False, onset)
+        app._captured("Open Calculator", True, onset)
+        assert app.held_final
+    elif change == "preview":
+        say(onset, "Scroll down", False)
+    else:
+        say(onset, "Stop." if change == "stop during retry" else "Open Calculator")
+    if change.startswith("pending"):
+        drain()
+        assert app._opening and not desk.did
+    if change == "held mute":
+        app._mute(True)
+        app._mute(False)
+    if change in ("retrying", "recovered", "muted", "preview", "pending launch", "pending suffix",
+                  "held final", "stop during retry"):
+        voice._trouble("muted" if change in ("muted", "recovered") else "retrying", "")
+        if change != "muted":
+            voice._trouble("", "")
+    if change == "pending suffix":
+        now += .4
+        say(now, "Plus")
+    if change in ("delay", "cold hold"):
+        now += 31
+    drain()
+    if change.startswith("pending"):
+        now += 1
+        app._tick()
+        drain()
+    assert not app.watches and not brain.asked and not screen.pressed
+    if change == "preview":
+        assert not screen.did
+    if change in ("delay", "cold hold"):
+        assert desk.did == ["open calculator"]
+    else:
+        assert not desk.did
+    if change in ("retrying", "recovered", "between", "stop", "manual mute"):
+        now += 1
+        say(now)
+        drain()
+        assert desk.did == ["open calculator"]
+
+
+@pytest.mark.parametrize("change", [
+    "first", "first delayed", "same stop", "same hangup", "retry", "recognizer", "replacement",
+])
+def test_first_capture_in_the_same_clock_tick(monkeypatch, change):
+    now = 100.
+    clock = SimpleNamespace(monotonic=lambda: now, time=lambda: now + 1000)
+    app, voice, desk, screen, brain, drain, say = _capture_call(monkeypatch, clock)
+    app.talk()
+    drain()
+    if change == "first delayed":
+        app._installed = {"calculator", "calculator plus"}
+    elif change == "same stop":
+        app.stop()
+    elif change == "same hangup":
+        app.hang_up()
+        app.talk()
+    drain()
+    assert voice.capture_cutoff == now and not voice.current_reply(now)
+    say(now)
+    if change == "retry":
+        voice._trouble("retrying", "")
+        voice._trouble("", "")
+    elif change == "recognizer":
+        voice.change(ears_model="alternate")
+    elif change == "replacement":
+        app.parts.voice = _inert_talk(monkeypatch)
+    drain()
+    if change == "first delayed":
+        assert app._opening and not desk.did
+        now += 1.
+        app._tick()
+        drain()
+    assert desk.did == (["open calculator"] if change.startswith("first") else [])
+    assert not brain.asked
+    if change in ("retry", "recognizer"):
+        assert not voice.current_reply(now)
+        now += .1
+        say(now)
+        drain()
+        assert desk.did == ["open calculator"]
+
+
+@pytest.mark.parametrize("lead,tail,retry,opens", [
+    ("Open", "Calculator", False, True),
+    ("Open", "Calculator", True, False),
+    ("Open", "Open Calculator", True, True),
+    ("Remind me tomorrow", "Open Calculator", True, False),
+    ("Type", "Open Calculator", True, False),
+])
+def test_a_continuation_cannot_cross_recovery(monkeypatch, lead, tail, retry, opens):
+    now = 100.
+    clock = SimpleNamespace(monotonic=lambda: now, time=lambda: now + 1000)
+    app, voice, desk, screen, brain, drain, say = _capture_call(monkeypatch, clock)
+    app.talk()
+    drain()
+    now += 1.
+    say(now - .1, lead)
+    drain()
+    assert app.begun and not desk.did
+    if retry:
+        now += .05
+        voice._trouble("retrying", "")
+        voice._trouble("", "")
+        drain()
+    now += .3
+    say(now, tail, False)
+    drain()
+    assert not desk.did and not screen.did and not brain.asked
+    say(now, tail)
+    drain()
+    assert not app.begun and not screen.did and not brain.asked
+    assert desk.did == (["open calculator"] if opens else [])
+    now += 1.
+    say(now)
+    drain()
+    assert len(desk.did) == 1 + int(opens)
 
 
 def test_stop_discards_queued_speech_but_keeps_listening(monkeypatch, after_install):

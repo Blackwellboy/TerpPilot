@@ -32,6 +32,7 @@ public final class Helpers: @unchecked Sendable {
         private let lock = NSLock()
         private var brains: [Brain] = [], over = false
         var clock: Task<Void, Never>?
+        var finishing = false       // protected by the owning Helpers lock
         func take(_ b: Brain) throws { if lock.withLock({ if !over { brains.append(b) }; return over }) { b.close(); throw Halt() } }
         func end() { let all = lock.withLock { over = true; defer { brains = [] }; return brains }; clock?.cancel(); all.forEach { $0.close() } }
     }
@@ -41,6 +42,15 @@ public final class Helpers: @unchecked Sendable {
     public var changed: @Sendable ([Helper]) -> Void = { _ in }
     /// One has come to its end by itself. The words are for saying.
     public var finished: @Sendable (String) -> Void = { _ in }
+    /// A queued announcement belongs to this completion, even if the same helper is restarted.
+    public struct Completion: Sendable {
+        fileprivate let id: UUID, ended: Date
+        public let words: String
+    }
+    public var completed: @Sendable (Completion) -> Void = { _ in }
+    public func isCurrent(_ completion: Completion) -> Bool {
+        lock.withLock { list.contains { $0.id == completion.id && $0.ended == completion.ended && ($0.state == .done || $0.state == .failed) } }
+    }
 
     /// `make`: a new brain, for an assistant the user named ("claude", "chatgpt", "gemini") or for nobody in particular, and whether it may search the web. `patience`: seconds until one is given up.
     public init(store: Store, patience: Double = 600, make: @escaping @Sendable (String?, Bool) async throws -> Mind) {
@@ -53,8 +63,11 @@ public final class Helpers: @unchecked Sendable {
     // MARK: working
 
     /// Changes one, keeps it, and starts whoever has a place now.
-    private func change<T>(_ f: (inout [Helper]) -> T) -> T {
-        let (out, now, begun) = lock.withLock { () -> (T, [Helper], [(Helper, Run)]) in
+    @discardableResult
+    private func change<T>(when current: () -> Bool = { true }, _ f: (inout [Helper]) -> T) -> T? {
+        guard let (out, now, begun) = lock.withLock({ () -> (T, [Helper], [(Helper, Run)])? in
+            // A discarded completion must not even save the old list after close.
+            guard current() else { return nil }
             let out = f(&list)
             var busy = list.filter { $0.state == .working }.reduce(0) { $0 + $1.weight }, begun: [(Helper, Run)] = []
             for i in list.indices.reversed() where list[i].state == .waiting {          // the one that waited longest
@@ -65,7 +78,7 @@ public final class Helpers: @unchecked Sendable {
             while list.count > Self.kept, let old = list.lastIndex(where: { !$0.active }) { windows[list[old].id] = nil; list.remove(at: old) }
             store.save("helpers", list)
             return (out, list, begun)
-        }
+        }) else { return nil }
         for (h, r) in begun { go(h, r) }
         changed(now)
         return out
@@ -89,14 +102,25 @@ public final class Helpers: @unchecked Sendable {
     }
     /// Only the run that is still meant counts. One that was stopped or begun anew may still answer, and nobody listens.
     private func end(_ id: UUID, _ run: Run, _ f: (inout Helper) -> Void) {
-        guard lock.withLock({ if runs[id] === run { runs[id] = nil; return true }; return false }) else { return run.end() }
+        guard lock.withLock({
+            guard runs[id] === run, !run.finishing else { return false }
+            run.finishing = true
+            return true
+        }) else { return run.end() }
+        // Closing the provider can take time. Stop, Forget or a revision may win meanwhile.
         run.end()
-        let h = change { all -> Helper? in
-            guard let i = all.firstIndex(where: { $0.id == id }) else { return nil }
+        var result: Helper?
+        change(when: { runs[id] === run }) { all in
+            runs[id] = nil
+            guard let i = all.firstIndex(where: { $0.id == id }) else { return }
             f(&all[i]); all[i].ended = Date()
-            return all[i]
+            result = all[i]
         }
-        if let h { finished(h.state == .done ? "The \(h.title) is ready." : "The \(h.title) did not work. \(h.trouble)") }
+        if let h = result, let ended = h.ended {
+            let words = h.state == .done ? "The \(h.title) is ready." : "The \(h.title) did not work. \(h.trouble)"
+            completed(Completion(id: id, ended: ended, words: words))
+            finished(words)
+        }
     }
 
     /// With a window goes no web: a page it finds could talk it into searching for what stands in the window, and a search is seen by others.
@@ -173,7 +197,11 @@ public final class Helpers: @unchecked Sendable {
     public struct Reply: Equatable, Sendable {
         public enum Deed: Equatable, Sendable { case none, read, copy, save, show }
         public var say: String, deed = Deed.none, helper: Helper?
-        init(_ say: String, _ deed: Deed = .none, _ helper: Helper? = nil) { self.say = say; self.deed = deed; self.helper = helper }
+        /// Reading or copying a previous answer carries a helper too, but starts no work.
+        public let startedHelper: UUID?
+        init(_ say: String, _ deed: Deed = .none, _ helper: Helper? = nil, started: UUID? = nil) {
+            self.say = say; self.deed = deed; self.helper = helper; startedHelper = started
+        }
     }
 
     public func asked(_ text: String) -> Order? { Self.asked(text, all) }
@@ -192,24 +220,24 @@ public final class Helpers: @unchecked Sendable {
                 if let window { windows[h.id] = window }
                 all.insert(h, at: 0); return true
             }
-            guard ok else { return Reply("There are too many waiting already. Stop one first.") }
+            guard ok == true else { return Reply("There are too many waiting already. Stop one first.") }
             let waits = known(h.id)?.state == .waiting
             var s = who.count > 1 ? "I'm asking " + Self.and(who.map { Self.names[$0] ?? $0 }) : "A helper is on it"
             s += waits ? ", as soon as another one is done." : ". I'll tell you when it's ready."
-            if who.isEmpty, !searches { s += " The brain you chose can't search the web, so it answers from what it knows." }
-            else if window != nil { s += " So that nothing in your window gets out, it does not search the web." }
-            return Reply(s, .none, h)
+            if window != nil { s += " The selected helpers get the window text with web search off." }
+            else if who.isEmpty, !searches { s += " The brain you chose can't search the web, so it answers from what it knows." }
+            return Reply(s, .none, h, started: h.id)
         case .tell(let id, let note):
             guard let h = known(id) else { return gone }
             if h.saw, lock.withLock({ windows[id] }) == nil { return Reply(Self.unseen) }
-            restart(id) { $0.notes = Array(($0.notes + [note]).suffix(8)) }
-            return Reply(h.active ? "Okay, the \(h.title) starts again with that." : "Okay, I'll have the \(h.title) written anew with that.")
+            guard restart(id, { $0.notes = Array(($0.notes + [note]).suffix(8)) }) else { return gone }
+            return Reply(h.active ? "Okay, the \(h.title) starts again with that." : "Okay, I'll have the \(h.title) written anew with that.", started: id)
         case .again(let id):
             guard let h = known(id) else { return gone }
             if h.active { return Reply("The \(h.title) is still being worked on.") }
             if h.saw, lock.withLock({ windows[id] }) == nil { return Reply(Self.unseen) }
-            restart(id) { _ in }
-            return Reply("Okay, once more: the \(h.title).")
+            guard restart(id, { _ in }) else { return gone }
+            return Reply("Okay, once more: the \(h.title).", started: id)
         case .stop(let ids):
             let names = all.filter { ids.contains($0.id) && $0.active }.map(\.title)
             stop(ids)
@@ -223,9 +251,13 @@ public final class Helpers: @unchecked Sendable {
     }
     static let unseen = "That one was about a window I no longer have. Bring it to the front and ask me again."
 
-    private func restart(_ id: UUID, _ f: (inout Helper) -> Void) {
+    private func restart(_ id: UUID, _ f: (inout Helper) -> Void) -> Bool {
         lock.withLock { runs.removeValue(forKey: id) }?.end()
-        change { all in if let i = all.firstIndex(where: { $0.id == id }) { f(&all[i]); all[i].state = .waiting; all[i].trouble = ""; all[i].ended = nil; all[i].at = Date() } }
+        return change { all in
+            guard let i = all.firstIndex(where: { $0.id == id }) else { return false }
+            f(&all[i]); all[i].state = .waiting; all[i].trouble = ""; all[i].ended = nil; all[i].at = Date()
+            return true
+        } ?? false
     }
     public func stop(_ ids: [UUID]) {
         let old = lock.withLock { ids.compactMap { runs.removeValue(forKey: $0) } }
@@ -235,6 +267,14 @@ public final class Helpers: @unchecked Sendable {
     public func remove(_ id: UUID) {
         stop([id])
         change { all in windows[id] = nil; all.removeAll { $0.id == id } }
+    }
+    public enum Removal: Equatable, Sendable { case linked([UUID]), since(Date), all }
+    public func forget(_ scope: Removal) {
+        switch scope {
+        case .linked(let ids): for id in ids { remove(id) }
+        case .since(let date): forget(since: date)
+        case .all: forget(since: nil)
+        }
     }
     /// Those begun since then, or all of them. Who still works on something is ended.
     public func forget(since: Date?) {
@@ -403,12 +443,12 @@ public final class Helpers: @unchecked Sendable {
 
     private static let link = Rule(#"\[([^\]]+)\]\([^)\s]+\)"#), address = Rule(#"\(?\bhttps?://\S+"#), signs = Rule(#"(?m)^\s*(?:#{1,6}|[-*•]|>)\s+|\*\*|__|`+"#), sources = Rule(#"(?m)^\W*(?:Sources|References)\W*$[\s\S]*|(?m)^\W*Sources: [\s\S]*"#, .caseInsensitive)
     /// For the voice: no signs, no addresses, no list of sources, and only the beginning of a long one.
-    public static func spoken(_ answer: String, most: Int = 1200) -> String {
+    public static func spoken(_ answer: String, most: Int = 1200, language: Tongue = .en) -> String {
         let lines = signs.replace(address.replace(link.replace(sources.replace(answer, ""), "$1"), ""), "").split(separator: "\n").map { String($0).flat }.filter { !$0.isEmpty }
         let t = lines.map { $0.last.map { ".!?:,;".contains($0) } == true ? $0 : $0 + "." }.joined(separator: " ")
         guard t.count > most else { return t }
         let head = String(t.prefix(most)), end = head.lastIndex { ".!?".contains($0) }.map { head[...$0] } ?? head[...]
-        return end + " The rest is on the Helpers page."
+        return end + (language == .fr ? " La suite se trouve dans la rubrique Assistants." : " The rest is on the Helpers page.")
     }
     public static func file(_ h: Helper) -> String {
         "\(h.title.capital)\n\(h.at.formatted(date: .long, time: .shortened))\n\nAsked: \(h.task)\n" + h.notes.map { "Added: \($0)\n" }.joined() + (h.web ? "" : "Written without the web, so parts may be out of date.\n") + "\n\(h.answer)\n"

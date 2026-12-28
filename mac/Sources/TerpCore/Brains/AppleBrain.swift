@@ -146,10 +146,13 @@ public final class AppleBrain: Brain, @unchecked Sendable {
         }
     }
     /// "At 8 pm", and the box for the time stays empty: this model likes to leave it out, or puts it into the name. There is one such box, and what goes in it was said, so it is filled in.
-    static func timed(_ plan: [Move], _ goal: String, _ all: [Control]) -> [Move] {
+    static func timed(_ plan: [Move], _ goal: String, _ all: [Control], offered: [Control]? = nil) -> [Move] {
         guard plan.last?.action == "press button", plan.contains(where: { ["write", "choose"].contains($0.action) }), !tells.has(goal), let m = clock.find(goal), let t = m[1] ?? m[2] else { return plan }
         let boxes = all.filter { ["field", "popup"].contains($0.kind) && starts.has($0.name) }
-        guard boxes.count == 1, let b = boxes.first, b.empty, !plan.contains(where: { $0.control == b.name }) else { return plan }
+        // Reducing the schema must neither make two time fields unique nor
+        // add a field that was only offered on the previous attempt.
+        guard boxes.count == 1, let b = boxes.first, b.empty, offered?.contains(where: { $0.id == b.id }) != false,
+              !plan.contains(where: { $0.control == b.name }) else { return plan }
         let end = Rule(#"[, ]+(?:at )?"# + NSRegularExpression.escapedPattern(for: String(t.prefix { $0.isNumber || $0 == ":" })) + #"(?: ?[ap]\.?m\.?)?$"#, .caseInsensitive)
         return plan.dropLast().map { $0.action == "write" && t.first!.isNumber ? Move(action: $0.action, control: $0.control, text: end.replace($0.text, "")) : $0 } + [Move(action: "write", control: b.name, text: t), plan.last!]
     }
@@ -158,7 +161,8 @@ public final class AppleBrain: Brain, @unchecked Sendable {
     private static func mentions(_ label: String, in goal: String, file: String? = nil) -> Bool {
         if let file, filename.has(label) { return label.flat.lowercased() == file }
         let name = Words.joined(label)
-        return !name.isEmpty && " \(Words.joined(goal)) ".contains(" \(name) ")
+        guard !name.isEmpty, " \(Words.joined(goal)) ".contains(" \(name) ") else { return false }
+        return numberedTarget(goal).map { Words.numbersMatch($0, label) } ?? true
     }
     private static let filename = Rule(#"[\p{L}\p{N}_-]\.[a-z][a-z0-9]{0,11}\b"#, .caseInsensitive)
 
@@ -166,7 +170,7 @@ public final class AppleBrain: Brain, @unchecked Sendable {
     static func near(_ all: [Control], _ goal: String, _ most: Int = 40) -> [Control] {
         guard all.count > most else { return all }
         let about = marks(goal)
-        let file = requestedFile(goal)
+        let file = requestedFile(goal, all).name
         let exact = all.filter { mentions($0.name, in: goal, file: file) }
         let related = all.filter { akin(marks($0.name), about) }
         var kept = Set(exact.prefix(most).map(\.id))
@@ -178,26 +182,72 @@ public final class AppleBrain: Brain, @unchecked Sendable {
     private static let there = Rule(lead + #"(?:go(?: back)? to|open(?: up)?|show me|take me to|bring me to|bring up|switch(?: over)? to|get me to) (.+?)[.!]*$"#, .caseInsensitive)
     private static let choose = Rule(lead + #"(?:select|click(?: on)?|press|choose|pick|highlight|view|read|find|show) (.+?)[.!]*$"#, .caseInsensitive)
     private static let document = Rule(#"["'“‘]?(.+\.[a-z][a-z0-9]{0,11})["'”’]?(?: (?:in|with|using) .+)?"#, .caseInsensitive)
+    private static let namedDocument = Rule(#"the (?:file|document) (["'“‘].+["'”’])"#, .caseInsensitive)
+
+    /// Only constrain direct target requests. Numbers in forms, text to
+    /// write, or another step aren't necessarily part of the target name.
+    private static func numberedTarget(_ goal: String) -> String? {
+        guard goal.contains(where: \.isNumber), !joins.has(goal) else { return nil }
+        return there.full(goal)?[1] ?? choose.full(goal)?[1]
+    }
 
     /// Compare the whole requested filename, including a year or revision.
     /// A shorter link can be a word-for-word suffix of the right one.
-    private static func requestedFile(_ goal: String) -> String? {
-        guard filename.has(goal), let target = there.full(goal)?[1] ?? choose.full(goal)?[1] else { return nil }
-        return document.full(target)?[1]?.flat.lowercased()
+    private static let described = Rule(#"the (?:file|document) (.+)"#, .caseInsensitive)
+    private static func requestedFile(_ goal: String, _ controls: [Control], _ windows: [Window] = []) -> (name: String?, ambiguous: Bool) {
+        guard filename.has(goal), let target = there.full(goal)?[1] ?? choose.full(goal)?[1] else { return (nil, false) }
+        let literal = document.full(namedDocument.full(target)?[1] ?? target)?[1]?.flat.lowercased()
+        // “The File List.pdf” can be a literal title. Let quotes settle it,
+        // otherwise only accept a shorter interpretation when it is unique.
+        guard let literal, namedDocument.full(target) == nil, let tail = described.full(target)?[1],
+              let shorter = document.full(tail)?[1]?.flat.lowercased() else { return (literal, false) }
+        let names = Set((controls.map(\.name) + windows.map(\.title)).map { $0.flat.lowercased() })
+        guard names.contains(shorter) else { return (literal, false) }
+        return (shorter, names.contains(literal))
+    }
+
+    /// In “Project A in Notes”, the A is part of the title even though marks drops it.
+    /// Keep an empty match distinct from a request without an explicit app.
+    private static func namedWindows(_ goal: String, _ windows: [Window]) -> Set<Int>? {
+        guard !joins.has(goal), let target = there.full(goal)?[1]?.flat.lowercased(),
+              let split = target.range(of: " in ", options: .backwards) else { return nil }
+        let app = String(target[split.upperBound...])
+        let candidates = windows.filter { $0.app.flat.lowercased() == app }
+        guard !candidates.isEmpty else { return nil }
+        let title = String(target[..<split.lowerBound]).trimmingCharacters(in: CharacterSet(charactersIn: "\"“”"))
+        guard !title.isEmpty else { return nil }
+        return Set(candidates.filter { $0.title.flat.lowercased() == title }.map(\.number))
+    }
+
+    /// The version in an app's name cannot supply a missing document number.
+    private static func windowTarget(_ window: Window, for target: String) -> String {
+        Words.joined(target) == Words.joined(window.app) ? window.app : window.title
     }
 
     /// "Take me to my notifications", and one single thing here is called something like that: this needs no model.
     static func only(_ goal: String, _ all: [Control], _ windows: [Window]) -> [String: Any]? {
         guard !joins.has(goal), let t = there.full(goal)?[1] else { return nil }
-        let file = requestedFile(goal)
+        let (file, ambiguous) = requestedFile(goal, all, windows)
+        guard !ambiguous else { return nil }
         let want = marks(t).subtracting(["list", "section", "app", "screen", "menu", "site", "website"]).filter { Int($0) == nil }; guard !want.isEmpty, want.count < 5 else { return nil }
         func hit(_ name: String) -> Bool {
             let n = marks(name)
             if let file { return name.flat.lowercased() == file }
+            guard Words.numbersMatch(t, name) else { return false }
             if filename.has(t) && filename.has(name) && !mentions(name, in: t) { return false }
             return want.allSatisfy { w in akin([w], n) }
         }
-        let c = all.filter { ["button", "link", "tab"].contains($0.kind) && hit($0.name) }, w = windows.filter { !$0.here && hit(file == nil ? $0.name : $0.title) }
+        let c = all.filter { ["button", "link", "tab"].contains($0.kind) && hit($0.name) }
+        if file == nil, let named = namedWindows(goal, windows) {
+            guard c.isEmpty, named.count == 1, let w = windows.first(where: { !$0.here && named.contains($0.number) }) else { return nil }
+            return ["do": "window", "window": w.number, "say": "Here it is."]
+        }
+        let numbered = t.contains(where: \.isNumber)
+        let w = windows.filter { window in
+            guard !window.here else { return false }
+            if file != nil { return hit(window.title) }
+            return hit(numbered ? windowTarget(window, for: t) : window.name)
+        }
         if c.count == 1, w.isEmpty { return ["do": "click", "id": c[0].id] }
         return w.count == 1 && c.isEmpty ? ["do": "window", "window": w[0].number, "say": "Here it is."] : nil
     }
@@ -205,13 +255,36 @@ public final class AppleBrain: Brain, @unchecked Sendable {
     /// What is wrong with a plan, before any of it runs. The small model likes to walk through a window button by button when it did not understand.
     static func odd(_ plan: [Move], _ goal: String, _ said: String, controls: [Control] = [], windows: [Window] = []) -> String? {
         let about = marks(goal + " " + said), whole = Words.joined(goal + " " + said).replacingOccurrences(of: " ", with: "")
-        let file = requestedFile(goal)
+        let (file, ambiguous) = requestedFile(goal, controls, windows)
+        if ambiguous, plan.contains(where: { !["ask user", "cannot"].contains($0.action) }) {
+            return "Two filenames match. Ask for the exact quoted name."
+        }
+        let numbered = numberedTarget(goal)
         var stray = 0, fits = 0
         for m in plan {
+            if let numbered {
+                let candidate: String?
+                switch m.action {
+                case "switch window":
+                    // The scoped check below compares the full title and app separately.
+                    let window = windows.first { $0.name == m.control }
+                    candidate = namedWindows(goal, windows) != nil ? nil : window.map { windowTarget($0, for: numbered) } ?? m.control
+                case "press button", "select row": candidate = pick(m.control, m.action, controls)?.name ?? m.control
+                case "open app": candidate = m.text.isEmpty ? m.control : m.text
+                default: candidate = nil
+                }
+                if let candidate, !Words.numbersMatch(numbered, candidate) {
+                    return "The selected target doesn't match the requested number."
+                }
+            }
             switch m.action {
             case "press button", "select row", "tick", "write", "choose", "switch window", "menu":
                 if let file, m.action == "switch window",
                    let target = windows.first(where: { $0.name == m.control }), target.title.flat.lowercased() != file {
+                    return "The selected window does not match the requested document."
+                }
+                if file == nil, m.action == "switch window", let named = namedWindows(goal, windows),
+                   named.count != 1 || !windows.contains(where: { named.contains($0.number) && $0.name == m.control }) {
                     return "The selected window does not match the requested document."
                 }
                 if (m.action == "select row" || m.action == "press button") && filename.has(goal) {
@@ -268,7 +341,11 @@ public final class AppleBrain: Brain, @unchecked Sendable {
         for m in moves {
             switch m.action {
             case "write", "choose", "tick", "select row", "press button":
-                guard let c = pick(m.control, m.action, all) else { return out + [["do": out.isEmpty ? "ask" : "fail", "say": "I could not find “\(m.control.cut(40))” in this window."]] }
+                guard let c = pick(m.control, m.action, all) else {
+                    let about = m.control.cut(40)
+                    let why = language == .fr ? "Je n’ai pas trouvé « \(about) » dans cette fenêtre." : "I could not find “\(about)” in this window."
+                    return out + [["do": out.isEmpty ? "ask" : "fail", "say": why]]
+                }
                 let off = m.action == "tick" && ["off", "no", "false", "untick", "uncheck"].contains(Words.joined(m.text))
                 if off { if c.on { out.append(["do": "click", "id": c.id]) }; checks.append(["id": c.id, "selected": false]); continue }
                 if ["tick", "select row"].contains(m.action), c.on { checks.append(["id": c.id, "selected": true]); continue }        // it is already
@@ -285,11 +362,12 @@ public final class AppleBrain: Brain, @unchecked Sendable {
                 // duplicate name unique. Resolve against the original list.
                 let matches = windows.filter { $0.name == m.control }
                 guard matches.count == 1, let w = matches.first, !w.here else {
-                    return out + [["do": out.isEmpty ? "ask" : "fail", "say": "Which window should I switch to?"]]
+                    let why = language == .fr ? "À quelle fenêtre dois-je passer ?" : "Which window should I switch to?"
+                    return out + [["do": out.isEmpty ? "ask" : "fail", "say": why]]
                 }
                 return out + [["do": "window", "window": w.number, "say": "Here it is."]]
             case "tell me when": return out + [["do": "watch", "shows": m.text.trimmingCharacters(in: CharacterSet(charactersIn: " \"“”'."))], ["do": "done"]]
-            case "ask user": return out + [["do": "ask", "say": m.text.isEmpty ? "What exactly should I do?" : m.text]]
+            case "ask user": return out + [["do": "ask", "say": m.text.isEmpty ? (language == .fr ? "Que dois-je faire exactement ?" : "What exactly should I do?") : m.text]]
             case "cannot": return out + [["do": "fail", "say": AppleNotice.noAction.text(language)]]
             default: return out + [["do": "fail", "say": AppleNotice.unusable.text(language)]]
             }
@@ -299,7 +377,7 @@ public final class AppleBrain: Brain, @unchecked Sendable {
     }
 
     private static let heading = Rule(#"^Window: \"((?:[^\"\\]|\\.)*)\""#, .anchorsMatchLines)
-    private static let refers = Rule(#"\b(?:it|its|that|this|there|one|them|their|these|those|yes|yeah|sure|repeat|previous (?:answer|reply)|last (?:answer|reply)|you (?:just )?(?:say|said|tell|told|mention|mentioned|mean|meant))\b"#, .caseInsensitive)
+    private static let refers = Rule(#"\b(?:it|its|that|this|there|one|them|their|these|those|yes|yeah|sure|repeat|(?:previous|last) (?:answer|reply|response)|you (?:just )?(?:say|said|tell|told|mention|mentioned|mean|meant))\b"#, .caseInsensitive)
     /// "Yes, go to it" is about what was said last. Any other request speaks for itself.
     static func before(_ prompt: String, _ goal: String) -> String {
         guard marks(goal).isEmpty || refers.has(goal), let r = prompt.range(of: "\nRecent talk (oldest first): ") else { return "" }
@@ -314,15 +392,27 @@ public final class AppleBrain: Brain, @unchecked Sendable {
     /// It gets one try: asked again, it presses the same button again. So when something is not right after its steps, it stops and says what the window said.
     static func ending(_ text: String, language: Tongue = .en) -> [String: Any]? {
         func said(_ t: String?) -> String { (try? JSONSerialization.jsonObject(with: Data((t ?? "").utf8), options: .fragmentsAllowed)) as? String ?? "" }
-        if let m = cameUp.find(text), let all = m[0], all.hasPrefix("Not finished:") || all.hasSuffix("Problem:") { return ["do": "fail", "say": "I pressed “\(said(m[1]).cut(40))”, and then the window said “\(said(m[2]).cut(120))”. I stopped there."] }
+        if let m = cameUp.find(text), let all = m[0], all.hasPrefix("Not finished:") || all.hasSuffix("Problem:") {
+            let button = said(m[1]).cut(40), message = said(m[2]).cut(120)
+            let report = language == .fr
+                ? "J’ai appuyé sur « \(button) », puis la fenêtre a affiché « \(message) ». Je me suis arrêté là."
+                : "I pressed “\(button)”, and then the window said “\(message)”. I stopped there."
+            return ["do": "fail", "say": report]
+        }
         let t = still.replace(text, "")
         guard t.hasPrefix("Problem:") || t.hasPrefix("What came back") || t.hasPrefix("Steps that") else { return nil }
         let wrote = t.hasPrefix("Problem: the user said") && Rule(#"^Steps that already ran[^\[]*\[\{"#, .anchorsMatchLines).has(t)
-        return ["do": wrote ? "answer" : "fail", "say": wrote ? "I wrote it and left the rest alone." : t.hasPrefix("Problem: these") ? AppleNotice.unverified.text(language) : AppleNotice.failed.text(language)]
+        if wrote {
+            return ["do": "answer", "say": language == .fr ? "J’ai écrit le texte sans toucher au reste." : "I wrote it and left the rest alone."]
+        }
+        return ["do": "fail", "say": t.hasPrefix("Problem: these") ? AppleNotice.unverified.text(language) : AppleNotice.failed.text(language)]
     }
 
     /// Its memory was too small for that. The type of the error differs between macOS 26 and 27, its case names do not.
-    static func full(_ why: String) -> Bool { why.localizedCaseInsensitiveContains("contextWindow") || why.localizedCaseInsensitiveContains("context window") }
+    // Match the error itself. A refusal or decoding error can quote
+    // "context window" in the request or in an associated debug description.
+    private static let overflow = Rule(#"^\s*(?:[\w.]+\.)?(?:exceededContextWindowSize|contextWindow(?:Size)?Exceeded|Exceeded (?:model )?context window(?: size)?)\b"#, .caseInsensitive)
+    static func full(_ why: String) -> Bool { overflow.has(why) }
     static func shorter(_ t: String, _ most: Int = 4_000) -> String {
         guard t.count > most else { return t }
         let gap = "\n(…)\n", room = most - gap.count
@@ -340,15 +430,17 @@ public final class AppleBrain: Brain, @unchecked Sendable {
         let want = marks(goal), seen = windows(text)
         let offered = near(controls(text), goal, 14)
         let labels = Set(offered.map(\.id))
-        let file = requestedFile(goal)
+        let file = requestedFile(goal, offered, seen).name
         let exact = Set(offered.filter { mentions($0.name, in: goal, file: file) }.map(\.id))
         // A window's app often occurs in every candidate. Rank its document
         // independently, then keep the original desktop order in the prompt.
+        let named = namedWindows(goal, seen)
         var ranked: [(index: Int, number: Int, score: Int)] = []
         for (index, window) in seen.enumerated() {
             let specific = marks(window.title).subtracting(marks(window.app))
             var score = 10 * specific.intersection(want).count
-            if mentions(window.title, in: goal, file: file) { score += 1_000 }
+            if named?.contains(window.number) == true { score += 2_000 }
+            else if mentions(window.title, in: goal, file: file) { score += 1_000 }
             if akin(marks(window.name), want) { score += 1 }
             ranked.append((index, window.number, score))
         }
@@ -373,7 +465,8 @@ public final class AppleBrain: Brain, @unchecked Sendable {
                 // The schema reader needs this header as well as the selected rows.
                 priorities[0].append(i)
             } else if i == 0 || Self.goal.has(line) || line.hasPrefix("This part was done")
-                        || line.hasPrefix("The user explicitly asked to continue")
+                         || line.hasPrefix("The user explicitly asked to continue")
+                         || line.hasPrefix("The user corrected the request before,")
                         || line.hasPrefix("Selected text") || line.hasPrefix("Selected in it:") {
                 priorities[0].append(i)
             } else if line.hasPrefix("Window: ") || line.hasPrefix("The window in front")
@@ -406,7 +499,14 @@ public final class AppleBrain: Brain, @unchecked Sendable {
     private static func tooMuch(_ language: Tongue) -> String { AppleNotice.tooLong.text(language) }
     /// Once more with less, if the first one was too long.
     private static func fitting<T>(_ go: (_ less: Bool) async throws -> T) async throws -> T {
-        do { return try await go(false) } catch where full(String(describing: error)) { try Task.checkCancellation(); return try await go(true) }
+        func attempt(_ less: Bool) async throws -> T {
+            try Task.checkCancellation()
+            let value = try await go(less)
+            try Task.checkCancellation()
+            return value
+        }
+        do { return try await attempt(false) }
+        catch where full(String(describing: error)) { return try await attempt(true) }
     }
 
     // Resolve actions against the complete read. A length limit before
@@ -428,6 +528,7 @@ public final class AppleBrain: Brain, @unchecked Sendable {
         try await fitting { less in
             if !less { return try await reply(text) }
             guard let prompt = reduced(text, plans: plans) else { throw Down(tooMuch(language)) }
+            try Task.checkCancellation()
             return try await reply(prompt)
         }
     }
@@ -437,17 +538,19 @@ public final class AppleBrain: Brain, @unchecked Sendable {
     public func stop() { job?.cancel() }
 
     public func ask(_ text: String, picture: Data?, onText: @escaping @Sendable (String) -> Void) async throws -> String {
+        try Task.checkCancellation()
         if let t = Self.trouble { throw Down(t) }
         let language = self.language
         if plans, let end = Self.ending(text, language: language) { let line = Step(end).description + "\n"; onText(line); return line }
         let plans = plans, q = text, cold = GenerationOptions(temperature: 0)
         let job = Task { () throws -> String in
+            try Task.checkCancellation()
             func answer() async throws -> String {
                 try await Self.answering(q, plans: plans, language: language) { prompt in
                     try await LanguageModelSession(instructions: Prompts.smallAnswer).respond(to: prompt).content
                 }
             }
-            guard plans else { let a = try await answer(); onText(a); return a }
+            guard plans else { let a = try await answer(); try Task.checkCancellation(); onText(a); return a }
             let drawing = try await AppleDiagram.plan(q) { try await Self.draw($0, cold) }
             if let lines = drawing {
                 try Task.checkCancellation()
@@ -459,8 +562,10 @@ public final class AppleBrain: Brain, @unchecked Sendable {
             let bare = (try? JSONSerialization.jsonObject(with: Data(goal.utf8), options: .fragmentsAllowed)) as? String ?? goal
             if let one = Self.only(bare, all, open) {
                 let l = ([one] + (one["id"] == nil ? [] : [["do": "done", "expect": [["changed": 0]]]])).map { Step($0).description }.joined(separator: "\n") + "\n"
+                try Task.checkCancellation()
                 onText(l); return l
             }
+            try Task.checkCancellation()
             let sort = try await LanguageModelSession(instructions: "Sort what a user says to their computer.").respond(to: "The user says: \(goal)", generating: Sort.self, options: cold).content
             var out: [[String: Any]]
             if sort.kind == "question" { out = [["do": "answer", "say": try await answer().flat]] }
@@ -480,25 +585,31 @@ public final class AppleBrain: Brain, @unchecked Sendable {
                     let form = try Self.form(near, less ? Self.windows(raw) : open, bare)
                     let s = LanguageModelSession(instructions: Prompts.small)
                     let ask = list + "\n\nThe user asks: \(goal)\n" + (wrong.map { "A plan before this one was wrong: \($0). If you are not sure what is meant, use ask user.\n" } ?? "") + "Plan only this."
+                    try Task.checkCancellation()
                     return (Self.trim(try Self.moves(try await s.respond(to: ask, schema: form, options: cold).content), bare, said), near, list.count, s, form)
                 }
-                let first = try await Self.fitting { try await think($0) }, near = first.near
+                let first = try await Self.fitting { try await think($0) }
                 var plan = first.plan
                 // Nothing has run yet, so it may think again, once.
                 let title = Self.heading.find(q)?[1] ?? ""
-                plan = Self.told(Self.timed(plan, bare, near), bare)
+                plan = Self.told(Self.timed(plan, bare, all, offered: first.near), bare)
                 func wrong(_ p: [Move]) -> String? { Self.odd(p, bare, said, controls: all, windows: open) ?? Self.left(p, bare, title).map { "it leaves out “\($0)”" } }
                 if let why = wrong(plan), Self.joins.has(bare) || why == Self.half || why.hasPrefix("it leaves out"), first.size < 4_000 {          // for a short request it is quicker to ask the user
-                    plan = try await Self.fitting { less in
-                        if less { return try await think(true, why).plan }
-                        return Self.trim(try Self.moves(try await first.session.respond(to: "That plan is wrong: \(why). The user asks: \(goal)\nPlan again. If you are not sure what is meant, use ask user.", schema: first.form, options: cold).content), bare, said)
+                    let retry: (plan: [Move], near: [Control]) = try await Self.fitting { less in
+                        if less {
+                            let fresh = try await think(true, why)
+                            return (fresh.plan, fresh.near)
+                        }
+                        let result = try await first.session.respond(to: "That plan is wrong: \(why). The user asks: \(goal)\nPlan again. If you are not sure what is meant, use ask user.", schema: first.form, options: cold)
+                        return (Self.trim(try Self.moves(result.content), bare, said), first.near)
                     }
-                    plan = Self.told(Self.timed(plan, bare, near), bare)
+                    plan = Self.told(Self.timed(retry.plan, bare, all, offered: retry.near), bare)
                 }
                 out = Self.odd(plan, bare, said, controls: all, windows: open) != nil ? [["do": "ask", "say": AppleNotice.unclear(bare.cut(60)).text(language)]]
                     : Self.left(plan, bare, title).map { [["do": "ask", "say": AppleNotice.omitted($0).text(language)]] } ?? Self.lines(plan, all, open, language: language)
             }
             let lines = out.map { Step($0).description }.joined(separator: "\n") + "\n"
+            try Task.checkCancellation()
             onText(lines)
             return lines
         }

@@ -488,6 +488,16 @@ More: a folder, several or found files, move a download.'''
         except Trouble:
             return None
 
+    def replacement(self, path):
+        """Windows creation and write times can both stay unchanged after a same-size edit."""
+        with system.copy_handle(path, stable=True) as h:
+            if h and system.copy_stamp(h, source=True):
+                try:
+                    return undo.file_digest(path, lambda: self.halt)
+                except OSError:
+                    pass
+        raise Trouble("I could not verify the file to replace, so I left it alone")
+
     def save(self, step, window):
         to = self.where(step["in"]) if step.get("in") else None
         b = self.open(step, window, "save")
@@ -528,13 +538,21 @@ More: a folder, several or found files, move a download.'''
         old = list(before)
         if len(old) > 1:
             raise Trouble("more than one file fits. Give the full name including its extension")
+        digest = self.replacement(at / old[0]) if old else None
+
+        def unchanged():
+            try:
+                return versions() == before and (not old or self.replacement(at / old[0]) == digest)
+            except (OSError, Trouble):
+                return False
+
         if old and not self.host.approve(f"Replace {old[0]} in {at.name}" if end else f"Save it as {name} in {at.name}", f"{at / old[0]} is already there and may be replaced"):
             raise Declined("the user said no, so nothing was replaced. The file window is still open for another name")
         if not at and not self.host.approve(f"Save it as {name}", "I cannot see which folder this is, so an older file of that name could be replaced"):
             raise Declined("the user said no, so nothing was saved. Ask him for the folder")
         if end and (end[0].casefold() in system.RUNS or c.WinDLL("shlwapi").AssocIsDangerous(w.LPCWSTR(end[0]))) and not self.host.approve(f"Save {name}", "A file of this kind is a program"):
             raise Declined("the user said no, so it was not saved")
-        self.confirm(b, str(at / name) if at else name, old, (lambda: versions() == before) if at else None)
+        self.confirm(b, str(at / name) if at else name, old, unchanged if at else None)
         if not at:
             return f"The window took the name {name}, but I could not verify where it was saved."
         saved = None

@@ -1012,17 +1012,24 @@ class Worker:
 
     def keep(self, path):
         """The original of a file of his, before the first change."""
-        if inside(path, self.own) or path in self.kept:
+        if inside(path, self.own):
             return
-        self.kept[path] = None
-        self.changed.append(path)
-        if path.is_file():
-            n = len(self.kept)
-            while (copy := self.own / "before" / f"{n}-{path.name}").exists():      # an original is never written over
-                n += 1
-            copy.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(path, copy)
+        # A failed read must not make a retry treat an existing file as new.
+        with self.saving:
+            if path in self.kept:
+                return
+            try:
+                path.stat()
+            except FileNotFoundError:
+                copy = None
+            else:
+                n = len(self.kept) + 1
+                while (copy := self.own / "before" / f"{n}-{path.name}").exists():
+                    n += 1
+                copy.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path, copy)
             self.kept[path] = copy
+            self.changed.append(path)
         self.save()
 
     # -- its own tools --

@@ -830,6 +830,7 @@ More: jump in the video, read on or from a part.'''
             if wide > 50 and high > low:
                 x, y = min(box.right - 1, box.left + round((at - low) / (high - low) * wide)), (box.top + box.bottom) // 2
                 window.hover(x, y)
+                still()                         # finding and showing the slider can outlast the tab
                 window.tap(x, y)
                 if self.arrived(window, at, max(3, 3 * (high - low) / wide), 1.5):
                     return

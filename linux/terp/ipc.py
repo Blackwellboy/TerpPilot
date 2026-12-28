@@ -7,6 +7,7 @@ import fcntl
 import json
 import os
 import re
+import select
 import socket
 import stat
 import struct
@@ -130,11 +131,17 @@ def by_hand(pid: int) -> bool:
 
 # ---- the side that runs ----
 
+@dataclass
+class Subscription:
+    """A read-only reply that owns the rest of this connection."""
+    serve: Callable[[Callable[[dict], bool], Callable[[], bool]], None]
+
+
 class Server:
     """`handle(message, peer, tell)` gives the answer. It runs on a thread for each caller, so it may wait. `tell(dict)` sends something before the answer and gives
     False once the caller is gone."""
 
-    def __init__(self, handle: Callable[[dict, Peer, Callable[[dict], bool]], dict], at: Path | None = None):
+    def __init__(self, handle: Callable[[dict, Peer, Callable[[dict], bool]], dict | Subscription], at: Path | None = None):
         self.handle, self.at = handle, at or path()
         self.at.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         where = os.lstat(self.at.parent)
@@ -175,10 +182,18 @@ class Server:
                 return
             peer, busy = Peer(pid, uid), threading.Lock()
 
-            def tell(m: dict) -> bool:
+            def connected() -> bool:
+                return not select.select([c], [], [], 0)[0] and self.open
+
+            def tell(m: dict, *, stream: bool = False) -> bool:
                 try:
                     with busy:
-                        c.sendall(json.dumps(m, ensure_ascii=False, default=str).encode() + b"\n")
+                        data = json.dumps(m, ensure_ascii=False, default=str).encode() + b"\n"
+                        # Admission, status formatting and even encoding can
+                        # outlast a subscription. Check at the write boundary.
+                        if stream and not connected():
+                            return False
+                        c.sendall(data)
                     return True
                 except OSError:
                     return False
@@ -194,6 +209,19 @@ class Server:
                     answer = self.handle(m, peer, tell)
                 except Exception as e:                      # one bad call never ends the program
                     answer = dict(ok=False, error=f"Something went wrong inside TerpPilot ({type(e).__name__}).")
+                if isinstance(answer, Subscription) or m["cmd"] == "subscribe":
+                    # Even a refused subscription ends input. A later line
+                    # on this read-only connection cannot become a command.
+                    c.settimeout(2)
+
+                    def send(reply: dict) -> bool:
+                        return tell(reply, stream=True)
+
+                    if isinstance(answer, Subscription):
+                        answer.serve(send, connected)
+                    else:
+                        send(answer)
+                    return
                 if not tell(answer):
                     return
         except (OSError, ValueError):

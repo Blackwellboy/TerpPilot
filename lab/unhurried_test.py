@@ -29,6 +29,8 @@ def stutter():
     check("short commands know it", [reflex.shaped(x) for x in ("s-s-scroll down", "go go to to the next tab", "open open open YouTube")] == [True] * 3 and reflex.plain("m-m-mute") == "mute")
     check("a stop, a no and a goodbye as well", all(map(words.is_stop, ("s-s-stop", "St-stop.", "S. Stop.", "c-c-cancel"))) and words.verdict("n-n-no") is False and words.is_goodbye("b-bye bye") and words.mode("h-hold on a second") == "hold")
     check("a yes gets no easier, a no does", (words.verdict("yes"), words.verdict("y-y-yes"), words.verdict("y-yes?"), words.verdict("y-yes n-no"), words.verdict("n-no"), words.verdict("y-yesterday")) == (True, None, None, False, False, None))
+    for mark in ("…", "...", "‽", "⁇", "⁈", "⁉", "❓", "❔", "⸮", "﹖", "？", "؟"):
+        check("uncertain assent cannot authorize " + mark, words.verdict("yes" + mark) is None and words.verdict("no" + mark) is False)
     start = time.perf_counter(); [words.steadied(x) for x in ("a " * 3000, "s-" * 3000, "go " * 199, "s, " * 199, "play " * 119)]; check("no text keeps it busy", time.perf_counter() - start < .5, time.perf_counter() - start)
 
 

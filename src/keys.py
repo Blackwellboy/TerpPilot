@@ -67,6 +67,8 @@ def read(text):
     what, times = m["what"].split(), int(m["n"]) if (m["n"] or "").isdigit() else COUNTS.get(m["n"] or m["w"], 0)
     held = []
     while what and (what[0] in MODS or held and what[0] in ("and", "plus") and len(what) > 1):
+        if held and held[-1] is None and what[0] in ("and", "plus"):
+            return None
         held.append(MODS.get(what.pop(0)))
     held = [x for x in held if x]
     said = " ".join(what)

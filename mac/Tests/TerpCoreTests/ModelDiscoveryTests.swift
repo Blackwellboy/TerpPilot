@@ -79,6 +79,45 @@ private final class ModelServer: @unchecked Sendable {
 }
 
 @Suite struct ModelDiscovery {
+    @Test(arguments: [#"{"error":{"message":"private fixture"}}"#,
+                      #"{"error":{"message":"private fixture"},"data":[{"id":"m"}]}"#])
+    func aModelErrorDoesNotSelectTheFallbackOrEchoDetails(_ body: String) async throws {
+        let server = ModelServer { .init(200, $0.path == "/models" ? body : stubModels) }
+        let address = await server.start()
+        defer { server.stop() }
+        do {
+            _ = try await WebBrain.models(address: address, key: "")
+            Issue.record("Accepted an explicit server error")
+        } catch let error as Down {
+            #expect(!error.description.contains("private fixture"))
+        }
+        #expect(server.requests.map(\.path) == ["/models"])
+    }
+
+    @Test func onlyDefiniteImageResultsChangeTheSetting() async throws {
+        let yes = try await WebBrain.checkVision { " Red.\n" }
+        let no = try await WebBrain.checkVision { "text-only" }
+        #expect(yes && !no)
+        let unsupported = WebBrain.failure(.openai, #"{"error":{"code":"unsupported_image_input"}}"#, status: 400)
+        let accepts = try await WebBrain.checkVision { throw unsupported }
+        #expect(!accepts)
+        for reply in ["not red", "credentials required", "Blue", ""] {
+            await #expect(throws: Down.self) { try await WebBrain.checkVision { reply } }
+        }
+        for code in [307, 400, 401, 403, 422, 503] {
+            let failure = WebBrain.failure(.openai, "bad picture", status: code)
+            await #expect(throws: Down.self) { try await WebBrain.checkVision { throw failure } }
+        }
+    }
+
+    @Test func aNullErrorStillAllowsAValidList() async throws {
+        let server = ModelServer { _ in .init(200, #"{"error":null,"data":[{"id":"m"}]}"#) }
+        let address = await server.start()
+        defer { server.stop() }
+        let found = try await WebBrain.models(address: address, key: "")
+        #expect(found.address == address && found.names == ["m"])
+    }
+
     @Test func pathlessAddressFindsModelsUnderV1() async throws {
         let server = ModelServer { request in
             switch request.path {

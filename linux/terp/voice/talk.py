@@ -170,6 +170,7 @@ class Talk:
         self.live = self.muted = self.held = self.paused = self.cold_hold = False
         self.capture_done = False        # this call can finish its work but cannot hear a reply
         self.capture_cutoff = time.monotonic()  # this voice cannot accept recordings from a previous one
+        self.capture_origin: object | None = object()  # only this initial stream can share its creation tick
         self._release: threading.Timer | None = None
         self.trouble, self.shown, self.doing, self.levelled = "", "off", "", 0.0
         self.echo, self.cancel, self.before = Echo(), Cancel(), collections.deque(maxlen=20)
@@ -275,6 +276,10 @@ class Talk:
         """A held command can finish even when the call cannot hear a spoken answer."""
         return not self.capture_done and not self.ears.detector_failed
 
+    def _retire_capture(self) -> None:
+        self.capture_origin = None
+        self.capture_cutoff = time.monotonic()
+
     def current_reply(self, began: float) -> bool:
         """Check at approval time. A newer utterance can already be waiting in either event queue."""
         with self.lock:
@@ -346,6 +351,9 @@ class Talk:
     def discard(self) -> None:
         """Forget this phrase without closing a hands-free call."""
         with self.lock:
+            stream = getattr(self, "mic", None)
+            if hasattr(stream, "discard"):
+                stream.discard()
             self.before.clear()
             self.ears.reset()
             self.stop_at = 0.0
@@ -409,7 +417,7 @@ class Talk:
         if new & {"ears", "ears_model", "ears_address", "ears_server_model", "ears_key", "language"}:
             names, was = self.ears.names, self.ears
             with self.lock:
-                self.capture_cutoff = time.monotonic()
+                self._retire_capture()
                 self._new_ears()
             self.ears.names = names
             was.close()
@@ -452,6 +460,8 @@ class Talk:
                 if not self._wanted():                  # released during echo setup
                     return
                 self.mic = stream = mic_.Mic(frame, trouble, device)
+                # Validate the read and deliver it under the same lock as discard.
+                stream.delivery_lock = self.lock
                 stream.start()
             if not self._wanted():                      # hung up meanwhile
                 stream.stop()
@@ -460,7 +470,7 @@ class Talk:
         m = self.mic
         if m:
             with self.lock:
-                self.capture_cutoff = time.monotonic()
+                self._retire_capture()
             m.stop()
         self.before.clear()
         self.ears.reset()
@@ -479,7 +489,7 @@ class Talk:
         # Playback can hide the state change. Revoke before notifying the app.
         self.trouble = kind
         if kind:
-            self.capture_cutoff = time.monotonic()
+            self._retire_capture()
         if text:
             self._note(text)
         if kind:
@@ -519,6 +529,7 @@ class Talk:
                 self.held_at = time.monotonic()
             elif time.monotonic() - self.held_at > 1:   # it was nothing
                 self._go_on()
+                self._show()
         elif self._gives_way() and self.echo.somebody(self.tongue.speaker.played):
             self.echo.over = 0
             self.held_at, self.paused = time.monotonic(), True

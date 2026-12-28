@@ -126,11 +126,21 @@ def split(text):
 
 
 def data(path):
-    """A small file of settings that another program keeps, as a dict."""
+    """Only our own settings have to distinguish a failed read from an empty file."""
+    ours = path.name == "skills.json" and path.parent.name == "addons-data"
     try:
-        got = json.loads(path.read_text("utf-8-sig")) if path.stat().st_size < 20_000_000 else {}
+        if ours:
+            if path.stat().st_size >= 20_000_000:
+                raise pc.Busy("skills.json is too large to read")
+            got = json.loads((pc.bytes_of(path) or b"{}").decode("utf-8-sig"))
+        else:
+            got = json.loads(path.read_text("utf-8-sig")) if path.stat().st_size < 20_000_000 else {}
         return got if isinstance(got, dict) else {}
-    except (OSError, ValueError, RecursionError):
+    except (FileNotFoundError, ValueError, RecursionError):
+        return {}
+    except OSError as e:
+        if ours:
+            raise pc.Busy("skills.json cannot be read right now") from e
         return {}
 
 
@@ -462,7 +472,7 @@ class PendingOff:
 class Sheet(str):
     """Keep the exact approval for a planner page until the request is sent."""
     def approved_for(self, skills):
-        if skills is not self.owner:
+        if skills is not self.owner or not skills.available(self.source):
             return False
         # The file may have changed while the planner was waiting. Read it
         # outside the approval lock and reject even an Off/On with identical text.
@@ -482,22 +492,35 @@ class Skills:
         self.questions = {}                     # changing a switch retires even a yes still on the screen
         self.using = None                       # the request a skill is used for, and the skill
         self.page = ""                          # what was just opened, for the planner's next look
+        self.unsaved_off = self.pending.places
+        self.yes, self.off, self.unread = {}, set(), True
+        try:
+            self._load()
+        except pc.Busy:
+            pass                                # retry when he asks, before offering or changing a skill
+        self.turned = "", 0.0                   # the one he just said to switch on, and when
+        self.private = set()                    # which of his last requests are nobody's business, by when they were
+
+    def _load(self):
         with self.guard:
+            if not self.unread:
+                return
             had = data(self.path)
-            self.unsaved_off = self.pending.places
             self.yes = {k: x for k, x in had.items() if k not in self.pending.copies and isinstance(x, dict)
                         and all(isinstance(x.get(n), str) for n in ("name", "about", "mark"))}
             self.off = self.unsaved_off | {k for k, x in had.items() if isinstance(x, dict) and x.get("off") is True}
-        self.turned = "", 0.0                   # the one he just said to switch on, and when
-        self.private = set()                    # which of his last requests are nobody's business, by when they were
+            self.unread = False
 
     # ---- which there are -----------------------------------------------------
     def there(self):
         """All of them, looked up again when he speaks of one. A skill that lies in two folders is one skill. His own come first, then those of the project, then those of plugins."""
+        if self.unread:
+            self._load()
         if time.monotonic() - self.looked > 5 or not self.looked:
             found, had, near = [], {}, self.near()
+            installed = plugins(near)
             for folder, by, project in [*((f, "", "") for place in PLACES for f in folders(place)), *((f, "", up.name) for up in near for x in (".claude/skills", ".agents/skills", ".codex/skills") for f in folders(up / x)),
-                                        *((f, name, "") for name, at in plugins(near) for f in inside(at))]:
+                                        *((f, name, "") for name, at in installed for f in inside(at))]:
                 try:
                     s = (folder / "SKILL.md").stat()
                     key = str(folder), s.st_mtime_ns, s.st_size, by, project
@@ -510,8 +533,22 @@ class Skills:
                         found.append(x)
                 except OSError:
                     continue
+            self.scope = near, installed
             self.all, self.kept, self.looked = sorted(found, key=lambda x: str(x.folder) not in self.yes), had, time.monotonic()        # of two with one name, the one he uses already
         return self.all
+
+    def refresh_scope(self):
+        """Reuse the folder scan only while the same projects and plugins are open."""
+        if self.looked and time.monotonic() - self.looked <= 5:
+            near = self.near()
+            if (near, plugins(near)) != self.scope:
+                self.looked = 0.0
+
+    def available(self, x):
+        if not x.of():
+            return True
+        self.refresh_scope()
+        return any(y.folder == x.folder and y.place == x.place for y in self.there())
 
     def near(self):
         """The projects that are open in front of him."""
@@ -554,6 +591,11 @@ class Skills:
         if getattr(pilot, "guest", None) or not goal:         # another program's words open nothing of his
             return ""
         now = goal, getattr(pilot, "began", 0)             # the same words an hour later are another request, and the file may be another one
+        active = self.using
+        if active and not self.available(active[1]):
+            with self.guard:
+                if self.using is active:
+                    self.using = None
         with self.guard:
             if self.using and (self.using[0] == now or getattr(pilot, "open", False) and not SKILL.search(goal)):
                 x = self.using[1]
@@ -567,13 +609,17 @@ class Skills:
                 approvals = list(self.yes.items())
             fit = [(at, x) for at, x in approvals if not x.get("alone") and (len(name := words.about(re.sub(r"[-_]+", " ", x["name"]))) > 1 and name <= about or len(about & words.about(x["about"])) > 2) and os.path.isdir(at)][:4]
             own = tuple(os.path.realpath(p) + os.sep for p in PLACES)
-            here = {str(x.folder) for x in self.there()} if any(not at.startswith(own) for at, _ in fit) else ()       # one of a project or a plugin counts while that is there. Looking takes a moment, so only for those
+            here = {}
+            if any(not at.startswith(own) for at, _ in fit):
+                self.refresh_scope()
+                here = {str(x.folder): x.place if x.by else None for x in self.there()}
             with self.guard:
-                fit = [x for at, x in fit if (at.startswith(own) or at in here) and self.yes.get(at) is x]
+                fit = [x for at, x in fit if (at.startswith(own) or at in here and x.get("plugin") == here[at]) and self.yes.get(at) is x]
                 return "\nHe has a skill that may fit, a text that says how he wants such a thing done: " + "; ".join(f'{json.dumps(x["name"], ensure_ascii=False)} ({x["about"][:160]})' for x in fit) + '. If it does, begin with {"do":"skill","name":"..."}.' if fit else ""
         make = '\nIf he wants a new skill written, of what was just done or of what he says: {"do":"skill","act":"make","name":"if he gave one"} and nothing else. He sees it before it is saved.' if MAKING.search(goal) else ""
         if make and ANEW.search(goal) and not ORDER.search(goal):
             return make
+        self.refresh_scope()
         hits, sure = self.named(goal)
         if sure and hits[0].place in self.off:
             return f"\nHe means his skill {json.dumps(hits[0].name, ensure_ascii=False)}, which he has switched off. Do nothing by it. Tell him so, and that \"switch my {hits[0].called} skill on\" brings it back."
@@ -628,7 +674,7 @@ class Skills:
         """Read without keeping Settings waiting, then check the same approval again."""
         with self.guard:
             approval = self.yes.get(str(x.folder))
-            if not approval or x.place in self.off:
+            if not approval or x.place in self.off or approval.get("plugin") != (x.place if x.by else None):
                 return None
         try:
             now = x.read()
@@ -642,6 +688,7 @@ class Skills:
         """The skill of this name, read, and with his yes."""
         if getattr(self.host.terppilot, "guest", None):
             raise pc.Trouble("another program cannot use his skills")
+        self.refresh_scope()
         x = next(iter(self.like(name)), None)
         if x is None:
             raise pc.Trouble(f"he has no skill called {words.shown(name)[:60]}. " + (f"There are {', '.join(x.name for x in self.used()[:60])}" if self.used() else "There are none on this PC"))
@@ -662,15 +709,21 @@ class Skills:
                  *([f"It belongs to {x.of()}"] if x.of() else []), f"It lies in {x.folder}", *([f"When you use it, its text goes to {to}"] if to else []), "Its text:", *body[:60], *([f"... and {len(body) - 60} more lines in that file"] if len(body) > 60 else [])]
         if self.host.approve(f"Use your skill {x.called}", "", many=lines) is not True:
             raise No(f"use the skill {x.called}")
+        if not self.available(x):
+            raise pc.Trouble("the project or plugin changed while I was asking, so I didn't use that yes")
         with self.guard:
             if self.questions.get(x.place) is not question or x.place in self.off:
                 raise pc.Trouble("the skill changed while I was asking, so I didn't use that yes")
             self.questions.pop(x.place, None)
             x.approval = self.yes[str(x.folder)] = dict(name=x.name, about=x.about[:300], mark=x.mark, alone=x.alone)
+            if x.by:
+                x.approval["plugin"] = x.place
             self.save()
         return x
 
     def write(self, yes, off):
+        if self.unread:
+            raise pc.Busy("skills.json could not be read. Try again before saving changes")
         pc.keep(self.path, json.dumps(yes | {k: dict(off=True) for k in sorted(off)}, ensure_ascii=False, indent=1))
         self.unsaved_off.clear()
         self.pending.copies.clear()
@@ -688,6 +741,7 @@ class Skills:
         """Everything about him is deleted: what he agreed to and what he switched off as well, else the next save writes it down again."""
         with self.guard:
             self.questions.clear()
+            self.unread = False
             self.yes, self.off, self.using, self.page, self.turned = {}, set(), None, "", ("", 0.0)
             self.unsaved_off.clear()
             self.pending.copies.clear()
@@ -725,6 +779,7 @@ class Skills:
         with self.guard:
             folder = self.grant_folder(grant)
         if folder:
+            self.refresh_scope()
             x = next((x for x in self.there() if str(x.folder) == folder), None)
             if x and (now := self.known(x)) and now.approval.get("grant") == grant:
                 return
@@ -732,7 +787,18 @@ class Skills:
 
     def copies(self, x):
         """One of his own often lies in two folders, for Claude Code and for Codex: that is one skill to him."""
-        return {str(x.folder), *(str(y.folder) for y in list(self.kept.values()) if y.key == x.key and not (x.of() or y.of()))}
+        if x.by:
+            # A plugin can roll back to its old folder after an update.
+            return {str(x.folder), *(at for at, approval in self.yes.items() if approval.get("plugin") == x.place)}
+        if x.of():
+            return {str(x.folder)}
+        copies = {str(x.folder), *(str(y.folder) for y in list(self.kept.values()) if y.key == x.key and not y.of())}
+        # A locked or temporarily missing second SKILL.md is absent from the scan.
+        # Use the saved name only within personal roots. A project can have its own namesake.
+        roots = tuple(os.path.normcase(os.path.realpath(p)) + os.sep for p in PLACES)
+        copies.update(at for at, entry in self.yes.items() if not entry.get("plugin")
+                      and os.path.normcase(at).startswith(roots) and squash(entry["name"]) == x.key)
+        return copies
 
     OFF_FOR_NOW = "The skill is off for now. I could not save the change. A restart may turn it back on with its old approval. Try switching it off again"
 
@@ -777,7 +843,9 @@ class Skills:
     def show(self, failed=None, reason=""):
         rows, found = [], self.there()
         for x in found[:400]:
-            row = dict(id=str(x.folder), name=x.called, about=x.about[:160], of=x.of(), on=x.place not in self.off, known=str(x.folder) in self.yes)
+            saved = self.yes.get(str(x.folder))
+            row = dict(id=str(x.folder), name=x.called, about=x.about[:160], of=x.of(), on=x.place not in self.off,
+                       known=saved is not None and saved.get("plugin") == (x.place if x.by else None))
             if x.place in self.unsaved_off:
                 row.update(wrong=self.OFF_FOR_NOW + ".", retry=True)
             elif x.place == failed:
@@ -786,6 +854,7 @@ class Skills:
         self.host.push(t="skills", rows=rows, more=max(0, len(found) - 400))
 
     def clicked(self, d):
+        self.refresh_scope()
         if d.get("do") == "switch" and (x := next((x for x in self.there() if str(x.folder) == d.get("id")), None)):
             try:
                 self.switch(x, d.get("on") is True)
@@ -942,7 +1011,11 @@ class Skills:
     def quick(self, text, window=None):
         if "skill" not in text:
             return None
-        there = lambda: self.all if getattr(window, "hasty", False) else self.there()          # he is still speaking, and his ears wait for this: no folder is read then
+        def there():
+            if getattr(window, "hasty", False):
+                return self.all        # no folder reads while he is still speaking
+            self.refresh_scope()
+            return self.there()
         if LIST.fullmatch(text):
             return dict(do="skill", act="list")
         if m := made_of(text):
@@ -958,11 +1031,15 @@ class Skills:
             return dict(do="skill", act="on" if on else "off", name=x.name)
         for act, m in (("about", TELL.fullmatch(text)), ("forget", DROP.fullmatch(text))):
             if m and (x := next((x for x in there() if x.key == squash(m[1])), None)):
+                if act == "forget":
+                    return dict(do="skill", act=act, name=x.name, personal=not x.of())
                 return dict(do="skill", act=act, name=x.name)
         return None
 
     def serve(self, step, window=None):
         act, self.page = step.get("act"), ""
+        if act in ("list", "about", "forget", "on", "off"):
+            self.refresh_scope()
         if act == "list":
             all_ = self.used()
             return (f"You have {len(all_)} skill{'s' * (len(all_) != 1)}: {', '.join(x.called for x in all_[:8])}{f' and {len(all_) - 8} more' if len(all_) > 8 else ''}. Say use my, the name, and skill." if all_ else
@@ -972,8 +1049,10 @@ class Skills:
             return self.make(name)
         if act in ("about", "forget", "on", "off"):
             x = next(iter(self.like(name)), None)
-            if x is None:
+            if x is None or act == "forget" and x.key != squash(name):
                 raise pc.Trouble(f"there is no skill called {name[:60]}")
+            if act == "forget" and "personal" in step and step["personal"] != (not x.of()):
+                raise pc.Trouble("The skill changed. Please tell me which one to forget again")
             if act == "about":
                 return (re.match(r".{20,}?[.!?](?=\s|$)", x.about) or [x.about[:200]])[0] or "It does not say what it is for."
             if act in ("on", "off"):
@@ -986,10 +1065,14 @@ class Skills:
             with self.guard:
                 copies = self.copies(x)
                 self.retire({x.place} if x.by else copies)
-                had = None
+                had = copies & self.pending.copies
                 for at in copies:
                     had = self.yes.pop(at, None) or had
-                self.save(strict=True)
+                self.pending.copies.update(copies)
+                try:
+                    self.save(strict=True)
+                except pc.Trouble as e:
+                    raise pc.Busy(f"{e}. A restart may restore the old approval. Try forgetting it again") from e
             return f"I will ask you before I use {x.called} again." if had else f"I was not using {x.called}."
         step.pop("act", None)                   # "open" or whatever else a model puts there
         x, file = self.agree(name), str(step.get("file") or "SKILL.md").replace("\\", "/").removeprefix("./")
