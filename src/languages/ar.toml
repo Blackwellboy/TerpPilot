@@ -753,6 +753,7 @@ blank = "فراغ"
 [ar.cards]
 "Send to Hermes in T3 Code" = "إرسال إلى Hermes في T3 Code"
 "Send to Hermes Agent" = "إرسال إلى Hermes Agent"
+"Send to T3 Code" = "إرسال إلى T3 Code"
 "Start a Hermes thread in T3 Code" = "بدء محادثة مع Hermes في T3 Code"
 "Start a chat in Hermes Agent" = "بدء محادثة في Hermes Agent"
 "Stop Hermes in {}" = "إيقاف Hermes في {}"
