@@ -428,6 +428,7 @@ SAVE_CLICK = re.compile(r"""(?:please\s+)?(?:click|press|choose|select|tap)(?:\s
 
 
 FIELD_QUESTION = "Which field should I change?"
+NEW_VALUE = "That change was stopped. Which field and new value should I use?"
 NUMERIC_EDIT = re.compile(r"(?i)(?:please )?(?:set|change|update|make) (?:the |my )?([\w -]+?) to ([-+]?\d+(?:[.,]\d+)?|[a-z -]+?)(?:%| percent)?(?:,? please)?[.!?]?")
 
 
@@ -450,6 +451,10 @@ def numeric_field(goal, reply, row, rows, selected):
     """A model's choice of id cannot settle which of several named fields the user meant."""
     wanted = numeric_target(goal)
     if not wanted and reply:
+        if NUMERIC_EDIT.fullmatch(" ".join(goal.split())):
+            return  # a new, nonnumeric edit such as "Set language to Dutch"
+        if reply == "cancelled":
+            raise Which(NEW_VALUE)
         wanted = re.sub(r"^(?:the |my )", "", flat(goal))
     if not wanted:
         return
@@ -466,9 +471,9 @@ def numeric_field(goal, reply, row, rows, selected):
 class Guard:
     """Second looks for one job. goal() and talk hold the user's own words, stop is what to raise so that the model hears about it."""
 
-    def __init__(self, goal, talk=(), stop=ValueError, note=lambda text: None, check=lambda: None, window=None, ran=(), switches=None):
+    def __init__(self, goal, talk=(), stop=ValueError, note=lambda text: None, check=lambda: None, window=None, ran=(), switches=None, field_question=""):
         self.goal, self.talk, self.stop, self.note = goal, [t for t in talk if not t.startswith("assistant:")], stop, note
-        self.field_reply = numeric_reply(talk)
+        self.field_reply = field_question or ("asked" if numeric_reply(talk) else "")
         self.text = bool(TEXT.search(next((t for t in reversed(talk) if t.startswith("assistant:")), "")))       # his words may be the text that was asked for
         self.told, self.nudges = set(), 0       # what the model was told already; how often it was told something
         self.first, self.row = None, ""         # the controls at the start; the row that was clicked last

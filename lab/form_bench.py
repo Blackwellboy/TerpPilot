@@ -300,6 +300,38 @@ def check():
             say(f"{step['do']} cannot choose for us", True)
         else:
             say(f"{step['do']} cannot choose for us", False)
+    # Stop cancels the amount too. Recent talk can still contain that question.
+    for keep in (False, True):
+        for field in ("Voice volume", "Music volume"):
+            p = settings()
+            mind = Told(script([("Music volume", "40")], settings))
+            agent = pilot.TerpPilot(p, mind, lambda *_: False)
+            def request(goal, history=()):
+                return agent.run(goal, pilot.Window(p, 1, 1), talk=history)
+            first = request("Set the volume to 40.")
+            say("asked before Stop", first["status"] == "ask" and not first["steps"], first)
+            agent.halted = True
+            mind.left[:] = [script([(field, "40")], settings)]
+            reply = request("Voice volume", talk if keep else ())
+            say(f"Stop discards the old amount for {field}, history={keep}", reply["status"] == "ask" and not reply["steps"] and p.data == settings().data, reply)
+            mind.left[:] = [script([("Voice volume", "26")], settings)]
+            fresh = request("Set the voice volume to 26.")
+            say("a fresh request after Stop", fresh["status"] == "done" and p.data == now_set(Voice_volume="26")(settings().data), fresh)
+    # The planner can ask in its own words too. The answer cannot revive a cancelled value.
+    for stopped in (False, True):
+        p = settings()
+        mind = Told(script([ASK], settings))
+        agent = pilot.TerpPilot(p, mind, lambda *_: False)
+        first = agent.run("Set the volume to 40.", pilot.Window(p, 1, 1))
+        agent.halted = stopped
+        mind.left[:] = [script([("Voice volume", "40")], settings)]
+        reply = agent.run("Voice volume", pilot.Window(p, 1, 1))
+        expected = settings().data if stopped else now_set(Voice_volume="40")(settings().data)
+        say(f"planner asked, stopped={stopped}", first["status"] == "ask" and p.data == expected and reply["status"] == ("ask" if stopped else "done"), reply)
+        if stopped:
+            mind.left[:] = [script([("Language", "Dutch")], settings)]
+            fresh = agent.run("Set language to Dutch.", pilot.Window(p, 1, 1))
+            say("a new nonnumeric edit after Stop", fresh["status"] == "done" and p.data == now_set(Language="Dutch")(settings().data), fresh)
     # Test the desktop shortcut before any PC action can execute.
     def quick(make, goal):
         page = pilot.Window(make(), 1, 1)
