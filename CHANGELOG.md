@@ -49,6 +49,7 @@ The biggest step so far. It understands what you point at, speaks five more lang
 
 ### Fixed
 
+- **The screen you name, the speed you say, and brightness zero.** If you ask for 144 Hz on the second monitor while it is unplugged, TerpPilot tells you there is only one screen. It changed the main one before. "59.94 Hz" is no longer read as 94, and "brightness to zero" sets it instead of telling you how bright it is.
 - **A reminder can name a notes app.** The notes are not read for that any more. Try this: "Remind me in ten minutes to check my Obsidian notes."
 - **Linux checks the original window before filling in a form.** If you ask Copilot to find Sam’s number in your contacts and put it in the open form, switching back to the form no longer counts as finishing the job. If the tab or record changes, Copilot stops before typing.
 - **Linux resumes unfinished setup.** If you press Talk or reopen TerpPilot before clicking Done, you return to your place in setup. Click Done, then press Talk to start listening.

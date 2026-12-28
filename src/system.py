@@ -3569,7 +3569,7 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         return [(now, 100, lambda v, way=ways[name], steps=steps: put_(way, steps, v)) for now, steps, name in seen if name in ways]
 
     def do_brightness(self, step, window):
-        every, to = self.lamps(), str(step.get("to") or "")
+        every, to = self.lamps(), "" if step.get("to") is None else str(step["to"])        # 0 is a brightness as well
         if not every:
             raise Trouble("none of these screens lets me change its brightness. One on a cable may need DDC/CI switched on in its own menu; the built-in one of a laptop may need its own graphics driver from Windows Update")
         if not to:
@@ -3602,16 +3602,19 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
             step["was"] = was
             undo.setting(self.host, "setting", "how your screens are joined", was, d.joined, lambda x: d.join(x) and until(lambda: d.joined() == x, 6, .1))
             return None
-        s = next(x for x in at if (x[0] == pc.screen_of(window.at["window_id"]) if window else x[3]))
-        if step.get("screen") and len(at) > 1:
+        s = next((x for x in at if (x[0] == pc.screen_of(window.at["window_id"]) if window else x[3])), None)
+        if not s:
+            raise Trouble("Windows cannot do that with the screens that are connected")
+        if step.get("screen") and (len(at) > 1 or monitors.word(step["screen"]) not in (None, *monitors.SHAPE.values())):       # with one left, "the second" is not there. "My monitor" and "my ultrawide" can be that one
             s = pc.pick_screen(at, s[0], step["screen"])
         name = d.name(s[0])                     # its handle can change with its size
         now, every = d.modes(name)
         if not to:
             return f"That screen shows {now[0]} by {now[1]} at {now[2]} hertz."
-        m, speed = re.match(r"(\d{3,5}) ?(?:x|by|×) ?(\d{3,5})", to), re.search(r"\b(\d{2,3}) ?(?:hz|hertz)\b", to)
+        m = re.match(r"(\d{3,5}) ?(?:x|by|×) ?(\d{3,5})", to)
+        speed = re.search(r"\b(\d{2,3}(?:[.,]\d+)?) ?(?:hz|hertz)\b", to[m.end() if m else 0:])
         wide = {"720p": (1280, 720), "1080p": (1920, 1080), "1440p": (2560, 1440), "2k": (2560, 1440), "4k": (3840, 2160)}.get(to.split()[0]) or m and (int(m[1]), int(m[2]))
-        speed = speed and int(speed[1])
+        speed = speed and float(speed[1].replace(",", "."))
         if not wide and not speed:
             raise Trouble(f"I cannot set a screen to {step.get('to')!r}")
         same = [m for m in every if m[:2] == (wide or now[:2])]
@@ -3620,7 +3623,7 @@ More: screenshots, one app's sound, lock or restart the PC, tidy a folder, move,
         fit = [m for m in same if not speed or abs(m[2] - speed) <= 1]
         if not fit:
             raise Trouble(f"at that size this screen can do {listed(sorted({m[2] for m in same}))} hertz")
-        mode = min(fit, key=lambda m: abs(m[2] - (speed or now[2])))
+        mode = min(fit, key=lambda m: abs(m[2] - int(1.0005 * (speed or now[2]))))      # Windows lists 59.94 as 59, some screens only as 60. 59.997 means 60
         if mode == now:
             return "It is like that already."
         if not d.set(name, mode, keep=bool(step.get("back"))) or not until(lambda: d.modes(name)[0] == mode, 5, .1):
