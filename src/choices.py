@@ -361,7 +361,7 @@ def raw():
         return {t: dict(v) for t, v in said.items()}
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError, parts.Wrong):
+    except (OSError, ValueError, RecursionError, parts.Wrong):
         return None
 
 
@@ -805,6 +805,7 @@ def speech_key(m, address):
 
 class Choices:
     """What the page asks for, one thing after the other, and what it shows."""
+    cold = False                                # was the setup file damaged at the start already, so that no earlier setup is known
 
     def __init__(self, server):
         self.server, self.one, self.looks = server, threading.Lock(), threading.Lock()
@@ -816,7 +817,8 @@ class Choices:
         self.watched = {}                       # what he went to get, and until when it is looked for
         self.had = {k: parts.as_meant(os.environ.get(k, "")) for k in (*KEYS, scribe.KEY)}
         self.alone = {k for k, v in self.had.items() if v and v != (parts.looked_up(k) or v)}            # set for this start alone, though Windows has another one: that stays
-        self.good = raw() or {}
+        self.good = raw()
+        self.cold, self.good = self.good is None, self.good or {}
         self.file = parts.FILE.with_name("choices.json")            # what each source was set to when he last used it, so going back is one click too
         try:
             self.known = {k: v for k, v in json.loads(self.file.read_text("utf-8")).items() if isinstance(v, dict)}
@@ -829,10 +831,13 @@ class Choices:
         if current is None:
             if not repair:
                 raise pc.Trouble(f"{parts.FILE.name} has a mistake in it")
-            for role in configure.refusals(configure.setup_snapshot()):
+            original = configure.setup_snapshot()
+            for role in configure.refusals(original):
                 self.good[role] = dict(self.good.get(role, {}), sees=False)
+            if self.cold:
+                self.good["voice"] = dict(use=configure.homely(original or b""))
         elif current:
-            self.good = current
+            self.good, self.cold = current, False
         return {t: dict(v) for t, v in self.good.items()}
 
     def asked(self, d):
@@ -1510,6 +1515,8 @@ class Choices:
 
     def put(self, said, redo=(), *, original, claude_plan=False):
         """In force, now and at the next start."""
+        if self.cold and not said.get("brain", {}).get("use"):
+            raise No("Your setup file has a mistake, and perhaps everything ran on this PC. Choose a model under Planning first, or correct data/setup.toml.")
         if self.starts.locked():
             self.say("Takes over once TerpPilot has started")
         with self.starts:
@@ -1539,8 +1546,11 @@ class Choices:
         try:
             configure.check_setup(original)
             before = parts.FILE.read_text("utf-8-sig", errors="replace") if parts.FILE.is_file() else ""          # an editor may have saved it in another writing. That is a mistake like any other, and what he wrote is copied below
-            keep = before and (raw() is None or not before.startswith(OURS))     # what he wrote himself is never the one that is lost
-            pc.keep(parts.FILE, edited(before, said), before_replace=lambda: configure.prepare_replace(original, keep))
+            damaged = raw() is None
+            keep = before and (damaged or not before.startswith(OURS))
+            # Keep a byte-for-byte copy of an invalid file. Do not parse it
+            # again, or let a later preference change replace that backup.
+            pc.keep(parts.FILE, edited(OURS if damaged else before, said), before_replace=lambda: configure.prepare_replace(original, keep))
             self.good = {t: dict(v) for t, v in said.items()}
         except (OSError, pc.Trouble) as e:
             undo()

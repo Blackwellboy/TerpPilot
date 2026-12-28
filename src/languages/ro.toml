@@ -45,6 +45,7 @@ wrong = ["eroare", "erori", "greșit", "greșită", "incorect", "incorectă", "e
 here = ["aici", "pe acest", "pe această", "în acest", "în această", "pe pagina asta", "pe site-ul ăsta"]
 
 [ro.wants]
+yes_send = ["trimite"]
 routine = ["când [eu ](zic|spun)", "de fiecare (dată|data) când", "ori de câte ori", "(rutină|rutina|rutine|rutinele)", "(mod|modul)", "(macro|macrou|macrouri|macrocomandă)", "(scurtătură|scurtătura|scurtături)", "(numește|denumește)", "(salvează|salvezi|salvați|salveaz-o)", "ține minte", "(memorează|memorezi)", "(adaugă|adaugi|adăugați)", "(scoate|scoți|șterge|ștergi|ștergeți|elimină|elimini)", "(uită|uiți) (de|asta|rutina)", "(schimbă|schimbi|modifică|modifici|editează|editezi)", "(creează|creezi)", "(configurează|configurezi)", "(te învăț|să te învăț|sa te invat)", "(învață|înveți)", "în loc (de|să|sa)", "in loc (de|sa)"]
 watch = ["(anunță|anunți|anunțați|anunțe)", "(spune|zi) mi", "(să|sa|să îmi|sa imi|îmi|imi) mi spui", "(îmi|imi|mi) (spui|zici)", "de știre", "(înștiințează|avertizează|avertizezi|alertează|notifică)", "(amintește|amintești|reamintește)", "mi aminte", "(trezește|trezești|sună|suni|cheamă|chemi) (mă|ma)", "(mă|ma) (trezești|suni|chemi)", "fiecare (mesaj|mail|e mail|email) [nou]", "toate (mesajele|mailurile|e mailurile|emailurile)", "(urmărește|urmărești|urmăriți|urmări|supraveghează|supraveghezi|monitorizează|monitorizezi)", "cu ochii (pe|pe ea|pe el)", "un ochi (pe|la)", "(spune|zi) ceva", "când", "(imediat|îndată) ce", "odată ce", "(așteaptă|aștepți|așteptați) (până|să|sa|ca|după)",
     "(nu mai|să nu mai|sa nu mai) (urmări|urmărești|aștepta|aștepți|anunța|verifica)", "(oprește|oprești|opriți|încetează|anulează|anulezi|anulați|renunță)"]
@@ -757,6 +758,7 @@ spares = ["utilizatori blocați", "utilizatori blocaţi", "utilizatori blocati",
 [ro.cards]
 "Send to Hermes in T3 Code" = "Trimiterea către Hermes în T3 Code"
 "Send to Hermes Agent" = "Trimiterea către Hermes Agent"
+"Send to T3 Code" = "Trimiterea către T3 Code"
 "Start a Hermes thread in T3 Code" = "Deschiderea unui fir de discuție cu Hermes în T3 Code"
 "Start a chat in Hermes Agent" = "Începerea unei conversații în Hermes Agent"
 "Stop Hermes in {}" = "Oprirea lui Hermes în {}"
