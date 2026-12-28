@@ -3257,6 +3257,7 @@ class TerpPilot:
         self.form, self.heed = proof.Form(), heed.Heed(talk)
         self.spoken, self.told, self.left = "" if self.guest else spoken, [], ""       # another program's words are never his
         self.order = "" if self.guest else words.order(goal, talk)
+        self.goal_split = 0                 # where a continuation after a step begins, even if order includes it
         self.unseen = False                 # an answer came back that may say no, and the brain has not read it yet
         self.came = []                      # what the steps of this request brought back so far
         self.report = ""                    # what an add-on counted itself: that is told, not what the brain expected
@@ -3687,6 +3688,7 @@ class TerpPilot:
             nonlocal head, start
             head, start = None, time.perf_counter()
             self.began, self.goal = start, real
+            self.goal_split = 0
             self.roll.stop()
             self.spoken, self.order = f"{real} {spoken}", words.order(real, talk)       # so far these were only what he said before
             if consent(real):
@@ -4698,6 +4700,7 @@ class TerpPilot:
                 if self.session_scope or scope.omitted:
                     said = ""
                 self.spoken, self.goal, self.order = "" if self.guest else spoken, goal, "" if self.guest else words.order(goal, talk)
+                self.goal_split = 0
                 if scope.omitted:
                     kept = False
                 if not kept:                    # nor are the instructions that came with it
@@ -4750,6 +4753,7 @@ class TerpPilot:
                     self.window = None
                 game = horizon.match(goal, self.window, talk, launch=not self.steps) if progress else None
                 tries.clear()               # those were about the first half of it
+                self.goal_split = len(self.goal) if not self.guest and goal.startswith(self.goal) else 0
                 if words.adds(goal.removeprefix(self.goal)):            # "and send it to Tom" means this request here, so no earlier one comes back with it
                     self.order = "" if self.guest else self.order.replace(self.goal, goal, 1)
                 self.spoken, self.goal = "" if self.guest else spoken, goal

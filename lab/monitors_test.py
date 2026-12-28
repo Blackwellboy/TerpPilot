@@ -258,6 +258,18 @@ check("a correction to a missing screen never falls back to the old choice", "on
 h, d = pen([(0, 0, *FHD)])
 h.goal = h.order = "Draw a diagram on the second screen"
 check("the only screen cannot substitute for a missing second screen", "only 1" in str(says(d.serve, dict(do="draw", shapes=BOARD), win())) and not h.boxes())
+h, d = pen([(0, 0, *FHD), (1920, 0, *FHD)])
+first = "Draw the water cycle"
+h.terppilot = Fake(goal_split=len(first))
+h.goal = h.order = first + " on the right screen"
+check("when the order grew with the goal, the added destination still wins", d.place(dict(screen="left"), win())["name"] == "D1")
+h.goal = h.order = first + " on the third screen"
+check("an unavailable added destination cannot reuse the plan", "only 2" in str(says(d.serve, dict(do="draw", shapes=BOARD, screen="left"), win())) and not h.boxes())
+first = "Draw it, actually on the right monitor"
+h.terppilot.goal_split = len(first)
+h.goal = h.order = first + " make it blue"
+check("adding a colour keeps the earlier correction", d.place(dict(screen="left"), win())["name"] == "D1")
+h, d = pen([(0, 0, *FHD)])
 h.goal = h.order = "Draw a diagram on the main screen"
 check("a single main screen remains available", d.place({}, win())["name"] == "D0")
 

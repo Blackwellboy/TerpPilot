@@ -869,8 +869,11 @@ More: big text, arrows and shapes anywhere, charts, math, colours, change the di
         whole = getattr(self.host, "goal", "") or first         # also what he added when a step had run
         # A new destination at the end of an amended request supersedes even a
         # stale planner choice. Do not mistake "not on..." for a correction.
-        more = whole.removeprefix(first).lstrip(" ,.:;!?")
-        changes = re.split(r"(?i)\b(?:actually|instead|no|I mean)[, ]+(?=on(?:to)? )", whole)
+        split = getattr(getattr(self.host, "terppilot", None), "goal_split", 0)
+        more = (whole[split:] if split else whole.removeprefix(first)).lstrip(" \n,.:;!?")
+        # A plain new destination beats an earlier correction. A colour change does not.
+        latest = more if split and re.match(r"(?i)on(?:to)? ", more) else whole
+        changes = re.split(r"(?i)\b(?:actually|instead|no|I mean)[, ]+(?=on(?:to)? )", latest)
         if len(changes) > 1:
             more = changes[-1]
         if re.match(r"(?i)on(?:to)? ", more):
