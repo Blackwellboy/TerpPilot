@@ -232,6 +232,12 @@ class Words:
         self.opens, self.closes = re.compile(rf"(?:(?:{row(d['please'] + d.get('openers', []))}) )+(?=\S)"), re.compile(rf"(?: (?:{row(d['please'] + d.get('closers', []))}))+$")
         self.forms = {plain(k): v for k, v in d.get("forms", {}).items()}         # "abrí" is "abre", "öffnen Sie" is "öffne"
         self.formed = re.compile(rf"({either(self.forms)}) (?=\S)")
+        # Keep personal sources separate from ambiguity, negation and other
+        # reasons to decline a shortcut. The planner needs this distinction too.
+        self.local_sources = re.compile(rf"(?:^| )(?:{either(d.get('local_sources', []))})(?: |$)")
+        self.local_exact = {plain(x) for x in d.get("local_exact", [])}
+        self.local_endings = re.compile(rf"(?:^| )(?:{either(d.get('local_endings', []))})$")
+        self.phone_calls = re.compile(rf"(?:^| )(?:{either(d.get('phone_calls', []))})$")
         self.unsought = re.compile("|".join((".* " if x.startswith("...") else "") + re.escape(plain(x)) + (r"(?: |$)" if x.endswith("...") else r"$" if x[0] in ".=" else "" if x.endswith("'") else r"(?: |$)") for x in d.get("unsought", [])) or "(?!)")
         self.remarks, self.few = (re.compile(rf"(?:{either(d.get(k, []))})(?: |$)") for k in ("remarks", "some"))
         self.doubts = re.compile(rf"\b(?:{either(d.get('doubts', []))})\b")
@@ -366,6 +372,22 @@ class Words:
         m = self.formed.match(said)
         return self.forms[m[1]] + " " + text[where[m.end() - 1]:] if m and "," not in text[:where[m.end()]] else text         # "Cherche Moi, moche et méchant" is a film
 
+    def local_query(self, query):
+        return query in self.local_exact or bool(self.local_sources.search(query))
+
+    def local_search(self, text):
+        """Retain the source even when there is no English shortcut translation."""
+        said = self.bare(plain(self.shorter(self.uncalled(text) or text)))
+        if self.phone_calls.search(said):
+            return True
+        if self.local_endings.search(said) and self.local_sources.search(said):
+            return True
+        for rule, english in self.candidates(said):
+            if english.startswith("search ") and (match := rule.fullmatch(said)):
+                if self.local_query(match.groupdict().get("words", "")):
+                    return True
+        return False
+
     def exactly(self, text):
         import reflex
         whole, where = flat(text)
@@ -417,6 +439,8 @@ class Words:
                     return None                 # he wants an answer or a thing of his, not a page of results, or no search at all
                 elif english == "search for {words}" and self.here.match(got):
                     return None                 # "busca en este sitio": the web is not where he wants it
+                elif hunts and (self.local_query(got) or self.phone_calls.search(said)):
+                    return None
                 elif hunts and (self.unsought.match(got) or self.refers.match(got) and len(got.split()) < 2 or self.points.match(got) and len(got.split()) < 4 or self.no.match(got) and len(got.split()) < 2):
                     return None                 # "cerca di aprire Discord" is "try to", and "cherche ça sur Google" is for who knows what "ça" is
                 elif hunts and (kind := self.nicely.search(said)) and kind[0] != got and (kind.start() <= m.start(slot) or kind.end() == m.end(slot)):
