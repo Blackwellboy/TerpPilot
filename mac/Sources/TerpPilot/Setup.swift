@@ -286,6 +286,7 @@ final class Shortcut {
         let text: String
         let language: Tongue
         let reply: UUID?
+        var helper: Helpers.Completion? = nil
     }
 
     func sayNotices(_ notices: [Notice], voice: String, speed: Double) {

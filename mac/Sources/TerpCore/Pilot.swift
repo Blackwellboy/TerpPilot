@@ -194,7 +194,7 @@ public final class Pilot: @unchecked Sendable {
         let key: Int, bundle: String, name: String, at: Date
     }
     private var lastApp: OpenedApp?, openedHere: OpenedApp?
-    private var conversation = 0, startedIn = 0
+    private var conversation = 0, startedIn = 0, clarifying = false
     private var askedForMove = false
     private struct SideQuestion {
         let goal: String, key: Int, bundle: String, page: String
@@ -264,6 +264,7 @@ public final class Pilot: @unchecked Sendable {
 
     public func forgetPlan() {
         lock.withLock {
+            clarifying = false
             if paused != nil { lostOffer = true }
             paused = nil
             pauseVersion += 1
@@ -277,7 +278,7 @@ public final class Pilot: @unchecked Sendable {
     }
     public func forgetOpenedApp(keepPlan: Bool = false) {
         lock.withLock {
-            lastApp = nil; conversation += 1
+            lastApp = nil; clarifying = false; conversation += 1
             if !keepPlan { askedForMove = false; sideQuestion = nil; forgetPlan() }
         }
     }
@@ -428,6 +429,13 @@ public final class Pilot: @unchecked Sendable {
         let these = Requests(quick: quick)
         let before = lock.withLock { requests = these; return pauseVersion }
         let result = await execute(goal, talk: talk, quick: quick, more: more, guest: guest, fix: fix, marked: marked, markedTarget: markedTarget, direct: direct)
+        if !guest, let result {
+            lock.withLock {
+                if requests === these && before == pauseVersion && startedIn == conversation && !_halted {
+                    clarifying = result.status == .ask
+                }
+            }
+        }
         if quick, let result, !guest {
             lock.withLock {
                 sideQuestion = nil
@@ -471,6 +479,15 @@ public final class Pilot: @unchecked Sendable {
             return finish(.ask, "Which local app should I search? For a web search, quote the exact public topic.")
         }
         let interactive = direct && !guest && !more && fix == nil && marked == nil
+        // In a reply, “Google Messages” or “Google Payroll.pdf” may name
+        // the app or file. Resolve this before shortcuts or the planner.
+        if interactive, lock.withLock({ clarifying }) {
+            let reply = Reflexes.plain(tongue.command(goal))
+            if reply == "google" || reply.hasPrefix("google ") {
+                if quick { return nil }
+                return finish(.ask, "Please say the full command, like Open Google Messages or Search Google for followed by a public topic.")
+            }
+        }
         let question = lock.withLock {
             let pending = sideQuestion
             if !guest && !quick { sideQuestion = nil }
@@ -571,8 +588,11 @@ public final class Pilot: @unchecked Sendable {
                     guard interactive, Self.quitsOpenedApp(pair.tail) else {
                         return finish(.ask, "Which app should I open and quit?")
                     }
-                    var missing = false
-                    let opening = Reflexes.appForQuit(pair.command, screen: screen, desktop: desktop) { [self] in
+                    var missing = false, selected: MacDesktop.Choice?
+                    let opening = Reflexes.appForQuit(pair.command, screen: screen, desktop: desktop, selectApp: { name in
+                        if let mac = desktop as? MacDesktop { return mac.select(name, keeping: &selected) }
+                        return desktop.has(name)
+                    }) { [self] in
                         do { try screen?.read() } catch { missing = true }
                         return screen?.rows ?? []
                     }
@@ -581,9 +601,12 @@ public final class Pilot: @unchecked Sendable {
                           name != "music" || app.bundle == "com.apple.Music" else {
                         return finish(.ask, "Which app should I open and quit?")
                     }
+                    if desktop is MacDesktop, selected?.bundle != app.bundle {
+                        return finish(.ask, "Which app should I open and quit?")
+                    }
                     emit(.began); dropNumbers(); endGuide(); stopRolling()
                     try check()
-                    target = try openApp(name)
+                    target = try openApp(name, choice: selected)
                     let line = "Opened \(screen?.app ?? name)"
                     steps.append(line)
                     emit(.step(line, ok: true, ms: Int(1000 * Date().timeIntervalSince(started))))
@@ -613,7 +636,7 @@ public final class Pilot: @unchecked Sendable {
             let i = Date() < c.until ? Reflexes.pick(tongue.counted(goal), of: c.rows.count, sure: quick) : nil
             let deed = !guest && i == nil && Date() < c.until ? Reflexes.deed(goal, of: c.rows.count) : nil
             if !quick || i != nil || deed != nil || Date() >= c.until { dropNumbers() }          // half a sentence does not take them away
-            if let i { emit(.began); return await picked(c.rows[i], c.screen) }
+            if let i { emit(.began); return await picked(c.rows[i], c) }
             if let deed { emit(.began); return await dealt(deed, c) }
         }
         if !guest, let m = guest ? nil : lock.withLock({ mesh }) {
@@ -867,15 +890,21 @@ public final class Pilot: @unchecked Sendable {
 
     // MARK: reflexes
 
-    private func openApp(_ name: String) throws -> OpenedApp? {
+    private func openApp(_ name: String, choice: MacDesktop.Choice? = nil) throws -> OpenedApp? {
         try checkFollowTarget()
-        let s = try desktop.open(name)
+        let s: Screen
+        if let choice, let mac = desktop as? MacDesktop {
+            guard choice.name == name else { throw Trouble("the requested app changed") }
+            s = try mac.open(choice)
+        } else {
+            s = try desktop.open(name)
+        }
         screen = s
         try check()
         guard !s.bundle.isEmpty, s.bundle != "com.apple.finder" else { return nil }
         if name == "music" {
             guard s.bundle == "com.apple.Music" else { return nil }
-        } else if Words.joined(s.app) != Words.joined(name) && Words.joined(s.app) != MacDesktop.plain(name) {
+        } else if Words.targetName(s.app) != Words.targetName(name) && Words.targetName(s.app) != MacDesktop.plain(name) {
             return nil
         }
         return OpenedApp(key: s.key, bundle: s.bundle, name: s.app, at: Date())
@@ -905,7 +934,7 @@ public final class Pilot: @unchecked Sendable {
             try check()
             guard let source = screen, let desk = desktop as? WatchDesktop, !part.contains("/"), !part.contains(":"),
                   case .app(let name)? = Reflexes.find(part, screen: nil, desktop: desk, rows: { [] }),
-                  Words.joined(part) == "open " + name else { return finish(.fail, "I stopped before acting in another window or tab.") }
+                  Words.targetName(part) == "open " + name else { return finish(.fail, "I stopped before acting in another window or tab.") }
             // macOS may accept Close before displaying a Save sheet. Never inspect the new foreground.
             let end = Date().addingTimeInterval(0.6)
             while afterClose && !desk.confirmedClosed(source) {
@@ -927,7 +956,12 @@ public final class Pilot: @unchecked Sendable {
             return screen?.rows ?? []
         }
         let again = sought.flatMap { Reflexes.onward.full(Reflexes.plain(text)) != nil && $0.screen.key == screen?.key ? $0 : nil }
-        guard let hit = again != nil ? .onward : Reflexes.find(text, screen: screen, desktop: desktop, rolling: rolling, rows: look) else { return nil }
+        var choice: MacDesktop.Choice?
+        func selectApp(_ name: String) -> Bool {
+            if let mac = desktop as? MacDesktop { return mac.select(name, keeping: &choice) }
+            return desktop.has(name)
+        }
+        guard let hit = again != nil ? .onward : Reflexes.find(text, screen: screen, desktop: desktop, rolling: rolling, selectApp: selectApp, rows: look) else { return nil }
         if case .chromeTab = hit, quick || !(Reflexes.wantsChromeTab(spoken) || tongue == .de && Reflexes.wantsChromeTab(tongue.command(spoken))) { return nil }
         // A window, location or condition can still follow the app name.
         if quick {
@@ -989,10 +1023,11 @@ public final class Pilot: @unchecked Sendable {
                 Self.followTarget?.changedTab = true
                 note("Opened a new Chrome tab")
             case .app(let name):
-                if name == "music", desktop.named(name)?.bundle != "com.apple.Music" {
+                if name == "music", desktop.named(name)?.bundle != "com.apple.Music" ||
+                    (desktop is MacDesktop && choice?.bundle != "com.apple.Music") {
                     return finish(.ask, "I couldn’t identify Apple Music. Which app should I open?")
                 }
-                openedHere = try openApp(name)
+                openedHere = try openApp(name, choice: choice)
                 if name == "music", openedHere == nil {
                     return finish(.ask, "I couldn’t verify the Apple Music window. Which app do you mean?")
                 }
@@ -1091,7 +1126,7 @@ public final class Pilot: @unchecked Sendable {
         } catch {
             emit(.repair("\(error)"))
             if halted { return finish(.stopped, "", aloud: false) }
-            if case .app(let name) = hit, Self.followTarget != nil || name == "music" { return finish(.fail, plainly(error)) }
+            if case .app(let name) = hit, choice != nil || Self.followTarget != nil || name == "music" { return finish(.fail, plainly(error)) }
             if case .quit("music") = hit { return finish(.fail, plainly(error)) }
             if own || held { return finish(.fail, plainly(error)) }          // after a yes, nobody begins again from the start
             return nil                                      // the brain may know another way
@@ -1215,7 +1250,21 @@ public final class Pilot: @unchecked Sendable {
 
     // MARK: numbers to choose by
 
-    private struct Choice { let rows: [Row], screen: Screen, until: Date }
+    private struct Choice {
+        let rows: [Row], screen: Screen, until: Date
+        let key: Int, bundle: String, page: String?
+        init(rows: [Row], screen: Screen, until: Date) {
+            self.rows = rows; self.screen = screen; self.until = until
+            key = screen.key; bundle = screen.bundle
+            page = screen.isBrowser ? screen.url : nil
+        }
+        func matches(_ front: Screen?) -> Bool {
+            guard let front, front.key == key, front.bundle == bundle,
+                  screen.key == key, screen.bundle == bundle else { return false }
+            if let page { return screen.url == page && screen.currentPage == page && front.currentPage == page }
+            return !screen.isBrowser && !front.isBrowser
+        }
+    }
     private var choice: Choice?
     /// Numbers are on the screen, and one of them is expected.
     /// And it is complete: after "twenty" there may still come a "three".
@@ -1241,21 +1290,33 @@ public final class Pilot: @unchecked Sendable {
         return finish(.ask, say)
     }
     /// A number only says which one. Whether it needs a yes is decided like for any other press.
-    private func picked(_ r: Row, _ s: Screen) async -> Outcome {
-        screen = s
+    private func picked(_ r: Row, _ c: Choice) async -> Outcome {
+        screen = c.screen
         do {
-            _ = try stillThere(r, s)
-            try await act(Step(["do": "click", "id": r.id]))
+            _ = try stillThere(r, c)
+            try await act(Step(["do": "click", "id": r.id]), stillHere: { _ = try self.stillThere(r, c) })
             return try await came()
         } catch is Halt { return finish(.stopped, "", aloud: false) }
         catch let d as Declined { return finish(.declined, "Okay, I left it: \(d.what.cut(60)).") }
         catch { return finish(error is Unsure ? .unproven : .fail, plainly(error)) }
     }
-    private func stillThere(_ r: Row, _ s: Screen) throws -> Row {
-        guard desktop.current()?.key == s.key else { throw Trouble("another window is in front now, so that number does not count any more") }
+    private func stillThere(_ r: Row, _ c: Choice, filling: Bool = false) throws -> Row {
+        let s = c.screen
+        guard c.matches(desktop.current()) else { throw Trouble("another window is in front now, so that number does not count any more") }
         try s.read()
-        // The number stands where the control was. After scrolling, something else may be under it.
-        guard let now = s.row(r.id), now.kind == r.kind, now.label == r.label, abs(now.frame.midX - r.frame.midX) < 12, abs(now.frame.midY - r.frame.midY) < 12 else { throw Trouble("the window has changed since, so that number does not count any more") }
+        try check()
+        let changed = Trouble("the window has changed since, so that number does not count any more")
+        guard c.matches(desktop.current()), let now = s.row(r.id),
+              abs(now.frame.midX - r.frame.midX) < 12, abs(now.frame.midY - r.frame.midY) < 12 else { throw changed }
+        // Two buttons called Open can lead to different destinations. Keep
+        // all the offered metadata, allowing only small layout movement.
+        var expected = r
+        expected.frame = now.frame
+        if filling && r.kind.holdsText {
+            // The set path checks the complete live text against the original.
+            expected.value = now.value; expected.clippedTextHash = now.clippedTextHash
+        }
+        guard expected == now else { throw changed }
         return now
     }
     /// The same end for everything that goes wrong.
@@ -1271,15 +1332,20 @@ public final class Pilot: @unchecked Sendable {
         return await trying {
             switch d {
             case .fill(let i, let text):
-                let r = try stillThere(c.rows[i], s)
+                let r = try stillThere(c.rows[i], c, filling: true)
                 guard r.kind.holdsText || r.kind == .popup else { throw Trouble("nothing can be written in number \(i + 1), it is a \(r.kind.rawValue)") }
                 // More than a few words are the user's, and stay.
                 let shown = c.rows[i]
-                try await act(Step(["do": "set", "id": r.id, "value": text, "add": shown.kind.holdsText && shown.value.count > 60]), numbered: shown)
+                try await act(Step(["do": "set", "id": r.id, "value": text, "add": shown.kind.holdsText && shown.value.count > 60]), numbered: shown,
+                              stillHere: { _ = try self.stillThere(shown, c, filling: true) })
                 return finish(.done, "", aloud: false)
             case .mouse(let i, let how):
-                let r = try stillThere(c.rows[i], s)
-                return try await mouse(CGPoint(x: r.frame.midX, y: r.frame.midY), how, s, r, "number \(i + 1)")
+                let r = try stillThere(c.rows[i], c)
+                let point = CGPoint(x: r.frame.midX, y: r.frame.midY)
+                return try await mouse(point, how, s, r, "number \(i + 1)", stillHere: {
+                    let live = try self.stillThere(c.rows[i], c)
+                    guard live.frame.contains(point) else { throw Trouble("that control moved away from the pointer") }
+                })
             }
         }
     }
@@ -1334,7 +1400,7 @@ public final class Pilot: @unchecked Sendable {
         }
     }
     /// The real mouse, at a place the user has named. `reach` judges it as it does a brain's, and hears here what the control itself would be asked about.
-    private func mouse(_ p: CGPoint, _ how: String, _ s: Screen, _ row: Row?, _ name: String) async throws -> Outcome {
+    private func mouse(_ p: CGPoint, _ how: String, _ s: Screen, _ row: Row?, _ name: String, stillHere: () throws -> Void = {}) async throws -> Outcome {
         let room = s.place ?? s.frame, look = await picture(s), hover = how == "hover"
         guard room.contains(p), room.width > 1, room.height > 1 else { throw Trouble("that place is not in the window any more") }
         if let row, !row.enabled, !hover { throw Trouble("\(row.name.json) is disabled") }
@@ -1352,7 +1418,7 @@ public final class Pilot: @unchecked Sendable {
         glance = (s.key, g)
         let on = seen.map(\.flat).first { !$0.isEmpty && $0.split(separator: " ").count <= 8 } ?? name
         let old = s.rows.map(\.looks)
-        try await reach(Step(["do": "point", "x": Double(1000 * (p.x - room.minX) / room.width), "y": Double(1000 * (p.y - room.minY) / room.height), "how": how, "on": on]), careful: careful)
+        try await reach(Step(["do": "point", "x": Double(1000 * (p.x - room.minX) / room.width), "y": Double(1000 * (p.y - room.minY) / room.height), "how": how, "on": on]), careful: careful, stillHere: stillHere)
         let fine = finish(.done, "", aloud: false)
         guard look != nil, how == "click" || how == "double" else { return fine }          // a menu is a window of its own
         let end = Date().addingTimeInterval(0.4)
@@ -3911,8 +3977,16 @@ public final class Pilot: @unchecked Sendable {
         do {
             answer = try await patient(240) { [weak self, requests] in
                 try await requests.ask(brain, question, picture: seen, planning: false) { [weak self] t in
-                    guard streamSpeech else { return }
-                    for s in told.add(t) where self?.halted == false { self?.emit(.said(s)) }
+                    guard streamSpeech, let self else { return }
+                    // An old stream can call back after Stop and the next arm.
+                    // Check its own run for each sentence, including a reentrant Stop.
+                    for s in told.add(t) {
+                        self.lock.withLock {
+                            guard self.requests === requests, !self._halted,
+                                  (try? requests.checkDispatch()) != nil else { return }
+                            self.emit(.said(s))
+                        }
+                    }
                 }
             }
         } catch { brain.stop(); throw error }              // or it would go on, and the next question would wait for it

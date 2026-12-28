@@ -3,6 +3,60 @@ import Testing
 @testable import TerpCore
 
 @Suite struct ApplePromptTests {
+    @Test(arguments: [
+        ("Studio 2.2", "Studio 2.3"), ("Studio 2.2", "Studio22"),
+        ("Studio 2.2", "Studio 2.2.1"), ("Report42", "Report142"),
+        ("Project 42", "Project 142"), ("Project 42", "Project 420"),
+        ("Report 02", "Report 2"), ("Draft 42", "Draft")
+    ])
+    func preserveExplicitNumbers(_ wanted: String, _ sibling: String) {
+        let goal = "Open " + wanted
+        let other = AppleBrain.Window(number: 1, app: "Notes", title: sibling, here: false)
+        let target = AppleBrain.Window(number: 2, app: "Notes", title: wanted, here: false)
+        let button = AppleBrain.Control(id: 3, kind: "button", name: sibling, on: false)
+        let wrong = AppleBrain.Move(action: "switch window", control: other.name)
+        let right = AppleBrain.Move(action: "switch window", control: target.name)
+        #expect(AppleBrain.only(goal, [], [other]) == nil)
+        #expect(AppleBrain.only(goal, [button], []) == nil)
+        #expect(AppleBrain.only(goal, [], [other, target])?["window"] as? Int == target.number)
+        #expect(AppleBrain.odd([wrong], goal, "", windows: [other]) != nil)
+        #expect(AppleBrain.odd([right], goal, "", windows: [other, target]) == nil)
+        let press = AppleBrain.Move(action: "press button", control: sibling)
+        #expect(AppleBrain.odd([press], goal, "", controls: [button]) != nil)
+        let launch = AppleBrain.Move(action: "open app", text: sibling)
+        #expect(AppleBrain.odd([launch], goal, "") != nil)
+
+        let a = MacDesktop.plain(wanted), b = MacDesktop.plain(sibling)
+        let url = URL(fileURLWithPath: "/fixtures/App.app")
+        #expect(MacDesktop.installedMatch(a, in: [b: url]) == nil)
+        #expect(MacDesktop.installedMatch(a, in: [a: url])?.0 == a)
+        #expect(!MacDesktop.half(a, b))
+        #expect(Reflexes.named(a, [Row(id: 1, kind: .button, label: sibling)]) == nil)
+    }
+
+    @Test func aNumericSuffixCountsInTheReducedPrompt() {
+        let goal = "Open Studio 2.2"
+        let lines = ["Studio 2", "Studio 2", "Studio 2", "Studio 2.2"].enumerated().map {
+            "\($0.offset + 1). \"Notes\" \($0.element.json)"
+        }
+        let prompt = "Goal: \(goal.json)\nOpen windows:\n" + lines.joined(separator: "\n")
+        let kept = AppleBrain.windows(AppleBrain.reduced(prompt, goal: goal))
+        #expect(kept.contains { $0.number == 4 })
+        let rows = (1...15).map { AppleBrain.Control(id: $0, kind: "button", name: $0 == 15 ? "Draft 42" : "Draft", on: false) }
+        #expect(AppleBrain.near(rows, "Open Draft 42", 14).contains { $0.id == 15 })
+    }
+
+    @Test func theNumberBelongsToTheNamedTarget() {
+        let wrong = AppleBrain.Window(number: 1, app: "Editor 42", title: "Draft", here: false)
+        let right = AppleBrain.Window(number: 2, app: "Editor 3", title: "Draft 42", here: false)
+        #expect(AppleBrain.only("Open Draft 42", [], [wrong]) == nil)
+        #expect(AppleBrain.only("Open Draft 42", [], [right])?["window"] as? Int == 2)
+        #expect(AppleBrain.only("Open Draft 42 in Editor 3", [], [right])?["window"] as? Int == 2)
+        let button = AppleBrain.Control(id: 3, kind: "button", name: "Project 420", on: false)
+        let shorthand = AppleBrain.Move(action: "press button", control: "Project 42")
+        #expect(AppleBrain.odd([shorthand], "Open Project 42", "", controls: [button]) != nil)
+    }
+
     @Test(arguments: 4_001...4_005)
     func theMarkerCountsAgainstTheLimit(_ length: Int) {
         let text = "start" + String(repeating: "x", count: length - 8) + "end"
@@ -63,6 +117,42 @@ import Testing
         #expect(kept.map(\.number) == kept.map(\.number).sorted())
     }
 
+    @Test func anExactTitleBeatsThreeShorterTitlesWithTheSameKeywords() {
+        let goal = "Go to My Q2 AI Plan in Notes"
+        let names = ["Plan", "AI Plan", "Q2 AI Plan", "My Q2 AI Plan"]
+        let rows = names.enumerated().map { "\($0.offset + 1). \"Notes\" \($0.element.json)" }
+        let prompt = "Goal: \(goal.json)\nOpen windows:\n" + rows.joined(separator: "\n")
+        let retry = AppleBrain.reduced(prompt, goal: goal)
+        let kept = AppleBrain.windows(retry).map(\.number)
+        #expect(retry.count < prompt.count && kept.count <= 3)
+        #expect(kept.contains(4) && kept == kept.sorted())
+    }
+
+    @Test func aShortDocumentQualifierSurvivesBothRoutes() {
+        let goal = "Go to Project A in Notes"
+        let other = AppleBrain.Window(number: 1, app: "Notes", title: "Project B", here: false)
+        let wanted = AppleBrain.Window(number: 2, app: "Notes", title: "Project A", here: false)
+        let current = AppleBrain.Window(number: 2, app: "Notes", title: "Project A", here: true)
+        let elsewhere = AppleBrain.Window(number: 3, app: "Mail", title: "Project A", here: false)
+        let wrong = AppleBrain.Move(action: "switch window", control: other.name)
+        for candidates in [[other], [other, current], [other, elsewhere]] {
+            #expect(AppleBrain.only(goal, [], candidates) == nil)
+            #expect(AppleBrain.odd([wrong], goal, "", windows: candidates) != nil)
+        }
+        let open = [other, wanted, elsewhere]
+        #expect(AppleBrain.only(goal, [], open)?["window"] as? Int == 2)
+        #expect(AppleBrain.odd([wrong], goal, "", windows: open) != nil)
+        let right = AppleBrain.Move(action: "switch window", control: wanted.name)
+        #expect(AppleBrain.odd([right], goal, "", windows: open) == nil)
+        #expect(AppleBrain.lines([right], [], open).first?["window"] as? Int == 2)
+        let duplicate = AppleBrain.Window(number: 4, app: "Notes", title: wanted.title, here: false)
+        #expect(AppleBrain.only(goal, [], [wanted, duplicate]) == nil)
+        #expect(AppleBrain.lines([right], [], [wanted, duplicate]).first?["do"] as? String == "ask")
+        let variant = AppleBrain.Window(number: 5, app: "Notes", title: "Project a", here: false)
+        #expect(AppleBrain.only(goal, [], [wanted, variant]) == nil)
+        #expect(AppleBrain.odd([right], goal, "", windows: [wanted, variant]) != nil)
+    }
+
     @Test func aRetryCannotAnswerWhatDidYouJustSayWithoutTheAnswer() {
         let goal = "What did you just say?"
         let lines = ["user: What was the deadline?", "assistant: Friday at noon."].map(\.json)
@@ -72,6 +162,33 @@ import Testing
         #expect(retry.count < prompt.count)
         #expect(retry.contains("assistant: Friday at noon."))
         #expect(AppleBrain.before(retry, goal).contains("user: What was the deadline?"))
+    }
+
+    @Test func aPreviousResponseIsKeptOnlyWhenRelevantAndNeverRetriedAfterRefusal() async throws {
+        enum Problem: Error { case exceededContextWindowSize, refusal }
+        let lines = ["user: What was the deadline?", "assistant: Friday at noon."].map(\.json)
+        let noise = (1...60).map { "Other text \($0)" }.joined(separator: "\n")
+        for goal in ["Can you clarify your previous response?", "Open Calendar"] {
+            let prompt = "Goal: \(goal.json)\nRecent talk (oldest first): " + lines.joined(separator: ", ") + "\n" + noise
+            var seen: [String] = []
+            _ = try await AppleBrain.answering(prompt, plans: true) { text in
+                seen.append(text)
+                if seen.count == 1 { throw Problem.exceededContextWindowSize }
+                return "Answer"
+            }
+            let retry = try #require(seen.last)
+            #expect(seen.count == 2 && seen.first == prompt && retry.count < prompt.count)
+            #expect(retry.contains("assistant: Friday at noon.") == (goal != "Open Calendar"))
+            seen.removeAll()
+            do {
+                _ = try await AppleBrain.answering(prompt, plans: true) { text in
+                    seen.append(text)
+                    throw Problem.refusal
+                }
+                Issue.record("A refusal must be propagated.")
+            } catch Problem.refusal { }
+            #expect(seen == [prompt])
+        }
     }
 
     @Test func aLateExactFilenameOutranksSiblingsOnRetry() {

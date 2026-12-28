@@ -700,6 +700,66 @@ private func button(_ n: String) -> Row { Row(id: 1, kind: .button, label: n) }
         #expect(Words.whole("Will you open", "Will you close the window") == "Will you close the window")
         #expect(Words.whole("Would you open the", "Calculator") == "Would you open the Calculator")
     }
+    @Test(arguments: ["Open Word", "Open Microsoft Word", "Open Apple Music", "Open Spotify"])
+    func joinedQuitCapturesExactlyOneLaunchChoice(_ command: String) throws {
+        let desk = Desk(nil)
+        var selected: [String] = []
+        let result = Reflexes.appForQuit(command, screen: nil, desktop: desk, selectApp: {
+            selected.append($0)
+            return true
+        }, rows: { [] })
+        let name = try #require(result)
+        #expect(selected == [name])
+        #expect(name == (command == "Open Apple Music" ? "music" : String(command.dropFirst(5)).lowercased()))
+    }
+
+    @Test(arguments: ["word", "microsoft word"])
+    func aSelectedAppIsNotReplacedByAnotherEdition(_ spoken: String) throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let word = root.appendingPathComponent("Microsoft Word.app")
+        let plus = root.appendingPathComponent("Microsoft Word Plus.app")
+        let contents = word.appendingPathComponent("Contents")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        let url = contents.appendingPathComponent("Info.plist")
+        func write(_ id: String) throws {
+            let plist = ["CFBundleIdentifier": id, "CFBundleName": "Microsoft Word", "CFBundlePackageType": "APPL"]
+            try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: url, options: .atomic)
+        }
+        try write("test.synthetic.Word")
+        var apps = ["microsoft word": word, "microsoft word plus": plus]
+        let name = MacDesktop.plain(spoken)
+        let found = try #require(MacDesktop.installedMatch(name, in: apps))
+        let choice = MacDesktop.Choice(spoken, found.1)
+        #expect(try choice.currentBundle() == "test.synthetic.Word")
+        apps["microsoft word"] = nil
+        #expect(!apps.values.contains(choice.url) && choice.url == word)
+        try write("test.synthetic.Other")
+        #expect(throws: Trouble.self) { try choice.currentBundle() }
+        try FileManager.default.removeItem(at: word)
+        #expect(throws: Trouble.self) { try choice.currentBundle() }
+    }
+
+    @Test(arguments: [("Calculator", "Calculаtor"), ("Заметки", "Заметка"), ("Иван", "Йван"),
+                      ("日本語入力設定", "日本語入力設計"), ("Αθηνά", "Αθήνα"), ("المحاسبة", "المحاسبه"),
+                      ("メモ", "メモ プロ"), ("计算器", "计算机")])
+    func localizedTargetsRequireTheirOwnName(_ first: String, _ second: String) {
+        let a = MacDesktop.plain(first), b = MacDesktop.plain(second)
+        let one = URL(fileURLWithPath: "/fixtures/one.app"), two = URL(fileURLWithPath: "/fixtures/two.app")
+        var apps = [b: two]
+        #expect(a != b)
+        #expect(MacDesktop.installedMatch(a, in: apps) == nil)
+        apps[a] = one
+        #expect(MacDesktop.installedMatch(a, in: apps)?.1 == one)
+        #expect(MacDesktop.installedMatch(b, in: apps)?.1 == two)
+        let x = Row(id: 1, kind: .button, label: first), y = Row(id: 2, kind: .button, label: second)
+        let s = Fake([y, x])
+        #expect(reflex("click " + first, s) == .click(x))
+        #expect(reflex("click " + second, s) == .click(y))
+        s.rows = [y]
+        #expect(reflex("click " + first, s) == nil)
+    }
+
     @Test func aLongAppNameCannotHideAMissingEdition() {
         func match(_ name: String, _ installed: [String]) -> String? {
             let apps = Dictionary(uniqueKeysWithValues: installed.map { ($0, URL(fileURLWithPath: "/" + $0)) })

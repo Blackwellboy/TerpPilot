@@ -61,8 +61,8 @@ public enum Reflexes {
     /// The command without the politeness around it, and without a false start.
     public static func plain(_ text: String) -> String { shortened(text).0 }
 
-    private static func shortened(_ text: String) -> (String, String) {
-        var t = misheard.replace(Words.joined(text), "volume to ")
+    private static func shortened(_ text: String, matchingName: Bool = false) -> (String, String) {
+        var t = misheard.replace(matchingName ? Words.targetName(text) : Words.joined(text), "volume to ")
         t = start.replace(t + " ", "").trimmingCharacters(in: .whitespaces)
         let polite = thanks.replace(t, "")
         if let short = suggested.full(polite)?[1] { return (short, "") }
@@ -248,11 +248,14 @@ public enum Reflexes {
         var wanted: Set<String> = [want, want.replacingOccurrences(of: " ", with: "")]
         for group in same where group.contains(want) { wanted.formUnion(group) }
         let able = rows.filter { ($0.kind.pressable || any && $0.kind != .other) && ($0.enabled || any) && !$0.label.isEmpty }
-        var hits = able.filter { wanted.contains(label($0)) }
-        if hits.isEmpty { hits = able.filter { lead($0) == want } }
-        if hits.isEmpty { hits = able.filter { nearly(want, label($0)) || nearly(want, lead($0)) } }
-        let strict = hits.filter { Words.joined($0.label) == want }
-        if !strict.isEmpty { hits = strict }
+        var hits = able.filter { Words.targetName($0.label) == want }
+        if hits.isEmpty && want.utf8.allSatisfy({ $0 < 128 }) {
+            // A similar spelling in another script can name a different target.
+            let eligible = able.filter { Words.joined($0.label).utf8.allSatisfy { $0 < 128 } && Words.numbersMatch(want, $0.label) }
+            hits = eligible.filter { wanted.contains(label($0)) }
+            if hits.isEmpty { hits = eligible.filter { lead($0) == want } }
+            if hits.isEmpty { hits = eligible.filter { nearly(want, label($0)) || nearly(want, lead($0)) } }
+        }
         let links = hits.filter { $0.kind == .link }
         if going && !links.isEmpty { hits = links }
         if any, let press = Optional(hits.filter { $0.kind.pressable || $0.kind.holdsText }), !press.isEmpty { hits = press }
@@ -352,7 +355,9 @@ public enum Reflexes {
         action == "go" || inBrowser && !["ask", "fail", "look", "think", "answer", "done", "open", "window"].contains(action)
     }
     private static let category = Rule(localSource)
-    private static let mediaTitle = Rule(#"(?:songs?|music|soundtracks?|scenes?|clips?|trailers?|quotes?) from (?:the|a|an) \w+"#)
+    // Ordinary titles already pass. Only this title needs to disambiguate a
+    // source word. An article alone must not make "the inbox" a public topic.
+    private static let mediaTitle = Rule(#"(?:songs?|music|soundtracks?|scenes?|clips?|trailers?|quotes?) from the notebook"#)
     // A personal clause identifies the source before the query, as in "the files I downloaded for X".
     private static let localQuery = Rule(
         #"\#(sourceFirst)\#(sourceName)\#(sourceOrInbox) (?:(?:(?:that|which) )?(?:i|we|you)(?:['’](?:ve|d))?|on (?:my|our|this))\b|"#
@@ -460,10 +465,11 @@ public enum Reflexes {
 
     /// Bind "it" to the whole named subject. Ordinary navigation can drop
     /// "in Chrome" or restart at a second "open". Neither is safe for a quit.
-    static func appForQuit(_ command: String, screen: Screen?, desktop: Desktop, rows: () -> [Row]) -> String? {
-        let said = civil(command)
+    static func appForQuit(_ command: String, screen: Screen?, desktop: Desktop, selectApp: (String) -> Bool, rows: () -> [Row]) -> String? {
+        let original = Words.targetName(command)
+        let said = withoutTrailingCourtesy(start.replace(original, ""))
         guard let want = aim.full(said)?[2], !joinedUp.has(want),
-              let full = aim.full(Words.joined(command))?[2] else { return nil }
+              let full = aim.full(original)?[2] else { return nil }
         let explicit = want.hasSuffix(" app")
         let subject = explicit ? String(want.dropLast(4)) : want
         guard !itself.contains(subject), !subject.hasSuffix(" folder"), !subject.hasSuffix(" app") else { return nil }
@@ -473,9 +479,9 @@ public enum Reflexes {
         guard matchesApp(name, subject: subject, full: full, desktop: desktop) else { return nil }
         // "Home" can mean a control. "The Home app" explicitly names an app.
         if explicit, same.contains(where: { $0.contains(subject) }) {
-            return desktop.has(subject) ? subject : nil
+            return selectApp(subject) ? subject : nil
         }
-        return find(command, screen: screen, desktop: desktop, rows: rows) == .app(name) ? name : nil
+        return find(command, screen: screen, desktop: desktop, rolling: false, selectApp: selectApp, rows: rows) == .app(name) ? name : nil
     }
 
     // A separate follow-up must use the same whole-name check as a joined quit.
@@ -873,7 +879,11 @@ public enum Reflexes {
     }
 
     public static func find(_ text: String, screen: Screen?, desktop: Desktop?, rolling: Bool = false, rows look: () -> [Row]) -> Reflex? {
-        let (said, tail) = shortened(text)
+        find(text, screen: screen, desktop: desktop, rolling: rolling, selectApp: { desktop?.has($0) == true }, rows: look)
+    }
+
+    static func find(_ text: String, screen: Screen?, desktop: Desktop?, rolling: Bool, selectApp: (String) -> Bool, rows look: () -> [Row]) -> Reflex? {
+        var (said, tail) = shortened(text)
         let w = said.split(separator: " ").map(String.init)
         if said.isEmpty { return nil }
         if wantsChromeTab(text) { return .chromeTab }
@@ -913,6 +923,7 @@ public enum Reflexes {
             return what
         }
         if let l = level.full(said)?.first, let n = number(l) { return .step(["do": "pc", "act": "volume", "to": String(n)]) }
+        if !said.utf8.allSatisfy({ $0 < 128 }) { said = shortened(text, matchingName: true).0 }
         if let want = point.full(said)?[1] {
             let rows = look()
             if let r = named(want, rows, any: true) ?? named(kindWord.replace(want, ""), rows, any: true) { return .mark(r) }
@@ -923,7 +934,7 @@ public enum Reflexes {
             if app == "music", destination.has(tail) { return nil }
             if let d = desktop, d.isRunning(app) {
                 if !said.hasSuffix(" window") { return .quit(app) }
-                return screen.map { Words.joined($0.app) == app || Words.joined($0.app) == MacDesktop.plain(app) } == true ? pc("close") : nil          // one window, not the whole app
+                return screen.map { Words.targetName($0.app) == app || Words.targetName($0.app) == MacDesktop.plain(app) } == true ? pc("close") : nil          // one window, not the whole app
             }
             if said.hasPrefix("close "), let r = named(said, look()) { return .click(r) }
             return screen.flatMap { menuMatch(said, $0) }
@@ -945,9 +956,12 @@ public enum Reflexes {
             if let desktop, name == "apple music" || name == "music" {
                 guard !conflictingMusicApp(text, desktop: desktop) else { return nil }
                 guard !destination.has(tail), !want.hasSuffix(" tab"), !want.hasSuffix(" site"), !want.hasSuffix(" website") else { return nil }
+                // Capture the system player too. Keep an unavailable player on the
+                // explicit clarification path instead of sending it to the planner.
+                _ = selectApp("music")
                 return .app("music")
             }
-            if let d = desktop, !local, d.has(name) { return .app(name) }
+            if !local, selectApp(name) { return .app(name) }
             if !local, let url = homes[name] { return .go(url, name) }
         }
         if theirs { return nil }

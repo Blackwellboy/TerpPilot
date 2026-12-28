@@ -70,7 +70,7 @@ What was selected in Finder, your calendar, Notes and Reminders are Apple's, and
 | Say | What happens |
 |---|---|
 | "What do you have on me?" | Counts selected kinds of saved data. This leaves the conversation intact. |
-| "Forget what I just said" | Removes the last request from history. It also removes helper tasks started from two seconds before that request onward, even unrelated ones. |
+| "Forget what I just said" | Removes the last request and any helper task it started or restarted, including earlier answers to that task. Older history without a task link still uses a time window that starts two seconds before the request and can include unrelated helpers. |
 | "Forget the last ten minutes", "forget everything from today" | Removes requests and helper tasks from that time period. |
 | "Delete everything you have on me" | Asks before deleting the files marked above. Nothing goes to the Trash. Before trying an earlier Create again, check the site for its result. Deleting the warning does not cancel the original request. |
 

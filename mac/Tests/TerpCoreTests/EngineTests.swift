@@ -1,5 +1,8 @@
 import CoreGraphics
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#endif
 import Testing
 @testable import TerpCore
 
@@ -1698,6 +1701,56 @@ extension Pilot.Outcome: @retroactive Equatable { public static func == (a: Self
 }
 
 @Suite struct Reading {
+    @Test(arguments: ["settings", "memory"])
+    func failedRecoveryDoesNotPermitReplacingTheOriginal(_ name: String) throws {
+        let s = temporary(), file = s.folder.appendingPathComponent(name + ".json")
+        defer { try? FileManager.default.removeItem(at: s.folder) }
+        let bad = Data("[{]".utf8)
+        try bad.write(to: file)
+        let fd = open(s.folder.path, O_DIRECTORY | O_RDONLY | O_CLOEXEC)
+        try #require(fd >= 0)
+        defer { _ = close(fd) }
+        try #require(flock(fd, LOCK_EX | LOCK_NB) == 0)
+        #expect(s.load(name, [String]()).isEmpty)
+        try #require(flock(fd, LOCK_UN) == 0)
+        #expect(!s.save(name, ["stale"]))
+        #expect(try Data(contentsOf: file) == bad)
+        #expect(s.load(name, [String]()).isEmpty)
+        #expect(try Data(contentsOf: s.folder.appendingPathComponent(name + ".unreadable.json")) == bad)
+        #expect(s.save(name, ["new"]))
+        let second = s.editor()
+        #expect(second.load(name, [String]()) == ["new"])
+        #expect(second.save(name, ["newer"]))
+        #expect(!s.save(name, ["stale"]))
+        #expect(s.load(name, [String]()) == ["newer"])
+    }
+
+    @Test func failedNoteRetryAndUndoKeepTheOtherEditorsChange() throws {
+        let store = temporary()
+        defer { try? FileManager.default.removeItem(at: store.folder) }
+        let a = MacServices(store: store, practice: true), b = MacServices(store: store, practice: true)
+        var undo: (() throws -> Void)?
+        a.keep = { undo = $0 }
+        let note = Step(["do": "remember", "note": "First"])
+        let fd = open(store.folder.path, O_DIRECTORY | O_RDONLY | O_CLOEXEC)
+        try #require(fd >= 0)
+        defer { _ = close(fd) }
+        try #require(flock(fd, LOCK_EX | LOCK_NB) == 0)
+        #expect(throws: Trouble.self) { _ = try a.serve(note, nil) }
+        #expect(a.notes.isEmpty && undo == nil)
+        try #require(flock(fd, LOCK_UN) == 0)
+        _ = try b.serve(Step(["do": "remember", "note": "Other"]), nil)
+        a.put(Routine(name: "sample", goals: ["open example"]))
+        #expect(store.load("memory", [String]()) == ["Other"])
+        _ = try a.serve(note, nil)
+        #expect(a.notes == ["Other", "First"])
+        _ = try b.serve(Step(["do": "remember", "note": "Later"]), nil)
+        let restore = try #require(undo)
+        try restore()
+        #expect(a.notes == ["Other", "Later"])
+        #expect(store.load("memory", [String]()) == a.notes)
+    }
+
     @Test func whatIsMissingProvesNothing() async {
         let l = #"{"do":"click","id":3}"# + "\n" + #"{"do":"done","say":"Gone","expect":[{"gone":"Notifications"}]}"#
         let s = Fake(form), (p, _) = pilot(Desk(s), [l, l, l, l]); s.partial = true; s.onPress = { s, _ in s.rows.removeLast() }

@@ -18,6 +18,27 @@ public enum Words {
 
     static func joined(_ text: String) -> String { clean(text).joined(separator: " ") }
 
+    /// Keep explicit identifiers intact through fuzzy matching. The groups
+    /// distinguish 2.2 from 22, and text comparison preserves leading zeros.
+    static func numbersMatch(_ request: String, _ candidate: String) -> Bool {
+        guard request.contains(where: \.isNumber) else { return true }
+        func groups(_ text: String) -> [Substring] {
+            text.folding(options: .widthInsensitive, locale: nil).split { !$0.isNumber }
+        }
+        return groups(request) == groups(candidate)
+    }
+
+    /// For app and control names, stripping marks can merge different
+    /// letters (for example, Cyrillic й and и). Keep normal command folding
+    /// for names that already reduce to ASCII, including Latin accents.
+    static func targetName(_ text: String) -> String {
+        let folded = joined(text)
+        guard !folded.utf8.allSatisfy({ $0 < 128 }) else { return folded }
+        let name = text.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
+            .lowercased().replacingOccurrences(of: "’", with: "'")
+        return notWord.replace(name, " ").split(separator: " ").joined(separator: " ")
+    }
+
     /// These words as they were written before `clean`, with their accents.
     static func original(_ words: String, in text: String) -> String {
         let want = clean(words), all = text.split(whereSeparator: \.isWhitespace).map { $0.trimmingCharacters(in: .punctuationCharacters) }.filter { !$0.isEmpty }

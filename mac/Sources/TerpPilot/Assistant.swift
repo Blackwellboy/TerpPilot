@@ -95,8 +95,12 @@ struct MCPSession {
             guard setupOriginal == nil else { return }
             if oldValue.brain.supportsLocalTools && !prefs.brain.supportsLocalTools { retireMCP() }
             if !prefs.sameBrain(as: oldValue) || !prefs.ready { disableSkills() }
-            store.save("settings", prefs)
+            let saved = settingsStore.save("settings", prefs)
             applied(oldValue)
+            if !saved {
+                tell(ui("Settings changed for this session only. Check the saved file and reopen TerpPilot.",
+                        "Les réglages ont changé pour cette session seulement. Vérifiez le fichier et rouvrez TerpPilot."), bad: true, aloud: false)
+            }
         }
     }
     private(set) var shortcut: String?             // the one macOS actually registered
@@ -175,6 +179,7 @@ struct MCPSession {
     // MARK: parts
 
     @ObservationIgnored let store: Store
+    @ObservationIgnored private let settingsStore: Store
     @ObservationIgnored let services: MacServices
     @ObservationIgnored private var skillScan: Task<Void, Never>?
     @ObservationIgnored private var skillQuestion: UUID?
@@ -229,10 +234,13 @@ struct MCPSession {
     @ObservationIgnored private var deaf = Date.distantPast
     @ObservationIgnored private var answer: CheckedContinuation<Bool, Never>?
     @ObservationIgnored private var jobBegan: Ears.CapturePoint?
+    // A job drains before the next one starts. Keep this through job = nil
+    // until finish has recorded the result, even if the user switches back.
+    @ObservationIgnored private var jobBrainChanged = false
     @ObservationIgnored private var job: Task<Void, Never>? {
         didSet {
             jobBegan = job == nil ? nil : ears.capturePoint
-            if job != nil { approvalVoice = nil }
+            if job != nil { approvalVoice = nil; jobBrainChanged = false }
         }
     }
     @ObservationIgnored private var ticker: Timer?
@@ -290,9 +298,11 @@ struct MCPSession {
     /// `only`: it looks at the windows of this one program and no others.
     init(store: Store = Store(), only: pid_t? = nil) {
         self.store = store
+        let settings = store.editor()
+        settingsStore = settings
         let services = MacServices(store: store), desktop = MacDesktop(only: only, closed: services.closed), brains = brains
         self.services = services; self.desktop = desktop
-        prefs = store.load("settings", Preferences()); history = store.load("history", [])
+        prefs = settings.load("settings", Preferences()); history = store.load("history", [])
         alarms = services.alarms; notes = services.notes; routines = services.routines; privates = services.closed.all
         services.app = { [weak desktop] in desktop?.named($0) }
         pilot = Pilot(desktop: desktop, services: services, planner: { try await brains.planner() }, thinker: { try await brains.thinker(web: $0) })
@@ -301,15 +311,15 @@ struct MCPSession {
         brains.use(prefs); speakIn(prefs.language); ears.setVocabulary(prefs.vocabulary)
         helped = helpers.all
         helpers.changed = { [weak self] _ in Task { @MainActor in if let self { self.helped = self.helpers.all } } }
-        helpers.finished = { [weak self, voice = self.voice] words in
+        helpers.completed = { [weak self, voice = self.voice] completion in
             let captured = voice.replyID
-            Task { @MainActor in self?.announce(words, from: captured) }
+            Task { @MainActor in self?.announce(completion.words, from: captured, helper: completion) }
         }
         services.stopped = { [weak pilot] in pilot?.halted ?? true }
         services.keep = { [weak pilot] in pilot?.keep($0) }
-        services.erased = { [weak self, weak pilot] since in
-            if since == nil { pilot?.dropPast() }
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.forgot(since) } }          // before the job counts as over, and is written down
+        services.erased = { [weak self, weak pilot] scope in
+            if scope == .all { pilot?.dropPast() }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.forgot(scope) } }          // before the job counts as over, and is written down
         }
         services.changed = { [weak self] in Task { @MainActor in self?.refresh() } }
         // Preserve FIFO for job events. A queued outline belongs to the Space where it was emitted.
@@ -455,6 +465,7 @@ struct MCPSession {
             buttonRequired = true; sub = answerHint
         }
         // What was said to one brain is not passed on to another.
+        if job != nil, !prefs.sameBrain(as: old) { jobBrainChanged = true }
         if prefs.brain != old.brain || prefs.serverAddress != old.serverAddress { talk = [] }
         if old.speaks && !prefs.speaks { stopReading() }          // also in the middle of a sentence
         if prefs.shortcut != old.shortcut { retryShortcut() }
@@ -1622,9 +1633,14 @@ struct MCPSession {
         let place = preview?.place ?? ears.place
         trial = quick ? (goal, place, nil, false) : nil
         if !quick { undoable = false; phase = .working; since = Date(); line = goal; sub = ""; yours = true; took = ""; failed = false }
-        let past = talk, app = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
+        let app = NSWorkspace.shared.frontmostApplication?.localizedName ?? ""
         job = Task {
             await pen?.value                                // what was dictated before is written first
+            // No model has been asked yet. Settings may have cleared the
+            // conversation while dictation was finishing.
+            let past = talk
+            jobBrainChanged = false
+            brains.beginJob()
             let o = await Task.detached { [pilot, ears] () async -> Pilot.Outcome? in
                 // A correction can arrive while we wait for the previous
                 // dictation. A preview must leave that transcript untouched.
@@ -1671,7 +1687,7 @@ struct MCPSession {
         var say = r.say, out: String?, language = Tongue.en
         switch r.deed {
         case .none: break
-        case .read: out = r.helper.map { Helpers.spoken($0.answer) }
+        case .read: out = r.helper.map { Helpers.spoken($0.answer, language: tongue) }
         case .copy: if let h = r.helper { copy(h) }
         case .save:
             if let h = r.helper {
@@ -1684,7 +1700,7 @@ struct MCPSession {
         }
         // What a helper found is from the web. It is read out, and not passed on to the brain that writes steps.
         talk += ["user: \(goal)", "assistant: \(say)"]; talk = talk.suffix(12)
-        history.insert(Record(goal: goal, say: say, status: .answer, steps: [], ms: 0, usedModel: false, app: ""), at: 0)
+        history.insert(Record(goal: goal, say: say, status: .answer, steps: [], ms: 0, usedModel: false, app: "", startedHelper: r.startedHelper), at: 0)
         if history.count > 500 { history.removeLast(history.count - 500) }
         store.save("history", history)
         put(say)
@@ -1694,7 +1710,7 @@ struct MCPSession {
         if !speaking { finishPush() }
     }
     func stopReading() { approvalVoice = nil; liveMic?.interruptReply(); voice.stopReplies() }
-    func read(_ h: Helper) { voice.hush(); voice.say(Helpers.spoken(h.answer), voice: prefs.voice, tongue, speed: prefs.voiceSpeed) }
+    func read(_ h: Helper) { voice.hush(); voice.say(Helpers.spoken(h.answer, language: tongue), voice: prefs.voice, tongue, speed: prefs.voiceSpeed) }
     func copy(_ h: Helper) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(h.answer, forType: .string) }
     @discardableResult func keep(_ h: Helper) throws -> URL { try Helpers.save(h, in: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")) }
     /// From the window: says there what became of it.
@@ -1725,7 +1741,11 @@ struct MCPSession {
         failed = o.status == .error
         line = words; sub = ""; yours = false; shownAt = Date(); undoable = o.undo && o.status != .stopped; undoAt = Date(); streamed = ""
         let kept = o.kept ?? words                        // what was read from the clipboard or a document is shown, and not written down
-        talk += ["user: \(goal)", "assistant: \(kept)"]; talk = talk.suffix(12)
+        if !jobBrainChanged { talk += ["user: \(goal)", "assistant: \(kept)"]; talk = talk.suffix(12) }
+        // Keep local action, failure and Stop receipts visible.
+        if jobBrainChanged && o.usedModel && o.status == .answer {
+            put(ui("Model changed. Skipped the previous reply.", "Modèle modifié. Réponse précédente ignorée."))
+        }
         let saved = o.kept ?? ChessReport.history(words, later: o.onReturn)
         let record = Record(goal: goal, say: saved, status: o.status, steps: o.historySteps, ms: o.ms, usedModel: o.usedModel, app: app, timing: timing)
         history.insert(record, at: 0)
@@ -1733,10 +1753,10 @@ struct MCPSession {
         if history.count > 500 { history.removeLast(history.count - 500) }
         store.save("history", history)
         overlay.rest()
-        let speech = speakReceipt(o.resultSpeech(redirected: instead), by: o.usedModel && !instead ? tongue : .en, localOnly: o.localSpeechOnly)
+        let speech = jobBrainChanged && o.usedModel ? nil : speakReceipt(o.resultSpeech(redirected: instead), by: o.usedModel && !instead ? tongue : .en, localOnly: o.localSpeechOnly)
         let left = Turns.left(waiting, o.status, chain: chain, corrected: instead); waiting = left.waits
         late += left.lost.map { Voice.Notice(text: $0, language: .en, reply: prefs.speaks && !quiet ? jobVoice : nil) }
-        past = (goal, o, mending, Date(), speech)
+        if !jobBrainChanged { past = (goal, o, mending, Date(), speech) }
         if let m = fixing, instead, let i = waiting.firstIndex(where: { $0.goal == m.goal }) { waiting[i].fix = Slips.fix(goal, steps: o.steps, granted: o.granted, over: isOver(o), exact: m.exact, before: mending) }
         fixing = nil; instead = false
         if let place { after(place) }                       // last, so that a "stop" in it has the last word
@@ -1844,7 +1864,7 @@ struct MCPSession {
         case .numbers(let all): overlay.numbers(all)
         case .grid(let cells): overlay.grid(cells)
         case .said(let s):
-            guard phase == .working, !halting, guest == nil, fixing == nil else { return }
+            guard phase == .working, !halting, !jobBrainChanged, guest == nil, fixing == nil else { return }
             streamed += (streamed.isEmpty ? "" : " ") + s; line = streamed; sub = ""; yours = false; shownAt = Date(); speakResult(s, by: tongue)
         case .watch(let w): register(w)
         case .drop(let w): remove(w)
@@ -2129,19 +2149,26 @@ struct MCPSession {
     private var wakeInput: Bool { ears.pendingSpeech || beginning.waiting() }
     /// Leave a wake follow-up and its pending reply ahead of unrelated announcements.
     private var talking: Bool { pen || !heard.isEmpty || woken && (wakeInput || !voice.wakeReplies.isEmpty) }
-    private func announce(_ what: String, from captured: UUID, by language: Tongue = .en) {
-        let notice = Voice.Notice(text: what, language: language, reply: prefs.speaks && !quiet ? captured : nil)
+    private func announce(_ what: String, from captured: UUID, by language: Tongue = .en, helper: Helpers.Completion? = nil) {
+        if let helper, !helpers.isCurrent(helper) { return }
+        let notice = Voice.Notice(text: what, language: language, reply: prefs.speaks && !quiet ? captured : nil, helper: helper)
         if busy || speaking || locked || talking { late.append(notice) }
         else { showNotices([notice]) }
     }
-    private func showNotices(_ notices: [Voice.Notice]) {
+    private func showNotices(_ pending: [Voice.Notice]) {
+        let notices = pending.filter { $0.helper.map(helpers.isCurrent) ?? true }
+        guard !notices.isEmpty else { return }
         put(notices.map(\.text).joined(separator: ". "))
         if prefs.speaks && !quiet { voice.sayNotices(notices, voice: prefs.voice, speed: prefs.voiceSpeed) }
     }
 
     // MARK: from the window
 
-    func forget(_ note: String) { services.remove(note: note) }
+    func forget(_ note: String) {
+        if !services.remove(note: note) {
+            tell(ui("I couldn't remove that note. Try again.", "Je n’ai pas pu supprimer cette note. Réessayez."), bad: true, aloud: false)
+        }
+    }
     func look(at s: Shut) { services.remove(shut: s) }
     /// Gives what is wrong with it, if anything is.
     func neverLook(at name: String) -> String? { do { try services.shut(name); return nil } catch { return "\(error)".capital + "." } }
@@ -2174,9 +2201,10 @@ struct MCPSession {
         next()
     }
     /// The files are changed already. This is what the app still has of it.
-    private func forgot(_ since: Date?) {
+    private func forgot(_ scope: Helpers.Removal) {
         history = store.load("history", []); talk = []; written = [:]; stale = true; renewIfStale()
-        helpers.forget(since: since)
+        helpers.forget(scope)
+        late.removeAll { $0.helper.map { !helpers.isCurrent($0) } ?? false }
     }
     /// One of them. What a brain still remembers of it goes, too.
     func remove(_ r: Record) { history.removeAll { $0.id == r.id }; store.save("history", history); talk = []; stale = true; renewIfStale() }
@@ -2428,6 +2456,11 @@ struct MCPSession {
 final class Brains: @unchecked Sendable {
     private let lock = NSLock()
     private var prefs = Preferences(), plans: Brain?, thinks: Brain?, webs: Brain?
+    // Foreground jobs are serial. A job owns its snapshot of recent talk
+    // until done(), even while a client is being built outside the lock.
+    private enum Job { case idle, active, retired }
+    private var job = Job.idle
+    func beginJob() { lock.withLock { job = .active } }
 
     func use(_ p: Preferences) {
         let old = lock.withLock { change(p) }
@@ -2435,13 +2468,20 @@ final class Brains: @unchecked Sendable {
     }
     private func change(_ p: Preferences) -> [Brain] {
         let same = p.sameBrain(as: prefs) && (p.brain != .apple || p.language == prefs.language)
+        if job == .active, p.brain != prefs.brain || p.serverAddress != prefs.serverAddress { job = .retired }
         prefs = p
         return same ? [] : drop()
     }
     private func drop() -> [Brain] { count += 1; let all = [plans, thinks, webs].compactMap { $0 }; plans = nil; thinks = nil; webs = nil; return all }
     func reset() { lock.withLock { drop() }.forEach { $0.close() } }
     /// The job is over. Antigravity would keep what was said, so that conversation ends now and is deleted; the others keep nothing.
-    func done() { lock.withLock { [plans, thinks, webs].compactMap { $0 as? AntigravityBrain } }.forEach { $0.fresh() } }
+    func done() {
+        let finished = lock.withLock {
+            job = .idle
+            return [plans, thinks, webs].compactMap { $0 as? AntigravityBrain }
+        }
+        finished.forEach { $0.fresh() }
+    }
     private var count = 0
 
     private func make(_ p: Preferences, _ thinking: Bool, web: Bool, rules own: String? = nil, checking: Bool = false, testKey: String? = nil) throws -> Brain {
@@ -2466,7 +2506,13 @@ final class Brains: @unchecked Sendable {
     /// Made outside of the lock: the Keychain may ask the user something first.
     private func get(_ slot: ReferenceWritableKeyPath<Brains, Brain?>, _ thinking: Bool, web: Bool) throws -> Brain {
         while true {
-            let (have, p, n) = lock.withLock { (self[keyPath: slot], prefs, count) }
+            let (have, p, n) = try lock.withLock {
+                guard job != .retired else {
+                    throw Down(ui("The model changed. I kept the previous request out of the new conversation.",
+                                  "Le modèle a changé. Je n’ai pas transmis la demande précédente à la nouvelle conversation."))
+                }
+                return (self[keyPath: slot], prefs, count)
+            }
             if let have { return have }
             let made = try make(p, thinking, web: web)
             let got = lock.withLock { () -> Brain? in

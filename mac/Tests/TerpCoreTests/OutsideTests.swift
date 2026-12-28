@@ -186,6 +186,105 @@ private final class OutsideHall: @unchecked Sendable {
         #expect(jobs.first?.hasSuffix("ask_terp  requested") == true)
         #expect(jobs.last?.contains("open Notes") == true && jobs.last?.hasSuffix("ended: done") == true)
     }
+    @Test(arguments: [Pilot.Status.done, .declined])
+    func immediateResultBelongsToTheCall(_ status: Pilot.Status) async {
+        let h = OutsideHall()
+        var house = h.house
+        house.run = { _, _ in .init(status: status, say: "instant", steps: [], ms: 0, usedModel: false, aloud: false) }
+        let r = Reception(house, patience: 1)
+        let reply = await r.call(.ask("fixture"), id: .number(1), from: a, line: 1)
+        #expect(reply.bad == (status == .declined))
+        #expect(reply.text.contains("instant"))
+        #expect(await r.call(.status(wait: 0), id: .number(2), from: a, line: 1) == reply)
+    }
+    private actor Snapshot {
+        var taken = false
+        private var open = false
+        private var resume: CheckedContinuation<Void, Never>?
+        func read() async -> String? {
+            if taken { return nil }
+            taken = true
+            if !open { await withCheckedContinuation { resume = $0 } }
+            return "Press the fixture button"
+        }
+        func release() { open = true; resume?.resume(); resume = nil }
+    }
+    @Test func cancellationWinsOverAnEarlierApprovalSnapshot() async {
+        let h = OutsideHall(), snapshot = Snapshot()
+        h.hold = true
+        var house = h.house
+        house.waits = { await snapshot.read() }
+        let r = Reception(house, patience: 0.2)
+        let first = Task { await r.call(.ask("first"), id: .number(1), from: a, line: 1) }
+        for _ in 0..<400 {
+            if await snapshot.taken { break }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await snapshot.taken)
+        await r.cancel(.number(1), line: 1)
+        let stopped = await r.call(.status(wait: 0), id: .number(2), from: a, line: 1)
+        #expect(stopped.bad && stopped.text.contains("stopped"))
+        h.on { h.hold = false }
+        let second = await r.call(.ask("second"), id: .number(3), from: a, line: 1)
+        await snapshot.release()
+        #expect(!second.bad && second.text.contains("Done."))
+        #expect(await first.value == stopped)
+        #expect(await r.call(.status(wait: 0), id: .number(4), from: a, line: 1) == second)
+        #expect(h.on { h.ran } == ["first", "second"])
+        #expect(h.on { h.log.filter { $0.contains("ask_terp") }.count } == 4)
+    }
+    @Test func stopKeepsItsOriginalResultAcrossANewGoal() async {
+        let h = OutsideHall(), halt = Snapshot()
+        h.hold = true
+        var house = h.house
+        house.halt = {
+            h.on { h.stopped = true; h.halts += 1 }
+            _ = await halt.read()
+        }
+        let r = Reception(house, patience: 0.15)
+        let running = await r.call(.ask("old"), id: .number(1), from: a, line: 1)
+        #expect(running.text.contains("Still at it"))
+        let stop = Task { await r.call(.stop, id: .number(2), from: a, line: 1) }
+        for _ in 0..<400 {
+            if await halt.taken { break }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await halt.taken)
+        let old = await r.call(.status(wait: 1), id: .number(3), from: a, line: 1)
+        #expect(old.bad && old.text.contains("stopped"))
+        h.on { h.hold = false }
+        let fresh = await r.call(.ask("fresh"), id: .number(4), from: a, line: 1)
+        await halt.release()
+        #expect(fresh.text.contains("Done."))
+        #expect(await stop.value == old)
+        #expect(h.on { h.halts } == 1)
+    }
+    @Test func closingDuringApprovalDoesNotClaimAnActiveJobDidNothing() async {
+        let h = OutsideHall(), snapshot = Snapshot(), halt = Snapshot()
+        h.hold = true
+        var house = h.house
+        house.waits = { await snapshot.read() }
+        house.halt = { _ = await halt.read(); h.on { h.stopped = true } }
+        let r = Reception(house, patience: 0.15)
+        let first = Task { await r.call(.ask("active"), id: .number(1), from: a, line: 1) }
+        for _ in 0..<400 {
+            if await snapshot.taken { break }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await snapshot.taken)
+        let closing = Task { await r.close() }
+        for _ in 0..<400 {
+            if await halt.taken { break }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await halt.taken)
+        await snapshot.release()
+        let reply = await first.value
+        await halt.release()
+        await closing.value
+        #expect(reply.bad && reply.text.contains("before the result was known"))
+        #expect(!reply.text.contains("Nothing was done"))
+    }
     @Test func alreadyAdmittedButBusyDoesNotWriteTheGoal() async throws {
         let h = OutsideHall(), store = temporary(), book = Reception.Book(store)
         var house = h.house

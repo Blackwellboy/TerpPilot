@@ -161,7 +161,8 @@ public final class AppleBrain: Brain, @unchecked Sendable {
     private static func mentions(_ label: String, in goal: String, file: String? = nil) -> Bool {
         if let file, filename.has(label) { return label.flat.lowercased() == file }
         let name = Words.joined(label)
-        return !name.isEmpty && " \(Words.joined(goal)) ".contains(" \(name) ")
+        guard !name.isEmpty, " \(Words.joined(goal)) ".contains(" \(name) ") else { return false }
+        return numberedTarget(goal).map { Words.numbersMatch($0, label) } ?? true
     }
     private static let filename = Rule(#"[\p{L}\p{N}_-]\.[a-z][a-z0-9]{0,11}\b"#, .caseInsensitive)
 
@@ -183,6 +184,13 @@ public final class AppleBrain: Brain, @unchecked Sendable {
     private static let document = Rule(#"["'“‘]?(.+\.[a-z][a-z0-9]{0,11})["'”’]?(?: (?:in|with|using) .+)?"#, .caseInsensitive)
     private static let namedDocument = Rule(#"the (?:file|document) (["'“‘].+["'”’])"#, .caseInsensitive)
 
+    /// Only constrain direct target requests. Numbers in forms, text to
+    /// write, or another step aren't necessarily part of the target name.
+    private static func numberedTarget(_ goal: String) -> String? {
+        guard goal.contains(where: \.isNumber), !joins.has(goal) else { return nil }
+        return there.full(goal)?[1] ?? choose.full(goal)?[1]
+    }
+
     /// Compare the whole requested filename, including a year or revision.
     /// A shorter link can be a word-for-word suffix of the right one.
     private static let described = Rule(#"the (?:file|document) (.+)"#, .caseInsensitive)
@@ -198,6 +206,24 @@ public final class AppleBrain: Brain, @unchecked Sendable {
         return (shorter, names.contains(literal))
     }
 
+    /// In “Project A in Notes”, the A is part of the title even though marks drops it.
+    /// Keep an empty match distinct from a request without an explicit app.
+    private static func namedWindows(_ goal: String, _ windows: [Window]) -> Set<Int>? {
+        guard !joins.has(goal), let target = there.full(goal)?[1]?.flat.lowercased(),
+              let split = target.range(of: " in ", options: .backwards) else { return nil }
+        let app = String(target[split.upperBound...])
+        let candidates = windows.filter { $0.app.flat.lowercased() == app }
+        guard !candidates.isEmpty else { return nil }
+        let title = String(target[..<split.lowerBound]).trimmingCharacters(in: CharacterSet(charactersIn: "\"“”"))
+        guard !title.isEmpty else { return nil }
+        return Set(candidates.filter { $0.title.flat.lowercased() == title }.map(\.number))
+    }
+
+    /// The version in an app's name cannot supply a missing document number.
+    private static func windowTarget(_ window: Window, for target: String) -> String {
+        Words.joined(target) == Words.joined(window.app) ? window.app : window.title
+    }
+
     /// "Take me to my notifications", and one single thing here is called something like that: this needs no model.
     static func only(_ goal: String, _ all: [Control], _ windows: [Window]) -> [String: Any]? {
         guard !joins.has(goal), let t = there.full(goal)?[1] else { return nil }
@@ -207,10 +233,21 @@ public final class AppleBrain: Brain, @unchecked Sendable {
         func hit(_ name: String) -> Bool {
             let n = marks(name)
             if let file { return name.flat.lowercased() == file }
+            guard Words.numbersMatch(t, name) else { return false }
             if filename.has(t) && filename.has(name) && !mentions(name, in: t) { return false }
             return want.allSatisfy { w in akin([w], n) }
         }
-        let c = all.filter { ["button", "link", "tab"].contains($0.kind) && hit($0.name) }, w = windows.filter { !$0.here && hit(file == nil ? $0.name : $0.title) }
+        let c = all.filter { ["button", "link", "tab"].contains($0.kind) && hit($0.name) }
+        if file == nil, let named = namedWindows(goal, windows) {
+            guard c.isEmpty, named.count == 1, let w = windows.first(where: { !$0.here && named.contains($0.number) }) else { return nil }
+            return ["do": "window", "window": w.number, "say": "Here it is."]
+        }
+        let numbered = t.contains(where: \.isNumber)
+        let w = windows.filter { window in
+            guard !window.here else { return false }
+            if file != nil { return hit(window.title) }
+            return hit(numbered ? windowTarget(window, for: t) : window.name)
+        }
         if c.count == 1, w.isEmpty { return ["do": "click", "id": c[0].id] }
         return w.count == 1 && c.isEmpty ? ["do": "window", "window": w[0].number, "say": "Here it is."] : nil
     }
@@ -222,12 +259,32 @@ public final class AppleBrain: Brain, @unchecked Sendable {
         if ambiguous, plan.contains(where: { !["ask user", "cannot"].contains($0.action) }) {
             return "Two filenames match. Ask for the exact quoted name."
         }
+        let numbered = numberedTarget(goal)
         var stray = 0, fits = 0
         for m in plan {
+            if let numbered {
+                let candidate: String?
+                switch m.action {
+                case "switch window":
+                    // The scoped check below compares the full title and app separately.
+                    let window = windows.first { $0.name == m.control }
+                    candidate = namedWindows(goal, windows) != nil ? nil : window.map { windowTarget($0, for: numbered) } ?? m.control
+                case "press button", "select row": candidate = pick(m.control, m.action, controls)?.name ?? m.control
+                case "open app": candidate = m.text.isEmpty ? m.control : m.text
+                default: candidate = nil
+                }
+                if let candidate, !Words.numbersMatch(numbered, candidate) {
+                    return "The selected target doesn't match the requested number."
+                }
+            }
             switch m.action {
             case "press button", "select row", "tick", "write", "choose", "switch window", "menu":
                 if let file, m.action == "switch window",
                    let target = windows.first(where: { $0.name == m.control }), target.title.flat.lowercased() != file {
+                    return "The selected window does not match the requested document."
+                }
+                if file == nil, m.action == "switch window", let named = namedWindows(goal, windows),
+                   named.count != 1 || !windows.contains(where: { named.contains($0.number) && $0.name == m.control }) {
                     return "The selected window does not match the requested document."
                 }
                 if (m.action == "select row" || m.action == "press button") && filename.has(goal) {
@@ -320,7 +377,7 @@ public final class AppleBrain: Brain, @unchecked Sendable {
     }
 
     private static let heading = Rule(#"^Window: \"((?:[^\"\\]|\\.)*)\""#, .anchorsMatchLines)
-    private static let refers = Rule(#"\b(?:it|its|that|this|there|one|them|their|these|those|yes|yeah|sure|repeat|previous (?:answer|reply)|last (?:answer|reply)|you (?:just )?(?:say|said|tell|told|mention|mentioned|mean|meant))\b"#, .caseInsensitive)
+    private static let refers = Rule(#"\b(?:it|its|that|this|there|one|them|their|these|those|yes|yeah|sure|repeat|(?:previous|last) (?:answer|reply|response)|you (?:just )?(?:say|said|tell|told|mention|mentioned|mean|meant))\b"#, .caseInsensitive)
     /// "Yes, go to it" is about what was said last. Any other request speaks for itself.
     static func before(_ prompt: String, _ goal: String) -> String {
         guard marks(goal).isEmpty || refers.has(goal), let r = prompt.range(of: "\nRecent talk (oldest first): ") else { return "" }
@@ -377,11 +434,13 @@ public final class AppleBrain: Brain, @unchecked Sendable {
         let exact = Set(offered.filter { mentions($0.name, in: goal, file: file) }.map(\.id))
         // A window's app often occurs in every candidate. Rank its document
         // independently, then keep the original desktop order in the prompt.
+        let named = namedWindows(goal, seen)
         var ranked: [(index: Int, number: Int, score: Int)] = []
         for (index, window) in seen.enumerated() {
             let specific = marks(window.title).subtracting(marks(window.app))
             var score = 10 * specific.intersection(want).count
-            if mentions(window.title, in: goal, file: file) { score += 1_000 }
+            if named?.contains(window.number) == true { score += 2_000 }
+            else if mentions(window.title, in: goal, file: file) { score += 1_000 }
             if akin(marks(window.name), want) { score += 1 }
             ranked.append((index, window.number, score))
         }

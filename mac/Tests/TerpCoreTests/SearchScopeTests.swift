@@ -2,6 +2,26 @@ import Testing
 @testable import TerpCore
 
 @Suite struct SearchScopeTests {
+    @Test(arguments: ["default", "box"])
+    func aClarificationIsNotASearch(_ surface: String) async {
+        let s = page(surface), desk = Desk(s)
+        let (p, b) = pilot(desk, [])
+        for (question, reply) in [("Open Microsoft", "Google Messages"),
+                                  ("Search Google for Project Canary in my notes", "Google Payroll FY27.pdf"),
+                                  ("Open Microsoft", "Google Drive")] {
+            let first = await p.run(question, direct: true)
+            #expect(first?.status == .ask)
+            let talk = ["user: " + question, "assistant: " + (first?.say ?? "")]
+            #expect(await p.run(reply, talk: talk, quick: true, direct: true) == nil)
+            let next = await p.run(reply, talk: talk, direct: true)
+            #expect(next?.status == .ask && !((next?.say ?? "").contains("Payroll")))
+            #expect(desk.did.isEmpty && s.did.isEmpty && s.touched.isEmpty && b.asked.isEmpty)
+        }
+        let explicit = await p.run("Search Google for lunar eclipse", direct: true)
+        #expect(explicit?.status == .done && b.asked.isEmpty)
+        #expect(desk.did == ["go https://www.google.com/search?q=lunar+eclipse"])
+    }
+
     private func page(_ destination: String) -> Fake {
         let s = Fake([])
         if destination == "default" { return s }
@@ -107,7 +127,8 @@ import Testing
         #expect(reflex(goal, box) == .search(box.rows[0], query, youtube))
     }
 
-    @Test(arguments: ["songs from The Notebook", "indexing in databases", "lectures on databases", "piano notes for beginners", "tips on Apple Notes"])
+    @Test(arguments: ["songs from The Notebook", "songs from The Matrix", "songs from Titanic",
+                      "indexing in databases", "lectures on databases", "piano notes for beginners", "tips on Apple Notes"])
     func anOrdinaryTopicCanStillChooseADestinationAtTheEnd(_ words: String) async {
         let goal = "Search for " + words + " on YouTube"
         let url = "https://www.youtube.com/results?search_query=" + Reflexes.query(words)
@@ -119,12 +140,31 @@ import Testing
         #expect(b.asked.isEmpty && s.did.isEmpty)
     }
 
-    @Test func aNamedSearchBoxCanReceiveABareCategory() {
+    @Test func aNamedSearchBoxCanReceiveABareCategory() async {
         let goal = "Search in the search box for notebooks"
         let s = page("box")
         #expect(reflex(goal, s) == .search(s.rows[0], "notebooks", "https://www.youtube.com/results?search_query=notebooks"))
         #expect(reflex(goal, page("site")) == nil)
         #expect(reflex(goal, page("default")) == nil)
+        let desk = Desk(s)
+        let (p, b) = pilot(desk, [])
+        let result = await p.run(goal, direct: true)
+        #expect(result?.status == .done && b.asked.isEmpty && desk.did.isEmpty)
+        #expect(s.did == ["set Search=notebooks", "key return"])
+    }
+
+    @Test(arguments: ["songs from the inbox", "quotes from the clipboard", "songs from the downloads",
+                      "songs from a notebook", "songs from my notebook", "songs from the Project Canary notebook"],
+          ["default", "site", "box"])
+    func aMediaRequestCannotPublishAPrivateSource(_ words: String, _ destination: String) async {
+        let goal = "Search for " + words + " on YouTube"
+        let s = page(destination), desk = Desk(s)
+        #expect(Reflexes.conflictingSearch(goal))
+        #expect(reflex(goal, s) == nil)
+        let (p, b) = pilot(desk, [#"{"do":"go","url":"https://example.invalid/"}"#])
+        let result = await p.run(goal, direct: true)
+        #expect(result?.status == .ask && b.asked.isEmpty)
+        #expect(desk.did.isEmpty && s.did.isEmpty && s.touched.isEmpty)
     }
 
     @Test(arguments: [
@@ -147,13 +187,16 @@ import Testing
         #expect(desk.did.isEmpty && s.did.isEmpty && s.touched.isEmpty)
     }
 
-    @Test(arguments: [#"{"do":"go","url":"https://example.invalid/?q=canary"}"#,
+    @Test(arguments: ["Search my mail for Project Canary", "Search for songs from the inbox",
+                      "Search for quotes from the clipboard", "Search for songs from the downloads"],
+                     [#"{"do":"go","url":"https://example.invalid/?q=canary"}"#,
                       #"{"do":"set","id":1,"value":"Project Canary"}"#,
                       #"{"do":"type","text":"Project Canary"}"#, #"{"do":"key","keys":"return"}"#])
-    func aPlannerCannotRepurposeTheWebBox(_ step: String) async {
+    func aPlannerCannotRepurposeTheWebBox(_ goal: String, _ step: String) async {
         let s = page("box"), desk = Desk(s)
         let (p, b) = pilot(desk, [step])
-        let result = await p.run("Search my mail for Project Canary", direct: true)
+        #expect(Reflexes.localSearch(goal))
+        let result = await p.run(goal, direct: true)
         #expect(result?.status == .ask && b.asked.count == 1)
         #expect(desk.did.isEmpty && s.did.isEmpty && s.touched.isEmpty)
     }
