@@ -691,6 +691,7 @@ blank = "boşluk"
 [tr.cards]
 "Send to Hermes in T3 Code" = "T3 Code'da Hermes'e göndermek"
 "Send to Hermes Agent" = "Hermes Agent'a göndermek"
+"Send to T3 Code" = "T3 Code'a göndermek"
 "Start a Hermes thread in T3 Code" = "T3 Code'da Hermes ile yeni bir konuşma başlatmak"
 "Start a chat in Hermes Agent" = "Hermes Agent'ta sohbet başlatmak"
 "Stop Hermes in {}" = "{} içinde Hermes'i durdurmak"
