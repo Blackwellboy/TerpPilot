@@ -59,6 +59,7 @@
 #             English: none is saved without one. A word that also stands in ordinary requests lets a page ask for him, so it does not belong here.
 #             * is any letters, ... is anything in between. not: what only sounds like one of them, "guten Morgen"
 #             told: what is in the list "watch" and can also be a plain question, "tell me the time". Without one of the words in "event", or another one of "watch", he is asked first
+#             yes_send, yes_delete: a yes that says to what, "schick es ab", is none to a question about the opposite. A file of its own needs only what effects.py does not know from buttons and drop does not have
 #             keep: he wants something remembered, "merk dir". lesson: he shows how something is done, "schau mir zu". drop: a note is to go, "lösch die Notiz". Without them only the English words count
 #   wrong     may be left out. What a page says when a press or a form did not work. A list that is being worked through counts that one as not done.
 #             These hold whatever language is chosen. Whole phrases where a word alone can stand in any text

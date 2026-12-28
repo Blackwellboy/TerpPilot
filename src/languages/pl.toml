@@ -244,6 +244,7 @@ here = ["tutaj", "tu", "na tej", "w tym", "w tej", "na tym"]
 "poczty" = "Poczta"
 
 [pl.wants]
+yes_send = ["wysłać"]
 routine = ["(gdy|kiedy|jak|jeśli) [tylko |ja ](powiem|mówię)", "(zawsze|za każdym razem|ilekroć) [gdy|kiedy|jak]", "rutyn*", "(tryb|trybu|trybem)", "(makro|makra)", "(skrót|skróty|skrótu)", "nazwij (to|go|ją)",
     "(zapisz|zapisać|zapamiętaj|zapamiętać)", "(dodaj|dodać|dopisz|dorzuć|dołóż)", "(usuń|usunąć|skasuj|skasować|wykasuj|wyrzuć|zapomnij)", "(zmień|zmienić|edytuj|zmodyfikuj)",
     "(stwórz|stworzyć|utwórz|utworzyć)", "(skonfiguruj|skonfigurować)", "(naucz|nauczyć) się", "(nauczę|uczę|pokażę) cię", "zamiast"]
