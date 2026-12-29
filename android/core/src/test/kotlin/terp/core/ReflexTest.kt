@@ -208,7 +208,7 @@ class ReflexTest(private val phrase: String, private val expected: Any?) {
                 "add two to three and four", "add 5 to 6 to 7", "add two and three and four", "add 14 to a hundred and nine and a half", "add 14 to a hundred and nine apples",
                 "minus five plus three", "minus 5 + 3", "5 plus minus 3", "5 minus minus 3", "minus 5 - 3", "add minus 2 to 5", "subtract minus 5 from 10",
                 "what is minus 5?", "what is minus 5 plus 3 times 2?", "what is 5 minus minus 3 minus 1?", "what is minus minus 5 plus 3?",
-                "what is 5 plus minus minus 3?", "what is minus -5 plus 3?", "what is minus negative 5 plus 3?", "what is −5 plus 3?", "what is 5 plus −3?",
+                "what is 5 plus minus minus 3?", "what is minus -5 plus 3?", "what is minus negative 5 plus 3?", "what is minus −5 plus 3?", "what is 5 plus minus −3?",
                 "open javascript:alert(1)", "go to https://example.com@other.org", "go to example.com then press enter", "go to dot com", "go to example dot com later",
                 "search for cats and tell me what you find", "search for my messages", "search for the", "search for this", "search for maps on an unknown app",
                 "search WhatsApp for Tom", "search for cats in Messages", "look up the balance on my account", "search the web for ...", "search for", "search for cats then go back",
