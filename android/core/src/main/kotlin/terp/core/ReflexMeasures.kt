@@ -16,6 +16,7 @@ internal object ReflexMeasures {
         add("length", "cm", ".01", "cm|centimetres|centimetre|centimeters|centimeter")
         add("length", "mm", ".001", "mm|millimetres|millimetre|millimeters|millimeter")
         add("length", "mi", "1609.344", "mi|mile|miles")
+        add("length", "yd", ".9144", "yd|yds|yard|yards")
         add("length", "ft", ".3048", "ft|foot|feet")
         add("length", "in", ".0254", "in|inch|inches")
         add("mass", "g", "1", "g|gram|grams")

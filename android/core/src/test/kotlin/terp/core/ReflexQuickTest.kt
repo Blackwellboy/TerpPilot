@@ -283,6 +283,18 @@ class ReflexQuickTest {
         assertEquals(Move.Tell("About 0.0022 lb"), Reflexes.read("1 g to lb", null, emptyList()))
     }
 
+    @Test fun yardConversions() {
+        for ((phrase, expected) in listOf(
+            "how much is a yard in feet?" to "3 ft", "1/2 yard in inches" to "18 in",
+            "100 yards to metres" to "91.44 m", "1 mile in yd" to "1760 yd",
+            "convert 36 inches to yards" to "1 yd", "two yds to ft" to "6 ft",
+            "1 yd in m" to "About 0.914 m"
+        )) assertEquals(phrase, expected, (Reflexes.read(phrase, null, emptyList()) as? Move.Tell)?.words)
+        for (phrase in listOf("one yard to oz", "3 gallons in yards", "one yard to yds", "4 yards to feet and open maps")) {
+            assertNull(phrase, ReflexMeasures.read(phrase))
+        }
+    }
+
     @Test fun invalidOrIncomplete() {
         for (s in listOf("1.25 Mm to metres", "convert 7 km to Mm", "2 ML to L", "how much is 6 litres in Ml", "split 10 by zero", "split 100 by -2", "split 40 by two with -10% tip", "1/0 cup in ml", "10 ml in grams", "70 miles in km then text Mia",
             "wake me up in 0 minutes", "wake me in 25 hours", "wake me in five minutes and send it", "mute for 60 minutes and open maps", "calculate")) {
