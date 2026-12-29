@@ -49,6 +49,16 @@ class ShortRequestBoundariesTest {
         assertNull(read("walk to ‘Rome’  on Maps then call Mia"))
     }
 
+    @Test fun decimalTimersMustGiveAnExactWholeSecond() {
+        assertEquals(1980, step("timer for 0.55 hours").int("seconds"))
+        assertEquals(252, step("timer for 0.07 hours").int("seconds"))
+        assertEquals(18, step("timer for 0.005 hours").int("seconds"))
+        assertEquals(86400, step("timer for 24.0 hours").int("seconds"))
+        assertNull(read("timer for 0.001 hours"))
+        assertNull(read("timer for 24.005 hours"))
+        assertNull(read("timer for 1.2 hours and a half"))
+    }
+
     @Test fun timeOfDayIsNotAnInstructionToStartATimerNow() {
         for (q in listOf("set a timer for 4 hours for this evening", "start a 5 minute timer for the morning",
                          "10 minute timer for that afternoon", "set a timer for 10 minutes for tonight")) {
