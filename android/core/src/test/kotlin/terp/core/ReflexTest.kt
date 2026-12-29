@@ -140,7 +140,8 @@ class ReflexTest(private val phrase: String, private val expected: Any?) {
             expect(Move.Tell("391"), "what's 17 times 23", "multiply seventeen by twenty three", "17 × 23")
             expect(Move.Tell("3.75"), "1.5 plus 2.25", "15 ÷ 4", "divide 15 by 4")
             expect(Move.Tell("0.3"), "0.1 plus 0.2", "10 percent of 3")
-            expect(Move.Tell("-3"), "five minus eight", "negative one times three")
+            expect(Move.Tell("-40 °F"), "−40 celsius in fahrenheit")
+            expect(Move.Tell("-3"), "five minus eight", "negative one times three", "−1 × 3", "6 + −9", "5 − 8", "-1 × 3")
             expect(Move.Tell("About 0.33333333"), "one divided by three")
             expect(Move.Tell("123"), "add one hundred and twenty to three", "Add 14 to a hundred and nine", "add fourteen and one hundred and nine",
                 "add a hundred and nine and fourteen", "add negative two to a hundred and twenty-five")
@@ -210,7 +211,7 @@ class ReflexTest(private val phrase: String, private val expected: Any?) {
                 "search for 'cats' and 'dogs'", "search for ‘cats", "search for 'cats’",
                 "Google Maps directions to 123 Main St", "Google Drive quarterly report",
                 "google maps", "google drive", "google play store", "look up Priya", "search for cats. Tell me what you find", "search for cats show me the first one",
-                "open Notes", "open Maps..", "tap save…", "volume up 10%", "turn the brightness down 30 percent", "negative -2 plus 3",
+                "open Notes", "open Maps..", "tap save…", "volume up 10%", "turn the brightness down 30 percent", "negative -2 plus 3", "−−2 plus 3", "−1 km to metres", "split −20 between two",
                 "navigate home via the shops", "get me home next week", "hide keyboard shortcuts", "", "  ", "open " + "a".repeat(400)
             )
         }

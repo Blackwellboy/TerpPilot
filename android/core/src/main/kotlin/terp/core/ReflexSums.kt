@@ -34,7 +34,7 @@ private val multiply = Regex("multiply (.+) by (.+)")
 private val divide = Regex("divide (.+) by (.+)")
 
 internal fun amount(s: String): BigDecimal? {
-    val n = if (s.startsWith("-")) s.drop(1) else s.removePrefix("negative ")
+    val n = if (s.startsWith("-") || s.startsWith("−")) s.drop(1) else s.removePrefix("negative ")
     val value = if (decimal.matches(n)) n.toBigDecimal() else spokenInt(n)?.toBigDecimal() ?: return null
     return if (s != n) value.negate() else value
 }
