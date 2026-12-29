@@ -19,7 +19,8 @@ KINDS = "|".join([*FILES, *"pdf xlsx xls pptx csv md js ts tsx jsx html css png 
 UNITS = dict(ms="millisecond", sec="second", secs="second", min="minute", mins="minute", hr="hour", hrs="hour", KB="kilobyte", MB="megabyte", GB="gigabyte", TB="terabyte", MHz="megahertz", GHz="gigahertz",
              kg="kilogram", km="kilometer", cm="centimeter", mm="millimeter", mph="mile per hour", fps="frame per second")
 WORDS = {"e.g.": "for example", "i.e.": "that is", "vs.": "versus", "vs": "versus", "approx.": "about", "w/o": "without", "w/": "with", "&": "and", "≈": "about", "≥": "at least", "≤": "at most", "≠": "is not"}
-SHORT = re.compile(r"(?:\b(?:Dr|Mr|Mrs|Ms|Prof|St|Jr|Sr|No|Nr|vs|approx|e\.g|i\.e|Inc|Ltd)|\b[A-Z]|^\d{1,2})\.$")       # a full stop that ends no sentence
+MONTH_SHORT = re.compile(r"\b(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\.$")
+SHORT = re.compile(rf"(?:\b(?:Dr|Mr|Mrs|Ms|Prof|St|Jr|Sr|No|Nr|vs|approx|e\.g|i\.e|Inc|Ltd)|\b[A-Z]|^\d{{1,2}})\.$|{MONTH_SHORT.pattern}")       # a full stop that ends no sentence
 LETTERS = 20                                    # a second, said fast. He can have it faster still, see speed in the setup
 NUM = r"\d+(?:,\d{3})*(?:\.\d+)?"
 MEASURE = rf"[-+−]?{NUM}(?:/\d+)?\s?(?:(?:{'|'.join(UNITS)}|days?|°[CF])\b|%)"
@@ -89,7 +90,7 @@ def pieces(text, most=170, least=0, whole=False):
                 continue
             if re.fullmatch(r"[\"'”’)\]]+\s+", s):
                 new[-1] += s.strip()
-            elif new and SHORT.search(new[-1]):
+            elif new and SHORT.search(new[-1]) and (not MONTH_SHORT.search(new[-1]) or re.match(r"\d|['’]\d{2}\b|[-–—]\s*(?:[A-Z]|\d)", s)):
                 new[-1] += " " + s
             else:
                 new.append(s)

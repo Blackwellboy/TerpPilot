@@ -27,6 +27,7 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 - Try this: "Convert .5 hours to minutes." You get 30 minutes.
 - Try this: "Find me an hour tomorrow from ten to eleven." A reminder with no duration no longer splits the hour unless you ask for time around it.
 - Pause a timer and set another for the same finish time. The two timers keep separate entries in the panel.
+- Select "We reopen Jan. 5, 2027. See you then." and ask to read it aloud. The date stays together.
 - Try this: "Which is cheapest?" A price written as $1 299.99 with a narrow space is no longer read as one dollar.
 - Try this: "Sort by price, lowest first." The check uses the price of the pack even beside a price per tablet or per 50 grams.
 - Select "Buy a $5 t-shirt." and say "Read this aloud." The price is five dollars.

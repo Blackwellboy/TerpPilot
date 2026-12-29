@@ -67,6 +67,11 @@ for text, want in ((">5 mm", "more than 5 millimeters"), (">−5%", "more than m
 for name, text, want in (
     ("whole sentences", "Done. I moved it to Thursday. Anything else?", ["Done.", "I moved it to Thursday.", "Anything else?"]),
     ("a full stop that ends nothing", "Dr. Smith came at 3 p.m. today, e.g. with No. 5. Then he left.", ["Dr. Smith came at 3 p.m. today, e.g. with No. 5.", "Then he left."]),
+    ("abbreviated month dates", "The deadline is Jan. 5, 2026. Closed Dec. 24 through Jan. 2. Then we reopen.", ["The deadline is Jan. 5, 2026.", "Closed Dec. 24 through Jan. 2.", "Then we reopen."]),
+    ("other month abbreviations", "From Feb. 14 to Mar. 3, Apr. 1, Jun. 2, Jul. 4, Aug. 8, Sep. 9, Sept. 12, Oct. 31, Nov. 11, and Dec. '26.", ["From Feb. 14 to Mar. 3, Apr. 1, Jun. 2, Jul. 4, Aug. 8, Sep. 9, Sept. 12, Oct. 31, Nov. 11, and Dec. '26."]),
+    ("day-first and month range", "On 5 Jan. 2026, closed Jan. – Feb. 2026.", ["On 5 Jan. 2026, closed Jan. – Feb. 2026."]),
+    ("month abbreviation ending a sentence", "It starts in Jan. Next year we expand. See you in May. 5 people came.", ["It starts in Jan.", "Next year we expand.", "See you in May.", "5 people came."]),
+    ("non-month caps and names", "The rate is 5% APR. 10% next year. I spoke to Jan. Then she left.", ["The rate is 5% APR.", "10% next year.", "I spoke to Jan.", "Then she left."]),
     ("markdown", "## Result\n\n**It works.** See [the page](https://x.com/a) and `foo`.\n\n---", ["Result.", "It works.", "See the page and foo."]),
     ("a short list is one sentence", "You need:\n- milk\n- eggs\n- bread", ["You need:", "milk, eggs and bread."]),
     ("a long one is not", "1. Save the file in your own folder.\n2. Close the app and start it again", ["1. Save the file in your own folder.", "2. Close the app and start it again"]),
@@ -111,6 +116,10 @@ for i in range(0, len(text), 5):
     add(text[i:i + 5]); seen.append(len(v.saying))
 check("an answer is said while it is being written", seen[5] == 1 and seen[-1] == 2, seen)
 v.say(text); check("and the end of it once it is there, nothing twice", [s[1] for s in v.saying] == ["Take the lighter one.", "You carry it every day, e.g. to work.", "The rest hardly matters."], v.saying)
+v.hush(); add = v.flow(); text = "The deadline is Jan. 5, 2026. Next step is review."; seen = []
+for i in range(0, len(text), 5):
+    add(text[i:i + 5]); seen.append(len(v.saying))
+v.say(text); check("streaming does not split mid-date", seen[4] == 0 and seen[-1] == 1 and [s[1] for s in v.saying] == ["The deadline is Jan. 5, 2026.", "Next step is review."], (seen, v.saying)); v.hush()
 add = v.flow(); add("First part. Second"); v.hush(); add(" part. Third part."); v.say("First part. Second part. Third part.")
 check("he talks into it: the rest is not said either", v.saying == [], v.saying)
 add = v.flow(); add("Yes. It is the lig"); v.hush(); v.say("Yes. All five are there."); check("nor is another answer that begins the same way lost", len(v.saying) == 2, v.saying); v.hush()
