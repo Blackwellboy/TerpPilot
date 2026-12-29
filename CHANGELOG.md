@@ -12,6 +12,7 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 - Try this: "Not the blue one." A form no longer picks Blue just because its name appeared in your reply.
 - Try this: "Add ice cream and onion rings to my shopping list." You get two items. Sour cream and onion chips stay together.
 - Try this: "Read my shopping list." Checked numbered items and headings like ## Friday stay out.
+- Try this: "Search for work and play." The whole phrase is searched for and the player stays as it was.
 - On Wednesday, ask "What is on this Wednesday?" You get today, just as you do for "this Wednesday".
 - Select "2023-02-29" and say "Read this aloud." The reader no longer announces a leap day in a year without one.
 - Select "Extend it by 1/2 day" and say "Read this aloud." You hear one half day.
