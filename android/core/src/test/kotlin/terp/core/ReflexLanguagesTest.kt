@@ -83,6 +83,18 @@ class ReflexLanguagesTest(private val phrase: String, private val expected: Any?
             expect(phone("battery"), "Wie hoch ist der Akkustand?", "¿Cuánta batería me queda?", "Niveau de batterie", "Quanta bateria resta?", "Quanta batteria rimane?")
             expect(Move.Stop, "Stopp!", "Hör auf", "Detente", "Para", "Arrête tout", "Pare", "Cancele", "Fermati", "Basta")
 
+            // 1990 French hyphenated compound numerals in spoken arithmetic.
+            expect(Move.Tell("42"), "Combien font vingt-et-un plus vingt-et-un ?", "vingt et un plus vingt et un",
+                "vingt-et-une plus vingt-et-une", "trente-et-un plus onze", "quarante-et-un plus un",
+                "cinquante-et-un moins neuf", "soixante-et-un moins dix-neuf", "calcule vingt-et-un fois deux")
+            expect(Move.Tell("50"), "soixante-et-onze moins vingt-et-un", "septante-et-un - vingt-et-un",
+                "huitante-et-un - trente-et-un", "nonante-et-un - quarante-et-un")
+            expect(null,
+                "vingt-et-un", "soixante-et-onze", "vingt deux plus un", "vingt--et-un plus un",
+                "vingt-et-deux plus un", "quatre-vingt-et-un plus un", "quatre-vingt-et-onze plus un",
+                "vingt-et-un plus un plus un"
+            )
+
             expect(move("phone", "act" to "volume", "to" to 10), "Sube el volumen al 10%", "Baisse le son à 10%",
                 "Aumenta o volume para 10%", "Alza il volume al 10%")
             expect(timer(1000), "Timer für 1000 Sekunden")
