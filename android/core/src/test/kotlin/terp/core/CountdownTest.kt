@@ -18,6 +18,16 @@ class CountdownTest {
         assertTrue(runs(arrayOf("1:59:58"), arrayOf("1:59:57"), length = 7200))
     }
 
+    @Test fun `a colon between boxes works like the same colon on one dial`() {
+        for (colon in listOf(":", "：", "∶")) {
+            fun display(seconds: String) = arrayOf("00", colon, "09", colon, seconds)
+            assertTrue(597 in Countdown.times(rows(*display("57"))))
+            assertTrue(runs(display("57"), display("56")))
+            assertFalse(runs(display("57"), display("57")))
+        }
+        assertFalse(runs(arrayOf("09", "Pause", "57"), arrayOf("09", "Pause", "56")))
+    }
+
     @Test fun `hours, minutes and seconds may stand in boxes of their own`() {
         assertTrue(runs(arrayOf("Timer", "00", ":", "09", ":", "57", "Pause"), arrayOf("Timer", "00", ":", "09", ":", "56", "Pause")))
         assertTrue(runs(arrayOf("00", "09", "57"), arrayOf("00", "09", "55"), between = 1600))
