@@ -6,6 +6,7 @@ internal object ReflexAmounts {
     private val leadingComma = Regex("""-?,\d{1,10}""")
     // The same separator could mean either a decimal or a group of thousands.
     private val grouped = Regex("""-?[1-9]\d{0,2}[.,]\d{3}""")
+    private val leadingPoint = Regex("""(?<![\p{L}\d.,])\.(?=\d)""")
     private val relative = Regex("^(?:sube|suba|baja|baje|monte|baisse|aumenta|abaixa|diminui|alza|abbassa) ")
     // After a relative verb, "en" and "em" can specify the size of the
     // change. Absolute settings like "coloque o volume em 20%" still work.
@@ -37,7 +38,7 @@ internal object ReflexAmounts {
 
         fun sum(text: String): String? {
             if (text.length > 160) return null
-            val s = text.replaceFirst(question, "")
+            val s = text.replaceFirst(question, "").replace(leadingPoint, "0.")
             if (s.isEmpty()) return null
             val match = operator.find(s, 1) ?: return null
             val a = sumNumber(s.take(match.range.first)) ?: return null

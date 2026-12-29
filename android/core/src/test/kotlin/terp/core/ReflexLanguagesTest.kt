@@ -51,6 +51,9 @@ class ReflexLanguagesTest(private val phrase: String, private val expected: Any?
                 "veintidós más veinte", "quatre-vingt-quatre divisé par deux", "seis vezes sete", "ventuno più ventuno")
             expect(Move.Tell("2.5"), "Wie viel ist 5 geteilt durch 2?", "diez entre cuatro", "calcule 2,2 + 0,3",
                 "quanto dá 5 dividido por 2", "calcola dieci diviso quattro")
+            expect(Move.Tell("1"), "¿Cuánto es .25 por 4?", "Quanto fa .5 più .5?", "Was ist .75 plus .25?")
+            expect(Move.Tell("2"), "calcule -.5 × -4", "Wie viel ist 1 durch .5?")
+            expect(null, "Was ist 1..5 plus 1?", "calcule 1.000 plus .5", "¿Cuánto es . por 4?")
             expect(Move.Tell("≈ 0.33333333"), "eins durch drei", "uno entre tres", "un divisé par trois", "um dividido por três", "uno diviso tre")
             expect(Move.Tell("1"), ",5 + ,5", ",5+,5", "Was ist ,5 plus ,5?", "¿Cuánto es -,5 más 1,5?")
             expect(Move.Tell("0.5"), "-,5 + 1", "Quanto fa -,5 più 1?", ",125 + ,375")
