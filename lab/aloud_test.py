@@ -16,6 +16,31 @@ def check(name, ok, seen=""):
     print("PASS" if ok else "FAIL", name, "" if ok else f"| {seen!r}"[:500], flush=True)
 
 
+# ---- short date order, mocked without touching Windows settings
+def _check_short_dates():
+    had = aloud.ctypes
+    us, eu = "On January 2, 2026 or by March 4", "On February 1, 2026 or by April 3"
+    try:
+        for fmt, ret, want, said in (
+            ("ddd, M/d/yyyy", 14, True, us), ("dddd, M/d/yyyy", 15, True, us), ("ddd M/d/yy", 11, True, us),
+            ("'day' M/d/yyyy", 15, True, us), ("M/d/yyyy", 9, True, us), ("yyyy-MM-dd", 11, True, us),
+            ("", 0, True, us), ("dd/MM/yyyy", 0, True, us),
+            ("dd/MM/yyyy", 11, False, eu), ("ddd, d/M/yyyy", 14, False, eu), ("dddd, dd/MM/yyyy", 17, False, eu),
+            ("'month' d/M/yyyy", 17, False, eu), ("d/M/yyyy", None, False, eu),
+        ):
+            def get_locale(locale, kind, buf, size, _f=fmt, _r=ret):
+                buf.value = _f
+                return _r
+            aloud.ctypes = types.SimpleNamespace(create_unicode_buffer=had.create_unicode_buffer, windll=types.SimpleNamespace(kernel32=types.SimpleNamespace(GetLocaleInfoEx=get_locale)))
+            got = (aloud.month_first(), aloud.spoken("On 1/2/2026 or by 3/4"))
+            check(f"short date: {fmt!r} ({ret})", got == (want, said), got)
+        aloud.ctypes = types.SimpleNamespace(create_unicode_buffer=had.create_unicode_buffer)
+        check("short date: no windll falls back to month first", aloud.month_first() is True)
+    finally:
+        aloud.ctypes = had
+_check_short_dates()
+
+
 # ---- one piece, the way it is said
 aloud.month_first = lambda: True
 for text, want in {

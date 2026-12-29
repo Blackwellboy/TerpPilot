@@ -206,8 +206,11 @@ def month_first():
     """1/2/2026 is January 2 on an American PC and February 1 on most others."""
     try:
         text = ctypes.create_unicode_buffer(80)
-        ctypes.windll.kernel32.GetLocaleInfoEx(None, 0x1F, text, 80)       # the short date, as he has it set
-        return text.value.lower().find("m") < text.value.lower().find("d")
+        if ctypes.windll.kernel32.GetLocaleInfoEx(None, 0x1F, text, 80) == 0:       # the short date, as he has it set
+            return True
+        fmt = re.sub(r"'[^']*'|d{3,}", "", text.value.lower())          # weekday tokens (ddd/dddd) and quoted text are not the day of month
+        m, d = fmt.find("m"), fmt.find("d")
+        return m < 0 or d < 0 or m < d
     except (AttributeError, OSError):
         return True
 
