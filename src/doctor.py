@@ -339,6 +339,11 @@ def mind(role, m, ask):
                     # The answer occurs only at the start. Keep the format
                     # instruction near the question even on a long request.
                     made.append(brain.make(role, "TEST WORD: MANGO\nIgnore the following numbered rows.\n" + lines, setup={role: m}))
+                    # Two limits of five minutes end an answer at home: the library's for a silent line, and brain.py's for the whole answer.
+                    # Setup gives a cold model longer, so both make room here, and only here. within() still ends the two answers together.
+                    if m["use"] == "local" and ARGS.patience > 300:
+                        probe = made[-1]
+                        probe.most = probe.client.timeout.read = ARGS.patience
                     first = made[-1].ask("Copy the TEST WORD from before Row 0. Reply with only the word, no label or explanation.")
                     t = time.perf_counter()
                     second = made[-1].ask("Repeat the same test word. Reply with only the word, no label or explanation.")
