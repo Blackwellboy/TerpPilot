@@ -26,6 +26,10 @@ class ReflexAppsTest {
             read("search inside Spotify for ‘Don’t Stop’"))
         assertEquals(Step("do" to "go", "url" to "https://www.youtube.com/results?search_query=Tea++and+Coffee"),
             read("search inside YouTube for 'Tea  and Coffee'"))
+        assertEquals(Step("do" to "go", "url" to "https://open.spotify.com/search/Jazz"),
+            read("hey  terp, search inside Spotify for 'Jazz'"))
+        assertEquals(Step("do" to "go", "url" to "https://open.spotify.com/search/Don%E2%80%99t%20Stop"),
+            read("hey  terp, search inside Spotify for ‘Don’t Stop’"))
         for (bad in listOf("search inside Spotify for 'Jazz’", "search inside Spotify for ‘Jazz'",
             "search inside Spotify for ‘Jazz’ then open Maps", "search inside YouTube for ‘   ’")) {
             assertNull(bad, read(bad))

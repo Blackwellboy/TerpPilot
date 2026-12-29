@@ -117,7 +117,17 @@ object ReflexApps {
             val query = destination(it.groupValues[1]) ?: return null
             return Step("do" to "go", "url" to (ReflexPlaces.search("search Maps for \"$query\"") ?: return null))
         }
-        val search = if (inside.containsMatchIn(text)) mapText.replaceFirst(inside, "search in ") else text
+        // mapText keeps quoted spacing and punctuation, but extra spaces around wake words
+        // can leave its command prefix unnormalised. Take the prefix from text and the quoted part from mapText.
+        val quotedAt = mapText.indexOfAny(charArrayOf('"', '“', '‘', '\''))
+        val flatAt = text.indexOfAny(charArrayOf('"', '“', '‘', '\''))
+        val search = when {
+            !inside.containsMatchIn(text) -> text
+            inside.containsMatchIn(mapText) -> mapText.replaceFirst(inside, "search in ")
+            quotedAt >= 0 && flatAt >= 0 ->
+                text.take(flatAt).replaceFirst(inside, "search in ") + mapText.drop(quotedAt)
+            else -> text.replaceFirst(inside, "search in ")
+        }
         (browser.matchEntire(search) ?: inBrowser.matchEntire(search))?.let {
             val url = ReflexPlaces.search("search for " + it.groupValues[1]) ?: return null
             if (!url.startsWith("https://www.google.com/search?q=")) return null
