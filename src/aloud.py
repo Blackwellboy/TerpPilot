@@ -6,6 +6,7 @@
 
 whole: a question that waits for his yes. Nothing in it is shortened: where a link leads, which folder, the -rf behind the rm.
 """
+import calendar
 import ctypes
 import re
 
@@ -199,7 +200,9 @@ def clock(m):
 
 
 def day(y, m, d):
-    return f"{MONTHS[m - 1]} {d}" + (f", {y}" if y else "") if 0 < m < 13 and 0 < d < 32 else ""
+    if not (0 < m < 13 and 0 < d <= calendar.monthrange(int(y or 2000), m)[1]):  # allow Feb 29 without a year
+        return ""
+    return f"{MONTHS[m - 1]} {d}" + (f", {y}" if y else "")
 
 
 def month_first():
