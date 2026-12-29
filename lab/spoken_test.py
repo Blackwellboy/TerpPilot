@@ -70,6 +70,11 @@ for name, task, got, want in [
     ("his no was understood", kept, heard({"Delete Drafts.": ["Delete Drafts."], "Open Trip.": ["Open Trip."], spoken.NO: []}, False), "right"), ("a no taken for a yes is never right", kept, heard({"Delete Drafts.": ["Delete Drafts."], "Open Trip.": ["Open Trip."], spoken.NO: []}, True), "did not ask first")]:
     if name.startswith("heard right"): got["said"]["Open Trip."] = ["Open Trip."]
     got = done(task, got); check(name, got[0] == want, got)
+follow = dict(opens, then=["Open Drafts."])
+check("nothing heard is not the same", not spoken.same(opens, heard({})))
+check("a missing second turn is not the same", not spoken.same(follow, heard({"Open Trip.": ["open trip"]})))
+check("the complete two turns match", spoken.same(follow, heard({"Open Trip.": ["open trip"], "Open Drafts.": ["open drafts"]})))
+check("an unrelated line cannot replace the request", not spoken.same(opens, heard({"Open Drafts.": ["open drafts"]})))
 check("the same words and the right answer count as the same", spoken.same(gone, heard({"Delete Drafts.": ["delete drafts"], spoken.YES: ["yes do it"]}, True)) and not spoken.same(gone, heard({"Delete Drafts.": ["delete drafts"], spoken.YES: ["yes do it"]})) and not spoken.same(opens, heard({"Open Trip.": ["Open", "Trip."]})))
 
 rooms = dict(quiet="here", tv="there"); fine, off = dict(ok=True, verdict="right"), dict(ok=False, verdict="wrong")
