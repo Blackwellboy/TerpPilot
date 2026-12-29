@@ -6,7 +6,7 @@ import kotlin.math.abs
 object Countdown {
     private val number = Regex("""\p{Nd}+""")
     private val dial = Regex("""(?<!\p{Nd})\p{Nd}{1,2}(?:[:.：∶]\p{Nd}{2}){1,2}(?!\p{Nd})""")
-    private val clock = Regex("""\b(?:[ap]m|[ap]\.\s?m\.)""", RegexOption.IGNORE_CASE)
+    private val clock = Regex("""(?<!\p{L})(?:[ap]m|[ap]\.\s?m\.)(?!\p{L})""", RegexOption.IGNORE_CASE)
 
     /** Every time that is written there, in seconds: "9:57", "9 minutes 57 seconds", or 09 and 57 in boxes of their own. */
     fun times(rows: List<Row>): Set<Int> {
