@@ -181,6 +181,19 @@ class ReflexQuickTest {
         assertTrue(phone.did.isEmpty())
     }
 
+    @Test fun weightUnitAliases() {
+        for ((phrase, expected) in listOf(
+            "2.5 kgs to lbs" to "About 5.51 lb",
+            "0.25 kilogrammes in grammes" to "250 g",
+            "1000 grammes to kgs" to "1 kg",
+            "one kilogramme to grams" to "1000 g"
+        )) {
+            val move = Reflexes.read(phrase, null, emptyList())
+            assertEquals(phrase, expected, (move as? Move.Tell)?.words)
+        }
+        assertNull(ReflexMeasures.read("2 kgs to litres"))
+    }
+
     @Test fun requests() {
         assertEquals(153, requests.distinct().size)
         for (row in requests) {
