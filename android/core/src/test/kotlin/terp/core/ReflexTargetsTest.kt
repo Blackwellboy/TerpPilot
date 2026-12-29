@@ -71,6 +71,18 @@ class ReflexTargetsTest {
         assertNull(Reflexes.clarification("Find Tom in Contacts"))
     }
 
+    @Test fun timeBesideDate() {
+        for (goal in listOf("Set a reminder for 23:59 December 31, 2026", "Book a flight at 23:45 February 29, 2028",
+            "Schedule a call at 9.30 February 15", "Compare 12/31 April 1", "Compare 2025-03-31 April 1",
+            "Show me February 0.5", "Show me April 0:45")) {
+            assertNull(goal, Reflexes.clarificationLine(goal))
+        }
+        for (goal in listOf("Book a flight at 08:15 February 29, 2025", "Meet at 10:20 June 31",
+            "Show me 2025-03-15 April 31", "Show me 2024-02-28 February 30", "Date:31 April", "Find 2025-02-29")) {
+            assertEquals(goal, Line.Key.CLARIFY_BAD_DATE, Reflexes.clarificationLine(goal)?.key)
+        }
+    }
+
     @Test fun `pointing without a target and impossible dates get a question`() {
         for (goal in listOf("Select this one", "Please pick that for me", "Open it", "Press that button",
                 "Show me the event on April 31", "Book a table for the thirtieth of February",
