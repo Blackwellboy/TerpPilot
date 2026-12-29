@@ -181,6 +181,19 @@ class ReflexQuickTest {
         assertTrue(phone.did.isEmpty())
     }
 
+    @Test fun weightUnitAliases() {
+        for ((phrase, expected) in listOf(
+            "2.5 kgs to lbs" to "About 5.51 lb",
+            "0.25 kilogrammes in grammes" to "250 g",
+            "1000 grammes to kgs" to "1 kg",
+            "one kilogramme to grams" to "1000 g"
+        )) {
+            val move = Reflexes.read(phrase, null, emptyList())
+            assertEquals(phrase, expected, (move as? Move.Tell)?.words)
+        }
+        assertNull(ReflexMeasures.read("2 kgs to litres"))
+    }
+
     @Test fun requests() {
         assertEquals(153, requests.distinct().size)
         for (row in requests) {
@@ -276,6 +289,19 @@ class ReflexQuickTest {
         assertEquals("It is 17:45 in Nepal.", time("nepal", "2026-07-02T12:00Z"))
         assertEquals("It is 07:00 in New York.", time("new york", "2026-01-02T12:00Z"))
         assertNull(time("unknown", "2026-01-02T12:00Z"))
+    }
+
+    @Test fun dottedPlaceNames() {
+        fun time(place: String, now: String = "2026-07-01T12:00Z") =
+            ReflexWorldTime.read("time in $place", ZonedDateTime.parse(now))
+        assertEquals("It is 08:00 in Washington DC.", time("washington, d.c.")?.words)
+        assertEquals("It is 07:00 in Washington DC.", time("washington d.c", "2026-01-01T12:00Z")?.words)
+        assertEquals("It is 08:00 in NYC.", time("n.y.c.")?.words)
+        assertEquals("It is 13:00 in the UK.", time("the u.k.")?.words)
+        for (place in listOf("washington", "the u.s.")) assertEquals(Line.Key.WHICH_CITY, time(place)?.line?.key)
+        assertNull(time("n.y.c. and london"))
+        val reply = Reflexes.read("What time is it in Washington, D.C.?", null, emptyList()) as? Move.Tell
+        assertTrue(reply?.words?.contains("Washington DC") == true)
     }
 
     @Test fun existingTimeQuestions() {

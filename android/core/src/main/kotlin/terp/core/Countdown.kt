@@ -16,7 +16,7 @@ object Countdown {
         for (row in rows) {
             if (row.secret) { close(); continue }
             val texts = listOf(row.label, row.value).map(String::trim).filter { it.isNotEmpty() }.distinct()
-            if (texts.isEmpty() || texts.all { it == ":" }) continue
+            if (texts.isEmpty() || texts.all { it == ":" || it == "：" || it == "∶" }) continue
             for (text in texts) if (text.length <= 90 && !clock.containsMatchIn(text)) {
                 // Clock's own row reads "9:57, 9 minutes 57 seconds remaining".
                 val dials = dial.findAll(text).map { it.value }.toList().ifEmpty { listOf(text) }
