@@ -129,7 +129,7 @@ def span(said, now):
         elif text in ("tomorrow", "day after tomorrow"):
             day = today + timedelta(1 if text == "tomorrow" else 2)
         elif m := re.fullmatch(rf"(next )?({_DAY})", text):
-            ahead = (WEEK.index(m[2]) - late) % 7 or 7 * (not said.startswith("this "))
+            ahead = (WEEK.index(m[2]) - late) % 7 or 7 * (not re.search(rf"\bthis {m[2]}\b", said))
             day = today + timedelta(7 - late + WEEK.index(m[2]) if m[1] else ahead)
         elif (m := re.fullmatch(rf"({_DAY}) (?:of )?this week", text)) and WEEK.index(m[1]) >= late:
             day = today + timedelta(WEEK.index(m[1]) - late)

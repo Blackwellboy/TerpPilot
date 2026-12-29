@@ -465,6 +465,9 @@ def zone_():
 
 def spans():
     now = datetime(2026, 12, 23, 20)
+    for question, day in (("this wednesday", 23), ("on this wednesday", 23), ("for this wednesday", 23), ("next wednesday", 30), ("on wednesday", 30)):
+        got = span(question, now)
+        check(f"today is Wednesday, {question}", got and got.since.day == day, got)
     for start, words in [(datetime(2026, 12, 24), "tonight at midnight"),
                          (datetime(2026, 12, 25), "tomorrow at midnight"),
                          (datetime(2026, 12, 24, 0, 1), "tomorrow at 12:01 AM")]:
