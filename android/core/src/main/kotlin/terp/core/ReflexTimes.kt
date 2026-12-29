@@ -83,6 +83,8 @@ internal object ReflexTimes {
             if (unclear.containsMatchIn(label) || schedule.containsMatchIn(label)) return null
             val time = clock(m.groupValues[1]) ?: return null
             if (repeat == null) return Step("do" to "alarm", "time" to time, "for" to label)
+            // "For just three weekdays", "for alternating Fridays": the word in front belongs to the days. That is not every week.
+            if (label.isNotEmpty() && repeat.value.endsWith("s") && !repeat.value.startsWith(" on ") && said.take(repeat.range.first).endsWith(label)) return null
             return Step("do" to "alarm", "time" to time, "for" to label, "days" to days(repeat.groupValues.drop(1).first(String::isNotEmpty)).map { it.name.take(3).lowercase() })
         }
         if ("timer" !in text) return null

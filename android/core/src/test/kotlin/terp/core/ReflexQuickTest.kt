@@ -228,11 +228,16 @@ class ReflexQuickTest {
             "Wake me at 7:10 am Monday to Friday", "Set an alarm for 7:10 am from Monday through Friday")) check(phrase, "07:10", week.take(5))
         for (phrase in listOf("Set an alarm for 8 am every day", "Set an alarm for 8 am daily", "Wake me every day at 8 am")) check(phrase, "08:00", week)
         check("Set an alarm for 9 am on weekends", "09:00", week.drop(5))
+        check("Set an alarm for 9 am for rowing on weekends", "09:00", week.drop(5), "rowing")
+        check("Set an alarm for 9 am weekends for rowing", "09:00", week.drop(5), "rowing")
+        check("Set an alarm for 8 am for tablets daily", "08:00", week, "tablets")
         check("Set an alarm for 6:30 am on Mondays and Thursdays", "06:30", listOf("mon", "thu"))
         check("Set an alarm for 6:30 am every Monday, Wednesday and Friday for school", "06:30", listOf("mon", "wed", "fri"), "school")
         // One day of its own is nothing that an alarm can have. That is not "every week".
         for (phrase in listOf("Set an alarm for 7 am on Monday", "Set an alarm for 7 am next Monday", "Set an alarm for 7 am every other day", "Set an alarm for 7 am every day except Sunday",
-            "Set an alarm for 7 am on Mondays and Tuesday", "Set a timer for ten minutes every day", "Set an alarm for 7 am every first Monday"))
+            "Set an alarm for 7 am on Mondays and Tuesday", "Set a timer for ten minutes every day", "Set an alarm for 7 am every first Monday",
+            "Wake me up by 5:23 am for just three weekdays", "Wake me at 6:42 am for two consecutive weekdays", "Set an alarm for 14:36 for alternating Fridays",
+            "Set an alarm for 06:18 for alternate Tuesdays and Thursdays", "Set an alarm for 7 am for several weekends"))
             assertFalse(phrase, Reflexes.read(phrase, null, emptyList()) is Move.Do)
     }
 
