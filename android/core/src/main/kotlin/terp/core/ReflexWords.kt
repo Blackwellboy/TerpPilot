@@ -60,8 +60,10 @@ internal class ReflexWords(
             ?: value.takeIf { it.length <= 5 && it.all(Char::isDigit) }?.toIntOrNull()
 
     private fun clock(value: String): String? {
-        val early = am.find(value)
-        val late = pm.find(value)
+        // At the start of Dutch 's ochtends a keyboard may choose an opening quote.
+        val period = value.replace('‘', '\'')
+        val early = am.find(period)
+        val late = pm.find(period)
         if (early != null && late != null) return null
         val raw = when {
             early != null -> value.removeRange(early.range)

@@ -140,6 +140,19 @@ class ReflexWordsTest {
         }
     }
 
+    @Test fun dutchClockApostrophes() {
+        fun alarm(time: String) = step("alarm", "time" to time, "for" to "")
+        for (mark in listOf("'", "‘", "’")) {
+            assertEquals(alarm("07:00"), Reflexes.read("Zet de wekker om zeven ${mark}s ochtends", null, emptyList()))
+            assertEquals(alarm("08:00"), Reflexes.read("Wek me om acht ${mark}s morgens", null, emptyList()))
+            assertEquals(alarm("15:00"), Reflexes.read("Zet de wekker op drie ${mark}s middags", null, emptyList()))
+        }
+        for (s in listOf("Zet de wekker om twaalf ‘s middags", "Wek me om zeven s ochtends",
+            "Wek me om zeven ‘s ochtends en open Maps")) {
+            assertEquals(s, null, Reflexes.read(s, null, emptyList()))
+        }
+    }
+
     @Test fun `the longer form of a word is read whole`() {
         fun read(text: String) = Reflexes.read(text, null, apps)
         assertNotNull(read("المنبه الساعة 7:30 في الصباح"))
