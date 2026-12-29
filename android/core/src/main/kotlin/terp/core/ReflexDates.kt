@@ -39,7 +39,11 @@ internal object ReflexDates {
     private val holiday = Regex("""(easter(?: sunday)?|christmas(?: day)?|new year's day)(?: (\d{4}))?""")
     private val weekday = Regex("what (?:day(?: of the week)?|weekday) (?:is (.+)|does (.+) fall on)")
     private val countdown = Regex("(?:how many )?days (?:until|till|to) (.+)")
-    private val week = Regex("what week(?: number)? is it|what(?:'s| is) the week number|what week are we in")
+    private val week = Regex(
+        "(?:what|which) (?:iso )?week(?: number)?(?: of the year)? (?:(?:is it|are we in)(?: today| (?:right )?now)?|is (?:this(?: week)?|today))" +
+            "|what(?:'s| is) the (?:current week|(?:current )?(?:iso week(?: number)?|week(?: number)? of the year|week number))(?: today| (?:right )?now)?" +
+            "|what(?:'s| is) today's (?:iso week(?: number)?|week number)"
+    )
     private val current = Regex("what(?:'s| is) (?:the date(?: today| tomorrow)?|today's date)|what day is it(?: today)?|what day is (?:today|tomorrow)")
     private val format = DateTimeFormatter.ofPattern("EEEE, d MMMM uuuu", Locale.ENGLISH)
 
