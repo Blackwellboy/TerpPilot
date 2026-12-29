@@ -387,6 +387,12 @@ def spoken_dates():
         check("no appointment at " + invalid, agenda.span("tomorrow at " + invalid, NOW) is None)
     check("24 00 is midnight", agenda.clock("24 00", "") == 86400)
     WED, SUN, a = NOW, datetime(2026, 12, 27, 10), Agenda.__new__(Agenda); a.feeds, a.last, a.on = [Fake(cal=Fake(names=["Dentist"]))], None, lambda *x: []
+    for text in ("in half days", "in halfway weeks", "in full days", "in maximum days", "half weeks from friday", "max days from now", "in 100 weeks"):
+        check("only a count of days or weeks: " + text, agenda.span(text, WED) is None)
+    for text, days in (("in 50 days", 50), ("in one week", 7), ("in a day", 1), ("in two weeks", 14)):
+        got = agenda.span(text, WED)
+        check("a day count: " + text, got and got.since.date() == WED.date() + timedelta(days), got)
+
     def asked(text, now):
         a.now, a.here = (lambda: 0), Fake(wall=lambda t: now); step = a.quick(reflex.plain(reflex.gist(text)), None)
         s = step and agenda.span(step["when"] or "today", now); return f"{s.since:%Y-%m-%d %H:%M}" + ("" if s.at else f" > {s.until:%m-%d %H:%M}") if s else step

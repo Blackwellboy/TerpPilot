@@ -49,6 +49,7 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 - Select the first paragraph in Word and say "Add a paragraph here." The new paragraph follows the one you selected.
 - Try this: "Go to section 1.2." A heading numbered 1.1.2 no longer wins just because it appears first.
 - Try this: "What is under the mouse?" A tick box with no readable state is described by name without guessing whether it is ticked.
+- Try this: "Am I free in half weeks?" TerpPilot no longer looks up the day fifty weeks from now.
 - Try this on a range with different styles: "Make these cells bold." If it cannot save the old formatting for Undo, it leaves the cells alone.
 - Try this: "Sort by date." A row called Totals, or Total with spaces around it, stays at the bottom.
 - Try this: "Count the Price column." If the table ends at the heading, it tells you there are no rows to count.
