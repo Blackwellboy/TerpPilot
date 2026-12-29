@@ -76,7 +76,12 @@ internal object ReflexNumbers {
         "oitenta|oitenta e um/oitenta e uma|oitenta e dois/oitenta e duas|oitenta e três|oitenta e quatro|oitenta e cinco|oitenta e seis|oitenta e sete|oitenta e oito|oitenta e nove",
         "noventa|noventa e um/noventa e uma|noventa e dois/noventa e duas|noventa e três|noventa e quatro|noventa e cinco|noventa e seis|noventa e sete|noventa e oito|noventa e nove",
         "cem",
-    )
+    ).let { base ->
+        buildMap {
+            putAll(base)
+            for ((name, value) in base) if (name.endsWith("três")) put(name.replace("três", "tres"), value)
+        }
+    }
 
     val italian = numbers(
         "zero|uno/un/una|due|tre|quattro|cinque|sei|sette|otto|nove",
