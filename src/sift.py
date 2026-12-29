@@ -953,7 +953,9 @@ class Sift:
         row, name, group = hit
         before = seen_in(rows, page.url)
         self.press(page, row)
-        still = lambda rows: any(canon(x[1], x[2] or group) == canon(name, group) for x in self.on(rows, page))
+        def still(rows):
+            return any(canon(label, kind or group) == canon(name, group) for _, label, kind in self.on(rows, page)
+                       if use or not group or not kind or kind == group)
         rows = self.until(page, lambda rows, now: not still(rows) and now != before, 1 if apply_of(rows, row) else 2.5) or self.until(page, lambda rows, now: not still(rows), .6)
         if rows is None:
             raise Trouble(f"{name} is still on")

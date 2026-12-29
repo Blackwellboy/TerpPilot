@@ -196,6 +196,21 @@ class Shop:
 
 def on_paper():
     asked, yes, halt, notes = [], [True], [False], []
+    for left, right in (("Colour", "Brand"), ("Brand", "Colour")):
+        body = rows([("T", "10 results", 0, 0), ("T", left, 0, 30), ("C", "Blue", 0, 60, "", True),
+                     ("T", right, 0, 90), ("C", "Blue", 0, 120, "", True)])
+        page = types.SimpleNamespace(body=body, steady=lambda: None, at=dict(window_id=1), url=AT, tap=None)
+        filters = sift.Sift(types.SimpleNamespace(terppilot=types.SimpleNamespace(check=lambda: None)))
+        filters.whole = lambda p: body
+        def press(p, row):
+            row["selected"] = False
+            body[0]["label"] = f"{10 + sum(r['selected'] is False for r in body)} results"
+        filters.press = press
+        try:
+            filters.serve(dict(act="clear"), page)
+        except sift.Trouble:
+            pass
+        check(f"clear Blue under {left} and {right}", not any(r["selected"] for r in body))
 
     def go(page, *said):
         class Me:
