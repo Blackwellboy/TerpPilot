@@ -9,6 +9,7 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 - In Excel, Undo restores the previous column widths after AutoFit. If a width has changed again, Undo leaves it alone.
 - Try this: "Read the Tax column." A short heading like Tax can now be found even when the columns move.
 - If two damaged backup plans reuse a number in one clock tick, both files are kept for recovery.
+- Try this: "Not the blue one." A form no longer picks Blue just because its name appeared in your reply.
 - Try this: "Add ice cream and onion rings to my shopping list." You get two items. Sour cream and onion chips stay together.
 - Try this: "Read my shopping list." Checked numbered items and headings like ## Friday stay out.
 - On Wednesday, ask "What is on this Wednesday?" You get today, just as you do for "this Wednesday".

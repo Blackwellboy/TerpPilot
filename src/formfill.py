@@ -472,6 +472,8 @@ def chosen(said, names):
     want = m[1] if m else said
     if hit := [names[i] for i in fits(want, names)]:
         return hit
+    if re.search(r"(?i)\b(?:not|neither|nor|except|anything but|don['’]?t)\b", want):
+        return []
     have = set(like(want).split())
     return [n for n in names if set(like(n).split()) and set(like(n).split()) <= have]       # "the blue one please"
 
