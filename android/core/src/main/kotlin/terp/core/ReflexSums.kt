@@ -29,7 +29,6 @@ internal fun spokenInt(words: String): Int? {
 private val decimal = Regex("""(?:\d{1,15}(?:\.\d{1,10})?|\.\d{1,10})""")
 private val question = Regex("^(?:(?:tell me )?(?:what's|what is|how much is|what does) |calculate |compute |work out )")
 private val operator = Regex(""" (?:plus|minus|times|multiplied by|divided by|over|percent of|per cent of|x) | ?(?:[+*/×÷−]|-(?![a-z])|% of) ?""")
-private val addition = Regex("add (.+) (?:to|and) (.+)")
 private val subtract = Regex("subtract (.+) from (.+)")
 private val multiply = Regex("multiply (.+) by (.+)")
 private val divide = Regex("divide (.+) by (.+)")
@@ -40,6 +39,14 @@ internal fun amount(s: String): BigDecimal? {
     return if (s != n) value.negate() else value
 }
 
+// "A hundred and nine" is one number. The "and" between two leaves a number on both sides.
+private fun addends(words: String): Pair<String, String>? {
+    val join = if (" to " in words) " to " else " and "
+    return generateSequence(words.indexOf(join)) { words.indexOf(join, it + 1) }.takeWhile { it >= 0 }
+        .map { words.take(it) to words.drop(it + join.length) }
+        .singleOrNull { (a, b) -> amount(a) != null && amount(b) != null }
+}
+
 /** One operation only. Never round an operand or execute the user's text as code. */
 internal fun sumAnswer(s: String): String? {
     if (s.length > 160) return null
@@ -47,8 +54,8 @@ internal fun sumAnswer(s: String): String? {
     if (words.isEmpty()) return null
     val (first, sign, second) = when {
         words.startsWith("add ") -> {
-            val m = addition.matchEntire(words) ?: return null
-            Triple(m.groupValues[1], "+", m.groupValues[2])
+            val (a, b) = addends(words.removePrefix("add ")) ?: return null
+            Triple(a, "+", b)
         }
         words.startsWith("subtract ") -> {
             val m = subtract.matchEntire(words) ?: return null
