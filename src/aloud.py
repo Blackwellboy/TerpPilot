@@ -287,9 +287,9 @@ def spoken(text, whole=False):
     sub(r"(?<!\w)#(?=\d)", "number ")
     sub(r"(?<!\w)#(?=[A-Za-z])", "hashtag ")
     sub(r"(?<![\w/])24/7(?![\w/])", "24 7")
-    sub(r"(?<![\w/.,])(\d{1,3}) (?=(?:1/[234]|2/3|3/4)(?![\w/]))", r"\1 and ")      # 1 1/2 cups: "one one half cups" is no amount
-    sub(r"(?<![\w/])([123])/([234])(?![\w/])", lambda m: {"1/2": "one half", "1/3": "one third", "2/3": "two thirds", "1/4": "one quarter", "3/4": "three quarters"}.get(m[0], f"{m[1]} out of {m[2]}"))
-    sub(r"(?<![\w/.])(\d+)/(\d+)(?![\w/])", lambda m: f"{m[1]} out of {m[2]}" if int(m[1]) <= int(m[2]) else m[0])
+    sub(r"(?<![\w/.,])(\d{1,3}) (?=(?:1/[234]|2/3|3/4)(?![\w/]|\.\d))", r"\1 and ")      # 1 1/2 cups: "one one half cups" is no amount
+    sub(r"(?<![\w/.])([123])/([234])(?![\w/]|\.\d)", lambda m: {"1/2": "one half", "1/3": "one third", "2/3": "two thirds", "1/4": "one quarter", "3/4": "three quarters"}.get(m[0], f"{m[1]} out of {m[2]}"))
+    sub(r"(?<![\w/.])(\d+)/(\d+)(?![\w/]|\.\d)", lambda m: f"{m[1]} out of {m[2]}" if int(m[1]) <= int(m[2]) else m[0])
     sub(r"(?<![\w.,-])(\d{1,4}(?:\.\d+)?)\s?[-–]\s?(\d{1,4}(?:\.\d+)?)(?![\d-])", lambda m: f"{m[1]} to {m[2]}" if float(m[1]) < float(m[2]) and (len(m[1]), len(m[2])) != (3, 4) else m[0])
     sub(r"(?i)\b(\d+)\s?h\s?(\d+)\s?m(?:in)?\b", lambda m: f"{m[1]} hour{'s' * (m[1] != '1')} and {m[2]} minute{'s' * (m[2] != '1')}")
     sub(rf"(?<![\w.])({NUM})\s?({'|'.join(UNITS)})\b", unit)
