@@ -112,6 +112,29 @@ class ReflexWordsTest {
         }
     }
 
+    @Test fun `ukrainian modifier letter apostrophe is understood in spoken numbers`() {
+        val uk = phoneWords.single { it.language == "uk" }
+        assertEquals(timer(300), Reflexes.read("Постав таймер на п\u02bcять хвилин", null, apps))
+        assertEquals(step("phone", "act" to "volume", "to" to 50), Reflexes.read("Гучність на п\u02bcятдесят відсотків", null, apps))
+        assertEquals(Move.Tell("45"), Reflexes.read("п\u02bcять × дев\u02bcять", null, apps))
+        assertEquals(step("alarm", "time" to "05:00", "for" to ""), Reflexes.read("Розбуди мене о п\u02bcятій ранку", null, apps))
+        assertEquals(step("alarm", "time" to "21:00", "for" to ""), Reflexes.read("Постав будильник на дев\u02bcяту вечора", null, apps))
+        assertEquals(5, Reflexes.pick("п\u02bcять", 10))
+        assertEquals(9, Reflexes.pick("номер дев\u02bcять", 10))
+        assertEquals(5, uk.number("п'ять"))
+        assertEquals(5, uk.number("п\u02bcять"))
+        assertEquals(5, uk.number("п\u2019ять"))
+        assertEquals(90, uk.number("дев\u02bcяносто"))
+        assertEquals(null, Reflexes.pick("п\u02bcять", 4))
+        assertEquals(null, Reflexes.read("Розбуди мене о п\u02bcятій", null, apps))
+        for (bad in listOf("Постав таймер на п\u02bc\u02bcять хвилин", "Постав таймер на п`ять хвилин",
+            "Постав таймер на пять хвилин", "п\u02bcять × девять")) {
+            assertEquals(bad, null, Reflexes.read(bad, null, apps))
+        }
+        assertEquals(null, uk.number("п\u2018ять"))
+        assertEquals(null, phoneWords.single { it.language == "ru" }.number("п\u02bcять"))
+    }
+
     @Test fun `the original languages cannot silently override a different result`() {
         // Spanish tres is three, Danish tres is sixty.
         assertEquals(Move.Tell("6"), Reflexes.read("tres × dos", null, apps))
