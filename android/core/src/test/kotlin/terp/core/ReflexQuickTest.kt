@@ -266,6 +266,10 @@ class ReflexQuickTest {
         fun time(place: String, now: String) = ReflexWorldTime.read("time in $place", ZonedDateTime.parse(now))?.words
         assertEquals("It is 04:00 in Tokyo, Friday.", time("tokyo", "2026-12-31T19:00Z"))
         assertEquals("It is 20:00 in New York, Wednesday.", time("new york", "2026-07-02T00:00Z"))
+        assertEquals("It is 09:00 in São Paulo.", time("sa\u0303o paulo", "2026-07-01T12:00Z"))
+        assertEquals("It is 09:00 in São Paulo.", time("são paulo", "2026-07-01T12:00Z"))
+        assertEquals("It is 22:00 in Rio de Janeiro, Tuesday.", time("rio de janeiro", "2026-07-01T01:00Z"))
+        assertNull(time("rio de janeiro tomorrow", "2026-07-01T12:00Z"))
         assertEquals("It is 17:45 in Nepal.", time("nepal", "2026-07-02T12:00Z"))
         assertEquals("It is 07:00 in New York.", time("new york", "2026-01-02T12:00Z"))
         assertNull(time("unknown", "2026-01-02T12:00Z"))

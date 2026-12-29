@@ -1,5 +1,6 @@
 package terp.core
 
+import java.text.Normalizer
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
@@ -77,7 +78,7 @@ internal object ReflexWorldTime {
     fun local(place: String): Move.Tell? = answer(place, names[place] ?: place, ZonedDateTime.now())
 
     fun read(s: String, now: ZonedDateTime? = null): Move.Tell? {
-        val (a, b) = question.matchEntire(s)?.destructured ?: return null
+        val (a, b) = question.matchEntire(Normalizer.normalize(s, Normalizer.Form.NFC))?.destructured ?: return null
         val place = a + b
         if (place in ambiguous) return Move.Tell(Line(Line.Key.WHICH_CITY))
         return answer(place, place, now ?: ZonedDateTime.now())
@@ -90,7 +91,7 @@ internal object ReflexWorldTime {
         val name = place.split(' ').joinToString(" ") {
             when (it) {
                 "utc", "gmt", "uk", "uae", "nyc", "dc" -> it.uppercase()
-                "the" -> it
+                "the", "de" -> it
                 else -> it.replaceFirstChar(Char::uppercase)
             }
         }
