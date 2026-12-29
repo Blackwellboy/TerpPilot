@@ -282,6 +282,17 @@ class ReflexQuickTest {
         assertNull(ReflexDates.read("what day is may the very first", today))
     }
 
+    @Test fun `minutes before a month are not the day of that month`() {
+        for (text in listOf("Remind me at 23:59 December 31, 2026", "Meet at 09:00 February 29, 2028",
+                "Call at 08:35:59 April 30", "Meet at 12:00 on 29 February 2028")) {
+            assertNull(text, Reflexes.clarificationLine(text))
+        }
+        for (text in listOf("Meet at 08:15 February 29, 2027", "Remind me at 09:12 April 31",
+                "Meet at 08:15 on 29 February 2100")) {
+            assertEquals(text, Line.Key.CLARIFY_BAD_DATE, Reflexes.clarificationLine(text)?.key)
+        }
+    }
+
     @Test fun sameInstant() {
         fun time(place: String, now: String) = ReflexWorldTime.read("time in $place", ZonedDateTime.parse(now))?.words
         assertEquals("It is 04:00 in Tokyo, Friday.", time("tokyo", "2026-12-31T19:00Z"))
