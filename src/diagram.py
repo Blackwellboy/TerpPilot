@@ -967,8 +967,9 @@ class Pens:
         far = (when[-1] - when[0]) or 1
         pts = [(x + 26 + (w - 52) * (t - when[0]) / far, floor - 10 - (v.words[0] - low) / span * (tall - 10)) for t, v in zip(when, vals)]
         self.line([(x, floor), (x + w, floor)], stroke=("ink", 3), sw=2)
-        self.line([(pts[0][0], floor), *steady(pts), (pts[-1][0], floor)], closed=True, stroke=None, fill=(tone, 0), rough=0)
-        self.line(steady(pts), stroke=(tone, 4), sw=3.5, rough=0)
+        if len(pts) > 1:
+            self.line([(pts[0][0], floor), *steady(pts), (pts[-1][0], floor)], closed=True, stroke=None, fill=(tone, 0), rough=0)
+            self.line(steady(pts), stroke=(tone, 4), sw=3.5, rough=0)
         taken = []
 
         def write(t, a, b):
