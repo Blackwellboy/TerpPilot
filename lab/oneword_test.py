@@ -75,6 +75,11 @@ def pretend():
     check("and one that stayed on does not", r["status"] != "done" and w.real[3]["selected"], r)
     if plain:
         check("a visible label, but the wrong selection", plain.lacks(dict(id=3, shows="NEWS", selected=False), w.rows[3]) == "Newsletter is still on")
+        for wanted in (True, False):
+            for row in (dict(label="Newsletter"), dict(label="Newsletter", selected=None)):
+                got = plain.lacks(dict(id=3, selected=wanted), row)
+                check("an unknown selection stays unknown", got == "I cannot see that it changed anything", got)
+        check("a known unticked box is still described", plain.lacks(dict(id=3, selected=True), dict(label="Newsletter", selected=False)) == "Newsletter is still off")
         check("a missing label with the right selection", plain.lacks(dict(id=3, shows="Updates", selected=True), w.rows[3]) == 'I do not see "Updates" anywhere')
     r, w, b = run("Put two lines into the notes", ['set 8 "uno\\ndos"\ndone 8 = "uno\\ndos" "Written."'], None); w.real[8]["value"] = "uno\rdos\r"; w.read()
     check("a line ends in each program's own way", w.holds(dict(id=8, value="uno\ndos")) and not w.holds(dict(id=8, value="uno tres")), w.rows[8])
