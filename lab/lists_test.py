@@ -41,6 +41,11 @@ def words_():
     X = "shopping"; one = lambda *items, on=X: ("add", on, list(items)); off = lambda *items, on=X: ("remove", on, list(items))
     want = {
         "Add ice cream and onion rings to my shopping list": one("ice cream", "onion rings"),
+        "Add vitamin D and a lemon to my shopping list": one("vitamin D", "lemon"),
+        "Add vitamin C and a bottle of water to my shopping list": one("vitamin C", "a bottle of water"),
+        "Add Oral-B and a tube of toothpaste to my shopping list": one("Oral-B", "tube of toothpaste"),
+        "Add Q and A cards to my shopping list": one("Q and A cards"),
+        "Add R and D stickers to my shopping list": one("R and D stickers"),
         "Add sour cream and onion chips to my shopping list": one("sour cream and onion chips"),
         "Add ice-cream and onion rings to my shopping list": one("ice-cream", "onion rings"),
         "Add heavy cream and onion rings to my shopping list": one("heavy cream", "onion rings"),
