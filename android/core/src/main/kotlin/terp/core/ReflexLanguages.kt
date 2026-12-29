@@ -5,7 +5,7 @@ import java.time.LocalTime
 
 /** Whole commands from src/languages.toml and the individual language files. */
 internal object ReflexLanguages {
-    private val please = Regex("^(?:bitte|por favor|s'il te plaît|s'il vous plaît|per favore),? |,? (?:bitte|por favor|s'il te plaît|s'il vous plaît|per favore)$")
+    private val please = Regex("^(?:bitte|por favor|s'il (?:te|vous) pla[îi]t|per favore),? |,? (?:bitte|por favor|s'il (?:te|vous) pla[îi]t|per favore)$")
     private val time = Regex(
         "wie (?:spät|spaet) ist es|wie viel uhr ist es|wieviel uhr ist es|sag mir die uhrzeit|" +
             "¿?qu[ée] hora es(?: ahora)?|¿?qu[ée] horas son|dime la hora|" +
