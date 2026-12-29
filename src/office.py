@@ -982,10 +982,12 @@ class Word:
     def find(self, words):
         """Word looks for 255 letters at most, so of anything longer the rest is compared here."""
         out, r, short = [], self.doc.Content, words[:200]
-        while len(out) < 1000 and r.Find.Execute(short.replace("^", "^^"), True, False, False, False, False, True, 0):
+        while r.Find.Execute(short.replace("^", "^^"), True, False, False, False, False, True, 0):
             start, end = r.Start, r.End
             hit = self.doc.Range(start, end + len(words) - len(short))
             if hit.Text == words:
+                if len(out) == 1000:
+                    raise Trouble("those words occur more than 1000 times. Give more of the words around them")
                 out.append(hit)
             r.SetRange(end, self.doc.Content.End)
         return out

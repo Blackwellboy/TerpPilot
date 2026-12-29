@@ -282,6 +282,17 @@ def quotes():
     native.kind = lambda h: "XLMAIN"
 
 
+def many_matches():
+    for n in (1000, 1001):
+        text = "cat " * n + "\r"
+        paper = stand.Paper()
+        paper.t = [[ch, False, -1] for ch in text]
+        doc = office.Word(paper)
+        got = said(lambda: office.Office(Host()).doc_change(doc, "cat", dict(to="dog", all=True)))
+        ok = len(got) == 2 and callable(got[1]) if n == 1000 else isinstance(got, str) and "more than 1000" in got
+        check(f"count all {n} matches or stop before changing anything", ok and paper.Content.Text == text)
+
+
 def numbers():
     same = across.alike
     for a, b in (("1200", "1,200.00"), ("8.5", "8,5"), ("0,5", "0,50"), ("1.200,00", "1200,00"), ("1,200", "$1,200.00"), ("1.200,50 \u20ac", "1200.5"), ("1,00,000", "100000"), ("-3,5", "-3.50"), ("0,500", "0.5")): check(f"{a} is {b}", same(a, b) and same(b, a))
@@ -372,7 +383,7 @@ def sort_dates():
     x.close()
 
 
-for part in (merged, filtered, sort_visibility, forms, sheets, workbook, picked, busy, slow, counted, abroad, quotes, numbers, times, total_bounds, sort_dates):
+for part in (merged, filtered, sort_visibility, forms, sheets, workbook, picked, busy, slow, counted, abroad, quotes, many_matches, numbers, times, total_bounds, sort_dates):
     try: part()
     except Exception as e: check(f"{part.__name__} ran to its end", False, e)
 print(f"{sum(good)}/{len(good)}"); sys.stdout.flush(); raise SystemExit(not all(good))
