@@ -271,6 +271,19 @@ class ReflexQuickTest {
         assertNull(time("unknown", "2026-01-02T12:00Z"))
     }
 
+    @Test fun dottedPlaceNames() {
+        fun time(place: String, now: String = "2026-07-01T12:00Z") =
+            ReflexWorldTime.read("time in $place", ZonedDateTime.parse(now))
+        assertEquals("It is 08:00 in Washington DC.", time("washington, d.c.")?.words)
+        assertEquals("It is 07:00 in Washington DC.", time("washington d.c", "2026-01-01T12:00Z")?.words)
+        assertEquals("It is 08:00 in NYC.", time("n.y.c.")?.words)
+        assertEquals("It is 13:00 in the UK.", time("the u.k.")?.words)
+        for (place in listOf("washington", "the u.s.")) assertEquals(Line.Key.WHICH_CITY, time(place)?.line?.key)
+        assertNull(time("n.y.c. and london"))
+        val reply = Reflexes.read("What time is it in Washington, D.C.?", null, emptyList()) as? Move.Tell
+        assertTrue(reply?.words?.contains("Washington DC") == true)
+    }
+
     @Test fun existingTimeQuestions() {
         for (s in listOf("Wie spät ist es in Rom?", "¿Qué hora es en París?", "Quelle heure est-il à Rome ?", "Que horas são em Lisboa?", "Che ore sono a Roma?",
             "Wie spät ist es in Tokio?", "¿Qué hora es en Tokio?", "Quelle heure est-il à Tokyo?", "Que horas são em Tóquio?", "Che ore sono a Tokyo?")) {

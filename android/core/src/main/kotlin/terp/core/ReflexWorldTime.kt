@@ -65,6 +65,7 @@ internal object ReflexWorldTime {
         "america|us|usa|the us|the usa|united states|the united states|australia|canada|russia|brazil|mexico|new zealand|indonesia|spain|portugal|france|chile|" +
             "denmark|netherlands|the netherlands|south africa|ecuador|georgia|springfield|washington|portland|cambridge|kansas city|birmingham|victoria|kingston"
         ).split('|').toSet()
+    private val initials = Regex("""(?<!\S)(?:[a-z]\.){1,2}[a-z]\.?$""")
     private val question = Regex(
         "(?:(?:tell me )?what time is it|(?:tell me|do you know) what time it is|(?:(?:what's|what is|tell me|give me|show me) the )?(?:local |current )?time)" +
             "(?: right now| now)? in (.+?)(?: right now| now)?|(.+?) time(?: right now| now)?"
@@ -78,7 +79,8 @@ internal object ReflexWorldTime {
 
     fun read(s: String, now: ZonedDateTime? = null): Move.Tell? {
         val (a, b) = question.matchEntire(s)?.destructured ?: return null
-        val place = a + b
+        val place = initials.replace(a + b) { it.value.replace(".", "") }
+            .let { if (it == "washington, dc") "washington dc" else it }
         if (place in ambiguous) return Move.Tell(Line(Line.Key.WHICH_CITY))
         return answer(place, place, now ?: ZonedDateTime.now())
     }
