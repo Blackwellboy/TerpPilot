@@ -24,7 +24,10 @@ object ReflexApps {
     private val route = pattern("(?:(?:get |give me |show me )?(?:(walking|driving|cycling|transit) )?directions|navigate|drive|walk|bike|cycle) to (.+?)(?:$MAP_SUFFIX)?")
     // "Cycle to" can mean switching controls. Keep quoted names and explicit Maps requests literal.
     private val cycleControl = pattern(
-        """(?:.+ )?(?:settings?|timers?|alarms?|stop ?watch|mode|tabs?|apps?|brightness|volume)|""" +
+        """(?:.+ )?(?:settings?|timers?|alarms?|alarm ?clocks?|stop ?watch|modes?|themes?|tabs?|apps?|brightness|volume|""" +
+            """flash ?light|torch|ringers?|hotspot|wallpaper|notifications?|keyboard|auto[- ]?rotate|(?:home|back|power) button)|""" +
+            """(?:the |my )?(?:silent|vibrate|mute|unmute|louder|quieter|ring|lock|unlock|rotation|location|gps|language|airplane)|""" +
+            """(?:volume|brightness) (?:up|down|(?:to )?\d+(?: ?%| per ?cent)?)|(?:\d+ ?%|.+ per ?cent)|""" +
             """(?:the )?(?:(?:home|settings|lock) screen|(?:last|previous|next) (?:track|song|window|option)|wi[ -]?fi|bluetooth)"""
     )
     private val inside = pattern("^search inside ")
