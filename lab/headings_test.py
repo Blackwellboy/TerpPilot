@@ -90,6 +90,14 @@ def ask(o, text, window=None):
 
 
 def understood():
+    page = Shop()
+    page.items = [item("heading", "Section 1.1.2 Requirements", 3, top=140),
+                  item("heading", "Section 1.2.1 Network", 3, top=240),
+                  item("heading", "Section 1.2 Pricing", 2, top=340)]
+    got = ask(add_on(page), "go to section 1.2")
+    check("match a complete section number", got.startswith("Section 1.2 Pricing."), got)
+    check("no partial or reordered section number", all(headings.find(page.items, n) is None for n in ("2.1", "2.1.2", "1.2.2")))
+    check("a section can still be found by title or whole number", headings.find(page.items, "network") == 1 and headings.find(page.items, "1.1.2") == 0)
     o = add_on(); q = lambda t, w=None: (lambda s: s and (s["act"], s.get("kind") or s.get("name") or s.get("way") or s.get("part") or s.get("nth") or None))(o.quick(t, w or Web()))
     for t in ("Read the headings.", "list the headings", "what headings are there?", "Can you read me the headings please", "How many headings are there?", "what are the headings on this page"): check(t, q(t) == ("list", "heading"), q(t))
     for t, k in {"List the links.": "link", "What links are here?": "link", "What buttons are there?": "button", "which buttons do you see": "button", "list the tables": "table", "what landmarks are there": "part", "list the parts of the page": "part"}.items(): check(t, q(t) == ("list", k), q(t))

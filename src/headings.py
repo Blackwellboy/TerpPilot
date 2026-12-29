@@ -93,6 +93,10 @@ def find(items, name):
     want, those = " ".join(words.numbers(name)), [(n, " ".join(words.numbers(x["name"]))) for n, x in enumerate(items) if x["kind"] == "heading"]
     if not want:
         return None
+    # By now "1.2" is "1 2". Keep the whole number together even for a loose match.
+    groups = re.compile(r"(?<!\S)\d+(?: \d+)+(?!\S)")
+    if numbers := groups.findall(want):
+        those = [(n, t) for n, t in those if set(numbers) <= set(groups.findall(t))]
     for test in (lambda t: t == want, lambda t: t.startswith(want + " "), lambda t: f" {want} " in f" {t} ", lambda t: set(want.split()) <= set(t.split())):
         for n, t in those:
             if test(t):
