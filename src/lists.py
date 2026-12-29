@@ -74,7 +74,7 @@ LOOSE = rule(r"\b(?:this|that|these|those|here|there|it|them|they|no|wait|actual
              r"^(?:all |all of )?(?:the )?(?:ingredients?|rest|same|stuff|things?|something|anything|everything|whatever|what|all|which|who|how|items?|(?:(?:an?|another|one|two|three|a few|a couple(?: of)?|some|\d+) )?(?:(?:more|new|other) )*(?:items?|things?|tasks?|entry|entries)$|following$|nothing|on|an? (?:poem|e-?mail|letter|message|story|song|joke))\b|^(?:add|put|take|remove)\b|(?:^|\band )(?:go|switch|jump|return|scroll|move)(?: back| over)?$|"
              rf"^(?:some |{'|'.join([*reflex.NUMBERS, *reflex.TENS])}|\d)*\s*(?:more)?$")
 # On a shopping list: "milk but not eggs", "milk or cream", "milk back", "a star on the milk" are more than the names of things
-HEDGED = rule(r"\b(?:or|not|but|except|either|rather|instead|if|unless|whether|because)\b|\b(?:again|back|twice)$|(?<!-)\b(?:to|on|off|through|next to)\b(?!-)|^another\b(?! .* of )|"
+HEDGED = rule(rf"\b(?:or|not|but|except|either|rather|instead|if|unless|whether|because)\b|\b(?:again|back|twice)$|(?<!-)\b(?:to|on|off|through|next to)\b(?!-)|^another\b(?! (?!\d|(?:{'|'.join([*reflex.NUMBERS, *reflex.TENS])})\b).* of )|"
               # and written down without its commas, "milk eggs" is two things
               r"\b(?:eggs|apples|bananas|onions|potatoes|tomatoes|carrots|lemons|oranges|grapes|avocados|cucumbers|mushrooms) (?!and\b|with\b|from\b|for\b|in\b)[^\W\d]|\bmilk (?:eggs|butter|cheese|apples|bananas|onions|potatoes|tomatoes)\b")
 # Something done to a thing that is on a list, or asked about it, is no new thing for it

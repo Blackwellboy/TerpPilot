@@ -46,6 +46,10 @@ def words_():
                        ("bottle of milk", "one more bottle of milk")):
         got = lists.clean("another " + text, True)
         check(f"a complete count in {text}", got == want, got)
+    for text, want in (("another 12-pack of soda", None), ("another 2 hour supply of batteries", None), ("another two-pack of tea", None),
+                       ("another kind of cheese", ["another kind of cheese"]), ("another bottle of milk", ["one more bottle of milk"])):
+        got = lists.pieces(text, "shopping")
+        check(f"a count that is not understood is not written down: {text}", got == want, got)
     X = "shopping"; one = lambda *items, on=X: ("add", on, list(items)); off = lambda *items, on=X: ("remove", on, list(items))
     want = {
         "Add ice cream and onion rings to my shopping list": one("ice cream", "onion rings"),
