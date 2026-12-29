@@ -246,6 +246,11 @@ def says():
                      ev("Review", "20261224T101500", "20261224T110000"), ev("Lunch", "20261224T120000", "20261224T130000"), day("Away", "20261225", "20261226")])
     got = ask(a, "Find 45 minutes tomorrow from nine to noon, leaving ten minutes around each meeting.") or ""
     check("room on both sides, also for meetings just outside the hours asked for", "from 9:10 to 9:55 AM" in got and "11:10" not in got, got)
+    marker = mine(events=[ev("Checkpoint", "20261224T103000")])
+    got = ask(marker, "find me an hour tomorrow from ten to eleven") or ""
+    check("an event without duration does not split a free hour", "you have time from 10 to 11 AM" in got, got)
+    got = ask(marker, "find me an hour tomorrow from ten to eleven leaving ten minutes around each meeting") or ""
+    check("requested room around a point event still counts", "No gap" in got, got)
     got = ask(a, "find me an hour tomorrow from nine to noon") or ""
     check("without the extra room both gaps fit", "from 9 to 10:05 AM and from 11 AM to noon" in got, got)
     got = ask(a, "find forty five minutes on Friday") or ""; check("an all day hold leaves no gap", "No gap" in got, got)

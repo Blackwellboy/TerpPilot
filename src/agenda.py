@@ -565,7 +565,7 @@ class Agenda:
         checked = f"I checked {count} just now." if age < NEW else f"I used {count}" + ("." if age > OLD else f", last checked {pc.lasting(age)} ago.")
         if self.incomplete(events):
             return f"{checked} {UNCERTAIN}"
-        busy = sorted((e.start - room, e.end + room) for e in events)
+        busy = sorted((e.start - room, e.end + room) for e in events if room or e.end > e.start)
         gaps = []
         for a, b in busy + [(end, end)]:
             start, stop = -(-at // 60) * 60, min(a, end) // 60 * 60       # round inwards: he hears whole minutes
