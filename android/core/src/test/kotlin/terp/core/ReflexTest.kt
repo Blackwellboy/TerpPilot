@@ -123,6 +123,11 @@ class ReflexTest(private val phrase: String, private val expected: Any?) {
             expect(doStep("timer", "cancel" to "pasta"), "cancel my pasta timer", "stop the pasta timer")
             expect(alarm("07:30"), "set an alarm for 07:30", "alarm 7:30am", "wake me up at half past seven in the morning", "alarm at seven thirty a.m.", "wake me at 7:30 AM")
             expect(alarm("07:30", "work"), "alarm for 07:30 for work", "set an alarm for seven thirty am called work")
+            expect(null, "alarm at twelve o'clock in the evening", "alarm at 12:15 in the evening",
+                "wake me at quarter past twelve in the evening", "set an alarm for 12 in the evening on weekdays")
+            expect(alarm("20:00"), "alarm at eight in the evening")
+            expect(alarm("12:15"), "alarm at 12:15 pm")
+            expect(alarm("00:15"), "alarm at 12:15 am")
             expect(alarm("00:00"), "alarm at midnight", "set my alarm for 12 am", "wake me at 00:00")
             expect(alarm("12:00"), "alarm at noon", "alarm at 12 pm", "wake me up at midday")
             expect(alarm("00:00"), "alarm at 12 midnight", "alarm for 12:00 midnight")
