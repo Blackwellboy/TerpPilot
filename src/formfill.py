@@ -65,6 +65,7 @@ TICK = re.compile(r"(?P<how>tick|untick|uncheck) (?:it|this|that)(?: (?:one|box|
 CHOICES = re.compile(r"(?:what|which) (?:are|were) (?:the|my) (?:choices|options)(?: here| there| in (?:this|the) (?:field|box|list))?|(?:read|tell|give) (?:me )?(?:the|my) (?:choices|options)|(?:what|which one) can i (?:choose|pick|select)(?: (?:here|from))?|what is there to choose(?: from)?")
 CHOOSE = re.compile(rf"(?:(?:choose|pick|take|select|go for|i(?:'ll| will) take) )?(?:{WHICH})")
 BY_NAME = re.compile(r"(?:choose|pick|take|select|go for|i(?:'ll| will) take) (?:the )?(.+)")
+NO_WAY = re.compile(r"(?i)\b(?:not|never|neither|nor|except|avoid(?:ing)?|skip|exclud(?:e|ing)|(?:anything|all) but|(?:other|rather) than|instead of|(?:apart|aside) from|cannot|(?:ca|wo|do|is|are|was|did|does|would|could|should)n['\u2019]?t)\b")
 EMPTY = re.compile(r"(?:what|which)(?:'s| is| are)? (?:still |left )?(?:empty|not filled in|left to fill in)(?: (?:in|on) (?:the|this) (?:form|page))?|(?:what|which) (?:fields|boxes) (?:are |did i leave )(?:still )?(?:empty|missing|not filled in|left)(?: (?:in|on) (?:the|this) (?:form|page))?|"
                    r"what (?:do|must) i (?:still )?(?:have to |need to )?fill in(?: still)?|what have(?:n't i| i not) filled in(?: yet)?")
 FORMS = r"(?:the|this|that|my) (?:form|sign ?up|registration|application)"
@@ -476,8 +477,13 @@ def chosen(said, names):
     want = m[1] if m else said
     if hit := [names[i] for i in fits(want, names)]:
         return hit
-    if re.search(r"(?i)\b(?:not|neither|nor|except|anything but|don['’]?t)\b", want):
-        return []
+    if NO_WAY.search(want):         # "Not applicable please" is that choice, "not the blue one" is none
+        rest = like(want).split()
+        own = [n for n in names if NO_WAY.search(like(n)) and set(like(n).split()) <= set(rest)]
+        for w in {w for n in own for w in like(n).split()}:
+            rest.remove(w)
+        others = {w for n in names if n not in own for w in like(n).split()}
+        return [] if NO_WAY.search(" ".join(rest)) or others & set(rest) else own
     have = set(like(want).split())
     return [n for n in names if set(like(n).split()) and set(like(n).split()) <= have]       # "the blue one please"
 

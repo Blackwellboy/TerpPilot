@@ -133,9 +133,9 @@ def names():
     check("option one is the first", formfill.chosen("option 1", some) == some[:1])
     for t, want in {"first class": ["First class"], "the third one": ["New Zealand"], "option two": ["Second class"], "the last one": ["No"], "new zealand please": ["New Zealand"], "class": ["First class", "Second class"], "yes please": ["Yes"], "nope": ["No"], "the tenth one": [], "Peru": []}.items(): check(f"which choice: {t}", formfill.chosen(t, some) == want, formfill.chosen(t, some))
     colours = ["Blue", "Red", "Not applicable"]
-    for text in ("not the blue one", "anything but blue", "neither red nor blue", "don't choose red", "except red"):
+    for text in ("not the blue one", "anything but blue", "neither red nor blue", "don't choose red", "except red", "skip the blue one", "can't choose blue", "don't pick the not applicable one", "not applicable, blue"):
         check(f"no guess from an exclusion: {text}", formfill.chosen(text, colours) == [], formfill.chosen(text, colours))
-    for text, answer in (("the blue one please", "Blue"), ("not applicable", "Not applicable"), ("choose not applicable", "Not applicable")):
+    for text, answer in (("the blue one please", "Blue"), ("not applicable", "Not applicable"), ("choose not applicable", "Not applicable"), ("not applicable please", "Not applicable"), ("the not applicable one", "Not applicable"), ("no the blue one", "Blue")):
         check(f"still a choice: {text}", formfill.chosen(text, colours) == [answer])
     as_ = lambda label, text, role="Edit": formfill.shape(text, Fake(name=label, row=dict(role=role, hint="")))
     for (label, text), want in {("E-mail address", "Ada at home dot example."): "ada@home.example", ("Email", "ada_l@home.example"): "ada_l@home.example", ("Email", "ada underscore l at my dash home dot example"): "ada_l@my-home.example", ("Email", "the same as before"): "the same as before", ("Phone", "555 12 34."): "5551234", ("Mobile number", "plus four four seven seven"): "+4477",
