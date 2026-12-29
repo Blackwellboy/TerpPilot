@@ -436,6 +436,18 @@ class ReflexQuickTest {
         assertEquals(Move.Tell("32 °F"), Reflexes.read("zero°C in fahrenheit", null, emptyList()))
     }
 
+    @Test fun pluralUnitAbbreviations() {
+        for ((phrase, expected) in listOf(
+            "2.5 kms to miles" to "About 1.55 mi", "10 miles to kms" to "About 16.09 km",
+            "1.5 kms in m" to "1500 m", "15.5 cms to inches" to "About 6.1 in",
+            "1.5 feet in cms" to "45.72 cm", "250 mls to l" to "0.25 l", "0.5 l to mls" to "500 ml",
+            "1.5 cups in mls" to "375 ml for a metric cup. About 354.88 ml for a US cup."
+        )) assertEquals(phrase, expected, (Reflexes.read(phrase, null, emptyList()) as? Move.Tell)?.words)
+        for (phrase in listOf("1 MLs in l", "2 Mls to litres", "3 ML in litres", "1 Mm to cms", "2 cms to mls", "1 mls to g")) {
+            assertNull(phrase, ReflexMeasures.read(phrase))
+        }
+    }
+
     @Test fun invalidOrIncomplete() {
         for (s in listOf("1.25 Mm to metres", "convert 7 km to Mm", "2 ML to L", "how much is 6 litres in Ml", "split 10 by zero", "split 100 by -2", "split 40 by two with -10% tip", "1/0 cup in ml", "10 ml in grams", "70 miles in km then text Mia",
             "wake me up in 0 minutes", "wake me in 25 hours", "wake me in five minutes and send it", "mute for 60 minutes and open maps", "calculate")) {
