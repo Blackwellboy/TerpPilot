@@ -377,8 +377,11 @@ def clock(said):
     total = seconds(next(g for g in m.groups() if g and re.fullmatch(SPANS, g)))
     if total is None:
         return None
-    label = (m.groupdict().get("a") or m.groupdict().get("b") or "").strip()
-    if m.groupdict().get("b") and NO_NAME.search(COMPOUND.sub("", label)) or re.match(r"make (?:the|my) timer\b", said) or m.re is CLOCK[3] and WANTS.search(label):
+    before, after = m.groupdict().get("b"), m.groupdict().get("a")
+    if before and after and before not in ("new", after):
+        return None
+    label = (after or before or "").strip()
+    if before and NO_NAME.search(COMPOUND.sub("", label)) or re.match(r"make (?:the|my) timer\b", said) or m.re is CLOCK[3] and WANTS.search(label):
         return None                             # "cancel the timer for ten minutes"; "to ask Ken if he is home in an hour"
     label = "" if label in ("new", "me") else label          # "a new timer", "a timer for me": that is not what it is called
     if number(label) is not None or ON_CLOCK.search(label) and not LENGTH_FIRST.match(said):

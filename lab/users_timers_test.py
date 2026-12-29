@@ -72,6 +72,7 @@ FOR = {
     "set a timer for ten minutes for the pasta not the sauce": (600, "pasta not the sauce"), "remind me in ten minutes to say no to Pam": (600, "to say no to Pam"), "Set a timer for ten minutes for the tea please dear": (600, "tea"),
 }
 BRAIN = """
+set a soup timer for 10 minutes for pasta | cancel the timer for 10 minutes for pasta | stop the timer for ten minutes for tea |
 Remind me about the concert on New Year's Eve at 3. | Remind me about the concert the day after Christmas at 3. | Remind me about the party on Emma's birthday at 3. | Remind me about the dentist a week from Tuesday at 3. | Remind me to pay the piano teacher at the end of the month at 9.
 Remind me to renew the passport in March at 9. | remind me to send the invoice by Friday at noon | remind me to move the meeting to Friday at 3 | remind me to send the invoice no later than 5 pm | remind me on Tuesday the 28th at 3 to call
 Remind me every morning at eight to take the antibiotics for ten days | Remind me every day at eight to take my pills until Friday | Remind me every day at 7 to give Emma her medicine except Sunday. | Remind me every day at eight to take my pills starting tomorrow
