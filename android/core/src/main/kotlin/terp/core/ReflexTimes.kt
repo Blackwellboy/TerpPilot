@@ -133,6 +133,10 @@ internal object ReflexTimes {
             .replace("half a minute", "half minute").replace("a half hour", "half hour")
             .replace("a quarter of an hour", "quarter hour").replace("a quarter hour", "quarter hour")
             .replace("three quarters of an hour", "45 minutes")
+        when (rest) {
+            "quarter of an hour", "one quarter of an hour", "one-quarter of an hour", "one quarter hour", "one-quarter hour" -> return 900
+            "three-quarters of an hour", "three-quarter hour" -> return 2700
+        }
         var total = 0.0
         var previous = Int.MAX_VALUE
         while (rest.isNotEmpty()) {
