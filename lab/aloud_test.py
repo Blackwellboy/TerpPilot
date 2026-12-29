@@ -18,7 +18,11 @@ def check(name, ok, seen=""):
 
 # ---- one piece, the way it is said
 aloud.month_first = lambda: True
+for text, month in (("2023-02-29", "February"), ("On 29/02/1900", "February"), ("By 4/31", "April")):
+    got = aloud.spoken(text)
+    check(f"no such date: {text}", month not in got, got)
 for text, want in {
+    "On 2/29": "On February 29", "2000-02-29": "February 29, 2000",
     "Width: <5 mm. Height: >5 mm.": "Width: less than 5 millimeters. Height: more than 5 millimeters.",
     "Width:<5 mm (>3 mm)": "Width: less than 5 millimeters (more than 3 millimeters)", "3<5, 5>3": "3 is less than 5, 5 is more than 3",
     "-5% - -8% = 3%": "minus 5 percent minus minus 8 percent equals 3 percent", "9% - 8% = +1%": "9 percent minus 8 percent equals plus 1 percent",
