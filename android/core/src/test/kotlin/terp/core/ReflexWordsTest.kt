@@ -170,6 +170,21 @@ class ReflexWordsTest {
         assertEquals(step("go", "url" to "https://example.org/"), Reflexes.read("Open example.org", null, names))
     }
 
+    @Test fun apostrophesInsideAppNames() {
+        val names = listOf("O'Reilly", "Café d'Or", "Hawai'i", "We've", "Don't", "Maps or Mail", "O'Reilly und Mail")
+        val apps = names.mapIndexed { i, name -> AppInfo(name, "example.book$i") }
+        for ((phrase, name) in listOf("Öffne O'Reilly" to "O'Reilly", "Öffne O’Reilly" to "O'Reilly",
+            "Ouvre Café d’Or" to "Café d'Or", "Otwórz Café d'Or" to "Café d'Or", "Öppna Hawai'i" to "Hawai'i",
+            "We've aç" to "We've")) {
+            assertEquals(phrase, step("open", "app" to name), Reflexes.read(phrase, null, apps))
+            assertEquals(phrase, null, Reflexes.read(phrase, null, emptyList()))
+        }
+        for (s in listOf("Öffne Don't", "Öffne Maps or Mail", "Öffne O'Reilly und Mail")) {
+            assertEquals(s, null, Reflexes.read(s, null, apps))
+        }
+        assertEquals(null, Reflexes.read("Öffne O'Reilly", null, apps + AppInfo("O'Reilly", "example.extra")))
+    }
+
     @Test fun `only one installed app and one request`() {
         val labels = listOf("Maps og Mail", "Maps и Mail", "Maps et Mail", "Maps và Mail", "MapsとMail")
             .mapIndexed { i, name -> AppInfo(name, "example.pair$i") }
