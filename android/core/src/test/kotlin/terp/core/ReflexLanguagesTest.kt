@@ -50,6 +50,14 @@ class ReflexLanguagesTest(private val phrase: String, private val expected: Any?
             expect(Move.Tell("2.5"), "Wie viel ist 5 geteilt durch 2?", "diez entre cuatro", "calcule 2,2 + 0,3",
                 "quanto dá 5 dividido por 2", "calcola dieci diviso quattro")
             expect(Move.Tell("≈ 0.33333333"), "eins durch drei", "uno entre tres", "un divisé par trois", "um dividido por três", "uno diviso tre")
+            expect(Move.Tell("1"), ",5 + ,5", ",5+,5", "Was ist ,5 plus ,5?", "¿Cuánto es -,5 más 1,5?")
+            expect(Move.Tell("0.5"), "-,5 + 1", "Quanto fa -,5 più 1?", ",125 + ,375")
+            expect(Move.Tell("0.75"), "calcule ,5 + ,25")
+            expect(Move.Tell("1.5"), "1 - -,5", "Quanto dá -,5 mais 2?", "eins plus ,5")
+            expect(null, "1,000 + ,5", ",5 + 1,000", "-1,000 + ,5", "1.000 + ,5", "1,000,000 + ,5",
+                "Lautstärke auf ,5", "Volume à ,5", "Volumen al ,5%", "Wecker um ,5 Uhr", "Alarma a las ,5",
+                "Timer für ,5 Minuten", "Minuteur de ,5 minutes",
+                ", + 1", "-, + 1", ",,5 + 1", ",5,5 + 1", ",5 / ,0", "what is ,5 + ,5")
             expect(move("open", "app" to "Maps"), "Öffne Maps", "Abre Maps", "Ouvre Maps", "Abra Maps", "Apri Maps")
             expect(move("open", "app" to "YouTube"), "Mach You Tube auf", "abre la aplicación YouTube", "ouvre l’appli YouTube",
                 "abra o aplicativo YouTube", "apri l'app YouTube")
