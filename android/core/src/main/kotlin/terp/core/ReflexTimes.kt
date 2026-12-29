@@ -1,5 +1,6 @@
 package terp.core
 
+import java.math.BigDecimal
 import java.time.DayOfWeek
 import java.util.Locale
 
@@ -133,7 +134,7 @@ internal object ReflexTimes {
             .replace("half a minute", "half minute").replace("a half hour", "half hour")
             .replace("a quarter of an hour", "quarter hour").replace("a quarter hour", "quarter hour")
             .replace("three quarters of an hour", "45 minutes")
-        var total = 0.0
+        var total = BigDecimal.ZERO
         var previous = Int.MAX_VALUE
         while (rest.isNotEmpty()) {
             val m = unit.find(rest) ?: return null
@@ -149,20 +150,21 @@ internal object ReflexTimes {
             val half = whole != value || m.groupValues[2].isNotEmpty()
             if (whole != value && m.groupValues[2].isNotEmpty()) return null
             val count = when {
-                whole == "a" || whole == "an" -> 1.0
-                whole == "half" && !half -> 0.5
-                whole == "quarter" && !half -> 0.25
-                decimal.matches(whole) -> whole.toDouble()
-                else -> spokenInt(whole)?.toDouble() ?: return null
+                whole == "a" || whole == "an" -> BigDecimal.ONE
+                whole == "half" && !half -> "0.5".toBigDecimal()
+                whole == "quarter" && !half -> "0.25".toBigDecimal()
+                decimal.matches(whole) -> whole.toBigDecimal()
+                else -> spokenInt(whole)?.toBigDecimal() ?: return null
             }
-            if (half && count % 1 != 0.0) return null
-            total += (count + if (half) 0.5 else 0.0) * scale
+            if (half && count.stripTrailingZeros().scale() > 0) return null
+            total += (if (half) count + "0.5".toBigDecimal() else count) * scale.toBigDecimal()
             rest = rest.drop(m.range.last + 1)
             if (rest.isEmpty()) break
             rest = rest.replaceFirst(join, "")
             if (rest.isEmpty()) return null
         }
-        return total.toInt().takeIf { total in 1.0..86400.0 && total == it.toDouble() }
+        if (total < BigDecimal.ONE || total > 86400.toBigDecimal() || total.stripTrailingZeros().scale() > 0) return null
+        return total.toInt()
     }
 
     private val suffix = Regex(""" ?(a\.? ?m\.?|p\.? ?m\.?|in the morning|in the afternoon|in the evening)$""")
