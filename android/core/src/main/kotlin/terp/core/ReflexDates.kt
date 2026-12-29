@@ -15,7 +15,7 @@ internal object ReflexDates {
     private val month = months.keys.joinToString("|")
     private val day = """\d{1,2}(?:st|nd|rd|th)?|(?:twenty|thirty)(?:[- ](?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|one|two|three|four|five|six|seven|eight|nine))?|thirtieth"""
     private val yearPart = """(?:, ?| (?:of |in )?)(\d{4})"""
-    private val date = Regex("""\b(?:($day) (?:of )?($month)|($month) (?:the )?($day))(?:$yearPart)?\b""")
+    private val date = Regex("""\b(?:(?<!\d[:./-])($day) (?:of )?($month)|($month) (?:the )?($day)(?![:./-]\d))(?:$yearPart)?\b""")
     private val iso = Regex("""\b(\d{4})-(\d\d)-(\d\d)\b""")
     private val suffix = Regex("""(?<=\d)(?:st|nd|rd|th)$""")
     private val numericDay = Regex("""\d{1,2}(?:st|nd|rd|th)?""")
