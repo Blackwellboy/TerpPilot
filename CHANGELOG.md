@@ -7,6 +7,7 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 ### Fixed
 
 - In Excel, Undo restores the previous column widths after AutoFit. If a width has changed again, Undo leaves it alone.
+- Ask for a line chart with just one reading. Its marker and label appear without a broken line.
 - If two damaged backup plans reuse a number in one clock tick, both files are kept for recovery.
 - Try this: "Add ice cream and onion rings to my shopping list." You get two items. Sour cream and onion chips stay together.
 - On Wednesday, ask "What is on this Wednesday?" You get today, just as you do for "this Wednesday".

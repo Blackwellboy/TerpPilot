@@ -135,5 +135,13 @@ def empty(form):
     except Exception as e: return repr(e)
 got = {form: empty(form) for form in ("cycle", "layers", "sequence", "versus", "row", "steps", "grid")}
 check("a form with nothing in it is an empty picture", got == dict.fromkeys(got, 0), got)
+
+one = diagram.excalidraw(make("chart line: One", "  A 5"), "d", True)
+check("one reading has a dot and labels, but no one-point line",
+      all(len(e["points"]) >= 2 for e in one if "points" in e)
+      and sum(e["type"] == "ellipse" for e in one) == 1
+      and {"One", "A", "5"} <= {e["text"] for e in one if e["type"] == "text"})
+two = diagram.excalidraw(make("chart line: Two", "  A 5", "  B 10"), "d", True)
+check("two readings still have an axis, a shaded area and a curve", sum(e["type"] == "line" for e in two) == 3)
 print("all good" if not bad else f"{len(bad)} wrong: {bad}")
 sys.exit(bool(bad))
