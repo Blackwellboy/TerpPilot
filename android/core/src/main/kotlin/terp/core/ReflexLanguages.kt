@@ -130,9 +130,9 @@ internal object ReflexLanguages {
             "(?:apri|aprire|aprimi|avvia|lancia) (?:l'app |l'applicazione )?(.+)"
     )
     private val unclear = Regex(
-        """\b(?:und|dann|aber|oder|nicht|nie|wenn|falls|bevor|danach|y|luego|pero|o|no|nunca|si|después|""" +
+        """(?<![\p{L}\p{M}\p{N}_])(?:und|dann|aber|oder|nicht|nie|wenn|falls|bevor|danach|y|luego|pero|o|no|nunca|si|después|""" +
             """et|puis|mais|ou|ne|pas|jamais|ensuite|e|depois|mas|ou|não|nao|se|poi|ma|non|mai|prima|""" +
-            """and|then|but|or|not|never|don't|if|unless|instead|except|without|before|after|when|until)\b|[,;!?]"""
+            """and|then|but|or|not|never|don't|if|unless|instead|except|without|before|after|when|until)(?![\p{L}\p{M}\p{N}_])|[,;!?]"""
     )
 
     fun read(text: String, apps: List<AppInfo>): Move? {
