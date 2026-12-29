@@ -373,6 +373,15 @@ def mixed_look():
 
 def total_bounds():
     mixed_look()
+    for rows in ([["Item", "Price"]], [["Item", "Price"], [None, None], ["Lamp", 40]]):
+        x = Excel(rows)
+        got = x.do(total="Price", **{"as": "count"})
+        check("no circular count below a heading with no rows", got.startswith("NO:") and x.sheet.raw.get((2, 2)) in (None, ""), got)
+        x.close()
+    x = Excel([["Item", "Price"], ["Lamp", 40]])
+    got = x.do(total="Price", **{"as": "count"})
+    check("a single row can be counted", x.sheet.raw.get((3, 2)) in ("=COUNT(B2:B2)", "=COUNT(B2)"), got)
+    x.close()
     for text in ("USD 12.50", "12.50 usd", "EUR 1.234,56", "CHF 1'123.45", "CAD 15", "12.50 €", "US$12", "15 zł"):
         x = Excel([["Item", "Price"], ["A", 10], ["B", text], ["C", 20]])
         got = x.do(total="Price")
