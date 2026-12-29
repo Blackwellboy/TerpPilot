@@ -25,7 +25,7 @@ internal object ReflexWorldTime {
         aliases("Asia/Tokyo", "japan|osaka|kyoto")
         aliases("Asia/Seoul", "south korea")
         aliases("Asia/Bangkok", "thailand")
-        aliases("Asia/Dubai", "uae|the uae|united arab emirates|abu dhabi")
+        aliases("Asia/Dubai", "uae|the uae|united arab emirates|the united arab emirates|abu dhabi")
         aliases("Asia/Manila", "philippines|the philippines")
         aliases("Asia/Karachi", "pakistan")
         aliases("Asia/Kathmandu", "nepal")

@@ -264,6 +264,12 @@ class ReflexQuickTest {
 
     @Test fun sameInstant() {
         fun time(place: String, now: String) = ReflexWorldTime.read("time in $place", ZonedDateTime.parse(now))?.words
+        assertEquals("It is 16:00 in the United Arab Emirates.", time("the united arab emirates", "2026-07-01T12:00Z"))
+        assertEquals("It is 00:00 in the United Arab Emirates, Friday.", time("the united arab emirates", "2026-12-31T20:00Z"))
+        assertEquals("It is 16:00 in the UAE.", time("the uae", "2026-07-01T12:00Z"))
+        assertEquals("Which city or region do you mean?", time("australia", "2026-07-01T12:00Z"))
+        assertTrue(Reflexes.read("What time is it in the United Arab Emirates?", null, emptyList()) is Move.Tell)
+        assertNull(Reflexes.read("What time is it in the United Arab Emirates tomorrow?", null, emptyList()))
         assertEquals("It is 04:00 in Tokyo, Friday.", time("tokyo", "2026-12-31T19:00Z"))
         assertEquals("It is 20:00 in New York, Wednesday.", time("new york", "2026-07-02T00:00Z"))
         assertEquals("It is 17:45 in Nepal.", time("nepal", "2026-07-02T12:00Z"))
