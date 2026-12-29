@@ -56,7 +56,8 @@ internal class ReflexWords(
     private val launch = Regex(open.replace("{x}", """([\p{L}\p{N}][\p{L}\p{N}\p{M} .'-]{0,69}?)"""))
 
     fun number(value: String): Int? =
-        counts[value] ?: value.takeIf { it.length <= 5 && it.all(Char::isDigit) }?.toIntOrNull()
+        counts[value.replace('\u02bc', '\'').replace('\u2019', '\'')]
+            ?: value.takeIf { it.length <= 5 && it.all(Char::isDigit) }?.toIntOrNull()
 
     private fun clock(value: String): String? {
         val early = am.find(value)
