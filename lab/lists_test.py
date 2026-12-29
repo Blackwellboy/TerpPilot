@@ -38,6 +38,14 @@ class Room:
 
 
 def words_():
+    for item in ("tent", "tennis ball", "onesie", "tenderloin", "7up", "12-pack of soda"):
+        got = lists.clean("another " + item, True)
+        check(f"no number cut from {item}", got == "another " + item, got)
+    for text, want in (("fourteen eggs", "fourteen more eggs"), ("sixteen eggs", "sixteen more eggs"),
+                       ("ten tents", "ten more tents"), ("2 eggs", "2 more eggs"), ("500g of flour", "500 more g of flour"),
+                       ("bottle of milk", "one more bottle of milk")):
+        got = lists.clean("another " + text, True)
+        check(f"a complete count in {text}", got == want, got)
     X = "shopping"; one = lambda *items, on=X: ("add", on, list(items)); off = lambda *items, on=X: ("remove", on, list(items))
     want = {
         "Add ice cream and onion rings to my shopping list": one("ice cream", "onion rings"),
