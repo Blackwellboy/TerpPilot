@@ -113,6 +113,11 @@ class ReflexTest(private val phrase: String, private val expected: Any?) {
             expect(timer(60), "timer for a minute", "start a one minute timer", "set me a timer for 1 min", "start a minute timer", "timer 60sec")
             expect(timer(90), "timer for a minute and a half", "set a one and a half minute timer", "timer for 1.5 minutes", "timer for a minute and thirty seconds", "timer for 1 min 30 sec")
             expect(timer(900), "timer for a quarter of an hour", "create a 15-minute timer")
+            expect(timer(900), "timer for quarter of an hour", "timer for one quarter of an hour", "wake me in quarter of an hour",
+                "timer for one-quarter of an hour", "set a one-quarter-hour timer")
+            expect(timer(900, "tea"), "start a tea timer for quarter of an hour")
+            expect(timer(2700), "timer for three-quarters of an hour", "set a three-quarter-hour timer", "timer for three quarters of an hour")
+            expect(null, "timer for quarter of an hour tomorrow", "timer for quarter of an hour and text Mia", "timer for two quarters of an hour")
             expect(timer(1800), "set a timer for half an hour", "start a half hour timer")
             expect(timer(3600), "timer for an hour", "timer for sixty minutes", "set a 1-hour timer", "set an hour timer")
             expect(timer(3661), "timer for an hour a minute and a second", "set a timer for 1 hour, 1 minute, and 1 second")
