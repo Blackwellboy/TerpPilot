@@ -71,7 +71,7 @@ def owned(ids, rows, things):
 
 def which(window):
     """For every control that says the same as another one, what tells it apart: {id: 'beside "Order 2, 5 mats"'}, or its place among them."""
-    rows, out = window.rows, {}
+    rows, out = getattr(window, "rows", None) or {}, {}
     if getattr(window, "twins_told", (None,))[0] is rows:        # asked for several times between two looks
         return window.twins_told[1]
     window.twins_told = rows, out, (owns := {})

@@ -397,9 +397,9 @@ def lies_over(window_id, row):
     """What keeps a control in an ordinary window from being pressed by hand: a dialog that has to be answered first, or something that lies over it. Its words, or None if
     the control is free. If Windows cannot say, it counts as free, as before."""
     hwnd = w.HWND(window_id)
-    if not u.IsWindow(hwnd):
+    if not u.IsWindow(window_id):
         return None
-    if not u.IsWindowEnabled(hwnd):
+    if not u.IsWindowEnabled(window_id):
         u.GetWindow.restype, name = w.HWND, c.create_unicode_buffer(200)
         front = u.GetWindow(hwnd, 6)            # the dialog that it waits for
         if not front or front == window_id:
