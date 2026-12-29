@@ -835,7 +835,8 @@ class Sift:
             n = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", text)]
             return bool(n) and all(x in n for x in (ask.get("low"), ask.get("high")) if x is not None)
         if ask["act"] == "rating":
-            return (stars(text) or (0,))[0] == ask["least"]
+            rating = stars(text)
+            return bool(rating and rating[0] == ask["least"] and (rating[1] or not ask.get("up")))
         group = ask.get("group") or ""
         return canon(text, group) == canon(ask["text"], group)
 
