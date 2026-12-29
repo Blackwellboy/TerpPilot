@@ -29,7 +29,7 @@ def job(window, hands, answer, yes=True, desktop=None, then='fail "stop"'):
     """One request through the planner: (how it ended, what he was asked, the brain, what went wrong)."""
     asked, said = [], []; brain = Brain(answer, then)
     L = pilot.TerpPilot(hands, brain, lambda what, chosen: (asked.append(what), yes)[1], lambda kind, **f: kind == "repair" and said.append(f["why"])); L.services = dict(pc=lambda step, w: None)
-    return L.run("do it in the practice window", window, 5, desktop), asked, brain, said
+    return L.run("do all of it in the practice window", window, 5, desktop), asked, brain, said
 
 
 # ---- how it is written ----------------------------------------------------------

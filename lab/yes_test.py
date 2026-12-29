@@ -60,7 +60,7 @@ try:
 
     def go(label, meanwhile, nth=0, yes=True, kind=""):
         """He is asked about a button, the page does something, and he answers. What was pressed, how often he was asked, and why it stopped."""
-        tab.js(f"begin('{kind}')"); time.sleep(.15); asked = []; it.goal, it.typed, it.meant, it.window, it.pressed, it.warned = "", None, None, P, None, set()
+        tab.js(f"begin('{kind}')"); time.sleep(.15); asked = []; it.goal, it.typed, it.meant, it.window, it.pressed, it.warned, it.picked = "", None, None, P, None, set(), []
         id = [i for i, r in P.read().rows.items() if r["role"] == "Button" and r["label"] == label][nth]
         it.approve = lambda what, chosen: (asked.append((what, chosen)), tab.js(meanwhile), time.sleep(.12))[0] or yes
         try: it.act(dict(do="click", id=id), P); why = ""

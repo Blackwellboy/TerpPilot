@@ -74,7 +74,7 @@ check("only a box to tick can be half ticked: a line of a list that says nothing
 w_desc = pilot.Window(None, 1, 1); w_desc.title, w_desc.labels, w_desc.options, w_desc.rows = "Desk", [], {}, {1: dict(role="CheckBox", label="All", selected=None), 2: dict(role="CheckBox", label="Painted", selected=None, seen=True)}
 check("a half-ticked box is described as mixed, not painted ones", '"selected":"mixed"' in w_desc.describe().splitlines()[2] and '"selected":"mixed"' not in w_desc.describe().splitlines()[3], w_desc.describe())
 import page as page_mod
-p_desc = object.__new__(page_mod.Page); p_desc.__dict__.update(blind=False, title="Form", tabs=[], url="", body=[dict(id=1, role="CheckBox", label="All", value="", selected=None, enabled=True, focused=False, hint="", wrong=False), dict(id=2, role="CheckBox", label="Done", value="", selected=False, enabled=True, focused=False, hint="", wrong=False)], options={}, painted={})
+p_desc = object.__new__(page_mod.Page); p_desc.__dict__.update(blind=False, rows={}, title="Form", tabs=[], url="", body=[dict(id=1, role="CheckBox", label="All", value="", selected=None, enabled=True, focused=False, hint="", wrong=False), dict(id=2, role="CheckBox", label="Done", value="", selected=False, enabled=True, focused=False, hint="", wrong=False)], options={}, painted={})
 check("a half-ticked box on a page is described as mixed", "[1] checkbox \"All\" (mixed)" in p_desc.describe() and "[2] checkbox \"Done\" (off)" in p_desc.describe(), p_desc.describe())
 w_ref = Fake(at=dict(window_id=7, pid=1), title="Print", app="app.exe", text="Watermark", options={}, blind=False, rows={1: dict(id=1, role="CheckBox", label="Watermark", selected=True, enabled=True)})
 w_ref.read = lambda: w_ref

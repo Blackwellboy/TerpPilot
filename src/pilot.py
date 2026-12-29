@@ -26,6 +26,7 @@ from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 import alike
 import begun
+import oneof
 import brain as brains
 import byname
 import disguise
@@ -395,6 +396,10 @@ class CountChanged(Stop):
     """The planner's batch evidence no longer permits this press."""
 
 
+class Several(Stop):
+    """His words fit more than one thing of that name. Nothing was pressed, and the text is the question for him."""
+
+
 class Unsure(Stop):
     """An add-on looked and it is not that simple. Nothing was done, so the brain takes it."""
 
@@ -410,11 +415,22 @@ CHANCE = 300         # seconds until that chance
 PACKED = json.JSONEncoder(ensure_ascii=False, separators=(",", ":")).encode          # json.dumps makes a new one of these for every row
 
 
+WRITTEN = {"Edit", "Document"}           # what he writes in
+SHOWN = 12000                           # characters of his texts that the brain is shown, in all fields together
+
+
+def room(rows):
+    """How much of each field's text is shown."""
+    long = sum(r["role"] in WRITTEN and not r.get("is_password") and len(str(r.get("value") or "")) > 300 for r in rows.values())
+    return max(300, SHOWN // max(1, long))
+
+
 class Window(Fresh):
     """What the driver sees in one window, as rows the brain can address."""
-    kept, most = "title rows tree options labels text snapshot blind canvas app term cut read_out".split(), 250       # most: so many controls are always given, further on only what is in view
+    kept, most = "title rows tree options labels text snapshot blind canvas app term cut read_out order".split(), 250       # most: so many controls are always given, further on only what is in view
 
     ticks = ()                          # which entries of the menu that was opened last are on, see knobs.menu
+    order = ()
     title = ""                          # until it is read. A private window or a game never is
     canvas = None                       # the part of a page that paints itself
     cut = 0, 0, False                   # what of it is not even in rows: lines of lists, other controls, and whether there was more than the driver gives
@@ -458,6 +474,9 @@ class Window(Fresh):
         self.snapshot, self.tree, all_ = d["snapshot_id"], d.get("tree_markdown", ""), d.get("elements", [])
         self.rows, *cut = knobs.kept_rows([e if e.get("role") else dict(e, role="Custom") for e in all_], self.most)          # one that does not say what it is must not cost the whole window
         self.rows, self.cut = {i: dict(e, value="") if e.get("is_password") else e for i, e in self.rows.items()}, (*cut, len(all_) >= ALL)
+        for e in self.rows.values():
+            if e["role"] == "Document" and str(e.get("value") or "")[-1:] == "\r":
+                e["value"] = e["value"][:-1]        # a rich text box always ends with one that is not in the text. Written back, it is an empty line more each time
         self.read_out, self.title = d.get("elements_complete") is not False and not self.cut[2], d.get("window_title", "")
         self.app = d.get("app_name", "")
         self.home = native.home(self.at["window_id"])
@@ -467,6 +486,7 @@ class Window(Fresh):
             if e["role"] == "CheckBox" and "selected" not in e and "toggle" in (e.get("actions") or ()):
                 e["selected"] = None
         self.labels = re.findall(r'^\s*- Text "(.*?)"(?: \[|$)', d.get("tree_markdown", ""), re.M)
+        self.order = [(int(i) if i else None, name) for i, name in re.findall(r'^\s*- (?:\[(\d+)\] )?\w+ "(.*?)"(?: \[|$)', d.get("tree_markdown", ""), re.M)]      # what stands before what, for look-alikes
         self.text = "\n".join([str(e.get("label") or "") + "\n" + str(e.get("value") or "")
                                for e in self.rows.values()] + self.labels)
         if self.term:                           # Windows Terminal: its tabs and buttons, and the text
@@ -581,9 +601,10 @@ class Window(Fresh):
 
     def describe(self):
         """Every word less is read sooner: a model at home takes most of a second for a window of 1000 words."""
-        lines, far, fields, trees, (skip, first, more, spans) = [], [], set(), False, knobs.crowd(self)
+        lines, far, fields, trees, (skip, first, more, spans), most = [], [], set(), False, knobs.crowd(self), room(self.rows)
         told = {i: e for i, e in sorted(self.rows.items(), key=lambda x: x[0] not in first) if not (e.get("is_password") or i in skip or self.spare(e) or e["role"] == "Icon" and not (self.sees or self.guessed(e)))}
         apart = alike.context(getattr(self, "tree", ""), self.rows, told, order=not first, whole=self.read_out)         # which "Edit" is that? Said only where there are several
+        names = {} if self.blind else oneof.which(self)
         for i, e in told.items():
             if e["role"] in ("Edit", "ComboBox", "Spinner"):
                 fields.add(e.get("label"))
@@ -591,13 +612,17 @@ class Window(Fresh):
             row.update(apart.get(i, {}))
             for k in ("value", "range", "open", "selected"):
                 if e.get(k) not in (None, ""):
-                    row[k] = e[k][:300] if isinstance(e[k], str) else e[k]
+                    row[k] = e[k][:most if e["role"] in WRITTEN else 300] if isinstance(e[k], str) else e[k]
+            if e["role"] in WRITTEN and len(str(e.get("value") or "")) > most:
+                row["cut"] = f"only the first {most} of {len(str(e['value']))} characters are shown"
             if small.lit(e) is None:
                 row["selected"] = "mixed"
             if e["role"] == "Icon" and not self.sees:
                 row["looks_like"] = e["guess"]
             if e.get("enabled") is False:
                 row["enabled"] = False
+            if i in names:
+                row["which"] = names[i]
             if i in self.options:
                 row["options"] = [str(x)[:160] for x in self.options[i][:60]] + [f"({len(self.options[i]) - 60} more, set takes them too)"] * (len(self.options[i]) > 60)
             trees = trees or "open" in row
@@ -1602,6 +1627,15 @@ def above(then, now, id, meant):
     return all((was := key(r)) == (new := key(now.get(i))) or was == meant and new and new[0] == was[0] and then.keys() == now.keys() for i, r in then.items() if i <= id + 1)
 
 
+def joint(row, had, text):
+    """What goes between a text and what is written behind it: a line of its own where there are lines, else a space."""
+    if not had or had[-1].isspace() or text[:1].isspace() or text[:1] in tuple(",.;:!?"):
+        return ""
+    if row["role"] != "Document" and not re.search(r"[\r\n]", had + text):
+        return " "
+    return "\r\n" if "\r\n" in had or not re.search(r"[\r\n]", had) else "\r" if "\r" in had else "\n"
+
+
 def looks(row):
     return row and (row.get("label"), row.get("value"), row.get("selected"), row.get("enabled"), row.get("look"))
 
@@ -1779,6 +1813,8 @@ class TerpPilot:
         self.out = ["", ""]                 # what this request has carried out of the window so far, in addresses, searches and messages; and only the values of the addresses
         self.brought = []                   # what add-ons told: (when, text). Not in lately, or a few harmless answers push a mail out of it
         self.lately = []                    # the last windows the brain has read: (window, site, text)
+        self.which = {}                     # and of several with the same name, what stands beside each
+        self.picked, self.doubted, self.turned, self.playing = [], False, False, False       # those of several that this job has pressed; was the brain told once that another one fits better; is this a correction; is it a game, where the moves are the brain's own
         self.names = None                   # the same window, for steps that give a name instead, see byname.py
         self.box_then = None, None          # where the cursor was in it, and after how many steps
         self.goes_on = None                 # asks whether he has gone on talking, see run()
@@ -2249,6 +2285,10 @@ class TerpPilot:
             return step
         if getattr(window, "old", False) and step["do"] == "click":
             (window.look if getattr(window, "painted", None) else window.read)()
+        if then and "called" not in step and self.saw[0] == window.at["window_id"] and (one := self.which.get(step["id"], "")).startswith("beside"):      # one of several: only what stands beside it says which
+            if (i := oneof.moved(one, window, *meant)) is None:
+                raise Stop(f"the lines moved, and {meant[1]!r}, {one}, is not certain any more. Look at it again")
+            return dict(step, id=i)
         now, meant = {i: (r["role"], r.get("label")) for i, r in window.rows.items()}, tuple(meant)
         same = [i for i, n in now.items() if n == meant]
         if not same and meant[0] not in ROWS and meant[0] != "Group":  # a count may go on, but "Invoice 1002" is not "Invoice 1001"
@@ -2330,6 +2370,30 @@ class TerpPilot:
         text, buttons = native.message(up[0])
         says = " - ".join(dict.fromkeys(x for x in (native.title(up[0]), text) if x)) + f" ({', '.join(buttons[:6])})" * bool(buttons)
         raise Stop(f"nothing was done there, because a window in front of it waits for an answer: {json.dumps(says, ensure_ascii=False)}. Ask him, unless his words answer that already")
+    def meant_one(self, step, window):
+        """Several say the same: is this the one that his words are about? The brain is told once if another one fits them better, and then he is asked."""
+        if self.guest or self.past.busy or not self.goal or "called" in step or oneof.follows(step, window, self.picked):       # called: byname.py found the one in the dialog that just came up
+            return
+        inner = byname.dialogs(getattr(window, "tree", "")) if not hasattr(window, "tap") else {}
+        if step.get("id") in inner and not any(i in inner for i in twins(window, window.rows[step["id"]]) if i != step["id"]):
+            return                              # the one behind the dialog cannot be used until it is closed
+        found = oneof.doubt(step, window, self.goal, " ".join([self.spoken] + [f"{label} {text or ''}" for _, text, label in self.filled.values()]), self.turned, bool(self.risk(step, window)))
+        if not found:
+            return
+        kind, ids = found
+        if kind == "ask" and self.playing and not self.risk(step, window):
+            return                              # he asked for a game, and which square comes next is not his to say
+        if kind == "ask" and (oneof.described(step, window, self.goal) or oneof.in_full(step, window, self.goal)) and self.risk(step, window):
+            return                              # he is asked before it runs anyway, and that question says which one it is
+        if kind == "ask" or self.doubted:
+            raise Several(oneof.question(window, ids if kind == "ask" else [ids, step["id"]]))
+        self.doubted = True
+        raise Stop(f"the user's words fit number {ids} better, {oneof.which(window)[ids]}. " + ("That was counted in the list, so take that one" if ids in oneof.placed(window, self.goal) else "Look at which one it is, or ask"))
+
+    def counted(self, goal):
+        """A model is bad at counting lines, and the program is not."""
+        found = oneof.placed(self.window, goal) if goal and not self.guest and self.window is not None and self.window.rows else {}
+        return "\n" + "\n".join(f"Counted from the top, the one he means by its place is number {i}: {what}." for i, what in list(found.items())[:4]) if found else ""
 
     def again(self, id, window, row, was):
         """He said yes, and the page may have moved meanwhile. The number of the control it was for, or nothing if that is not certain."""
@@ -2507,6 +2571,12 @@ class TerpPilot:
             self.kept = known                   # refused at first, pressed once more, and saved by now. The brain wrote this press before it could know, and a third one could save it twice
             self.emit("repair", why=f"{self.pressed.name!r} is saved already, so it was not pressed again")
             return None
+        one = None
+        if do == "click" and not painted:
+            one = oneof.picked(step, window)
+            if one and not self.guest and not self.past.busy and not self.turned and not oneof.follows(step, window, self.picked) and (why := oneof.enough(self.picked, one, self.goal)):
+                raise Stop(why)
+            self.meant_one(step, window)
         if self.pressed and self.pressed.again(step, row if do == "click" else None, window):
             raise Stop(f"{self.pressed.name!r} was pressed already and nobody knows whether that worked, so it was not pressed a second time. Look for the result, try another way, "
                        "or ask him whether to press it again")
@@ -2522,6 +2592,8 @@ class TerpPilot:
             if page:
                 return window.read().signature(step), has() and window.look().painted and window.sight.around(window)
             return (window.look if has() else window.read)().describe(), window.text, [(r.get("selected"), r.get("enabled")) for r in window.rows.values()]       # the last: of a very full window not every line is described
+        if do == "set" and row and not flow:
+            self.whole(step, row, window)
         what = None if flow else self.risk(step, window) or self.struck(step, window) or step.get("careful")     # careful: an add-on knows that this one needs a yes
         if menu_offer and setting == "activate":
             action = f'Activate "{step["path"][0]}" once in "{row["label"]}"? It is already selected. This may run its command without clearing the selection.'
@@ -2550,6 +2622,10 @@ class TerpPilot:
                         outline_hwnd = dialog
         if what and page and do == "click" and not painted:
             getattr(window, "reach", bool)(row)     # raises if something lies over it: then there is nothing to ask him yet
+        if do == "click" and not page and not painted and row["role"] in oneof.PRESSED and row.get("frame"):       # pressed by its number it would work all the same, and nobody could press it by hand
+            import page as pages
+            if (over := pages.lies_over(window.at["window_id"], row)) is not None:
+                raise Stop(f"{row.get('label')!r} cannot be pressed now, because something lies over it" + (f" that says {over[:80]!r}" if over else "") + ". Deal with that first, or say that it is in the way")
         if what:
             time.sleep(.06)
             native_row = row and not page and not painted and not getattr(window, "term", None)
@@ -2578,6 +2654,9 @@ class TerpPilot:
                 if says != said:                # the numbers moved while this was got ready: the question would be about one control and the press on another
                     raise Stop(f"that control now says {says!r}")
                 of, mark = which = which_one(window, step["id"], chosen)
+                if one and one["one"].startswith("beside") and "line" not in mark:
+                    of = [one["one"].removeprefix("beside ").strip('"')]
+                    mark = dict(line=of[0])
             meant, self.meant = self.meant, None
             if meant and meant[0] == what and meant[1] and meant[1] != chosen:      # somebody selected another row meanwhile, and the brain did not notice
                 raise Stop(f"not done, because now {json.dumps(chosen, ensure_ascii=False)} is selected and it was about {json.dumps(meant[1], ensure_ascii=False)}. Select the right one first")
@@ -2807,8 +2886,8 @@ class TerpPilot:
                 confirm_window(changed=pressed is None)     # a dialog can arrive during the button label read
                 r = self.hands.call("click", **window.at, element_token=f"{window.snapshot}:{step['id']}")
         elif do == "set":
-            had = str(row.get("value") or "") if step.get("add") else ""
-            text = horizon.append_text(had, str(step["value"]))
+            had = self.really(row, window) if step.get("add") else ""
+            text = had + joint(row, had, str(step["value"])) + str(step["value"])
             r = self.knob(knobs.put, window, row, text)
             if r["ok"] and not r["back"]:
                 r = self.put(step, window, text)
@@ -2875,6 +2954,8 @@ class TerpPilot:
             closing = do == "menu" and step["path"] and small.CLOSE.fullmatch(str(step["path"][-1])) and not page and small.SHUT.match(self.goal)
             raise Stop(r["text"][:240] + (f". The whole window is closed with {json.dumps(dict(do='pc', act='close'))}" if closing else ""))
         self.draft = None
+        if one and what:
+            self.picked.append(one)
         same = do == "set" and row and not step.get("add") and not painted and row["role"] in ("Edit", "ComboBox") and proof.flat(row.get("value")) == proof.flat(step["value"])        # what stood there already
         self.pressed = press or (self.pressed if do in ("scroll", "click") or same else None)        # something new was filled in: then the same button is a new press
         if do == "menu" and step.get("id") is None and len(step["path"]) > 1 and (had := press.ticks.get(knobs.flat(step["path"][-1]), getattr(window, "had", None))) is not None:
@@ -3202,19 +3283,41 @@ class TerpPilot:
             return False
         if step["do"] == "type" and (not page or window.blind) and not takes_lines(window):
             return False                            # there a new line can send it, so all of the text has to be known first
+        if step["do"] == "set" and not step.get("add") and len(str(window.value_of(box) if page else box.get("value") or "")) > room(window.rows):
+            return False                            # it takes the place of more than the brain has seen, so whole() has to look at all of it first
         if step.get("late") and (window.value_of(box) if page else box.get("value")):
             return False
         return not (runs(window, box) or effects.sheet(window) or deaf.way(window.at["window_id"], "keys") == "front")         # in a sheet it can be a formula, and that is judged as a whole
 
+    def whole(self, step, row, window):
+        """The brain saw only the beginning of a long text. What it makes of that must not take the place of all of it, unless these are his own words."""
+        if row["role"] not in WRITTEN:
+            return
+        had, new, most = str((window.value_of(row) if hasattr(window, "tap") else row.get("value")) or ""), str(step.get("value")), room(window.rows)
+        if not step.get("add") and new.strip() and len(had) > most and not self.past.busy and words.strange(new, self.spoken)[0]:
+            raise Stop(f"nothing was written: that field holds {len(had)} characters and only the first {most} are shown, so set would throw the rest away. "
+                       "To write after it use add. If the text itself has to change, end with fail and say that it is too long for that")
+
+    @staticmethod
+    def really(row, window):
+        """What a field of a normal window holds, before something is written behind it. One that seems to be empty may only be one that could not be read."""
+        had = str(row.get("value") or "")
+        if had or row["role"] not in WRITTEN:
+            return had
+        import page
+        if (had := page.text_in(window.at["window_id"], row)) is None:
+            raise Stop("nothing was written: what is in that field cannot be read, so adding to it could throw away what is there. End with fail and say that")
+        return had[:-1] if row["role"] == "Document" and had[-1:] == "\r" else had
+
     def pour(self, step, window, flow):
         """Into a normal window: a field gets the text so far a few times a second, a cursor only what is new."""
         start, new, all_, last, r = time.perf_counter(), "", "", 0.0, None           # all_: what was looked at, flow.text may be further already
-        had = str((window.rows.get(step.get("id")) or {}).get("value") or "") if step.get("add") else ""
+        had = self.really(window.rows.get(step.get("id")) or dict(role=""), window) if step.get("add") else ""
         home = step["do"] == "type" and chords.focus(window.at["window_id"])
 
         def write():
             if step["do"] == "set":
-                return self.put(step, window, horizon.append_text(had, all_))
+                return self.put(step, window, had + (joint(window.rows[step["id"]], had, all_) if step.get("add") else "") + all_)
             if home and chords.focus(window.at["window_id"]) not in (None, home):        # letters go where the cursor is, and he may have clicked into the search box
                 return dict(ok=False, ms=0, text="the cursor went to another box while I was typing, so I stopped. Look how far the text came")
             return self.send(window, "type_text", **window.at, text=new)
@@ -3445,6 +3548,8 @@ class TerpPilot:
                     was = before and before.rows.get(x["changed"])
                     return bool(was and was.get("label")) and looks(was) not in [looks(r) for r in window.rows.values() if (r["role"], r.get("label")) == (was["role"], was["label"])]
                 return any(r != now for r in old)
+            if isinstance(x, dict) and "gone" in x and self.picked and not window.holds(x) and oneof.took(self.picked[-1], window):       # the entry is gone, and a line above says which one it was
+                return bool(said := oneof.tokens(x["gone"])) and said <= oneof.tokens(self.picked[-1]["one"]) - {"beside"}
             return window.holds(x)
         while True:
             lost, times = False, times + 1
@@ -3700,6 +3805,7 @@ class TerpPilot:
         self.switches = proof.Switches()
         self.deeds, self.deed_roles, self.touched = [], [], {}   # keep the role with each deed too: a button and a box can share a name
         self.out = ["", ""]
+        self.picked, self.doubted, self.turned = [], False, bool(talk and oneof.TURNED.match(goal or ""))
         self.before = bool(went and went.ran)       # some of it was done before he had to do his part
         self.filled, self.agreed = {}, set()
         self.names, self.box_then = None, (None, None)      # what the brain saw for an earlier request says nothing about a step that is taken without it
@@ -4027,6 +4133,7 @@ class TerpPilot:
             self.lately = [x for x in self.lately if x[:2] != at][-7:] + [(*at, window.text)]
             if here:
                 self.saw = window.at["window_id"], {i: (r.get("role"), r.get("label")) for i, r in window.rows.items()}
+                self.which = {} if getattr(window, "blind", False) else dict(oneof.which(window))
                 self.names = byname.Names(window, len(self.steps))
                 self.box_then = (window.at["window_id"], len(self.steps)), cursor(window)
 
@@ -4084,7 +4191,7 @@ class TerpPilot:
                 return ahead()
             if horizon.observing(mode, goal):
                 return ""
-            return (self.pointed(goal) + (self.recollect("recall", goal, other="") if goal and not scope.omitted else "") + ahead() + beside() +
+            return (self.counted(goal) + self.pointed(goal) + (self.recollect("recall", goal, other="") if goal and not scope.omitted else "") + ahead() + beside() +
                     fits("servers", "fitting") + fits("skills", "guide") + fits("mailweb", "fits"))
 
         peek, skills = False, getattr(self.host, "skills", None)        # does the brain want to see it
@@ -4103,6 +4210,7 @@ class TerpPilot:
         if turns is LOCAL_TURNS:
             turns = horizon.PATIENCE
         game = horizon.match(goal, self.window, talk) if progress else None
+        self.playing = bool(game)
         done_already = lambda: (f"\nThis part of it was done just now, do only the rest: {json.dumps(already, ensure_ascii=False)}" if already else "") + (
             begun.news(near, odd) if near or odd else "") + (
             f"\nThis was just pressed for it or filled in, because that worked last time, but it did not get there: {json.dumps(self.ahead, ensure_ascii=False)}. Go on from what the window shows now." if self.ahead else "") + (
@@ -5201,7 +5309,7 @@ class TerpPilot:
                     ending = dict(zip(("do", "say"), self.sorry(e)))
                 except CountChanged as e:
                     return finish("unproven", str(e))
-                except small.Which as e:
+                except (small.Which, Several) as e:
                     ending = dict(do="ask", say=str(e))
                 except (Stop, KeyError, TypeError, ValueError) as e:
                     self.emit("fault", error=e)
@@ -5551,6 +5659,7 @@ class TerpPilot:
                 if self.steps and not no and truth.shown(goal, self):         # another check than the brain's, and it holds
                     return finish("done", ending.get("say", ""), proof=["shown"])
                 after = f"after {press.name!r} was pressed this came up: {json.dumps(no, ensure_ascii=False)}{self.form.before_that()}" if no else f"nothing in the window changed after {press.name!r} was pressed" if idle else f"{press.name!r} was pressed, and the form still stands there as it was filled in" if stays else closed or (
+                    f"the entry {self.picked[-1]['one']} is gone from the list" if missing and self.window and self.picked and oneof.took(self.picked[-1], self.window) else "") or (
                     f"in the menu {press.name!r} {'has a tick now' if tick[0] else 'has lost its tick'}" + "".join(f", {k[-1]!r} {'has one' if on else 'has lost its tick'} too" for k, on in self.switches.turned().items() if k != proof.Switches.key(press.step["path"])) if tick else "")
                 form = self.host and (no or idle) and press.step["do"] == "click" and self.host.owner("formcheck")
                 if form and (left := door.ask(self.host, "formcheck", "lacking", self.window, press.name, part=form, wait=6, other="", right=door.text)):
@@ -6081,7 +6190,7 @@ class TerpPilot:
             return end("ask", str(e))
         except Exception as e:
             self.emit("fault", error=e)
-            if not pressed or isinstance(e, (Unsure, His)):        # his: nothing was pressed yet, and the long way tells him what to do and waits
+            if not pressed or isinstance(e, (Unsure, His, Several)):        # his: nothing was pressed yet, and the long way tells him what to do and waits
                 self.emit("repair", why=f"reflex: {e!r}"[:300])
                 return None
             if gaming.GAME in str(e):           # that is written for the planner, not for him

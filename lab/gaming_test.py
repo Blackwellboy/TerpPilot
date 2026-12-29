@@ -52,6 +52,9 @@ def rules():
     real, Path.is_dir = Path.is_dir, lambda p: str(p) == r"C:\Program Files (x86)\EasyAntiCheat"
     try: check("the anti-cheat's own folder does not make all of Program Files a game", not yes(r"C:\Program Files (x86)\Foo\foo.exe"))
     finally: Path.is_dir = real
+    local = os.environ["LOCALAPPDATA"]; Path.is_dir = lambda p: str(p) in (local + r"\BattlEye", local + r"\Programs\Indie\BattlEye")
+    try: check("nor what one leaves in the user's own folder every program there", not any(map(yes, (local + r"\slack\app-4\slack.exe", local + r"\Programs\Notion\Notion.exe", local + r"\Foo\foo.exe"))) and yes(local + r"\Programs\Indie\indie.exe"))
+    finally: Path.is_dir = real
     (HOME / "games.txt").write_text("notepad.exe\nnot VALORANT.exe\n", "utf-8")
     check("his own word counts more, both ways", yes(r"C:\Windows\System32\notepad.exe") and not yes(games[1]) and yes(games[0]))
 

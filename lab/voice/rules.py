@@ -2801,6 +2801,13 @@ def a_project_yes_is_for_one_waiting_question():
 
 def a_project_reply_waits_for_a_clear_yes():
     return project_reply("No.") and project_reply("Stop.")
+def files_he_wants_left_alone_are_asked_about():
+    import system
+    asked, me = [], system.System.__new__(system.System)
+    def must(said, how, to):
+        asked.clear(); me.host = Fake(said=said, approve=lambda what, *a: asked.append(what) or True); me.found = []; me.allowed(how, "x", to); return bool(asked)
+    return [must(*x) for x in (("do not move the report to documents", "move", "documents"), ("don\u2019t rename it to summary", "rename", "summary"), ("what is in documents", "move", "documents"),
+                               ("move the report to documents", "move", "documents"), ("put it in documents", "move", "documents"), ("rename it to summary", "rename", "summary"))] == [True] * 3 + [False] * 3
 
 bad = 0
 came = {}
@@ -2841,6 +2848,7 @@ TESTS += (pace_and_a_constraint_in_one_breath,)
 TESTS += (punctuation_only_final_finishes_its_own_direction, stop_playing_the_active_game)
 TESTS += (a_game_stop_needs_its_whole_turn,)
 TESTS += (joined_advice_outlives_the_first_preview, what_he_took_back_before_takes_nothing_else)
+TESTS += (files_he_wants_left_alone_are_asked_about,)
 TESTS = [f for f in TESTS if not HALF or ("Paint" in f.__code__.co_names) == (HALF == "paint")]
 TESTS = TESTS[int(HALF[-1]) - 1::2] if HALF[-1:].isdigit() else TESTS         # talk1 and talk2: every other one of them, because all of them together take longer than one test may
 if __name__ == "__main__":

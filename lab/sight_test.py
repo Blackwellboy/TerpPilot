@@ -463,7 +463,7 @@ def guesses():
     got = {(t, sees): says(t, sees) for t in ("click the gear", "press search", "click the bin", "click the star") for sees in (True, False)}
     check("it presses the gear without a model, and leaves the bin to the long way with its question", all(v == dict(gear=[("point", "settings")], search=[("point", "search")]).get(t.split()[-1], []) for (t, _), v in got.items()), got)
     import page as pages
-    tab = pages.Page.__new__(pages.Page); tab.title, tab.url, tab.tabs, tab.body, tab.blind, tab.sees, tab.short, tab.painted = "Board", "", [], [], False, False, True, dict(w.painted); told = tab.describe()
+    tab = pages.Page.__new__(pages.Page); tab.rows = {}; tab.title, tab.url, tab.tabs, tab.body, tab.blind, tab.sees, tab.short, tab.painted = "Board", "", [], [], False, False, True, dict(w.painted); told = tab.describe()
     check("and on a web page it is told the same", f"[{gear}] icon, looks like settings" in told and f"[{none}] icon" not in told and 'point "the gear that opens the settings" 12' in told, told)
     runs, real = [], sight.glyphs.named; sight.glyphs.named = lambda *a: runs.append(1) or real(*a)
     try:

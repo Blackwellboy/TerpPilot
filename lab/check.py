@@ -269,6 +269,8 @@ TESTS.append("everypc_test.py")
 TESTS.insert(1, "nearby_test.py")          # with "window" it clicks through the settings page in a Chrome
 TESTS.append("setup_questions_test.py")
 TESTS += ["barmic_test.py", "barmic_test.py nl pl sv da no fi cs sk hu", "barmic_test.py ro tr ru uk el bg hr id vi", "barmic_test.py ca he ar hi ja zh ko th"]          # the bar while the microphone is blocked, held or silent, in a Chrome without a window
+TESTS.append("oneof_test.py")
+ELSEWHERE["cover"] = "a hidden desktop"
 
 
 def name(test): return re.sub(r"_test$", "", Path(test.split()[0]).stem)
@@ -317,6 +319,7 @@ TESTS.append("addon_share_test.py")
 TESTS.append("addon_words_test.py"); STRICT.add("addon_words")          # those without Python
 TESTS.append("lesson_test.py"); STRICT.add("lesson")          # its page, desk and whole parts need Chrome and a hidden desktop
 TESTS.append("icsdeep_test.py")
+TESTS.append("ours_test.py"); STRICT.add("ours")
 
 
 # ---- what is found by reading ----------------------------------------------------
