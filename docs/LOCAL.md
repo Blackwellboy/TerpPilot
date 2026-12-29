@@ -8,7 +8,7 @@ With a local brain and the local voice, what you say and what is on your screen 
 .\install.cmd -Brain local -Voice local
 ```
 
-**Nothing there yet?** Run that line all the same. It says what is missing: no program for models, Ollama that is not running, or Ollama without a model. It can start Ollama, and have it download the model for your card, after you said yes to the size. With `-Yes` it does neither, and only says what to do.
+**Nothing there yet?** Run that line all the same. It says what is missing: no program for models, Ollama that is not running, or Ollama without a model. It can start Ollama, and have it download one of the models that fit your card, after you chose it and saw the size. With `-Yes` it does neither, and only says what to do.
 
 ## 1. Pick a model
 
@@ -43,14 +43,15 @@ winget install Ollama.Ollama
 .\install.cmd -Brain local -Voice local
 ```
 
-If Ollama has no model yet, the setup offers the one for your card, from 12 GB on. If the only one is a model that runs in Ollama's cloud, it says so and asks before it takes it. All of this was tested with a pretend Ollama, not yet with real cards and downloads. To get it yourself:
+If Ollama has no model yet, the setup offers those of the three below that fit your card, from 12 GB on. Nothing is downloaded before you choose one. If the only one is a model that runs in Ollama's cloud, it says so and asks before it takes it. All of this was tested with a pretend Ollama, not yet with real cards and downloads. To get it yourself:
 
 | Your card | Command | Download |
 |---|---|---|
+| 32 GB or more | `ollama pull muse-glimmer-1.5:30b`, or the next one | 19 GB |
 | 24 GB or more | `ollama pull qwen3.8:27b-q4_K_M` | 18 GB |
 | 12 GB or more, but less than 24 | `ollama pull gemma4:12b-it-qat` | 7.2 GB |
 
-Sizes from Ollama's library, December 2026. For another model, `ollama pull MODEL`, and add `-Model MODEL` to the line above.
+Sizes from Ollama's library, December 2026. These are the models that were [measured](MODELS.md), Qwen and Glimmer as other builds than these files. Glimmer needs Ollama 0.40.25 or newer. For another model, `ollama pull MODEL`, and add `-Model MODEL` to the line above.
 
 Nothing else to set. Ollama gives a model only 4,000 tokens on cards under 24 GB and silently cuts off the rest, which here means the rules. So the installer makes a second name for your model, with room for 32,768: `qwen3.8:27b` becomes `terppilot-qwen3.8-27b`. It uses the same files and takes no more disk space. Choosing the model on the settings page does the same. `ollama rm` with the second name removes it.
 
@@ -77,6 +78,30 @@ llama-server -m MODEL.gguf --ctx-size 32768 --n-gpu-layers all --parallel 1 --ji
 
 `--parallel 1` matters: more slots share the context between them.
 
+### Basalt
+
+Basalt gives a model 8,192 tokens if you do not say otherwise, and that is too few. In `basalt_config.json`, set `"max-context": 32768` for your model and start it again. Then:
+
+```powershell
+.\install.cmd -Brain local -Voice local
+```
+
+It has the same port as llama.cpp, 8080. The setup asks it which of the two it is.
+
+### A server that wants a key
+
+llama.cpp and vLLM want one when they were started with `--api-key`, Basalt with `--api-key` or `--api-key-file`. LM Studio and Jan can want one too. It stays a model of your own: nothing costs anything, and nothing goes out of your PC because of it.
+
+1. Search Windows for *Edit environment variables for your account*. Add a variable, for example `LLAMA_API_KEY`, and put the key there. TerpPilot keeps only that name. Never type the key itself into the setup.
+2. Run the setup. It finds the server, sees that it wants a key and asks for the name. Or say it at once:
+
+```powershell
+.\install.cmd -Brain local -Voice local -Key LLAMA_API_KEY
+.\install.cmd -Brain local -Voice local -Address http://127.0.0.1:8080/v1 -Key LLAMA_API_KEY
+```
+
+If the variable is not there yet, the setup opens Windows' own window for it. In `data/setup.toml` it is the line `key = "LLAMA_API_KEY"` under `[brain]`. The key goes to that one address only, and only on this PC or in your own network. For an address on the internet use `-Brain api`: there a key usually costs money.
+
 ### vLLM, or anything else that speaks OpenAI's chat protocol
 
 ```powershell
@@ -95,7 +120,7 @@ Start the server there so that your network can reach it (`--host 0.0.0.0` for l
 
 Without a port, as in `-Address OTHER-PC`, it tries the usual ones. You can also type the address when the setup finds no model on this PC. If nothing answers, the firewall of the other PC may be in the way.
 
-The text of your windows then travels over your network without encryption, and these servers have no password. Do this only at home.
+The text of your windows, and the key if the server wants one, then travel over your network without encryption. Without a key, everybody in that network can use the server. Do this only at home.
 
 ## 3. Check it
 
@@ -175,6 +200,7 @@ use = "local"
 address = "http://127.0.0.1:11434/v1"
 model = "terppilot-gemma4-12b"
 context = 32768                 # the same number as in your server
+# key = "LLAMA_API_KEY"         # only if your server wants a key: the name of the Windows variable that holds it
 sees = false                    # true if the model can look at pictures
 # effort = "none"               # sent as reasoning_effort: "none", "low", "medium", "high"
 # rules = "short"               # or "full". Without it, models under 20 billion parameters get the short ones
@@ -233,6 +259,11 @@ When the model that plans or the one that thinks cannot be reached, or its limit
 
 | What you see | Why, and what to do |
 |---|---|
+| "No program for models runs on this PC" | Start your model server, or get Ollama: `winget install Ollama.Ollama` |
+| "has no model" | Load a model in that server, then press Enter in the setup |
+| "wants a key" | Put the key into a Windows variable and give its name: [a server that wants a key](#a-server-that-wants-a-key) |
+| "does not accept the key in ..." | Put the right key into that variable, then run `install.cmd` again |
+| "gives ... only ... tokens" | Start the server again with a context of 32,768 tokens. The setup says how for yours |
 | "only read a part of what I sent" | The context is too short. Ollama: run `install.cmd` again. LM Studio and llama.cpp: load the model again with 32768 |
 | "That was too much at once for ..." | The same: the server itself says that the context is too short |
 | "has no model loaded" | LM Studio runs without a model. Load it there, then ask again |

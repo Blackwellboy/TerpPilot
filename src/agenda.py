@@ -91,12 +91,23 @@ def nth(text):
     return 30 if text == "thirtieth" else dict(twenty=20, thirty=30).get(a, 0) + ORDER.index(b) + 1
 
 
+def days_after(n, unit):
+    # "half" and "full" can be percentages for volume, never numbers of weeks.
+    if n in ("half", "halfway", "full", "max", "maximum"):
+        return None
+    count = 1 if n in (None, "a") else reflex.number(n)
+    if count is not None and count * (7 if unit == "week" else 1) <= FAR:
+        return count * (7 if unit == "week" else 1)
+
+
 def span(said, now):
     """What "Friday afternoon", "next week" or "the 5th at three" means, or nothing if there is a word in it that is not about time."""
     text, how, a, b, part, name, later = " ".join(re.sub(r"'s?(?= |$)", "", said).split()), "", None, None, "", "", 0
     cut = lambda m: " ".join((text[:m.start()] + " " + text[m.end():]).split())
     for kind, rule in TIMES:
         if m := rule.search(text):
+            if re.match(r" days?\b", text[m.end():]):       # "after one day" is not after one o'clock today
+                return None
             how, a, b, text = kind, m[1], m[2] if kind == "between" else None, cut(m)
             break
     if m := re.search(r"\b(?:in the |this |on the )?(morning|afternoon|evening|night)(?: of)?\b", text):
@@ -114,8 +125,8 @@ def span(said, now):
         text = re.sub(r"^(?:(?:on|for|in|over|during|this|the|my|of|coming|about|at(?= (?:the |this |next )?weekend$))(?: |$))+", "", text)
     if m := re.fullmatch(rf"(\w+) (day|week)s? from(?: now)?|(?!next )(\w+) (day|week)s? (?:from|on) (today|tomorrow|(?:next )?(?:{_DAY}))|(today|tomorrow|{_DAY}) (week)", text):       # "a week from Tuesday", in Britain "a week on Tuesday" or "Tuesday week"
         n, unit = m[1] or m[3], m[2] or m[4] or m[7]                # the "now" of "two weeks from now" may have been taken for a filler
-        later, text = (1 if n in (None, "a", "one") else reflex.number(n) or 1000) * (1 if unit == "day" else 7), m[5] or m[6] or "today"
-        if later > FAR:
+        later, text = days_after(n, unit), m[5] or m[6] or "today"
+        if not later:
             return None
     elif m := re.match(rf"(?:next )?({_DAY}) (?=(?:the )?(?:{_ORD}|{_MON})(?: |$))", text):         # "Friday the 1st", "Friday, January 1st": the date counts, and the name has to fit
         name, text = m[1], text[m.end():].removeprefix("the ")
@@ -147,7 +158,10 @@ def span(said, now):
             n = nth(text)
             day = next(datetime(y, m, n) for i in range(4) for y, m in [(now.year + (now.month - 1 + i) // 12, (now.month - 1 + i) % 12 + 1)] if n <= ics.monthrange(y, m)[1] and datetime(y, m, n) >= today)
         elif m := re.fullmatch(r"in (\w+) (day|week)s?", text):
-            day = today + timedelta((1 if m[1] == "a" else reflex.number(m[1])) * (7 if m[2] == "week" else 1))
+            length = days_after(m[1], m[2])
+            if length is None:
+                return None
+            day = today + timedelta(length)
         elif not how and not part and (m := re.fullmatch(r"(next )?(week|weekend)|rest of (?:the |my |this )?(week)", text)):
             end = today + timedelta(7 - late + 7 * bool(m[1]))         # the night to Monday
             first = end - timedelta(2 if m[2] == "weekend" else 7)

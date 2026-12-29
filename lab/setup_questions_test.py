@@ -59,19 +59,19 @@ for k in [k for k in os.environ if k.endswith("_API_KEY")]: del os.environ[k]
 os.environ["MISTRAL_API_KEY"] = "not-a-real-one"
 slow = types.SimpleNamespace(program=lambda who: who, billed=lambda s: False, state=lambda who: time.sleep(.3) or "in" if who == "claude" else time.sleep(30))
 configure.others = lambda: []
-real = configure.models; hung = threading.Event(); configure.models = lambda at: hung.wait(20) if ":8080/" in at else time.sleep(.5) or (["m"] if ":1234/" in at else None)
+real = configure.models; hung = threading.Event(); configure.models = lambda at, **k: hung.wait(20) if ":8080/" in at else time.sleep(.5) or (["m"] if ":1234/" in at else None)
 t = time.monotonic(); got = configure.servers(); took = time.monotonic() - t; hung.set()
 check("the servers are asked at once, and one that never finishes is left", 5 < took < 8 and got == [("LM Studio", "http://127.0.0.1:1234/v1", ["m"])], (took, got))
-configure.models = lambda at: time.sleep(.5) or []; t = time.monotonic(); got = configure.servers()
-check("  four that take their time: as long as one, in the usual order", time.monotonic() - t < 1.5 and [n for n, *_ in got] == [n for n, _ in configure.SERVERS], got)
-configure.models, configure.card, sys.modules["accounts"] = lambda at: time.sleep(.3) or (["m"] if ":1234/" in at else None), lambda: 24, slow
+configure.models = lambda at, **k: time.sleep(.5) or []; t = time.monotonic(); got = configure.servers()
+check("  all of them take their time: as long as one, in the usual order", time.monotonic() - t < 1.5 and [n for n, *_ in got] == [n for n, _ in configure.SERVERS], got)
+configure.models, configure.card, sys.modules["accounts"] = lambda at, **k: time.sleep(.3) or (["m"] if ":1234/" in at else None), lambda: 24, slow
 t = time.monotonic(); got = configure.look(wait=1.5); took = time.monotonic() - t
 check("everything at once, and what hangs is given up", took < 2.5 and got == dict(claude="in", chatgpt="unknown", card=24, keys=["MISTRAL_API_KEY"], servers=[("LM Studio", ["m"])]), (took, got))
 check("  of a key only the name", "not-a-real-one" not in repr(got), got)
 was = parts.looked_up; parts.looked_up = lambda name="": "v" if name == "GOOGLE_API_KEY" else ""; got = configure.look(wait=1.5); parts.looked_up = was; os.environ.pop("GOOGLE_API_KEY")
 check("  one that Windows has and this window does not know yet counts, by any name of the service", got["keys"] == ["MISTRAL_API_KEY", "GOOGLE_API_KEY"], got)
 configure.card, configure.others = lambda: 0, lambda: [("AMD Radeon", 16)]; got = configure.look(wait=1.5); check("  without a card of NVIDIA's it looks for others", got.get("other") == ("AMD Radeon", 16), got)
-def broken(*a): raise RuntimeError("odd PC")
+def broken(*a, **k): raise RuntimeError("odd PC")
 configure.models = configure.card = configure.others = broken; sys.modules["accounts"] = types.SimpleNamespace(program=broken)
 got = configure.look(wait=1.5)
 check("everything fails: the setup goes on without it", got == dict(keys=["MISTRAL_API_KEY"], servers=[]), got)

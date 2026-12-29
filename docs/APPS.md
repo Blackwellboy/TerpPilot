@@ -10,7 +10,7 @@ Say what you want done, not where to click. TerpPilot reads the window in front,
 
 ## What makes it feel quick
 
-- **It starts before you finish.** While you talk, it reads the window and plans. Nothing is pressed until you are done.
+- **It starts before you finish.** While you talk, it reads the window and plans. With ChatGPT's live voice, the first parts of a longer request are done while you say the rest, if they only open an app or a site, go to a tab or scroll. Everything else waits until you are done.
 - **It does the first step while the next one is being written.** A long text appears in the box as it is being written.
 - **Short commands skip the AI.** "Next tab" or "open my notifications" is matched against what is on your screen. Exactly one match, and it is pressed. Two buttons with the same name, and the brain decides, or asks you, unless your words say which one, such as the second, or the one next to a name.
 - **Your mouse stays yours.** It works through the window itself, in the background. Go on reading, scrolling or typing in another one. Some programs hear a key or a click only while they are in front. Those come up for a moment, and then your window and your mouse are back where they were. It drags with your real mouse only after you say so.

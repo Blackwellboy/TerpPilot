@@ -106,7 +106,7 @@ exit $LASTEXITCODE
     check("the app started an update while it was closing", code == 1 and "keep the .update folder" in said and (update / "spare.json").is_file(), said)
     copy = body + """
 $ErrorActionPreference = 'Stop'
-$mark = Join-Path $env:TARGET '.venv/ready'
+$mark, $files = (Join-Path $env:TARGET '.venv/ready'), (Join-Path $env:TARGET '.venv/files')
 $it = @{version='2.0'}
 function Get-Names {
     if ($env:LATE) { Set-Content -LiteralPath (Join-Path $to '.update/spare.json') 'late' }

@@ -180,11 +180,11 @@ Outside that folder it writes what you asked for, such as screenshots, clips, le
 
 A few things of its own are outside that folder too. "Delete everything" leaves them:
 
-- **For background agents,** if your setup has them: a copy of Python, and of Node.js if you have it, in `TerpPilot/.tools` in your user folder. `remove.cmd` leaves it, so delete it yourself.
-- **For notifications,** once you set a timer or schedule something: the name and icon of TerpPilot in the registry, under `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\OnlyTerp.TerpPilot`. `remove.cmd` leaves that as well.
+- **For background agents,** if your setup has them: a copy of Python, and of Node.js if you have it, in `TerpPilot/.tools` in your user folder. `remove.cmd` asks whether to delete it.
+- **For notifications,** once you set a timer or schedule something: the name and icon of TerpPilot in the registry, under `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\OnlyTerp.TerpPilot`. `remove.cmd` takes it out, unless it belongs to another copy of TerpPilot.
 - **For Claude Code,** if you switched on "Answer Claude Code here": one entry in Claude Code's own `settings.json`. Switching it off takes it out.
 - **For Counter-Strike or Dota,** if you connected it: a small file in the game's folder, with the same key as `games.key`. "Disconnect Counter-Strike" or "Disconnect Dota" takes it out.
-- **Speech recognition models and Cua Driver,** which the setup downloaded. `remove.cmd` asks about both, but leaves the speech models for languages other than English. Those are in `.cache\huggingface\hub` in your user folder.
+- **Speech recognition models and Cua Driver,** which the setup downloaded. `remove.cmd` asks about both. The speech models, also those for other languages than English, are in `.cache\huggingface\hub` in your user folder.
 
 What Claude is told at the start of a conversation is too long for a command line once you add something. Then it waits in a file in your temp folder, `terppilot-told-*.txt`, for the second or two until Claude has read it.
 

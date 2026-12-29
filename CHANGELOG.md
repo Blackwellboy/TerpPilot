@@ -6,6 +6,16 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 
 ### Fixed
 
+- Try this: "Write that down and save it." If the program says that the file is busy, it is saved once more, but only by itself where that cannot save anything twice. Otherwise you are asked first. If the file is read-only, the disk is full or you may not write there, you hear that it was not saved and why, and what you wrote stays in the window.
+- If your document changes while a Retry question waits, it is not saved again using the earlier answer. Try this: "Save it", then edit the document before answering Retry.
+- Setup with a model on your PC no longer gives up after five minutes while the model is still reading its first question. The two test answers together may now take up to twelve minutes.
+- Try this: `.\install.cmd -Brain local`. Your own model server may want a key now, such as Basalt, or llama.cpp and vLLM with `--api-key`. Setup finds it and asks for the name of the Windows variable that holds the key. TerpPilot never keeps the key itself, and your model still counts as your own.
+- Setup with your own model says in one sentence what to do when no server runs, when it has no model, when it wants a key or another one, and when it gives the model too little room.
+- If Ollama has no model yet, setup shows up to three measured models that fit your card, with their sizes. It downloads one only after you choose it.
+- A model that you set up as your own but that lies on the internet is no longer called "another PC of yours" where TerpPilot says what leaves your PC.
+- An update that was cut off by a file in use can no longer leave files of two versions behind unnoticed. `update.cmd` and `install.cmd` find them and put them right.
+- Setup installs Python without asking for an administrator, works from the 32-bit PowerShell window, and no longer blames the internet when Microsoft's Visual C++ runtime is missing.
+- Removing TerpPilot also takes Cua Driver's folder off your path.
 - In Excel, Undo restores the previous column widths after AutoFit. If a width has changed again, Undo leaves it alone.
 - Try this: "Read the Tax column." A short heading like Tax can now be found even when the columns move.
 - Ask for a line chart with just one reading. Its marker and label appear without a broken line.
@@ -17,9 +27,11 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 - Try this: "Search for work and play." The whole phrase is searched for and the player stays as it was.
 - Try this: "Add another fourteen eggs to my shopping list." The full quantity stays together.
 - Say "Pause all timers for pasta." The rice timer keeps running.
+- Try this: "Set a soup timer for ten minutes for pasta." The quick command no longer chooses one name and ignores the other.
 - On Wednesday, ask "What is on this Wednesday?" You get today, just as you do for "this Wednesday".
 - Select "2023-02-29" and say "Read this aloud." The reader no longer announces a leap day in a year without one.
 - On Sunday ask "Am I free on Monday of the coming week?" The calendar shortcut no longer treats it as a request for the entire week.
+- Try this: "Add vitamin D and a lemon to my shopping list." You get two entries.
 - Select "Extend it by 1/2 day" and say "Read this aloud." You hear one half day.
 - Select "Compare 2.1/2 and 1/2." and say "Read this aloud." Only the second fraction is read as one half.
 - Select "Width: <5 mm. Height: >5 mm." and say "Read this aloud." You hear less than and more than.
@@ -32,11 +44,14 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 - Try this: "Which is cheapest?" A price written as $1 299.99 with a narrow space is no longer read as one dollar.
 - Try this: "Sort by price, lowest first." The check uses the price of the pack even beside a price per tablet or per 50 grams.
 - Select "Buy a $5 t-shirt." and say "Read this aloud." The price is five dollars.
+- Try this: "Am I free after one day?" TerpPilot no longer answers for today after one in the afternoon.
 - Select a subtraction that starts with a negative percentage and say "Read this aloud." You hear the minus before each negative number and the subtraction between them.
 - Try this: "Read this article." Closing quotes and brackets stay with the sentence they finish.
 - When asked "Napkins, I heard one four or six. Which number is it?", say "the first one" for fourteen or "the second one" for six.
+- With only a ten-minute pasta timer running, say "Cancel the 10 minute timer for rice." The shortcut leaves pasta running.
 - Try this: "Show me four stars and up." An exact four-star filter no longer counts as four and up.
 - If a tick box stops reporting its state after a change, TerpPilot says it could not confirm the change.
+- With "10,500 reviews" and no star rating on a result, ask "Which is rated highest?" The number of reviews no longer makes that item a ten out of ten.
 - Try this: "Clear all filters." A colour and a brand both called Blue can now be cleared together.
 - Try this: "Choose option zero." In a numbered list starting at one, the last option is no longer chosen.
 - With "4.5 out of 5" above the price on a results card, ask "Which is rated highest?" The rating is still counted.
@@ -44,9 +59,18 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 - Select the first paragraph in Word and say "Add a paragraph here." The new paragraph follows the one you selected.
 - Try this: "Go to section 1.2." A heading numbered 1.1.2 no longer wins just because it appears first.
 - Try this: "What is under the mouse?" A tick box with no readable state is described by name without guessing whether it is ticked.
+- Try this: "Am I free in half weeks?" TerpPilot no longer looks up the day fifty weeks from now.
 - Try this on a range with different styles: "Make these cells bold." If it cannot save the old formatting for Undo, it leaves the cells alone.
 - Try this: "Sort by date." A row called Totals, or Total with spaces around it, stays at the bottom.
 - Try this: "Count the Price column." If the table ends at the heading, it tells you there are no rows to count.
+- Setup with a model on your PC no longer gives up after five minutes while the model is still reading its first question. The two test answers together may now take up to twelve minutes.
+- Try this: `.\install.cmd -Brain local`. Your own model server may want a key now, such as Basalt, or llama.cpp and vLLM with `--api-key`. Setup finds it and asks for the name of the Windows variable that holds the key. TerpPilot never keeps the key itself, and your model still counts as your own.
+- Setup with your own model says in one sentence what to do when no server runs, when it has no model, when it wants a key or another one, and when it gives the model too little room.
+- If Ollama has no model yet, setup shows up to three measured models that fit your card, with their sizes. It downloads one only after you choose it.
+- A model that you set up as your own but that lies on the internet is no longer called "another PC of yours" where TerpPilot says what leaves your PC.
+- An update that was cut off by a file in use can no longer leave files of two versions behind unnoticed. `update.cmd` and `install.cmd` find them and put them right.
+- Setup installs Python without asking for an administrator, works from the 32-bit PowerShell window, and no longer blames the internet when Microsoft's Visual C++ runtime is missing.
+- Removing TerpPilot also takes Cua Driver's folder off your path.
 
 ### Known gaps
 

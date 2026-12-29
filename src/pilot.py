@@ -2503,6 +2503,10 @@ class TerpPilot:
             self.anew, step, row = {**self.anew, step["id"]: new}, dict(step, id=new), window.rows[new]
         if page and do == "key" and re.fullmatch(r"(?i)enter|return", step["keys"]) and (offers := window.picking()):
             raise Stop("a list is open over the box, and enter would pick " + json.dumps((next((r for r in offers if r["selected"]), offers[0]))["label"][:80], ensure_ascii=False) + " from it instead of sending. Click the entry that is meant, or press escape, and then press enter")
+        if keeps and self.pressed and (known := next((s for s in self.saves.values() if s.retried and s.press is self.pressed), None)):
+            self.kept = known                   # refused at first, pressed once more, and saved by now. The brain wrote this press before it could know, and a third one could save it twice
+            self.emit("repair", why=f"{self.pressed.name!r} is saved already, so it was not pressed again")
+            return None
         if self.pressed and self.pressed.again(step, row if do == "click" else None, window):
             raise Stop(f"{self.pressed.name!r} was pressed already and nobody knows whether that worked, so it was not pressed a second time. Look for the result, try another way, "
                        "or ask him whether to press it again")
@@ -2968,6 +2972,72 @@ class TerpPilot:
             self.kept = was
         if self.kept:
             self.kept.look(self.check)
+
+    def once_more(self, goal, meant=None):
+        """The program refused to save, see Save.refused. If its file was only busy, the same is pressed once more, never twice: by itself where that can do no harm, else after his yes.
+        Gives how the request ends, or nothing to go on."""
+        save = self.kept
+        kind = save and save.refused()
+        if not kind or kind != "busy" and saves.ELSE.search(goal):
+            return None
+        window, step, learned, sent, name = save.window, save.press.step, len(self.trail), [], save.name
+        retry = save.state == "asks"
+        if save.box:
+            with contextlib.suppress(Stop):     # its message came up after the last reading
+                window.read()
+        at = save.button(retry) if save.box else None
+        if self.guest or kind != "busy" or save.box and at is None:
+            ending = save.ends(kind, self.guest)
+            self.open = ending[0] == "ask"
+            return ending
+        again = name if not retry else window.rows[at]["label"]
+        quiet = save.harmless(self.check)
+        asks = {} if quiet else dict(careful=f"Press {again}{' once more' * (tongue.code == 'en' and not retry)}: {save.why}")
+
+        def same():
+            window.read()
+            if not save.still(retry):
+                raise CountChanged("the window changed")
+
+        def recheck(step):                      # the last moment before the press: he may have taken a while to answer
+            same()
+            sent.append(True)
+            return window.rows.get(step.get("id"))
+        save.press.open = False                 # it is known what came of it: nothing
+        self.open = False
+        try:
+            if retry:
+                step = dict(do="click", id=at)
+            elif save.box:
+                self.act(dict(do="click", id=at), window)
+            same()
+            self.act({**step, **asks}, window, None if retry else meant, before_press=recheck)
+        except PermissionError as e:
+            left = f"Nobody answered, so I did not press {again}{' again' * (not retry)}." if isinstance(e, Unheard) else f"Okay, I did not press {again}{' again' * (not retry)}."
+            return "declined", f"{saves.known(left) or tongue.say('Okay, I left it as it was.')} {save.unkept()}"
+        except Stop:
+            if sent:
+                return "unproven", tongue.say(f"I pressed {name}, and nothing shows whether it worked.")
+            return "unproven", " ".join(filter(None, (save.unkept(), saves.known(f"The window changed, so I did not press {name} again."))))
+        finally:
+            del self.trail[learned:]            # what is learned from this is one press, not two
+        now = self.kept
+        if not now or now is save:
+            return "unproven", tongue.say(f"I pressed {name}, and nothing shows whether it worked.")
+        now.same(save)
+        now.twice, kind = quiet, now.refused()
+        if now.state == "yes" or now.state == "asks" and not kind:
+            now.retried = now.state == "yes"
+            return None
+        if kind and (kind != "busy" or now.state == "asks"):
+            ending = now.ends(kind)
+            self.open = ending[0] == "ask"
+            return ending
+        return "unproven", " ".join(filter(None, (now.say(), saves.known("I tried it twice."))))
+
+    def twice(self):
+        """For him, after a done: that one saving took a second press he was not asked about."""
+        return " " + said if any(s.twice and s.state == "yes" for s in self.saves.values()) and (said := saves.known(saves.TWICE)) else ""
 
     def unsaved(self, shows=()):
         """What was to be saved, and nobody can say that it is. shows: the checks of the brain that hold, which may show it in their own way."""
@@ -4241,6 +4311,8 @@ class TerpPilot:
             self.reminder_question = self.open and reminder
             if (status == "done" or status == "answer" and saves.KEPT.search(say)) and (kept := self.unsaved(extra.get("proof"))):
                 status, say = "unproven", kept.say()        # whatever the brain says: "saved" needs something that shows it
+            if status == "done":
+                say = (say or "") + self.twice()
             if status == "done" and not self.guest and (press := self.pressed) and press.unconfirmed(self.window):
                 status, say = "unproven", f"I {press.did} {press.name}, and nothing shows whether it worked."       # ten seconds up is no receipt
             if status in ("done", "answer", "unverified") and (gap := batch_gap()):
@@ -4990,6 +5062,9 @@ class TerpPilot:
                             game.start, game.launching = False, True
                             ending = dict(do="look")    # drain every action planned on the old board
                         self.touched[row.get("label")] = row.get("role")
+                        if refused := self.once_more(goal, meant):
+                            self.drop()
+                            return finish(*refused)
                         if self.kept and (self.kept.state == "no" or self.kept.mixed):
                             self.kept.told, failed = True, True
                             trouble = f"after {self.kept.name!r} was pressed this came up: {json.dumps(self.kept.why, ensure_ascii=False)}{self.form.before_that()}"
@@ -5997,6 +6072,8 @@ class TerpPilot:
                 undo.after(self, step, page, known)
             if hit.kind in ("app", "go", "tab", "far tab"):
                 undo.went(self, desktop, was_at)
+            if refused := self.once_more(goal):
+                return end(*refused, quick=False)
         except Halt:
             return end("stopped", self.report, **(dict(report=True) if self.report else {}))        # rows can have gone in before he said stop
         except AppChanged as e:
@@ -6020,7 +6097,7 @@ class TerpPilot:
         if self.kept and self.kept.state != "yes":
             return end("unproven", self.kept.say(), quick=False)
         if self.kept:
-            return end("done", f"Done: {hit.name[:60]}.", quick=True, proof=[self.kept.how])
+            return end("done", f"Done: {hit.name[:60]}.{self.twice()}", quick=True, proof=[self.kept.how])
         if web and getattr(page, "asks", "") and not proof.bad(page.asks):
             return end("done", f"I pressed {hit.name[:60]}, and now it asks: {page.asks[:200]}", quick=False)
         no = self.pressed.complaint(page, "few") if hit.kind == "click" and self.pressed else ""
@@ -6130,6 +6207,8 @@ class TerpPilot:
                 trying = ""
                 self.form.after(step)
                 self.first = self.first or round(1000 * (time.perf_counter() - self.began - self.waited))
+                if refused := self.once_more(self.goal):
+                    return end(*refused, quick=False)
                 if self.kept and n + 1 < len(path) and self.kept.state in ("open", "no"):
                     ran[-1] += f" ({self.kept.say()})"
                     break                       # the rest is for the brain, which hears that
@@ -6159,7 +6238,7 @@ class TerpPilot:
                 ran.append(f"{trying} (this one did not go: {str(e)[:160]})")
         if well:
             self.recollect("went", way, True)
-            return end("done", f"Done: {ran[-1][:60]}.", quick=True, proof=["seen"])
+            return end("done", f"Done: {ran[-1][:60]}.{self.twice()}", quick=True, proof=["seen"])
         if ran:
             if not doubt:
                 self.recollect("went", way, False)

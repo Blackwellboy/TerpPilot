@@ -4,8 +4,9 @@ models, which go where their own makers put them. Running it again repairs or ch
 
   install.cmd                                            asks what you want
   install.cmd -Brain claude -Voice chatgpt -Yes          your Claude and ChatGPT plans, no questions
-  install.cmd -Brain local -Voice local -Yes             nothing leaves this PC. Finds Ollama, LM Studio, llama.cpp or vLLM by itself
+  install.cmd -Brain local -Voice local -Yes             nothing leaves this PC. Finds Ollama, LM Studio, llama.cpp, Basalt or vLLM by itself
   install.cmd -Brain local -Model qwen3.6:35b -Address http://127.0.0.1:11434/v1 -Voice local -Yes
+  install.cmd -Brain local -Key LLAMA_API_KEY -Voice local -Yes       your own server that wants a key: the NAME of the Windows variable that holds it, never the key
   install.cmd -Brain api -Address https://openrouter.ai/api/v1 -Key OPENROUTER_API_KEY -Model vendor/model -Voice local -Yes
 
   -Yes        no questions; also installs the missing programs below. Never accepts anything for you beyond that
@@ -21,6 +22,11 @@ param(
     [switch]$Yes, [switch]$Shortcut, [switch]$Keep
 )
 $ErrorActionPreference = 'Continue'
+if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {        # "Windows PowerShell (x86)" from the Start menu: it does not see the 64-bit programs of this PC, such as the Visual C++ runtime and nvidia-smi
+    $given = @(foreach ($p in $PSBoundParameters.GetEnumerator()) { if ($p.Value -isnot [switch]) { "-$($p.Key)"; $p.Value } elseif ($p.Value) { "-$($p.Key)" } })
+    & "$env:SystemRoot\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath @given
+    exit $LASTEXITCODE
+}
 $ProgressPreference = 'SilentlyContinue'        # its progress bar makes a download many times slower
 $Root = Split-Path -Parent $PSScriptRoot
 $Venv = Join-Path $Root '.venv'
@@ -251,7 +257,8 @@ function Get-Python {       # one question for both ways. For this user only, so
     $easy = [bool](Get-Command winget -ErrorAction SilentlyContinue)
     if (-not (Ask-Yes "Python 3.11 is missing. Install it for you alone, $(if ($easy) { 'with winget, or if that fails ' })from python.org (about 25 MB)?")) { return }
     if ($easy) {
-        winget install -e --id Python.Python.3.11 --source winget --scope user --architecture x64 --accept-source-agreements --accept-package-agreements | Out-Host
+        # without the py launcher: that one goes in for everybody on this PC, so Windows would ask for an administrator
+        winget install -e --id Python.Python.3.11 --source winget --scope user --architecture x64 --custom Include_launcher=0 --accept-source-agreements --accept-package-agreements | Out-Host
         $code = $LASTEXITCODE
         Update-Path
         $exe = Find-Python
@@ -275,6 +282,7 @@ function Start-Python($file) {          # from python.org, and only if its maker
         Note 'Signed by the Python Software Foundation. Its installer shows how far it is'
         try {           # nothing for other programs: no py launcher, which would want an administrator, no .py files opened with it, no icons
             $done = Start-Process $file "/passive InstallAllUsers=0 Include_launcher=0 AssociateFiles=0 Shortcuts=0 PrependPath=0 Include_test=0 Include_doc=0 TargetDir=`"$env:LOCALAPPDATA\Programs\Python\Python311`"" -Wait -PassThru -ErrorAction Stop
+            if ($done.ExitCode -eq 1625) { Stop-Here 'A rule on this PC does not allow Python to be installed without an administrator. Windows Server has it from the start, and some companies set it. Ask whoever manages this PC for Python 3.11 (64-bit), then run this again.' }
             if ($done.ExitCode -notin 0, 3010) { Warn "Python's installer did not finish. Its number for the reason: $($done.ExitCode)" }
         }
         catch {
@@ -341,12 +349,31 @@ if (([Security.Principal.WindowsPrincipal]$me).IsInRole([Security.Principal.Wind
     $whose = if ($desk) { (Invoke-CimMethod -InputObject $desk -MethodName GetOwner -ErrorAction SilentlyContinue).User }
     if ($whose -and $whose -ne $me.Name.Split('\')[-1]) { Stop-Here "This window runs as $($me.Name), but $whose is signed in to Windows and would not find it. Run install.cmd without 'as administrator': it does not need that." }
 }
+# Up to 0.4.22 an update that could not write one file left those before it new and the rest old. VERSION came last and still names the old one, CHANGELOG.md came early.
+# Setup only brings the parts around the files, so it must not call such a copy ready
+function Get-Mixed {
+    if (Test-Path -LiteralPath (Join-Path $Root '.git')) { return }           # git knows better, and somebody who works on it may be between two versions
+    $first = { param($name, $what) foreach ($line in Get-Content -LiteralPath (Join-Path $Root $name) -ErrorAction SilentlyContinue) { if ($line -match $what) { return $Matches[1] } } }
+    $has, $news = (& $first 'VERSION' '^\s*(\d+(?:\.\d+)+)\s*$'), (& $first 'CHANGELOG.md' '^## (\d+(?:\.\d+)+)\s*$')
+    if ($has -and $news -and $has -ne $news) { return "Some files here are of TerpPilot $has and some are of $news. An update broke off." }
+    if (Test-Path -LiteralPath (Join-Path $Root '.update\half')) { return 'Some files here are of one version of TerpPilot and some of another. An update broke off.' }
+}
 $busy = @(Get-Process python, pythonw -ErrorAction SilentlyContinue | Where-Object { "$($_.Path)".StartsWith("$Venv\", 'OrdinalIgnoreCase') })
 if ($busy) {
     $does = @(Get-CimInstance Win32_Process -Filter "Name like 'python%'" | Where-Object { $busy.Id -contains $_.ProcessId -and $_.CommandLine -notmatch 'terppilot\.py' })
     if ($does.CommandLine -match ' -m (pip|venv) |src\\(configure|doctor|accounts)\.py') { Stop-Here 'Setup is running in another window already. Let it finish there, or close that window and run this again.' }
     if ($does) { Stop-Here 'TerpPilot is running. Right-click its icon next to the clock, choose Quit, then run this again.' }
     Stop-Here 'Another app, such as Claude or Codex, is using TerpPilot at the moment. Close that app, then run this again.'
+}
+if ($mixed = Get-Mixed) {
+    Warn $mixed
+    $how = 'Close what uses this folder and run update.cmd in it. That brings all files of one version and keeps your settings.'
+    if ($env:TERPPILOT_MENDING -or -not (Ask-Yes 'Finish that update now? It needs the internet and keeps your settings')) { Stop-Here $how }
+    $env:TERPPILOT_MENDING = '1'            # if that does not help, it does not begin again
+    if ($env:TERPPILOT_STARTS -or $Yes) { $env:TERPPILOT_INSTALL = '-Yes' }           # start.cmd starts it itself after this, and -Yes does not start it at all
+    $env:TERPPILOT_STARTS = $null
+    powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'get.ps1')
+    exit $LASTEXITCODE
 }
 if (@($env:OneDrive, $env:OneDriveCommercial, $env:OneDriveConsumer | Where-Object { $_ -and $Root.StartsWith("$_\", 'OrdinalIgnoreCase') })) { Warn "OneDrive copies everything in this folder to the cloud, and thousands of files are coming. $User\TerpPilot is a better place for it." }
 $drives = @($Root, $User | ForEach-Object { [IO.Path]::GetPathRoot($_) } | Where-Object { $_ -notlike '\\*' } | Select-Object -Unique)          # speech models go into the user folder

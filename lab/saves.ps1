@@ -45,6 +45,9 @@ public class SavePad : Form {
       case "readonly": Box("The file is read-only. Nothing was saved."); break;
       case "full": File.WriteAllText(file, ""); Later(300, () => Box("There is not enough space on the disk.")); break;
       case "line": status.Text = "Not saved: the book is locked."; break;
+      case "busyline": case "formbusy": if (presses == 1) status.Text = "NOT saved, the file is busy, press Save again"; else { Write(); status.Text = "Saved"; } break;
+      case "busybox": if (presses == 1) Box("This file is in use by another program."); else Write(); break;
+      case "real": try { Write(); } catch (Exception e) { Box(e.Message); } break;      // what Windows itself says about this file
       case "conflict": status.Text = "Somebody changed this file in another window. Reload it first."; break;
       case "early": dirty = false; Named(); Later(1000, () => { dirty = true; Named(); Box("The file could not be written."); }); break;
       case "starlie": dirty = false; Named(); break;

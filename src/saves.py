@@ -7,6 +7,7 @@ import contextlib
 import copy
 import os
 import re
+import shutil
 import time
 from collections import Counter
 
@@ -38,6 +39,24 @@ OFF = re.compile(r"\W*(?:un-?save|remove|undo|entfernen|retirer|quitar|remover|r
 NOW = "It is saved now."
 BOXES = ("Edit", "ComboBox", "Document")
 FILE = re.compile(r"\b(?:files?|attach\w*|upload\w*|browse|datei\w*|hochladen|durchsuchen|fichiers?|parcourir|archivos?|ficheiros?|arquivos?|bestand\w*|pliku?|fil(?:er)?)\b|файл|ファイル|文件|파일|[^\s.]\.[a-z][a-z0-9]{1,4}\W*$", re.I)         # the button that a page has for choosing one, and it says which one was chosen
+# Why a program did not save it, in its own words or in those of Windows. The first that fits counts: a busy file is the only one where the same press can go through a moment later.
+REFUSED = {kind: re.compile(rule, re.I) for kind, rule in dict(
+    exists=r"\balready exists\b|\bexistiert bereits\b|\bist bereits vorhanden\b|\bexiste déjà|\bya existe\b|\bjá existe\b|\besiste già",
+    full=r"\b(?:disk|drive|volume|storage) (?:is |was )?(?:almost )?full\b|\bnot enough (?:\w+ ){0,2}(?:space|storage)\b|\b(?:no|insufficient|out of) (?:\w+ ){0,2}(?:space|storage)\b|\bdatenträger (?:ist )?voll\b|\b(?:nicht genügend|zu wenig) speicher|"
+         r"\bdisque (?:est )?plein\b|\bespace insuffisant|\bdisco (?:está )?(?:lleno|cheio|pieno)\b|\bespacio insuficiente|\bespaço insuficiente|\bspazio insufficiente",
+    readonly=r"\bread-?only\b|\bwrite[- ]protected\b|\bschreibgeschützt|\blecture seule\b|\bsolo lectura\b|\b(?:só|somente) (?:de )?leitura\b|\bsola lettura\b",
+    denied=r"\baccess (?:to .{0,80}?)?(?:is |was )?denied\b|\bpermission denied\b|\b(?:don['’]?t|do not|does not|doesn['’]?t) have (?:\w+ ){0,3}(?:permissions?|access|rights)\b|\bneed (?:\w+ ){0,2}permission\b|\bnot (?:allowed|authori[sz]ed|permitted) to\b|"
+           r"\bzugriff verweigert|\bkeine berechtigung|\baccès refusé|\bacceso denegado|\bacesso negado|\baccesso negato",
+    busy=r"\bbeing used by\b|\bin use\b|\b(?:is|was) (?:\w+ )?(?:busy|locked)\b|\blocked (?:by|for)\b|\bopen(?:ed)? (?:in|by) (?:another|a different)\b|\bsharing violation\b|\bwird (?:.{1,40} )?(?:verwendet|benutzt)\b|\bin benutzung\b|"
+         r"\ben cours d['’]utilisation|\butilisée? par\b|\ben uso\b|\bem uso\b|\bin uso\b|\bsiendo utilizado|\bsendo usado").items()}
+A_FILE = re.compile(r"\b(?:files?|documents?|workbooks?|spreadsheets?|presentations?|datei|dokument|arbeitsmappe|fichier|archivo|documento|ficheiro|arquivo)\b|[^\s.]\.[a-z][a-z0-9]{1,4}(?!\w)", re.I)         # "The room is in use" is about something else
+NAMED = re.compile(r"\"[^\"]*\"|[“„«][^”“»]*[”“»]|‘[^’]*’(?!\w)|(?<!\w)'[^']*'(?!\w)|\b[a-z]:\\.{0,250}?\.[a-z]\w{0,4}(?!\w)|\b[a-z]:\\\S*|\S+\.[a-z]\w{1,4}(?!\w)", re.I)          # what a file is called says nothing about it: "disk full.txt"
+RETRY = re.compile(r"\W*(?:retry|try again|wiederholen|erneut versuchen|réessayer|reintentar|tentar novamente|repetir|riprova)\W*", re.I)
+ELSE = re.compile(r"\b(?:if|otherwise|or else|unless|in case|wenn|falls|sonst|sinon)\b", re.I)           # he said himself what is to happen then
+OTHERWISE = dict(readonly="Should I save it under another name?", exists="Which name should I use?", full="Where should I save it instead?", denied="Where should I save it instead?")
+FORM = {"Button", "Edit", "ComboBox", "Document", "CheckBox", "RadioButton", "Spinner", "ListItem", "DataItem", "TreeItem", "TabItem"}
+TWICE = "The file was busy at first, so I pressed Save twice."
+FREE = 2.0              # how long somebody else may take to let go of a file: a virus scanner, or a program that copies it into the cloud
 WAIT, SLOW, SURE = 2.3, 12.0, 1.5       # for a sign when nothing moves; while it says that it is saving; how long a page has to stand by a "Saved" that came sooner than any server answers
 
 
@@ -52,6 +71,18 @@ def leaves(name):
     return bool(LEAVE.match(name) or NAME.search(name) and OTHER.search(name) and not names(name))
 
 
+def refusal(text):
+    """Why a program did not save: busy, readonly, full, denied or exists. Nothing when it is something else, such as a red field or a newer text of somebody else."""
+    bare = NAMED.sub(" ", str(text or ""))
+    kind = next((k for k, rule in REFUSED.items() if rule.search(bare)), "")
+    return "" if kind in ("busy", "exists") and not A_FILE.search(str(text)) else kind
+
+
+def known(line):
+    """A sentence of the program in his language, or nothing: half a sentence of English in another language helps nobody."""
+    return said if (said := tongue.say(line)) != line or tongue.code == "en" else ""
+
+
 def about(step, window, meant=None, last=None, asks=lambda name, window: ""):
     """What this step presses to save, or nothing. meant: role and name of its control as the brain saw it. last: the box that was filled in last. asks: what a message box with that button says."""
     do, page, rows = step["do"], hasattr(window, "tap"), window.rows
@@ -62,6 +93,8 @@ def about(step, window, meant=None, last=None, asks=lambda name, window: ""):
         role, label = meant or (row.get("role"), row.get("label"))
         if role not in ("Button", "SplitButton", "MenuItem", "Hyperlink") or role == "Hyperlink" and str(row.get("value") or "").startswith("http") or row.get("selected") is not None:
             return ""                           # one that stays pressed is a bookmark
+        if RETRY.fullmatch(label or ""):        # it tries the same saving again
+            return label if refusal(asks(label, window)) else ""
         return names(label) or (label if effects.vague(label or "") == "yes" and re.search(rf"(?:{NAME.pattern})[^.!]*\?", asks(label, window), re.I) else "")
     if do == "menu":
         path = [step["path"]] if isinstance(step.get("path"), str) else step.get("path") or [""]
@@ -108,6 +141,22 @@ def stamp(path):
         return s.st_mtime_ns, s.st_size
     except OSError:
         return None
+
+
+def barred(file, text=""):
+    """Why nobody can write this text into this file right now, in words that refusal() knows, or nothing. Windows is asked for the right to write, and nothing is written."""
+    c, w = native.c, native.w
+    try:
+        there = os.stat(file)
+        if there.st_file_attributes & 1:
+            return "the file is read-only"
+        h = c.WINFUNCTYPE(w.HANDLE, w.LPCWSTR, w.DWORD, w.DWORD, c.c_void_p, w.DWORD, w.DWORD, w.HANDLE, use_last_error=True)(("CreateFileW", native.k))(file, 0x40000000, 7, None, 3, 0, None)       # to write, whatever others do with it, and only if it is there
+        if h == w.HANDLE(-1).value:
+            return {5: "access to the file is denied", 32: "the file is in use by another program", 33: "the file is in use by another program"}.get(c.get_last_error(), "")
+        native.k.CloseHandle(w.HANDLE(h))
+        return "the disk is full" if shutil.disk_usage(os.path.dirname(file)).free < len(text or "") - there.st_size else ""
+    except OSError:                             # it is gone, or its disk is
+        return ""
 
 
 def written(hwnd):
@@ -182,7 +231,7 @@ class Save:
         self.other = file if self.hwnd != self.top and any(r["role"] in BOXES for r in window.rows.values()) else None      # "Save as" asks for a name: the file in the title is the old one then, and it stays as it is
         self.file = None if self.other else file
         self.was, self.text = self.file and stamp(self.file), None if self.page else written(self.top)
-        self.boxes = set(boxes(self.hwnd, self.top))
+        self.boxes, self.box, self.twice, self.retried, self.renames = set(boxes(self.hwnd, self.top)), None, False, False, False       # renames: it asked for another name instead of saving; box: the one that came up, what it says and its buttons; twice: was it pressed once more without a question; retried: once more in any way, and that worked
         self.since, self.began = time.time(), time.perf_counter()        # right before the press
 
     def __del__(self):
@@ -207,11 +256,15 @@ class Save:
             if BUSY.fullmatch(said or ""):
                 self.working = True
                 continue
+            self.box = h, said, buttons
             if native.says(h) and said and len(buttons) < 2:
-                if proof.bad(said) or NO.search(said) or OPEN.search(said):
+                if proof.bad(said) or NO.search(said) or OPEN.search(said) or refusal(said) and not KEPT.search(said):
                     return self.set("no", said)
                 if KEPT.search(said):
                     return self.set("yes", how=said)
+            if self.file and stamp(self.file) == self.was and not native.says(h) and (NAME.search(native.title(h)) or OTHER.search(native.title(h))) and (why := barred(self.file, self.text)):
+                self.renames = True             # Windows' own Notepad says nothing else when it may not write: it comes with "Save as"
+                return self.set("no", why)
             return self.set("asks", said or native.title(h))
         return False
 
@@ -319,7 +372,7 @@ class Save:
                             return self.set("asks", no)
                         return self.set("no", no)
                     new = self.press.new(self.window).values()
-                    if no := next((t for t in new if len(t) < 240 and (NO.search(t) or OPEN.search(ALL.sub("", t)) and proof.bad(t))), None):
+                    if no := next((t for t in new if len(t) < 240 and (NO.search(t) or OPEN.search(ALL.sub("", t)) and proof.bad(t) or not self.page and refusal(t) and not KEPT.search(t))), None):
                         return self.set("no", no)
                     busy = any(BUSY.fullmatch(t) for t in proof.said(self.window)) or any(proof.BUSY.fullmatch(t) for t in new) or self.page and self.coming()
                     how = "" if busy else self.signs(self.window)
@@ -413,6 +466,74 @@ class Save:
             except Gone:
                 return ""
         return ""
+
+    # ---- the program refused ----------------------------------------------------------
+    def refused(self):
+        """What kept the program from saving, see refusal(). "Replace it?" is a question of its own, and a page is left to the brain."""
+        kind = "" if self.page or self.mixed or not (self.state == "no" or self.state == "asks" and self.box) else refusal(self.why)
+        return "" if self.state == "asks" and kind == "exists" else kind
+
+    def whole(self):
+        """Is all of his text still in the window, as it was right before the press?"""
+        return self.text is not None and written(self.top) == self.text
+
+    def harmless(self, check):
+        """Can the same press not do any harm? Only where it writes the same text into the same file, nothing has been written yet, and whoever held the file has let go of it. Waits a moment for that."""
+        end = time.perf_counter() + FREE
+        while self.file and self.was and stamp(self.file) == self.was and self.whole():
+            check()
+            if not barred(self.file, self.text):
+                return True
+            if time.perf_counter() > end:
+                return False
+            time.sleep(.1)
+        return False
+
+    def button(self, retry=False):
+        """What to press in its message box first, by its number: the one button there is, or Retry. Nothing when that is not certain."""
+        if self.renames:
+            return None
+        label = next((b for b in self.box[2] if RETRY.fullmatch(b)), None) if retry else self.box[2][0] if len(self.box[2]) == 1 else None
+        hits = [i for i, r in self.window.rows.items() if r["role"] == "Button" and label and flat(r.get("label")) == flat(label)]
+        return hits[0] if len(hits) == 1 else None
+
+    def still(self, boxed=False):
+        """Is all as it was when the program refused, and nothing saved meanwhile? Then the same press means the same. boxed: its message still stands there and is what will be pressed."""
+        if self.file and stamp(self.file) != self.was:
+            return False
+        if self.text is not None and not self.whole():
+            return False
+        if boxed:
+            return bool(native.u.IsWindow(self.box[0])) and native.message(self.box[0]) == (self.box[1], self.box[2])
+        if boxes(self.hwnd, self.top) or native.title(self.top) != self.title:
+            return False
+        if not self.box and not any(refusal(t) and flat(t) in flat(self.why) or flat(self.why) in flat(t) for t in proof.said(self.window) if t):
+            return False                        # it says something else by now, and that can be "Saved"
+        fields = lambda rows: [(r["role"], flat(r.get("label")), r.get("value") if r["role"] in BOXES and self.text is None else None) for _, r in sorted(rows.items()) if r["role"] in BOXES]
+        others = lambda rows: Counter((r["role"], flat(r.get("label")), r.get("selected")) for r in rows.values() if r["role"] in FORM and r["role"] not in BOXES)
+        was, now = fields(self.press.rows), fields(self.window.rows)
+        return len(was) == len(now) and all(a[:2] == b[:2] and proof.same_value(a[2], b[2]) for a, b in zip(was, now)) and others(self.press.rows) == others(self.window.rows)
+
+    def same(self, before):
+        """The second press brought nothing new, and what the program said to the first one still stands there. Where the file is known, that is a no again."""
+        if self.state == "open" and any(flat(before.why) in flat(t) for t in proof.said(self.window) if t):
+            if self.file and stamp(self.file) == self.was:
+                self.set("no", before.why)
+            else:
+                self.why = f"the window still says: {before.why}"
+
+    def unkept(self):
+        """That it was not saved and why, also when the message still waits for an answer."""
+        return tongue.say(f"It was not saved: {self.why}.") if self.state == "asks" else self.say()
+
+    def ends(self, kind, guest=False):
+        """How the request ends when the same press would only fail again: what happened, what is still there, and one question."""
+        asks = OTHERWISE.get("readonly" if self.renames else kind, "") if self.file or self.other or self.text is not None else ""        # a form has no other name to be saved under
+        if self.state == "asks":
+            asks = f"Should I press {' or '.join(self.box[2])}?" if len(self.box[2]) > 1 else ""
+        asks = "" if guest else known(asks) if asks else ""
+        said = [self.unkept(), known("Your text is still in the window.") if self.whole() else "", asks]
+        return "ask" if asks else "unproven", " ".join(filter(None, said))
 
     # ---- words --------------------------------------------------------------------
     def say(self):

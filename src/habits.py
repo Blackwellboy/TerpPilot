@@ -662,6 +662,8 @@ After these, end with done and no expect.'''
             return dict(do="habit", act="unwatch", id=hit[0]["id"], aloud=True) if len(hit) == 1 else None
         if self.timers and self.timers.all and (m := ALARMS.fullmatch(said) or OFF.fullmatch(said)):
             asks, alarm = m.re is ALARMS, m.re is ALARMS or m["kind"] == "alarm"
+            if not asks and m["a"] and m["b"] and m["a"] != m["b"]:
+                return None
             name = m["a"] or not asks and m["b"] or ""
             if not asks and m["kind"] == "timer" and name and not re.search(r"\btimers? at ", said):
                 # A bare numeric label is not an hour, even if another timer rings then.
@@ -678,6 +680,8 @@ After these, end with done and no expect.'''
         if self.timers and (step := self.changes(said)):
             return step
         if self.timers and self.timers.all and (m := LEFT.fullmatch(said) or DROP.fullmatch(said)):       # with none of ours running he means one on the screen
+            if m["a"] and m["b"] and m["a"] != m["b"]:
+                return None
             name = m["a"] or m["b"] or ""
             mine = [t for t in self.timers.all if when.matches_name(t, name)]
             if m.re is DROP:                    # "cancel the timer", and only the alarm is set: that one stays

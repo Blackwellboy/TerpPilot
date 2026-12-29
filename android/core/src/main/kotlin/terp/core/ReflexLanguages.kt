@@ -161,7 +161,7 @@ internal object ReflexLanguages {
         if (apps.isEmpty()) return null
         val match = launch.matchEntire(s) ?: return null
         val target = match.groupValues.drop(1).firstOrNull { it.isNotEmpty() } ?: return null
-        if (target.length > 70 || unclear.containsMatchIn(target)) return null
+        if (target.length > 70 || unclearAppName(target, unclear, apps)) return null
         val app = Words.app(target, apps) ?: return null
         return command("open", "app", Reflexes.openTarget(target, app, apps))
     }

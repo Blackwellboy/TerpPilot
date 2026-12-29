@@ -47,7 +47,7 @@ It was made on one PC: Windows 11, an NVIDIA card, a screen at 150%. For the PCs
 
 | Your PC | What to expect |
 |---|---|
-| ARM processor (Snapdragon) | Needs Windows 11, which translates programs made for Intel and AMD; Windows 10 on ARM cannot do that for 64-bit ones. Setup gets the Python for Intel and AMD on purpose. Only a drawing test in Paint runs on such a machine, at GitHub |
+| ARM processor (Snapdragon) | Needs Windows 11, which translates programs made for Intel and AMD; Windows 10 on ARM cannot do that for 64-bit ones. Setup gets the Python for Intel and AMD on purpose. Setup for typing, the health check, Windows' voices and a first try without a model run on such a machine at GitHub. Nobody signs in or speaks to it there |
 | AMD or Intel graphics, or none | With a plan or a key you need no card. This PC then hears on the processor, with a smaller speech model, as on GitHub's machines, where setup is tested. For a model of your own, see [LOCAL.md](LOCAL.md#1-pick-a-model) |
 | Small screen, large text, or scaling up to 300% | The bar and the settings shrink to fit, and long answers scroll |
 | Several monitors | Windows and marks go to the one you name. If one is unplugged, the settings window comes back to one that is there. Monitors with different scaling were only tried with stand-ins |
@@ -102,7 +102,15 @@ py -3.11 -m venv .venv
 irm https://cua.ai/driver/install.ps1 -OutFile cua-driver.ps1
 $env:CUA_DRIVER_RS_VERSION = '0.85.0'
 powershell -NoProfile -ExecutionPolicy Bypass -File cua-driver.ps1 -NoAutoStart -NoConnect -NoTest
-cd src\shell; npm install; npx install-electron; cd ..\..           # the window, with Node.js. Without it, TerpPilot opens in Edge
+# Electron, for the window, from its own releases. Without it, TerpPilot opens in Edge
+cd src\shell
+$v = (Get-Content package.json -Raw | ConvertFrom-Json).devDependencies.electron
+$from = "https://github.com/electron/electron/releases/download/v$v"
+irm "$from/electron-v$v-win32-x64.zip" -OutFile electron.zip
+irm "$from/SHASUMS256.txt" -OutFile sums.txt
+if (Select-String -Path sums.txt -SimpleMatch "$((Get-FileHash electron.zip).Hash) *electron-v$v-win32-x64.zip" -Quiet) { Expand-Archive electron.zip node_modules\electron\dist } else { 'This is not what Electron published. Get it again.' }
+Remove-Item electron.zip, sums.txt
+cd ..\..
 .venv\Scripts\python src\configure.py                               # what it runs on
 .venv\Scripts\python src\configure.py --ears cpu                    # the speech models; gpu with an NVIDIA card
 .venv\Scripts\python src\doctor.py                                  # is everything there?

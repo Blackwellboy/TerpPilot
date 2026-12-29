@@ -2,7 +2,7 @@
 
 <p align="center"><b>Talk to your phone. It taps for you.</b></p>
 
-> **There is no app to install here yet.** It exists: a bubble over your apps that you talk to, or type in. It has run on emulators with Android 11, 14 and 16, and is waiting for its first days on a real phone. Until then its parts come in one at a time, starting with the one that everything else has to obey.
+> **There is no app to install here yet, and none to build.** The plan is a bubble over your apps that you talk to, or type in. What is here is its core, tested on a computer with a pretend phone. The parts come in one at a time, starting with the one that everything else has to obey.
 
 ## What is here: when it has to ask
 
@@ -139,6 +139,6 @@ It looks for private words, builds `core` and runs its tests. The first run down
 
 ## What comes next
 
-The app itself, once it has proved itself on a real phone.
+The app itself. It then has to prove itself on a real phone before it is offered to anybody.
 
 Google Play doesn't allow an app that plans and acts by itself through Accessibility. So it will be an APK to download here.

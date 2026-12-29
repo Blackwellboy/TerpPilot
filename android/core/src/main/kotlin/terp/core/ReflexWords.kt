@@ -1,5 +1,18 @@
 package terp.core
 
+// Short conjunctions may be part of a single word in an installed name.
+internal fun unclearAppName(target: String, unclear: Regex, apps: List<AppInfo>): Boolean =
+    unclear.findAll(target).any { match ->
+        val i = match.range.first
+        val j = match.range.last + 1
+        val joined = when (match.value) {
+            "o" -> target.getOrNull(j) == '\'' && target.getOrNull(j + 1)?.isLetter() == true
+            "or", "i", "ve" -> target.getOrNull(i - 1) == '\'' && target.getOrNull(i - 2)?.isLetter() == true
+            else -> false
+        }
+        !joined || apps.none { it.name.replace('’', '\'').equals(target, ignoreCase = true) }
+    }
+
 /** A small, whole-sentence subset of the Windows language tables. Each pattern has at most one
  * number, clock time or app name. Only app names may include arbitrary words. */
 internal class ReflexWords(
@@ -60,8 +73,10 @@ internal class ReflexWords(
             ?: value.takeIf { it.length <= 5 && it.all(Char::isDigit) }?.toIntOrNull()
 
     private fun clock(value: String): String? {
-        val early = am.find(value)
-        val late = pm.find(value)
+        // At the start of Dutch 's ochtends a keyboard may choose an opening quote.
+        val period = value.replace('‘', '\'')
+        val early = am.find(period)
+        val late = pm.find(period)
         if (early != null && late != null) return null
         val raw = when {
             early != null -> value.removeRange(early.range)
@@ -107,7 +122,7 @@ internal class ReflexWords(
         if (apps.isEmpty()) return null
         val match = launch.matchEntire(s) ?: return null
         val target = match.groupValues.drop(1).firstOrNull { it.isNotEmpty() } ?: return null
-        if (unclear.containsMatchIn(target) || target.last() in " .'-") return null
+        if (unclearAppName(target, unclear, apps) || target.last() in " .'-") return null
         val app = Words.app(target, apps) ?: return null
         return step("open", "app", Reflexes.openTarget(target, app, apps))
     }

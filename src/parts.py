@@ -257,6 +257,8 @@ def thinks(own, brain, path):
     """Without a [thinker] of its own, the same source as the brain does the hard thinking too, with its stronger model where one is known."""
     source = brain.get("maker") if brain["use"] == "api" else brain["use"]
     same = {k: v for k, v in brain.items() if (k != "model" or source not in MODELS) and (k, v) != ("effort", "none")}       # planning without thinking first is one thing, a hard question another
+    if brain["use"] == "local" and own.get("address", brain["address"]) != brain["address"]:
+        same.pop("key", None)                  # the key of one server of his is not for another one
     out = mind({**same, **own}, 1, path)
     if "sees" not in own and picture_route(out) != picture_route(brain):
         out["sees"] = False                    # the planner's permission is for its own route only
@@ -289,6 +291,8 @@ def mind(m, at, path):
         m.setdefault("context", 32768)
         m.setdefault("sees", False)
         m["extra"] = {"temperature": .3, **m.get("extra", {})}          # steps, not stories
+        if m.get("key") and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", m["key"]) and not is_key(m["key"]):
+            raise Wrong(f"{path.name}: key is the name of an environment variable, never the key itself")
     if use in ("api", "local") and m.get("address") and not web(re.sub(r"(?<=://)[^/?#@]*@", "", m["address"])):       # a name and password for a server behind a gate may stand in it. Without http:// in front, the name of the PC is lost, and "None:80 cannot be reached" helps nobody
         raise Wrong(f"{path.name}: {m['address']} is no address of a model. It looks like address = \"http://127.0.0.1:1234/v1\"")
     known = MODELS.get(m.get("maker") if use == "api" else use)
@@ -399,7 +403,7 @@ def full(address):
 
 def bare(m):
     """To whom a key, and all that is asked with it, goes without encryption: a service outside the home whose address begins with http://. A gateway at home is his own business."""
-    address = redirected(m)[1] or (m.get("address", "") if m.get("maker") != "anthropic" else "") if m["use"] == "api" else ""
+    address = redirected(m)[1] or (m.get("address", "") if m.get("maker") != "anthropic" else "") if m["use"] == "api" or m["use"] == "local" and m.get("key") else ""
     return (urlsplit(address).hostname or "") if address.lower().startswith("http://") and not near(address) else ""
 
 
@@ -483,7 +487,8 @@ def goes(m):
     if cloud(m):
         return "Ollama's cloud"
     if m["use"] == "local":
-        return "" if at_home(m) else f"another PC of yours, {urlsplit(m['address']).hostname}"
+        host = urlsplit(m["address"]).hostname
+        return "" if at_home(m) else f"another PC of yours, {host}" if near(m["address"]) else f"{host}, which is on the internet"
     if m["use"] == "claude" or m.get("maker") == "anthropic":
         return "Anthropic"
     return destination(urlsplit(m.get("address", "")).hostname or "api.openai.com")
@@ -552,7 +557,7 @@ def told(setup=None, whose="your"):
 
     def one(m):
         where = dict(claude=f"on {whose} Claude plan", chatgpt=f"on {whose} ChatGPT plan", api=f"with {whose} own key").get(m["use"]) or (
-            "in Ollama's cloud" if cloud(m) else f"on {whose} own PC" if at_home(m) else f"on {whose} own network")
+            "in Ollama's cloud" if cloud(m) else f"on {whose} own PC" if at_home(m) else f"on {whose} own network" if near(m["address"]) else f"at {urlsplit(m['address']).hostname}, on the internet")
         return f"{called(m['model'])}, {where}"
     server = lambda m: f"{whose} speech server, {'on this PC' if at_home(m) else 'on another PC'}" + (f": {m['model']}" if m.get("model") else "")
     return dict(brain=one(s["brain"]), thinker=one(s["thinker"]), **(dict(helper=one(s["helper"])) if s.get("helper") else {}), **(dict(spare=one(s["spare"])) if s.get("spare") else {}),

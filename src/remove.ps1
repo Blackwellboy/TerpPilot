@@ -100,6 +100,15 @@ if ($cua) {
     $exe = Join-Path $driver 'bin\cua-driver.exe'
     if (Test-Path -LiteralPath $exe) { $null = & $exe autostart disable 2>&1; $null = & $exe stop 2>&1 }
     foreach ($p in $driver, (Join-Path $env:USERPROFILE '.cua-driver')) { if (-not (Remove-All $p)) { Note "Cua Driver is still in use. Delete $p after the next restart." } }
+    if (-not (Test-Path -LiteralPath $driver)) {            # its installer put it on this user's path. The other entries stay as they are written, with their %variables%
+        try {
+            $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+            $was = "$($key.GetValue('Path', '', 'DoNotExpandEnvironmentNames'))"
+            $now = @($was -split ';' | Where-Object { $_.TrimEnd('\') -ne (Join-Path $driver 'bin') }) -join ';'
+            if ($now -ne $was) { $key.SetValue('Path', $now, $key.GetValueKind('Path')) }
+            $key.Close()
+        } catch { Note "Its folder is still on your path: $($_.Exception.Message)" }
+    }
 }
 $places = [Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('Desktop'), "$env:USERPROFILE\Desktop", $(if ($env:OneDrive) { "$env:OneDrive\Desktop" })          # OneDrive may have taken the desktop over, or given it back, since the icon was made
 foreach ($icon in $places | Where-Object { $_ } | Select-Object -Unique | ForEach-Object { Join-Path $_ 'TerpPilot.lnk' }) {
