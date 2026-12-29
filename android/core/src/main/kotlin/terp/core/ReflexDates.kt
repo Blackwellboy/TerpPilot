@@ -45,12 +45,16 @@ internal object ReflexDates {
             "|what(?:'s| is) the (?:current week|(?:current )?(?:iso week(?: number)?|week(?: number)? of the year|week number))(?: today| (?:right )?now)?" +
             "|what(?:'s| is) today's (?:iso week(?: number)?|week number)"
     )
-    private val current = Regex("what(?:'s| is) (?:the date(?: today| tomorrow)?|today's date)|what day is it(?: today)?|what day is (?:today|tomorrow)")
+    private val current = Regex("what(?:'s| is) (?:the date(?: today)?|today's date)|what (?:date|day) is (?:it(?: today)?|today)")
+    private val tomorrow = Regex("what(?:'s| is) (?:the date tomorrow|tomorrow's date)|what (?:date|day) (?:is (?:it )?tomorrow|will it be tomorrow)")
+    private val yesterday = Regex("what was (?:the date yesterday|yesterday's date)|what (?:date|day) was (?:it )?yesterday")
     private val format = DateTimeFormatter.ofPattern("EEEE, d MMMM uuuu", Locale.ENGLISH)
 
     fun read(s: String, today: LocalDate = LocalDate.now()): String? {
         if (week.matches(s)) return "ISO week ${today[IsoFields.WEEK_OF_WEEK_BASED_YEAR]} of ${today[IsoFields.WEEK_BASED_YEAR]}."
-        if (current.matches(s)) return format.format(if (s.endsWith("tomorrow")) today.plusDays(1) else today)
+        if (current.matches(s)) return format.format(today)
+        if (tomorrow.matches(s)) return format.format(today.plusDays(1))
+        if (yesterday.matches(s)) return format.format(today.minusDays(1))
         val count = countdown.matchEntire(s)
         val target = count?.groupValues?.get(1) ?: weekday.matchEntire(s)?.let { it.groupValues[1] + it.groupValues[2] } ?: return null
         val special = holiday.matchEntire(target)
