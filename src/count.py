@@ -1421,6 +1421,8 @@ class Count:
         go = lambda v: self.answered(d, lambda: self.settle(d.name, [d.row], True, v, agreed=(*agreed, "big") if v == d.value else agreed))          # another number than the one he was asked about may be far too big again
         if d.kind == "twice" and re.search(r"\b(?:both|together|add|sum|plus)\b", said) and all(isinstance(v, (int, float)) for v in (d.first, d.value)):
             return go(d.first + d.value)
+        if d.kind == "numbers" and nth is not None and re.fullmatch(r"(?:the )?(?:first|second|third|fourth|last)(?: one)?", said):
+            return go(d.value[nth]) if nth < len(d.value) else self.unclear(d)
         if d.kind == "twice" and nth in (0, 1, -1):
             return go((d.first, d.value)[nth])
         if x.value is not None and not isinstance(x.value, list):

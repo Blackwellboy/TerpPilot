@@ -16,6 +16,7 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 - Try this: "Find me an hour tomorrow from ten to eleven." A reminder with no duration no longer splits the hour unless you ask for time around it.
 - Try this: "Which is cheapest?" A price written as $1 299.99 with a narrow space is no longer read as one dollar.
 - Select a subtraction that starts with a negative percentage and say "Read this aloud." You hear the minus before each negative number and the subtraction between them.
+- When asked "Napkins, I heard one four or six. Which number is it?", say "the first one" for fourteen or "the second one" for six.
 - Try this: "Show me four stars and up." An exact four-star filter no longer counts as four and up.
 - Try this: "Clear all filters." A colour and a brand both called Blue can now be cleared together.
 - Try this: "Replace every draft with final." If there are more than 1,000 matches in Word, it asks for more words before changing anything.
