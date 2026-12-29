@@ -141,7 +141,10 @@ def others(model, spoken):
     return out
 
 
-def same(task, got): return all(len(r) == 1 and bare(r[0]) == bare(t) for t, r in got["said"].items()) and ("yes" not in task or got["yes"] is task["yes"])
+def same(task, got):
+    if got["said"].keys() != set(lines(task)):
+        return False
+    return all(len(r) == 1 and bare(r[0]) == bare(t) for t, r in got["said"].items()) and ("yes" not in task or got["yes"] is task["yes"])
 
 
 class Told:

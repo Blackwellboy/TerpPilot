@@ -51,6 +51,10 @@ def money():
     label = dict(role="Hyperlink", label="Gift card $1\u202f299.99", value="https://example.invalid/gift", at=(0, 0, 100, 20))
     item = R.read_card([label, dict(role="Text", label="$2 shipping", value="", at=(0, 40, 100, 60))], label)[0]
     check("the amount in its name is not the selling price", item.price is None, item.price)
+    for text in ("45K USD 99 reviews", "45K USD 4 bedrooms"):
+        got = one(text)
+        check(f"counts after a suffix currency are not prices: {text!r}",
+              len(got) == 1 and got[0][:2] == (45000, "$"), got)
     for text, want in {"$1,299.99": (1299.99, "$"), "1.299,99 €": (1299.99, "€"), "£20.50": (20.5, "£"), "1 299 €": (1299, "€"), "€ 1.299": (1299, "€"), "199,- €": (199, "€"), "US $12.00": (12, "$"), "CHF 1’250.50": (1250.5, "CHF"), "249 kr": (249, "kr"), "₹1,499": (1499, "₹"), "$60K": (60000, "$"), "C$15": (15, "C$"),
                        "AU $30": (30, "A$"), "49 zł": (49, "zł"), "$0.99": (.99, "$"), "EUR 12,50": (12.5, "€")}.items():
         got = one(text); check(f"a price: {text}", len(got) == 1 and got[0][:2] == want, got)
@@ -60,6 +64,10 @@ def money():
     for text, per in {"$129 per night": "night", "$25 an hour": "hour", "£34,000 a year": "year", "$9.99/mo": "month", "80 € pro Nacht": "night", "$40 per person": "person", "$12": ""}.items():
         got = one(text); check(f"for what: {text}", got[0][3] == per, got)
     p = R.prices("$10 - $24.99"); check("a range is one price", len(p) == 1 and (p[0]["value"], p[0]["upto"]) == (10, 24.99), p)
+    for text in ("10,500 reviews", "1,234 reviews", "5,000 ratings", "12.345 Bewertungen", "10% off\n120 reviews", "50% off\n120 reviews"):
+        check(f"no rating in {text!r}", R.rated(text)[0] is None, R.rated(text))
+    for text, want in (("8.7 Excellent, 1,234 reviews", (8.7, 10, 1234)), ("9\nExcellent\n321 reviews", (9, 10, 321))):
+        check(f"standalone rating in {text!r}", R.rated(text) == want, R.rated(text))
     check("numbers that are no price", not one("4.5 out of 5") and not one("2 beds · May 1 – 4") and not one("1,234 reviews"))
     for text, want in {"4.5 out of 5 stars\n1,234 ratings": (4.5, 5, 1234), "4,7 von 5 Sternen\n(1.204)": (4.7, 5, 1204), "★ 4.92\n(120)": (4.92, 5, 120), "4.6 (2.1K)": (4.6, 5, 2100), "Scored 8.7\nExcellent\n312 reviews": (8.7, 10, 312), "4.1/5": (4.1, 5, None), "Rated 4.5 out of 5\n(88)": (4.5, 5, 88),
                        "5-star hotel": (None, 5, None), "4 stars & up": (None, 5, None), "Pack of 5 (12)": (None, 5, None), "24/7 support": (None, 5, None), "10/10/2026": (None, 5, None)}.items():

@@ -140,6 +140,19 @@ class ReflexWordsTest {
         }
     }
 
+    @Test fun dutchClockApostrophes() {
+        fun alarm(time: String) = step("alarm", "time" to time, "for" to "")
+        for (mark in listOf("'", "‘", "’")) {
+            assertEquals(alarm("07:00"), Reflexes.read("Zet de wekker om zeven ${mark}s ochtends", null, emptyList()))
+            assertEquals(alarm("08:00"), Reflexes.read("Wek me om acht ${mark}s morgens", null, emptyList()))
+            assertEquals(alarm("15:00"), Reflexes.read("Zet de wekker op drie ${mark}s middags", null, emptyList()))
+        }
+        for (s in listOf("Zet de wekker om twaalf ‘s middags", "Wek me om zeven s ochtends",
+            "Wek me om zeven ‘s ochtends en open Maps")) {
+            assertEquals(s, null, Reflexes.read(s, null, emptyList()))
+        }
+    }
+
     @Test fun `the longer form of a word is read whole`() {
         fun read(text: String) = Reflexes.read(text, null, apps)
         assertNotNull(read("المنبه الساعة 7:30 في الصباح"))
@@ -155,6 +168,40 @@ class ReflexWordsTest {
         val names = apps + AppInfo("example.org", "example.site")
         assertEquals(step("open", "app" to "Maps"), Reflexes.read("Open Maps", null, names))
         assertEquals(step("go", "url" to "https://example.org/"), Reflexes.read("Open example.org", null, names))
+    }
+
+    @Test fun apostrophesInsideAppNames() {
+        val names = listOf("O'Reilly", "Café d'Or", "Hawai'i", "We've", "Don't", "Maps or Mail", "O'Reilly und Mail")
+        val apps = names.mapIndexed { i, name -> AppInfo(name, "example.book$i") }
+        for ((phrase, name) in listOf("Öffne O'Reilly" to "O'Reilly", "Öffne O’Reilly" to "O'Reilly",
+            "Ouvre Café d’Or" to "Café d'Or", "Otwórz Café d'Or" to "Café d'Or", "Öppna Hawai'i" to "Hawai'i",
+            "We've aç" to "We've")) {
+            assertEquals(phrase, step("open", "app" to name), Reflexes.read(phrase, null, apps))
+            assertEquals(phrase, null, Reflexes.read(phrase, null, emptyList()))
+        }
+        for (s in listOf("Öffne Don't", "Öffne Maps or Mail", "Öffne O'Reilly und Mail")) {
+            assertEquals(s, null, Reflexes.read(s, null, apps))
+        }
+        assertEquals(null, Reflexes.read("Öffne O'Reilly", null, apps + AppInfo("O'Reilly", "example.extra")))
+    }
+
+    @Test fun `an installed curly apostrophe is matched like the spoken name`() {
+        for ((phrase, name) in listOf("Öffne O'Reilly" to "O’Reilly",
+            "Ouvre Café d'Or" to "Café d’Or", "Öppna Hawai'i" to "Hawai’i",
+            "We've aç" to "We’ve")) {
+            val installed = listOf(AppInfo(name, "example.book"))
+            assertEquals(phrase, step("open", "app" to name), Reflexes.read(phrase, null, installed))
+            assertEquals(phrase, null, Reflexes.read(phrase, null, installed + AppInfo(name, "example.other")))
+        }
+    }
+
+    @Test fun `app apostrophe matching keeps refusals and separate requests out`() {
+        val installed = listOf("Don’t", "O’Reilly und Mail", "Maps or Mail").mapIndexed { i, name ->
+            AppInfo(name, "example.book$i")
+        }
+        for (phrase in listOf("Öffne Don’t", "Öffne O’Reilly und Mail", "Öffne Maps or Mail")) {
+            assertEquals(phrase, null, Reflexes.read(phrase, null, installed))
+        }
     }
 
     @Test fun `only one installed app and one request`() {

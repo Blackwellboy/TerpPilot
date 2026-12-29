@@ -11,6 +11,7 @@ internal object ReflexAmounts {
     // After a relative verb, "en" and "em" can specify the size of the
     // change. Absolute settings like "coloque o volume em 20%" still work.
     private val destination = Regex(" (?:al|a|à|sur|no|para|pra) $")
+    private val numericMinus = Regex("""−(?=[\d.,])""")
     private val digital = Regex("""(\d{1,2}) ?[:h] ?(\d{2})""")
 
     private class Language(
@@ -38,7 +39,7 @@ internal object ReflexAmounts {
 
         fun sum(text: String): String? {
             if (text.length > 160) return null
-            val s = text.replaceFirst(question, "").replace(leadingPoint, "0.")
+            val s = text.replace(numericMinus, "-").replaceFirst(question, "").replace(leadingPoint, "0.")
             if (s.isEmpty()) return null
             val match = operator.find(s, 1) ?: return null
             val a = sumNumber(s.take(match.range.first)) ?: return null

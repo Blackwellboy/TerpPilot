@@ -387,6 +387,12 @@ def spoken_dates():
         check("no appointment at " + invalid, agenda.span("tomorrow at " + invalid, NOW) is None)
     check("24 00 is midnight", agenda.clock("24 00", "") == 86400)
     WED, SUN, a = NOW, datetime(2026, 12, 27, 10), Agenda.__new__(Agenda); a.feeds, a.last, a.on = [Fake(cal=Fake(names=["Dentist"]))], None, lambda *x: []
+    for text in ("in half days", "in halfway weeks", "in full days", "in maximum days", "half weeks from friday", "max days from now", "in 100 weeks"):
+        check("only a count of days or weeks: " + text, agenda.span(text, WED) is None)
+    for text, days in (("in 50 days", 50), ("in one week", 7), ("in a day", 1), ("in two weeks", 14)):
+        got = agenda.span(text, WED)
+        check("a day count: " + text, got and got.since.date() == WED.date() + timedelta(days), got)
+
     def asked(text, now):
         a.now, a.here = (lambda: 0), Fake(wall=lambda t: now); step = a.quick(reflex.plain(reflex.gist(text)), None)
         s = step and agenda.span(step["when"] or "today", now); return f"{s.since:%Y-%m-%d %H:%M}" + ("" if s.at else f" > {s.until:%m-%d %H:%M}") if s else step
@@ -399,6 +405,11 @@ def spoken_dates():
     got = asked("What do I have the whole coming week?", SUN)
     check("the whole of the coming week is still the whole week", got == "2026-12-28 00:00 > 01-04 00:00", got)
     whole = lambda d: f"{d} 00:00 > {datetime.fromisoformat(d) + timedelta(1):%m-%d} 00:00"
+    for text in ("Am I free after 1 day?", "Am I free after one day?", "What do I have before one day?", "Am I free until 1 day?"):
+        got = asked(text, WED)
+        check("a day count is not a clock time: " + text, got is None, got)
+    check("one day from now is still tomorrow", asked("Am I free in 1 day?", WED) == asked("Am I free tomorrow?", WED) is not None)
+    check("a plain hour still works", asked("Am I free after one?", WED) == asked("Am I free after 1 pm?", WED) is not None)
     for now, text, want in (
         (WED, "What do I have on Friday, December 25th?", whole("2026-12-25")), (WED, "Am I free Friday the 1st?", whole("2027-01-01")), (WED, "Is Friday the 25th still free?", whole("2026-12-25")), (WED, "Uh, am I free on, um, Tuesday the fifth of January?", whole("2027-01-05")),
         (WED, "Do I have anything on Jan 5, 2027?", whole("2027-01-05")), (WED, "Am I free on the fifth of next month?", whole("2027-01-05")), (WED, "Am I free on Thursday this week?", whole("2026-12-24")), (WED, "what do I have next week on Thursday", whole("2026-12-31")),
