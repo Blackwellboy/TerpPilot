@@ -185,6 +185,25 @@ class ReflexWordsTest {
         assertEquals(null, Reflexes.read("Öffne O'Reilly", null, apps + AppInfo("O'Reilly", "example.extra")))
     }
 
+    @Test fun `an installed curly apostrophe is matched like the spoken name`() {
+        for ((phrase, name) in listOf("Öffne O'Reilly" to "O’Reilly",
+            "Ouvre Café d'Or" to "Café d’Or", "Öppna Hawai'i" to "Hawai’i",
+            "We've aç" to "We’ve")) {
+            val installed = listOf(AppInfo(name, "example.book"))
+            assertEquals(phrase, step("open", "app" to name), Reflexes.read(phrase, null, installed))
+            assertEquals(phrase, null, Reflexes.read(phrase, null, installed + AppInfo(name, "example.other")))
+        }
+    }
+
+    @Test fun `app apostrophe matching keeps refusals and separate requests out`() {
+        val installed = listOf("Don’t", "O’Reilly und Mail", "Maps or Mail").mapIndexed { i, name ->
+            AppInfo(name, "example.book$i")
+        }
+        for (phrase in listOf("Öffne Don’t", "Öffne O’Reilly und Mail", "Öffne Maps or Mail")) {
+            assertEquals(phrase, null, Reflexes.read(phrase, null, installed))
+        }
+    }
+
     @Test fun `only one installed app and one request`() {
         val labels = listOf("Maps og Mail", "Maps и Mail", "Maps et Mail", "Maps và Mail", "MapsとMail")
             .mapIndexed { i, name -> AppInfo(name, "example.pair$i") }

@@ -67,6 +67,7 @@ class ReflexLanguagesTest(private val phrase: String, private val expected: Any?
             expect(null, "dos mas", "mas tres", "dos mas tres y llama a Eva", "dos mas tres mas cuatro")
             expect(Move.Tell("-3"), "Was ist −5 plus 2?", "calcule 2 plus −5", "¿Cuánto es −1,5 por 2?")
             expect(Move.Tell("4"), "Quanto fa −2 per −2?", "calcule 2 − −2")
+            expect(Move.Tell("2"), "calcule −.5 × −4", "calcule −,5 × −4")
             expect(Move.Tell("3"), "Was ist fünf−zwei?", "¿Cuánto es 5−2?")
             expect(null, "calcule −−5 plus 2", "Was ist − 5 plus 2?", "calcule −1.000 plus 2")
             expect(Move.Tell("≈ 0.33333333"), "eins durch drei", "uno entre tres", "un divisé par trois", "um dividido por três", "uno diviso tre")

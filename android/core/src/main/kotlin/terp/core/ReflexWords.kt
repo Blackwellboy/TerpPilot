@@ -10,7 +10,7 @@ internal fun unclearAppName(target: String, unclear: Regex, apps: List<AppInfo>)
             "or", "i", "ve" -> target.getOrNull(i - 1) == '\'' && target.getOrNull(i - 2)?.isLetter() == true
             else -> false
         }
-        !joined || apps.none { it.name.equals(target, ignoreCase = true) }
+        !joined || apps.none { it.name.replace('’', '\'').equals(target, ignoreCase = true) }
     }
 
 /** A small, whole-sentence subset of the Windows language tables. Each pattern has at most one
