@@ -34,6 +34,7 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 - Select "Buy a $5 t-shirt." and say "Read this aloud." The price is five dollars.
 - Select a subtraction that starts with a negative percentage and say "Read this aloud." You hear the minus before each negative number and the subtraction between them.
 - Try this: "Read this article." Closing quotes and brackets stay with the sentence they finish.
+- When asked "Napkins, I heard one four or six. Which number is it?", say "the first one" for fourteen or "the second one" for six.
 - Try this: "Show me four stars and up." An exact four-star filter no longer counts as four and up.
 - If a tick box stops reporting its state after a change, TerpPilot says it could not confirm the change.
 - Try this: "Clear all filters." A colour and a brand both called Blue can now be cleared together.
