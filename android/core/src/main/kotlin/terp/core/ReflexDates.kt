@@ -58,6 +58,9 @@ internal object ReflexDates {
                     else -> LocalDate.of(y, 1, 1)
                 }
             }
+        } else if (iso.matches(target)) {
+            if (impossible(target)) return null
+            LocalDate.parse(target).takeIf { it.year >= 1583 }
         } else {
             val (d, m, otherMonth, otherDay, year) = named.matchEntire(target)?.destructured ?: return null
             val month = months.getValue(m + otherMonth)
