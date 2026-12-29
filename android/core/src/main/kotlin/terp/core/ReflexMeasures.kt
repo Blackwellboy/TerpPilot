@@ -11,29 +11,31 @@ internal object ReflexMeasures {
             val unit = Unit(kind, symbol, scale.toBigDecimal())
             for (name in names.split('|')) put(name, unit)
         }
-        add("length", "km", "1000", "km|kilometers|kilometer|kilometres|kilometre")
+        add("length", "km", "1000", "km|kms|kilometers|kilometer|kilometres|kilometre")
         add("length", "m", "1", "m|metre|metres|meter|meters")
-        add("length", "cm", ".01", "cm|centimetres|centimetre|centimeters|centimeter")
+        add("length", "cm", ".01", "cm|cms|centimetres|centimetre|centimeters|centimeter")
         add("length", "mm", ".001", "mm|millimetres|millimetre|millimeters|millimeter")
         add("length", "mi", "1609.344", "mi|mile|miles")
+        add("length", "yd", ".9144", "yd|yds|yard|yards")
         add("length", "ft", ".3048", "ft|foot|feet")
         add("length", "in", ".0254", "in|inch|inches")
-        add("mass", "g", "1", "g|gram|grams")
-        add("mass", "kg", "1000", "kg|kilos|kilo|kilograms|kilogram")
+        add("mass", "g", "1", "g|gram|grams|gramme|grammes")
+        add("mass", "kg", "1000", "kg|kgs|kilos|kilo|kilograms|kilogram|kilogrammes|kilogramme")
         add("mass", "lb", "453.59237", "lb|lbs|pound|pounds")
         add("mass", "oz", "28.349523125", "oz|ounce|ounces")
-        add("volume", "ml", "1", "ml|milliliters|milliliter|millilitres|millilitre")
+        add("volume", "ml", "1", "ml|mls|milliliters|milliliter|millilitres|millilitre")
         add("volume", "l", "1000", "l|liter|liters|litre|litres")
+        add("temperature", "K", "1", "k|kelvin|kelvins")
         add("temperature", "°C", "1", "c|celsius")
         add("temperature", "°F", "1", "f|fahrenheit")
     }
     private val question = Regex("^(?:what is|what's|how much is|convert) ")
-    private val conversion = Regex("""(.+?) ?(?:degrees? |° ?)?([a-z]+) (?:in|to) (?:degrees? |° ?)?([a-z]+)""")
+    private val conversion = Regex("""(.+?)(?: |(?<=\d)|(?=°))(?:degrees? |° ?)?([a-z]+) (?:in|to|into) (?:degrees? |° ?)?([a-z]+)""")
     private val bill = Regex("""split (.+?)(?: (?:by|between|among) (.+?)(?: people)?| (.+?) ways)(?: with (?:a )?(.+?)(?: ?%| per ?cent) tip)?""")
     private val fraction = Regex("""(\d{1,5})/(\d{1,5})""")
 
     // The capital M of Mm and ML is a million, and not the thousandth of mm and ml.
-    private val mega = Regex("""(?<!\p{L})M[mlL](?!\p{L})""")
+    private val mega = Regex("""(?<!\p{L})M(?:m|[lL][sS]?)(?!\p{L})""")
 
     fun read(said: String): Move.Tell? {
         if (said.length > 160 || mega.containsMatchIn(said)) return null
@@ -67,9 +69,19 @@ internal object ReflexMeasures {
         val source = units[from] ?: return null
         if (source.kind != target.kind || source == target) return null
         if (source.kind != "temperature") return rounded(n * source.scale, d * target.scale, target.symbol)
-        val offset = 32.toBigDecimal() * d
-        return if (source.symbol == "°C") rounded(n * 9.toBigDecimal() + offset * 5.toBigDecimal(), d * 5.toBigDecimal(), target.symbol)
-            else rounded((n - offset) * 5.toBigDecimal(), d * 9.toBigDecimal(), target.symbol)
+        val kelvin = "273.15".toBigDecimal()
+        val (cNum, cDen) = when (source.symbol) {
+            "°C" -> n to d
+            "°F" -> ((n - 32.toBigDecimal() * d) * 5.toBigDecimal()) to (d * 9.toBigDecimal())
+            else -> (n - kelvin * d) to d
+        }
+        val kNum = cNum + kelvin * cDen
+        if (kNum.signum() < 0) return null
+        return when (target.symbol) {
+            "°C" -> rounded(cNum, cDen, target.symbol)
+            "°F" -> rounded(cNum * 9.toBigDecimal() + 32.toBigDecimal() * 5.toBigDecimal() * cDen, cDen * 5.toBigDecimal(), target.symbol)
+            else -> rounded(kNum, cDen, target.symbol)
+        }
     }
 
     private fun rounded(n: BigDecimal, d: BigDecimal, unit: String): Move.Tell? {

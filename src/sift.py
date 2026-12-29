@@ -114,7 +114,7 @@ CLEAR = re.compile(r"(?:clear|reset|remove|delete)(?: all)?(?: (?:the )?filters?
 TAKES = r"(?:remove|clear|delete|entfernen?|löschen?|supprimer|retirer|quitar|eliminar|rimuovi|elimina|verwijder(?:en)?)"
 CHIP = re.compile(rf"{TAKES}(?: (?:the )?filters?)? (.+)|(.+) (?:signthatremoves|{TAKES})")
 MONEY = re.compile(r"(?:from |ab |now |jetzt |à partir de |desde |da |vanaf )?(?:([$\u00a3\u20ac]) ?(\d[\d.,\u202f\xa0' ]*)|(\d[\d.,\u202f\xa0' ]*) ?([$\u00a3\u20ac]))(?: ?/ ?\w+)?", re.I)
-PER_UNIT = re.compile(r"/ ?(?:fl|oz|lbs?|pounds?|kg|g|mg|ml|cl|l|lit(?:er|re)|count|ct|each|ea|units?|pieces?|pcs?|st|stk|stück|sheets?|m|m2|m²|qm|100\w*)\.?$", re.I)
+PER_UNIT = re.compile(r"/ ?(?:fl|oz|lbs?|pounds?|kg|g|mg|ml|cl|l|lit(?:er|re)|count|ct|each|ea|units?|pieces?|pcs?|st|stk|stück|sheets?|m|m2|m²|qm|tabs?|tablets?|\d+(?:(?-i:g)|kg|mg|ml|cl|l|oz)|100\w*)\.?$", re.I)
 STARS = re.compile(r"(?:rated )?(\d(?:\.\d)?)(?: out of 5)?(?: ?(?:stars?|sterne?n?|étoiles?|estrellas?|stelle?|sterren))?(?P<up> ?(?:\+(?: stars?)?|(?:and|und|et|y|e|en)?(?: ?(?:up|above|more|higher|better|mehr|plus|más|più|oltre|hoger|meer))| or (?:more|higher|better|above)| (?:oder|ou|o|of) (?:mehr|höher|plus|más|più|meer|hoger)))?")
 CURRENCY = {"$": "$", "dollar": "$", "dollars": "$", "bucks": "$", "\u20ac": "\u20ac", "euro": "\u20ac", "euros": "\u20ac", "\u00a3": "\u00a3", "pound": "\u00a3", "pounds": "\u00a3", "quid": "\u00a3"}
 PRESS = {"Button", "Hyperlink", "SplitButton", "CheckBox", "RadioButton", "TabItem", "MenuItem", "ListItem", "TreeItem"}
@@ -201,7 +201,7 @@ def prices(rows):
         m = MONEY.fullmatch(" ".join(r["label"].split())) if r["role"] == "Text" and len(r["label"]) < 30 else None
         if not m:
             continue
-        if PER_UNIT.search(r["label"]):         # "$0.12/oz" goes another way than the prices do
+        if PER_UNIT.search(m[0]):         # "$0.12/oz" goes another way than the prices do
             continue
         try:
             n = float(re.sub(r"[^\d.]", "", flat(m[2] or m[3])))

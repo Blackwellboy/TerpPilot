@@ -7,21 +7,46 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 ### Fixed
 
 - In Excel, Undo restores the previous column widths after AutoFit. If a width has changed again, Undo leaves it alone.
+- Try this: "Read the Tax column." A short heading like Tax can now be found even when the columns move.
+- Ask for a line chart with just one reading. Its marker and label appear without a broken line.
+- With Windows set to "ddd, M/d/yyyy", select "1/2/2026" and ask to read it aloud. It is January 2.
 - If two damaged backup plans reuse a number in one clock tick, both files are kept for recovery.
+- Try this: "Not the blue one." A form no longer picks Blue just because its name appeared in your reply.
 - Try this: "Add ice cream and onion rings to my shopping list." You get two items. Sour cream and onion chips stay together.
+- Try this: "Read my shopping list." Checked numbered items and headings like ## Friday stay out.
+- Try this: "Search for work and play." The whole phrase is searched for and the player stays as it was.
+- Try this: "Add another fourteen eggs to my shopping list." The full quantity stays together.
+- Say "Pause all timers for pasta." The rice timer keeps running.
 - On Wednesday, ask "What is on this Wednesday?" You get today, just as you do for "this Wednesday".
+- Select "2023-02-29" and say "Read this aloud." The reader no longer announces a leap day in a year without one.
+- On Sunday ask "Am I free on Monday of the coming week?" The calendar shortcut no longer treats it as a request for the entire week.
 - Select "Extend it by 1/2 day" and say "Read this aloud." You hear one half day.
+- Select "Compare 2.1/2 and 1/2." and say "Read this aloud." Only the second fraction is read as one half.
 - Select "Width: <5 mm. Height: >5 mm." and say "Read this aloud." You hear less than and more than.
+- With live captions on, a word added just before a line wraps stays visible long enough to read.
 - Try this: "What is 8-negative 3?" It now subtracts a negative number and gets 11.
+- Try this: "Convert .5 hours to minutes." You get 30 minutes.
 - Try this: "Find me an hour tomorrow from ten to eleven." A reminder with no duration no longer splits the hour unless you ask for time around it.
+- Pause a timer and set another for the same finish time. The two timers keep separate entries in the panel.
+- Select "We reopen Jan. 5, 2027. See you then." and ask to read it aloud. The date stays together.
 - Try this: "Which is cheapest?" A price written as $1 299.99 with a narrow space is no longer read as one dollar.
+- Try this: "Sort by price, lowest first." The check uses the price of the pack even beside a price per tablet or per 50 grams.
+- Select "Buy a $5 t-shirt." and say "Read this aloud." The price is five dollars.
 - Select a subtraction that starts with a negative percentage and say "Read this aloud." You hear the minus before each negative number and the subtraction between them.
+- Try this: "Read this article." Closing quotes and brackets stay with the sentence they finish.
+- When asked "Napkins, I heard one four or six. Which number is it?", say "the first one" for fourteen or "the second one" for six.
 - Try this: "Show me four stars and up." An exact four-star filter no longer counts as four and up.
+- If a tick box stops reporting its state after a change, TerpPilot says it could not confirm the change.
 - Try this: "Clear all filters." A colour and a brand both called Blue can now be cleared together.
+- Try this: "Choose option zero." In a numbered list starting at one, the last option is no longer chosen.
+- With "4.5 out of 5" above the price on a results card, ask "Which is rated highest?" The rating is still counted.
 - Try this: "Replace every draft with final." If there are more than 1,000 matches in Word, it asks for more words before changing anything.
 - Select the first paragraph in Word and say "Add a paragraph here." The new paragraph follows the one you selected.
+- Try this: "Go to section 1.2." A heading numbered 1.1.2 no longer wins just because it appears first.
+- Try this: "What is under the mouse?" A tick box with no readable state is described by name without guessing whether it is ticked.
 - Try this on a range with different styles: "Make these cells bold." If it cannot save the old formatting for Undo, it leaves the cells alone.
 - Try this: "Sort by date." A row called Totals, or Total with spaces around it, stays at the bottom.
+- Try this: "Count the Price column." If the table ends at the heading, it tells you there are no rows to count.
 
 ### Known gaps
 

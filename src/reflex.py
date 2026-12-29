@@ -649,7 +649,7 @@ HUNTS = re.compile(r"\b(?:search|look|google)", re.I)
 AFTER_HUNT = re.compile(rf"[\s,.;]*(?:{THEN_ON}(?={SOFTLY}(?:{AFTER_SEARCH}|{ITS_OWN}|search (?:for|up|on)\b|google\b))|\b(?:and )?then\b,?\s+(?={SOFTLY}(?:close|pause|play|open|mute|go|start|stop|make|set|put)\b)|,\s+(?={SOFTLY}{ITS_OWN}))", re.I)
 # "Show and tell", "point and click": a name, not two requests. "Stop and go back" is none.
 PAIR = re.compile(r"\b(?:show and tell|wait and see|plug and play|point and click|press and play|pause and play (?:icons?|buttons?|symbols?)|stop and (?:go|start|look|read|think)|start and stop|open and close|give and take|look and see|kiss and make up|pick and (?:choose|select)|"
-                  r"set and start|cut and make)\b(?! (?:it|that|this|them|the|me|my|a|an|to|back)\b)", re.I)
+                  r"set and start|cut and make|(?:(?<=\bfor )|(?<=\bfor a )|(?<=\bsearch )|(?<=\bgoogle )|(?<=\blook up ))(?:work|learn|stay) and play(?=\W*(?:please\W*)?(?:$|(?:then|and)\b)))\b(?! (?:it|that|this|them|the|me|my|a|an|to|back)\b)", re.I)
 BUTTON = re.compile(r"(?:click|press|tap|hit|push)\b")      # "click Save and close" is one button, "click save and close the window" is two things
 ONE_BUTTON = re.compile(r"\s*and (?:open|go|read|write|close|show|find|type|give|like|check|look|see|start|post|send|reply|delete|buy|follow)(?=\W*(?:please\W*)?(?:$|\b(?:and|then)\b))", re.I)
 HOW_TO = re.compile(r"\b(?:how|ways?|tips|steps|when|where|what|best time) (?:to|do|does|can|should)\b")
@@ -762,7 +762,7 @@ def gist(text):
     text = LEFT_OFF.sub(r"\1", text) if tongue.code == "en" and len(text) < 500 else text
     if not HIS_WORDS.search(text):
         text = SOUNDS.sub("", text)
-    text = re.sub(r"\s++([.,!?])\s*(?=\w)", r"\1 ", text)          # the voice service writes "right, cool .Um, go back"
+    text = re.sub(r"\s++([,!?]|\.(?!\d))\s*(?=\w)", r"\1 ", text)          # the voice service writes "right, cool .Um, go back"
     text = re.sub(r"^.*\b[\w']+(?:-|\u2014|\u2013)(?=[\s,.]+(?:(?:uh|um|no|just|can you|like)[\s,]+)*(?:open|go|click|play|search|scroll|pause|close|show)\b)[\s,.]*", "", text, flags=re.I)      # "go to the general chan- uh, just click Robin"
     text += kept
     said = sentences(text)

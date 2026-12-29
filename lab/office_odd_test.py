@@ -205,6 +205,19 @@ def workbook():
 
 
 def picked():
+    for headers, row, letter in ((["Tax", "ID", "Item"], [25, 1, "Lamp"], "A"), (["ID", "Tax", "Item"], [1, 25, "Lamp"], "B")):
+        x = Excel([headers, row])
+        got = x.do(read="Tax")
+        check(f"read Tax under {letter} after moving columns", "Tax" in got and "25" in got, got)
+        got = x.do(look={"bold": True}, at="tax")
+        check(f"format the column headed Tax in {letter}", got == f"Changed how {letter}:{letter} looks.", got)
+        got = x.do(read="TAX:TAX")
+        check("an explicit column range stays literal", "25" not in got, got)
+        x.close()
+    x = Excel([["Tax", "Tax"], [5, 7]])
+    got = x.do(read="Tax")
+    check("ask which Tax column", got.startswith("NO:") and "letter" in got, got)
+    x.close()
     x = Excel([["a", 1]], stuck=True)
     got = x.do(put=5, at="B1"); check("cells that cannot be marked are filled in all the same", got == "Filled in B1." and x.sheet.raw[1, 2] == 5, got); x.close()
 
@@ -373,6 +386,15 @@ def mixed_look():
 
 def total_bounds():
     mixed_look()
+    for rows in ([["Item", "Price"]], [["Item", "Price"], [None, None], ["Lamp", 40]]):
+        x = Excel(rows)
+        got = x.do(total="Price", **{"as": "count"})
+        check("no circular count below a heading with no rows", got.startswith("NO:") and x.sheet.raw.get((2, 2)) in (None, ""), got)
+        x.close()
+    x = Excel([["Item", "Price"], ["Lamp", 40]])
+    got = x.do(total="Price", **{"as": "count"})
+    check("a single row can be counted", x.sheet.raw.get((3, 2)) in ("=COUNT(B2:B2)", "=COUNT(B2)"), got)
+    x.close()
     for text in ("USD 12.50", "12.50 usd", "EUR 1.234,56", "CHF 1'123.45", "CAD 15", "12.50 €", "US$12", "15 zł"):
         x = Excel([["Item", "Price"], ["A", 10], ["B", text], ["C", 20]])
         got = x.do(total="Price")

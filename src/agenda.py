@@ -109,7 +109,7 @@ def span(said, now):
         n = {None: 7, "few": 3, "couple of": 2}.get(m[1]) or reflex.number(m[1]) or 0
         return Span(f"in the next {n} days", now, datetime.combine(now.date(), datetime.min.time()) + timedelta(n), n) if 1 < n < 8 else None      # of a longer time the names of the days would not say which one
     if now.weekday() > 4:
-        text = re.sub(r"^(?:.* )?(?:coming week|week ahead)$", "next week", text)
+        text = re.sub(r"^(?:(?:on|for|in|over|during|this|the|my|of|about|whole|entire|full|all|through|throughout) )*(?:coming week|week ahead)$", "next week", text)
     if not re.match(r"in \w+ (?:days?|weeks?)$", text):
         text = re.sub(r"^(?:(?:on|for|in|over|during|this|the|my|of|coming|about|at(?= (?:the |this |next )?weekend$))(?: |$))+", "", text)
     if m := re.fullmatch(rf"(\w+) (day|week)s? from(?: now)?|(?!next )(\w+) (day|week)s? (?:from|on) (today|tomorrow|(?:next )?(?:{_DAY}))|(today|tomorrow|{_DAY}) (week)", text):       # "a week from Tuesday", in Britain "a week on Tuesday" or "Tuesday week"

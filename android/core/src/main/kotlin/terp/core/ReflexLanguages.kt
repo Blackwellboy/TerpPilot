@@ -5,7 +5,7 @@ import java.time.LocalTime
 
 /** Whole commands from src/languages.toml and the individual language files. */
 internal object ReflexLanguages {
-    private val please = Regex("^(?:bitte|por favor|s'il te plaît|s'il vous plaît|per favore),? |,? (?:bitte|por favor|s'il te plaît|s'il vous plaît|per favore)$")
+    private val please = Regex("^(?:bitte|por favor|s'il (?:te|vous) pla[îi]t|per favore),? |,? (?:bitte|por favor|s'il (?:te|vous) pla[îi]t|per favore)$")
     private val time = Regex(
         "wie (?:spät|spaet) ist es|wie viel uhr ist es|wieviel uhr ist es|sag mir die uhrzeit|" +
             "¿?qu[ée] hora es(?: ahora)?|¿?qu[ée] horas son|dime la hora|" +
@@ -130,16 +130,19 @@ internal object ReflexLanguages {
             "(?:apri|aprire|aprimi|avvia|lancia) (?:l'app |l'applicazione )?(.+)"
     )
     private val unclear = Regex(
-        """\b(?:und|dann|aber|oder|nicht|nie|wenn|falls|bevor|danach|y|luego|pero|o|no|nunca|si|después|""" +
+        """(?<![\p{L}\p{M}\p{N}_])(?:und|dann|aber|oder|nicht|nie|wenn|falls|bevor|danach|y|luego|pero|o|no|nunca|si|después|""" +
             """et|puis|mais|ou|ne|pas|jamais|ensuite|e|depois|mas|ou|não|nao|se|poi|ma|non|mai|prima|""" +
-            """and|then|but|or|not|never|don't|if|unless|instead|except|without|before|after|when|until)\b|[,;!?]"""
+            """and|then|but|or|not|never|don't|if|unless|instead|except|without|before|after|when|until)(?![\p{L}\p{M}\p{N}_])|[,;!?]"""
     )
 
     fun read(text: String, apps: List<AppInfo>): Move? {
-        val plain = Normalizer.normalize(text, Normalizer.Form.NFC).trimEnd()
+        val plain = Normalizer.normalize(text, Normalizer.Form.NFC).trimEnd().removePrefix("¡")
         val phrase = plain.removeSuffix("。").removeSuffix("？").removeSuffix("！").removeSuffix("؟").removeSuffix("।").trimEnd()
         Answers.volume(phrase) { read(it, emptyList()) }?.let { return it }
-        var result = original(plain.replace(please, ""), apps)
+        val withoutPlease = phrase.replace(please, "")
+        val request = if (withoutPlease == phrase) phrase
+            else withoutPlease.trim().removePrefix("¡").removeSuffix("!").trimEnd()
+        var result = original(request, apps)
         for (words in phoneWords) {
             val move = words.read(phrase, apps) { now() } ?: continue
             // Shared spellings can have different meanings, e.g. Spanish and Danish "tres".

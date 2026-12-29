@@ -400,8 +400,13 @@ def main(doc):
 
 
 def sentences(text):
+    # Keep closing quotes and brackets with the sentence they finish.
+    start, parts = 0, []
+    for m in re.finditer(r"(?<=[.!?])[\"”’')\]]*(\s+)(?=[\"“‘'(\[]?[A-Z0-9])", text):
+        parts.append(text[start:m.start(1)])
+        start = m.end()
     out = []
-    for part in re.split(r"(?<=[.!?])[\"”’')\]]*\s+(?=[\"“‘'(\[]?[A-Z0-9])", text):
+    for part in parts + [text[start:]]:
         if out and (re.search(r"\b(?:Mr|Mrs|Ms|Dr|Prof|St|vs|No|Inc|Ltd|Co|Jr|Sr|U\.S|U\.K|e\.g|i\.e|[A-Z])\.$", out[-1]) or len(out[-1]) < 12):
             out[-1] += " " + part
         else:

@@ -64,6 +64,9 @@ def money():
     for text, want in {"4.5 out of 5 stars\n1,234 ratings": (4.5, 5, 1234), "4,7 von 5 Sternen\n(1.204)": (4.7, 5, 1204), "★ 4.92\n(120)": (4.92, 5, 120), "4.6 (2.1K)": (4.6, 5, 2100), "Scored 8.7\nExcellent\n312 reviews": (8.7, 10, 312), "4.1/5": (4.1, 5, None), "Rated 4.5 out of 5\n(88)": (4.5, 5, 88),
                        "5-star hotel": (None, 5, None), "4 stars & up": (None, 5, None), "Pack of 5 (12)": (None, 5, None), "24/7 support": (None, 5, None), "10/10/2026": (None, 5, None)}.items():
         check(f"a rating: {text!r}", R.rated(text) == want, R.rated(text))
+    for text, want in (("4.5 out of 5\n$29.99", (4.5, 5)), ("4,8 sur 5\r\n€14", (4.8, 5)), ("8/10\n£20", (8, 10)),
+                       ("4/5  $20", (None, 5)), ("4/5\t%", (None, 5)), ("4/5/2026", (None, 5)), ("4/5 0", (None, 5))):
+        check(f"rating and next line: {text!r}", R.rated(text)[:2] == want, R.rated(text))
 
 
 def keys():

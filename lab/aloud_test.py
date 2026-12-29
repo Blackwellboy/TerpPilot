@@ -16,13 +16,46 @@ def check(name, ok, seen=""):
     print("PASS" if ok else "FAIL", name, "" if ok else f"| {seen!r}"[:500], flush=True)
 
 
+# ---- short date order, mocked without touching Windows settings
+def _check_short_dates():
+    had = aloud.ctypes
+    us, eu = "On January 2, 2026 or by March 4", "On February 1, 2026 or by April 3"
+    try:
+        for fmt, ret, want, said in (
+            ("ddd, M/d/yyyy", 14, True, us), ("dddd, M/d/yyyy", 15, True, us), ("ddd M/d/yy", 11, True, us),
+            ("'day' M/d/yyyy", 15, True, us), ("M/d/yyyy", 9, True, us), ("yyyy-MM-dd", 11, True, us),
+            ("", 0, True, us), ("dd/MM/yyyy", 0, True, us),
+            ("dd/MM/yyyy", 11, False, eu), ("ddd, d/M/yyyy", 14, False, eu), ("dddd, dd/MM/yyyy", 17, False, eu),
+            ("'month' d/M/yyyy", 17, False, eu), ("d/M/yyyy", None, False, eu),
+        ):
+            def get_locale(locale, kind, buf, size, _f=fmt, _r=ret):
+                buf.value = _f
+                return _r
+            aloud.ctypes = types.SimpleNamespace(create_unicode_buffer=had.create_unicode_buffer, windll=types.SimpleNamespace(kernel32=types.SimpleNamespace(GetLocaleInfoEx=get_locale)))
+            got = (aloud.month_first(), aloud.spoken("On 1/2/2026 or by 3/4"))
+            check(f"short date: {fmt!r} ({ret})", got == (want, said), got)
+        aloud.ctypes = types.SimpleNamespace(create_unicode_buffer=had.create_unicode_buffer)
+        check("short date: no windll falls back to month first", aloud.month_first() is True)
+    finally:
+        aloud.ctypes = had
+_check_short_dates()
+
+
 # ---- one piece, the way it is said
 aloud.month_first = lambda: True
+for text, month in (("2023-02-29", "February"), ("On 29/02/1900", "February"), ("By 4/31", "April")):
+    got = aloud.spoken(text)
+    check(f"no such date: {text}", month not in got, got)
 for text, want in {
+    "On 2/29": "On February 29", "2000-02-29": "February 29, 2000",
     "Width: <5 mm. Height: >5 mm.": "Width: less than 5 millimeters. Height: more than 5 millimeters.",
     "Width:<5 mm (>3 mm)": "Width: less than 5 millimeters (more than 3 millimeters)", "3<5, 5>3": "3 is less than 5, 5 is more than 3",
     "-5% - -8% = 3%": "minus 5 percent minus minus 8 percent equals 3 percent", "9% - 8% = +1%": "9 percent minus 8 percent equals plus 1 percent",
     "A change of -5% - not good.": "A change of minus 5 percent, not good.", "Extend it by 1/2-day increments.": "Extend it by one half-day increments.",
+    "Buy a $5 t-shirt, $15 T-bone or a 5€ t-shirt": "Buy a 5 dollar t-shirt, 15 dollars T-bone or a 5 euro t-shirt",
+    "A $20 k-pop album and a $10 b-side": "A 20 dollar k-pop album and a 10 dollar b-side",
+    "$2.5M, $5 K and $5 million": "2.5 million dollars, 5 thousand dollars and 5 million dollars",
+    "Plans from $5 M/month or $5 K/day": "Plans from 5 million dollars a month or 5 thousand dollars a day", "It raised $5 M\u2014its largest round.": "It raised 5 million dollars, its largest round.",
     "The meeting is at 14:30 on 2026-12-23.": "The meeting is at 2 30 P M on December 23, 2026.",
     "From 9:05 a.m. to 3:00 PM": "From 9 oh 5 A M to 3 P M", "He left at 4 p.m.": "He left at 4 P M.", "On 12/25/2026 or by 12/25": "On December 25, 2026 or by December 25",
     "It costs $1,250.50, down from $1.2M.": "It costs 1,250 dollars and 50 cents, down from 1.2 million dollars.", "$0.99, €3 and £3.01": "99 cents, 3 euros and 3 pounds and 1 penny",
@@ -41,6 +74,8 @@ for text, want in {
     "5 - 3 = 2, and 5 - 8 = -3.": "5 minus 3 equals 2, and 5 minus 8 equals minus 3.", "120 – 45.50 = 74.50": "120 minus 45.50 equals 74.50", "$10 - $7 = $3": "10 dollars minus 7 dollars equals 3 dollars", "3 × 4 = 12 and 100 / 4 = 25": "3 times 4 equals 12 and 100 divided by 4 equals 25",
     "Add 1 1/2 cups of flour and 1/2 cup of milk, then wait 2 3/4 hours": "Add 1 and one half cups of flour and one half cup of milk, then wait 2 and three quarters hours", "It ran 1h 1m, then 2h 30m": "It ran 1 hour and 1 minute, then 2 hours and 30 minutes",
     "1920 x 1080, 20 - 25 people, May 5 - May 7": "1920 by 1080, 20 to 25 people, May 5, May 7",
+    "Compare 2.1/2 and 1/2.": "Compare 2.1/2 and one half.",
+    "Try 1/2.5, 2/5.2 or 1 1/2.5.": "Try 1/2.5, 2/5.2 or 1 1/2.5.",
     "Extend it by 1/2 day.": "Extend it by one half day.", "We met on 5/7 days.": "We met on 5 out of 7 days.",
     # and what must stay as it is
     "The answer is 42.": "The answer is 42.", "They won 3-2 and/or drew.": "They won 3-2 and/or drew.", "YouTube, iPhone and macOS": "YouTube, iPhone and macOS", "The U.S. team, Dr. Smith": "The U.S. team, Dr. Smith",
@@ -58,6 +93,12 @@ for text, want in ((">5 mm", "more than 5 millimeters"), (">−5%", "more than m
 for name, text, want in (
     ("whole sentences", "Done. I moved it to Thursday. Anything else?", ["Done.", "I moved it to Thursday.", "Anything else?"]),
     ("a full stop that ends nothing", "Dr. Smith came at 3 p.m. today, e.g. with No. 5. Then he left.", ["Dr. Smith came at 3 p.m. today, e.g. with No. 5.", "Then he left."]),
+    ("abbreviated month dates", "The deadline is Jan. 5, 2026. Closed Dec. 24 through Jan. 2. Then we reopen.", ["The deadline is Jan. 5, 2026.", "Closed Dec. 24 through Jan. 2.", "Then we reopen."]),
+    ("lowercase month dates", "The deadline is jan. 5, 2026. Next step.", ["The deadline is jan. 5, 2026.", "Next step."]),
+    ("other month abbreviations", "From Feb. 14 to Mar. 3, Apr. 1, Jun. 2, Jul. 4, Aug. 8, Sep. 9, Sept. 12, Oct. 31, Nov. 11, and Dec. '26.", ["From Feb. 14 to Mar. 3, Apr. 1, Jun. 2, Jul. 4, Aug. 8, Sep. 9, Sept. 12, Oct. 31, Nov. 11, and Dec. '26."]),
+    ("day-first and month range", "On 5 Jan. 2026, closed Jan. – Feb. 2026.", ["On 5 Jan. 2026, closed Jan. – Feb. 2026."]),
+    ("month abbreviation ending a sentence", "It starts in Jan. Next year we expand. See you in May. 5 people came.", ["It starts in Jan.", "Next year we expand.", "See you in May.", "5 people came."]),
+    ("non-month caps and names", "The rate is 5% APR. 10% next year. I spoke to Jan. Then she left.", ["The rate is 5% APR.", "10% next year.", "I spoke to Jan.", "Then she left."]),
     ("markdown", "## Result\n\n**It works.** See [the page](https://x.com/a) and `foo`.\n\n---", ["Result.", "It works.", "See the page and foo."]),
     ("a short list is one sentence", "You need:\n- milk\n- eggs\n- bread", ["You need:", "milk, eggs and bread."]),
     ("a long one is not", "1. Save the file in your own folder.\n2. Close the app and start it again", ["1. Save the file in your own folder.", "2. Close the app and start it again"]),
@@ -102,6 +143,10 @@ for i in range(0, len(text), 5):
     add(text[i:i + 5]); seen.append(len(v.saying))
 check("an answer is said while it is being written", seen[5] == 1 and seen[-1] == 2, seen)
 v.say(text); check("and the end of it once it is there, nothing twice", [s[1] for s in v.saying] == ["Take the lighter one.", "You carry it every day, e.g. to work.", "The rest hardly matters."], v.saying)
+v.hush(); add = v.flow(); text = "The deadline is Jan. 5, 2026. Next step is review."; seen = []
+for i in range(0, len(text), 5):
+    add(text[i:i + 5]); seen.append(len(v.saying))
+v.say(text); check("streaming does not split mid-date", seen[4] == 0 and seen[-1] == 1 and [s[1] for s in v.saying] == ["The deadline is Jan. 5, 2026.", "Next step is review."], (seen, v.saying)); v.hush()
 add = v.flow(); add("First part. Second"); v.hush(); add(" part. Third part."); v.say("First part. Second part. Third part.")
 check("he talks into it: the rest is not said either", v.saying == [], v.saying)
 add = v.flow(); add("Yes. It is the lig"); v.hush(); v.say("Yes. All five are there."); check("nor is another answer that begins the same way lost", len(v.saying) == 2, v.saying); v.hush()

@@ -8,7 +8,7 @@ object ReflexApps {
     private val clock = pattern("(?:(?:open|show(?: me)?|view|list) (?:the |my )?)?(alarms|timers|stop ?watch)")
     private const val PLAYER = "(?:on|using|in|through|via|with|from)"
     private const val INSIDE = "(?:inside|within)"
-    private val play = pattern("play (.+?)(?: (?:$PLAYER|$INSIDE) (spotify|you ?tube music|apple music|the music app))?")
+    private val play = pattern("play (.+?)(?: +(?:$PLAYER|$INSIDE) +(spotify|you ?tube music|apple music|the music app))?")
     private val unknownPlayer = pattern("play (.+?) $PLAYER ([\\p{L}0-9'-]+(?: [\\p{L}0-9'-]+){0,3})")
     private val notMusic = pattern("""\b(?:$PLAYER|games?|chess|cards|videos?|voicemail|messages?|recordings?|next|previous|again|later|tomorrow|tonight|some|for|at|to|store|queue|louder|quieter|volume|pause|stop|back|button|alarm|timer)\b""")
     private val qualifier = pattern("""\b(?:using|with|on|by|from|tomorrow|later|next|via|at|in)\b""")
@@ -20,7 +20,18 @@ object ReflexApps {
     // Consume extra spaces in the command suffix without flattening a quoted place.
     private const val MAP_SUFFIX = " +(?:with|using|in|on) +(?:(?:a|the) +map|(?:google +)?maps)"
     private val place = pattern("(?:show(?: me)?|find|locate) (.+?)$MAP_SUFFIX")
-    private val route = pattern("(?:(?:get |give me |show me )?(?:(walking|driving|cycling|transit) )?directions|navigate|drive|walk|bike) to (.+?)(?:$MAP_SUFFIX)?")
+    private val walkHome = pattern("(?:(?:get(?: me)?|give me|show(?: me)?) )?walking directions home(?:$MAP_SUFFIX)?")
+    private val route = pattern("(?:(?:get |give me |show me )?(?:(walking|driving|cycling|transit) )?directions|navigate|drive|walk|bike|cycle) to (.+?)(?:$MAP_SUFFIX)?")
+    // "Cycle to" can mean switching controls. Keep quoted names and explicit Maps requests literal.
+    private val cycleControl = pattern(
+        """(?:.+ )?(?:settings?|timers?|alarms?|alarm ?clocks?|stop ?watch|modes?|themes?|tabs?|apps?|brightness|volume|""" +
+            """flash ?light|torch|ringers?|hotspot|wallpaper|notifications?|keyboard|auto[- ]?rotate|(?:home|back|power) button)|""" +
+            """(?:the |my )?(?:silent|vibrate|mute|unmute|louder|quieter|ring|lock|unlock|rotation|location|gps|languages?|airplane|""" +
+            """display|privacy|security|accessibility|accounts?|data usage|date|power saving|screen timeout|sleep|vibration|haptics?|spell check|zoom|cast|sync|sound|storage|network|internet|mobile data|battery (?:saver|percentage)|fonts?|(?:font|text|display) size|ringtones?|camera|nfc|dnd|""" +
+            """notification shade|control cent(?:er|re)|(?:volume|brightness) level)|about (?:this |my |the )?phone|""" +
+            """(?:turn )?(?:volume|brightness) (?:up|down|(?:to )?\d+(?: ?%| per ?cent)?)|(?:\d+ ?%|.+ per ?cent)|""" +
+            """(?:the )?(?:(?:home|settings|lock) screen|(?:last|previous|next) (?:track|song|window|option)|wi[ -]?fi|bluetooth)"""
+    )
     private val inside = pattern("^search inside ")
     private val browser = pattern("(?:search|look up)(?: (?:in|on))? (?:the |my )?browser for (.+)")
     private val inBrowser = pattern("(?:search(?: for)?|look up) (.+?) (?:in|on|using) (?:the |my )?browser")
@@ -45,6 +56,8 @@ object ReflexApps {
         Step("do" to "app", "kind" to kind, *fields)
 
     internal fun unknownPlayer(text: String): Boolean {
+        // A rejected title on a supported player is not an unknown music app.
+        if (play.matchEntire(text)?.groupValues?.get(2)?.isNotEmpty() == true) return false
         val (title, name) = unknownPlayer.matchEntire(text)?.destructured ?: return false
         return words(title) != null && words(name) != null && !notMusic.containsMatchIn(title)
     }
@@ -67,18 +80,23 @@ object ReflexApps {
         if (camera.matches(text)) return app("photo")
         if (video.matches(text)) return app("video")
         clock.matchEntire(text)?.let { return app(it.groupValues[1].lowercase().replace(" ", "")) }
-        play.matchEntire(text)?.let {
+        play.matchEntire(mapText)?.let {
+            if (hidden.containsMatchIn(mapText)) return null
             val (raw, player) = it.destructured
-            if ((notMusic.containsMatchIn(raw) || insidePlayer.containsMatchIn(raw)) && !quoted.matches(raw)) return null
-            val query = words(raw) ?: return null
+            val single = raw.startsWith('\'') || raw.startsWith('‘')
+            val query = (if (single) destination(raw) else words(raw)) ?: return null
+            if (query == raw && (notMusic.containsMatchIn(raw) || insidePlayer.containsMatchIn(raw))) return null
             if (query.length > 120) return null
             return app("play", "query" to query, "player" to player.lowercase().replace("you tube", "youtube"))
         }
         if (hidden.containsMatchIn(mapText)) return null
+        if (walkHome.matches(mapText)) return Step("do" to "navigate", "to" to "home", "how" to "walk")
         route.matchEntire(mapText)?.let {
             val (mode, raw) = it.destructured
             val name = destination(raw) ?: return null
             if (name == raw) {
+                if (mapText.equals("cycle to $raw", ignoreCase = true) &&
+                    (cycleControl.matches(raw) || ReflexTimes.timeOrDuration(raw.lowercase()))) return null
                 if (routeLimit.containsMatchIn(raw) || takingTransit.containsMatchIn(raw)) return null
                 // Keep explicit map searches for destinations like "the museum in Paris".
                 // A qualifier cannot be safely interpreted as a navigation option.
@@ -89,7 +107,7 @@ object ReflexApps {
             }
             val how = when (mode.ifBlank { text.substringBefore(' ') }.lowercase()) {
                 "walking", "walk" -> "walk"
-                "cycling", "bike" -> "bike"
+                "cycling", "bike", "cycle" -> "bike"
                 "transit" -> "transit"
                 else -> "drive"
             }
@@ -99,7 +117,17 @@ object ReflexApps {
             val query = destination(it.groupValues[1]) ?: return null
             return Step("do" to "go", "url" to (ReflexPlaces.search("search Maps for \"$query\"") ?: return null))
         }
-        val search = text.replaceFirst(inside, "search in ")
+        // mapText keeps quoted spacing and punctuation, but extra spaces around wake words
+        // can leave its command prefix unnormalised. Take the prefix from text and the quoted part from mapText.
+        val quotedAt = mapText.indexOfAny(charArrayOf('"', '“', '‘', '\''))
+        val flatAt = text.indexOfAny(charArrayOf('"', '“', '‘', '\''))
+        val search = when {
+            !inside.containsMatchIn(text) -> text
+            inside.containsMatchIn(mapText) -> mapText.replaceFirst(inside, "search in ")
+            quotedAt >= 0 && flatAt >= 0 ->
+                text.take(flatAt).replaceFirst(inside, "search in ") + mapText.drop(quotedAt)
+            else -> text.replaceFirst(inside, "search in ")
+        }
         (browser.matchEntire(search) ?: inBrowser.matchEntire(search))?.let {
             val url = ReflexPlaces.search("search for " + it.groupValues[1]) ?: return null
             if (!url.startsWith("https://www.google.com/search?q=")) return null

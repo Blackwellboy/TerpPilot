@@ -74,7 +74,7 @@ LOOSE = rule(r"\b(?:this|that|these|those|here|there|it|them|they|no|wait|actual
              r"^(?:all |all of )?(?:the )?(?:ingredients?|rest|same|stuff|things?|something|anything|everything|whatever|what|all|which|who|how|items?|(?:(?:an?|another|one|two|three|a few|a couple(?: of)?|some|\d+) )?(?:(?:more|new|other) )*(?:items?|things?|tasks?|entry|entries)$|following$|nothing|on|an? (?:poem|e-?mail|letter|message|story|song|joke))\b|^(?:add|put|take|remove)\b|(?:^|\band )(?:go|switch|jump|return|scroll|move)(?: back| over)?$|"
              rf"^(?:some |{'|'.join([*reflex.NUMBERS, *reflex.TENS])}|\d)*\s*(?:more)?$")
 # On a shopping list: "milk but not eggs", "milk or cream", "milk back", "a star on the milk" are more than the names of things
-HEDGED = rule(r"\b(?:or|not|but|except|either|rather|instead|if|unless|whether|because)\b|\b(?:again|back|twice)$|(?<!-)\b(?:to|on|off|through|next to)\b(?!-)|^another\b(?! .* of )|"
+HEDGED = rule(rf"\b(?:or|not|but|except|either|rather|instead|if|unless|whether|because)\b|\b(?:again|back|twice)$|(?<!-)\b(?:to|on|off|through|next to)\b(?!-)|^another\b(?! (?!\d|(?:{'|'.join([*reflex.NUMBERS, *reflex.TENS])})\b).* of )|"
               # and written down without its commas, "milk eggs" is two things
               r"\b(?:eggs|apples|bananas|onions|potatoes|tomatoes|carrots|lemons|oranges|grapes|avocados|cucumbers|mushrooms) (?!and\b|with\b|from\b|for\b|in\b)[^\W\d]|\bmilk (?:eggs|butter|cheese|apples|bananas|onions|potatoes|tomatoes)\b")
 # Something done to a thing that is on a list, or asked about it, is no new thing for it
@@ -226,7 +226,9 @@ def without(item):
 def clean(item, shop=False):
     item = re.sub(r"^(?:[-*•#]+ |\[[ xX]?\] )+", "", one(item)).strip(" ,;:").rstrip(".!")
     if shop:
-        item = re.sub(rf"(?i)^another (?:({_NUM})|(?={UNIT}\b))(?= ?\w)", lambda m: f"{m[1] or 'one'} more" + " " * (not m[1]), item)       # "another 2 eggs" are 2 more
+        # Only a whole quantity counts: the "ten" in "tent" is part of the item.
+        item = re.sub(rf"(?i)^another (?:({_NUM}){SIZE} |(\d+(?:[.,]\d+)?)(?=(?:kg|g|l|ml|oz|lbs?) \w)|(?={UNIT} ))(?=\w)",
+                      lambda m: f"{m[1] or m[2] or 'one'} more ", item)
         item = re.sub(r"(?i)^(?:some more|some|the|buy|get)\s+(?=\w)", "", item)
         if not AMOUNT.fullmatch(item) and not re.match(r"(?i)a (?:lot|few|couple|dozen|half)\b", item):
             item = re.sub(r"(?i)^an?\s+(?!and\b)(?=\w)", "", item)
@@ -312,7 +314,10 @@ class Lists:
     def item(line):
         """What stands on a line, or "" for an empty one, a heading, and one he ticked off himself."""
         line = line.strip()
-        return "" if re.match(r"# |(?:[-*•] )?\[[xX]\]", line) else re.sub(r"^(?:(?:[-*•]|\d+[.)])\s+)?(?:\[ ?\]\s*)?", "", line)
+        if re.match(r"#{1,6}(?:\s|$)", line):
+            return ""
+        line = re.sub(r"^(?:[-*•]|\d+[.)])\s+", "", line)
+        return "" if re.match(r"\[[xX]\]", line) else re.sub(r"^\[ ?\]\s*", "", line)
 
     def items(self, name):
         return [x for x in map(self.item, self.load(name)[2]) if x]

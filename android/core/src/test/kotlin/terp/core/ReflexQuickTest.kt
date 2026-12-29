@@ -181,6 +181,19 @@ class ReflexQuickTest {
         assertTrue(phone.did.isEmpty())
     }
 
+    @Test fun weightUnitAliases() {
+        for ((phrase, expected) in listOf(
+            "2.5 kgs to lbs" to "About 5.51 lb",
+            "0.25 kilogrammes in grammes" to "250 g",
+            "1000 grammes to kgs" to "1 kg",
+            "one kilogramme to grams" to "1000 g"
+        )) {
+            val move = Reflexes.read(phrase, null, emptyList())
+            assertEquals(phrase, expected, (move as? Move.Tell)?.words)
+        }
+        assertNull(ReflexMeasures.read("2 kgs to litres"))
+    }
+
     @Test fun requests() {
         assertEquals(153, requests.distinct().size)
         for (row in requests) {
@@ -223,6 +236,39 @@ class ReflexQuickTest {
         }
     }
 
+    @Test fun conversionsInto() {
+        for (phrase in listOf("convert three miles into kilometres", "Can you convert three miles into kilometres?")) {
+            val move = Reflexes.read(phrase, null, emptyList()) as Move.Tell
+            assertEquals(phrase, "About 4.83 km", move.words)
+            assertEquals(phrase, Line.Key.ABOUT_NUMBER, move.line?.key)
+        }
+        for ((expected, phrase) in listOf(
+            "5 mi" to "convert 8.04672 kilometres into miles",
+            "6.35 cm" to "convert 2.5 inches into centimetres",
+            "45.72 cm" to "what is 1.5 feet into cm?",
+            "0.00125 m" to "what's 1.25 mm into metres?",
+            "1.25 kg" to "how much is 1250 grams into kg?",
+            "25.4 cm" to "10 in into cm",
+            "1.5 l" to "convert 1500 ml into litres"
+        )) {
+            val move = Reflexes.read(phrase, null, emptyList()) as Move.Tell
+            assertEquals(phrase, expected, move.words)
+            assertNull(phrase, move.line)
+        }
+        for (phrase in listOf(
+            "convert three miles into kilometres per hour", "convert three miles into kilometres and text Mia",
+            "convert three miles into kilometres then open Maps", "convert three miles into kilometres tomorrow",
+            "convert three miles into", "convert into kilometres", "convert miles into kilometres",
+            "tell me how to convert three miles into kilometres", "what is convert three miles into kilometres",
+            "convert 1.25 Mm into metres", "convert 2 ML into L",
+            "convert -5 miles into km", "convert 10 ml into grams", "convert 10 km into km",
+            "convert 2 cups of flour into grams"
+        )) {
+            assertNull(phrase, Reflexes.read(phrase, null, emptyList()))
+            assertEquals(phrase, listOf(phrase), Reflexes.split(phrase))
+        }
+    }
+
     @Test fun `alarms that repeat every week`() {
         val week = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
         fun check(phrase: String, time: String, days: List<String>, label: String = "") = assertEquals(phrase,
@@ -256,19 +302,154 @@ class ReflexQuickTest {
         assertEquals("91 days until Western Easter, Sunday, 28 March 2027.", ReflexDates.read("days until easter", today))
         assertEquals("1 day until Western Easter, Sunday, 16 April 2028.", ReflexDates.read("days until easter", LocalDate.of(2028, 4, 15)))
         assertEquals("ISO week 53 of 2020.", ReflexDates.read("what week is it", LocalDate.of(2021, 1, 1)))
+        for ((date, expected) in listOf(
+            LocalDate.of(2021, 1, 3) to "ISO week 53 of 2020.", LocalDate.of(2021, 1, 4) to "ISO week 1 of 2021.",
+            LocalDate.of(2022, 1, 1) to "ISO week 52 of 2021.", LocalDate.of(2022, 1, 3) to "ISO week 1 of 2022.",
+            LocalDate.of(2024, 12, 29) to "ISO week 52 of 2024.", LocalDate.of(2024, 12, 30) to "ISO week 1 of 2025.",
+            LocalDate.of(2025, 12, 29) to "ISO week 1 of 2026.", LocalDate.of(2026, 12, 31) to "ISO week 53 of 2026.",
+            LocalDate.of(2027, 1, 3) to "ISO week 53 of 2026.", LocalDate.of(2027, 1, 4) to "ISO week 1 of 2027."
+        )) assertEquals(date.toString(), expected, ReflexDates.read("what week number is it today", date))
+        for (phrase in listOf("what week is it today", "what week number is it now", "what week number is it right now",
+            "what week is this", "what week number is this week", "what week number is today", "what week number are we in",
+            "which week number is it", "which week are we in", "what iso week is it", "what's the current week",
+            "what's the current week number", "what's the iso week", "what's the iso week number",
+            "what's the week number today", "what's today's week number", "what week of the year is it", "what's the week of the year")) {
+            assertEquals(phrase, "ISO week 1 of 2025.", ReflexDates.read(phrase, LocalDate.of(2024, 12, 30)))
+            assertTrue(phrase, ((Reflexes.read("$phrase?", null, emptyList()) as? Move.Tell)?.words.orEmpty()).matches(Regex("""ISO week \d{1,2} of \d{4}\.""")))
+        }
+        for (phrase in listOf("what's the week", "what week", "what week is it tomorrow", "what week number is tomorrow",
+            "what week is next week", "what week is that", "what week of the month is it", "what's this week's number",
+            "what's the current week at work", "what week number is it in tokyo", "what week number is it and text mia")) {
+            assertNull(phrase, ReflexDates.read(phrase, LocalDate.of(2024, 12, 30)))
+            assertNull(phrase, Reflexes.read(phrase, null, emptyList()))
+            assertEquals(phrase, listOf(phrase), Reflexes.split(phrase))
+        }
         assertEquals("Tuesday, 29 February 2028", ReflexDates.read("what day is february 29", today))
+        assertEquals("Tuesday, 29 February 2028", ReflexDates.read("what day is february 29 in 2028", today))
+        assertEquals("Tuesday, 29 February 2028", ReflexDates.read("what day is the 29th of february of 2028", today))
+        assertEquals("429 days until Tuesday, 29 February 2028.", ReflexDates.read("days until february 29,2028", today))
+        assertEquals("Western Easter, Sunday, 16 April 2028", ReflexDates.read("what day is easter in 2028", today))
+        assertEquals("Saturday, 1 January 2028", ReflexDates.read("what day is new year's day in 2028", today))
+        assertNull(ReflexDates.read("what day is february 29 in 2100", today))
+        assertNull(ReflexDates.read("days until christmas in 2025", today))
         assertNull(ReflexDates.read("what day is february 29 2027", today))
         assertNull(ReflexDates.read("days until 3 may 2025", today))
         assertNull(ReflexDates.read("what day is may the very first", today))
     }
 
+    @Test fun `minutes before a month are not the day of that month`() {
+        for (text in listOf("Remind me at 23:59 December 31, 2026", "Meet at 09:00 February 29, 2028",
+                "Call at 08:35:59 April 30", "Meet at 12:00 on 29 February 2028")) {
+            assertNull(text, Reflexes.clarificationLine(text))
+        }
+        for (text in listOf("Meet at 08:15 February 29, 2027", "Remind me at 09:12 April 31",
+                "Meet at 08:15 on 29 February 2100")) {
+            assertEquals(text, Line.Key.CLARIFY_BAD_DATE, Reflexes.clarificationLine(text)?.key)
+        }
+    }
+
+    @Test fun datesBesideToday() {
+        for (s in listOf("what was yesterday's date", "what day was yesterday", "what date was it yesterday", "what was the date yesterday")) {
+            assertEquals(s, "Thursday, 29 February 2024", ReflexDates.read(s, LocalDate.of(2024, 3, 1)))
+            assertEquals(s, "Wednesday, 31 December 2025", ReflexDates.read(s, LocalDate.of(2026, 1, 1)))
+        }
+        val last = LocalDate.of(2025, 12, 31)
+        for (s in listOf("what is tomorrow's date", "what's the date tomorrow", "what day is tomorrow", "what date will it be tomorrow")) {
+            assertEquals(s, "Thursday, 1 January 2026", ReflexDates.read(s, last))
+        }
+        assertEquals("Wednesday, 31 December 2025", ReflexDates.read("what date is it", last))
+        assertNull(ReflexDates.read("what's tomorrow's date in tokyo", last))
+        assertNull(ReflexDates.read("what day was yesterday and call sam", last))
+    }
+
+    @Test fun holidaysBeforeTheCalendarCutoff() {
+        val today = LocalDate.of(2026, 12, 31)
+        for (s in listOf("what day is new year's day 1582", "what day is easter 1500", "days until christmas 0000")) {
+            assertNull(s, ReflexDates.read(s, today))
+        }
+        assertEquals("Saturday, 1 January 1583", ReflexDates.read("what day is new year's day 1583", today))
+    }
+
+    @Test fun isoCalendarQuestions() {
+        val today = LocalDate.of(2025, 12, 31)
+        for (s in listOf("what day is 2028-02-29", "what weekday is 2028-02-29", "what day does 2028-02-29 fall on")) {
+            assertEquals(s, "Tuesday, 29 February 2028", ReflexDates.read(s, today))
+        }
+        assertEquals("1 day until Thursday, 1 January 2026.", ReflexDates.read("days until 2026-01-01", today))
+        assertEquals("0 days until Wednesday, 31 December 2025.", ReflexDates.read("days till 2025-12-31", today))
+        for (s in listOf("what day is 2026-02-29", "what day is 2025-00-01", "what day is 2026-04-31",
+            "what day is 1582-12-31", "days until 2025-12-30", "what day is 02/03/2026",
+            "what day is 2026-01-01 at noon", "what day is 2026-01-01 and open maps")) {
+            assertNull(s, ReflexDates.read(s, today))
+        }
+    }
+
     @Test fun sameInstant() {
         fun time(place: String, now: String) = ReflexWorldTime.read("time in $place", ZonedDateTime.parse(now))?.words
+        assertEquals("It is 16:00 in the United Arab Emirates.", time("the united arab emirates", "2026-07-01T12:00Z"))
+        assertEquals("It is 00:00 in the United Arab Emirates, Friday.", time("the united arab emirates", "2026-12-31T20:00Z"))
+        assertEquals("It is 16:00 in the UAE.", time("the uae", "2026-07-01T12:00Z"))
+        assertEquals("Which city or region do you mean?", time("australia", "2026-07-01T12:00Z"))
+        assertTrue(Reflexes.read("What time is it in the United Arab Emirates?", null, emptyList()) is Move.Tell)
+        assertNull(Reflexes.read("What time is it in the United Arab Emirates tomorrow?", null, emptyList()))
         assertEquals("It is 04:00 in Tokyo, Friday.", time("tokyo", "2026-12-31T19:00Z"))
         assertEquals("It is 20:00 in New York, Wednesday.", time("new york", "2026-07-02T00:00Z"))
+        assertEquals("It is 09:00 in São Paulo.", time("sa\u0303o paulo", "2026-07-01T12:00Z"))
+        assertEquals("It is 09:00 in São Paulo.", time("são paulo", "2026-07-01T12:00Z"))
+        assertEquals("It is 22:00 in Rio de Janeiro, Tuesday.", time("rio de janeiro", "2026-07-01T01:00Z"))
+        assertNull(time("rio de janeiro tomorrow", "2026-07-01T12:00Z"))
         assertEquals("It is 17:45 in Nepal.", time("nepal", "2026-07-02T12:00Z"))
         assertEquals("It is 07:00 in New York.", time("new york", "2026-01-02T12:00Z"))
+        val july = "2026-07-02T12:00Z"
+        val jan = "2026-01-02T12:00Z"
+        for ((place, inJuly, inJan) in listOf(
+            Triple("gold coast", "It is 22:00 in Gold Coast.", "It is 22:00 in Gold Coast."),
+            Triple("cairns", "It is 22:00 in Cairns.", "It is 22:00 in Cairns."),
+            Triple("wollongong", "It is 22:00 in Wollongong.", "It is 23:00 in Wollongong."),
+            Triple("geelong", "It is 22:00 in Geelong.", "It is 23:00 in Geelong."),
+            Triple("broken hill", "It is 21:30 in Broken Hill.", "It is 22:30 in Broken Hill."),
+            Triple("alice springs", "It is 21:30 in Alice Springs.", "It is 21:30 in Alice Springs."),
+            Triple("fremantle", "It is 20:00 in Fremantle.", "It is 20:00 in Fremantle."),
+            Triple("brisbane", "It is 22:00 in Brisbane.", "It is 22:00 in Brisbane."),
+            Triple("hobart", "It is 22:00 in Hobart.", "It is 23:00 in Hobart."),
+            Triple("darwin", "It is 21:30 in Darwin.", "It is 21:30 in Darwin.")
+        )) {
+            assertEquals(place, inJuly, time(place, july))
+            assertEquals(place, inJan, time(place, jan))
+        }
+        assertEquals("It is 22:00 in Gold Coast.", ReflexWorldTime.read("gold coast time", ZonedDateTime.parse(jan))?.words)
+        assertEquals("It is 23:30 in Gold Coast.", time("gold coast", "2026-01-02T13:30Z"))
+        assertEquals("It is 00:30 in Wollongong, Saturday.", time("wollongong", "2026-01-02T13:30Z"))
+        assertEquals("It is 00:00 in Broken Hill, Saturday.", time("broken hill", "2026-01-02T13:30Z"))
+        assertEquals("Which city or region do you mean?", time("australia", july))
+        assertEquals("Which city or region do you mean?", time("australia", jan))
+        for (other in listOf("newcastle", "n.s.w.", "w.a.", "gold coast tomorrow")) assertNull(other, time(other, jan))
         assertNull(time("unknown", "2026-01-02T12:00Z"))
+    }
+
+    @Test fun dottedPlaceNames() {
+        fun time(place: String, now: String = "2026-07-01T12:00Z") =
+            ReflexWorldTime.read("time in $place", ZonedDateTime.parse(now))
+        assertEquals("It is 08:00 in Washington DC.", time("washington, d.c.")?.words)
+        assertEquals("It is 07:00 in Washington DC.", time("washington d.c", "2026-01-01T12:00Z")?.words)
+        assertEquals("It is 08:00 in NYC.", time("n.y.c.")?.words)
+        assertEquals("It is 13:00 in the UK.", time("the u.k.")?.words)
+        for (place in listOf("washington", "the u.s.")) assertEquals(Line.Key.WHICH_CITY, time(place)?.line?.key)
+        assertNull(time("n.y.c. and london"))
+        val reply = Reflexes.read("What time is it in Washington, D.C.?", null, emptyList()) as? Move.Tell
+        assertTrue(reply?.words?.contains("Washington DC") == true)
+    }
+
+    @Test fun newZealandClocks() {
+        fun time(place: String, now: String) = ReflexWorldTime.read("time in $place", ZonedDateTime.parse(now))?.words
+        val summer = "2026-01-02T10:30Z"
+        val winter = "2026-07-01T11:30Z"
+        assertEquals("It is 23:30 in Christchurch.", time("christchurch", summer))
+        assertEquals("It is 23:30 in Dunedin.", time("dunedin", winter))
+        assertEquals("It is 00:15 in the Chatham Islands, Saturday.", time("the chatham islands", summer))
+        assertEquals("It is 00:15 in Chatham Islands, Thursday.", time("chatham islands", winter))
+        assertEquals(Move.Tell(Line(Line.Key.WHICH_CITY)), ReflexWorldTime.read("time in new zealand"))
+        assertNull(time("chatham", summer))
     }
 
     @Test fun existingTimeQuestions() {
@@ -278,9 +459,70 @@ class ReflexQuickTest {
             assertTrue(s, move.line?.key in setOf(Line.Key.TIME_IN, Line.Key.TIME_IN_DAY))
         }
         assertNull(Reflexes.read("Wie spät ist es in Tokio und in Berlin?", null, emptyList()))
+        for ((s, city) in listOf(
+            "Wie spät ist es in Wien?" to "Wien", "Wie viel Uhr ist es in München?" to "München",
+            "Sag mir die Uhrzeit in Zürich" to "Zürich", "Wie spät ist es in Brüssel, bitte?" to "Brüssel",
+            "Wie spät ist es in Lissabon?" to "Lissabon", "Wie spät ist es in Athen?" to "Athen",
+            "Wie spät ist es in Moskau?" to "Moskau", "Wie spät ist es in Singapur?" to "Singapur",
+            "Wie spät ist es in Mu\u0308nchen?" to "München"
+        )) {
+            val move = Reflexes.read(s, null, emptyList()) as Move.Tell
+            assertTrue(s, move.line?.key in setOf(Line.Key.TIME_IN, Line.Key.TIME_IN_DAY))
+            assertEquals(s, city, move.line?.args?.get(1))
+        }
+        for (s in listOf("Wie spät ist es in Wien morgen?", "Wie spät ist es in München und in Zürich?",
+            "Wie spät ist es in Australien?", "Wie spät ist es in den USA?", "Wie spät ist es in Österreich?", "What time is it in Wien?")) {
+            assertNull(s, Reflexes.read(s, null, emptyList()))
+        }
         assertNull(Reflexes.read("¿Qué hora es en Tokio mañana?", null, emptyList()))
         assertEquals(Move.Tell("0.00001 km"), Reflexes.read("1 cm to km", null, emptyList()))
         assertEquals(Move.Tell("About 0.0022 lb"), Reflexes.read("1 g to lb", null, emptyList()))
+    }
+
+    @Test fun `an ordinary word is not a quantity followed by a unit`() {
+        for (text in listOf("am to km", "ac to f", "aft to cm", "onefoot in inches")) {
+            assertNull(text, Reflexes.read(text, null, emptyList()))
+        }
+        assertEquals(Move.Tell("2500 m"), Reflexes.read("2.5km to m", null, emptyList()))
+        assertEquals(Move.Tell("0.001 km"), Reflexes.read("a metre to km", null, emptyList()))
+        assertEquals(Move.Tell("32 °F"), Reflexes.read("zero°C in fahrenheit", null, emptyList()))
+    }
+
+    @Test fun pluralUnitAbbreviations() {
+        for ((phrase, expected) in listOf(
+            "2.5 kms to miles" to "About 1.55 mi", "10 miles to kms" to "About 16.09 km",
+            "1.5 kms in m" to "1500 m", "15.5 cms to inches" to "About 6.1 in",
+            "1.5 feet in cms" to "45.72 cm", "250 mls to l" to "0.25 l", "0.5 l to mls" to "500 ml",
+            "1.5 cups in mls" to "375 ml for a metric cup. About 354.88 ml for a US cup."
+        )) assertEquals(phrase, expected, (Reflexes.read(phrase, null, emptyList()) as? Move.Tell)?.words)
+        for (phrase in listOf("1 MLs in l", "2 Mls to litres", "3 ML in litres", "1 Mm to cms", "2 cms to mls", "1 mls to g")) {
+            assertNull(phrase, ReflexMeasures.read(phrase))
+        }
+    }
+
+    @Test fun yardConversions() {
+        for ((phrase, expected) in listOf(
+            "how much is a yard in feet?" to "3 ft", "1/2 yard in inches" to "18 in",
+            "100 yards to metres" to "91.44 m", "1 mile in yd" to "1760 yd",
+            "convert 36 inches to yards" to "1 yd", "two yds to ft" to "6 ft",
+            "1 yd in m" to "About 0.914 m"
+        )) assertEquals(phrase, expected, (Reflexes.read(phrase, null, emptyList()) as? Move.Tell)?.words)
+        for (phrase in listOf("one yard to oz", "3 gallons in yards", "one yard to yds", "4 yards to feet and open maps")) {
+            assertNull(phrase, ReflexMeasures.read(phrase))
+        }
+    }
+
+    @Test fun simpleFractionOperands() {
+        for ((phrase, answer) in listOf(
+            "what is 2/3 plus 1/3?" to "1", "1/7 * 7" to "1", "5/6 - 1/3" to "0.5",
+            "3/4 × 2/3" to "0.5", "2/3 ÷ 4/9" to "1.5", "1/3 - 1/3" to "0",
+            "1/2 - -1/4" to "0.75", "−1/2 + 1/2" to "0", "1/6 + 1/6" to "About 0.33333333",
+            "99999/99999 times 99999/99999" to "1", "3/4" to "0.75"
+        )) assertEquals(phrase, answer, (Reflexes.read(phrase, null, emptyList()) as? Move.Tell)?.words)
+        for (phrase in listOf("1/0 + 1", "1 + 1/0", "3/4 ÷ 0/5", "1/2 + 1/3 + 1/4",
+            "1/2/3", "12/07/2026", "1/3 + 1/3 then call", "3/4 cup in ml")) {
+            assertNull(phrase, sumAnswer(phrase))
+        }
     }
 
     @Test fun invalidOrIncomplete() {
@@ -288,6 +530,27 @@ class ReflexQuickTest {
             "wake me up in 0 minutes", "wake me in 25 hours", "wake me in five minutes and send it", "mute for 60 minutes and open maps", "calculate")) {
             assertNull(s, Reflexes.read(s, null, emptyList()))
             assertEquals(s, listOf(s), Reflexes.split(s))
+        }
+    }
+
+    @Test fun temperatureConversions() {
+        for ((phrase, expected) in listOf(
+            "37.5 degrees Celsius to Fahrenheit" to "99.5 °F", "98.6 degrees Fahrenheit in Celsius" to "37 °C",
+            "37.5°C to °F" to "99.5 °F", "98.6 °F in °C" to "37 °C", "32.5 °F to °C" to "About 0.278 °C",
+            "minus 17.5 degrees Celsius to Fahrenheit" to "0.5 °F", "what is 37.5 degrees Celsius in Kelvin?" to "310.65 K",
+            "0 °C to K" to "273.15 K", "convert 98.6 °F to Kelvin" to "310.15 K", "100 °F to K" to "About 310.93 K",
+            "0 K to °C" to "-273.15 °C", "0 kelvin to fahrenheit" to "-459.67 °F", "273.15 K to °C" to "0 °C",
+            "300 kelvins to °F" to "80.33 °F", "310.15 K to °F" to "98.6 °F", "-273.15 °C to K" to "0 K", "-459.67 °F to K" to "0 K"
+        )) assertEquals(phrase, Move.Tell(expected), Reflexes.read(phrase, null, emptyList()))
+        for (phrase in listOf(
+            "-1 K to °C", "minus 10 kelvin to celsius", "-273.16 °C to K", "-500 °C to °F", "-459.68 °F to °C",
+            "-5 miles to km", "minus 3.5 kg to lb", "10 degrees m to cm", "10 °cm to m", "5k to miles",
+            "20 dollars to euros", "-20 dollars to euros", "split -10 by 2", "50k to pounds",
+            "180 °C in Fahrenheit for 10 minutes", "10 minutes to seconds", "wake me in -5 minutes",
+            "37.5 degrees to Celsius", "37.5° to °F", "300 K to K"
+        )) {
+            assertNull(phrase, Reflexes.read(phrase, null, emptyList()))
+            assertEquals(phrase, listOf(phrase), Reflexes.split(phrase))
         }
     }
 

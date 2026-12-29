@@ -1,5 +1,6 @@
 package terp.core
 
+import java.math.BigDecimal
 import java.time.DayOfWeek
 import java.util.Locale
 
@@ -34,6 +35,8 @@ internal object ReflexTimes {
         }
         return null
     }
+
+    internal fun timeOrDuration(text: String) = clock(text) != null || seconds(text) != null
 
     private fun validTime(s: String) = clock(s) != null || spokenInt(s.removeSuffix(" o'clock")) in 1..12
 
@@ -116,24 +119,29 @@ internal object ReflexTimes {
     }
 
     private val dash = Regex("""(?<=[\da-z])-(?=(?:hour|minute|min|second|sec)s?\b)""")
-    private val compact = Regex("""(?<=\d)(?:h(?:rs?)?|m(?:ins?)?|s(?:ecs?)?)(?=$| |,|\d)""")
-    private val unit = Regex(""" (hours?|hrs?|minutes?|mins?|seconds?|secs?)( and a half)?(?=$|,? )""")
-    private val decimal = Regex("""\d{1,5}(?:\.\d{1,3})?""")
+    private val compact = Regex("""(?<=\d|\d )(?:h(?:rs?)?|m(?:ins?)?|s(?:ecs?)?)(?=$| |,|\d)""")
+    private val unit = Regex(""" (hours?|hrs?|minutes?|mins?|seconds?|secs?)( and a half(?! (?:minutes?|mins?)\b))?(?=$|,? )""")
+    private val decimal = Regex("""(?:\d{1,5}(?:\.\d{1,3})?|\.\d{1,3})""")
     private val join = Regex("^,? (?:and )?")
 
     /** Each unit can occur once, largest first. Nothing may follow the last unit. */
     private fun seconds(duration: String): Int? {
         var rest = compact.replace(duration) {
-            when (it.value.first()) {
-                'h' -> " hour "
-                'm' -> " minute "
-                else -> " second "
+            val word = when (it.value.first()) {
+                'h' -> " hour"
+                'm' -> " minute"
+                else -> " second"
             }
+            if (duration.getOrNull(it.range.last + 1)?.isDigit() == true) "$word " else word
         }.flat.replace(dash, " ").replace("half an hour", "half hour")
             .replace("half a minute", "half minute").replace("a half hour", "half hour")
             .replace("a quarter of an hour", "quarter hour").replace("a quarter hour", "quarter hour")
             .replace("three quarters of an hour", "45 minutes")
-        var total = 0.0
+        when (rest) {
+            "quarter of an hour", "one quarter of an hour", "one-quarter of an hour", "one quarter hour", "one-quarter hour" -> return 900
+            "three-quarters of an hour", "three-quarter hour" -> return 2700
+        }
+        var total = BigDecimal.ZERO
         var previous = Int.MAX_VALUE
         while (rest.isNotEmpty()) {
             val m = unit.find(rest) ?: return null
@@ -149,31 +157,36 @@ internal object ReflexTimes {
             val half = whole != value || m.groupValues[2].isNotEmpty()
             if (whole != value && m.groupValues[2].isNotEmpty()) return null
             val count = when {
-                whole == "a" || whole == "an" -> 1.0
-                whole == "half" && !half -> 0.5
-                whole == "quarter" && !half -> 0.25
-                decimal.matches(whole) -> whole.toDouble()
-                else -> spokenInt(whole)?.toDouble() ?: return null
+                whole == "a" || whole == "an" -> BigDecimal.ONE
+                (whole == "half" || whole == "a half") && !half -> "0.5".toBigDecimal()
+                whole == "quarter" && !half -> "0.25".toBigDecimal()
+                decimal.matches(whole) -> whole.toBigDecimal()
+                else -> spokenInt(whole)?.toBigDecimal() ?: return null
             }
-            if (half && count % 1 != 0.0) return null
-            total += (count + if (half) 0.5 else 0.0) * scale
+            if (half && count.stripTrailingZeros().scale() > 0) return null
+            total += (if (half) count + "0.5".toBigDecimal() else count) * scale.toBigDecimal()
             rest = rest.drop(m.range.last + 1)
             if (rest.isEmpty()) break
             rest = rest.replaceFirst(join, "")
             if (rest.isEmpty()) return null
         }
-        return total.toInt().takeIf { total in 1.0..86400.0 && total == it.toDouble() }
+        if (total < BigDecimal.ONE || total > 86400.toBigDecimal() || total.stripTrailingZeros().scale() > 0) return null
+        return total.toInt()
     }
 
     private val suffix = Regex(""" ?(a\.? ?m\.?|p\.? ?m\.?|in the morning|in the afternoon|in the evening)$""")
     private val digital = Regex("""(\d{1,2}):(\d{2})""")
+    private val lateHour = Regex("""twenty (?:one|two|three)(?= )""")
     private val past = Regex("(?:a )?(quarter|half|ten|twenty|five) (past|to) (.+)")
+
+    private val fromNoonOrMidnight = Regex("([a-z0-9 -]+?) (minutes?) (past|to) (noon|midday|midnight)")
 
     private fun clock(text: String): String? {
         when (text) {
             "noon", "midday", "12 noon", "12 midday", "twelve noon", "twelve midday", "12:00 noon", "12:00 midday" -> return "12:00"
             "midnight", "12 midnight", "twelve midnight", "12:00 midnight" -> return "00:00"
         }
+        val counted = fromNoonOrMidnight.matchEntire(text)
         val period = suffix.find(text)?.groupValues?.get(1)
         val time = text.replace(suffix, "").removeSuffix(" o'clock")
         val digits = digital.matchEntire(time)
@@ -184,6 +197,13 @@ internal object ReflexTimes {
         if (digits != null) {
             hour = digits.groupValues[1].toInt()
             minute = digits.groupValues[2].toInt()
+        } else if (counted != null) {
+            val (quantity, unitName, direction, anchor) = counted.destructured
+            val count = spokenInt(quantity) ?: return null
+            if (count !in 1..59 || (unitName == "minute") != (count == 1)) return null
+            named = true
+            hour = if (anchor == "midnight") 0 else 12
+            minute = if (direction == "past") count else -count
         } else if (offset != null) {
             val hourName = offset.groupValues[3]
             val namedHour = when (hourName) {
@@ -206,8 +226,9 @@ internal object ReflexTimes {
                 hour = full
                 minute = 0
             } else {
-                hour = spokenInt(time.substringBefore(' ')) ?: return null
-                val rest = time.substringAfter(' ', "")
+                val prefix = lateHour.matchAt(time, 0)?.value ?: time.substringBefore(' ')
+                hour = spokenInt(prefix) ?: return null
+                val rest = time.drop(prefix.length + 1)
                 minute = spokenInt(rest.removePrefix("oh ")) ?: return null
                 if (rest.startsWith("oh ") && minute >= 10) return null
             }
@@ -215,6 +236,7 @@ internal object ReflexTimes {
         if (minute > 59) return null
         if (period != null) {
             if (hour !in 1..12) return null
+            if (hour == 12 && period == "in the evening") return null  // never silently choose noon
             val morning = period.startsWith('a') || period == "in the morning"
             hour = hour % 12 + if (morning) 0 else 12
         } else if (hour !in 0..23 || (!named && digits == null && hour in 1..12)) {

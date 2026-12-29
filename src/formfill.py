@@ -65,6 +65,7 @@ TICK = re.compile(r"(?P<how>tick|untick|uncheck) (?:it|this|that)(?: (?:one|box|
 CHOICES = re.compile(r"(?:what|which) (?:are|were) (?:the|my) (?:choices|options)(?: here| there| in (?:this|the) (?:field|box|list))?|(?:read|tell|give) (?:me )?(?:the|my) (?:choices|options)|(?:what|which one) can i (?:choose|pick|select)(?: (?:here|from))?|what is there to choose(?: from)?")
 CHOOSE = re.compile(rf"(?:(?:choose|pick|take|select|go for|i(?:'ll| will) take) )?(?:{WHICH})")
 BY_NAME = re.compile(r"(?:choose|pick|take|select|go for|i(?:'ll| will) take) (?:the )?(.+)")
+NO_WAY = re.compile(r"(?i)\b(?:not|never|neither|nor|except|avoid(?:ing)?|skip|exclud(?:e|ing)|(?:anything|all) but|(?:other|rather) than|instead of|(?:apart|aside) from|cannot|(?:ca|wo|do|is|are|was|did|does|would|could|should)n['\u2019]?t)\b")
 EMPTY = re.compile(r"(?:what|which)(?:'s| is| are)? (?:still |left )?(?:empty|not filled in|left to fill in)(?: (?:in|on) (?:the|this) (?:form|page))?|(?:what|which) (?:fields|boxes) (?:are |did i leave )(?:still )?(?:empty|missing|not filled in|left)(?: (?:in|on) (?:the|this) (?:form|page))?|"
                    r"what (?:do|must) i (?:still )?(?:have to |need to )?fill in(?: still)?|what have(?:n't i| i not) filled in(?: yet)?")
 FORMS = r"(?:the|this|that|my) (?:form|sign ?up|registration|application)"
@@ -453,6 +454,8 @@ def nth(said, names):
     n = n if m["nth"] else n and isinstance(n[0], int) and n[0] - 1
     if n is None or n is False:
         return None
+    if m["n"] and n < 0:
+        return False
     return names[n] if -len(names) <= n < len(names) and names else False
 
 
@@ -463,13 +466,24 @@ def chosen(said, names):
     if exact:
         return exact[:1]
     if (one := nth(said, names)) is not None:
-        return [one] if one else []
+        if one:
+            return [one]
+        if m := BY_NAME.fullmatch(said):
+            return [n for n in names if flat(n) == flat(m[1])][:1]       # a choice can be called "Option 0" itself
+        return []
     if (yes := words.verdict(said)) is not None and (hit := [n for n in names if flat(n) == ("yes" if yes else "no")]):
         return hit
     m = BY_NAME.fullmatch(said)
     want = m[1] if m else said
     if hit := [names[i] for i in fits(want, names)]:
         return hit
+    if NO_WAY.search(want):         # "Not applicable please" is that choice, "not the blue one" is none
+        rest = like(want).split()
+        own = [n for n in names if NO_WAY.search(like(n)) and set(like(n).split()) <= set(rest)]
+        for w in {w for n in own for w in like(n).split()}:
+            rest.remove(w)
+        others = {w for n in names if n not in own for w in like(n).split()}
+        return [] if NO_WAY.search(" ".join(rest)) or others & set(rest) else own
     have = set(like(want).split())
     return [n for n in names if set(like(n).split()) and set(like(n).split()) <= have]       # "the blue one please"
 
@@ -528,7 +542,11 @@ class Fields:
         when, hwnd, _, names = self.offered
         if names and time.time() - when < FRESH and window is not None and window.at["window_id"] == hwnd:
             if (one := nth(text, names)) is not None:
-                return act("choose", name=one) if one else act("choices")
+                if one:
+                    return act("choose", name=one)
+                m = BY_NAME.fullmatch(text)
+                hit = next((n for n in names if flat(n) == flat(m[1] if m else text)), None)
+                return act("choose", name=hit) if hit else act("choices")
             if (m := BY_NAME.fullmatch(text)) and any(flat(n) == flat(m[1]) for n in names):
                 return act("choose", name=next(n for n in names if flat(n) == flat(m[1])))
         return None

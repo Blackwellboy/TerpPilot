@@ -21,6 +21,21 @@ class ReflexAppsTest {
             read("play One More Time by Daft Punk"))
     }
 
+    @Test fun quotedSearchInside() {
+        assertEquals(Step("do" to "go", "url" to "https://open.spotify.com/search/Don%E2%80%99t%20Stop"),
+            read("search inside Spotify for ‘Don’t Stop’"))
+        assertEquals(Step("do" to "go", "url" to "https://www.youtube.com/results?search_query=Tea++and+Coffee"),
+            read("search inside YouTube for 'Tea  and Coffee'"))
+        assertEquals(Step("do" to "go", "url" to "https://open.spotify.com/search/Jazz"),
+            read("hey  terp, search inside Spotify for 'Jazz'"))
+        assertEquals(Step("do" to "go", "url" to "https://open.spotify.com/search/Don%E2%80%99t%20Stop"),
+            read("hey  terp, search inside Spotify for ‘Don’t Stop’"))
+        for (bad in listOf("search inside Spotify for 'Jazz’", "search inside Spotify for ‘Jazz'",
+            "search inside Spotify for ‘Jazz’ then open Maps", "search inside YouTube for ‘   ’")) {
+            assertNull(bad, read(bad))
+        }
+    }
+
     @Test fun `keep each search on the requested destination and encode the query once`() {
         val urls = listOf(
             Triple("Search YouTube for C++", "YouTube", "https://www.youtube.com/results?search_query=C%2B%2B"),
@@ -40,12 +55,50 @@ class ReflexAppsTest {
         assertNull(ReflexApps.searchApp("https://www.youtube.com.example.org/results?search_query=test"))
     }
 
+    @Test fun walkingDirectionsHome() {
+        val home = Step("do" to "navigate", "to" to "home", "how" to "walk")
+        for (phrase in listOf("show me walking directions home", "walking directions home on Google Maps",
+            "Get me walking directions home using Maps", "give me walking directions home", "walk home")) {
+            assertEquals(phrase, home, read(phrase))
+        }
+        assertEquals(Step("do" to "navigate", "to" to "Home Park", "how" to "walk"),
+            read("Show me walking directions to Home Park"))
+        for (phrase in listOf("walking directions home tomorrow", "walking directions home and text Sam",
+            "walking directions home via the station", "walking directions home by tram")) {
+            assertNull(phrase, Reflexes.read(phrase, null, emptyList()))
+        }
+    }
+
     @Test fun `use the existing directions form without starting navigation`() {
         for ((words, how) in listOf("directions" to "drive", "navigate" to "drive", "walk" to "walk",
                 "cycling directions" to "bike", "show me transit directions" to "transit")) {
             assertEquals(Step("do" to "navigate", "to" to "Central Station", "how" to how),
                 read("$words to Central Station using Maps"))
         }
+    }
+
+    @Test fun `cycle means bike even with a map suffix or a quoted place`() {
+        fun bike(place: String) = Step("do" to "navigate", "to" to place, "how" to "bike")
+        assertEquals(bike("Central Station"), read("Cycle to Central Station using Maps"))
+        assertEquals(bike("home"), read("cycle home"))
+        assertEquals(bike("The Park and Ride"), read("cycle to “The Park and Ride”"))
+        assertEquals(bike("Central Station"), read("bike to Central Station"))
+        for (request in listOf("cycle to Central Station tomorrow", "cycle to Central Station via the park",
+                "cycle to Central Station and call home", "do not cycle home")) assertNull(request, read(request))
+    }
+
+    @Test fun cycleCanMeanSwitchingControlsInsteadOfDirections() {
+        for (target in listOf("Settings", "display settings", "dark mode", "the home screen", "the previous tab",
+                "timers", "a five minute timer", "30 seconds", "ten minutes", "7 am", "Wi-Fi", "50% brightness",
+                "the alarm clock", "flashlight", "dark theme", "vibrate", "volume up", "volume 50", "50%", "fifty percent", "the home button",
+                "display", "the battery saver", "font size", "notification shade", "about phone", "dnd", "turn volume up", "brightness level", "privacy", "screen timeout", "zoom"))
+            assertNull(target, read("cycle to $target"))
+        for ((phrase, place) in listOf("cycle to Settings Plaza" to "Settings Plaza", "cycle to Timers Cafe" to "Timers Cafe",
+                "cycle to “Dark Mode”" to "Dark Mode", "cycle to Settings using Maps" to "Settings",
+                "cycle to Camden Lock" to "Camden Lock", "cycle to The Clock Tower" to "The Clock Tower", "cycle to Theme Park" to "Theme Park",
+                "cycle to Plymouth Sound" to "Plymouth Sound", "cycle to Big Yellow Storage" to "Big Yellow Storage", "cycle to Memory Lane" to "Memory Lane"))
+            assertEquals(phrase, Step("do" to "navigate", "to" to place, "how" to "bike"), read(phrase))
+        assertEquals(Step("do" to "timer", "seconds" to 300, "for" to "cycling"), read("set a timer for 5 minutes for cycling"))
     }
 
     @Test fun `camera and clock only open their screens`() {

@@ -24,7 +24,8 @@ class ReflexLanguagesTest(private val phrase: String, private val expected: Any?
 
     companion object {
         private val apps = listOf("Maps", "YouTube", "Notes", "Notes", "Maps und Mail", "Maps y Mail",
-            "Maps et Mail", "Maps e Mail").mapIndexed { i, name -> AppInfo(name, "example.app$i") }
+            "Maps et Mail", "Maps e Mail", "Cinéma", "Größe", "Diseño", "Estação", "Età", "Señal", "Señal",
+            "Cinéma et Musée", "Größe nicht", "Diseño y Señal", "Estação não", "Età non").mapIndexed { i, name -> AppInfo(name, "example.app$i") }
 
         @JvmStatic @Parameterized.Parameters(name = "{index} {0}")
         fun sentences(): List<Array<Any?>> = buildList {
@@ -37,13 +38,49 @@ class ReflexLanguagesTest(private val phrase: String, private val expected: Any?
             fun timer(seconds: Int) = move("timer", "seconds" to seconds, "for" to "")
             fun alarm(time: String) = move("alarm", "time" to time, "for" to "")
 
+            expect(Time, "Quelle heure est-il, s’il vous plait ?", "S'il te plait, quelle heure est-il ?", "S'il vous plaît, quelle heure est-il ?")
+            expect(null, "Quelle heure est-il, s'il te plait, et ouvre Maps")
             expect(Time, "Wie spät ist es?", "¿Qué hora es?", "Quelle heure est-il ?", "Que horas são?", "Che ore sono?")
+            expect(Move.Tell("42"), "¿Cuánto es dieciseis más veintiseis?", "veintidos más veinte",
+                "veintitres más diecinueve", "veintidós más veinte")
+            expect(timer(1260), "Temporizador de veintiun minutos", "Temporizador de veintiún minutos")
+            expect(null, "veintidos más veinte y abre Maps")
+            expect(Move.Tell("25"), "Was ist einhundert geteilt durch vier?", "Was ist hundert geteilt durch vier?")
+            expect(Move.Tell("5"), "einhundert minus fünfundneunzig")
             expect(Move.Tell("42"), "Was ist vierzig plus zwei?", "¿Cuánto es seis por siete?", "Combien font quarante-deux fois un ?",
                 "Quanto é oitenta e quatro dividido por dois?", "Quanto fa cinquanta meno otto?", "dreiundvierzig minus eins",
                 "veintidós más veinte", "quatre-vingt-quatre divisé par deux", "seis vezes sete", "ventuno più ventuno")
             expect(Move.Tell("2.5"), "Wie viel ist 5 geteilt durch 2?", "diez entre cuatro", "calcule 2,2 + 0,3",
                 "quanto dá 5 dividido por 2", "calcola dieci diviso quattro")
+            expect(Move.Tell("1"), "¿Cuánto es .25 por 4?", "Quanto fa .5 più .5?", "Was ist .75 plus .25?")
+            expect(Move.Tell("2"), "calcule -.5 × -4", "Wie viel ist 1 durch .5?")
+            expect(null, "Was ist 1..5 plus 1?", "calcule 1.000 plus .5", "¿Cuánto es . por 4?")
+            expect(Move.Tell("82"), "combien font quatre-vingt-une plus une?", "quatre-vingt-un plus un", "huitante et une plus une")
+            expect(Move.Tell("3"), "calcule zero plus trois", "zéro plus trois")
+            expect(null, "quatre-vingt-une plus", "quatre-vingt-une plus deux plus un")
+            expect(Move.Tell("25"), "quanto dá vinte e tres mais dois?", "vinte e três mais dois")
+            expect(Move.Tell("9"), "tres vezes tres", "três vezes três")
+            expect(Move.Tell("90"), "noventa e tres menos tres")
+            expect(null, "vinte e mais tres", "tres vezes tres mais um")
+            expect(Move.Tell("5"), "¿Cuanto es dos mas tres?", "dos más tres", "¿Cuánto es 2 mas 3?")
+            expect(Move.Tell("10"), "calcula seis mas cuatro")
+            expect(null, "dos mas", "mas tres", "dos mas tres y llama a Eva", "dos mas tres mas cuatro")
             expect(Move.Tell("≈ 0.33333333"), "eins durch drei", "uno entre tres", "un divisé par trois", "um dividido por três", "uno diviso tre")
+            expect(Move.Tell("1"), ",5 + ,5", ",5+,5", "Was ist ,5 plus ,5?", "¿Cuánto es -,5 más 1,5?")
+            expect(Move.Tell("0.5"), "-,5 + 1", "Quanto fa -,5 più 1?", ",125 + ,375")
+            expect(Move.Tell("0.75"), "calcule ,5 + ,25")
+            expect(Move.Tell("1.5"), "1 - -,5", "Quanto dá -,5 mais 2?", "eins plus ,5")
+            expect(null, "1,000 + ,5", ",5 + 1,000", "-1,000 + ,5", "1.000 + ,5", "1,000,000 + ,5",
+                "Lautstärke auf ,5", "Volume à ,5", "Volumen al ,5%", "Wecker um ,5 Uhr", "Alarma a las ,5",
+                "Timer für ,5 Minuten", "Minuteur de ,5 minutes",
+                ", + 1", "-, + 1", ",,5 + 1", ",5,5 + 1", ",5 / ,0", "what is ,5 + ,5")
+            expect(move("open", "app" to "Cinéma"), "Ouvre Cinéma", "Ouvre Cine\u0301ma", "Ouvre l’appli Cinéma")
+            expect(move("open", "app" to "Größe"), "Öffne Größe", "Mach Größe auf")
+            expect(move("open", "app" to "Diseño"), "Abre Diseño", "Abre Disen\u0303o")
+            expect(move("open", "app" to "Estação"), "Abra Estação")
+            expect(move("open", "app" to "Età"), "Apri Età")
+            expect(null, "Abre Señal", "Ouvre Cinéma et Musée", "Öffne Größe nicht", "Abre Diseño y Señal",
+                "Abra Estação não", "Apri Età non")
             expect(move("open", "app" to "Maps"), "Öffne Maps", "Abre Maps", "Ouvre Maps", "Abra Maps", "Apri Maps")
             expect(move("open", "app" to "YouTube"), "Mach You Tube auf", "abre la aplicación YouTube", "ouvre l’appli YouTube",
                 "abra o aplicativo YouTube", "apri l'app YouTube")
@@ -53,7 +90,14 @@ class ReflexLanguagesTest(private val phrase: String, private val expected: Any?
             expect(scroll("down"), "Scrolle nach unten", "Desplázate hacia abajo", "Fais défiler vers le bas", "Role para baixo", "Scorri giù")
             expect(scroll("up"), "Scroll hoch", "Sube un poco", "Remonte", "Rola pra cima", "Scorri verso l’alto")
             expect(scroll("left"), "Scrolle nach links", "Desplázate a la izquierda", "Défile à gauche", "Deslize para a esquerda", "Scorri a sinistra")
+            expect(null, "tres × 2。", "tres × 2！", "tres × 2؟", "tres × 2।", "2 + tres？")
+            expect(Move.Tell("6"), "tres × 2 por favor！")
+            expect(Move.Tell("5"), "tres + 2 por favor。", "tres + 2 por favor？")
+            expect(Move.Stop, "Arrête！", "Fermati！")
             expect(scroll("right"), "Nach rechts scrollen", "Desplázate hacia la derecha", "Défile à droite", "Role pra direita", "Scorri a destra")
+            expect(Move.Tell("30"), "veintiuna más nueve", "veintiuno más nueve", "treinta y una menos uno")
+            expect(Move.Tell("100"), "noventa y una más nueve", "sesenta y una más treinta y nueve")
+            expect(null, "veintiuna más", "cuarenta y una más uno y dos")
             expect(scroll("top"), "Ganz nach oben", "Sube hasta arriba", "Tout en haut", "Vai pro topo", "Scorri in cima")
             expect(scroll("bottom"), "Geh ans Ende", "Ve al final", "Va à la fin", "Desça até o fim", "Vai in fondo")
             expect(phone("louder"), "Mach es lauter", "Sube el volumen", "Monte le son", "Aumente o volume", "Alza il volume")
@@ -75,7 +119,23 @@ class ReflexLanguagesTest(private val phrase: String, private val expected: Any?
             expect(alarm("07:00"), "Weck mich um sieben Uhr morgens", "Despiértame a las siete de la mañana", "Réveille-moi à sept heures du matin",
                 "Me acorde às sete da manhã", "Svegliami alle sette di mattina")
             expect(phone("battery"), "Wie hoch ist der Akkustand?", "¿Cuánta batería me queda?", "Niveau de batterie", "Quanta bateria resta?", "Quanta batteria rimane?")
+            expect(Move.Stop, "¡Basta!", "¡Páralo!", "¡Para, por favor!", "¡Detente!")
+            expect(Move.Stop, "Por favor, ¡Basta!", "¡Basta! Por favor.", "Por favor, ¡detente!")
+            expect(null, "Por favor, ¡no pares!", "Por favor, ¡Basta y abre Maps!")
+            expect(null, "¡No pares!", "¡Basta y abre Maps!", "¡Basta! Luego sigue", "¡¡Basta!", "«¡Basta!»")
             expect(Move.Stop, "Stopp!", "Hör auf", "Detente", "Para", "Arrête tout", "Pare", "Cancele", "Fermati", "Basta")
+
+            // 1990 French hyphenated compound numerals in spoken arithmetic.
+            expect(Move.Tell("42"), "Combien font vingt-et-un plus vingt-et-un ?", "vingt et un plus vingt et un",
+                "vingt-et-une plus vingt-et-une", "trente-et-un plus onze", "quarante-et-un plus un",
+                "cinquante-et-un moins neuf", "soixante-et-un moins dix-neuf", "calcule vingt-et-un fois deux")
+            expect(Move.Tell("50"), "soixante-et-onze moins vingt-et-un", "septante-et-un - vingt-et-un",
+                "huitante-et-un - trente-et-un", "nonante-et-un - quarante-et-un")
+            expect(null,
+                "vingt-et-un", "soixante-et-onze", "vingt deux plus un", "vingt--et-un plus un",
+                "vingt-et-deux plus un", "quatre-vingt-et-un plus un", "quatre-vingt-et-onze plus un",
+                "vingt-et-un plus un plus un"
+            )
 
             expect(move("phone", "act" to "volume", "to" to 10), "Sube el volumen al 10%", "Baisse le son à 10%",
                 "Aumenta o volume para 10%", "Alza il volume al 10%")

@@ -1,5 +1,6 @@
 package terp.core
 
+import java.text.Normalizer
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
@@ -25,7 +26,7 @@ internal object ReflexWorldTime {
         aliases("Asia/Tokyo", "japan|osaka|kyoto")
         aliases("Asia/Seoul", "south korea")
         aliases("Asia/Bangkok", "thailand")
-        aliases("Asia/Dubai", "uae|the uae|united arab emirates|abu dhabi")
+        aliases("Asia/Dubai", "uae|the uae|united arab emirates|the united arab emirates|abu dhabi")
         aliases("Asia/Manila", "philippines|the philippines")
         aliases("Asia/Karachi", "pakistan")
         aliases("Asia/Kathmandu", "nepal")
@@ -52,8 +53,14 @@ internal object ReflexWorldTime {
         aliases("Africa/Nairobi", "kenya")
         aliases("Africa/Lagos", "nigeria")
         aliases("Africa/Johannesburg", "cape town")
-        aliases("Australia/Sydney", "canberra")
-        aliases("Pacific/Auckland", "wellington")
+        aliases("Australia/Sydney", "canberra|wollongong")
+        aliases("Australia/Melbourne", "geelong")
+        aliases("Australia/Brisbane", "gold coast|cairns")
+        aliases("Australia/Broken_Hill", "broken hill")
+        aliases("Australia/Darwin", "alice springs")
+        aliases("Australia/Perth", "fremantle")
+        aliases("Pacific/Auckland", "wellington|christchurch|dunedin")
+        aliases("Pacific/Chatham", "chatham islands|the chatham islands")
         aliases("America/New_York", "new york city|nyc|miami|boston|atlanta|washington dc|philadelphia")
         aliases("America/Los_Angeles", "san francisco|seattle|las vegas|san diego")
         aliases("America/Chicago", "houston|dallas")
@@ -65,6 +72,7 @@ internal object ReflexWorldTime {
         "america|us|usa|the us|the usa|united states|the united states|australia|canada|russia|brazil|mexico|new zealand|indonesia|spain|portugal|france|chile|" +
             "denmark|netherlands|the netherlands|south africa|ecuador|georgia|springfield|washington|portland|cambridge|kansas city|birmingham|victoria|kingston"
         ).split('|').toSet()
+    private val initials = Regex("""(?<!\S)(?:[a-z]\.){1,2}[a-z]\.?$""")
     private val question = Regex(
         "(?:(?:tell me )?what time is it|(?:tell me|do you know) what time it is|(?:(?:what's|what is|tell me|give me|show me) the )?(?:local |current )?time)" +
             "(?: right now| now)? in (.+?)(?: right now| now)?|(.+?) time(?: right now| now)?"
@@ -72,13 +80,16 @@ internal object ReflexWorldTime {
 
     private val names = mapOf("tokio" to "tokyo", "tóquio" to "tokyo", "londres" to "london", "londra" to "london", "parís" to "paris", "parigi" to "paris",
         "berlín" to "berlin", "berlim" to "berlin", "berlino" to "berlin", "nueva york" to "new york", "nova york" to "new york",
-        "rom" to "rome", "roma" to "rome", "lisboa" to "lisbon")
+        "rom" to "rome", "roma" to "rome", "lisboa" to "lisbon",
+        "wien" to "vienna", "münchen" to "munich", "zürich" to "zurich", "brüssel" to "brussels",
+        "lissabon" to "lisbon", "athen" to "athens", "moskau" to "moscow", "singapur" to "singapore")
 
     fun local(place: String): Move.Tell? = answer(place, names[place] ?: place, ZonedDateTime.now())
 
     fun read(s: String, now: ZonedDateTime? = null): Move.Tell? {
-        val (a, b) = question.matchEntire(s)?.destructured ?: return null
-        val place = a + b
+        val (a, b) = question.matchEntire(Normalizer.normalize(s, Normalizer.Form.NFC))?.destructured ?: return null
+        val place = initials.replace(a + b) { it.value.replace(".", "") }
+            .let { if (it == "washington, dc") "washington dc" else it }
         if (place in ambiguous) return Move.Tell(Line(Line.Key.WHICH_CITY))
         return answer(place, place, now ?: ZonedDateTime.now())
     }
@@ -90,7 +101,7 @@ internal object ReflexWorldTime {
         val name = place.split(' ').joinToString(" ") {
             when (it) {
                 "utc", "gmt", "uk", "uae", "nyc", "dc" -> it.uppercase()
-                "the" -> it
+                "the", "de" -> it
                 else -> it.replaceFirstChar(Char::uppercase)
             }
         }

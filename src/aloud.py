@@ -6,6 +6,7 @@
 
 whole: a question that waits for his yes. Nothing in it is shortened: where a link leads, which folder, the -rf behind the rm.
 """
+import calendar
 import ctypes
 import re
 
@@ -18,7 +19,8 @@ KINDS = "|".join([*FILES, *"pdf xlsx xls pptx csv md js ts tsx jsx html css png 
 UNITS = dict(ms="millisecond", sec="second", secs="second", min="minute", mins="minute", hr="hour", hrs="hour", KB="kilobyte", MB="megabyte", GB="gigabyte", TB="terabyte", MHz="megahertz", GHz="gigahertz",
              kg="kilogram", km="kilometer", cm="centimeter", mm="millimeter", mph="mile per hour", fps="frame per second")
 WORDS = {"e.g.": "for example", "i.e.": "that is", "vs.": "versus", "vs": "versus", "approx.": "about", "w/o": "without", "w/": "with", "&": "and", "≈": "about", "≥": "at least", "≤": "at most", "≠": "is not"}
-SHORT = re.compile(r"(?:\b(?:Dr|Mr|Mrs|Ms|Prof|St|Jr|Sr|No|Nr|vs|approx|e\.g|i\.e|Inc|Ltd)|\b[A-Z]|^\d{1,2})\.$")       # a full stop that ends no sentence
+MONTH_SHORT = re.compile(r"\b(?:[Jj]an|[Ff]eb|[Mm]ar|[Aa]pr|[Jj]un|[Jj]ul|[Aa]ug|[Ss]ept?|[Oo]ct|[Nn]ov|[Dd]ec)\.$")
+SHORT = re.compile(rf"(?:\b(?:Dr|Mr|Mrs|Ms|Prof|St|Jr|Sr|No|Nr|vs|approx|e\.g|i\.e|Inc|Ltd)|\b[A-Z]|^\d{{1,2}})\.$|{MONTH_SHORT.pattern}")       # a full stop that ends no sentence
 LETTERS = 20                                    # a second, said fast. He can have it faster still, see speed in the setup
 NUM = r"\d+(?:,\d{3})*(?:\.\d+)?"
 MEASURE = rf"[-+−]?{NUM}(?:/\d+)?\s?(?:(?:{'|'.join(UNITS)}|days?|°[CF])\b|%)"
@@ -88,7 +90,7 @@ def pieces(text, most=170, least=0, whole=False):
                 continue
             if re.fullmatch(r"[\"'”’)\]]+\s+", s):
                 new[-1] += s.strip()
-            elif new and SHORT.search(new[-1]):
+            elif new and SHORT.search(new[-1]) and (not MONTH_SHORT.search(new[-1]) or re.match(r"\d|['’]\d{2}\b|[-–—]\s*(?:[A-Z]|\d)", s)):
                 new[-1] += " " + s
             else:
                 new.append(s)
@@ -199,15 +201,20 @@ def clock(m):
 
 
 def day(y, m, d):
-    return f"{MONTHS[m - 1]} {d}" + (f", {y}" if y else "") if 0 < m < 13 and 0 < d < 32 else ""
+    if not (0 < m < 13 and 0 < d <= calendar.monthrange(int(y or 2000), m)[1]):  # allow Feb 29 without a year
+        return ""
+    return f"{MONTHS[m - 1]} {d}" + (f", {y}" if y else "")
 
 
 def month_first():
     """1/2/2026 is January 2 on an American PC and February 1 on most others."""
     try:
         text = ctypes.create_unicode_buffer(80)
-        ctypes.windll.kernel32.GetLocaleInfoEx(None, 0x1F, text, 80)       # the short date, as he has it set
-        return text.value.lower().find("m") < text.value.lower().find("d")
+        if ctypes.windll.kernel32.GetLocaleInfoEx(None, 0x1F, text, 80) == 0:       # the short date, as he has it set
+            return True
+        fmt = re.sub(r"'[^']*'|d{3,}", "", text.value.lower())          # weekday tokens (ddd/dddd) and quoted text are not the day of month
+        m, d = fmt.find("m"), fmt.find("d")
+        return m < 0 or d < 0 or m < d
     except (AttributeError, OSError):
         return True
 
@@ -267,7 +274,7 @@ def spoken(text, whole=False):
     sub(rf"({NUM})\s?([€£])(?!\d)", r"\2\1")
     sub(rf"([$€£])({NUM})(\s?[kKmMbB])?\s?[-–]\s?\1?(?={NUM})", r"\2\3 to \1")
     sub(r"(?<!\w)[-−](?=[$€£]\d)", "minus ")
-    sub(r"([$€£])\s?(\d+(?:,\d{3})*)(\.\d+)?(?:\s?([kKmMbBtT]|bn|thousand|million|billion|trillion)\b)?( \w)?", money)
+    sub(r"([$€£])\s?(\d+(?:,\d{3})*)(\.\d+)?(?:(?!\s\w[-‑‐][^\W\d_])\s?([kKmMbBtT]|bn|thousand|million|billion|trillion)\b)?( \w)?", money)
     sub(r"\$(?=[A-Z]{2,12}\b)", "")
     sub(r"\b((?:19|20)\d\d)-(\d\d)-(\d\d)(?:T(?=\d\d:\d\d))?", lambda m: (day(m[1], int(m[2]), int(m[3])) or m[0]) + (" at " if m[0].endswith("T") else ""))
     sub(r"(?<![\d/])(\d{1,2})/(\d{1,2})/(\d{4}|\d\d)(?![\d/])", slashed)
@@ -287,9 +294,9 @@ def spoken(text, whole=False):
     sub(r"(?<!\w)#(?=\d)", "number ")
     sub(r"(?<!\w)#(?=[A-Za-z])", "hashtag ")
     sub(r"(?<![\w/])24/7(?![\w/])", "24 7")
-    sub(r"(?<![\w/.,])(\d{1,3}) (?=(?:1/[234]|2/3|3/4)(?![\w/]))", r"\1 and ")      # 1 1/2 cups: "one one half cups" is no amount
-    sub(r"(?<![\w/])([123])/([234])(?![\w/])", lambda m: {"1/2": "one half", "1/3": "one third", "2/3": "two thirds", "1/4": "one quarter", "3/4": "three quarters"}.get(m[0], f"{m[1]} out of {m[2]}"))
-    sub(r"(?<![\w/.])(\d+)/(\d+)(?![\w/])", lambda m: f"{m[1]} out of {m[2]}" if int(m[1]) <= int(m[2]) else m[0])
+    sub(r"(?<![\w/.,])(\d{1,3}) (?=(?:1/[234]|2/3|3/4)(?![\w/]|\.\d))", r"\1 and ")      # 1 1/2 cups: "one one half cups" is no amount
+    sub(r"(?<![\w/.])([123])/([234])(?![\w/]|\.\d)", lambda m: {"1/2": "one half", "1/3": "one third", "2/3": "two thirds", "1/4": "one quarter", "3/4": "three quarters"}.get(m[0], f"{m[1]} out of {m[2]}"))
+    sub(r"(?<![\w/.])(\d+)/(\d+)(?![\w/]|\.\d)", lambda m: f"{m[1]} out of {m[2]}" if int(m[1]) <= int(m[2]) else m[0])
     sub(r"(?<![\w.,-])(\d{1,4}(?:\.\d+)?)\s?[-–]\s?(\d{1,4}(?:\.\d+)?)(?![\d-])", lambda m: f"{m[1]} to {m[2]}" if float(m[1]) < float(m[2]) and (len(m[1]), len(m[2])) != (3, 4) else m[0])
     sub(r"(?i)\b(\d+)\s?h\s?(\d+)\s?m(?:in)?\b", lambda m: f"{m[1]} hour{'s' * (m[1] != '1')} and {m[2]} minute{'s' * (m[2] != '1')}")
     sub(rf"(?<![\w.])({NUM})\s?({'|'.join(UNITS)})\b", unit)

@@ -54,6 +54,21 @@ class DraftAndPlayerTest {
         assertTrue(read("play jazz on Tidal") is Move.Tell)
     }
 
+    @Test fun singleQuotedMusicTitles() {
+        for (phrase in listOf("play ‘Don’t Stop Me Now’ on Spotify", "play 'Don’t Stop Me Now' on Spotify", "play “Don’t Stop Me Now” on Spotify")) {
+            assertEquals(phrase, app("play", "query" to "Don’t Stop Me Now", "player" to "spotify"), read(phrase))
+        }
+        assertEquals(app("play", "query" to "Here and Now", "player" to "youtube music"), read("play ‘Here and Now’ on YouTube Music"))
+        assertEquals(app("play", "query" to "Don't Stop", "player" to ""), read("play 'Don't Stop'"))
+        assertEquals(app("play", "query" to "Blue  Moon", "player" to "spotify"), read("play  ‘Blue  Moon’  on Spotify"))
+        assertEquals(app("play", "query" to "Guns N' Roses", "player" to ""), read("play Guns N' Roses"))
+        assertTrue(read("play 'Blue Moon' on Tidal") is Move.Tell)
+        for (bad in listOf("play ‘Blue Moon", "play 'Blue Moon’", "play ‘Blue Moon' on Spotify",
+            "play 'jazz' then call Sam", "play 'jazz' 'rock'", "play ‘   ’", "play 'Jazz\u202eRock'", "play Don't Stop Me Now")) {
+            assertNull(bad, read(bad))
+        }
+    }
+
     @Test fun `the words of a message in a list of chats are no command`() {
         fun refused(goal: String, name: String, kind: Kind = Kind.ROW, pack: String = "com.google.android.apps.messaging", dialog: List<String>? = null, vararg more: Row): Boolean {
             val phone = FakePhone(listOf(Row(1, kind, name)) + more, "Messages", pack).also { it.dialog = dialog }

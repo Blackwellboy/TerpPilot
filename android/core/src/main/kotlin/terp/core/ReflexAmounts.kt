@@ -3,8 +3,10 @@ package terp.core
 /** Only translate complete quantities. Keep free text out of the English parser. */
 internal object ReflexAmounts {
     private val decimal = Regex("""-?\d{1,15}(?:[.,]\d{1,10})?""")
+    private val leadingComma = Regex("""-?,\d{1,10}""")
     // The same separator could mean either a decimal or a group of thousands.
     private val grouped = Regex("""-?[1-9]\d{0,2}[.,]\d{3}""")
+    private val leadingPoint = Regex("""(?<![\p{L}\d.,])\.(?=\d)""")
     private val relative = Regex("^(?:sube|suba|baja|baje|monte|baisse|aumenta|abaixa|diminui|alza|abbassa) ")
     // After a relative verb, "en" and "em" can specify the size of the
     // change. Absolute settings like "coloque o volume em 20%" still work.
@@ -31,15 +33,18 @@ internal object ReflexAmounts {
         fun number(s: String): String? = numbers[s]?.toString()
             ?: s.takeIf { decimal.matches(it) && !grouped.matches(it) }?.replace(',', '.')
 
+        fun sumNumber(s: String): String? = number(s)
+            ?: s.takeIf { leadingComma.matches(it) }?.replace(',', '.')
+
         fun sum(text: String): String? {
             if (text.length > 160) return null
-            val s = text.replaceFirst(question, "")
+            val s = text.replaceFirst(question, "").replace(leadingPoint, "0.")
             if (s.isEmpty()) return null
             val match = operator.find(s, 1) ?: return null
-            val a = number(s.take(match.range.first)) ?: return null
-            val b = number(s.drop(match.range.last + 1)) ?: return null
+            val a = sumNumber(s.take(match.range.first)) ?: return null
+            val b = sumNumber(s.drop(match.range.last + 1)) ?: return null
             val sign = when (val name = match.value.trim()) {
-                "plus", "más", "mais", "più" -> "+"
+                "plus", "más", "mas", "mais", "più" -> "+"
                 "minus", "menos", "moins", "meno" -> "-"
                 "mal", "por", "fois", "vezes", "per" -> "*"
                 "geteilt durch", "durch", "entre", "dividido por", "dividido entre", "divisé par", "diviso", "diviso per" -> "/"
@@ -117,7 +122,7 @@ internal object ReflexAmounts {
         Language(
             ReflexNumbers.spanish,
             question = "¿?cu[áa]nto (?:es|son|da)|calcula",
-            signs = "más|menos|por|dividido por|dividido entre|entre",
+            signs = "más|mas|menos|por|dividido por|dividido entre|entre",
             volume = "(?:(?:pon|ponga|sube|suba|baja|baje|poner|ajusta) )?(?:el )?volumen (?:al |a |en )?(.+?)(?: ?%| por ciento)?",
             timer = "(?:(?:pon|ponga|ponme|poner|crea|inicia) )?(?:un |el )?(?:temporizador|timer)(?: de| para| a| en)?",
             units = "(segundos?)|(minutos?|min)|horas?", half = "media hora",

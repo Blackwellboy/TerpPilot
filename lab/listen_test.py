@@ -133,6 +133,8 @@ if len(sys.argv) < 2:
           and listen.track(dict(subtitles={"en-GB": [dict(ext="vtt", url="v"), dict(ext="json3", url="gb")]}, automatic_captions=dict(en=[dict(ext="json3", url="x")]))) == "gb" and listen.track({}) is None)
 
 if len(sys.argv) < 2 or sys.argv[1] == "plain":         # no sound, no model, no internet
+    for first in ('She called out, “Please come in!”', 'They asked, "Is that ready?"', 'Pay attention (on the left.)', 'The last page [see appendix.]'):
+        check(f"keep the end of {first}", lambda: listen.sentences(first + " We went inside.") == [first, "We went inside."])
     # ---- reading, with a pretend voice, which talks 40 words a second
     listen.PACE = 60; book = lambda: listen.Book("Two years of coffee", "http://x/", BLOCKS)
     H = Host(Fixed("4")); L = H.listen; H.live = True; L.open = lambda window: book(); page_ = types.SimpleNamespace(tap=1, url="http://x/", at=dict(window_id=0)); page_.read = lambda: page_

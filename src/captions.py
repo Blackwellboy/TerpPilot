@@ -170,6 +170,8 @@ class Board:
             word, said = self.queue[0]
             line = join(self.lines[-1], word) if self.lines else ""
             if self.lines and room(line) <= self.wide:
+                if len(self.lines) == 1:          # only the old words could have been read by now
+                    self.since = max(self.since, now - room(self.lines[0]) / READ)
                 self.lines[-1] = self.kept[-1][1] = line
             else:
                 if len(self.lines) == self.rows:

@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ShortRequestBoundariesTest {
+    @Test fun commasStayWithTheUnitInCompactTimers() {
+        assertEquals(5400, step("timer for 1h, 30m").int("seconds"))
+        assertEquals(5415, step("timer for 1hr, 30min, and 15sec").int("seconds"))
+        assertEquals(5400, step("timer for 1h30m").int("seconds"))
+        assertEquals(5400, step("timer for 1h 30m").int("seconds"))
+        for (phrase in listOf("1m, 30m", "1m, 2h", "1h, 30m and open Maps")) {
+            assertNull(phrase, read("timer for $phrase"))
+        }
+    }
+
     @Test fun timeOfDayRequiresAnExplicitLabel() {
         for (period in listOf("morning", "afternoon", "evening", "night")) {
             assertNull(read("set a timer for ten minutes for $period"))
@@ -11,6 +21,17 @@ class ShortRequestBoundariesTest {
             assertEquals(period, step("set a timer for ten minutes named $period").string("for"))
             assertEquals(period, step("set an alarm for 7 am called $period").string("for"))
         }
+    }
+
+    @Test fun aDurationCanStartWithTheDecimalPoint() {
+        assertEquals(1800, step("timer for .5 hours").int("seconds"))
+        assertEquals(15, step("timer for .25 minutes").int("seconds"))
+        assertEquals(1800, step("timer for 0.5 hours").int("seconds"))
+        for (phrase in listOf(".", "..5", ".5.0", ".0005", ".001")) {
+            assertNull(phrase, read("timer for $phrase hours"))
+        }
+        assertNull(read("timer for .5 seconds"))
+        assertNull(read("timer for .5 minutes then open Maps"))
     }
 
     @Test fun anUnquotedContractionFollowsNormalSpeechNormalization() {
@@ -47,6 +68,16 @@ class ShortRequestBoundariesTest {
             step("find 'Central  Park'   on  Maps").string("url"))
         assertNull(read("walk to ‘Rome’  using Waze"))
         assertNull(read("walk to ‘Rome’  on Maps then call Mia"))
+    }
+
+    @Test fun decimalTimersMustGiveAnExactWholeSecond() {
+        assertEquals(1980, step("timer for 0.55 hours").int("seconds"))
+        assertEquals(252, step("timer for 0.07 hours").int("seconds"))
+        assertEquals(18, step("timer for 0.005 hours").int("seconds"))
+        assertEquals(86400, step("timer for 24.0 hours").int("seconds"))
+        assertNull(read("timer for 0.001 hours"))
+        assertNull(read("timer for 24.005 hours"))
+        assertNull(read("timer for 1.2 hours and a half"))
     }
 
     @Test fun timeOfDayIsNotAnInstructionToStartATimerNow() {

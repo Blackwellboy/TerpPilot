@@ -19,6 +19,14 @@ class ReflexWordsTest {
         step("alarm", "time" to "07:30", "for" to ""), step("open", "app" to "Maps"), Move.Tell("42")
     )
 
+    @Test fun `the longest matching courtesy phrase belongs to the request`() {
+        val back = step("key", "keys" to "back")
+        for (s in listOf("Vær så snill og gå tilbake", "Vær så snill gå tilbake", "请你返回", "請你返回", "请返回")) {
+            assertEquals(s, back, Reflexes.read(s, null, apps))
+        }
+        assertEquals(null, Reflexes.read("请你返回然后打开Maps", null, apps))
+    }
+
     @Test fun `each sentence has one meaning across all the languages`() {
         assertEquals(phoneWords.map { it.language }.toSet(), commands.keys)
         val errors = mutableListOf<String>()
@@ -72,6 +80,17 @@ class ReflexWordsTest {
         println("${meanings.size} distinct fixed commands")
     }
 
+
+    @Test fun `Dutch hour word before a time of day`() {
+        fun alarm(time: String) = step("alarm", "time" to time, "for" to "")
+        for (s in listOf("Zet de wekker om zeven uur ’s ochtends", "Zet de wekker om zeven 's ochtends",
+                "Zet de wekker om zeven uur in de ochtend")) {
+            assertEquals(s, alarm("07:00"), Reflexes.read(s, null, apps))
+        }
+        assertEquals(alarm("15:00"), Reflexes.read("Zet de wekker op drie uur 's middags", null, apps))
+        assertEquals(null, Reflexes.read("Zet de wekker om twaalf uur in de middag", null, apps))
+        assertEquals(null, Reflexes.read("Zet de wekker om zeven uur in de ochtend en open Maps", null, apps))
+    }
     @Test fun `a spoken hour needs an unambiguous period`() {
         val early = step("alarm", "time" to "07:00", "for" to "")
         val late = step("alarm", "time" to "19:00", "for" to "")
@@ -86,6 +105,41 @@ class ReflexWordsTest {
     }
 
     /** A short word that starts a longer one must not leave the rest of it in the time or the number. */
+    @Test fun `japanese time questions handle punctuation and natural variants`() {
+        val clock = Regex("""(?:[01]\d|2[0-3]):[0-5]\d""")
+        for (phrase in listOf(
+            "何時ですか？", "何時ですか?", "何時ですか。", "今は何時？", "今は何時ですか？",
+            "今、何時？", "今、何時ですか？", "今、何時?", "今 何時？", "今\u3000何時ですか？",
+            "いま何時？", "いま何時ですか？", "お願いします、今、何時ですか？", "今、何時ですか、お願いします"
+        )) {
+            val result = Reflexes.read(phrase, null, apps)
+            assertTrue(phrase, result is Move.Tell && clock.matches(result.words))
+        }
+        for (phrase in listOf(
+            "東京は今何時ですか？", "明日の今何時ですか？", "何時に出発しますか？",
+            "今何時ですかと言って", "何時ですかとは何ですか", "「今何時ですか？」",
+            "«今、何時ですか？»", "今、何時ですか？そして止めて", "何時ですか??"
+        )) {
+            assertEquals(phrase, null, Reflexes.read(phrase, null, apps))
+        }
+    }
+
+    @Test fun hourBeforeAlarmPeriod() {
+        fun alarm(time: String) = step("alarm", "time" to time, "for" to "")
+        for (s in listOf("Разбуди меня в семь часов утра", "Розбуди мене о сьомій годині ранку",
+            "Đặt báo thức lúc bảy giờ sáng", "Разбуди меня в семь утра")) {
+            assertEquals(s, alarm("07:00"), Reflexes.read(s, null, emptyList()))
+        }
+        for (s in listOf("Разбуди меня в три часа дня", "Розбуди мене о третій годині після обіду",
+            "Đặt báo thức lúc ba giờ chiều")) {
+            assertEquals(s, alarm("15:00"), Reflexes.read(s, null, emptyList()))
+        }
+        for (s in listOf("Разбуди меня в 12 часов утра", "Đặt báo thức lúc bảy giờ",
+            "Розбуди мене о сьомій годині ранку і відкрий Maps")) {
+            assertEquals(s, null, Reflexes.read(s, null, emptyList()))
+        }
+    }
+
     @Test fun `the longer form of a word is read whole`() {
         fun read(text: String) = Reflexes.read(text, null, apps)
         assertNotNull(read("المنبه الساعة 7:30 في الصباح"))
@@ -110,6 +164,29 @@ class ReflexWordsTest {
             "Mở Maps và Mail", "MapsとMailを開いて")) {
             assertEquals(phrase, null, Reflexes.read(phrase, null, labels))
         }
+    }
+
+    @Test fun `ukrainian modifier letter apostrophe is understood in spoken numbers`() {
+        val uk = phoneWords.single { it.language == "uk" }
+        assertEquals(timer(300), Reflexes.read("Постав таймер на п\u02bcять хвилин", null, apps))
+        assertEquals(step("phone", "act" to "volume", "to" to 50), Reflexes.read("Гучність на п\u02bcятдесят відсотків", null, apps))
+        assertEquals(Move.Tell("45"), Reflexes.read("п\u02bcять × дев\u02bcять", null, apps))
+        assertEquals(step("alarm", "time" to "05:00", "for" to ""), Reflexes.read("Розбуди мене о п\u02bcятій ранку", null, apps))
+        assertEquals(step("alarm", "time" to "21:00", "for" to ""), Reflexes.read("Постав будильник на дев\u02bcяту вечора", null, apps))
+        assertEquals(5, Reflexes.pick("п\u02bcять", 10))
+        assertEquals(9, Reflexes.pick("номер дев\u02bcять", 10))
+        assertEquals(5, uk.number("п'ять"))
+        assertEquals(5, uk.number("п\u02bcять"))
+        assertEquals(5, uk.number("п\u2019ять"))
+        assertEquals(90, uk.number("дев\u02bcяносто"))
+        assertEquals(null, Reflexes.pick("п\u02bcять", 4))
+        assertEquals(null, Reflexes.read("Розбуди мене о п\u02bcятій", null, apps))
+        for (bad in listOf("Постав таймер на п\u02bc\u02bcять хвилин", "Постав таймер на п`ять хвилин",
+            "Постав таймер на пять хвилин", "п\u02bcять × девять")) {
+            assertEquals(bad, null, Reflexes.read(bad, null, apps))
+        }
+        assertEquals(null, uk.number("п\u2018ять"))
+        assertEquals(null, phoneWords.single { it.language == "ru" }.number("п\u02bcять"))
     }
 
     @Test fun `the original languages cannot silently override a different result`() {

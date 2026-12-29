@@ -175,6 +175,19 @@ time.sleep(2.5); w = World("restart", box); time.sleep(.3); ok("opened after its
 w("carry on with the timer"); ok("and goes on from where it was: it rings, once", until(lambda: w.rang) and w.rang == ["eggs"] and not time.sleep(.2) and len(w.rang) == 1 and w.on_disk() == [], w.rang); w.timers.add(600, "tea"); w("pause the timer"); w.close()
 (HOME / "bad.json").write_text('[{"at": 1, "what": "x", "left": -5}]', "utf-8"); w = World("bad"); ok("a spoiled line does not ring and is kept aside", not w.timers.all and (HOME / "bad.unreadable.json").exists() and not w.rang, (w.timers.all, w.rang)); w.close()
 
+# The panel uses a timer's moment as its name, even while the timer is paused.
+same_file = HOME / "same-moment.json"
+same = pc.Timers(same_file, lambda *args: None, waits=True)
+first = same.add(600, "pasta")
+held = same.swap(first, dict(first, left=500))
+other = same.again(dict(first, what="rice"))
+ok("the new timer leaves the paused one its name", same.name(held) != same.name(other) and same.paused == [held] and same.list == [other], same.all)
+same.close()
+same_file.write_text(json.dumps([dict(first, what="rice"), held]), encoding="utf-8")
+same = pc.Timers(same_file, lambda *args: None, waits=True)
+ok("separate names after restart too", len({same.name(t) for t in same.all}) == 2 and same.paused == [held] and same.list[0]["what"] == "rice", same.all)
+same.close()
+
 # A persisted cancellation has to reach disk before the caller announces success.
 from unittest.mock import patch
 timer_file = HOME / "cancel-held.json"
@@ -208,6 +221,18 @@ with patch.object(pc, "keep", wraps=pc.keep) as commits, patch.object(undo, "not
     habits.Habits.clocks(panel, selection, None)
     ok("one commit and one undo for both timers", commits.call_count == recorded.call_count == 1 and not group.all and json.loads(timer_file.read_bytes()) == [])
 group.close()
+
+for text in ("pause all timers for pasta", "resume both timers called pasta", "add two minutes to every timer for pasta"):
+    change = when.change(text)
+    ok(f"the name stays in {text}", change and change.get("every") and change["name"] == "pasta", change)
+ok("two competing names", when.change("pause the rice timer for pasta") is None)
+ok("all still means all", when.change("pause all timers") == dict(act="pause", name="", every=True))
+ok("a while is no name", when.change("pause all timers for a bit") == dict(act="pause", name="", every=True) and when.change("resume both timers for us") == dict(act="on", name="", every=True))
+w = World("named-group")
+w.timers.add(600, "pasta"); w.timers.add(800, "pasta"); w.timers.add(900, "rice")
+w("pause all timers for pasta")
+ok("only the two pasta timers pause", [t["what"] for t in w.timers.list] == ["rice"] and len(w.timers.paused) == 2, w.timers.all)
+w.close()
 
 # ---- several ------------------------------------------------------------------------------
 w = World("several"); w.timers.add(600, "pasta"); w.timers.add(1200, "rice"); w.timers.add(3000, "to call my mom")
