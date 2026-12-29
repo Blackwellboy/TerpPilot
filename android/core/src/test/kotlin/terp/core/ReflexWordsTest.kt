@@ -105,6 +105,25 @@ class ReflexWordsTest {
     }
 
     /** A short word that starts a longer one must not leave the rest of it in the time or the number. */
+    @Test fun `japanese time questions handle punctuation and natural variants`() {
+        val clock = Regex("""(?:[01]\d|2[0-3]):[0-5]\d""")
+        for (phrase in listOf(
+            "何時ですか？", "何時ですか?", "何時ですか。", "今は何時？", "今は何時ですか？",
+            "今、何時？", "今、何時ですか？", "今、何時?", "今 何時？", "今\u3000何時ですか？",
+            "いま何時？", "いま何時ですか？", "お願いします、今、何時ですか？", "今、何時ですか、お願いします"
+        )) {
+            val result = Reflexes.read(phrase, null, apps)
+            assertTrue(phrase, result is Move.Tell && clock.matches(result.words))
+        }
+        for (phrase in listOf(
+            "東京は今何時ですか？", "明日の今何時ですか？", "何時に出発しますか？",
+            "今何時ですかと言って", "何時ですかとは何ですか", "「今何時ですか？」",
+            "«今、何時ですか？»", "今、何時ですか？そして止めて", "何時ですか??"
+        )) {
+            assertEquals(phrase, null, Reflexes.read(phrase, null, apps))
+        }
+    }
+
     @Test fun `the longer form of a word is read whole`() {
         fun read(text: String) = Reflexes.read(text, null, apps)
         assertNotNull(read("المنبه الساعة 7:30 في الصباح"))
