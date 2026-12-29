@@ -10,6 +10,7 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 - If two damaged backup plans reuse a number in one clock tick, both files are kept for recovery.
 - Try this: "Add ice cream and onion rings to my shopping list." You get two items. Sour cream and onion chips stay together.
 - On Wednesday, ask "What is on this Wednesday?" You get today, just as you do for "this Wednesday".
+- On Sunday ask "Am I free on Monday of the coming week?" The calendar shortcut no longer treats it as a request for the entire week.
 - Select "Extend it by 1/2 day" and say "Read this aloud." You hear one half day.
 - Select "Width: <5 mm. Height: >5 mm." and say "Read this aloud." You hear less than and more than.
 - Try this: "What is 8-negative 3?" It now subtracts a negative number and gets 11.

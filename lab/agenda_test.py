@@ -390,6 +390,12 @@ def spoken_dates():
     def asked(text, now):
         a.now, a.here = (lambda: 0), Fake(wall=lambda t: now); step = a.quick(reflex.plain(reflex.gist(text)), None)
         s = step and agenda.span(step["when"] or "today", now); return f"{s.since:%Y-%m-%d %H:%M}" + ("" if s.at else f" > {s.until:%m-%d %H:%M}") if s else step
+    for now in (SUN, datetime(2027, 1, 2, 9)):
+        for text in ("Am I free on Monday of the coming week?", "What do I have on Friday of the week ahead?", "Am I free after the coming week?"):
+            got = asked(text, now)
+            check(f"a narrower question than the whole week: {text}", got is None, got)
+    got = asked("What do I have for the week ahead?", datetime(2027, 1, 31, 9))
+    check("week ahead crosses a month boundary", got == "2027-02-01 00:00 > 02-08 00:00", got)
     whole = lambda d: f"{d} 00:00 > {datetime.fromisoformat(d) + timedelta(1):%m-%d} 00:00"
     for now, text, want in (
         (WED, "What do I have on Friday, December 25th?", whole("2026-12-25")), (WED, "Am I free Friday the 1st?", whole("2027-01-01")), (WED, "Is Friday the 25th still free?", whole("2026-12-25")), (WED, "Uh, am I free on, um, Tuesday the fifth of January?", whole("2027-01-05")),
