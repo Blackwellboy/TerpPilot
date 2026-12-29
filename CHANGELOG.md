@@ -18,6 +18,7 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 - Select a subtraction that starts with a negative percentage and say "Read this aloud." You hear the minus before each negative number and the subtraction between them.
 - Try this: "Show me four stars and up." An exact four-star filter no longer counts as four and up.
 - Try this: "Clear all filters." A colour and a brand both called Blue can now be cleared together.
+- Try this: "Choose option zero." In a numbered list starting at one, the last option is no longer chosen.
 - Try this: "Replace every draft with final." If there are more than 1,000 matches in Word, it asks for more words before changing anything.
 - Select the first paragraph in Word and say "Add a paragraph here." The new paragraph follows the one you selected.
 - Try this on a range with different styles: "Make these cells bold." If it cannot save the old formatting for Undo, it leaves the cells alone.

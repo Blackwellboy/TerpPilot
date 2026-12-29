@@ -453,6 +453,8 @@ def nth(said, names):
     n = n if m["nth"] else n and isinstance(n[0], int) and n[0] - 1
     if n is None or n is False:
         return None
+    if m["n"] and n < 0:
+        return False
     return names[n] if -len(names) <= n < len(names) and names else False
 
 
