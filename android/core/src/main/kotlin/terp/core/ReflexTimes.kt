@@ -124,11 +124,12 @@ internal object ReflexTimes {
     /** Each unit can occur once, largest first. Nothing may follow the last unit. */
     private fun seconds(duration: String): Int? {
         var rest = compact.replace(duration) {
-            when (it.value.first()) {
-                'h' -> " hour "
-                'm' -> " minute "
-                else -> " second "
+            val word = when (it.value.first()) {
+                'h' -> " hour"
+                'm' -> " minute"
+                else -> " second"
             }
+            if (duration.getOrNull(it.range.last + 1)?.isDigit() == true) "$word " else word
         }.flat.replace(dash, " ").replace("half an hour", "half hour")
             .replace("half a minute", "half minute").replace("a half hour", "half hour")
             .replace("a quarter of an hour", "quarter hour").replace("a quarter hour", "quarter hour")
