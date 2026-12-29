@@ -39,6 +39,7 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 - If a tick box stops reporting its state after a change, TerpPilot says it could not confirm the change.
 - Try this: "Clear all filters." A colour and a brand both called Blue can now be cleared together.
 - Try this: "Choose option zero." In a numbered list starting at one, the last option is no longer chosen.
+- With "4.5 out of 5" above the price on a results card, ask "Which is rated highest?" The rating is still counted.
 - Try this: "Replace every draft with final." If there are more than 1,000 matches in Word, it asks for more words before changing anything.
 - Select the first paragraph in Word and say "Add a paragraph here." The new paragraph follows the one you selected.
 - Try this: "Go to section 1.2." A heading numbered 1.1.2 no longer wins just because it appears first.
