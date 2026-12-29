@@ -618,6 +618,9 @@ HOLD = [re.compile(x) for x in (rf"(?:pause|hold|freeze|halt|suspend) {WHO}", rf
 GO_ON = [re.compile(x) for x in (rf"(?:resume|unpause|unfreeze|continue|(?:carry|go|keep) on with|keep going with) {WHO}", rf"let {WHO} (?:run|go) on", rf"start {WHO} again")]
 ONE = re.compile(r"(?:(?:the|my|that|this) )?(?:(?P<a>(?!(?:the|my|an?)\b)[\w']+(?: [\w']+){0,5}?) )?timer(?P<s>s)?(?: (?:for|called|about) (?:(?:the|my) )?(?P<b>.+))?")
 ALL = re.compile(r"(?:all|both)(?: of)?(?: (?:the|my))?|every")
+WHILE = {"bit", "bits", "moment", "moments", "while", "second", "seconds", "sec", "secs", "min", "mins", "minute", "minutes", "hour", "hours", "hr", "hrs",
+         "day", "days", "week", "weeks", "month", "months", "year", "years", "few", "couple", "several", "little", "next", "another", "rest", "half", "quarter",
+         "everything", "everybody", "everyone", "us", "them", "time", "being", "soon", "quick", "forever", "ages", "weekend", "weekdays"}
 
 
 def change(said):
@@ -633,8 +636,12 @@ def change(said):
                 return None
             t = ONE.fullmatch(who)
             every = bool(t and (t["s"] or t["a"] == "every"))
-            before = t["a"] if t and not ALL.fullmatch(t["a"] or "") else ""
-            name = (before or t["b"] or "") if t else re.sub(r"^(?:the|my|that) ", "", who)
+            all_ = bool(t and ALL.fullmatch(t["a"] or ""))
+            before = t["a"] if t and not all_ else ""
+            after = (t["b"] or "") if t else ""
+            if all_ and after and all(w.isdigit() or reflex.number(w) is not None or w in words.SMALL | words.FILLER | WHILE for w in words.clean(after)):
+                after = ""                # "for a bit", "for 5 minutes", "for us": how long, or who for, not a name
+            name = (before or after) if t else re.sub(r"^(?:the|my|that) ", "", who)
             if before and t["b"] or not t and (act in ("pause", "on") or bool(who) and set(name.split()) <= words.SMALL | {"it", "this", "that", "me", "one"}) or reflex.JOINED.search(name):
                 return None
             return dict(act=act, name=name, **({"seconds": round(seconds)} if seconds else {}), **({"every": True} if every else {}))

@@ -227,6 +227,7 @@ for text in ("pause all timers for pasta", "resume both timers called pasta", "a
     ok(f"the name stays in {text}", change and change.get("every") and change["name"] == "pasta", change)
 ok("two competing names", when.change("pause the rice timer for pasta") is None)
 ok("all still means all", when.change("pause all timers") == dict(act="pause", name="", every=True))
+ok("a while is no name", when.change("pause all timers for a bit") == dict(act="pause", name="", every=True) and when.change("resume both timers for us") == dict(act="on", name="", every=True))
 w = World("named-group")
 w.timers.add(600, "pasta"); w.timers.add(800, "pasta"); w.timers.add(900, "rice")
 w("pause all timers for pasta")
