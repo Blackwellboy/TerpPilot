@@ -396,6 +396,8 @@ def spoken_dates():
             check(f"a narrower question than the whole week: {text}", got is None, got)
     got = asked("What do I have for the week ahead?", datetime(2027, 1, 31, 9))
     check("week ahead crosses a month boundary", got == "2027-02-01 00:00 > 02-08 00:00", got)
+    got = asked("What do I have the whole coming week?", SUN)
+    check("the whole of the coming week is still the whole week", got == "2026-12-28 00:00 > 01-04 00:00", got)
     whole = lambda d: f"{d} 00:00 > {datetime.fromisoformat(d) + timedelta(1):%m-%d} 00:00"
     for now, text, want in (
         (WED, "What do I have on Friday, December 25th?", whole("2026-12-25")), (WED, "Am I free Friday the 1st?", whole("2027-01-01")), (WED, "Is Friday the 25th still free?", whole("2026-12-25")), (WED, "Uh, am I free on, um, Tuesday the fifth of January?", whole("2027-01-05")),
