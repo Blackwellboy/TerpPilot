@@ -3,6 +3,7 @@
     python src/configure.py                                   asks
     python src/configure.py --brain local --voice local       finds the model server on this PC by itself
     python src/configure.py --brain local --address http://my-server:8080/v1 --model NAME
+    python src/configure.py --brain local --key LLAMA_API_KEY the same for a server of his own that wants a key
     python src/configure.py --brain api --address https://openrouter.ai/api/v1 --key OPENROUTER_API_KEY --model NAME
     python src/configure.py --servers                         which model servers answer, and what they have
     python src/configure.py --speaker kokoro                  a more natural voice on this PC, or piper. Says what it downloads, and asks first
@@ -33,10 +34,13 @@ from urllib.parse import urlsplit
 import parts
 import pc
 
-SERVERS = (("Ollama", 11434), ("LM Studio", 1234), ("llama.cpp", 8080), ("vLLM", 8000))
+SERVERS = (("Ollama", 11434), ("LM Studio", 1234), ("llama.cpp", 8080), ("vLLM", 8000), ("KoboldCpp", 5001), ("Jan", 1337))          # Basalt has 8080 by itself, too: see brand()
+VARIABLES = {"llama.cpp": "LLAMA_API_KEY", "vLLM": "VLLM_API_KEY", "Basalt": "BASALT_API_KEY", "LM Studio": "LM_API_TOKEN"}         # what to call the variable with the key of a server of his own. The first two read theirs from it themselves
+KEYED = {}                      # which variable has the key of which server of his own: only its name, by (scheme, host and port)
 ROOM = 32768                    # tokens. The rules alone are about 12,000
 BEST = ((23, "qwen3.8:27b-q4_K_M", 18, "the best one measured so far"),          # from so many GB on the card: which one, how many GB to download, what it is like. docs/LOCAL.md says the same
         (12, "gemma4:12b-it-qat", 7.2, "it gets most things right, and you wait for it"))
+ALSO_GOOD = (30, "muse-glimmer-1.5:30b", 19, "as good as the best one so far, and the steadiest of those that ran on 32 GB")         # the third one that was measured. Offered beside the others where it fits
 SMALL = "holds a small model, but none of those is reliable enough yet"         # from 8 GB on. docs/LOCAL.md says the same
 OWN = "terppilot-"              # what the copies that this program makes in Ollama are called
 SERVICES = dict(OPENROUTER="https://openrouter.ai/api/v1", GROQ="https://api.groq.com/openai/v1", MISTRAL="https://api.mistral.ai/v1",
@@ -48,8 +52,31 @@ DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))           
 ODD = OSError, ValueError, LookupError, TypeError, AttributeError, RecursionError, http.client.HTTPException          # what asking a server can end in: nobody there, or something else that lives at this address, or it is no address
 
 
+def door(address):
+    """Which server that is, whatever stands behind it."""
+    u = urlsplit(address)
+    return u.scheme, u.netloc.lower()
+
+
+def secret(name):
+    """What is in this variable, if it can be a key at all: a line break in it would end up in an error message."""
+    value = parts.key(name) if name else ""
+    return value if re.fullmatch("[!-~]+", value) else ""
+
+
+def keyed(address, name=""):
+    """From now on get() shows this server the key in that variable, or none. Never one that is neither here nor in his own network: there a key costs money, and is for -Brain api."""
+    if name and parts.near(address):
+        parts.key(name, fresh=True)            # he may have corrected it in Windows after this window was opened
+        KEYED[door(address)] = name
+    else:
+        KEYED.pop(door(address), None)
+
+
 def get(url, send=None, wait=2):
     ask = urllib.request.Request(url, json.dumps(send).encode() if send is not None else None, {"Content-Type": "application/json"})
+    if value := secret(KEYED and KEYED.get(door(url))):
+        ask.add_unredirected_header("Authorization", "Bearer " + value)         # a redirect to somewhere else does not take it along
     try:
         with DIRECT.open(ask, timeout=wait) as r:       # only a model server of his own is asked here, and later on its brain goes past every proxy as well
             return json.loads(r.read(1 << 24) or b"{}")
@@ -67,9 +94,11 @@ def base(address):
     return address.rstrip("/") if urlsplit(address).path.strip("/") else address.rstrip("/") + "/v1"
 
 
-def model_problem(status, port=None):
-    """Only the HTTP status is safe to show. Even the reason can contain a key."""
-    if status == 401:
+def model_problem(status, port=None, home=False):
+    """Only the HTTP status is safe to show. Even the reason can contain a key. home: is it a server of his own?"""
+    if status == 401 and home:
+        fix = "It wants a key: put it into a Windows variable, then run install.cmd with -Brain local, -Address for this server and -Key with the name of that variable."
+    elif status == 401:
         fix = "It requires authentication. For an API key, run install.cmd with -Brain api, -Address for this server and -Key for the Windows variable name."
     elif status == 403:
         fix = "Check that this PC has permission to list models there."
@@ -95,7 +124,7 @@ def models(address, wait=2, *, explicit=False):
     """The chat models a server has, or None if nothing answers."""
     try:
         got = get(address + "/models", wait=wait)
-        return [m["id"] for m in got.get("data") or [] if not re.search(r"(?i)embed|rerank|whisper", m["id"])]
+        return [m["id"] for m in got.get("data") or [] if not re.search(r"(?i)embed|rerank|whisper|^koboldcpp/inactive$", m["id"])]
     except urllib.error.HTTPError:
         if explicit:
             raise
@@ -104,13 +133,53 @@ def models(address, wait=2, *, explicit=False):
         return None
 
 
+class Locked(list):
+    """The models of a server that wants a key, as far as it names them without one."""
+
+
+def wants_key(address, lists=True):
+    """Does this server want a key, or another one? lists: it did show its models. Older ones of llama.cpp show them to everybody and turn questions away all the same. Its settings are behind the same lock, and nothing has to be asked of the model."""
+    try:
+        get(address.removesuffix("/v1") + "/props" if lists else address + "/models")
+    except urllib.error.HTTPError as e:
+        return e.code == 401
+    except ODD:
+        pass
+    return False
+
+
+def brand(address, usual=""):
+    """What to call the server at this address. Basalt says who it is, also without the key, and has the port of llama.cpp."""
+    usual = usual or next((name for name, port in SERVERS if urlsplit(address).port == port), "Your model server")
+    if usual in ("Ollama", "LM Studio"):
+        return usual
+    try:
+        return "Basalt" if get(address.removesuffix("/v1") + "/health", wait=.7).get("service") == "basalt" else usual
+    except ODD:
+        return usual
+
+
+def found_on(name, port):
+    """(what is at this port of this PC, its address, its models: Locked if it wants a key), or nothing."""
+    at = f"http://127.0.0.1:{port}/v1"
+    try:
+        have = models(at, explicit=True)
+    except urllib.error.HTTPError as e:
+        have = Locked() if e.code == 401 else None
+    if have is None:
+        return None
+    if have and name not in ("Ollama", "LM Studio") and wants_key(at):
+        have = Locked(have)
+    return brand(at, name), at, have
+
+
 def servers():
     """All asked at once: Windows takes two seconds to say that nobody is at a port. One that never finishes its answer is left."""
-    have, until = {}, time.monotonic() + 6
-    threads = [threading.Thread(target=lambda at: have.update({at: models(at)}), args=(f"http://127.0.0.1:{port}/v1",), daemon=True) for _, port in SERVERS]
+    found, until = {}, time.monotonic() + 6
+    threads = [threading.Thread(target=lambda name, port: found.update({port: found_on(name, port)}), args=server, daemon=True) for server in SERVERS]
     [t.start() for t in threads]
     [t.join(max(0, until - time.monotonic())) for t in threads]
-    return [(name, at, have[at]) for name, port in SERVERS if have.get(at := f"http://127.0.0.1:{port}/v1") is not None]
+    return [one for _, port in SERVERS if (one := found.get(port))]
 
 
 def ollama(address):
@@ -166,6 +235,30 @@ def loaded(address, model):
     except ODD:
         pass
     return None
+
+
+def room_in(address, model):
+    """How many tokens this server gives the model, as llama.cpp, Basalt and vLLM say it. None if it does not say. loaded() is the same for LM Studio."""
+    asks = (lambda: get(address.removesuffix("/v1") + "/props")["default_generation_settings"]["n_ctx"],
+            lambda: next(m.get("max_model_len") or m.get("context_length") for m in get(address + "/models")["data"] if m["id"] == model))
+    for ask in asks:
+        try:
+            if type(has := ask()) is int and has > 0:
+                return has
+        except (*ODD, StopIteration):
+            pass
+    return None
+
+
+def roomier(name):
+    """How to give a model enough room in this server, for the end of a sentence."""
+    return {"llama.cpp": f"start llama-server again with --ctx-size {ROOM} --parallel 1", "Basalt": f'set "max-context" to {ROOM} in basalt_config.json and start it again',
+            "vLLM": f"start it again with --max-model-len {ROOM}", "KoboldCpp": f"start it again with --contextsize {ROOM}"}.get(name, f"set its context length to {ROOM} and start it again")
+
+
+def presets(gb):
+    """The models that were measured and fit on a card with so much memory, the one to begin with first."""
+    return [b for b in (*BEST, ALSO_GOOD) if gb and gb >= b[0]]
 
 
 def cards():
@@ -243,7 +336,7 @@ def look(brain=True, wait=6, *, welcome=False):
             found[who] = "key" if who == "claude" and how in ("in", "unknown") and accounts.billed(alone) else how
 
     def server(name, port):                     # not one after the other: Windows takes two seconds to say that nobody is there
-        answers[port] = (name, models(f"http://127.0.0.1:{port}/v1"))
+        answers[port] = found_on(name, port)
 
     def quietly(do, *about):
         try:
@@ -263,7 +356,7 @@ def look(brain=True, wait=6, *, welcome=False):
     threads, until = [threading.Thread(target=quietly, args=job, daemon=True) for job in jobs], time.monotonic() + wait
     [t.start() for t in threads]
     [t.join(max(0, until - time.monotonic())) for t in threads]
-    return dict(found, keys=keys, servers=[(name, have) for name, have in (answers.get(port, ("", None)) for _, port in SERVERS) if have is not None])
+    return dict(found, keys=keys, servers=[(one[0], one[2]) for _, port in SERVERS if (one := answers.get(port))])
 
 
 SIGNED = {"in": "Signed in on this PC", "out": "{} is here, and you sign in once", "unknown": "{} is here, but did not say whether you are signed in", "missing": "{} is not here yet: setup offers to install it, and you sign in once"}
@@ -278,7 +371,8 @@ def thinking(found, now=""):
     """The choices for the brain, from what look() found. What works at once comes first, then what needs a sign-in, then what costs per use, then what has to be installed."""
     claude, codex, keys, gb = found.get("claude"), found.get("chatgpt"), found.get("keys", []), found.get("card", 0)
     here = {name: len([m for m in have if not m.startswith(OWN) and not parts.cloud(dict(use="local", model=m))]) for name, have in found.get("servers", [])}
-    full = [f"{name} is running with {n} model{'s' * (n != 1)}" for name, n in here.items() if n]
+    locked = [name for name, have in found.get("servers", []) if isinstance(have, Locked)]
+    full = [f"{name} is running and wants its key" if name in locked else f"{name} is running with {n} model{'s' * (n != 1)}" for name, n in here.items() if n or name in locked]
     runs = ", ".join(full) or (f"{next(iter(here))} is running, but has no model on this PC yet" if here else "No model server is running yet")
     name, size = found.get("other") or ("", 0)              # AMD's or Intel's
     fits = (f"Your {gb} GB card is enough for a good one" if gb >= 23 else f"With your {gb} GB card it works, but slowly" if gb >= BEST[-1][0] else f"Your {gb} GB card {SMALL if gb >= 8 else 'is too small for a good one'}" if gb else "Needs a good graphics card" + (
@@ -402,16 +496,22 @@ def step(seen, a):
         _, model, size, like = best
         if a.yes:
             return f"Ollama runs, but it has no model yet. {about} docs/LOCAL.md recommends {model}, {size} GB: {like}. To get it: ollama pull {model}"
-        print(f"\n    Ollama runs, but it has no model yet. {about}\n    docs/LOCAL.md recommends {model}: {like}. Ollama would download {size} GB from ollama.com.\n    That takes a while, and the setup can have more questions after it: look in again when it is done")
-        if agreed("Download it now?"):
+        fit = presets(max(cards(), default=0) or next(iter(others()), ("", 0))[1])
+        if len(fit) > 1:
+            print(f"\n    Ollama runs, but it has no model yet. {about}\n    Ollama would download the one you choose from ollama.com. That takes a while, and the setup can have more questions after it: look in again when it is done")
+            model = choose("Which model? These were measured with TerpPilot, and they fit your card.", [(name, f"{name}, {gb} GB to download: {how}") for _, name, gb, how in fit] + [("", "None of them now")], False, len(fit))         # many gigabytes never come with Enter alone
+        else:
+            print(f"\n    Ollama runs, but it has no model yet. {about}\n    docs/LOCAL.md recommends {model}: {like}. Ollama would download {size} GB from ollama.com.\n    That takes a while, and the setup can have more questions after it: look in again when it is done")
+            model = model if agreed("Download it now?") else ""
+        if model:
             wrong = pull(empty["Ollama"].removesuffix("/v1"), model)
-            return wrong and f"That did not work. Ollama says: {wrong}\n    What came so far stays. Press Enter and say y, and it goes on from there."
+            return wrong and f"That did not work. Ollama says: {wrong}\n    What came so far stays. Press Enter and choose it again, and it goes on from there."
         return "Nothing was downloaded. To get another one: ollama pull MODEL, in a second window. docs/LOCAL.md says what fits."
     if "LM Studio" in empty:
         return f"LM Studio runs, but no model is loaded. Get one in its window, if you have none, then load it in a second PowerShell window: lms load MODEL --context-length {ROOM} --gpu max"
     if empty:
         name, address = next(iter(empty.items()))
-        return f"{name} answers at {address}, but it has no model. Start it again with one: docs/LOCAL.md shows how."
+        return f"{name} answers at {address}, but it has no model: start it again with one, as docs/LOCAL.md shows."
     if exe := program("Ollama"):
         if a.yes:
             return "Ollama is installed, but it is not running. Start it from the Start menu."
@@ -422,7 +522,7 @@ def step(seen, a):
         return "" if started(exe) else "Ollama does not answer yet. Open it from the Start menu, and wait until its icon stands beside the clock."
     if program("LM Studio"):
         return f"LM Studio is installed, but its server is off. In a second PowerShell window: lms load MODEL --context-length {ROOM} --gpu max, and then lms server start --port 1234"
-    return ("No program for models runs on this PC. The easiest one is Ollama. Open a second PowerShell window and run: winget install Ollama.Ollama. Or get it from https://ollama.com/download\n    " + about +
+    return ("No program for models runs on this PC: start yours, or get Ollama with winget install Ollama.Ollama in a second PowerShell window, or from https://ollama.com/download\n    " + about +
             (f" Then: ollama pull {a.model}" if a.model else f" For that, docs/LOCAL.md recommends {best[1]}, {best[2]} GB to download" + (f": ollama pull {best[1]}" if a.yes else ". I ask about it once Ollama is here.") if best else ""))
 
 
@@ -465,6 +565,51 @@ def reach(said):
     return address, have
 
 
+def key_text(name, key, address):
+    """What to do about the key of a server of his own, in a sentence. A key that he named and that is not there, or is not the right one, or none named yet."""
+    if not key:
+        again = VARIABLES.get(name, "LOCAL_API_KEY")
+        return f"{name} wants a key: put it into a Windows variable called {again}, then run install.cmd again with -Brain local -Address {address} -Key {again}"
+    if not parts.key(key):
+        return f"{key} is not set on this PC yet: put the key of {name} into that Windows variable, then run this again."
+    return f"{name} does not accept the key in {key}: put the right one into that Windows variable, then run this again."
+
+
+def unlock(a, address):
+    """The server wants a key. He says which Windows variable has it, or puts it there now. Only its name is ever kept."""
+    old, name = getattr(a, "before", None) or {}, brand(address)
+    if not a.key and old.get("key") and old.get("address") == address:
+        a.key = old["key"]                      # what he does not name stays
+        return
+    if a.yes:
+        stop(key_text(name, a.key, address))
+    back = ", or type back to choose something else" if getattr(a, "back", False) else ""
+    if not a.key:
+        usual = next((k for k in (VARIABLES.get(name), "LOCAL_API_KEY") if k and parts.has(k)), VARIABLES.get(name, "LOCAL_API_KEY"))
+        print(f"\n    {name} wants a key. TerpPilot keeps only the name of the Windows variable that holds it, and shows the key to that server alone")
+        said = typed(f"    Name of that variable{back} [{usual}]: ")
+    elif not parts.key(a.key):
+        print(f"    {a.key} is not set on this PC yet")
+        a.key = given(a.key)
+        if not parts.key(a.key):
+            stop(key_text(name, a.key, address))
+        return
+    else:
+        print(f"\n    {name} does not accept the key in {a.key}")
+        said = typed(f"    Press Enter to put the right one there, or type the name of another variable{back}. Ctrl+C stops: ")
+        if not said:
+            a.key = given(a.key, again=True)
+            return
+    if back and said.lower() == "back":
+        raise Back
+    if not a.key and not said:
+        a.key = usual
+    elif re.fullmatch(NAME, said):
+        a.key = said
+    else:
+        print("    Letters, numbers and _ only, please")
+
+
 class Back(Exception):
     """He wants to choose something else than a model of his own after all."""
 
@@ -472,18 +617,24 @@ class Back(Exception):
 def found_at(a):
     """The address of a server, and its models. While there is none, he hears what is missing, and gets time to do it."""
     while True:
+        shut = ""                               # the address of a server that wants a key, or another one
         if a.address and private_address(a.address):
             text = "Enter the model server's base address without a login, key, query or fragment."
         elif a.address and lives(at := placed(a.address)):         # nothing is asked there: OpenRouter would show its list, and then answer nothing without a key
             text = f"{host_of(base(at))} is a service that wants a key, not a model of your own. " + ("Type back, and choose the API key." if getattr(a, "back", False) else "For that, run install.cmd again with -Brain api.")
             a.address = ""
         elif a.address:
+            keyed(base(a.address), a.key)
             try:
                 address, have = reach(a.address)
             except urllib.error.HTTPError as e:
-                text = model_problem(e.code, e.port if isinstance(e, PortProblem) else None)
+                port = e.port if isinstance(e, PortProblem) else None
+                at = base(f"{a.address}:{port}") if port else base(a.address)
+                shut = at if e.code == 401 and parts.near(at) else ""
+                text = model_problem(e.code, port)
             else:
-                if have:
+                shut = address if have and parts.near(address) and wants_key(address) else ""
+                if have and not shut:
                     return address, have
                 home = parts.at_home(dict(address=address))
                 if have is not None:
@@ -493,10 +644,22 @@ def found_at(a):
                            "On that PC, check that the server is running. Check the address, port and your connection to that PC.")
         else:
             seen = servers()
-            if full := [s for s in seen if s[2]]:
-                address = choose("Which one?", [(s[1], f"{s[0]}, {len(s[2])} model{'s' * (len(s[2]) != 1)}") for s in full], a.yes)
-                return address, next(s[2] for s in full if s[1] == address)
-            text = step(seen, a)
+            if full := [s for s in seen if s[2] or isinstance(s[2], Locked)]:
+                full.sort(key=lambda s: bool(a.key) != isinstance(s[2], Locked))         # with -Key he means the one that wants it
+                address = choose("Which one?", [(s[1], f"{s[0]}, wants its key" if isinstance(s[2], Locked) else f"{s[0]}, {len(s[2])} model{'s' * (len(s[2]) != 1)}") for s in full], a.yes)
+                have = next(s[2] for s in full if s[1] == address)
+                if not isinstance(have, Locked):
+                    if a.key:
+                        print(f"    That server wants no key, so {a.key} is left out")
+                        a.key = ""
+                    return address, have
+                shut = address
+            text = step(seen, a) if not shut else ""
+        if shut:
+            if not a.key or KEYED.get(door(shut)) == a.key:          # otherwise it has not seen the key yet: that comes first
+                unlock(a, shut)
+            a.address = shut
+            continue
         if not text:
             continue
         if a.yes:
@@ -524,7 +687,13 @@ def vision_note(role):
 
 def local(a, previous=None):
     """Which model, where. previous includes effort only if explicitly set."""
+    a.key, a.before = getattr(a, "key", ""), previous
     address, have = found_at(a)
+    if a.key and not (parts.key(a.key) and parts.near(address)):
+        print(f"    That server wants no key, so {a.key} is left out")
+        a.key = ""
+    if a.key and address.lower().startswith("http://") and not parts.at_home(dict(address=address)):         # the same as for a gateway of his own, see parts.bare
+        print("    Your key, what you ask and the text of your windows travel to that PC without encryption: do that only in your own network")
     shown = [m for m in have if not m.startswith(OWN)] or have
     if a.model and a.model not in have and a.model + ":latest" not in have:
         stop(f"{address} has no model called {a.model}. It has: {', '.join(shown) or 'none'}")
@@ -560,7 +729,17 @@ def local(a, previous=None):
               (f"\n      lms unload {it}" if has else "") + f"\n      lms load {it} --context-length {ROOM} --gpu max\n    So that it stays that way: My Models in LM Studio, the gear beside the model, Context Length {ROOM}")
         if not a.yes:
             input("    Press Enter when it is loaded, or to go on as it is: ")
-    out = dict(use="local", address=address, model=model, context=ROOM)
+    elif has is None and parts.near(address) and (has := room_in(address, model)) and has < ROOM:
+        who = brand(address)
+        while has is not None and has < ROOM:
+            print(f"\n    {who} gives {model} only {has:,} tokens, and TerpPilot needs {ROOM:,}: {roomier(who)}")
+            if a.yes:
+                break
+            input("    Press Enter when that is done, or to go on as it is: ")
+            was, has = has, room_in(address, model)
+            if has == was:
+                break
+    out = dict(use="local", address=address, model=model, context=ROOM, **(dict(key=a.key) if a.key else {}))
     same = previous and previous["address"] == address and previous["model"] == model
     if "vision" in (look or []) or (look is None and same and previous.get("sees") is True
                                    and previous.get("extra", {}).get("model", model) == model):
@@ -1160,7 +1339,7 @@ def ears(device, said, languages=False):
         names = []
     elif languages:
         names.append(dict(small="small", tiny="tiny").get(want) or ("large-v3-turbo" if device == "gpu" else "small"))
-    os.environ.update(HF_HUB_DISABLE_SYMLINKS_WARNING="1", HF_HUB_DISABLE_TELEMETRY="1", **parts.way_out("huggingface.co"))
+    os.environ.update(HF_HUB_DISABLE_SYMLINKS_WARNING="1", HF_HUB_DISABLE_TELEMETRY="1", HF_HUB_VERBOSITY="error", **parts.way_out("huggingface.co"))
     try:
         from faster_whisper import download_model
         for n in names:
@@ -1168,6 +1347,8 @@ def ears(device, said, languages=False):
             download_model(n)
             print("is here")
     except Exception as e:                      # a library, the network or the disk: he can do the same about all of them
+        if isinstance(e, (ImportError, FileNotFoundError)) and not Path(os.environ.get("SystemRoot", r"C:\Windows"), "System32/msvcp140_1.dll").is_file():          # nothing was even asked of the network
+            stop("Speech recognition needs Microsoft's Visual C++ runtime, and it is not on this PC. Install https://aka.ms/vs/17/release/vc_redist.x64.exe, then run install.cmd -Keep.")
         if why := parts.unsealed(e):
             stop(f"That did not work: {why}\n    Then run install.cmd -Keep. It goes on where it stopped.")
         stop(f"That did not work: {str(e).strip().splitlines()[0][:200] if str(e).strip() else type(e).__name__}\n    Check the internet connection and run install.cmd -Keep. It goes on where it stopped.")
@@ -1240,7 +1421,8 @@ def uses():
 
 def unused(a, brain, asks):
     """What he named and this brain has no use for is said, never dropped without a word. asks: he has just chosen the brain from the list, so that goes on."""
-    left = [what for value, what in ((a.address, "-Address"), (a.key, "-Key"), (a.maker, "-Maker")) if value and (brain in ("claude", "chatgpt") or brain == "local" and what != "-Address")]
+    mine = parts.near(base(a.address)) if a.address else not belongs(a.key)          # a key of a known service never goes to a program that he did not name, and none leaves his own network this way
+    left = [what for value, what in ((a.address, "-Address"), (a.key, "-Key"), (a.maker, "-Maker")) if value and (brain in ("claude", "chatgpt") or brain == "local" and (what == "-Maker" or what == "-Key" and not mine))]
     if not left:
         return
     text = f"{' and '.join(left)} {'has' if len(left) == 1 else 'have'} no use with {dict(claude='your Claude plan', chatgpt='your ChatGPT plan', local='a model of your own')[brain]}"
@@ -1265,7 +1447,7 @@ def main():
     if a.speaker:
         return speaker(a.speaker, a.yes)
     if a.servers:
-        return print("\n".join(f"{n}  {at}  {', '.join(have) or 'no models yet'}" for n, at, have in servers()) or "No model server answers on this PC.")
+        return print("\n".join(f"{n}  {at}  {'it wants a key' if isinstance(have, Locked) else ', '.join(have) or 'no models yet'}" for n, at, have in servers()) or "No model server answers on this PC.")
     try:
         return setup(a)
     except parts.AddressConflict as e:

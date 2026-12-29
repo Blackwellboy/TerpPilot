@@ -84,6 +84,7 @@ In Counter-Strike 2 and Dota 2 it knows your numbers the same way: "How much hea
 - "Show the desktop." "Lock the PC." "Turn Spotify down." "What is using my memory?" "What's on my screen?"
 - "Mute me." "Camera off." "Leave the call." In Zoom, Teams, Meet, Discord or Slack, whatever window is in front.
 - "Say that again." "Go on." "What did you just do?" "What time is it?"
+- "What's waiting?" "Skip that one." "Do the last one first." About what stands behind the request it is working on.
 - **Sums, units and dates**, also without the internet: "What's 17 times 23?" "What's 15 percent of 80?" "What's a 20 percent tip on $45?"
 - "How many ounces in a pound?" "Convert 5 miles to km." "72 Fahrenheit in Celsius." A gallon or a cup is not the same everywhere, so it says which one it took.
 - "How many days until Easter?" "What day is March 3rd?" "What's the date in three weeks?" "How long until 5:30?" In English only. The time in other cities, exchange rates and anything about your window go to the model.
@@ -136,7 +137,7 @@ Sending, posting, buying and deleting wait for your yes. Say it, or click it. [W
 - "Unsubscribe from all of these except my bank."
 - "Put the rows I copied into this form."
 - "I'll do the first one, you do the rest." Put one row into the form by hand and save it. It finds out what went where, shows you every row that is left, and fills them in after your yes.
-- "Let me count into this table." Then "blue mugs, fourteen, tea towels, six, no, sixteen". Each number lands in its row and is said back. "Done" ends it. It works in a table of a page or a program, in Excel, LibreOffice and Google Sheets.
+- "Let me count into this table." Then "blue mugs, fourteen, tea towels, six, no, sixteen". Each number lands in its row and is said back. "Done" ends it. It works in a table of a page or a program, in LibreOffice and Google Sheets, and in Excel on your PC, which nobody has tried in the real one yet. It does not work in Excel on the web.
 - "Do this for everybody in that sheet." Fill in the form for the first person by hand. What you leave in the form is saved with the others. If you saved it and the form is empty again, it asks about that person first: say no, and that row is left out. The others come from the Google sheet that is open, and you see them before anything is saved.
 
 **Across two windows.**
@@ -309,10 +310,12 @@ More: [Windows, files and clips](PC.md).
 - With [OBS connected](GAMES.md#on-a-stream): "Switch to the BRB scene." "Mute my mic in OBS." "Clip that." "Am I live?" While it records: "Mark that: great fight."
 - "Read this page to me."
 - "Tell me when they say my name." It follows what your PC plays, a meeting for example, and shows on the bar that it does. "Play that again" repeats the last seconds.
+- "Put captions on this video." "Translate this Spanish stream into English." Small white lines at the bottom of the screen, made on your PC. "Make the captions bigger", "Save these captions" and "Stop the captions" work too. Switch on "Hear what the PC plays" in Settings first. This was tried with computer-made speech only. Name the language, because it often guesses wrong. It translates into English only.
 - "Follow this video with me." It plays one step, points at the place in your own window, and goes on when you did it.
 - "Hold down the space bar for five seconds." "Double-click the first row." "Hold space until I say stop."
 - "Run git status in this window and tell me what it says." "Paste that into the terminal." In a console window, in the tab of Windows Terminal that you see, and in Git Bash, while you work somewhere else. It shows you the text first. It types nothing into vim, less or a question for a password.
 - "How much of my plan have I used?" "How long have we been talking?" The Usage page shows it too. Limits are in the settings. "Open your settings" opens TerpPilot's own settings.
+- "Update yourself." "Is there a new version?" "What's new?" It gets a release only after your yes. [More about updating](PROBLEMS.md#everything-else)
 - Your Claude or ChatGPT plan is used up in the middle of a request? If another brain is set up and answers (a model on your PC, the other plan, a key), it asks once: "Go on with your own model?" Say "yes" and the same request goes on there, until your plan is back. It says first if your words would go to another company or if it costs money. A request of another program never does this. Tried with stand-ins for the services.
 
 ## How it listens

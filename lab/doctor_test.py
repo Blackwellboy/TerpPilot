@@ -54,6 +54,43 @@ class Swap:
     def __exit__(self, *a): [setattr(self.on, k, v) for k, v in self.had.items()]
 
 
+def patience():
+    """The local setup probe needs both the SDK read and the stream clock to allow a slow first answer."""
+    import brain, httpx, openai
+    from unittest.mock import patch
+    local = dict(use="local", model="terppilot-qwen3-0.6b", address="http://127.0.0.1:11434/v1", effort="", sees=False, context=32768)
+    clock = types.SimpleNamespace(perf_counter=lambda: now[0], monotonic=time.monotonic)
+    now, limits = [1.], []
+    def reply(request):
+        limits.append((request.extensions["timeout"]["connect"], request.extensions["timeout"]["read"]))
+        elapsed, word = next(answers)
+        now[0] += elapsed
+        chunk = '{"choices":[{"index":0,"delta":{"content":"' + word + '"},"finish_reason":"stop"}]}'
+        return httpx.Response(200, text="data: " + chunk + "\n\ndata: [DONE]\n\n", headers={"Content-Type": "text/event-stream"})
+    def offline(**options):
+        return httpx.Client(transport=httpx.MockTransport(reply), **options)
+    with (Swap(openai, DefaultHttpxClient=offline), Swap(configure, models=lambda *a: [local["model"]]),
+          Swap(brain, time=clock), Swap(brain.busy, awake=lambda *a: None, let_go=lambda *a: None),
+          Swap(brain.line, reaches=lambda *a, **k: True), patch.object(d, "SHORT", True, create=True),
+          patch.object(d, "ARGS", types.SimpleNamespace(patience=720), create=True)):
+        for seconds, delay, word, ok, why in ((720, 311, "MANGO", True, "first answer 311.0 s"),
+                                               (720, 311, "wrong", False, "unexpected answer on turn 2"),
+                                               (720, 721, "MANGO", False, "too long to answer"),
+                                               (180, 1, "MANGO", True, "first answer 1.0 s")):
+            limits.clear()
+            answers = iter(((delay, "MANGO"), (1, word)))
+            d.ARGS.patience = seconds
+            result = rows(d.mind, "brain", local, False)[2]
+            check(f"local health, {seconds} s budget, first {delay} s, second {word}",
+                  result["ok"] == ok and why in result["seen"] and limits == [(5, max(300, seconds))] * (1 if delay > seconds else 2),
+                  (result, limits))
+        model = brain.make("brain", "normal", setup={"brain": local})
+        try:
+            check("ordinary local questions still have five minutes", model.most == model.client.timeout.read == 300)
+        finally:
+            model.close()
+
+
 def unseen():
     """What a call or the start would trip over later."""
     d.SHORT = True
@@ -222,7 +259,7 @@ def leaves():
 
 if __name__ == "__main__":
     want = sys.argv[1:]
-    for part in (first, unseen, together, hearing, leaves):
+    for part in (first, unseen, patience, together, hearing, leaves):
         if not want or part.__name__ in want:
             part()
     print(f"\n{good} of {good + bad}")

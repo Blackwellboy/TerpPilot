@@ -155,8 +155,17 @@ TESTS += [
     "obs_window_test.py", "skill_forget_test.py",
 ]
 PRIVATE = {"a path on somebody's PC": r"(?<![A-Za-z\\])[ABD-Zabd-z]:[\\/]{1,2}(?=\w)(?!folder)|(?i:[\\/]Users[\\/]+(?!Public\b|you\b|name\b)\w)|(?<![A-Za-z])/home/\w|/mnt/\w",
-           "a key": r"sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}|AIza[\w-]{30,}|hf_[A-Za-z0-9]{20,}|eyJ[\w-]{15,}\.[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE",
+           "a key": (r"sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[\w-]{30,}|hf_[A-Za-z0-9]{20,}|eyJ[\w-]{15,}\.[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE"
+                     r"|\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{10,}\b|\bwhsec_[A-Za-z0-9]{20,}\b"          # Stripe keys and webhook secrets
+                     r"|(?<![A-Za-z0-9_])sb_secret_[A-Za-z0-9_-]{31}(?![A-Za-z0-9_-])"                      # Supabase secret keys, and legacy service_role keys (JWTs, eyJ above)
+                     r"|\b(?i:service_role(?:_key)?\b[\"']?\s*[:=]\s*[\"']?[A-Za-z0-9+/=_-]{32,}(?![A-Za-z0-9+/=_-]))"  # a service_role value pasted into config
+                     r"|(?<![A-Za-z0-9_])sk_[0-9a-f]{48}(?![A-Za-z0-9])"                                    # ElevenLabs
+                     r"|\bfw_[A-Za-z0-9]{22,40}\b"                                                           # Fireworks
+                     r"|\b(?i:aws_?secret_?access_?key\b[\"']?\s*[:=]\s*[\"']?[A-Za-z0-9/+=]{40}(?![A-Za-z0-9/+=]))"  # AWS secret access key
+                     r"|(?<![A-Za-z0-9_])GOCSPX-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])|\bya29\.[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])"  # Google OAuth
+                     r"|\bxox[abprs]-[A-Za-z0-9-]{24,}\b|\bxapp-[A-Za-z0-9-]{24,}\b|https://hooks\.slack\.com/services/[A-Za-z0-9/]{16,}"),  # Slack
            "somebody's e-mail address": r"[\w.+-]+@(?!example\.|x\.com|users\.noreply|onlyterp\.github\.io\b|[\w.-]+\.(?:example|test|invalid)\b)[\w-]+\.[a-z]{2,}"}
+KEY_HINT = re.compile(r"sk[-_]|rk_|pk_|whsec_|sb_secret_|fw_|gh[pousr]_|github_pat_|AKIA|ASIA|AIza|hf_|eyJ|-----BEGIN|xox|xapp-|hooks\.slack\.com/services/|GOCSPX-|ya29\.|(?i:aws|service_role)")
 TESTS.insert(8, "callers_test.py"); STRICT.add("callers")
 TEXT = {".py", ".md", ".toml", ".json", ".js", ".cjs", ".mjs", ".ts", ".luau", ".html", ".css", ".ps1", ".cmd", ".yml", ".txt", ".svg", ".java", ".cs", ""}
 TESTS.append("sums_test.py")
@@ -275,6 +284,7 @@ TESTS.append("pc_dpi_test.py")
 TESTS.append("ways_test.py")
 TESTS.append("spelling_test.py")
 TESTS.append("homemodel_test.py")
+TESTS.append("localkey_test.py"); STRICT.add("localkey")
 TESTS.append("lease_test.py")          # a model that is alive and says nothing, after "stop"
 TESTS.append("recalls_test.py"); STRICT.add("recalls")
 TESTS.append("addon_options_test.py")
@@ -346,7 +356,12 @@ TESTS.append("pc_av_test.py")
 def private(path, text, public=True):
     """What must not be in a public repository. Says where and what kind, never the thing itself: a log is public too."""
     if not public or path.name == "LICENSE" or "licences" in path.parts: return []
-    return [(n, kind) for n, line in enumerate(text.splitlines(), 1) for kind, r in PRIVATE.items() if re.search(r, line)]
+    env = path.name == ".env" or (path.name.startswith(".env.") and path.name not in (".env.example", ".env.sample", ".env.template"))
+    out = [(0, "a .env file")] * env
+    for n, line in enumerate(text.splitlines(), 1):
+        for kind, r in PRIVATE.items():
+            if (kind != "a key" or KEY_HINT.search(line)) and re.search(r, line): out.append((n, kind))
+    return out
 
 
 TESTS.append("unhurried_test.py")
@@ -444,7 +459,7 @@ def read(paths, tmp, top=TOP, public=SRC != TOP):
     """Every mistake in these files: (file, line, what)."""
     bad, js, ps = [], [], []
     for p in paths:
-        if p.suffix not in TEXT: continue
+        if p.suffix not in TEXT and not (p.name == ".env" or p.name.startswith(".env.")): continue
         try: text = p.read_text("utf-8-sig")
         except UnicodeDecodeError: bad.append((p, 0, "is not UTF-8")); continue
         got = private(p.relative_to(top), text, public)

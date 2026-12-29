@@ -48,6 +48,14 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 - Try this on a range with different styles: "Make these cells bold." If it cannot save the old formatting for Undo, it leaves the cells alone.
 - Try this: "Sort by date." A row called Totals, or Total with spaces around it, stays at the bottom.
 - Try this: "Count the Price column." If the table ends at the heading, it tells you there are no rows to count.
+- Setup with a model on your PC no longer gives up after five minutes while the model is still reading its first question. The two test answers together may now take up to twelve minutes.
+- Try this: `.\install.cmd -Brain local`. Your own model server may want a key now, such as Basalt, or llama.cpp and vLLM with `--api-key`. Setup finds it and asks for the name of the Windows variable that holds the key. TerpPilot never keeps the key itself, and your model still counts as your own.
+- Setup with your own model says in one sentence what to do when no server runs, when it has no model, when it wants a key or another one, and when it gives the model too little room.
+- If Ollama has no model yet, setup shows up to three measured models that fit your card, with their sizes. It downloads one only after you choose it.
+- A model that you set up as your own but that lies on the internet is no longer called "another PC of yours" where TerpPilot says what leaves your PC.
+- An update that was cut off by a file in use can no longer leave files of two versions behind unnoticed. `update.cmd` and `install.cmd` find them and put them right.
+- Setup installs Python without asking for an administrator, works from the 32-bit PowerShell window, and no longer blames the internet when Microsoft's Visual C++ runtime is missing.
+- Removing TerpPilot also takes Cua Driver's folder off your path.
 
 ### Known gaps
 

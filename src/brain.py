@@ -1143,27 +1143,28 @@ class OpenBrain(Web):
     """Anything that speaks OpenAI's chat protocol: OpenAI and OpenRouter with a key, or Ollama, LM Studio, llama.cpp and vLLM without one."""
     keeps, short = True, False
 
-    def __init__(self, model, system, address=None, key=None, effort="", context=None, sees=True, extra=None, client=None):
+    def __init__(self, model, system, address=None, key=None, effort="", context=None, sees=True, extra=None, client=None, own=None):
         self.tells, self.counts, self.tries = "⟦" in system, True, None      # is it told of a window only what changed, and does this server take the word that asks for the number of tokens
         system = wording(system, self.short)
         import openai
         self.lib, self.name, self.sees, self.where = openai, model, sees, re.sub(r"^https?://|/v1/?$", "", address or "api.openai.com")
         self.called, self.kept = whynot.at(address), key or ""          # how he hears of it, and which variable has the key
-        self.near = not key or self.called in ("Ollama", "LM Studio", whynot.HOME)
-        self.client = client or openai.OpenAI(base_url=address, api_key=self.key(key) if key else "none", max_retries=0, timeout=openai.Timeout(180 if key else 300, connect=5),       # at home it may load the model first, without a word. busy.py asks again
-                                              http_client=self.goes(openai, address or os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com") if key and not parts.at_home(dict(use="api", address=address or "")) else openai.DefaultHttpxClient(event_hooks=dict(request=[watch_request], response=[watch_response]), verify=(address or "").startswith("http://") or parts.trusted(), trust_env=False, follow_redirects=False))      # a model at home: past every proxy, and nowhere else
+        own = not key if own is None else own       # his own server, whether it wants a key or not
+        self.near = own and (not address or parts.near(address)) or self.called in ("Ollama", "LM Studio", whynot.HOME)
+        self.client = client or openai.OpenAI(base_url=address, api_key=self.key(key) if key else "none", max_retries=0, timeout=openai.Timeout(300 if own else 180, connect=5),       # at home it may load the model first, without a word. busy.py asks again
+                                              http_client=self.goes(openai, address or os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com") if key and not (own and parts.near(address or "") or parts.at_home(dict(use="api", address=address or ""))) else openai.DefaultHttpxClient(event_hooks=dict(request=[watch_request], response=[watch_response]), verify=(address or "").startswith("http://") or parts.trusted(), trust_env=False, follow_redirects=False))      # a model at home: past every proxy, and nowhere else
         if not client and address and not re.search(r"(?:^|\.)api\.openai\.com$", parts.urlsplit(address).hostname or ""):       # eu.api.openai.com is OpenAI too
             self.client.organization = self.client.project = None       # the library takes them from Windows' variables and would tell every service, not only OpenAI
         self.more = dict(**(dict(reasoning_effort=effort) if effort else {}), **(dict(extra_body=extra) if extra else {}))
-        self.guess = bool(key and effort)       # not every service knows that word: see ask
+        self.guess = bool(not own and effort)       # not every service knows that word: see ask
         self.readers = threading.BoundedSemaphore(4)  # timeouts bound the life of a server that never replies
-        self.talk, self.rules, self.slow, self.cut = [dict(role="system", content=system)], system, not key, 0
+        self.talk, self.rules, self.slow, self.cut = [dict(role="system", content=system)], system, own, 0
         self.routed, self.fit, self.went = parts.routed(dict(use="api", maker="openai", address=str(getattr(self.client, "base_url", None) or address or ""), model=model, extra=extra)), 0, True       # fit: until when what its list said counts, went: did a try with this picture go out. See cleared
-        self.careful, self.plans, self.form, self.muses = not key, False, None, False       # does it write steps, what keeps it to them, and does it think first
+        self.careful, self.plans, self.form, self.muses = own, False, None, False       # does it write steps, what keeps it to them, and does it think first
         self.room = 3 * context if context else 4 * LONG        # characters, see weigh(); a little under what fits, so an answer still does
-        self.warmed = address if address and not key and parts.at_home(dict(address=address)) else None
+        self.warmed = address if address and own and parts.at_home(dict(address=address)) else None
         self.long = min(LONG, self.room // 2)
-        self.most = 1200 if key else 300        # seconds for one answer
+        self.most = 300 if own else 1200        # seconds for one answer
 
     def warm(self, ask=None):
         """A model at home mostly has room for one conversation. Whatever else is read ahead pushes the planner's rules out again, and reading those takes seconds. So only the planner is warmed up, and it says so by what it asks."""
@@ -1505,7 +1506,7 @@ def holds(m):
     """(characters after which a conversation with this model gets slow, does it take seconds to read). As the brain itself has it, but nothing is started to find out."""
     if m["use"] in ("claude", "chatgpt") or m.get("maker") == "anthropic":
         return LONG, False
-    return min(LONG, (3 * m["context"] if m.get("context") else 4 * LONG) // 2), not m.get("key")
+    return min(LONG, (3 * m["context"] if m.get("context") else 4 * LONG) // 2), m["use"] == "local"
 
 
 def made(m, system, web):
@@ -1525,7 +1526,7 @@ def made(m, system, web):
     if use == "local":
         m = dict(m, address=parts.nearest(m["address"]))
     plans = use == "local" and "⟦" in system           # only the planner's instructions have the two ways to write a step
-    b = OpenBrain(m["model"], small.rules(system, m) if plans else system, m.get("address"), m.get("key"), m["effort"], m.get("context"), m["sees"], m.get("extra"))
+    b = OpenBrain(m["model"], small.rules(system, m) if plans else system, m.get("address"), m.get("key"), m["effort"], m.get("context"), m["sees"], m.get("extra"), own=use == "local")
     b.plans, b.form, b.home = plans, small.form(b) if plans else None, use == "local"
     b.reads_ahead = b.home and b.slow and parts.near(m["address"]) and not parts.cloud(m)       # even at localhost, Ollama can pass the window on
     return b

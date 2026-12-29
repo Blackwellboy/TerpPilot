@@ -2,7 +2,7 @@
 
     python lab/check_test.py
 """
-import _thread, contextlib, io, subprocess, sys, tempfile, textwrap, threading, time
+import _thread, base64, contextlib, io, json, subprocess, sys, tempfile, textwrap, threading, time
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent)); sys.stdout.reconfigure(encoding="utf-8")
 import check as c
@@ -39,6 +39,43 @@ for what, name, text in [("an import with its reason beside it", "a.py", "import
                          ("a script of another kind, and one from a file", "a.html", '<script type="application/json">{x</script>\n<script src="x.js"></script>\n<script type="module">import a from "./a.js"; await a;</script>'),
                          ("paths that are nobody's", "a.md", "C:/path/to/TerpPilot, C:\\Windows, https://x.com/home, me@example.com\n"), ("PowerShell 5 as it is", "a.ps1", "param([string]$Name = 'x')\nforeach ($n in 1..3) { \"$Name $n\" }\n")]:
     got = found(name, text); check(f"left alone: {what}", not got, got)
+
+# ---- live key shapes and committed .env files. Made up and put together here, so this file stays clean
+BODY = "a1B2c3D4e5F6g7H8j9K0"
+HEX48 = "0123456789abcdef" * 3
+def jwt(claim):
+    enc = lambda x: base64.urlsafe_b64encode(json.dumps(x, separators=(",", ":")).encode()).decode().rstrip("=")
+    return enc({"alg": "HS256", "typ": "JWT"}) + "." + enc(claim) + "." + "s1gn4tur3" * 4
+for what, text in [
+        ("a Stripe live secret key", 'key = "sk_' + 'live_' + BODY + '"\n'),
+        ("a Stripe test secret key", 'key = "sk_' + 'test_' + BODY + '"\n'),
+        ("a Stripe restricted live key", 'key = "rk_' + 'live_' + BODY + '"\n'),
+        ("a Stripe publishable live key", 'key = "pk_' + 'live_' + BODY + '"\n'),
+        ("a Stripe webhook secret", 'key = "wh' + 'sec_' + BODY + '"\n'),
+        ("a Supabase secret key", 'key = "sb_' + 'secret_' + BODY + 'AbCdEfGhIjK"\n'),
+        ("a Supabase service role JWT", 'key = "' + jwt({"role": "service_" + "role", "iss": "supabase"}) + '"\n'),
+        ("a Supabase service role value in config", 'service_' + 'role = "' + BODY + 'AbCdEfGhIjKlMnOp"\n'),
+        ("an AWS temporary key id", 'key = "ASIA' + "A1B2C3D4E5F6G7H8" + '"\n'),
+        ("an AWS secret access key", 'aws_' + 'secret_' + 'access_' + 'key = "' + BODY + BODY + '"\n'),
+        ("a Google OAuth client secret", 'key = "GOC' + 'SPX-' + BODY + 'AbCd"\n'),
+        ("a Google OAuth access token", 'key = "ya' + '29.' + BODY + 'AbCd"\n'),
+        ("a GitHub token", 'key = "gh' + 'p_' + BODY + '"\n'),
+        ("a GitHub fine-grained token", 'key = "github_' + 'pat_' + BODY + '"\n'),
+        ("an OpenAI key", 'key = "sk-' + 'proj-' + BODY + '"\n'),
+        ("an Anthropic key", 'key = "sk-' + 'ant-' + 'api03-' + BODY + '"\n'),
+        ("an ElevenLabs key", 'key = "sk_' + HEX48 + '"\n'),
+        ("a Fireworks key", 'key = "fw_' + BODY + 'Ab12"\n'),
+        ("a private key block", "-----BEGIN " + "PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\n")]:
+    got = found("a.txt", text); check(f"found: {what}", any("a key" in x and n == 1 for n, x in got), got)
+    check("  and the key itself is not written into the log", not any(frag in x for _, x in got for frag in (BODY, HEX48)), got)
+for name, text in [(".env", "API_KEY=12345\n"), (".env.local", "API_KEY=12345\n"), (".env.production", "DB=12345\n")]:
+    got = found(name, text); check(f"refused: a committed {name} file", any(n == 0 and ".env" in x for n, x in got), got)
+for name in (".env.example", ".env.sample", ".env.template", ".envrc"):
+    got = found(name, "API_KEY=name\n"); check(f"left alone: a clean {name} file", not got, got)
+got = found(".env.example", 'key = "sk_' + 'live_' + BODY + '"\n'); check("found: a real key in an example .env file", any("a key" in x for _, x in got), got)
+for what, text in [("a short lookalike", 'key = "sk_' + 'live_' + 'abc"\n'), ("an env name that only mentions it", 'key = "SUPABASE_' + 'SERVICE_' + 'ROLE_KEY"\n'),
+                   ("a short Slack lookalike", 'key = "xox' + 'b-' + 'abcdefghij"\n'), ("an uppercase hex body", 'key = "sk_' + "A" * 48 + '"\n')]:
+    got = found("a.txt", text); check(f"left alone: {what}", not got, got)
 check("in the project itself paths may stand", not found("a.py", "x = 'T:" + "/work/things'\n", public=False))
 put("src/a.py", "x = 1\n"); put("data/calls/his.py", "nobody\n"); put(".venv/b.py", "nobody\n"); here = [p.relative_to(TOP).as_posix() for p in c.files(TOP)]
 check("nobody's data and no packages are looked at", here == ["src/a.py"], here)

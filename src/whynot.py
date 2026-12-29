@@ -133,7 +133,7 @@ def of_service(kind, who, model="", key="", home=False):
     check = "the server address and chat model" if home else "the model and service"
     unknown = f"{Who} does not take what I send it. Check {check} in Settings under Brain."
     own = dict(
-        out="Ollama is signed out on this PC, and this model runs in its cloud. Sign in to Ollama, then ask me again." if who == "Ollama" and not key else f"{Who} did not accept the key. " + (f"Put the right one into {key}, then start me again." if key else "Switch the key off there, or give me its variable in the setup."),
+        out="Ollama is signed out on this PC, and this model runs in its cloud. Sign in to Ollama, then ask me again." if who == "Ollama" and not key else f"{Who} did not accept the key. " + (f"Put the right one into {key}, then start me again." if key else "Put its key into a Windows variable, then run install.cmd with -Brain local and -Key with the name of that variable."),
         denied=f"{Who} does not let me in. Look at its own settings, then ask me again.",
         busy=f"{Who} is busy with something else. Ask me again in a minute.",
         broken=f"{Who} could not run {model or 'the model'}. Start it again, then ask me once more.",

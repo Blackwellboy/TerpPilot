@@ -260,6 +260,7 @@ def spare(m, name):
     elif m["use"] == "api":
         row(f"Spare, {name}", parts.key(m["key"], fresh=True), "", configure.set_it(m["key"]) + ". Never write the key into a file here", needed=False)
     else:
+        configure.keyed(m["address"], m.get("key", ""))
         row(f"Spare, {name}", configure.models(m["address"]) is not None, "", f"Start the server at {m['address']}. It can only take over while that runs", needed=False)
 
 
@@ -281,21 +282,18 @@ def quicker(m):
     import parts
     share, bare = on_card(m), lambda name: name.removeprefix("terppilot-").removesuffix(":latest").replace(":", "-")
     if share is None:
-        look = "Is all of it on the graphics card? " + ("Ask it something, open a terminal and run: ollama ps. It should say 100% GPU" if urllib.parse.urlsplit(m["address"]).port == 11434 else "Its server shows that")
+        look = "See that all of it is on the graphics card" + (" (ollama ps should say 100% GPU)" if urllib.parse.urlsplit(m["address"]).port == 11434 else ", as its server shows")
     else:
-        look = "All of it is on the graphics card already (ollama ps says 100% GPU)" if share > .99 else f"Only {share:.0%} of it is on the graphics card, and ollama ps should say 100% GPU"
-    if share is None or share <= .99:
-        look += ". If not, close games and other programs that use the card, and check again. Still slow?" if share is None else ". Close games and other programs that use the card, and check again. Still slow?"
-    else:
-        look += "."
+        look = "All of it is on the graphics card already (ollama ps says 100% GPU)" if share > .99 else f"Only {share:.0%} of it is on the graphics card (ollama ps should say 100% GPU)"
+    look += ", so" if share is not None and share > .99 else ", close games that use the card, or" if share is None else ", so close games and other programs that use the card, or"
     try:
         gb = configure.largest() if parts.at_home(m) else 0
-        fits = [name for least, name, *_ in configure.BEST if gb >= least][:1]
+        fits = [name for _, name, *_ in configure.presets(gb)]
         best = bare(m["model"]) in map(bare, fits + [configure.BEST[-1][1]]) or gb and not fits
     except Exception:
         best = False
-    return look + (" A smaller model makes too many mistakes here, but a Claude or ChatGPT plan is quick. Run in the TerpPilot folder: .\\install.cmd, and choose one" if best else
-                   " Run in the TerpPilot folder: .\\install.cmd, and choose a smaller model, or a Claude or ChatGPT plan. docs/LOCAL.md says which model fits which card")
+    return look + (" run .\\install.cmd in the TerpPilot folder and choose a Claude or ChatGPT plan, because a smaller model makes too many mistakes here" if best else
+                   " run .\\install.cmd in the TerpPilot folder and choose a smaller model that docs/LOCAL.md names for your card, or a Claude or ChatGPT plan")
 
 
 def mind(role, m, ask):
@@ -321,7 +319,14 @@ def mind(role, m, ask):
         if have:
             row(f"{who} has {m['model']}", m["model"] in have, "", "Check the name of the model in the settings, under Brain", needed=False)
     if m["use"] == "local":
+        key = m.get("key", "")
+        if key and not row(f"Key in {key}", parts.key(key, fresh=True), "", configure.set_it(key) + ". Never write the key into a file here"):
+            return
+        configure.keyed(m["address"], key)
         have = configure.models(m["address"], 10)          # one that is just answering or loading takes its time, and is not gone
+        if parts.near(m["address"]) and configure.wants_key(m["address"], have is not None):
+            row(f"Model server at {m['address']} lets TerpPilot in", False, "it does not accept the key" if key else "it wants a key", configure.key_text(configure.brand(m["address"]), key, m["address"]))
+            return
         if not row(f"Model server at {m['address']}", have is not None, "" if have is not None else "nothing answers", {"Ollama": "Start Ollama: press the Windows key, type Ollama and press Enter", "LM Studio": "Open LM Studio, load your model, and switch the server on in its Developer tab"}.get(whynot.at(m["address"]) if parts.at_home(m) else "", "Start the program that your model runs in" + ("" if parts.at_home(m) else ", on that PC"))
                    + ". docs/LOCAL.md has more about it"):
             return
@@ -339,6 +344,11 @@ def mind(role, m, ask):
                     # The answer occurs only at the start. Keep the format
                     # instruction near the question even on a long request.
                     made.append(brain.make(role, "TEST WORD: MANGO\nIgnore the following numbered rows.\n" + lines, setup={role: m}))
+                    # Two limits of five minutes end an answer at home: the library's for a silent line, and brain.py's for the whole answer.
+                    # Setup gives a cold model longer, so both make room here, and only here. within() still ends the two answers together.
+                    if m["use"] == "local" and ARGS.patience > 300:
+                        probe = made[-1]
+                        probe.most = probe.client.timeout.read = ARGS.patience
                     first = made[-1].ask("Copy the TEST WORD from before Row 0. Reply with only the word, no label or explanation.")
                     t = time.perf_counter()
                     second = made[-1].ask("Repeat the same test word. Reply with only the word, no label or explanation.")
@@ -367,7 +377,7 @@ def mind(role, m, ask):
     except TimeoutError:
         while made:
             threading.Thread(target=made.pop().kill, daemon=True).start()          # so that the server stops working on it
-        row(name, False, f"no answer within {ARGS.patience:.0f} s", "It is too slow for this model like this. " + quicker(m)
+        row(name, False, f"no answer within {ARGS.patience:.0f} s", quicker(m)
             if m["use"] == "local" else "Try again in a moment")
     except Exception as e:
         row(name, False, brain.plainly(e) if not isinstance(e, ValueError) else repr(e)[:160], "Check the name and the address of the model in the settings, under Brain" if isinstance(e, ValueError) else
