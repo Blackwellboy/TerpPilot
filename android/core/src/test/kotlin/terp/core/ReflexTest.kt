@@ -144,6 +144,11 @@ class ReflexTest(private val phrase: String, private val expected: Any?) {
             expect(Move.Tell("About 0.33333333"), "one divided by three")
             expect(Move.Tell("123"), "add one hundred and twenty to three", "Add 14 to a hundred and nine", "add fourteen and one hundred and nine",
                 "add a hundred and nine and fourteen", "add negative two to a hundred and twenty-five")
+            expect(null, "add negative two hundred and forty", "add -two hundred and forty", "add two hundred and forty",
+                "add a hundred and seven", "add two hundred forty", "add 240")
+            expect(Move.Tell("-160"), "add negative two hundred to forty")
+            expect(Move.Tell("-234"), "add negative two hundred and forty and six")
+            expect(Move.Tell("246"), "add two hundred and forty and six")
             expect(Move.Tell("309"), "add a hundred and two hundred and nine", "add two hundred and nine to a hundred")
 
             expect(go("https://example.com/"), "go to example.com", "open example dot com", "please open HTTPS://Example.com")

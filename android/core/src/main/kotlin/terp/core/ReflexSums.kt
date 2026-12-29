@@ -41,6 +41,7 @@ internal fun amount(s: String): BigDecimal? {
 
 // "A hundred and nine" is one number. The "and" between two leaves a number on both sides.
 private fun addends(words: String): Pair<String, String>? {
+    if (amount(words) != null) return null
     val join = if (" to " in words) " to " else " and "
     return generateSequence(words.indexOf(join)) { words.indexOf(join, it + 1) }.takeWhile { it >= 0 }
         .map { words.take(it) to words.drop(it + join.length) }
