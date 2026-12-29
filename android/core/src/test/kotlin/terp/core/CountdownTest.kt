@@ -150,6 +150,20 @@ class CountdownTest {
         assertTrue(Countdown.others(Countdown.times(rows("9:57")), Countdown.times(rows("9:56")), 0, 300).isEmpty())
     }
 
+    @Test fun countsBesideADial() {
+        fun tick(a: String, b: String) = Countdown.same(Row(1, Kind.TEXT, a), Row(1, Kind.TEXT, b), 1000)
+        assertFalse(tick("0:03, 3 euros", "0:02, 2 dollars"))
+        assertFalse(tick("0:04, 4 people", "0:03, 3 people"))
+        assertFalse(tick("1:02, 1 item 2 euros", "1:01, 1 item 1 euro"))
+        assertFalse(tick("0:02, 2 secondments", "0:01, 1 secondment"))
+        assertTrue(tick("0:03, 3 seconds", "0:02, 2 seconds"))
+        assertTrue(tick("2:00, 2 Minuten 0 Sekunden", "1:59, 1 Minute 59 Sekunden"))
+        assertTrue(tick("2:00, 2 minutes 0 secondes", "1:59, 1 minute 59 secondes"))
+        assertTrue(tick("0:02, 2 segundos", "0:01, 1 segundo"))
+        assertTrue(tick("0:02, 2 秒", "0:01, 1 秒"))
+        assertTrue(tick("0:03, 3 items", "0:02, 3 items"))
+    }
+
     @Test fun `a password, a long number and a wrong time are no times`() {
         assertEquals(emptySet<Int>(), Countdown.times(listOf(Row(1, Kind.FIELD, "Code", value = "9:57", secret = true))))
         assertEquals(emptySet<Int>(), Countdown.times(rows("2026", "9:75", "1 2 3 4", "")))
