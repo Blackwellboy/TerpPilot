@@ -404,6 +404,18 @@ class ReflexQuickTest {
         assertTrue(reply?.words?.contains("Washington DC") == true)
     }
 
+    @Test fun newZealandClocks() {
+        fun time(place: String, now: String) = ReflexWorldTime.read("time in $place", ZonedDateTime.parse(now))?.words
+        val summer = "2026-01-02T10:30Z"
+        val winter = "2026-07-01T11:30Z"
+        assertEquals("It is 23:30 in Christchurch.", time("christchurch", summer))
+        assertEquals("It is 23:30 in Dunedin.", time("dunedin", winter))
+        assertEquals("It is 00:15 in the Chatham Islands, Saturday.", time("the chatham islands", summer))
+        assertEquals("It is 00:15 in Chatham Islands, Thursday.", time("chatham islands", winter))
+        assertEquals(Move.Tell(Line(Line.Key.WHICH_CITY)), ReflexWorldTime.read("time in new zealand"))
+        assertNull(time("chatham", summer))
+    }
+
     @Test fun existingTimeQuestions() {
         for (s in listOf("Wie spät ist es in Rom?", "¿Qué hora es en París?", "Quelle heure est-il à Rome ?", "Que horas são em Lisboa?", "Che ore sono a Roma?",
             "Wie spät ist es in Tokio?", "¿Qué hora es en Tokio?", "Quelle heure est-il à Tokyo?", "Que horas são em Tóquio?", "Che ore sono a Tokyo?")) {
