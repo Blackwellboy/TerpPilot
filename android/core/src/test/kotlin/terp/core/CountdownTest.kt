@@ -33,6 +33,15 @@ class CountdownTest {
         assertTrue(runs(arrayOf("00", "09", "57"), arrayOf("00", "09", "55"), between = 1600))
     }
 
+    @Test fun `a clock marker may touch a digit but is not the start of a name`() {
+        for (suffix in listOf("am", "PM", "a.m.", "p. m.", " PM")) {
+            assertTrue(Countdown.times(rows("9:57$suffix")).isEmpty())
+            assertFalse(runs(arrayOf("9:57$suffix"), arrayOf("9:56$suffix")))
+        }
+        assertTrue(runs(arrayOf("Amaranth 9:57"), arrayOf("Amaranth 9:56")))
+        assertTrue(runs(arrayOf("PMO meeting 9:57"), arrayOf("PMO meeting 9:56")))
+    }
+
     @Test fun `what stands still is not running`() {
         assertFalse(runs(arrayOf("10:00", "Start"), arrayOf("10:00", "Start")))
         assertFalse(runs(arrayOf("9:57", "Resume"), arrayOf("9:57", "Resume")))
