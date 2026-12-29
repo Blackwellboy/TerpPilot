@@ -39,7 +39,7 @@ internal object ReflexAmounts {
             val a = number(s.take(match.range.first)) ?: return null
             val b = number(s.drop(match.range.last + 1)) ?: return null
             val sign = when (val name = match.value.trim()) {
-                "plus", "más", "mais", "più" -> "+"
+                "plus", "más", "mas", "mais", "più" -> "+"
                 "minus", "menos", "moins", "meno" -> "-"
                 "mal", "por", "fois", "vezes", "per" -> "*"
                 "geteilt durch", "durch", "entre", "dividido por", "dividido entre", "divisé par", "diviso", "diviso per" -> "/"
@@ -117,7 +117,7 @@ internal object ReflexAmounts {
         Language(
             ReflexNumbers.spanish,
             question = "¿?cu[áa]nto (?:es|son|da)|calcula",
-            signs = "más|menos|por|dividido por|dividido entre|entre",
+            signs = "más|mas|menos|por|dividido por|dividido entre|entre",
             volume = "(?:(?:pon|ponga|sube|suba|baja|baje|poner|ajusta) )?(?:el )?volumen (?:al |a |en )?(.+?)(?: ?%| por ciento)?",
             timer = "(?:(?:pon|ponga|ponme|poner|crea|inicia) )?(?:un |el )?(?:temporizador|timer)(?: de| para| a| en)?",
             units = "(segundos?)|(minutos?|min)|horas?", half = "media hora",

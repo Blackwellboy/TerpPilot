@@ -43,6 +43,9 @@ class ReflexLanguagesTest(private val phrase: String, private val expected: Any?
                 "veintidós más veinte", "quatre-vingt-quatre divisé par deux", "seis vezes sete", "ventuno più ventuno")
             expect(Move.Tell("2.5"), "Wie viel ist 5 geteilt durch 2?", "diez entre cuatro", "calcule 2,2 + 0,3",
                 "quanto dá 5 dividido por 2", "calcola dieci diviso quattro")
+            expect(Move.Tell("5"), "¿Cuanto es dos mas tres?", "dos más tres", "¿Cuánto es 2 mas 3?")
+            expect(Move.Tell("10"), "calcula seis mas cuatro")
+            expect(null, "dos mas", "mas tres", "dos mas tres y llama a Eva", "dos mas tres mas cuatro")
             expect(Move.Tell("≈ 0.33333333"), "eins durch drei", "uno entre tres", "un divisé par trois", "um dividido por três", "uno diviso tre")
             expect(move("open", "app" to "Maps"), "Öffne Maps", "Abre Maps", "Ouvre Maps", "Abra Maps", "Apri Maps")
             expect(move("open", "app" to "YouTube"), "Mach You Tube auf", "abre la aplicación YouTube", "ouvre l’appli YouTube",
