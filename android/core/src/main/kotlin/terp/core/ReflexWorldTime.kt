@@ -78,7 +78,9 @@ internal object ReflexWorldTime {
 
     private val names = mapOf("tokio" to "tokyo", "tóquio" to "tokyo", "londres" to "london", "londra" to "london", "parís" to "paris", "parigi" to "paris",
         "berlín" to "berlin", "berlim" to "berlin", "berlino" to "berlin", "nueva york" to "new york", "nova york" to "new york",
-        "rom" to "rome", "roma" to "rome", "lisboa" to "lisbon")
+        "rom" to "rome", "roma" to "rome", "lisboa" to "lisbon",
+        "wien" to "vienna", "münchen" to "munich", "zürich" to "zurich", "brüssel" to "brussels",
+        "lissabon" to "lisbon", "athen" to "athens", "moskau" to "moscow", "singapur" to "singapore")
 
     fun local(place: String): Move.Tell? = answer(place, names[place] ?: place, ZonedDateTime.now())
 
