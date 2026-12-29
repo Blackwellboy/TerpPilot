@@ -1407,6 +1407,8 @@ They are checked here, so end with done and no checks. Answer questions about th
         if not kind:
             raise Trouble(f"I can put a sum, average, count, max or min there, not {step['as']}")
         _, first, last, total, col, name = self.about(app, text, totalling=True)
+        if last < first:
+            raise Trouble(f"there are no rows under {name} to {kind.lower()}")
         data, at = (first, col, last, col), (last + 1, col, last + 1, col)
         sheet = app.title()
         for r, (f,) in enumerate(app.formulas(data), first):
