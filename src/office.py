@@ -1613,7 +1613,7 @@ They are checked here, so end with done and no checks. Answer questions about th
         parts = [p.strip() for p in str(text).splitlines() if p.strip()]
         if not parts:
             raise Trouble("there is no text to write")
-        if where == "here" and not app.before()[1]:         # he never clicked anywhere, so it goes on at the end
+        if where == "here" and not app.before()[1] and not app.marked():         # he never clicked anywhere, so it goes on at the end
             where = "end"
 
         def go():

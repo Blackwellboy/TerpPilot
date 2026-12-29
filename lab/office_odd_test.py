@@ -269,6 +269,14 @@ def abroad():
 
 
 def quotes():
+    for start, end, want in ((0, 5, ["Alpha", "New", "Beta"]), (0, 0, ["Alpha", "Beta", "New"]), (1, 5, ["Alpha", "New", "Beta"])):
+        paper = stand.Paper()
+        paper.t = [[ch, False, -1] for ch in "Alpha\rBeta\r"]
+        paper.Selection.SetRange(start, end)
+        doc = office.Word(paper)
+        _, write = office.Office(Host()).doc_add(doc, "New", {})
+        write()
+        check(f"first paragraph, selection {start} to {end}", doc.text() == want, doc.text())
     """Word makes curly quotes and French spaces while he types, and a model writes the plain ones."""
     for app, text in ((office.Word, "It\u2019s \u201cdone\u201d.\rIt's here.\rPrix\u00a0: 5\u00a0\u20ac\r"),):
         paper = stand.Paper(); paper.t = [[ch, False, -1] for ch in text]; host = Host(); o = office.Office(host); native.kind = lambda h: "OpusApp"; office.DOORS["OpusApp"] = lambda line, h: app(paper)
