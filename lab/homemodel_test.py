@@ -188,16 +188,16 @@ def denied():
                          {"Authorization": "private-token"}, BytesIO(b"private-body"))
 
     with patch.object(configure, "SERVERS", (("First", 11434), ("Second", 1234), ("Third", 8080))):
-        for code, advice in ((401, "-Brain api"), (403, "permission"), (429, "Wait"), (503, "server's status")):
-            replies = [OSError() if code == 401 else rejected(404), rejected(405), rejected(code), TimeoutError()]
+        for code, advice in ((401, "-Key LOCAL_API_KEY"), (403, "permission"), (429, "Wait"), (503, "server's status")):
+            replies = [OSError() if code == 401 else rejected(404), rejected(405), rejected(code), TimeoutError(), OSError()]          # the last one: a server that wants a key is asked who it is
             with patch.object(configure.DIRECT, "open", side_effect=replies) as request:
                 r = go(address="lab", yes=True)
                 check(f"bare PC name: HTTP {code} on a usual port is an answer, without any secrets",
-                      isinstance(r, SystemExit) and heard("port 1234", f"HTTP {code}", advice)
+                      isinstance(r, SystemExit) and heard(*(("http://lab:1234/v1", "wants a key") if code == 401 else ("port 1234", f"HTTP {code}")), advice)
                       and not heard("No model answers") and "private-" not in str(said) and not asked, said)
                 check("  same ports, same timeout, no credential sent",
-                      [c.args[0].host for c in request.call_args_list] == ["lab", "lab:11434", "lab:1234", "lab:8080"]
-                      and all(c.kwargs["timeout"] == 2 and c.args[0].header_items() == [("Content-type", "application/json")]
+                      [c.args[0].host for c in request.call_args_list] == ["lab", "lab:11434", "lab:1234", "lab:8080"] + ["lab:1234"] * (code == 401)
+                      and all(c.kwargs["timeout"] == (.7 if c.args[0].selector == "/health" else 2) and c.args[0].header_items() == [("Content-type", "application/json")]
                               for c in request.call_args_list))
         with patch.object(configure, "get", side_effect=[OSError(), rejected(401), dict(data=[dict(id="mine")])]) as request:
             check("a model list on a later usual port wins over a rejection",

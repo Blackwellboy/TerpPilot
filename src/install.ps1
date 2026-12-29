@@ -4,8 +4,9 @@ models, which go where their own makers put them. Running it again repairs or ch
 
   install.cmd                                            asks what you want
   install.cmd -Brain claude -Voice chatgpt -Yes          your Claude and ChatGPT plans, no questions
-  install.cmd -Brain local -Voice local -Yes             nothing leaves this PC. Finds Ollama, LM Studio, llama.cpp or vLLM by itself
+  install.cmd -Brain local -Voice local -Yes             nothing leaves this PC. Finds Ollama, LM Studio, llama.cpp, Basalt or vLLM by itself
   install.cmd -Brain local -Model qwen3.6:35b -Address http://127.0.0.1:11434/v1 -Voice local -Yes
+  install.cmd -Brain local -Key LLAMA_API_KEY -Voice local -Yes       your own server that wants a key: the NAME of the Windows variable that holds it, never the key
   install.cmd -Brain api -Address https://openrouter.ai/api/v1 -Key OPENROUTER_API_KEY -Model vendor/model -Voice local -Yes
 
   -Yes        no questions; also installs the missing programs below. Never accepts anything for you beyond that
