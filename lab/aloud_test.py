@@ -19,6 +19,10 @@ def check(name, ok, seen=""):
 # ---- one piece, the way it is said
 aloud.month_first = lambda: True
 for text, want in {
+    "Width: <5 mm. Height: >5 mm.": "Width: less than 5 millimeters. Height: more than 5 millimeters.",
+    "Width:<5 mm (>3 mm)": "Width: less than 5 millimeters (more than 3 millimeters)", "3<5, 5>3": "3 is less than 5, 5 is more than 3",
+    "-5% - -8% = 3%": "minus 5 percent minus minus 8 percent equals 3 percent", "9% - 8% = +1%": "9 percent minus 8 percent equals plus 1 percent",
+    "A change of -5% - not good.": "A change of minus 5 percent, not good.", "Extend it by 1/2-day increments.": "Extend it by one half-day increments.",
     "The meeting is at 14:30 on 2026-12-23.": "The meeting is at 2 30 P M on December 23, 2026.",
     "From 9:05 a.m. to 3:00 PM": "From 9 oh 5 A M to 3 P M", "He left at 4 p.m.": "He left at 4 P M.", "On 12/25/2026 or by 12/25": "On December 25, 2026 or by December 25",
     "It costs $1,250.50, down from $1.2M.": "It costs 1,250 dollars and 50 cents, down from 1.2 million dollars.", "$0.99, €3 and £3.01": "99 cents, 3 euros and 3 pounds and 1 penny",
@@ -33,9 +37,11 @@ for text, want in {
     "It takes 10-15 min, about 3.5 GB, on v3.11.9.": "It takes 10 to 15 minutes, about 3.5 gigabytes, on version 3 point 11 point 9.", "Mat x5, w/ 7/22 done": "Mat times 5, with 7 out of 22 done",
     "Settings > Privacy > Microphone": "Settings, then Privacy, then Microphone", "2. Close the app": "2, Close the app", "-5°C, +3.2%": "minus 5 degrees Celsius, plus 3.2 percent",
     # a sum, and an amount with a half in it
+    "-5% - 8% = -13%": "minus 5 percent minus 8 percent equals minus 13 percent",
     "5 - 3 = 2, and 5 - 8 = -3.": "5 minus 3 equals 2, and 5 minus 8 equals minus 3.", "120 – 45.50 = 74.50": "120 minus 45.50 equals 74.50", "$10 - $7 = $3": "10 dollars minus 7 dollars equals 3 dollars", "3 × 4 = 12 and 100 / 4 = 25": "3 times 4 equals 12 and 100 divided by 4 equals 25",
     "Add 1 1/2 cups of flour and 1/2 cup of milk, then wait 2 3/4 hours": "Add 1 and one half cups of flour and one half cup of milk, then wait 2 and three quarters hours", "It ran 1h 1m, then 2h 30m": "It ran 1 hour and 1 minute, then 2 hours and 30 minutes",
     "1920 x 1080, 20 - 25 people, May 5 - May 7": "1920 by 1080, 20 to 25 people, May 5, May 7",
+    "Extend it by 1/2 day.": "Extend it by one half day.", "We met on 5/7 days.": "We met on 5 out of 7 days.",
     # and what must stay as it is
     "The answer is 42.": "The answer is 42.", "They won 3-2 and/or drew.": "They won 3-2 and/or drew.", "YouTube, iPhone and macOS": "YouTube, iPhone and macOS", "The U.S. team, Dr. Smith": "The U.S. team, Dr. Smith",
     "1,250 orders in 2026": "1,250 orders in 2026", "Priya Nair, 5 mats, urgent": "Priya Nair, 5 mats, urgent", "It is a well-known, two-way thing": "It is a well-known, two-way thing", "It cost 1500000": "It cost 1500000",
@@ -46,6 +52,9 @@ start = time.perf_counter(); aloud.spoken("a" + " " * 20000 + "b"); aloud.spoken
 check("nonsense of eight thousand letters does not hold it up", took < 1, took)
 
 # ---- an answer, in pieces
+for text, want in ((">5 mm", "more than 5 millimeters"), (">−5%", "more than minus 5 percent"), ("> 2026 highlights", "2026 highlights"), ("> Quote", "Quote")):
+    heard = " ".join(aloud.spoken(p) for p in aloud.pieces(text))
+    check(f"threshold or quotation: {text}", heard == want, heard)
 for name, text, want in (
     ("whole sentences", "Done. I moved it to Thursday. Anything else?", ["Done.", "I moved it to Thursday.", "Anything else?"]),
     ("a full stop that ends nothing", "Dr. Smith came at 3 p.m. today, e.g. with No. 5. Then he left.", ["Dr. Smith came at 3 p.m. today, e.g. with No. 5.", "Then he left."]),

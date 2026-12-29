@@ -58,6 +58,8 @@ Setup looks at what this PC has already, such as a sign-in or a model server, an
 
 **On 0.4.22 or earlier?** Quit TerpPilot from its icon beside the clock. Open the folder that contains `start.cmd` and double-click `update.cmd`. If you used the one-line installer, the folder is usually `%USERPROFILE%\TerpPilot`. Both update methods keep your settings and history. `remove.cmd` removes TerpPilot and asks about each thing first.
 
+**Before updating from 0.4.22**, close TerpPilot and back up its entire folder. If copying fails, keep TerpPilot closed, close the program holding the file open and run `update.cmd` again. The version number alone doesn’t tell you whether copying finished. If the retry fails or says you’re already up to date after a copy error, move the incomplete folder aside. Restore your backup to the original, now empty location and run `update.cmd` there. Wait for setup to finish successfully before reopening TerpPilot.
+
 ### Pick what it runs on
 
 You can change your choice in Settings. If Claude or ChatGPT cannot use the selected model, [check your plan and model settings](docs/PROBLEMS.md#my-plan-cannot-use-the-selected-model).

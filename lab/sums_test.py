@@ -19,6 +19,9 @@ def check(name, ok, seen=""):
 
 
 SUMS = {
+    "what is 8-negative 3": "8 minus minus 3 is 11.", "what is 8\u2212negative 3": "8 minus minus 3 is 11.",
+    "what is 8-negative3": "8 minus minus 3 is 11.", "what is eight\u2212negative three": "8 minus minus 3 is 11.",
+    "what is twenty-one-negative three": "21 minus minus 3 is 24.",
     "what's 17 times 23": "17 times 23 is 391.", "What is seventeen times twenty-three?": "17 times 23 is 391.", "17 * 23": "17 times 23 is 391.", "17 x 23 =": "17 times 23 is 391.", "17 \u00d7 23 = ?": "17 times 23 is 391.",
     "Hey Terp, can you tell me what 17 times 23 is, please?": "17 times 23 is 391.", "calculate 24/7": "24 divided by 7 is about 3.43.", "what is 240 divided by 7": "240 divided by 7 is about 34.29.", "What's 240 divided by 8?": "240 divided by 8 is 30.",
     "how much is 1,250 plus 375": "1,250 plus 375 is 1,625.", "what's 0.1 plus 0.2": "0.1 plus 0.2 is 0.3.", "what's 5 minus 8": "5 minus 8 is minus 3.", "what's three point five times two": "3.5 times 2 is 7.",

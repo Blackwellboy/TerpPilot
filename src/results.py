@@ -68,7 +68,7 @@ class Item:
 SIGN = r"(?:(?:US|CA|AU|NZ|HK|MX|[CASR]) ?\$|[$€£¥₹₩₽₺₴₪฿]|\b(?:USD|EUR|GBP|CHF|CAD|AUD|JPY|INR|SEK|NOK|DKK|PLN|CZK)\b|zł|Kč|\bkr\b\.?|\bFr\.)"
 FIGURE = r"\d{1,2}(?:,\d{2})+,\d{3}(?!\d)(?:\.\d{1,2}(?!\d))?|\d{1,3}(?:(?:[\u00a0\u202f.,'’]|(?<![$£]\d)(?<![$£]\d\d)(?<![$£]\d{3})(?<![$£] \d)(?<![$£] \d\d)(?<![$£] \d{3}) (?!\d{3} ?(?:k?g|mg|gr|ml|cl|l|oz|lbs?|[cm]m|pcs?|st)\b))\d{3})+(?!\d)(?:[.,]\d{1,2}(?!\d))?|\d+(?:[.,]\d{1,2}(?!\d))?"
 BIG = r"[kKM]\b(?![²2])|m\b(?![²2])| ?(?:million|mill?\.|Mio\b\.?)"         # "$45K", "$1.25M"
-MONEY = re.compile(rf"(?P<s>{SIGN})[ \u00a0]?(?P<n>{FIGURE})(?:[.,][-–—]+)?(?P<k>{BIG})?|(?<![\d.,])(?P<n2>{FIGURE})(?:[.,][-–—]+)?(?P<k2>{BIG})?[ \u00a0\u202f]?(?P<s2>{SIGN})(?!\d)")
+MONEY = re.compile(rf"(?P<s>{SIGN})[ \u00a0\u202f]?(?P<n>{FIGURE})(?:[.,][-–—]+)?(?P<k>{BIG})?|(?<![\d.,])(?P<n2>{FIGURE})(?:[.,][-–—]+)?(?P<k2>{BIG})?[ \u00a0\u202f]?(?P<s2>{SIGN})(?!\d)")
 SAME = {"US$": "$", "USD": "$", "EUR": "€", "GBP": "£", "JPY": "¥", "INR": "₹", "CA$": "C$", "CAD": "C$", "AU$": "A$", "AUD": "A$", "PLN": "zł", "CZK": "Kč", "SEK": "kr", "NOK": "kr", "DKK": "kr", "kr.": "kr", "Fr.": "CHF"}
 SPOKEN = {"dollar": {"$", "C$", "A$", "NZ$", "HK$", "S$", "MX$"}, "buck": {"$", "C$", "A$", "NZ$"}, "euro": {"€"}, "pound": {"£"}, "quid": {"£"}, "yen": {"¥"}, "rupee": {"₹"}, "franc": {"CHF"}, "crown": {"kr", "Kč"}, "kroner": {"kr"}, "zloty": {"zł"}}
 WORD = {"$": "dollars", "€": "euros", "£": "pounds", "¥": "yen", "₹": "rupees", "CHF": "francs"}
@@ -151,11 +151,18 @@ def one_line(a, b):
     return min(a[3], b[3]) - max(a[1], b[1]) > .4 * min(a[3] - a[1], b[3] - b[1])
 
 
+def card_words(text):
+    """Keep fixed thousands separators in prices distinct from spaces before a quantity."""
+    if "\u00a0" in text or "\u202f" in text:
+        text = MONEY.sub(lambda m: re.sub(r"(?<=\d)[\u00a0\u202f](?=\d{3}(?!\d))", "", m[0]), text)
+    return " ".join(text.split())
+
+
 def pieces(rows):
     """The words on a thing, each once: a control and the text in it say the same, and a price is often cut into "$", "64" and "99"."""
     out = []
     for n, r in enumerate(rows):
-        label = " ".join(str(r["label"]).split())
+        label = card_words(str(r["label"]))
         if not label or r["role"] in ("Edit", "ComboBox", "CheckBox", "RadioButton", "Slider", "Spinner"):
             continue
         if r["role"] != "Text":                 # a box around words that follow by themselves
@@ -416,7 +423,8 @@ def read_card(rows, title=None, edge=None):
     name, link = named(rows, title)
     # what its name says about money and hours is about something else: "Gift card $50", "24 h candle". Only if the rest says it too
     if link is not None and name == " ".join(link["label"].split()):
-        text = text.replace(name + "\n", " " * len(name) + "\n")
+        line = card_words(link["label"])
+        text = text.replace(line + "\n", " " * len(line) + "\n")
     found = prices(text, spots)
     price, old, clear = costs(found)
     stars, scale, votes = rated(text)
@@ -655,7 +663,14 @@ def unpaged(rows):
 def cards(rows, view=None):
     """The things in the biggest list on this page, in the order of the page: [Item]. None if there is none, or it is not clear what belongs together.
     rows: Page.body, or every() for all of the page. view: (left, top, right, bottom) of what can be seen; left out, it is as large as the rows. () means that nothing is cut off."""
-    rows = words.readable(r for r in rows if r["at"][2] - r["at"][0] > 1 and r["at"][3] - r["at"][1] > 1 and r["role"] != "TabItem" and not r.get("win"))
+    # readable() folds nonbreaking spaces too. Preserve grouped prices first,
+    # without running a price expression on an unbounded page label.
+    def grouped(row):
+        label = row["label"]
+        if isinstance(label, str) and len(label) <= 1500 and ("\u00a0" in label or "\u202f" in label):
+            return dict(row, label=card_words(label))
+        return row
+    rows = words.readable(grouped(r) for r in rows if r["at"][2] - r["at"][0] > 1 and r["at"][3] - r["at"][1] > 1 and r["role"] != "TabItem" and not r.get("win"))
     if len(rows) < 4 or not any(says(r["label"]) for r in rows):
         return None
     # a sum in what a link is called is no price where the same words stand once more without the link: headings do that

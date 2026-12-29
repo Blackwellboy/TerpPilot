@@ -142,7 +142,9 @@ class ReflexTest(private val phrase: String, private val expected: Any?) {
             expect(Move.Tell("0.3"), "0.1 plus 0.2", "10 percent of 3")
             expect(Move.Tell("-3"), "five minus eight", "negative one times three")
             expect(Move.Tell("About 0.33333333"), "one divided by three")
-            expect(Move.Tell("123"), "add one hundred and twenty to three")
+            expect(Move.Tell("123"), "add one hundred and twenty to three", "Add 14 to a hundred and nine", "add fourteen and one hundred and nine",
+                "add a hundred and nine and fourteen", "add negative two to a hundred and twenty-five")
+            expect(Move.Tell("309"), "add a hundred and two hundred and nine", "add two hundred and nine to a hundred")
 
             expect(go("https://example.com/"), "go to example.com", "open example dot com", "please open HTTPS://Example.com")
             expect(go("https://example.org/Some/Path"), "go to example.org/Some/Path")
@@ -198,6 +200,7 @@ class ReflexTest(private val phrase: String, private val expected: Any?) {
                 "set a timer for 2 minutes and", "set a timer for 3 minutes and tell Tom", "set a timer for 5 minutes tomorrow", "start a timer for tomorrow", "set a timer every minute",
                 "alarm for 25:00", "wake me up at 07:70", "set alarm for seven", "alarm for 13 pm", "alarm at 10 pm every other day", "wake me tomorrow at noon", "cancel all timers",
                 "what is 12 plus", "two plus three times four", "2 / 0", "add 5 to the total", "5% of this", "what's the square root of two", "3 plus 2 and send it",
+                "add two to three and four", "add 5 to 6 to 7", "add two and three and four", "add 14 to a hundred and nine and a half", "add 14 to a hundred and nine apples",
                 "open javascript:alert(1)", "go to https://example.com@other.org", "go to example.com then press enter", "go to dot com", "go to example dot com later",
                 "search for cats and tell me what you find", "search for my messages", "search for the", "search for this", "search for maps on an unknown app",
                 "search WhatsApp for Tom", "search for cats in Messages", "look up the balance on my account", "search the web for ...", "search for", "search for cats then go back",

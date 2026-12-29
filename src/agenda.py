@@ -129,7 +129,7 @@ def span(said, now):
         elif text in ("tomorrow", "day after tomorrow"):
             day = today + timedelta(1 if text == "tomorrow" else 2)
         elif m := re.fullmatch(rf"(next )?({_DAY})", text):
-            ahead = (WEEK.index(m[2]) - late) % 7 or 7 * (not said.startswith("this "))
+            ahead = (WEEK.index(m[2]) - late) % 7 or 7 * (not re.search(rf"\bthis {m[2]}\b", said))
             day = today + timedelta(7 - late + WEEK.index(m[2]) if m[1] else ahead)
         elif (m := re.fullmatch(rf"({_DAY}) (?:of )?this week", text)) and WEEK.index(m[1]) >= late:
             day = today + timedelta(WEEK.index(m[1]) - late)
@@ -338,6 +338,7 @@ SAYS = [(act, re.compile(rule)) for act, rule in (        # the one group in eac
     ("free", rf"(?:am i|will i be|how) (?:(?:still|completely|totally) )?(?:free|available|busy|booked)(?: am i)?{_MAY}"), ("free", rf"do i have (?:any )?(?:free |spare )?time(?: free)?{_WHEN}"),
     ("free", rf"(?:check|see|tell me) (?:if|whether) i(?:'m| am) (?:free|available){_WHEN}"),
     ("when", rf"(?:when|what times?) (?:am i|will i be) (?:free|available){_MAY}"), ("when", rf"when do i have (?:free |some )?time{_MAY}"), ("free", rf"(?:is|are) (?:my )?{_ROW}(.+?) (?:still )?(?:free|open)(?: on my calendar| for me)?"),
+    ("read", rf"{_ASK}(?:what's|whats|what is) (on this (?:{_DAY}))"),
     ("read", rf"{_ASK}(?:what's|whats|what is|is there anything|anything|what do i have|do i have anything) (?:on|in) (?:my|the) {_CAL}{_MAY}"), ("read", rf"(?:read|tell)(?: me)?(?: out)? (?:my|the) {_CAL}{_MAY}"), ("read", rf"my {_CAL}{_WHEN}"),
     ("read", rf"{_ASK}(?:what|how)(?:'s| is| does)? my {_CAL}(?: look(?:s|ing)?)?(?: like)?{_MAY}"), ("read", rf"{_ASK}(?:what (?:else )?(?:do i have|have i got|i have)|what've i got|what are my plans){_ON}{_WHEN}"),
     ("read", rf"(?:do i have|have i got|is there|are there) (?:(?:anything|something)(?: else| other| more)?|(?:any|an?)(?: other| more)? {_ONE}s?|(?:any )?(?:other )?plans){_ON}{_WHEN}"), ("read", rf"any (?:other |more )?(?:{_ONE}s?|plans){_ON}{_WHEN}"), ("read", rf"(?:what|which|how many) {_ONE}s (?:do i have|have i got|are there){_ON}{_WHEN}"),
@@ -565,7 +566,7 @@ class Agenda:
         checked = f"I checked {count} just now." if age < NEW else f"I used {count}" + ("." if age > OLD else f", last checked {pc.lasting(age)} ago.")
         if self.incomplete(events):
             return f"{checked} {UNCERTAIN}"
-        busy = sorted((e.start - room, e.end + room) for e in events)
+        busy = sorted((e.start - room, e.end + room) for e in events if room or e.end > e.start)
         gaps = []
         for a, b in busy + [(end, end)]:
             start, stop = -(-at // 60) * 60, min(a, end) // 60 * 60       # round inwards: he hears whole minutes
@@ -577,7 +578,7 @@ class Agenda:
     def free(self, s, now):
         """When nothing is on. What he marked as free himself does not count."""
         got = [e for e in self.on(s.since, datetime.combine(s.since.date(), datetime.min.time()) + timedelta(1) if s.at else s.until) if not e.free]
-        timed, whole, wall = [e for e in got if not e.whole], [f'"{title(e.name) or "something without a name"}"' for e in got if e.whole], self.here.wall
+        timed, whole, wall = [e for e in got if not e.whole and e.end > e.start], [f'"{title(e.name) or "something without a name"}"' for e in got if e.whole], self.here.wall
         first = f"All day you have {listed(whole[:3])}. " if whole and s.days == 1 else ""
         you = "Besides that you are" if first else "You are"
         if s.at:

@@ -21,6 +21,7 @@ WORDS = {"e.g.": "for example", "i.e.": "that is", "vs.": "versus", "vs": "versu
 SHORT = re.compile(r"(?:\b(?:Dr|Mr|Mrs|Ms|Prof|St|Jr|Sr|No|Nr|vs|approx|e\.g|i\.e|Inc|Ltd)|\b[A-Z]|^\d{1,2})\.$")       # a full stop that ends no sentence
 LETTERS = 20                                    # a second, said fast. He can have it faster still, see speed in the setup
 NUM = r"\d+(?:,\d{3})*(?:\.\d+)?"
+MEASURE = rf"[-+−]?{NUM}(?:/\d+)?\s?(?:(?:{'|'.join(UNITS)}|days?|°[CF])\b|%)"
 EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\u25A0-\u25FF\uFE0F\u200D\u20E3]+")
 
 
@@ -41,7 +42,8 @@ def lines(text, whole=False):
         return [("text", " ".join(text.split()))]
     out = []
     for line in plain(text).splitlines():
-        line = re.sub(r"^\s*(?:>\s?)+", "", line).strip()
+        # A leading > before a measurement is a threshold, not a quotation.
+        line = re.sub(rf"^\s*(?:>(?!\s?{MEASURE})\s?)+", "", line).strip()
         if not line or re.fullmatch(r"[-*_=\s]{3,}|\|?[\s:|-]+\|[\s:|-]*", line):
             out.append(("", ""))
         elif m := re.match(r"#{1,6}\s+(.+?)\s*#*$", line):
@@ -257,7 +259,8 @@ def spoken(text, whole=False):
     sub(r"\b([A-Za-z_]\w*)\(\)", r"\1")
     sub(r"(?<![\w-])--?(?=[A-Za-z][\w-]*)" if whole else r"(?<![\w-])--?(?=[A-Za-z][\w-]+)", "dash " if whole else "")
     sub(r"(?<!\w)_*[A-Za-z0-9]+(?:_+[A-Za-z0-9]+)+_*(?!\w)|(?<!\w)__\w+__(?!\w)|\b(?!mac[A-Z])[a-z]{2,}(?:[A-Z][a-z0-9]+)+\b", lambda m: name(m[0]))
-    sub(r"(?<![\w.,/$€£-])[$€£]?\d[\d.,]*%?(?: [-−–+*×x/÷] [$€£]?\d[\d.,]*%?)+(?= = [-−]?[$€£]?\d)", lambda m: re.sub(r" ([-−–+*×x/÷]) ", lambda s: dict(zip("+*×x/÷", (" plus ", *[" times "] * 3, *[" divided by "] * 2))).get(s[1], " minus "), m[0]))        # a sum: "10 - 7 = 3" is not "10, 7 equals 3"
+    operand = r"[-+−]?[$€£]?\d[\d.,]*%?"
+    sub(rf"(?<![\w.,/$€£-]){operand}(?: [-−–+*×x/÷] {operand})+(?= = [-+−]?[$€£]?\d)", lambda m: re.sub(r" ([-−–+*×x/÷]) ", lambda s: dict(zip("+*×x/÷", (" plus ", *[" times "] * 3, *[" divided by "] * 2))).get(s[1], " minus "), m[0]))        # a sum: "10 - 7 = 3" is not "10, 7 equals 3"
     # money, dates, times
     euro = r"(?:\d{1,3}(?:[. ]\d{3})+|\d+),\d\d"       # 1.234,56 € or 1 234,56 €: the last two digits are cents
     sub(rf"€ ?({euro})(?!\d)|(?<![\d.,])({euro}) ?€(?!\d)", lambda m: "€" + (m[1] or m[2]).translate(str.maketrans(". ,", ",,.")))
@@ -268,14 +271,16 @@ def spoken(text, whole=False):
     sub(r"\$(?=[A-Z]{2,12}\b)", "")
     sub(r"\b((?:19|20)\d\d)-(\d\d)-(\d\d)(?:T(?=\d\d:\d\d))?", lambda m: (day(m[1], int(m[2]), int(m[3])) or m[0]) + (" at " if m[0].endswith("T") else ""))
     sub(r"(?<![\d/])(\d{1,2})/(\d{1,2})/(\d{4}|\d\d)(?![\d/])", slashed)
-    sub(r"(?i)(?<=\b(?:on|by) )(\d{1,2})/(\d{1,2})()(?![\d/])", slashed)
+    sub(r"(?i)(?<=\b(?:on|by) )(\d{1,2})/(\d{1,2})()(?![\d/]|(?:\s+|[-‑])days?\b)", slashed)
     sub(r"(?<=\d)\s?[-–]\s?(?=\d{1,2}:\d\d)", " to ")
     sub(r"(?i)(?<![\d:.])([01]?\d|2[0-3]):([0-5]\d)(?!:?\d)(?:\s?([ap])\.?m\b\.?)?", clock)
     sub(r"(?i)(?<![\d:.])(1[0-2]|0?[1-9])()\s?([ap])\.?m\b\.?", lambda m: f"{int(m[1])} {m[3].upper()} M" + ("." if m[0].endswith(".") and not re.match(r"\s*[a-z,;:.]", m.string[m.end():]) else ""))
     # numbers
     sub(r"^(\d{1,2})\. (?=\S)", r"\1, ")
-    sub(r"(?<=\d) > (?=\d)", " is more than ")
-    sub(r"(?<=\d) < (?=\d)", " is less than ")
+    sub(r"(?<=\d) ?> ?(?=\d)", " is more than ")
+    sub(r"(?<=\d) ?< ?(?=\d)", " is less than ")
+    sub(rf"(?<=:)(?=[<>] ?{MEASURE})", " ")
+    sub(r"(?<![^\s(])([<>])\s?(?=[-+−]?\d)", lambda m: "less than " if m[1] == "<" else "more than ")
     sub(r"(?<!\w)(?:\+?1[ -])?\(?(\d{3})\)?[ -](\d{3})-(\d{4})\b", lambda m: ", ".join(map(spaced, m.groups())))
     sub(r"(?i)\b((?:order|invoice|ticket|account|tracking|reference|case|confirmation|booking|flight|code|pin|password|extension)(?: (?:number|no\.|id|is))?:?) ?#?(\d{4,})\b", lambda m: f"{m[1]} {spaced(m[2])}")
     sub(r"(?<![\w.,#])(?!\d+000\b)\d{7,}(?![\w.,]\d)\b", lambda m: ", ".join(spaced(m[0][i:i + 3]) for i in range(0, len(m[0]), 3)))

@@ -109,11 +109,13 @@ It sends your model a request as long as a real one and checks that it saw the b
 
 ## 4. Give it a better voice, or other ears
 
-**Just the ears?** On Windows you can keep the voice you have. Start a server that answers like OpenAI's `/v1/audio/transcriptions`. The [Mac app](../mac/README.md) uses Apple's speech recognition and has no choice of a speech server yet.
+**Just the ears?** On Windows you can keep the voice you have. Start a server that answers like OpenAI's `/audio/transcriptions` endpoint. On Mac, Apple handles speech recognition by default. To send call audio to a server instead, see **Use your own speech server** in the [Mac manual](../mac/docs/MANUAL.md).
 
 1. Open **Settings**, then **Ears**. If your server is missing, press **Look again**. If it still does not show up, type its address there and press **Find**. For Speaches on this PC that is usually `http://127.0.0.1:8000/v1`. TerpPilot adds `/audio/transcriptions` itself.
 2. Pick the model if there is a list, or type its name if there is a box. Press **Try**. TerpPilot sends a sample sentence in a Windows voice and shows what the server wrote down. Without a Windows voice it sends silence and checks only that the server answers. You need not speak.
 3. Click the row to use it from the next call. With ChatGPT's live voice, OpenAI still hears you too. To keep your voice here, run the speech server on this PC and choose **On this PC** under **Voice**.
+
+An independently maintained adapter can use this same setting. Install it separately and follow its own setup instructions. For a server on this PC only, bind it to `127.0.0.1` and enter its base address, including `/v1` if the server uses it. Check where the adapter sends audio and whether it switches to a different engine if the first one fails.
 
 Windows' own voice needs nothing and is quick, but plain. A voice model on your graphics card sounds better, and the small ones fit beside the model that plans. It runs in a program of its own, a speech server. Look under **Voice**, press **Hear it**, then click the row.
 

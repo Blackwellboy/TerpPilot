@@ -236,7 +236,7 @@ object Reflexes {
         ReflexWorldTime.read(s)?.let { return it }
         ReflexDates.read(s)?.let { return Move.Tell(it) }
         ReflexTimes.guidance(s)?.let { return it }
-        ReflexMeasures.read(s)?.let { return it }
+        ReflexMeasures.read(text)?.let { return it }
         level.matchEntire(s)?.let {
             val name = if (it.groupValues[1].endsWith("brightness")) "brightness" else "volume"
             val n = when (val value = it.groupValues[2]) {

@@ -207,6 +207,7 @@ def says():
     partial()
     a = mine()
     for text, want in (
+        ("What is on this Wednesday?", "3 things today: "), ("What's on this Wednesday?", "3 things today: "),
         ("what's on my calendar", "3 things today: "), ("What do I have today?", '3 things today: "Standup" at 9:30 AM, "Design review" at 2 PM and "Call with Sam" at 4:30 PM.'),
         ("What's on my calendar tomorrow?", "Nothing on your calendar tomorrow."), ("Do I have anything on Friday?", 'One thing on Friday: "Dentist" from 2 to 3 PM. All day: "Christmas".'),
         ("when is my next meeting", '"Standup" today at 9:30 AM, in 30 minutes.'), ("What's my next appointment?", '"Standup" today at 9:30 AM, in 30 minutes.'),
@@ -246,6 +247,17 @@ def says():
                      ev("Review", "20261224T101500", "20261224T110000"), ev("Lunch", "20261224T120000", "20261224T130000"), day("Away", "20261225", "20261226")])
     got = ask(a, "Find 45 minutes tomorrow from nine to noon, leaving ten minutes around each meeting.") or ""
     check("room on both sides, also for meetings just outside the hours asked for", "from 9:10 to 9:55 AM" in got and "11:10" not in got, got)
+    marker = mine(events=[ev("Checkpoint", "20261224T103000")])
+    got = ask(marker, "find me an hour tomorrow from ten to eleven") or ""
+    check("an event without duration does not split a free hour", "you have time from 10 to 11 AM" in got, got)
+    got = ask(marker, "find me an hour tomorrow from ten to eleven leaving ten minutes around each meeting") or ""
+    check("requested room around a point event still counts", "No gap" in got, got)
+    got = ask(marker, "am I free tomorrow from ten to eleven")
+    check("a point does not break a free range", got == "You are free tomorrow from 10 to 11 AM.", got)
+    got = ask(marker, "am I free tomorrow at ten thirty")
+    check("no free-until at the same instant", got and "You are free" in got and "until" not in got, got)
+    got = ask(marker, "what's on my calendar tomorrow")
+    check("the marker still appears on the calendar", got and "Checkpoint" in got, got)
     got = ask(a, "find me an hour tomorrow from nine to noon") or ""
     check("without the extra room both gaps fit", "from 9 to 10:05 AM and from 11 AM to noon" in got, got)
     got = ask(a, "find forty five minutes on Friday") or ""; check("an all day hold leaves no gap", "No gap" in got, got)
@@ -465,6 +477,9 @@ def zone_():
 
 def spans():
     now = datetime(2026, 12, 23, 20)
+    for question, day in (("this wednesday", 23), ("on this wednesday", 23), ("for this wednesday", 23), ("next wednesday", 30), ("on wednesday", 30)):
+        got = span(question, now)
+        check(f"today is Wednesday, {question}", got and got.since.day == day, got)
     for start, words in [(datetime(2026, 12, 24), "tonight at midnight"),
                          (datetime(2026, 12, 25), "tomorrow at midnight"),
                          (datetime(2026, 12, 24, 0, 1), "tomorrow at 12:01 AM")]:

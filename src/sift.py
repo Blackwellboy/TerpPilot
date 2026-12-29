@@ -835,7 +835,8 @@ class Sift:
             n = [float(x) for x in re.findall(r"\d+(?:\.\d+)?", text)]
             return bool(n) and all(x in n for x in (ask.get("low"), ask.get("high")) if x is not None)
         if ask["act"] == "rating":
-            return (stars(text) or (0,))[0] == ask["least"]
+            rating = stars(text)
+            return bool(rating and rating[0] == ask["least"] and (rating[1] or not ask.get("up")))
         group = ask.get("group") or ""
         return canon(text, group) == canon(ask["text"], group)
 
@@ -865,7 +866,8 @@ class Sift:
         rows = rows or self.read(page)
         now = seen_in(rows, page.url)
         on = self.stands(rows, ask) or bool(kept and kept(rows))
-        if not on and not moved(now):
+        # A changed result count cannot confirm a different rating shown by the page.
+        if not on and (not moved(now) or ask["act"] == "rating" and any(stars(text) for _, text in chips(rows))):
             raise Trouble(f"I chose {name!r}, but the page does not show that it took it")
         self.last = page.at["window_id"], ask, time.time(), before.url
         more = [x for _, x, g in self.on(rows, page) if g and g == group and canon(x, g) != canon(name, g)]       # two sizes at once show both
@@ -953,7 +955,9 @@ class Sift:
         row, name, group = hit
         before = seen_in(rows, page.url)
         self.press(page, row)
-        still = lambda rows: any(canon(x[1], x[2] or group) == canon(name, group) for x in self.on(rows, page))
+        def still(rows):
+            return any(canon(label, kind or group) == canon(name, group) for _, label, kind in self.on(rows, page)
+                       if use or not group or not kind or kind == group)
         rows = self.until(page, lambda rows, now: not still(rows) and now != before, 1 if apply_of(rows, row) else 2.5) or self.until(page, lambda rows, now: not still(rows), .6)
         if rows is None:
             raise Trouble(f"{name} is still on")
@@ -982,7 +986,7 @@ class Sift:
                 break
             self.gone(page, some[0], rows, use=False)
             rows = self.read(page)
-        if some := [x[1] for x in some] + self.stuck(rows, page):
+        if some := [x[1] for x in self.on(rows, page)] + self.stuck(rows, page):
             raise Trouble("some filters are still on: " + ", ".join(some[:5]))
         rows = self.used(page, rows, before)
         self.last, self.outcome = None, f"All filters are off{self.left(rows)}."

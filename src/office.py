@@ -40,7 +40,7 @@ COLOURS = dict(red=0xC00000, green=0x2E7D32, blue=0x1F5FBF, yellow=0xFFF2A8, ora
 SUMS = dict(sum="SUM", total="SUM", average="AVERAGE", count="COUNT", max="MAX", min="MIN")
 ERRORS = {-2146826288: "#NULL!", -2146826281: "#DIV/0!", -2146826273: "#VALUE!", -2146826265: "#REF!", -2146826259: "#NAME?", -2146826252: "#NUM!", -2146826246: "#N/A", -2146826243: "#SPILL!", -2146826238: "#CALC!"}
 BLANK = re.compile(r"'?\s*|=\s*\"\s*\"\s*")       # a cell with this in it is as good as empty
-ADDED = re.compile(r"(?i)^(?:grand |sub)?(?:total|sum|average|gesamt|summe)\b")
+ADDED = re.compile(r"(?i)^(?:grand\s+|sub\s*)?(?:totals?|sum|average|gesamt|summe)\b")
 COLUMN_TOTAL = re.compile(r"(?i)=\s*(?:(?:SUM|AVERAGE|COUNT|MAX|MIN)\s*\(|SUBTOTAL\s*\(\s*\d+\s*[,;])\s*([^)]+)\)\s*")
 TOTAL_PARTS = re.compile(r'''(?ix)"(?:[^"]|"")*" | (?P<total>\b(?:(?:SUM|AVERAGE|COUNT)(?:IFS?)?|(?:MAX|MIN)(?:IFS)?|SUBTOTAL)\s*\() | [()] |
     (?<![\w.!]) (?:(?P<sheet>'(?:[^']|'')+'|[\w.]+)!)?
@@ -566,7 +566,7 @@ class Excel:
     Pattern = collections.namedtuple("Pattern", "base style ink")
     PATTERNS = {1, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, -4121, -4124, -4125, -4126, -4128, -4162, -4166}
     LOOKS = {"bold": "Font.Bold", "italic": "Font.Italic", "underline": "Font.Underline", "color": "Font.Color", "size": "Font.Size", "fill": "Interior.Color",
-             "align": "HorizontalAlignment", "wrap": "WrapText", "as": "NumberFormat"}
+             "align": "HorizontalAlignment", "wrap": "WrapText", "as": "NumberFormat", "width": "ColumnWidth"}
 
     def __init__(self, win):
         self.win, self.book, self.sheet, self.saved, self.way = win, win.Parent, win.ActiveSheet, [], ""
@@ -814,7 +814,14 @@ class Excel:
 
     def looked(self, at, k):
         """How cells look now, as [(cells, value)]. Where they differ, each is asked, as long as they are few. Nothing if they are too many."""
-        was, box = self.get(at, k), at if isinstance(at, tuple) else boxed(at)
+        box = at if isinstance(at, tuple) else boxed(at)
+        if k == "width":
+            # AutoFit can give each column a different width, even if all started equal.
+            if not box or box[1] is None or box[3] - box[1] + 1 > self.MIXED:
+                return None
+            widths = [(a, self.get(a, k)) for a in ((0, x, 0, x) for x in range(box[1], box[3] + 1))]
+            return widths if all(isinstance(v, (int, float)) and 0 < v <= 255 for _, v in widths) else None
+        was = self.get(at, k)
         if was is not None:
             return [(at, was)]
         if None not in box and (box[2] - box[0] + 1) * (box[3] - box[1] + 1) <= self.MIXED:
@@ -836,19 +843,22 @@ class Excel:
         self.set(at, k, value)
 
     def look(self, at, how):
-        # Check both colours before changing anything, including column widths.
+        # Check that the old formatting can be kept before changing anything.
         paints = {k: bgr(colour(v), "none") for k, v in how.items() if k in ("fill", "color")}
-        before = {k: self.before_paint(at, k, v) for k, v in paints.items()}
+        before = {k: self.before_paint(at, k, paints[k]) if k in paints else self.looked(at, k) for k in how}
+        if not all(before.values()):
+            raise Trouble("I cannot keep all the formatting for undo, so I left the cells as they were")
         for k, v in how.items():
             if k == "as":
                 self.shown_as(at, v)
             elif k == "width":
+                self.saved.append((k, self.title(), at, before[k]))
                 self.cells(at).EntireColumn.AutoFit()
             elif k in paints:
                 self.apply(at, k, paints[k], before[k])
             else:
                 self.apply(at, k, bool(v) if k in ("bold", "italic", "wrap") else (2 if v else -4142) if k == "underline" else float(v) if k == "size" else
-                           dict(left=-4131, center=-4108, right=-4152)[v])
+                           dict(left=-4131, center=-4108, right=-4152)[v], before[k])
 
     def sort(self, box, col, down):
         area = self.cells(box)
@@ -871,6 +881,8 @@ class Excel:
         top, left, bottom, right = box
         columns = [(top, x, bottom, x) for x in range(left, right + 1)] if right - left < self.MIXED else [box]
         for k in self.LOOKS:
+            if k == "width":                  # sorting moves cells, not the columns themselves
+                continue
             remaining = self.MIXED
             for column in columns:
                 old = self.looked(column, k) if bottom - top < remaining else [(column, self.get(column, k))]
@@ -982,12 +994,19 @@ class Word:
     def find(self, words):
         """Word looks for 255 letters at most, so of anything longer the rest is compared here."""
         out, r, short = [], self.doc.Content, words[:200]
-        while len(out) < 1000 and r.Find.Execute(short.replace("^", "^^"), True, False, False, False, False, True, 0):
+        while r.Find.Execute(short.replace("^", "^^"), True, False, False, False, False, True, 0):
             start, end = r.Start, r.End
-            hit = self.doc.Range(start, end + len(words) - len(short))
+            stop = self.doc.Content.End
+            hit = self.doc.Range(start, min(stop, end + len(words) - len(short)))
             if hit.Text == words:
+                if len(out) == 1000:
+                    raise Trouble("those words occur more than 1000 times. Give more of the words around them")
                 out.append(hit)
-            r.SetRange(end, self.doc.Content.End)
+                end = hit.End
+            elif len(words) > len(short):
+                # A false prefix may overlap the beginning of a full match.
+                end = start + 1
+            r.SetRange(end, stop)
         return out
 
     def change(self, r, words):
@@ -1368,7 +1387,14 @@ They are checked here, so end with done and no checks. Answer questions about th
             low = (last, box[1], last, box[3])
             formulas = app.formulas(low)[0]
             adds = {x for x, f in enumerate(formulas, box[1]) if column_total(f, first, last - 1, x)}
-            label = ADDED.match(str(next((v for v in app.values(low)[0] if v != ""), "")))
+            title = next((str(v).strip() for v in app.values(low)[0] if str(v).strip()), "")
+            label = ADDED.match(title)
+            if label and not totalling:
+                # "Total Points" names a column. "Total Energy" can be an ordinary team.
+                rest = title[label.end():].strip(" :")
+                headers = top[head - box[0]] if head is not None and 0 <= head - box[0] < len(top) else []
+                if rest and not any(simple(rest) == simple(x) for x in headers):
+                    label = None
             if adds or label:
                 if col not in adds and formulas[col - box[1]] != "" and (totalling or not label):
                     raise Trouble(f"{letters(col)}{last + 1} is filled in on a row that looks like totals, so I cannot tell if it is part of the table")
@@ -1613,7 +1639,7 @@ They are checked here, so end with done and no checks. Answer questions about th
         parts = [p.strip() for p in str(text).splitlines() if p.strip()]
         if not parts:
             raise Trouble("there is no text to write")
-        if where == "here" and not app.before()[1]:         # he never clicked anywhere, so it goes on at the end
+        if where == "here" and not app.before()[1] and not app.marked():         # he never clicked anywhere, so it goes on at the end
             where = "end"
 
         def go():
@@ -1630,7 +1656,11 @@ They are checked here, so end with done and no checks. Answer questions about th
             return hits if words.strip() else []
         want = re.compile(re.escape(words.translate(PLAIN)))
         ways = {p[m.start():m.end()] for p in app.text() for m in want.finditer(p.translate(PLAIN))}
-        hits = [r for way in sorted(ways) for r in app.find(way)]
+        hits = []
+        for way in sorted(ways):
+            hits.extend(app.find(way))
+            if app.app == "Word" and len(hits) > 1000:
+                raise Trouble("those words occur more than 1000 times. Give more of the words around them")
         return sorted(hits, key=lambda r: r.Start) if app.app == "Word" else hits
 
     def doc_change(self, app, old, step):

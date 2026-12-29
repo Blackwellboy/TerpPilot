@@ -269,6 +269,14 @@ def abroad():
 
 
 def quotes():
+    for start, end, want in ((0, 5, ["Alpha", "New", "Beta"]), (0, 0, ["Alpha", "Beta", "New"]), (1, 5, ["Alpha", "New", "Beta"])):
+        paper = stand.Paper()
+        paper.t = [[ch, False, -1] for ch in "Alpha\rBeta\r"]
+        paper.Selection.SetRange(start, end)
+        doc = office.Word(paper)
+        _, write = office.Office(Host()).doc_add(doc, "New", {})
+        write()
+        check(f"first paragraph, selection {start} to {end}", doc.text() == want, doc.text())
     """Word makes curly quotes and French spaces while he types, and a model writes the plain ones."""
     for app, text in ((office.Word, "It\u2019s \u201cdone\u201d.\rIt's here.\rPrix\u00a0: 5\u00a0\u20ac\r"),):
         paper = stand.Paper(); paper.t = [[ch, False, -1] for ch in text]; host = Host(); o = office.Office(host); native.kind = lambda h: "OpusApp"; office.DOORS["OpusApp"] = lambda line, h: app(paper)
@@ -280,6 +288,29 @@ def quotes():
         got = do(change="Don't \u2018x'", to="y"); check("  mixed ones too", got == "Changed it." and "\ry. don't" in now(), (got, now()))
         got = do(change="nowhere's", to="y"); check("  what is not there is still not there", "is not in the text" in got, got); o.close()
     native.kind = lambda h: "XLMAIN"
+
+
+def many_matches():
+    for n in (1000, 1001):
+        text = "cat " * n + "\r"
+        paper = stand.Paper()
+        paper.t = [[ch, False, -1] for ch in text]
+        doc = office.Word(paper)
+        got = said(lambda: office.Office(Host()).doc_change(doc, "cat", dict(to="dog", all=True)))
+        ok = len(got) == 2 and callable(got[1]) if n == 1000 else isinstance(got, str) and "more than 1000" in got
+        check(f"count all {n} matches or stop before changing anything", ok and paper.Content.Text == text)
+    o = office.Office(Host())
+    text = "a\u2019b " * 501 + "a\u2018b " * 500 + "\r"
+    paper.t = [[ch, False, -1] for ch in text]
+    got = said(lambda: o.doc_change(doc, "a'b", dict(to="dog", all=True)))
+    check("count the different curly quotes together", isinstance(got, str) and "more than 1000" in got and doc.kept() == text)
+    for old, text in (("a" * 201, "a" * 401), ("a" * 201, "a" * 402), ("a" * 200 + "b", "a" * 201 + "b")):
+        paper.t = [[ch, False, -1] for ch in text + "\r"]
+        _, change = o.doc_change(doc, old, dict(to="x", all=True))
+        with doc.turn("Replace"):
+            change()
+        check("only whole non-overlapping matches of a long phrase", doc.kept() == text.replace(old, "x") + "\r")
+        check("undo the long replacement", doc.back("Replace", doc.kept()) and doc.kept() == text + "\r")
 
 
 def numbers():
@@ -294,7 +325,54 @@ def numbers():
             check(f"{want!r} read as {seen!r}, previously {old!r}", missed == ([] if ok else [(0, 0)]))
 
 
+def fit_undo():
+    widths = {2: 9., 3: 13.}
+
+    class Columns(stand.Cells):
+        @property
+        def ColumnWidth(self): return widths[self.Column]
+        @ColumnWidth.setter
+        def ColumnWidth(self, value): widths[self.Column] = value
+        def AutoFit(self):
+            for i in range(self.Column, self.Column + self.Columns.Count):
+                widths[i] = 17. + i
+
+    book = stand.Book()
+    sheet = book.ActiveSheet
+    original = sheet.Range
+    sheet.Range = lambda at: Columns(sheet, *original(at).box)
+    app = office.Excel(book)
+    for moved in (False, True):
+        with app.turn("Fit"):
+            app.look("B2:C3", {"width": "fit", "bold": True})
+        kept = app.kept()
+        check("each column fitted", widths == {2: 19., 3: 20.} and app.get("B2", "bold"))
+        if moved:
+            widths[2] = 27.
+        undone = app.back("Fit", kept)
+        if moved:
+            check("leave the new width and bold alone", not undone and widths == {2: 27., 3: 20.} and app.get("B2", "bold"))
+        else:
+            check("undo both widths and bold", undone and widths == {2: 9., 3: 13.} and not app.get("B2", "bold"))
+
+
+def mixed_look():
+    fit_undo()
+    for size, mixed, change in ((400, True, True), (401, False, True), (401, True, False)):
+        x = Excel([["Item", "Quantity"], ["Apples", 2]])
+        if mixed:
+            x.sheet.looks[2, 2] = dict(FontBold=True)
+        at = f"B2:B{size + 1}"
+        got = x.do(look=dict(italic=True, bold=True), at=at)
+        if change:
+            check(f"can format {size} cells when undo fits", got.startswith("Changed how") and x.sheet.looks[3, 2]["FontBold"], got)
+        else:
+            check("no partial change when undo will not fit", "undo" in got and x.sheet.looks == {(2, 2): dict(FontBold=True)}, got)
+        x.close()
+
+
 def total_bounds():
+    mixed_look()
     for text in ("USD 12.50", "12.50 usd", "EUR 1.234,56", "CHF 1'123.45", "CAD 15", "12.50 €", "US$12", "15 zł"):
         x = Excel([["Item", "Price"], ["A", 10], ["B", text], ["C", 20]])
         got = x.do(total="Price")
@@ -331,6 +409,16 @@ def times():
 
 def sort_dates():
     """Dates in two orders or numbers kept as text must not be silently mis-sorted."""
+    for label in ("  Total", "Totals", "Grand Total", " Grand   Totals: ", " Summe ", "Subtotal", "Total Points"):
+        x = Excel([["Team", "Points"], ["Blue", 3], ["Red", 8], ["Green", 5], [label, 16]])
+        got = x.do(sort="Points", down=True)
+        check(f"keep {label!r} below a descending sort", [x.sheet.raw[i, 1] for i in range(2, 6)] == ["Red", "Green", "Blue", label], got)
+        x.close()
+    for label in ("Total Energy", "Blue Total", "Average Joe", "Totally Blue"):
+        x = Excel([["Team", "Points"], ["Blue", 3], ["Red", 8], ["Green", 5], [label, 12]])
+        got = x.do(sort="Points", down=True)
+        check(f"sort the last team named {label!r}", [x.sheet.raw[i, 1] for i in range(2, 6)] == [label, "Red", "Green", "Blue"], got)
+        x.close()
     for label, value, cases in (
             ("Date", dt.datetime(2026, 3, 4), ["March 3", "3 Mar 2026", "2026-01-01T09:30:00Z"]),
             ("Price", 10, ["1e3", "-2.5E-4", "1/2", "5+", "<5"])):
@@ -372,7 +460,7 @@ def sort_dates():
     x.close()
 
 
-for part in (merged, filtered, sort_visibility, forms, sheets, workbook, picked, busy, slow, counted, abroad, quotes, numbers, times, total_bounds, sort_dates):
+for part in (merged, filtered, sort_visibility, forms, sheets, workbook, picked, busy, slow, counted, abroad, quotes, many_matches, numbers, times, total_bounds, sort_dates):
     try: part()
     except Exception as e: check(f"{part.__name__} ran to its end", False, e)
 print(f"{sum(good)}/{len(good)}"); sys.stdout.flush(); raise SystemExit(not all(good))

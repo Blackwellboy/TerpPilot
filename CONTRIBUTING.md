@@ -3,6 +3,7 @@
 **Most useful right now**
 
 - **Scores from local models.** [docs/LOCAL.md](docs/LOCAL.md#add-your-model-to-the-table) shows the two commands. A bad score is as useful as a good one.
+- **Independent speech servers.** If your adapter works with the existing Ears setting, keep its source, build instructions and tests in your own repository. You can propose a link under [Just the ears?](docs/LOCAL.md#4-give-it-a-better-voice-or-other-ears) in a docs-only pull request. Include the version you tried, the hardware, where audio goes and what happens if the worker stops. No installer change is needed.
 - **Apps it should know.** One small text file for each, no programming: [Add an app](#add-an-app). Trying one of those that are there in the real app helps as much.
 - **Reports from other computers.** [Open an issue](https://github.com/OnlyTerp/TerpPilot/issues/new/choose) and say what you tried, what worked and what did not. Include your platform and the brain you chose.
 - **Short commands you say differently.** Add your words to [lab/commands_test.py](lab/commands_test.py), and open a pull request even if you cannot make them pass.

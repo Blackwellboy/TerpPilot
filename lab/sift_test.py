@@ -123,6 +123,11 @@ def on_rows():
     check("a brand by a part of its name only when he says brand", found(links, text="blue ridge", group="brand") == ["Blue Ridge Outdoors (10)"] and found(links, text="blue ridge") == [])
     check("free delivery in other words", found(links, text="free delivery") == ["Free Shipping"] and found(drawer, text="free shipping") == ["Livraison gratuite"])
     check("stars", found(links, act="rating", least=4.0, up=True) == ["4 Stars & Up"] and found(links, act="rating", least=5.0, up=False) == [])
+    match_chip = sift.Sift(None).is_chip
+    minimum = dict(act="rating", least=4, up=True)
+    check("an exact four-star chip does not confirm four and up", not match_chip("4 stars", minimum))
+    check("a minimum chip confirms that minimum", match_chip("4 Stars & Up", minimum))
+    check("the minimum also works as the fallback for a plain rating", match_chip("4 Stars & Up", dict(minimum, up=False)))
     check("a ready-made price only when it is exactly that", found(links, act="price", high=25.0) == ["Under $25"] and found(links, act="price", high=50.0) == [] and found(links, act="price", low=100.0) == ["$100 & Above"])
     two = rows([("T", "128 results", 0, 0), ("T", "Shoe size", 0, 40), ("C", "42", 0, 60, "", False), ("T", "Trouser size", 0, 90), ("C", "42", 0, 110, "", False)]); check("two that fit equally are two", len(found(two, text="42", group="size")) == 2 or found(two, text="42") == ["42", "42"], found(two, text="42", group="size"))
     for label, want in {"4 Stars & Up": (4, True), "4+ stars": (4, True), "4 & up": (4, True), "★★★★☆ & Up": (4, True), "4 Sterne und mehr": (4, True), "4 étoiles et plus": (4, True), "Rated 4 or higher": (4, True), "4 estrellas y más": (4, True), "5 stars": (5, False), "42": None, "4": None, "4 sizes": None, "4G": None}.items(): check(f"stars: {label}", sift.stars(label) == want, sift.stars(label))
@@ -196,6 +201,40 @@ class Shop:
 
 def on_paper():
     asked, yes, halt, notes = [], [True], [False], []
+    for left, right in (("Colour", "Brand"), ("Brand", "Colour")):
+        body = rows([("T", "10 results", 0, 0), ("T", left, 0, 30), ("C", "Blue", 0, 60, "", True),
+                     ("T", right, 0, 90), ("C", "Blue", 0, 120, "", True)])
+        page = types.SimpleNamespace(body=body, steady=lambda: None, at=dict(window_id=1), url=AT, tap=None)
+        filters = sift.Sift(types.SimpleNamespace(terppilot=types.SimpleNamespace(check=lambda: None)))
+        filters.whole = lambda p: body
+        def press(p, row):
+            row["selected"] = False
+            body[0]["label"] = f"{10 + sum(r['selected'] is False for r in body)} results"
+        filters.press = press
+        try:
+            filters.serve(dict(act="clear"), page)
+        except sift.Trouble:
+            pass
+        check(f"clear Blue under {left} and {right}", not any(r["selected"] for r in body))
+    for count in (8, 9):
+        body = rows([("T", "10 results", 0, 0), ("T", "Brand", 0, 30)] +
+                    [("C", f"Group{i}", 0, i * 30 + 60, "", True) for i in range(count)])
+        page.body = body
+        try:
+            filters.serve(dict(act="clear"), page)
+            done = True
+        except sift.Trouble:
+            done = False
+        check(f"check the final state of {count} filters", done == (count == 8) and sum(bool(r["selected"]) for r in body) == count - 8)
+    before = sift.seen_in(rows([("T", "10 results", 0, 0)]), AT)
+    for chip in ("4 stars", "3 Stars & Up", "4 Stars & Up"):
+        page.body = rows([("T", "9 results", 0, 0), ("B", "Remove " + chip, 0, 30)])
+        try:
+            filters.finish(page, dict(act="rating", least=4, up=True), "4 Stars & Up", before, page.body[1])
+            done = True
+        except sift.Trouble:
+            done = False
+        check(f"changed count with {chip}", done == (chip == "4 Stars & Up"))
 
     def go(page, *said):
         class Me:

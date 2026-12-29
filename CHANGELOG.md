@@ -2,6 +2,31 @@
 
 Every release, the newest first. To get it, say "update yourself", or close TerpPilot and run `update.cmd` (before 0.5.0 only that): your settings and history stay. `.venv\Scripts\python src\doctor.py --report` says which one you have.
 
+## 0.5.1
+
+### Fixed
+
+- In Excel, Undo restores the previous column widths after AutoFit. If a width has changed again, Undo leaves it alone.
+- If two damaged backup plans reuse a number in one clock tick, both files are kept for recovery.
+- Try this: "Add ice cream and onion rings to my shopping list." You get two items. Sour cream and onion chips stay together.
+- On Wednesday, ask "What is on this Wednesday?" You get today, just as you do for "this Wednesday".
+- Select "Extend it by 1/2 day" and say "Read this aloud." You hear one half day.
+- Select "Width: <5 mm. Height: >5 mm." and say "Read this aloud." You hear less than and more than.
+- Try this: "What is 8-negative 3?" It now subtracts a negative number and gets 11.
+- Try this: "Find me an hour tomorrow from ten to eleven." A reminder with no duration no longer splits the hour unless you ask for time around it.
+- Try this: "Which is cheapest?" A price written as $1 299.99 with a narrow space is no longer read as one dollar.
+- Select a subtraction that starts with a negative percentage and say "Read this aloud." You hear the minus before each negative number and the subtraction between them.
+- Try this: "Show me four stars and up." An exact four-star filter no longer counts as four and up.
+- Try this: "Clear all filters." A colour and a brand both called Blue can now be cleared together.
+- Try this: "Replace every draft with final." If there are more than 1,000 matches in Word, it asks for more words before changing anything.
+- Select the first paragraph in Word and say "Add a paragraph here." The new paragraph follows the one you selected.
+- Try this on a range with different styles: "Make these cells bold." If it cannot save the old formatting for Undo, it leaves the cells alone.
+- Try this: "Sort by date." A row called Totals, or Total with spaces around it, stays at the bottom.
+
+### Known gaps
+
+- Most words on the bar and in Settings are still in English.
+
 ## 0.5.0
 
 The biggest step so far. It understands what you point at, speaks five more languages at once, works in Firefox and in your terminals, puts captions on whatever plays, and tells you more often what it saw instead of what it hoped. There are also scores for ten small local models under 7B in [docs/MODELS.md](docs/MODELS.md): none is ready to plan alone yet.

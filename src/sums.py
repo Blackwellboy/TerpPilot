@@ -105,7 +105,7 @@ def words_of(text):
         return None
     text = " ".join(text.casefold().replace("\u2019", "'").replace("\u2212", "-").split())
     for a, b in ((r"\b([ap])\.m\b\.?", r"\1m"), (r"(\d)([ap]m)\b", r"\1 \2"), (r"\bfl\.? oz\b\.?", "floz"), (r"\bsq\.? ", "square "), (r"\bkm/h\b", "kmh"), (r"\bm/s\b", "mps"), (r"\u00b0", " degrees "), (r"\u00d7", " * "), (r"\u00f7", " / "),
-                 (r"\bo'clock\b", "oclock"), (r"\b(\d{1,2})'(\d{1,2})(?:''|\")?(?= )", r"\1 feet \2 inches"), (r"\bper cent\b", "percent"), (r"(\d)-(?=[a-z])", r"\1 "), (r"(?<=[a-z])-(?=[a-z])", " ")):
+                 (r"\bo'clock\b", "oclock"), (r"\b(\d{1,2})'(\d{1,2})(?:''|\")?(?= )", r"\1 feet \2 inches"), (r"\bper cent\b", "percent"), (r"(?<=[a-z\d])-(?=[a-z])(?!negative(?:\b|\d))", " ")):
         text = re.sub(a, b, text)
     text = re.sub(r"\bdivided by (\d+/\d+)(?![\d/]|\.\d)", r"divided by (\1)", text)          # "10 divided by 1/2" is 20
     if re.search(r"(?:/|\^|\*\*|power of|divided by) +(?:-|minus |negative )?[\d.,]+/\d", text):
