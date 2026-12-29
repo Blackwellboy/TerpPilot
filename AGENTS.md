@@ -58,6 +58,7 @@ Search [docs/COMMANDS.md](docs/COMMANDS.md) and `src/` first: TerpPilot may do i
 | `src/app.py` | the program: calls, window, timers |
 | `src/start.py`, `src/stage.py` | starting the program, and starting its Electron windows |
 | `src/pilot.py` | runs a request: plan, act, check. The approval rules are here |
+| `src/oneof.py` | several controls that say the same: which one his words are about, and when to ask |
 | `src/accounts.py`, `src/chatgpt.py` | whether Claude Code and Codex are signed in, and starting their own sign-in |
 | `src/brain.py`, `src/parts.py` | the models, and which part is used |
 | `src/busy.py` | a model server that is busy, loading or set up a little wrong: whether to ask once more, and what to say. Keeps a model in Ollama loaded while it is used |

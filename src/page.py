@@ -27,6 +27,7 @@ import comtypes.client                                                  # noqa: 
 
 import effects                                                          # noqa: E402
 import gecko                                                            # noqa: E402
+import oneof                                                            # noqa: E402
 import handover                                                         # noqa: E402
 import knobs                                                            # noqa: E402
 import gaming                                                           # noqa: E402
@@ -1669,7 +1670,7 @@ class Page(Window):
         if state := webstate.note(self):        # "This page says it does not exist (404)." To a model an error page looks like any other
             lines.append(state)
         lines.append("Visible part, top to bottom:")
-        body, words = [], []
+        body, words, names = [], [], oneof.which(self)
         most = room(self.rows)
         for r in self.body + [dict(role="end")]:
             if r["role"] == "Text":
@@ -1683,6 +1684,8 @@ class Page(Window):
             line = f"[{r['id']}] {r['role'].lower()} {q(r['label'] or '')}"
             if not r["label"] and r["hint"]:
                 line += f" (called {q(r['hint'], 40)})"
+            if r["id"] in names:
+                line += f" ({names[r['id']]})"
             if r["value"] and r["role"] not in ("Hyperlink", "Image", "ListItem"):
                 line += f" = {q(str(r['value']), most if r['role'] in WRITTEN else 300)}" + (f" (only the first {most} of {len(str(r['value']))} characters are shown)" if r["role"] in WRITTEN and len(str(r["value"])) > most else "")
             if r["selected"] is not None:
