@@ -21,7 +21,7 @@ class ReflexWordsTest {
 
     @Test fun `the longest matching courtesy phrase belongs to the request`() {
         val back = step("key", "keys" to "back")
-        for (s in listOf("Vær så snill og gå tilbake", "Vær så snill gå tilbake", "请你返回", "请返回")) {
+        for (s in listOf("Vær så snill og gå tilbake", "Vær så snill gå tilbake", "请你返回", "請你返回", "请返回")) {
             assertEquals(s, back, Reflexes.read(s, null, apps))
         }
         assertEquals(null, Reflexes.read("请你返回然后打开Maps", null, apps))
