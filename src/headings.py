@@ -90,13 +90,16 @@ def target(window, row):
 
 def find(items, name):
     """Which heading he means, or nothing."""
+    raw = {n: x["name"] for n, x in enumerate(items) if x["kind"] == "heading"}
     want, those = " ".join(words.numbers(name)), [(n, " ".join(words.numbers(x["name"]))) for n, x in enumerate(items) if x["kind"] == "heading"]
     if not want:
         return None
-    # By now "1.2" is "1 2". Keep the whole number together even for a loose match.
+    # By now "1.2" is "1 2". Keep the whole number together even for a loose match, and use the dots to tell "1.2 2027 Budget" from "1.2.2027".
     groups = re.compile(r"(?<!\S)\d+(?: \d+)+(?!\S)")
+    dots = re.compile(r"(?<![\w.])\d+(?:\.\d+)+(?:[a-z]+)?(?!\w|\.\d)")
     if numbers := groups.findall(want):
-        those = [(n, t) for n, t in those if set(numbers) <= set(groups.findall(t))]
+        wanted = set(dots.findall(str(name).casefold()))
+        those = [(n, t) for n, t in those if set(numbers) <= set(groups.findall(t)) or wanted and wanted <= set(dots.findall(str(raw[n]).casefold()))]
     for test in (lambda t: t == want, lambda t: t.startswith(want + " "), lambda t: f" {want} " in f" {t} ", lambda t: set(want.split()) <= set(t.split())):
         for n, t in those:
             if test(t):
