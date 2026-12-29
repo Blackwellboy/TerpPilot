@@ -127,6 +127,11 @@ def names():
     for t, want in {"email": ["E-mail address"], "phone number": ["Mobile number"], "telephone": ["Mobile number"], "birthday": ["Date of birth"], "zip code": ["Postcode"], "surname": ["Last name"], "work email": ["Work e-mail"], "company": ["Company name"], "name": ["Full name", "Last name", "Company name"], "colour": [], "the": []}.items(): check(f"which field: {t}", get(t) == want, get(t))
     some = ["First class", "Second class", "New Zealand", "Yes", "No"]
     for t, want in {"first class": ["First class"], "the third one": ["New Zealand"], "option two": ["Second class"], "the last one": ["No"], "new zealand please": ["New Zealand"], "class": ["First class", "Second class"], "yes please": ["Yes"], "nope": ["No"], "the tenth one": [], "Peru": []}.items(): check(f"which choice: {t}", formfill.chosen(t, some) == want, formfill.chosen(t, some))
+    colours = ["Blue", "Red", "Not applicable"]
+    for text in ("not the blue one", "anything but blue", "neither red nor blue", "don't choose red", "except red"):
+        check(f"no guess from an exclusion: {text}", formfill.chosen(text, colours) == [], formfill.chosen(text, colours))
+    for text, answer in (("the blue one please", "Blue"), ("not applicable", "Not applicable"), ("choose not applicable", "Not applicable")):
+        check(f"still a choice: {text}", formfill.chosen(text, colours) == [answer])
     as_ = lambda label, text, role="Edit": formfill.shape(text, Fake(name=label, row=dict(role=role, hint="")))
     for (label, text), want in {("E-mail address", "Ada at home dot example."): "ada@home.example", ("Email", "ada_l@home.example"): "ada_l@home.example", ("Email", "ada underscore l at my dash home dot example"): "ada_l@my-home.example", ("Email", "the same as before"): "the same as before", ("Phone", "555 12 34."): "5551234", ("Mobile number", "plus four four seven seven"): "+4477",
                                 ("Mobile number", "five five five oh one"): "55501", ("Phone", "ask my office"): "ask my office", ("House number", "12 b"): "12 b", ("Full name", "Ada Lovelace."): "Ada Lovelace", ("Comments", "I like it. Thank you."): "I like it. Thank you.", ("Website", "www dot terp dot example"): "www.terp.example", ("Company", "Terp and Sons Ltd."): "Terp and Sons Ltd"}.items():
