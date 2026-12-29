@@ -13,6 +13,17 @@ class ShortRequestBoundariesTest {
         }
     }
 
+    @Test fun aDurationCanStartWithTheDecimalPoint() {
+        assertEquals(1800, step("timer for .5 hours").int("seconds"))
+        assertEquals(15, step("timer for .25 minutes").int("seconds"))
+        assertEquals(1800, step("timer for 0.5 hours").int("seconds"))
+        for (phrase in listOf(".", "..5", ".5.0", ".0005", ".001")) {
+            assertNull(phrase, read("timer for $phrase hours"))
+        }
+        assertNull(read("timer for .5 seconds"))
+        assertNull(read("timer for .5 minutes then open Maps"))
+    }
+
     @Test fun anUnquotedContractionFollowsNormalSpeechNormalization() {
         assertEquals("https://www.google.com/search?q=rock+%27n%27+roll",
             step("search for rock ’n’ roll").string("url"))
