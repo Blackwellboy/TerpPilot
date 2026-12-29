@@ -112,6 +112,8 @@ class ReflexLanguagesTest(private val phrase: String, private val expected: Any?
                 "Me acorde às sete da manhã", "Svegliami alle sette di mattina")
             expect(phone("battery"), "Wie hoch ist der Akkustand?", "¿Cuánta batería me queda?", "Niveau de batterie", "Quanta bateria resta?", "Quanta batteria rimane?")
             expect(Move.Stop, "¡Basta!", "¡Páralo!", "¡Para, por favor!", "¡Detente!")
+            expect(Move.Stop, "Por favor, ¡Basta!", "¡Basta! Por favor.", "Por favor, ¡detente!")
+            expect(null, "Por favor, ¡no pares!", "Por favor, ¡Basta y abre Maps!")
             expect(null, "¡No pares!", "¡Basta y abre Maps!", "¡Basta! Luego sigue", "¡¡Basta!", "«¡Basta!»")
             expect(Move.Stop, "Stopp!", "Hör auf", "Detente", "Para", "Arrête tout", "Pare", "Cancele", "Fermati", "Basta")
 
