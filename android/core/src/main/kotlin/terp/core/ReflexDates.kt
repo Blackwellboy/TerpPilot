@@ -58,7 +58,7 @@ internal object ReflexDates {
         val count = countdown.matchEntire(s)
         val target = count?.groupValues?.get(1) ?: weekday.matchEntire(s)?.let { it.groupValues[1] + it.groupValues[2] } ?: return null
         val special = holiday.matchEntire(target)
-        val date = if (special != null) {
+        val date: LocalDate? = if (special != null) {
             val (name, year) = special.destructured
             occurrence(today, year) { y ->
                 when {
@@ -79,7 +79,8 @@ internal object ReflexDates {
             if (n !in 1..month.maxLength()) return null
             val md = MonthDay.of(month, n)
             occurrence(today, year) { y -> if (md.isValidYear(y)) md.atYear(y) else null }
-        } ?: return null
+        }
+        if (date == null) return null
         val name = (if (target.startsWith("easter")) "Western Easter, " else "") + format.format(date)
         if (count == null) return name
         val days = ChronoUnit.DAYS.between(today, date)
