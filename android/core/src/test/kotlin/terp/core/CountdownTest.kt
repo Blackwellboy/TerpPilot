@@ -71,6 +71,17 @@ class CountdownTest {
         assertTrue(runs(arrayOf("PMO standup 9:57"), arrayOf("PMO standup 9:56")))
     }
 
+    @Test fun hundredthsInTimerDials() {
+        assertTrue(runs(arrayOf("0:44.75"), arrayOf("0:43.75"), length = 45, since = 2000))
+        assertTrue(runs(arrayOf("4:58.35"), arrayOf("4:57.35"), length = 300))
+        assertFalse(runs(arrayOf("4:58.35"), arrayOf("4:58.34"), length = 17920, since = 6000))
+        assertTrue(runs(arrayOf("0:15.10"), arrayOf("0:13.95"), between = 1150, length = 16, since = 1500))
+        assertEquals(setOf(298), Countdown.times(rows("Timer ４：５８.３５")))
+        assertEquals(emptySet<Int>(), Countdown.times(rows("0:60.05")))
+        assertEquals(setOf(17915), Countdown.times(rows("4:58:35")))
+        assertEquals(setOf(17915), Countdown.times(rows("4.58.35")))
+    }
+
     @Test fun `times that stand beside each other are none that goes down`() {
         val keys = arrayOf("0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "00:10")
         assertFalse(runs(keys, keys, length = 10, since = 1000))

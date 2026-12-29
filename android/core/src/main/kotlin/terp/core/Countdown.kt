@@ -5,6 +5,7 @@ import kotlin.math.abs
 /** Whether a timer really counts down, seen on the page of any clock app in any language. */
 object Countdown {
     private val number = Regex("""\p{Nd}+""")
+    private val hundredths = Regex("""\p{Nd}{1,2}[:：∶]\p{Nd}{2}\.\p{Nd}{2}""")
     private val longMinutes = Regex("""\p{Nd}{3}[:：∶]\p{Nd}{2}""")
     private val dial = Regex("""(?<!\p{Nd})(?:(?<![:：∶])${longMinutes.pattern}(?![:：∶])|\p{Nd}{1,2}(?:[:.：∶]\p{Nd}{2}){1,2})(?!\p{Nd})""")
     private val clock = Regex("""(?<!\p{L})(?:[ap]m|[ap]\.\s?m\.)(?!\p{L})""", RegexOption.IGNORE_CASE)
@@ -40,7 +41,9 @@ object Countdown {
             if (texts.isEmpty() || texts.all { it == ":" || it == "：" || it == "∶" }) continue
             for (text in texts) if (text.length <= 90 && !clock.containsMatchIn(text)) {
                 // Clock's own row reads "9:57, 9 minutes 57 seconds remaining".
-                val dials = dial.findAll(text).map { it.value }.toList().ifEmpty { listOf(text) }
+                val dials = dial.findAll(text).map {
+                    if (hundredths.matches(it.value)) it.value.substringBefore('.') else it.value
+                }.toList().ifEmpty { listOf(text) }
                 for (one in dials) (labelled(one) ?: numbers(one)?.let(::seconds))?.let(found::add)
             }
             val single = texts.singleOrNull()?.takeIf { it.length <= 2 && it.all(Char::isDigit) }?.let(::numbers)?.single()
