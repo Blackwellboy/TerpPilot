@@ -32,8 +32,12 @@ internal object ReflexMeasures {
     private val bill = Regex("""split (.+?)(?: (?:by|between|among) (.+?)(?: people)?| (.+?) ways)(?: with (?:a )?(.+?)(?: ?%| per ?cent) tip)?""")
     private val fraction = Regex("""(\d{1,5})/(\d{1,5})""")
 
-    fun read(s: String): Move.Tell? {
-        if (s.length > 160) return null
+    // The capital M of Mm and ML is a million, and not the thousandth of mm and ml.
+    private val mega = Regex("""(?<!\p{L})M[mlL](?!\p{L})""")
+
+    fun read(said: String): Move.Tell? {
+        if (said.length > 160 || mega.containsMatchIn(said)) return null
+        val s = said.lowercase()
         bill.matchEntire(s)?.let { match ->
             val (sum, by, ways, tip) = match.destructured
             val total = amount(sum)?.takeIf { it.signum() >= 0 } ?: return null

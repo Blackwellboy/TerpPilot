@@ -93,6 +93,9 @@ class ReflexQuickTest {
         About 4.54 kg|ten pounds in kg
         500 ml|half a litre in ml
         1.5 l|1500 ml to litres
+        1.5 l|1500 mL to L
+        0.5 cm|5 MM to CM
+        0.00125 m|1.25 mm to metres
         93.75 ml for a metric cup. About 88.72 ml for a US cup.|half of 3/4 cup in ml
         250 ml for a metric cup. About 236.59 ml for a US cup.|one cup in millilitres
         30.8 each|split 84 by 3 with 10 % tip
@@ -179,7 +182,7 @@ class ReflexQuickTest {
     }
 
     @Test fun requests() {
-        assertEquals(150, requests.distinct().size)
+        assertEquals(153, requests.distinct().size)
         for (row in requests) {
             val phrase = row.substringAfter('|')
             val expected = row.substringBefore('|')
@@ -271,7 +274,7 @@ class ReflexQuickTest {
     }
 
     @Test fun invalidOrIncomplete() {
-        for (s in listOf("split 10 by zero", "split 100 by -2", "split 40 by two with -10% tip", "1/0 cup in ml", "10 ml in grams", "70 miles in km then text Mia",
+        for (s in listOf("1.25 Mm to metres", "convert 7 km to Mm", "2 ML to L", "how much is 6 litres in Ml", "split 10 by zero", "split 100 by -2", "split 40 by two with -10% tip", "1/0 cup in ml", "10 ml in grams", "70 miles in km then text Mia",
             "wake me up in 0 minutes", "wake me in 25 hours", "wake me in five minutes and send it", "mute for 60 minutes and open maps", "calculate")) {
             assertNull(s, Reflexes.read(s, null, emptyList()))
             assertEquals(s, listOf(s), Reflexes.split(s))
