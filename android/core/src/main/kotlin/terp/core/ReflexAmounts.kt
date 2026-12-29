@@ -3,6 +3,7 @@ package terp.core
 /** Only translate complete quantities. Keep free text out of the English parser. */
 internal object ReflexAmounts {
     private val decimal = Regex("""-?\d{1,15}(?:[.,]\d{1,10})?""")
+    private val leadingComma = Regex("""-?,\d{1,10}""")
     // The same separator could mean either a decimal or a group of thousands.
     private val grouped = Regex("""-?[1-9]\d{0,2}[.,]\d{3}""")
     private val relative = Regex("^(?:sube|suba|baja|baje|monte|baisse|aumenta|abaixa|diminui|alza|abbassa) ")
@@ -31,13 +32,16 @@ internal object ReflexAmounts {
         fun number(s: String): String? = numbers[s]?.toString()
             ?: s.takeIf { decimal.matches(it) && !grouped.matches(it) }?.replace(',', '.')
 
+        fun sumNumber(s: String): String? = number(s)
+            ?: s.takeIf { leadingComma.matches(it) }?.replace(',', '.')
+
         fun sum(text: String): String? {
             if (text.length > 160) return null
             val s = text.replaceFirst(question, "")
             if (s.isEmpty()) return null
             val match = operator.find(s, 1) ?: return null
-            val a = number(s.take(match.range.first)) ?: return null
-            val b = number(s.drop(match.range.last + 1)) ?: return null
+            val a = sumNumber(s.take(match.range.first)) ?: return null
+            val b = sumNumber(s.drop(match.range.last + 1)) ?: return null
             val sign = when (val name = match.value.trim()) {
                 "plus", "más", "mais", "più" -> "+"
                 "minus", "menos", "moins", "meno" -> "-"
