@@ -209,6 +209,17 @@ with patch.object(pc, "keep", wraps=pc.keep) as commits, patch.object(undo, "not
     ok("one commit and one undo for both timers", commits.call_count == recorded.call_count == 1 and not group.all and json.loads(timer_file.read_bytes()) == [])
 group.close()
 
+for text in ("pause all timers for pasta", "resume both timers called pasta", "add two minutes to every timer for pasta"):
+    change = when.change(text)
+    ok(f"the name stays in {text}", change and change.get("every") and change["name"] == "pasta", change)
+ok("two competing names", when.change("pause the rice timer for pasta") is None)
+ok("all still means all", when.change("pause all timers") == dict(act="pause", name="", every=True))
+w = World("named-group")
+w.timers.add(600, "pasta"); w.timers.add(800, "pasta"); w.timers.add(900, "rice")
+w("pause all timers for pasta")
+ok("only the two pasta timers pause", [t["what"] for t in w.timers.list] == ["rice"] and len(w.timers.paused) == 2, w.timers.all)
+w.close()
+
 # ---- several ------------------------------------------------------------------------------
 w = World("several"); w.timers.add(600, "pasta"); w.timers.add(1200, "rice"); w.timers.add(3000, "to call my mom")
 w.timers.mentioned.clear()

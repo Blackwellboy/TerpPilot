@@ -633,8 +633,9 @@ def change(said):
                 return None
             t = ONE.fullmatch(who)
             every = bool(t and (t["s"] or t["a"] == "every"))
-            name = "" if t and ALL.fullmatch(t["a"] or "") else (t["a"] or t["b"] or "") if t else re.sub(r"^(?:the|my|that) ", "", who)
-            if t and t["a"] and t["b"] and name or not t and (act in ("pause", "on") or bool(who) and set(name.split()) <= words.SMALL | {"it", "this", "that", "me", "one"}) or reflex.JOINED.search(name):
+            before = t["a"] if t and not ALL.fullmatch(t["a"] or "") else ""
+            name = (before or t["b"] or "") if t else re.sub(r"^(?:the|my|that) ", "", who)
+            if before and t["b"] or not t and (act in ("pause", "on") or bool(who) and set(name.split()) <= words.SMALL | {"it", "this", "that", "me", "one"}) or reflex.JOINED.search(name):
                 return None
             return dict(act=act, name=name, **({"seconds": round(seconds)} if seconds else {}), **({"every": True} if every else {}))
     return None
