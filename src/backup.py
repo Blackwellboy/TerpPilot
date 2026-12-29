@@ -12,6 +12,7 @@ import platform
 import re
 import threading
 import time
+import uuid
 from collections import Counter
 from ctypes import wintypes as w
 from pathlib import Path
@@ -213,7 +214,8 @@ class Backup:
     def aside(self, id, expected):
         """On Windows rename fails if the destination exists. Never overwrite an earlier recovery or unlink a new plan."""
         path = self.dir / f"{id}.json"
-        kept = self.dir / f"{id}.unreadable.{time.time_ns()}.json"
+        # A plan number can be reused before the Windows clock ticks again.
+        kept = self.dir / f"{id}.unreadable.{time.time_ns()}.{uuid.uuid4().hex}.json"
         if kept.exists():
             raise FileExistsError(kept)
         path.rename(kept)

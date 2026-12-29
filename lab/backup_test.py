@@ -624,6 +624,16 @@ def kept():
         b4.close(); check(f"a time that does not exist hides no other backup, and he hears of it: {broken}", "is damaged" in said and "Documents to" in said and "Pictures to" in said and "Letters" not in said and set(W.rows) == {"1", "2"} and not file.with_name("3.json").exists(), said)
     original = file.read_bytes()
     from unittest.mock import patch
+    # A reused plan number can be damaged twice in the same clock tick.
+    repeat = file.with_name("3.json")
+    before = set(file.parent.glob("3.unreadable.*.json"))
+    damaged = [b'{"days":[true]}', b'{"on":"2031-02-29"}']
+    with patch.object(backup.time, "time_ns", return_value=12345):
+        for raw in damaged:
+            repeat.write_bytes(raw)
+            check("put aside a reused number even at the same time", b2.aside("3", raw))
+    saved = set(file.parent.glob("3.unreadable.*.json")) - before
+    check("both recovery copies survived", sorted(p.read_bytes() for p in saved) == sorted(damaged))
     file.write_bytes(b"{")
     h4 = Host(top / "data", {}); b4 = backup.Backup(h4, W, wait=9999)
     try:
