@@ -40,6 +40,8 @@ class Room:
 def words_():
     X = "shopping"; one = lambda *items, on=X: ("add", on, list(items)); off = lambda *items, on=X: ("remove", on, list(items))
     want = {
+        "Add ice cream and onion rings to my shopping list": one("ice cream", "onion rings"),
+        "Add sour cream and onion chips to my shopping list": one("sour cream and onion chips"),
         "Add milk to my shopping list.": one("milk"), "Add milk and eggs to my shopping list": one("milk", "eggs"), "Hey Terp, can you add milk, eggs, and bread to my shopping list please?": one("milk", "eggs", "bread"),
         "Put eggs and bread on the grocery list": one("eggs", "bread"), "Can you add batteries to my shopping list?": one("batteries"), "please put some more coffee on my groceries list": one("coffee"), "Add butter to my groceries": one("butter"),
         "Add two bottles of milk, a dozen eggs, salt and pepper, and some bread to my shopping list": one("two bottles of milk", "a dozen eggs", "salt and pepper", "bread"), "add 500g of flour and 1.5 liters of milk to the shopping list": one("500g of flour", "1.5 liters of milk"),
