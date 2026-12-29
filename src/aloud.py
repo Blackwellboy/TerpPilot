@@ -274,7 +274,7 @@ def spoken(text, whole=False):
     sub(rf"({NUM})\s?([€£])(?!\d)", r"\2\1")
     sub(rf"([$€£])({NUM})(\s?[kKmMbB])?\s?[-–]\s?\1?(?={NUM})", r"\2\3 to \1")
     sub(r"(?<!\w)[-−](?=[$€£]\d)", "minus ")
-    sub(r"([$€£])\s?(\d+(?:,\d{3})*)(\.\d+)?(?:(?!\s\w[-‑/][^\W\d_])\s?([kKmMbBtT]|bn|thousand|million|billion|trillion)\b)?( \w)?", money)
+    sub(r"([$€£])\s?(\d+(?:,\d{3})*)(\.\d+)?(?:(?!\s\w[-‑‐][^\W\d_])\s?([kKmMbBtT]|bn|thousand|million|billion|trillion)\b)?( \w)?", money)
     sub(r"\$(?=[A-Z]{2,12}\b)", "")
     sub(r"\b((?:19|20)\d\d)-(\d\d)-(\d\d)(?:T(?=\d\d:\d\d))?", lambda m: (day(m[1], int(m[2]), int(m[3])) or m[0]) + (" at " if m[0].endswith("T") else ""))
     sub(r"(?<![\d/])(\d{1,2})/(\d{1,2})/(\d{4}|\d\d)(?![\d/])", slashed)

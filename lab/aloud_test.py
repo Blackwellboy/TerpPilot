@@ -55,6 +55,7 @@ for text, want in {
     "Buy a $5 t-shirt, $15 T-bone or a 5€ t-shirt": "Buy a 5 dollar t-shirt, 15 dollars T-bone or a 5 euro t-shirt",
     "A $20 k-pop album and a $10 b-side": "A 20 dollar k-pop album and a 10 dollar b-side",
     "$2.5M, $5 K and $5 million": "2.5 million dollars, 5 thousand dollars and 5 million dollars",
+    "Plans from $5 M/month or $5 K/day": "Plans from 5 million dollars a month or 5 thousand dollars a day", "It raised $5 M\u2014its largest round.": "It raised 5 million dollars, its largest round.",
     "The meeting is at 14:30 on 2026-12-23.": "The meeting is at 2 30 P M on December 23, 2026.",
     "From 9:05 a.m. to 3:00 PM": "From 9 oh 5 A M to 3 P M", "He left at 4 p.m.": "He left at 4 P M.", "On 12/25/2026 or by 12/25": "On December 25, 2026 or by December 25",
     "It costs $1,250.50, down from $1.2M.": "It costs 1,250 dollars and 50 cents, down from 1.2 million dollars.", "$0.99, €3 and £3.01": "99 cents, 3 euros and 3 pounds and 1 penny",
