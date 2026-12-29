@@ -6,7 +6,11 @@ enum class Status { DONE, ANSWER, ASK, FAIL, DECLINED, STOPPED, UNPROVEN, ERROR 
 data class Outcome(val status: Status, val say: String, val aloud: String = say, val steps: List<String> = emptyList(), val undo: Boolean = false, val ms: Long = 0, val usedModel: Boolean = false, val localOnly: Boolean = false,
     /** The same before it was translated: for telling one ending from another, never to be shown. */ val english: String = say,
     val speakHere: Boolean = false,
-    /** Only what was answered, without the notes that [say] may carry below it. This is what is copied and read out again. */ val words: String = say)
+    /** Only what was answered, without the notes that [say] may carry below it. This is what is copied and read out again. */ val words: String = say) {
+    /** Those notes, such as a voice that is missing. They are shown apart from the [answer]. */
+    val notes: String get() = if (words.isNotBlank() && say.startsWith(words + "\n")) say.substring(words.length + 1) else ""
+    val answer: String get() = if (notes.isEmpty()) say else words
+}
 
 /** What happens while a request is carried out, for whoever draws it. */
 sealed interface Event {

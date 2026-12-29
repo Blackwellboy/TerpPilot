@@ -156,7 +156,8 @@ object Words {
             if (maker.length >= 3 && maker !in genericSegments) {
                 val tail = compact(parts.drop(1))
                 val byMaker = apps.filter { compact(label(it)) == tail && maker in packSegments(it.pack) }
-                if (byMaker.isNotEmpty()) return resolve(byMaker)
+                // The maker stands first in a package. "org.boreal.chat.samsung" is Boreal's, whatever else its name says.
+                if (byMaker.isNotEmpty()) return resolve(byMaker.filter { packSegments(it.pack).first() == maker }.ifEmpty { byMaker })
             }
         }
         return emptyList()

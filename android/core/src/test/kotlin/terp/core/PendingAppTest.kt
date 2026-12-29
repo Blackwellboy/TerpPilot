@@ -53,6 +53,24 @@ class PendingAppTest {
         checkTarget(question.answer("Samsung Messages", now), now, samsung)
     }
 
+    @Test fun theMakerStandsFirstInAPackage() {
+        val boreal = AppInfo("Messages", "org.boreal.chat.samsung")
+        for (preferred in listOf(false, true)) for (turned in listOf(false, true)) {
+            val other = boreal.copy(preferred = preferred)
+            val apps = listOf(other, samsung).let { if (turned) it.reversed() else it }
+            checkTarget(Reflexes.read("open Samsung Messages", null, apps) as Move.Do, apps, samsung)
+            checkTarget(Reflexes.read("open Boreal Messages", null, apps) as Move.Do, apps, other)
+            if (preferred) checkTarget(Reflexes.read("open Messages", null, apps) as Move.Do, apps, other)
+            else checkTarget(Reflexes.appChoice("open Messages", apps)!!.answer("Samsung Messages", apps), apps, samsung)
+        }
+        // With none of Samsung's own there, the one that has the name further on is still found.
+        checkTarget(Reflexes.read("open Samsung Messages", null, listOf(boreal, google)) as Move.Do, listOf(boreal, google), boreal)
+        // Two of the same maker: the phone's default, or a question.
+        val beta = samsung.copy(pack = "com.samsung.beta.messaging")
+        assertEquals(listOf(samsung, beta), Words.apps("Samsung Messages", listOf(samsung, beta, boreal.copy(preferred = true))))
+        assertEquals(listOf(beta.copy(preferred = true)), Words.apps("Samsung Messages", listOf(samsung, beta.copy(preferred = true), boreal)))
+    }
+
     @Test fun rejectQuestionsNonAnswersAndOtherCommands() {
         val apps = original + AppInfo("Maps", "org.example.maps")
         for (reply in listOf("stop", "cancel", "no", "second", "Google Messages？", "Google Messages?",

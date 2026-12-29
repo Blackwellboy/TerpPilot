@@ -58,6 +58,9 @@ internal object ReflexTimes {
 
     private val forRecurrence = Regex(""" for (?:the |my )?(?:hourly|nightly|biweekly|fortnightly|quarterly|annually|biannually|recurring|repeating|everyday)$""")
 
+    private val frequency = Regex("""(?:just |only )?(?:once|twice|thrice)""")
+    private val repetitions = Regex("""([a-z]+) (?:times?|repeats?|repetitions?|occurrences?)""")
+
     private const val DAY = "(?:mon|tues|wednes|thurs|fri|satur|sun)day"
     // "On Monday" is one day, which no alarm can have. "On Mondays" and "every Monday" repeat.
     private val weekly = Regex(" (?:(?:every|each) (day|weekday|workday|weekend|$DAY(?:(?:, | and |, and )$DAY)*)" +
@@ -83,6 +86,15 @@ internal object ReflexTimes {
             if (unclear.containsMatchIn(label) || schedule.containsMatchIn(label)) return null
             val time = clock(m.groupValues[1]) ?: return null
             if (repeat == null) return Step("do" to "alarm", "time" to time, "for" to label)
+            // "For" may qualify the schedule on either side of the days. "Named" explicitly introduces a label.
+            if (label.isNotEmpty() && listOf("for", "for the", "for my").any { text.endsWith(" $it $label") }) {
+                if (repeat.value.endsWith("s") && !repeat.value.startsWith(" on ") && said.take(repeat.range.first).endsWith(label)) return null
+                if (frequency.matches(label)) return null
+                repetitions.matchEntire(label)?.let {
+                    val count = it.groupValues[1]
+                    if (spokenInt(count) != null || count in setOf("a", "few", "several", "multiple")) return null
+                }
+            }
             return Step("do" to "alarm", "time" to time, "for" to label, "days" to days(repeat.groupValues.drop(1).first(String::isNotEmpty)).map { it.name.take(3).lowercase() })
         }
         if ("timer" !in text) return null
