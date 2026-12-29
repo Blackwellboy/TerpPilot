@@ -108,7 +108,7 @@ object ReflexApps {
             val query = destination(it.groupValues[1]) ?: return null
             return Step("do" to "go", "url" to (ReflexPlaces.search("search Maps for \"$query\"") ?: return null))
         }
-        val search = text.replaceFirst(inside, "search in ")
+        val search = if (inside.containsMatchIn(text)) mapText.replaceFirst(inside, "search in ") else text
         (browser.matchEntire(search) ?: inBrowser.matchEntire(search))?.let {
             val url = ReflexPlaces.search("search for " + it.groupValues[1]) ?: return null
             if (!url.startsWith("https://www.google.com/search?q=")) return null
