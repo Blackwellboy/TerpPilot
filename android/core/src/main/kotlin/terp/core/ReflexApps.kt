@@ -8,7 +8,7 @@ object ReflexApps {
     private val clock = pattern("(?:(?:open|show(?: me)?|view|list) (?:the |my )?)?(alarms|timers|stop ?watch)")
     private const val PLAYER = "(?:on|using|in|through|via|with|from)"
     private const val INSIDE = "(?:inside|within)"
-    private val play = pattern("play (.+?)(?: (?:$PLAYER|$INSIDE) (spotify|you ?tube music|apple music|the music app))?")
+    private val play = pattern("play (.+?)(?: +(?:$PLAYER|$INSIDE) +(spotify|you ?tube music|apple music|the music app))?")
     private val unknownPlayer = pattern("play (.+?) $PLAYER ([\\p{L}0-9'-]+(?: [\\p{L}0-9'-]+){0,3})")
     private val notMusic = pattern("""\b(?:$PLAYER|games?|chess|cards|videos?|voicemail|messages?|recordings?|next|previous|again|later|tomorrow|tonight|some|for|at|to|store|queue|louder|quieter|volume|pause|stop|back|button|alarm|timer)\b""")
     private val qualifier = pattern("""\b(?:using|with|on|by|from|tomorrow|later|next|via|at|in)\b""")
@@ -45,6 +45,8 @@ object ReflexApps {
         Step("do" to "app", "kind" to kind, *fields)
 
     internal fun unknownPlayer(text: String): Boolean {
+        // A rejected title on a supported player is not an unknown music app.
+        if (play.matchEntire(text)?.groupValues?.get(2)?.isNotEmpty() == true) return false
         val (title, name) = unknownPlayer.matchEntire(text)?.destructured ?: return false
         return words(title) != null && words(name) != null && !notMusic.containsMatchIn(title)
     }
@@ -67,10 +69,12 @@ object ReflexApps {
         if (camera.matches(text)) return app("photo")
         if (video.matches(text)) return app("video")
         clock.matchEntire(text)?.let { return app(it.groupValues[1].lowercase().replace(" ", "")) }
-        play.matchEntire(text)?.let {
+        play.matchEntire(mapText)?.let {
+            if (hidden.containsMatchIn(mapText)) return null
             val (raw, player) = it.destructured
-            if ((notMusic.containsMatchIn(raw) || insidePlayer.containsMatchIn(raw)) && !quoted.matches(raw)) return null
-            val query = words(raw) ?: return null
+            val single = raw.startsWith('\'') || raw.startsWith('‘')
+            val query = (if (single) destination(raw) else words(raw)) ?: return null
+            if (query == raw && (notMusic.containsMatchIn(raw) || insidePlayer.containsMatchIn(raw))) return null
             if (query.length > 120) return null
             return app("play", "query" to query, "player" to player.lowercase().replace("you tube", "youtube"))
         }
