@@ -269,6 +269,28 @@ class ReflexQuickTest {
         assertEquals("91 days until Western Easter, Sunday, 28 March 2027.", ReflexDates.read("days until easter", today))
         assertEquals("1 day until Western Easter, Sunday, 16 April 2028.", ReflexDates.read("days until easter", LocalDate.of(2028, 4, 15)))
         assertEquals("ISO week 53 of 2020.", ReflexDates.read("what week is it", LocalDate.of(2021, 1, 1)))
+        for ((date, expected) in listOf(
+            LocalDate.of(2021, 1, 3) to "ISO week 53 of 2020.", LocalDate.of(2021, 1, 4) to "ISO week 1 of 2021.",
+            LocalDate.of(2022, 1, 1) to "ISO week 52 of 2021.", LocalDate.of(2022, 1, 3) to "ISO week 1 of 2022.",
+            LocalDate.of(2024, 12, 29) to "ISO week 52 of 2024.", LocalDate.of(2024, 12, 30) to "ISO week 1 of 2025.",
+            LocalDate.of(2025, 12, 29) to "ISO week 1 of 2026.", LocalDate.of(2026, 12, 31) to "ISO week 53 of 2026.",
+            LocalDate.of(2027, 1, 3) to "ISO week 53 of 2026.", LocalDate.of(2027, 1, 4) to "ISO week 1 of 2027."
+        )) assertEquals(date.toString(), expected, ReflexDates.read("what week number is it today", date))
+        for (phrase in listOf("what week is it today", "what week number is it now", "what week number is it right now",
+            "what week is this", "what week number is this week", "what week number is today", "what week number are we in",
+            "which week number is it", "which week are we in", "what iso week is it", "what's the current week",
+            "what's the current week number", "what's the iso week", "what's the iso week number",
+            "what's the week number today", "what's today's week number", "what week of the year is it", "what's the week of the year")) {
+            assertEquals(phrase, "ISO week 1 of 2025.", ReflexDates.read(phrase, LocalDate.of(2024, 12, 30)))
+            assertTrue(phrase, ((Reflexes.read("$phrase?", null, emptyList()) as? Move.Tell)?.words.orEmpty()).matches(Regex("""ISO week \d{1,2} of \d{4}\.""")))
+        }
+        for (phrase in listOf("what's the week", "what week", "what week is it tomorrow", "what week number is tomorrow",
+            "what week is next week", "what week is that", "what week of the month is it", "what's this week's number",
+            "what's the current week at work", "what week number is it in tokyo", "what week number is it and text mia")) {
+            assertNull(phrase, ReflexDates.read(phrase, LocalDate.of(2024, 12, 30)))
+            assertNull(phrase, Reflexes.read(phrase, null, emptyList()))
+            assertEquals(phrase, listOf(phrase), Reflexes.split(phrase))
+        }
         assertEquals("Tuesday, 29 February 2028", ReflexDates.read("what day is february 29", today))
         assertEquals("Tuesday, 29 February 2028", ReflexDates.read("what day is february 29 in 2028", today))
         assertEquals("Tuesday, 29 February 2028", ReflexDates.read("what day is the 29th of february of 2028", today))
