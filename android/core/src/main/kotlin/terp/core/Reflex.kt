@@ -112,7 +112,7 @@ object Reflexes {
         "(?:previous|last) (?:song|track)|go back a (?:song|track)|go to (?:the )?previous (?:song|track)" to phone("previous"),
         "navigate (?:to )?home|(?:get |give me )?directions (?:to )?home|drive (?:me )?home" to move("navigate", "to" to "home", "how" to "drive"),
         "walk (?:me )?home|walking directions home" to move("navigate", "to" to "home", "how" to "walk"),
-        "bike home|cycling directions home" to move("navigate", "to" to "home", "how" to "bike"),
+        "bike home|cycle home|cycling directions home" to move("navigate", "to" to "home", "how" to "bike"),
     ).map { (pattern, action) -> Regex(pattern) to action }
 
     private val time = Regex(
