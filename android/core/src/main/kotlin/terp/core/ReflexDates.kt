@@ -92,10 +92,12 @@ internal object ReflexDates {
         return LocalDate.of(y, n / 31, n % 31 + 1)
     }
 
+    private val clock = Regex("""\b\d{1,2}:\d{2}(?::\d{2})?\b""")
+
     fun impossible(text: String): Boolean {
         fun invalid(day: Int, month: Month, year: String) =
             day !in 1..month.length(year.isEmpty() || Year.isLeap(year.toLong()))
-        for (match in date.findAll(text)) {
+        for (match in date.findAll(clock.replace(text, "#"))) {
             val (d, m, otherMonth, otherDay, year) = match.destructured
             if (invalid(number(d + otherDay), months.getValue(m + otherMonth), year)) return true
         }
