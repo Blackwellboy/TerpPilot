@@ -18,7 +18,12 @@ object Countdown {
     )
 
     private fun labelled(text: String): Int? {
-        val (hours, value, unit) = duration.matchEntire(text)?.destructured ?: return null
+        val cut = text.dropWhile { !it.isDigit() }
+        val match = duration.matchEntire(cut) ?: duration.find(cut)?.takeIf {
+            it.range.first == 0 && (it.value.endsWith("remaining", true) || it.value.endsWith("left", true)) &&
+                cut.substring(it.range.last + 1).none { c -> c.isDigit() }
+        }
+        val (hours, value, unit) = match?.destructured ?: return null
         val count = value.toIntOrNull() ?: return null
         val scale = when (unit.first().lowercaseChar()) {
             'h' -> 3600

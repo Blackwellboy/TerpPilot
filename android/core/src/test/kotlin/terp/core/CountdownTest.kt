@@ -104,6 +104,23 @@ class CountdownTest {
         assertTrue(Countdown.near(Countdown.times(rows("5 minutes")), 300))
     }
 
+    @Test fun `a timer name beside a long countdown keeps its units`() {
+        for ((text, expected) in listOf(
+            "Amaranth, 2 minutes remaining" to 120,
+            "Amaranth 2 minutes remaining" to 120,
+            "Amaranth, 1 min. remaining" to 60,
+            "PMO, 2 minutes remaining" to 120,
+            "Amaranth, 2 hours 30 minutes" to 9000,
+            "Amaranth, 1 hour, 20 minutes" to 4800,
+            "2 minutes remaining, Amaranth" to 120,
+            "Pasta, 2 minutes remaining" to 120
+        )) assertEquals(text, setOf(expected), Countdown.times(rows(text)))
+        assertEquals(setOf(597), Countdown.times(rows("Amaranth, 9 minutes 57 seconds remaining")))
+        assertEquals(setOf(150), Countdown.times(rows("2 minutes 30")))
+        assertEquals(setOf(2), Countdown.times(rows("2 m tall")))
+        assertEquals(setOf(5), Countdown.times(rows("5 min read")))
+    }
+
     @Test fun `another timer, or one that is too fast, is no proof`() {
         assertFalse("it started long before", runs(arrayOf("4:12"), arrayOf("4:11")))
         assertFalse("it is longer", runs(arrayOf("12:12"), arrayOf("12:11")))
