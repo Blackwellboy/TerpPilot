@@ -25,6 +25,7 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 - Pause a timer and set another for the same finish time. The two timers keep separate entries in the panel.
 - Try this: "Which is cheapest?" A price written as $1 299.99 with a narrow space is no longer read as one dollar.
 - Try this: "Sort by price, lowest first." The check uses the price of the pack even beside a price per tablet or per 50 grams.
+- Select "Buy a $5 t-shirt." and say "Read this aloud." The price is five dollars.
 - Select a subtraction that starts with a negative percentage and say "Read this aloud." You hear the minus before each negative number and the subtraction between them.
 - Try this: "Read this article." Closing quotes and brackets stay with the sentence they finish.
 - Try this: "Show me four stars and up." An exact four-star filter no longer counts as four and up.
