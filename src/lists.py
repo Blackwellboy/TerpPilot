@@ -312,7 +312,10 @@ class Lists:
     def item(line):
         """What stands on a line, or "" for an empty one, a heading, and one he ticked off himself."""
         line = line.strip()
-        return "" if re.match(r"# |(?:[-*•] )?\[[xX]\]", line) else re.sub(r"^(?:(?:[-*•]|\d+[.)])\s+)?(?:\[ ?\]\s*)?", "", line)
+        if re.match(r"#{1,6}(?:\s|$)", line):
+            return ""
+        line = re.sub(r"^(?:[-*•]|\d+[.)])\s+", "", line)
+        return "" if re.match(r"\[[xX]\]", line) else re.sub(r"^\[ ?\]\s*", "", line)
 
     def items(self, name):
         return [x for x in map(self.item, self.load(name)[2]) if x]
