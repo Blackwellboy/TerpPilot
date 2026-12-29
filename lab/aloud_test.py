@@ -94,6 +94,7 @@ for name, text, want in (
     ("whole sentences", "Done. I moved it to Thursday. Anything else?", ["Done.", "I moved it to Thursday.", "Anything else?"]),
     ("a full stop that ends nothing", "Dr. Smith came at 3 p.m. today, e.g. with No. 5. Then he left.", ["Dr. Smith came at 3 p.m. today, e.g. with No. 5.", "Then he left."]),
     ("abbreviated month dates", "The deadline is Jan. 5, 2026. Closed Dec. 24 through Jan. 2. Then we reopen.", ["The deadline is Jan. 5, 2026.", "Closed Dec. 24 through Jan. 2.", "Then we reopen."]),
+    ("lowercase month dates", "The deadline is jan. 5, 2026. Next step.", ["The deadline is jan. 5, 2026.", "Next step."]),
     ("other month abbreviations", "From Feb. 14 to Mar. 3, Apr. 1, Jun. 2, Jul. 4, Aug. 8, Sep. 9, Sept. 12, Oct. 31, Nov. 11, and Dec. '26.", ["From Feb. 14 to Mar. 3, Apr. 1, Jun. 2, Jul. 4, Aug. 8, Sep. 9, Sept. 12, Oct. 31, Nov. 11, and Dec. '26."]),
     ("day-first and month range", "On 5 Jan. 2026, closed Jan. – Feb. 2026.", ["On 5 Jan. 2026, closed Jan. – Feb. 2026."]),
     ("month abbreviation ending a sentence", "It starts in Jan. Next year we expand. See you in May. 5 people came.", ["It starts in Jan.", "Next year we expand.", "See you in May.", "5 people came."]),
