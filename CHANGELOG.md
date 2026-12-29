@@ -17,6 +17,7 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 - Try this: "Search for work and play." The whole phrase is searched for and the player stays as it was.
 - Try this: "Add another fourteen eggs to my shopping list." The full quantity stays together.
 - Say "Pause all timers for pasta." The rice timer keeps running.
+- Try this: "Set a soup timer for ten minutes for pasta." The quick command no longer chooses one name and ignores the other.
 - On Wednesday, ask "What is on this Wednesday?" You get today, just as you do for "this Wednesday".
 - Select "2023-02-29" and say "Read this aloud." The reader no longer announces a leap day in a year without one.
 - On Sunday ask "Am I free on Monday of the coming week?" The calendar shortcut no longer treats it as a request for the entire week.
