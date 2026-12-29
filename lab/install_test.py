@@ -675,6 +675,34 @@ def starting():
     check("a missing package is said, not swallowed", "a_package_that_is_missing" in r.stdout and "install.cmd" in r.stdout, r.stdout + r.stderr)
 
 
+def broke_off():
+    """What an update from 0.4.22 leaves when one file is held: CHANGELOG.md and most files are new, VERSION still names the old one. Setup must not call that ready."""
+    root = tree("half new", first)
+    (root / "data").mkdir(exist_ok=True)
+    (root / "data/setup.toml").write_text('[brain]\nuse = "claude"\n\n[voice]\nuse = "none"\n', "utf-8")
+    (root / "get.ps1").write_text("Set-Content -LiteralPath \"$PSScriptRoot\\fetched\" \"$env:TERPPILOT_INSTALL\"\nif (Test-Path -LiteralPath \"$PSScriptRoot\\helps\") { Copy-Item -LiteralPath \"$PSScriptRoot\\helps\" \"$PSScriptRoot\\VERSION\" }\n"
+                                  "& \"$PSScriptRoot\\src\\install.ps1\" -Keep -Yes\nexit $LASTEXITCODE\n", "utf-8")
+    fetched, version = root / "fetched", (root / "VERSION").read_text("utf-8")
+    runs = "function global:powershell { if (\"$($args[-1])\" -like '*\\get.ps1') { & $args[-1] } else { $global:LASTEXITCODE = 1 } }"         # that one for real, and still nobody else's installer
+    said, code, _ = setup(root, "-Keep", "-Yes")
+    check("a whole copy: no word of it", code == 0 and "Ready" in said and "broke off" not in said and not fetched.exists(), said)
+    (root / "VERSION").write_text("0.4.22\n")
+    said, code, _ = setup(root, "-Keep")
+    check("files of two versions, and nobody there to answer: said, not ready, and nothing is fetched", code == 1 and "are of TerpPilot 0.4.22" in said and "run update.cmd" in said and "Ready" not in said and not fetched.exists(), said)
+    said, code, _ = setup(root, "-Keep", "-Yes", more=runs)
+    check("  the update does not help: it is tried once and not for ever", code == 1 and fetched.exists() and "Ready" not in said and said.count("An update broke off") == 2, said)
+    (root / "helps").write_text(version)
+    said, code, _ = setup(root, "-Keep", "-Yes", more=runs)
+    check("  with a yes the update is finished, then setup is", code == 0 and "Ready" in said and (root / "VERSION").read_text() == version, said)
+    (root / ".update").mkdir()
+    (root / ".update/half").write_text(version)
+    said, code, _ = setup(root, "-Keep")
+    check("the mark of a copy that was cut off: the same", code == 1 and "run update.cmd" in said and "Ready" not in said, said)
+    (root / ".git").mkdir()
+    said, code, _ = setup(root, "-Keep", "-Yes")
+    check("  a clone is left to git", code == 0 and "broke off" not in said, said)
+
+
 def own_powershell():
     """cmd looks in the folder it stands in before anywhere else, and remove.cmd stands in the temp folder. What lies there under the name of PowerShell is not started."""
     for f in ("install.cmd", "update.cmd", "remove.cmd", "start.cmd"):
@@ -834,10 +862,12 @@ def getting():
     lock = open(to / ".update/lock", "a+b")
     msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
     said, code, called = get(me, to / "get.ps1")
-    check("it is updating itself this minute: hands off", code == 1 and "updating itself this minute" in said and text(to / "src/mine.txt") == "half new" and "zip" not in called, said)
+    check("it is updating itself this minute: hands off", code == 1 and "may need recovery" in said and text(to / "src/mine.txt") == "half new" and "zip" not in called, said)
     lock.close()
     said, code, called = get(me, to / "get.ps1")
-    check("  that one was cut off: its files go back first", text(to / "src/mine.txt") == "whole old" and not (to / ".update").exists(), said)
+    check("  that one was cut off: the app puts its files back, not this", code == 1 and "Start the installed TerpPilot" in said and text(to / "src/mine.txt") == "half new" and text(to / ".update/old/src/mine.txt") == "whole old" and "zip" not in called, said)
+    shutil.rmtree(to / ".update")
+    said, code, called = get(me, to / "get.ps1")
     check("an update: new files, same settings", text(to / "README.md") == "three" and (to / "data/setup.toml").is_file(), said)
     check("  it keeps the settings and does not say yes for anybody", "-Keep" in called and "-Yes" not in called, called)
     check("  it says from what to what, and what to try, only of what is new", "This is TerpPilot 1.3.0. Before, it was 1.2.0." in said and 'Wings. Try this: "1.3.0, hello."' in said and "The start." not in said, said)
@@ -905,6 +935,44 @@ def getting():
     check("  a script is not asked anything, and nothing starts", code == 0 and "the newest there is" in said and "start " not in called, said + called)
     said, code, called = get(me, there, more=sits.replace("; ''", "; 'n'"), TERPPILOT_HOME=str(to))
     check("  n: it stays closed", "asked" in called and "start " not in called, called)
+    # the number and the mark of a finished setup do not say that every file arrived
+    list_, mark, whole_list = to / ".venv/files", to / ".venv/ready", text(to / ".venv/files")
+    (to / "README.md").write_text("one", "utf-8")
+    (to / "LICENSE").unlink()
+    said, code, called = get(me, there, more=sits.replace("; ''", "; 'n'"), TERPPILOT_HOME=str(to))
+    check("the newest by its number, and two files are not of it. They may be his own changes: a no leaves them", code == 0 and "    README.md" in said and "Nothing was changed" in said and text(to / "README.md") == "one" and mark.exists() and
+          ".zip" not in called and "start " not in called, said + called)
+    said, code, called = get(me, there, **at)
+    check("  a yes, and it puts them back", code == 0 and "the newest there is" not in said and "    README.md" in said and "    LICENSE" in said and
+          text(to / "README.md") == "three" and (to / "LICENSE").is_file() and "-Keep" in called, said + called)
+    said, code, called = get(me, there, **at)
+    check("  then all of it is right again, and nothing has to be done", "the newest there is" in said and ".zip" not in called and text(list_) == whole_list, said + called)
+    (to / "README.md").write_text("one", "utf-8")
+    list_.unlink(missing_ok=True)
+    mark.write_text("1.3.0\n")
+    said, code, called = get(me, there, **at)
+    check("  a mark from before there was a list, and mixed files: not taken for finished, and repaired", code == 0 and "the newest there is" not in said and text(to / "README.md") == "three" and text(list_) == whole_list, said + called)
+    (to / "README.md").write_text("one", "utf-8")
+    with open(to / "CHANGELOG.md", "rb") as held:
+        msvcrt.locking(held.fileno(), msvcrt.LK_NBLCK, 1)
+        said, code, called = get(me, there, **at)
+    check("  a file is held while it repairs: it fails, and is not marked as finished", code == 1 and "could not be written" in said and not mark.exists() and not list_.exists() and "install.ps1" not in called, said + called)
+    said, code, called = get(me, there, **at)
+    check("  once more without that: repaired", code == 0 and text(to / "README.md") == "three" and mark.exists(), said + called)
+    (to / "VERSION").write_text("2.0.0\n")
+    mark.write_text("2.0.0\n")
+    list_.unlink(missing_ok=True)
+    said, code, called = get(me, there, **at)
+    check("  one that is newer than the newest release, and set up: left alone as before", "the newest there is" in said and ".zip" not in called and "install.ps1" not in called, said + called)
+    # what 0.4.22's own update leaves when a file is held: the new CHANGELOG.md, the old VERSION, and some files of each
+    (to / "VERSION").write_text("1.2.0\n")
+    (to / "README.md").write_text("one", "utf-8")
+    with open(to / "src/start.py", "rb") as held:
+        msvcrt.locking(held.fileno(), msvcrt.LK_NBLCK, 1)
+        said, code, called = get(me, there, **at)
+    check("files of two versions, and one is still held: not called the version from before, and start.py can see it", code == 1 and "still half done" in said and "version from before" not in said and (to / ".update/half").is_file(), said)
+    said, code, called = get(me, there, **at)
+    check("  once more without that: all of the new one", code == 0 and text(to / "VERSION") == "1.3.0\n" and text(to / "README.md") == "three" and not (to / ".update").exists() and mark.exists(), said + called)
     (to / ".venv/unfinished").write_text("")
     get(me, there, **{**at, "more": sits.replace("$global:LASTEXITCODE = 0", "[IO.File]::WriteAllText(\"$env:TERPPILOT_HOME\\.venv\\old window\", ''); $global:LASTEXITCODE = 0", 1)})
     (to / ".venv/unfinished").unlink()
@@ -1377,7 +1445,7 @@ def the_proxy():
 
 if __name__ == "__main__":
     want = sys.argv[1:]
-    for part in (clean_install, by_hand, cut_off, the_ears, the_runtime, no_python, no_way_through, behind_a_company, wrong_places, running, the_room, the_card, the_long_wait, the_window, starting, own_powershell, getting, removing, choosing, the_health_check, the_proxy):
+    for part in (clean_install, by_hand, cut_off, the_ears, the_runtime, no_python, no_way_through, behind_a_company, wrong_places, running, the_room, the_card, the_long_wait, the_window, starting, broke_off, own_powershell, getting, removing, choosing, the_health_check, the_proxy):
         if part is clean_install or not want or any(w in part.__name__ for w in want):
             print(f"\n{part.__name__.replace('_', ' ')}", flush=True)
             try:

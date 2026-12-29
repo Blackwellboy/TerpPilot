@@ -348,12 +348,31 @@ if (([Security.Principal.WindowsPrincipal]$me).IsInRole([Security.Principal.Wind
     $whose = if ($desk) { (Invoke-CimMethod -InputObject $desk -MethodName GetOwner -ErrorAction SilentlyContinue).User }
     if ($whose -and $whose -ne $me.Name.Split('\')[-1]) { Stop-Here "This window runs as $($me.Name), but $whose is signed in to Windows and would not find it. Run install.cmd without 'as administrator': it does not need that." }
 }
+# Up to 0.4.22 an update that could not write one file left those before it new and the rest old. VERSION came last and still names the old one, CHANGELOG.md came early.
+# Setup only brings the parts around the files, so it must not call such a copy ready
+function Get-Mixed {
+    if (Test-Path -LiteralPath (Join-Path $Root '.git')) { return }           # git knows better, and somebody who works on it may be between two versions
+    $first = { param($name, $what) foreach ($line in Get-Content -LiteralPath (Join-Path $Root $name) -ErrorAction SilentlyContinue) { if ($line -match $what) { return $Matches[1] } } }
+    $has, $news = (& $first 'VERSION' '^\s*(\d+(?:\.\d+)+)\s*$'), (& $first 'CHANGELOG.md' '^## (\d+(?:\.\d+)+)\s*$')
+    if ($has -and $news -and $has -ne $news) { return "Some files here are of TerpPilot $has and some are of $news. An update broke off." }
+    if (Test-Path -LiteralPath (Join-Path $Root '.update\half')) { return 'Some files here are of one version of TerpPilot and some of another. An update broke off.' }
+}
 $busy = @(Get-Process python, pythonw -ErrorAction SilentlyContinue | Where-Object { "$($_.Path)".StartsWith("$Venv\", 'OrdinalIgnoreCase') })
 if ($busy) {
     $does = @(Get-CimInstance Win32_Process -Filter "Name like 'python%'" | Where-Object { $busy.Id -contains $_.ProcessId -and $_.CommandLine -notmatch 'terppilot\.py' })
     if ($does.CommandLine -match ' -m (pip|venv) |src\\(configure|doctor|accounts)\.py') { Stop-Here 'Setup is running in another window already. Let it finish there, or close that window and run this again.' }
     if ($does) { Stop-Here 'TerpPilot is running. Right-click its icon next to the clock, choose Quit, then run this again.' }
     Stop-Here 'Another app, such as Claude or Codex, is using TerpPilot at the moment. Close that app, then run this again.'
+}
+if ($mixed = Get-Mixed) {
+    Warn $mixed
+    $how = 'Close what uses this folder and run update.cmd in it. That brings all files of one version and keeps your settings.'
+    if ($env:TERPPILOT_MENDING -or -not (Ask-Yes 'Finish that update now? It needs the internet and keeps your settings')) { Stop-Here $how }
+    $env:TERPPILOT_MENDING = '1'            # if that does not help, it does not begin again
+    if ($env:TERPPILOT_STARTS -or $Yes) { $env:TERPPILOT_INSTALL = '-Yes' }           # start.cmd starts it itself after this, and -Yes does not start it at all
+    $env:TERPPILOT_STARTS = $null
+    powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'get.ps1')
+    exit $LASTEXITCODE
 }
 if (@($env:OneDrive, $env:OneDriveCommercial, $env:OneDriveConsumer | Where-Object { $_ -and $Root.StartsWith("$_\", 'OrdinalIgnoreCase') })) { Warn "OneDrive copies everything in this folder to the cloud, and thousands of files are coming. $User\TerpPilot is a better place for it." }
 $drives = @($Root, $User | ForEach-Object { [IO.Path]::GetPathRoot($_) } | Where-Object { $_ -notlike '\\*' } | Select-Object -Unique)          # speech models go into the user folder

@@ -82,6 +82,17 @@ update.cmd does, it brings that copy up to date. Your settings, sign-ins and his
     function Get-Names($folder, $before = '') {             # every file in there, by its way from there
         foreach ($x in Get-ChildItem -LiteralPath $folder -Force -ErrorAction Stop) { if ($x.PSIsContainer) { Get-Names $x.FullName "$before$($x.Name)\" } else { "$before$($x.Name)" } }
     }
+    function Get-Sum($file) {               # '' where it is missing or cannot be read
+        try {
+            $sha, $in = [Security.Cryptography.SHA256]::Create(), [IO.File]::Open($file, 'Open', 'Read', 'ReadWrite, Delete')
+            try { return [BitConverter]::ToString($sha.ComputeHash($in)) } finally { $in.Dispose(); $sha.Dispose() }
+        } catch { return '' }
+    }
+    function Get-Odd {                      # the files here that are not as the version $now was released. $null: nothing says how that was, so nobody knows
+        $list = try { [IO.File]::ReadAllLines($files) } catch { @() }
+        if ($list.Count -lt 2 -or $list[0] -ne $now) { return $null }
+        return , @(foreach ($line in $list | Select-Object -Skip 1) { $sum, $f = $line -split ' ', 2; if ((Get-Sum (Join-Path $to $f)) -ne $sum) { $f } })
+    }
     function Test-Recovery($folder) {
         # Only the installed app can decide which copy of its plan is usable and whose edits must stay.
         try { $attributes = [IO.File]::GetAttributes($folder) }
@@ -96,7 +107,7 @@ update.cmd does, it brings that copy up to date. Your settings, sign-ins and his
         $done, $was, $fresh, $whole = $false, @(), @(), (-not $torn)
         $half, $hold = (Join-Path $to '.update\half'), $null         # stays behind if the power goes: src\start.py then offers to run this again
         if (Test-Recovery (Split-Path $half)) { throw [ApplicationException]$recover }
-        Remove-Item -LiteralPath $mark -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $mark, $files -ErrorAction SilentlyContinue
         try {
             $null = New-Item -ItemType Directory -Force (Split-Path $half) -ErrorAction Stop
             Set-Content -LiteralPath $half $it.version -ErrorAction Stop
@@ -115,6 +126,7 @@ update.cmd does, it brings that copy up to date. Your settings, sign-ins and his
                     catch { if ($wait) { Start-Sleep $wait } else { Write-Host "    $f" -ForegroundColor DarkGray; throw } }
                 }
             }
+            $it.files = @(foreach ($f in Get-Names $from) { "$(Get-Sum (Join-Path $from $f)) $f" })
             $done = $true
         }
         finally {                           # also after Ctrl+C
@@ -184,6 +196,7 @@ update.cmd does, it brings that copy up to date. Your settings, sign-ins and his
     try { [Net.WebRequest]::DefaultWebProxy.Credentials = [Net.CredentialCache]::DefaultNetworkCredentials } catch {}        # a company's proxy often wants the Windows sign-in
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     $mark = Join-Path $to '.venv\ready'         # which version was set up here to the end. Gone while anything is being changed
+    $files = Join-Path $to '.venv\files'        # that version again, and the checksum of each of its files. A number alone does not say that all of them arrived
     $kept = -not $new -and (Test-Path -LiteralPath (Join-Path $to 'data\setup.toml'))
     if ($kept -and -not $want -and -not (Test-Path -LiteralPath (Join-Path $to '.update\half')) -and "$(Get-Content -LiteralPath $mark -ErrorAction SilentlyContinue)" -eq (Get-Version $to) -and (Test-Path -LiteralPath $mark) -and
         -not (Test-Path -LiteralPath (Join-Path $to '.venv\unfinished')) -and -not (Test-Path -LiteralPath (Join-Path $to '.git'))) {
@@ -192,7 +205,18 @@ update.cmd does, it brings that copy up to date. Your settings, sign-ins and his
             $null = New-Item -ItemType Directory $look
             $it, $now = (Get-Release $look), (Get-Version $to)
             if (Test-Recovery $update) { return Stop-Here $recover }
-            if ($it.version -ne 'main' -and [version]$now -ge [version]$it.version) {
+            $newest = $it.version -ne 'main' -and [version]$now -ge [version]$it.version
+            $odd = @()
+            if ($newest -and [version]$now -eq [version]$it.version) { $odd = Get-Odd }          # one that is newer than the newest release cannot be fetched again
+            if ($newest -and $null -eq $odd) { Say "This says it is TerpPilot $now, but not whether all of its files arrived. Getting them once more, to be sure" }
+            elseif ($odd.Count) {
+                Say "This is TerpPilot $now, but not all of its files are as they were released. These are put back:"
+                $odd | Select-Object -First 5 | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
+                if ($odd.Count -gt 5) { Write-Host "    and $($odd.Count - 5) more" -ForegroundColor DarkGray }
+                # they may be his own changes. A script is not asked: it runs this to have it whole
+                if (-not $alone -and (Read-Host '  Changes you made in them yourself are lost. Go on? [Y/n]') -match '^\s*n') { Write-Host '  Nothing was changed.'; $global:LASTEXITCODE = 0; return }
+            }
+            elseif ($newest) {
                 Say "This is TerpPilot $now, the newest there is, and it is set up. Nothing had to be done."
                 Write-Host "    Something does not work? install.cmd -Keep in $to puts back what is missing." -ForegroundColor DarkGray; Write-Host ''
                 if (-not (Get-Open)) { Ask-Start }
@@ -209,6 +233,9 @@ update.cmd does, it brings that copy up to date. Your settings, sign-ins and his
     $torn = Test-Path -LiteralPath (Join-Path $update 'half')          # this was putting the files in place, and that was cut off: some are of one version, some of another, until all of them are here
 
     $had = if (-not $new) { Get-Version $to }
+    # up to 0.4.22 an update that could not write one file left those before it new. VERSION came last and still names the old one, CHANGELOG.md came early
+    $says = if ($had -and -not (Test-Path -LiteralPath (Join-Path $to '.git'))) { Get-Content -LiteralPath (Join-Path $to 'CHANGELOG.md') -ErrorAction SilentlyContinue | Where-Object { $_ -match '^## \d+(\.\d+)+\s*$' } | Select-Object -First 1 }
+    if ($says -and [version]$had -lt [version]$says.Substring(3).Trim()) { $torn = $true }
     $temp = Join-Path ([IO.Path]::GetTempPath()) ('terppilot-' + [Guid]::NewGuid().ToString('N'))
     $null = New-Item -ItemType Directory $temp
     try {
@@ -259,7 +286,10 @@ update.cmd does, it brings that copy up to date. Your settings, sign-ins and his
     powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $to 'src\install.ps1') @choice
     $code = $LASTEXITCODE; $env:PSModulePath = $was; $env:TERPPILOT_STARTS = $null
     $now = Get-Version $to
-    if ($code -eq 0 -and $it.version -ne 'main' -and -not (Test-Path -LiteralPath (Join-Path $to '.venv\old window'))) { Set-Content -LiteralPath $mark $now -ErrorAction SilentlyContinue }
+    if ($code -eq 0 -and $it.version -ne 'main' -and -not (Test-Path -LiteralPath (Join-Path $to '.venv\old window'))) {
+        if ($it.files) { try { [IO.File]::WriteAllLines($files, [string[]](@($now) + $it.files)) } catch { } }
+        Set-Content -LiteralPath $mark $now -ErrorAction SilentlyContinue
+    }
     if ($it.version -eq 'main') { $now = "$now and later changes".Trim() }
     if ($new) {             # setup has just said how it starts and what to press, and that stays the last thing he is told to do
         if ($code -eq 0) { Write-Host "    For later: TerpPilot $now is in $to. In there, install.cmd repairs or changes it, and remove.cmd takes it away." -ForegroundColor DarkGray }
