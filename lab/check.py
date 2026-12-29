@@ -317,6 +317,7 @@ TESTS.append("addon_share_test.py")
 TESTS.append("addon_words_test.py"); STRICT.add("addon_words")          # those without Python
 TESTS.append("lesson_test.py"); STRICT.add("lesson")          # its page, desk and whole parts need Chrome and a hidden desktop
 TESTS.append("icsdeep_test.py")
+TESTS.append("ours_test.py"); STRICT.add("ours")
 
 
 # ---- what is found by reading ----------------------------------------------------

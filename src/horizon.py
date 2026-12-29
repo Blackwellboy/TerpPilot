@@ -3107,7 +3107,7 @@ class EditTarget(NamedTuple):
             return True
         if typed or text[0].isspace() or text[0] in ",.;:!?":
             return False
-        gaps = (" ", "\n", "\r\n") if self.control[0] == "row" else (" ",)
+        gaps = (" ", "\r\n", "\n", "\r")          # what stands on lines goes on with a line of its own, see joint in pilot.py
         for gap in gaps:
             if prefix.endswith(gap):
                 old = prefix[:-len(gap)]
@@ -3537,8 +3537,8 @@ class Progress:
                 if len(current) < length or hash(current[-length:]) != digest:
                     return False
                 current = current[:-length]
-                if separator == "\n" and current.endswith("\r\n"):
-                    current = current[:-2]
+                if separator and hash(current) != field.old and (line := re.search(r"(?:\r\n|\n|\r)\Z", current)):       # a line of its own, see joint in pilot.py
+                    current = current[:line.start()]
                 elif separator and current.endswith(separator):
                     current = current[:-len(separator)]
             if hash(current) != field.old:

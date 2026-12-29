@@ -410,6 +410,16 @@ CHANCE = 300         # seconds until that chance
 PACKED = json.JSONEncoder(ensure_ascii=False, separators=(",", ":")).encode          # json.dumps makes a new one of these for every row
 
 
+WRITTEN = {"Edit", "Document"}           # what he writes in
+SHOWN = 12000                           # characters of his texts that the brain is shown, in all fields together
+
+
+def room(rows):
+    """How much of each field's text is shown."""
+    long = sum(r["role"] in WRITTEN and not r.get("is_password") and len(str(r.get("value") or "")) > 300 for r in rows.values())
+    return max(300, SHOWN // max(1, long))
+
+
 class Window(Fresh):
     """What the driver sees in one window, as rows the brain can address."""
     kept, most = "title rows tree options labels text snapshot blind canvas app term cut read_out".split(), 250       # most: so many controls are always given, further on only what is in view
@@ -458,6 +468,9 @@ class Window(Fresh):
         self.snapshot, self.tree, all_ = d["snapshot_id"], d.get("tree_markdown", ""), d.get("elements", [])
         self.rows, *cut = knobs.kept_rows([e if e.get("role") else dict(e, role="Custom") for e in all_], self.most)          # one that does not say what it is must not cost the whole window
         self.rows, self.cut = {i: dict(e, value="") if e.get("is_password") else e for i, e in self.rows.items()}, (*cut, len(all_) >= ALL)
+        for e in self.rows.values():
+            if e["role"] == "Document" and str(e.get("value") or "")[-1:] == "\r":
+                e["value"] = e["value"][:-1]        # a rich text box always ends with one that is not in the text. Written back, it is an empty line more each time
         self.read_out, self.title = d.get("elements_complete") is not False and not self.cut[2], d.get("window_title", "")
         self.app = d.get("app_name", "")
         self.home = native.home(self.at["window_id"])
@@ -581,7 +594,7 @@ class Window(Fresh):
 
     def describe(self):
         """Every word less is read sooner: a model at home takes most of a second for a window of 1000 words."""
-        lines, far, fields, trees, (skip, first, more, spans) = [], [], set(), False, knobs.crowd(self)
+        lines, far, fields, trees, (skip, first, more, spans), most = [], [], set(), False, knobs.crowd(self), room(self.rows)
         told = {i: e for i, e in sorted(self.rows.items(), key=lambda x: x[0] not in first) if not (e.get("is_password") or i in skip or self.spare(e) or e["role"] == "Icon" and not (self.sees or self.guessed(e)))}
         apart = alike.context(getattr(self, "tree", ""), self.rows, told, order=not first, whole=self.read_out)         # which "Edit" is that? Said only where there are several
         for i, e in told.items():
@@ -591,7 +604,9 @@ class Window(Fresh):
             row.update(apart.get(i, {}))
             for k in ("value", "range", "open", "selected"):
                 if e.get(k) not in (None, ""):
-                    row[k] = e[k][:300] if isinstance(e[k], str) else e[k]
+                    row[k] = e[k][:most if e["role"] in WRITTEN else 300] if isinstance(e[k], str) else e[k]
+            if e["role"] in WRITTEN and len(str(e.get("value") or "")) > most:
+                row["cut"] = f"only the first {most} of {len(str(e['value']))} characters are shown"
             if small.lit(e) is None:
                 row["selected"] = "mixed"
             if e["role"] == "Icon" and not self.sees:
@@ -1602,6 +1617,15 @@ def above(then, now, id, meant):
     return all((was := key(r)) == (new := key(now.get(i))) or was == meant and new and new[0] == was[0] and then.keys() == now.keys() for i, r in then.items() if i <= id + 1)
 
 
+def joint(row, had, text):
+    """What goes between a text and what is written behind it: a line of its own where there are lines, else a space."""
+    if not had or had[-1].isspace() or text[:1].isspace() or text[:1] in tuple(",.;:!?"):
+        return ""
+    if row["role"] != "Document" and not re.search(r"[\r\n]", had + text):
+        return " "
+    return "\r\n" if "\r\n" in had or not re.search(r"[\r\n]", had) else "\r" if "\r" in had else "\n"
+
+
 def looks(row):
     return row and (row.get("label"), row.get("value"), row.get("selected"), row.get("enabled"), row.get("look"))
 
@@ -2522,6 +2546,8 @@ class TerpPilot:
             if page:
                 return window.read().signature(step), has() and window.look().painted and window.sight.around(window)
             return (window.look if has() else window.read)().describe(), window.text, [(r.get("selected"), r.get("enabled")) for r in window.rows.values()]       # the last: of a very full window not every line is described
+        if do == "set" and row and not flow:
+            self.whole(step, row, window)
         what = None if flow else self.risk(step, window) or self.struck(step, window) or step.get("careful")     # careful: an add-on knows that this one needs a yes
         if menu_offer and setting == "activate":
             action = f'Activate "{step["path"][0]}" once in "{row["label"]}"? It is already selected. This may run its command without clearing the selection.'
@@ -2807,8 +2833,8 @@ class TerpPilot:
                 confirm_window(changed=pressed is None)     # a dialog can arrive during the button label read
                 r = self.hands.call("click", **window.at, element_token=f"{window.snapshot}:{step['id']}")
         elif do == "set":
-            had = str(row.get("value") or "") if step.get("add") else ""
-            text = horizon.append_text(had, str(step["value"]))
+            had = self.really(row, window) if step.get("add") else ""
+            text = had + joint(row, had, str(step["value"])) + str(step["value"])
             r = self.knob(knobs.put, window, row, text)
             if r["ok"] and not r["back"]:
                 r = self.put(step, window, text)
@@ -3202,19 +3228,39 @@ class TerpPilot:
             return False
         if step["do"] == "type" and (not page or window.blind) and not takes_lines(window):
             return False                            # there a new line can send it, so all of the text has to be known first
+        if step["do"] == "set" and not step.get("add") and len(str(window.value_of(box) if page else box.get("value") or "")) > room(window.rows):
+            return False                            # it takes the place of more than the brain has seen, so whole() has to look at all of it first
         if step.get("late") and (window.value_of(box) if page else box.get("value")):
             return False
         return not (runs(window, box) or effects.sheet(window) or deaf.way(window.at["window_id"], "keys") == "front")         # in a sheet it can be a formula, and that is judged as a whole
 
+    def whole(self, step, row, window):
+        """The brain saw only the beginning of a long text. What it makes of that must not take the place of all of it, unless these are his own words."""
+        had, new, most = str((window.value_of(row) if hasattr(window, "tap") else row.get("value")) or ""), str(step.get("value")), room(window.rows)
+        if row["role"] in WRITTEN and not step.get("add") and new.strip() and len(had) > most and not self.past.busy and words.strange(new, self.spoken)[0]:
+            raise Stop(f"nothing was written: that field holds {len(had)} characters and only the first {most} are shown, so set would throw the rest away. "
+                       "To write after it use add. If the text itself has to change, end with fail and say that it is too long for that")
+
+    @staticmethod
+    def really(row, window):
+        """What a field of a normal window holds, before something is written behind it. One that seems to be empty may only be one that could not be read."""
+        had = str(row.get("value") or "")
+        if had or row["role"] not in WRITTEN:
+            return had
+        import page
+        if (had := page.text_in(window.at["window_id"], row)) is None:
+            raise Stop("nothing was written: what is in that field cannot be read, so adding to it could throw away what is there. End with fail and say that")
+        return had[:-1] if row["role"] == "Document" and had[-1:] == "\r" else had
+
     def pour(self, step, window, flow):
         """Into a normal window: a field gets the text so far a few times a second, a cursor only what is new."""
         start, new, all_, last, r = time.perf_counter(), "", "", 0.0, None           # all_: what was looked at, flow.text may be further already
-        had = str((window.rows.get(step.get("id")) or {}).get("value") or "") if step.get("add") else ""
+        had = self.really(window.rows.get(step.get("id")) or dict(role=""), window) if step.get("add") else ""
         home = step["do"] == "type" and chords.focus(window.at["window_id"])
 
         def write():
             if step["do"] == "set":
-                return self.put(step, window, horizon.append_text(had, all_))
+                return self.put(step, window, had + (joint(window.rows[step["id"]], had, all_) if step.get("add") else "") + all_)
             if home and chords.focus(window.at["window_id"]) not in (None, home):        # letters go where the cursor is, and he may have clicked into the search box
                 return dict(ok=False, ms=0, text="the cursor went to another box while I was typing, so I stopped. Look how far the text came")
             return self.send(window, "type_text", **window.at, text=new)
