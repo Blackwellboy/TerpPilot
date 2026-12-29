@@ -119,7 +119,7 @@ internal object ReflexTimes {
     }
 
     private val dash = Regex("""(?<=[\da-z])-(?=(?:hour|minute|min|second|sec)s?\b)""")
-    private val compact = Regex("""(?<=\d)(?:h(?:rs?)?|m(?:ins?)?|s(?:ecs?)?)(?=$| |,|\d)""")
+    private val compact = Regex("""(?<=\d|\d )(?:h(?:rs?)?|m(?:ins?)?|s(?:ecs?)?)(?=$| |,|\d)""")
     private val unit = Regex(""" (hours?|hrs?|minutes?|mins?|seconds?|secs?)( and a half(?! (?:minutes?|mins?)\b))?(?=$|,? )""")
     private val decimal = Regex("""(?:\d{1,5}(?:\.\d{1,3})?|\.\d{1,3})""")
     private val join = Regex("^,? (?:and )?")
