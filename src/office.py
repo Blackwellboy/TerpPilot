@@ -40,7 +40,7 @@ COLOURS = dict(red=0xC00000, green=0x2E7D32, blue=0x1F5FBF, yellow=0xFFF2A8, ora
 SUMS = dict(sum="SUM", total="SUM", average="AVERAGE", count="COUNT", max="MAX", min="MIN")
 ERRORS = {-2146826288: "#NULL!", -2146826281: "#DIV/0!", -2146826273: "#VALUE!", -2146826265: "#REF!", -2146826259: "#NAME?", -2146826252: "#NUM!", -2146826246: "#N/A", -2146826243: "#SPILL!", -2146826238: "#CALC!"}
 BLANK = re.compile(r"'?\s*|=\s*\"\s*\"\s*")       # a cell with this in it is as good as empty
-ADDED = re.compile(r"(?i)^(?:grand |sub)?(?:total|sum|average|gesamt|summe)\b")
+ADDED = re.compile(r"(?i)^(?:(?:grand |sub)?(?:total|sum|average|gesamt|summe)\b|\s*(?:grand |sub)?totals?\s*:?\s*$)")
 COLUMN_TOTAL = re.compile(r"(?i)=\s*(?:(?:SUM|AVERAGE|COUNT|MAX|MIN)\s*\(|SUBTOTAL\s*\(\s*\d+\s*[,;])\s*([^)]+)\)\s*")
 TOTAL_PARTS = re.compile(r'''(?ix)"(?:[^"]|"")*" | (?P<total>\b(?:(?:SUM|AVERAGE|COUNT)(?:IFS?)?|(?:MAX|MIN)(?:IFS)?|SUBTOTAL)\s*\() | [()] |
     (?<![\w.!]) (?:(?P<sheet>'(?:[^']|'')+'|[\w.]+)!)?

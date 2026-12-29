@@ -331,6 +331,11 @@ def times():
 
 def sort_dates():
     """Dates in two orders or numbers kept as text must not be silently mis-sorted."""
+    for label in ("  Total", "Totals", "Grand Total"):
+        x = Excel([["Team", "Points"], ["Blue", 3], ["Red", 8], ["Green", 5], [label, 16]])
+        got = x.do(sort="Points", down=True)
+        check(f"keep {label!r} below a descending sort", [x.sheet.raw[i, 1] for i in range(2, 6)] == ["Red", "Green", "Blue", label], got)
+        x.close()
     for label, value, cases in (
             ("Date", dt.datetime(2026, 3, 4), ["March 3", "3 Mar 2026", "2026-01-01T09:30:00Z"]),
             ("Price", 10, ["1e3", "-2.5E-4", "1/2", "5+", "<5"])):
