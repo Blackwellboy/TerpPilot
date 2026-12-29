@@ -262,6 +262,14 @@ class ReflexQuickTest {
         assertNull(ReflexDates.read("what day is may the very first", today))
     }
 
+    @Test fun holidaysBeforeTheCalendarCutoff() {
+        val today = LocalDate.of(2026, 12, 31)
+        for (s in listOf("what day is new year's day 1582", "what day is easter 1500", "days until christmas 0000")) {
+            assertNull(s, ReflexDates.read(s, today))
+        }
+        assertEquals("Saturday, 1 January 1583", ReflexDates.read("what day is new year's day 1583", today))
+    }
+
     @Test fun isoCalendarQuestions() {
         val today = LocalDate.of(2025, 12, 31)
         for (s in listOf("what day is 2028-02-29", "what weekday is 2028-02-29", "what day does 2028-02-29 fall on")) {
