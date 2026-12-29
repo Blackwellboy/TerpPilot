@@ -147,6 +147,10 @@ w("resume the version 2 3 timer"); ok("both are running after resume", len(w.tim
 
 # ---- one timer, and Windows' list with it -------------------------------------------
 w = World("one"); w.timers.add(600, "pasta"); until(lambda: w.box.rows); before = w.names()
+for text in ("cancel the 10 minute timer for rice", "cancel the pasta timer for soup", "cancel the pasta timer for 20 minutes", "stop the pasta timer about rice"):
+    step = w.step(text)
+    ok("keep both descriptions: " + text, step is None and w.names() == before, step)
+ok("a single timer name still works", (w.step("cancel the pasta timer") or {}).get("cancel"))
 ok("he may still say 'to the clip' after a bare time", w.step("add five seconds").get("more") and not w.step("add five seconds to the clip"))
 w.timers.mentioned = {i: time.monotonic() - 1 for i in before}
 ok("a timer not mentioned lately leaves a bare edit alone", not w.step("cut 10 seconds off") and not w.step("add five seconds"))
