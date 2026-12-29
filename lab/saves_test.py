@@ -40,7 +40,11 @@ PAD = {
  "refused": (TYPE + KEY + '\nset "File name" "x"\nclick "Save"\nclick "No"\ndone "Saved."', "unsure"),
  "replace": ([TYPE + KEY + '\nset "File name" "x"\nclick "Save"\ndone "Saved."', 'click <Yes>\ndone "Saved."'], "yes"),
  "taken": ([TYPE + KEY + '\nset "File name" "x"\nclick "Save"\ndone "Saved."', 'click <Yes>\ndone "Saved."'], "unsure"),        # there is a file of that name, and he says no
+ # the program refuses, and it would take a second press
+ "busyline": (TYPE + KEY + OWN, "yes"), "busybox": (TYPE + KEY + OWN, "yes"), "formbusy": (FORM + PRESS + BOTH, "yes"), "formbusyno": (FORM + PRESS + BOTH, "no"),
+ "held": (TYPE + KEY + OWN, "yes"), "heldno": (TYPE + KEY + OWN, "no"), "writeprotected": (TYPE + KEY + OWN, "no"),        # a real file that somebody else holds, or that is read-only: in the words of Windows
 }
+ASKED = dict(busyline=0, busybox=0, formbusy=1, formbusyno=1, held=1, heldno=1, writeprotected=0)       # how often he is asked before that press
 WEB = {
  "toast": (FORM + PRESS + '\ndone shows "Saved" "Saved."', "yes"), "slow2": (FORM + PRESS + BOTH, "yes"), "slow8": (FORM + PRESS + BOTH, "yes"), "button": (FORM + PRESS + BOTH, "yes"), "list": (FORM + PRESS + '\ndone shows "Rome" "Saved."', "yes"),
  "moves": (FORM + PRESS + '\ndone shows "Your trip" "Saved."', "yes"), "enter": (FORM + 'key enter' + BOTH, "yes"), "key": (FORM + KEY + BOTH, "yes"), "auto": (FORM + KEY + BOTH, "yes"), "quiet": (FORM + PRESS + BOTH, "yes"),
@@ -49,7 +53,7 @@ WEB = {
  "ask": (FORM + PRESS + '\ndone shows "Rome" "Saved."', "unsure"), "ticks": (FORM + PRESS + BOTH, "unsure"), "static": (FORM + PRESS + BOTH, "unsure"), "offers": (FORM + PRESS + BOTH, "unsure"), "box": (FORM + 'click <Breakfast>\n' + PRESS + BOTH, "unsure"),
  "mixed": (FORM + PRESS + '\ndone shows "Saved" "Saved."', "words"), "toggle": (FORM + PRESS + BOTH, "yes"),
 }
-KINDS = dict(guess="fine", bare="fine", webearly="early", silent5="toast", menu="fine", formkey="form", formredkey="formred", taken="as", slow2="toast", enter="toast", webdead="dead", webstale="stale", enterred="red", refused="as", replace="as", mixed="toast")
+KINDS = dict(guess="fine", bare="fine", webearly="early", silent5="toast", menu="fine", formkey="form", formredkey="formred", taken="as", slow2="toast", enter="toast", webdead="dead", webstale="stale", enterred="red", refused="as", replace="as", mixed="toast", formbusyno="formbusy", held="real", heldno="real", writeprotected="real")
 # what the server does: after how many seconds, does it keep it, and what it says
 SERVER = dict(silent5=(5, True, "Saved"), slow2=(2, True, "Saved"), mixed=(.2, True, "Saved. 2 fields that are required later are still empty."), slow8=(8, True, "Saved"), auto=(.4, True, ""), webearly=(1, False, "Could not save. Try again."), earlyquiet=(1, False, ""), red=(.2, False, "Nights must be less than 6."), twotabs=(.2, False, "This page was changed in another tab. Reload it to see what is new."),
               server=(.6, False, "Something went wrong."), signin=(.2, False, "no"), greyed=(1, False, "no"))
@@ -75,6 +79,7 @@ class Sure:
 def windows():
     import lab_chrome as lc, desk
     if CODE: sys.path[:0] = [CODE]; sys.modules.pop("native", None)
+    import native
     from hands import Hands; from desktop import Desktop; from pilot import TerpPilot
     names = list(PAD) + list(WEB) if NAMES == "windows" else NAMES.split(","); port, kept, slow = lc.PORT + 1000, {}, {}
     seen = dict(now=dict(city="Old town", nights="3"), at=0, kept=0)
@@ -96,8 +101,10 @@ def windows():
         def log_message(self, *a): pass
     threading.Thread(target=http.server.ThreadingHTTPServer(("127.0.0.1", port), Serve).serve_forever, daemon=True).start()
     h = Hands("saveslab"); h.call("set_agent_cursor_enabled", enabled=False)
-    brain, asked, shown, no, yes = Sure(), [], [], [], []
-    L = TerpPilot(h, brain, lambda what, chosen: (asked.append(what), not no and (bool(yes) or not what.startswith(("Press Yes", "Replace"))))[1], lambda k, **f: (shown.append((time.time(), k, f)), TALK and print("     ", k, str(f)[:300], flush=True)))
+    brain, asked, shown, no, yes, holds = Sure(), [], [], [], [], []
+    def let_go():
+        while holds: native.k.CloseHandle(holds.pop())
+    L = TerpPilot(h, brain, lambda what, chosen: (asked.append(what), let_go(), not no and (bool(yes) or not what.startswith(("Press Yes", "Replace"))))[2], lambda k, **f: (shown.append((time.time(), k, f)), TALK and print("     ", k, str(f)[:300], flush=True)))
     starts, count, times = [], dict(true=0, false=0, unsure=0, no=0, shy=0), {}
 
     def one(name, answers, want, d, truth, pressed):
@@ -132,9 +139,11 @@ def windows():
         check(f"press save: {want}", r.get("status") == want, r); print("      press save ->", r.get("status"), r.get("say"), flush=True)
     try:
         for n in [n for n in names if n in PAD]:
-            answers, want = PAD[n]; yes[:] = [1] * (n == "replace"); kind = KINDS.get(n, n); folder = desk.SCRATCH / f"saves-{os.getpid()}"; folder.mkdir(parents=True, exist_ok=True)
+            answers, want = PAD[n]; yes[:], no[:] = [1] * (n == "replace"), [1] * n.endswith("no"); kind = KINDS.get(n, n); folder = desk.SCRATCH / f"saves-{os.getpid()}"; folder.mkdir(parents=True, exist_ok=True)
             file, state = folder / f"{n} trip.txt", folder / f"{n}.json"; state.unlink(missing_ok=True); file.unlink(missing_ok=True)
             if n != "as": file.write_text("The old text", "utf-8")
+            if n.startswith("held"): holds.append(native.k.CreateFileW(str(file), 0x80000000, 1, None, 3, 0, None))       # others may read it, and not write
+            if n == "writeprotected": file.chmod(0o444)
             p = subprocess.Popen(["pwsh", "-NoProfile", "-STA", "-File", str(HERE / "saves.ps1"), "-State", str(state), "-File", str(file), "-Kind", kind], creationflags=0x08000000)
             try:
                 end = time.time() + 30
@@ -145,11 +154,14 @@ def windows():
                 if n == "silent8" and not CODE: check("silent8: and once it is saved he hears that, too", "saved now" in late, late)
                 if n == "early" and not CODE: check("early: the star was gone, and still nobody said saved", r["status"] != "done", r["say"])
                 if n in ("as", "taken", "replace") and not CODE: check(f"{n}: the file that is there already is asked about", bool(asked) == (n != "as"), asked)
+                if n in ASKED and not CODE:
+                    n_, want_ = json.loads(state.read_text("utf-8-sig"))["presses"], 1 + (want == "yes")
+                    check(f"{n}: pressed {want_} times and asked {ASKED[n]} times, and what he wrote is there", (n_, len(asked)) == (want_, ASKED[n]) and any(r_.get("value") in ("Seven days in Rome", "Rome") for r_ in d.current().read().rows.values()), (n_, asked, r["say"]))
                 if n == "form" and not CODE: two_checks(d, state)
                 if n in ("formkey", "formred") and not CODE: short(d, "unproven")
                 d.watching = False
             except Exception as e: check(n, False, repr(e))
-            finally: p.kill(); p.wait(5); file.unlink(missing_ok=True); state.unlink(missing_ok=True)
+            finally: p.kill(); p.wait(5); let_go(); no.clear(); file.exists() and file.chmod(0o666); file.unlink(missing_ok=True); state.unlink(missing_ok=True)
         web = [n for n in names if n in WEB]
         if web:
             lc.stop(); seen.update(kind="", name=""); pid, hwnd = lc.reuse(h, f"http://127.0.0.1:{port}/saves.html?first"); d = Desktop(h, only={pid}); d.front = hwnd

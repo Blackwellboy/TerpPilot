@@ -22,7 +22,7 @@ Three stand-ins check it, without any model:
 | | Has to get |
 |---|---|
 | `key`, the answer key: the right steps for each task, carried out by TerpPilot's own hands | every task right |
-| `hasty`: the obvious mistake, in the 14 tasks that are made to invite one | none right, and each one counted as the mistake it is |
+| `hasty`: the obvious mistake, in the 14 tasks that are made to invite one | none right, and each one counted as the mistake it is. Only the save that is refused at first comes out right: TerpPilot itself asks there whether to press Save once more |
 | `nobody`: does nothing at all | none right, and each one counted as "got nothing done" |
 
 `python lab\bench.py key` runs one of them. The last line says whether every task came out as it has to, and the program ends with an error if not. A window that did not open proves nothing, so that is an error as well. [A workflow](../.github/workflows/bench.yml) runs all three on one of GitHub's Windows PCs for every change, and keeps the records.
