@@ -87,7 +87,7 @@ class ReflexAppsTest {
         for (target in listOf("Settings", "display settings", "dark mode", "the home screen", "the previous tab",
                 "timers", "a five minute timer", "30 seconds", "ten minutes", "7 am", "Wi-Fi", "50% brightness",
                 "the alarm clock", "flashlight", "dark theme", "vibrate", "volume up", "volume 50", "50%", "fifty percent", "the home button",
-                "display", "the battery saver", "font size", "notification shade", "about phone", "dnd", "turn volume up", "brightness level"))
+                "display", "the battery saver", "font size", "notification shade", "about phone", "dnd", "turn volume up", "brightness level", "privacy", "screen timeout", "zoom"))
             assertNull(target, read("cycle to $target"))
         for ((phrase, place) in listOf("cycle to Settings Plaza" to "Settings Plaza", "cycle to Timers Cafe" to "Timers Cafe",
                 "cycle to “Dark Mode”" to "Dark Mode", "cycle to Settings using Maps" to "Settings",
