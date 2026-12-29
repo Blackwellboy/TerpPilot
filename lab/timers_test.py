@@ -175,6 +175,19 @@ time.sleep(2.5); w = World("restart", box); time.sleep(.3); ok("opened after its
 w("carry on with the timer"); ok("and goes on from where it was: it rings, once", until(lambda: w.rang) and w.rang == ["eggs"] and not time.sleep(.2) and len(w.rang) == 1 and w.on_disk() == [], w.rang); w.timers.add(600, "tea"); w("pause the timer"); w.close()
 (HOME / "bad.json").write_text('[{"at": 1, "what": "x", "left": -5}]', "utf-8"); w = World("bad"); ok("a spoiled line does not ring and is kept aside", not w.timers.all and (HOME / "bad.unreadable.json").exists() and not w.rang, (w.timers.all, w.rang)); w.close()
 
+# The panel uses a timer's moment as its name, even while the timer is paused.
+same_file = HOME / "same-moment.json"
+same = pc.Timers(same_file, lambda *args: None, waits=True)
+first = same.add(600, "pasta")
+held = same.swap(first, dict(first, left=500))
+other = same.again(dict(first, what="rice"))
+ok("the new timer leaves the paused one its name", same.name(held) != same.name(other) and same.paused == [held] and same.list == [other], same.all)
+same.close()
+same_file.write_text(json.dumps([dict(first, what="rice"), held]), encoding="utf-8")
+same = pc.Timers(same_file, lambda *args: None, waits=True)
+ok("separate names after restart too", len({same.name(t) for t in same.all}) == 2 and same.paused == [held] and same.list[0]["what"] == "rice", same.all)
+same.close()
+
 # A persisted cancellation has to reach disk before the caller announces success.
 from unittest.mock import patch
 timer_file = HOME / "cancel-held.json"
