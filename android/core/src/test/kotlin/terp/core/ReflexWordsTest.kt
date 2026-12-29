@@ -72,6 +72,17 @@ class ReflexWordsTest {
         println("${meanings.size} distinct fixed commands")
     }
 
+
+    @Test fun `Dutch hour word before a time of day`() {
+        fun alarm(time: String) = step("alarm", "time" to time, "for" to "")
+        for (s in listOf("Zet de wekker om zeven uur ’s ochtends", "Zet de wekker om zeven 's ochtends",
+                "Zet de wekker om zeven uur in de ochtend")) {
+            assertEquals(s, alarm("07:00"), Reflexes.read(s, null, apps))
+        }
+        assertEquals(alarm("15:00"), Reflexes.read("Zet de wekker op drie uur 's middags", null, apps))
+        assertEquals(null, Reflexes.read("Zet de wekker om twaalf uur in de middag", null, apps))
+        assertEquals(null, Reflexes.read("Zet de wekker om zeven uur in de ochtend en open Maps", null, apps))
+    }
     @Test fun `a spoken hour needs an unambiguous period`() {
         val early = step("alarm", "time" to "07:00", "for" to "")
         val late = step("alarm", "time" to "19:00", "for" to "")

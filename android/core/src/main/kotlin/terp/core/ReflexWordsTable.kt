@@ -30,8 +30,8 @@ internal val phoneWords = listOf(
         hours = "uur",
         half = "(?:zet een )?timer (?:op|voor) een half uur",
         alarm = "(?:(?:(?:zet|stel) (?:de|een|mijn) )?(?:wekker|alarm) (?:in )?(?:op|om|voor)|wek (?:me|mij) om) {time}(?: uur)?",
-        morning = " (?:'s ochtends|'s morgens|in de ochtend)$",
-        afternoon = " (?:'s middags|in de middag)$",
+        morning = "(?: uur)? (?:'s ochtends|'s morgens|in de ochtend)$",
+        afternoon = "(?: uur)? (?:'s middags|in de middag)$",
         open = "(?:open|start) maar {x}|(?:open|start) {x} (?:even|maar)|(?:doe|maak) {x} open",
     ),
     ReflexWords(
