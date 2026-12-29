@@ -26,8 +26,10 @@ object ReflexApps {
     private val cycleControl = pattern(
         """(?:.+ )?(?:settings?|timers?|alarms?|alarm ?clocks?|stop ?watch|modes?|themes?|tabs?|apps?|brightness|volume|""" +
             """flash ?light|torch|ringers?|hotspot|wallpaper|notifications?|keyboard|auto[- ]?rotate|(?:home|back|power) button)|""" +
-            """(?:the |my )?(?:silent|vibrate|mute|unmute|louder|quieter|ring|lock|unlock|rotation|location|gps|language|airplane)|""" +
-            """(?:volume|brightness) (?:up|down|(?:to )?\d+(?: ?%| per ?cent)?)|(?:\d+ ?%|.+ per ?cent)|""" +
+            """(?:the |my )?(?:silent|vibrate|mute|unmute|louder|quieter|ring|lock|unlock|rotation|location|gps|languages?|airplane|""" +
+            """display|sound|storage|network|internet|mobile data|battery (?:saver|percentage)|font size|text size|ringtones?|camera|nfc|dnd|""" +
+            """notification shade|control cent(?:er|re)|(?:volume|brightness) level)|about (?:this |my |the )?phone|""" +
+            """(?:turn )?(?:volume|brightness) (?:up|down|(?:to )?\d+(?: ?%| per ?cent)?)|(?:\d+ ?%|.+ per ?cent)|""" +
             """(?:the )?(?:(?:home|settings|lock) screen|(?:last|previous|next) (?:track|song|window|option)|wi[ -]?fi|bluetooth)"""
     )
     private val inside = pattern("^search inside ")
