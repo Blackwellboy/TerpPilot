@@ -68,6 +68,19 @@ class CountdownTest {
         assertTrue("one of two runs", runs(arrayOf("10:00", "9:58"), arrayOf("10:00", "9:57")))
     }
 
+    @Test fun omittedCountdownUnits() {
+        for ((text, expected) in listOf("2 minutes remaining" to 120, "1 min. remaining" to 60,
+            "1 hour, 20 minutes" to 4800, "1 hour and 5 seconds" to 3605, "٢ minutes remaining" to 120)) {
+            assertEquals(text, setOf(expected), Countdown.times(rows(text)))
+        }
+        assertTrue(runs(arrayOf("3 minutes left"), arrayOf("2 minutes 59 seconds left"), length = 180))
+        assertTrue(runs(arrayOf("1 min. remaining"), arrayOf("59 sec. remaining"), length = 60))
+        assertTrue(runs(arrayOf("2 hours remaining"), arrayOf("1 hour 59 minutes 59 seconds remaining"), length = 7200))
+        assertTrue(runs(arrayOf("2m"), arrayOf("1m 59s"), length = 120))
+        assertFalse(Countdown.near(Countdown.times(rows("5 minutes")), 5))
+        assertTrue(Countdown.near(Countdown.times(rows("5 minutes")), 300))
+    }
+
     @Test fun `another timer, or one that is too fast, is no proof`() {
         assertFalse("it started long before", runs(arrayOf("4:12"), arrayOf("4:11")))
         assertFalse("it is longer", runs(arrayOf("12:12"), arrayOf("12:11")))

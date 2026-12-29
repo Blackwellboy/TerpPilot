@@ -8,6 +8,26 @@ object Countdown {
     private val dial = Regex("""(?<!\p{Nd})\p{Nd}{1,2}(?:[:.：∶]\p{Nd}{2}){1,2}(?!\p{Nd})""")
     private val clock = Regex("""(?<!\p{L})(?:[ap]m|[ap]\.\s?m\.)(?!\p{L})""", RegexOption.IGNORE_CASE)
 
+    // Some clocks omit zero units: "2 minutes", "1 hour and 5 seconds".
+    private val duration = Regex(
+        """(?:(\p{Nd}{1,2})\s*(?:hours?|hrs?\.?|h)(?:,? (?:and )?|(?=\p{Nd})))?""" +
+            """(\p{Nd}{1,2})\s*(hours?|hrs?\.?|h|minutes?|mins?\.?|m|seconds?|secs?\.?|s)(?: remaining| left)?""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun labelled(text: String): Int? {
+        val (hours, value, unit) = duration.matchEntire(text)?.destructured ?: return null
+        val count = value.toIntOrNull() ?: return null
+        val scale = when (unit.first().lowercaseChar()) {
+            'h' -> 3600
+            'm' -> 60
+            else -> 1
+        }
+        if (hours.isEmpty()) return count * scale
+        if (count >= 60 || scale == 3600) return null
+        return (hours.toIntOrNull() ?: return null) * 3600 + count * scale
+    }
+
     /** Every time that is written there, in seconds: "9:57", "9 minutes 57 seconds", or 09 and 57 in boxes of their own. */
     fun times(rows: List<Row>): Set<Int> {
         val found = mutableSetOf<Int>()
@@ -20,7 +40,7 @@ object Countdown {
             for (text in texts) if (text.length <= 90 && !clock.containsMatchIn(text)) {
                 // Clock's own row reads "9:57, 9 minutes 57 seconds remaining".
                 val dials = dial.findAll(text).map { it.value }.toList().ifEmpty { listOf(text) }
-                for (one in dials) numbers(one)?.let(::seconds)?.let(found::add)
+                for (one in dials) (labelled(one) ?: numbers(one)?.let(::seconds))?.let(found::add)
             }
             val single = texts.singleOrNull()?.takeIf { it.length <= 2 && it.all(Char::isDigit) }?.let(::numbers)?.single()
             if (single == null) close() else alone += single
