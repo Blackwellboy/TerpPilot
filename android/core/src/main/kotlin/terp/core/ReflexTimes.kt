@@ -117,7 +117,7 @@ internal object ReflexTimes {
 
     private val dash = Regex("""(?<=[\da-z])-(?=(?:hour|minute|min|second|sec)s?\b)""")
     private val compact = Regex("""(?<=\d)(?:h(?:rs?)?|m(?:ins?)?|s(?:ecs?)?)(?=$| |,|\d)""")
-    private val unit = Regex(""" (hours?|hrs?|minutes?|mins?|seconds?|secs?)( and a half)?(?=$|,? )""")
+    private val unit = Regex(""" (hours?|hrs?|minutes?|mins?|seconds?|secs?)( and a half(?! (?:minutes?|mins?)\b))?(?=$|,? )""")
     private val decimal = Regex("""\d{1,5}(?:\.\d{1,3})?""")
     private val join = Regex("^,? (?:and )?")
 
@@ -150,7 +150,7 @@ internal object ReflexTimes {
             if (whole != value && m.groupValues[2].isNotEmpty()) return null
             val count = when {
                 whole == "a" || whole == "an" -> 1.0
-                whole == "half" && !half -> 0.5
+                (whole == "half" || whole == "a half") && !half -> 0.5
                 whole == "quarter" && !half -> 0.25
                 decimal.matches(whole) -> whole.toDouble()
                 else -> spokenInt(whole)?.toDouble() ?: return null

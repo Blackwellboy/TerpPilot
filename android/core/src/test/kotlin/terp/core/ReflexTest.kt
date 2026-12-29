@@ -109,6 +109,11 @@ class ReflexTest(private val phrase: String, private val expected: Any?) {
             expect(doStep("navigate", "to" to "home", "how" to "bike"), "bike home")
 
             expect(timer(10), "timer 10 seconds", "set a ten second timer", "start a 10-second timer", "timer for ten secs")
+            expect(timer(30), "wake me in a half minute", "timer for a half minute", "set a half-minute timer")
+            expect(timer(3630), "timer for 1 hour and a half minute", "timer for one hour and a half min")
+            expect(timer(5400), "timer for an hour and a half")
+            expect(timer(90), "timer for one and a half minutes")
+            expect(null, "timer for a half minute and a half", "timer for a half minute and call Sam")
             expect(timer(30), "timer for half a minute", "set a 30s timer")
             expect(timer(60), "timer for a minute", "start a one minute timer", "set me a timer for 1 min", "start a minute timer", "timer 60sec")
             expect(timer(90), "timer for a minute and a half", "set a one and a half minute timer", "timer for 1.5 minutes", "timer for a minute and thirty seconds", "timer for 1 min 30 sec")
