@@ -148,6 +148,8 @@ def on_rows():
     for unit in ("$0.12/tab", "$0.30/50g", "$0.40 / 250ml", "$0.30/oz "):
         pair = rows([("T", "$12.50", 0, 0), ("T", unit, 0, 18)])
         check(f"{unit} is a unit price, not what the package costs", sift.prices(pair) == [12.5], sift.prices(pair))
+    storage = rows([("T", "$999/128G", 0, 0), ("T", "$1,099/256G", 300, 0)])
+    check("the storage of a phone is no weight", sift.prices(storage) == [999, 1099], sift.prices(storage))
     was = rows([("T", "£20.50", 0, 0), ("T", "£14.99", 50, 0), ("T", "1.299,99 €", 300, 0), ("T", "from $1,299.99", 600, 0), ("T", "$5 off today", 0, 50)]); PER = rows([(k, x, 300 * n, y) for n, (p, q) in enumerate((("$20.00", "$0.12/oz"), ("€3.19", "€0.32 / each"), ("£5.50", "£11.00/litre"))) for k, x, y in (("T", p, 0), ("T", q, 20))]); check("what an ounce costs is no price of the list", sift.prices(PER) == [20, 3.19, 5.5], sift.prices(PER)); check("of two prices beside each other the lower one counts", sift.prices(was) == [14.99, 1299.99, 1299.99], sift.prices(was))
 
 
