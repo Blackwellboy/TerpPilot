@@ -383,6 +383,27 @@ class ReflexQuickTest {
         }
     }
 
+    @Test fun temperatureConversions() {
+        for ((phrase, expected) in listOf(
+            "37.5 degrees Celsius to Fahrenheit" to "99.5 °F", "98.6 degrees Fahrenheit in Celsius" to "37 °C",
+            "37.5°C to °F" to "99.5 °F", "98.6 °F in °C" to "37 °C", "32.5 °F to °C" to "About 0.278 °C",
+            "minus 17.5 degrees Celsius to Fahrenheit" to "0.5 °F", "what is 37.5 degrees Celsius in Kelvin?" to "310.65 K",
+            "0 °C to K" to "273.15 K", "convert 98.6 °F to Kelvin" to "310.15 K", "100 °F to K" to "About 310.93 K",
+            "0 K to °C" to "-273.15 °C", "0 kelvin to fahrenheit" to "-459.67 °F", "273.15 K to °C" to "0 °C",
+            "300 kelvins to °F" to "80.33 °F", "310.15 K to °F" to "98.6 °F", "-273.15 °C to K" to "0 K", "-459.67 °F to K" to "0 K"
+        )) assertEquals(phrase, Move.Tell(expected), Reflexes.read(phrase, null, emptyList()))
+        for (phrase in listOf(
+            "-1 K to °C", "minus 10 kelvin to celsius", "-273.16 °C to K", "-500 °C to °F", "-459.68 °F to °C",
+            "-5 miles to km", "minus 3.5 kg to lb", "10 degrees m to cm", "10 °cm to m", "5k to miles",
+            "20 dollars to euros", "-20 dollars to euros", "split -10 by 2", "50k to pounds",
+            "180 °C in Fahrenheit for 10 minutes", "10 minutes to seconds", "wake me in -5 minutes",
+            "37.5 degrees to Celsius", "37.5° to °F", "300 K to K"
+        )) {
+            assertNull(phrase, Reflexes.read(phrase, null, emptyList()))
+            assertEquals(phrase, listOf(phrase), Reflexes.split(phrase))
+        }
+    }
+
     @Test fun lookalikes() {
         val phrases = """
             half of my friends are in Tokyo

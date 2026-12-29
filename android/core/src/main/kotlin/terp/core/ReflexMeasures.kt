@@ -24,6 +24,7 @@ internal object ReflexMeasures {
         add("mass", "oz", "28.349523125", "oz|ounce|ounces")
         add("volume", "ml", "1", "ml|milliliters|milliliter|millilitres|millilitre")
         add("volume", "l", "1000", "l|liter|liters|litre|litres")
+        add("temperature", "K", "1", "k|kelvin|kelvins")
         add("temperature", "°C", "1", "c|celsius")
         add("temperature", "°F", "1", "f|fahrenheit")
     }
@@ -67,9 +68,19 @@ internal object ReflexMeasures {
         val source = units[from] ?: return null
         if (source.kind != target.kind || source == target) return null
         if (source.kind != "temperature") return rounded(n * source.scale, d * target.scale, target.symbol)
-        val offset = 32.toBigDecimal() * d
-        return if (source.symbol == "°C") rounded(n * 9.toBigDecimal() + offset * 5.toBigDecimal(), d * 5.toBigDecimal(), target.symbol)
-            else rounded((n - offset) * 5.toBigDecimal(), d * 9.toBigDecimal(), target.symbol)
+        val kelvin = "273.15".toBigDecimal()
+        val (cNum, cDen) = when (source.symbol) {
+            "°C" -> n to d
+            "°F" -> ((n - 32.toBigDecimal() * d) * 5.toBigDecimal()) to (d * 9.toBigDecimal())
+            else -> (n - kelvin * d) to d
+        }
+        val kNum = cNum + kelvin * cDen
+        if (kNum.signum() < 0) return null
+        return when (target.symbol) {
+            "°C" -> rounded(cNum, cDen, target.symbol)
+            "°F" -> rounded(cNum * 9.toBigDecimal() + 32.toBigDecimal() * 5.toBigDecimal() * cDen, cDen * 5.toBigDecimal(), target.symbol)
+            else -> rounded(kNum, cDen, target.symbol)
+        }
     }
 
     private fun rounded(n: BigDecimal, d: BigDecimal, unit: String): Move.Tell? {
