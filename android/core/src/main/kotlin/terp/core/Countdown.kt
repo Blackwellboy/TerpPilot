@@ -5,7 +5,8 @@ import kotlin.math.abs
 /** Whether a timer really counts down, seen on the page of any clock app in any language. */
 object Countdown {
     private val number = Regex("""\p{Nd}+""")
-    private val dial = Regex("""(?<!\p{Nd})\p{Nd}{1,2}(?:[:.：∶]\p{Nd}{2}){1,2}(?!\p{Nd})""")
+    private val longMinutes = Regex("""\p{Nd}{3}[:：∶]\p{Nd}{2}""")
+    private val dial = Regex("""(?<!\p{Nd})(?:(?<![:：∶])${longMinutes.pattern}(?![:：∶])|\p{Nd}{1,2}(?:[:.：∶]\p{Nd}{2}){1,2})(?!\p{Nd})""")
     private val clock = Regex("""\b(?:[ap]m|[ap]\.\s?m\.)""", RegexOption.IGNORE_CASE)
 
     /** Every time that is written there, in seconds: "9:57", "9 minutes 57 seconds", or 09 and 57 in boxes of their own. */
@@ -85,7 +86,7 @@ object Countdown {
     fun others(before: Set<Int>, after: Set<Int>, at: Long, betweenMs: Long): List<Other> = falling(before, after, betweenMs).map { Other(it, at) }
 
     private fun numbers(text: String): List<Int>? = number.findAll(text).map { it.value }.toList()
-        .takeIf { all -> all.size in 1..3 && all.all { it.length <= 2 } }
+        .takeIf { all -> all.size in 1..3 && (all.all { it.length <= 2 } || longMinutes.matches(text)) }
         ?.map { digits -> digits.fold(0) { sum, c -> sum * 10 + Character.digit(c, 10) } }
 
     private fun seconds(parts: List<Int>): Int? =
