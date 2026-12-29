@@ -53,7 +53,14 @@ object Countdown {
         return before.first == after.first && before.second.zip(after.second).all { (a, b) -> abs(a - b) <= ms / 1000 + 2 }
     }
 
-    private val unit = Regex("""\p{Nd}+\s?\p{L}+\s*""")
+    // An amount or an item count may happen to equal the seconds on the dial.
+    // Leave unfamiliar words in the comparison rather than hiding a screen change.
+    private val unit = Regex(
+        """\p{Nd}+\s?(?:hours?|hrs?|h|minutes?|mins?|minuten|seconds?|secs?|s|""" +
+            """heures?|secondes?|stunden?|sekunden?|horas?|minutos?|segundos?|ore|ora|minut[io]|second[io]|""" +
+            """時間|小时|小時|分鐘|分钟|分|秒)(?![\p{L}\p{M}])\s*""",
+        RegexOption.IGNORE_CASE
+    )
 
     /** The words around the times, and the times in seconds. A time that stands there in words too must say the same: "2 minutes 0 seconds" becomes "1 minute 59 seconds". */
     private fun parts(text: String): Pair<String, List<Int>>? {
@@ -61,8 +68,10 @@ object Countdown {
         val times = found.mapNotNull { seconds(it.value.split(':', '：', '∶').map { n -> n.fold(0) { sum, c -> sum * 10 + Character.digit(c, 10) } }) }
         if (times.isEmpty() || times.size < found.size) return null
         val rest = running.replace(text, "0:00")
-        val spoken = unit.replace(running.replace(text, ""), "")
-        val told = numbers(running.replace(text, ""))?.let(::seconds)
+        val detail = running.replace(text, "")
+        val spoken = unit.replace(detail, "")
+        if (number.containsMatchIn(spoken)) return rest to times
+        val told = numbers(detail)?.let(::seconds)
         return if (told != null && told == times.singleOrNull()) spoken to times else rest to times
     }
 
