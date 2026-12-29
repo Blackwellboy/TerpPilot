@@ -11,9 +11,9 @@ internal object ReflexMeasures {
             val unit = Unit(kind, symbol, scale.toBigDecimal())
             for (name in names.split('|')) put(name, unit)
         }
-        add("length", "km", "1000", "km|kilometers|kilometer|kilometres|kilometre")
+        add("length", "km", "1000", "km|kms|kilometers|kilometer|kilometres|kilometre")
         add("length", "m", "1", "m|metre|metres|meter|meters")
-        add("length", "cm", ".01", "cm|centimetres|centimetre|centimeters|centimeter")
+        add("length", "cm", ".01", "cm|cms|centimetres|centimetre|centimeters|centimeter")
         add("length", "mm", ".001", "mm|millimetres|millimetre|millimeters|millimeter")
         add("length", "mi", "1609.344", "mi|mile|miles")
         add("length", "ft", ".3048", "ft|foot|feet")
@@ -22,7 +22,7 @@ internal object ReflexMeasures {
         add("mass", "kg", "1000", "kg|kilos|kilo|kilograms|kilogram")
         add("mass", "lb", "453.59237", "lb|lbs|pound|pounds")
         add("mass", "oz", "28.349523125", "oz|ounce|ounces")
-        add("volume", "ml", "1", "ml|milliliters|milliliter|millilitres|millilitre")
+        add("volume", "ml", "1", "ml|mls|milliliters|milliliter|millilitres|millilitre")
         add("volume", "l", "1000", "l|liter|liters|litre|litres")
         add("temperature", "°C", "1", "c|celsius")
         add("temperature", "°F", "1", "f|fahrenheit")
@@ -33,7 +33,7 @@ internal object ReflexMeasures {
     private val fraction = Regex("""(\d{1,5})/(\d{1,5})""")
 
     // The capital M of Mm and ML is a million, and not the thousandth of mm and ml.
-    private val mega = Regex("""(?<!\p{L})M[mlL](?!\p{L})""")
+    private val mega = Regex("""(?<!\p{L})M(?:m|[lL][sS]?)(?!\p{L})""")
 
     fun read(said: String): Move.Tell? {
         if (said.length > 160 || mega.containsMatchIn(said)) return null
