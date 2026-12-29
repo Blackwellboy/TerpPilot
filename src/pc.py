@@ -636,9 +636,9 @@ class Timers:
                         self.listed[self.name(row)] = when.listing(t["listed"])        # bad metadata must not discard this alarm or shift the next one's dates
                 except (OSError, ValueError, TypeError, LookupError, AttributeError, OverflowError, StopIteration):
                     damaged = True              # the other reminders still have to ring
+            self.paused = [t for t in rows if "left" in t]
             self.list = self.at_home([t for t in rows if "rang" not in t and "left" not in t])       # he may have travelled while this program was closed
             self.ringing = [t for t in rows if "rang" in t] if waits else []
-            self.paused = [t for t in rows if "left" in t]
             if damaged:
                 if len(rows) < len(kept):       # else each of them still rings
                     self.missing = "Some of your timers and reminders could not be read and will not ring"
@@ -686,7 +686,7 @@ class Timers:
     def put(self, new):
         """The new list."""
         with self.lock:
-            new = self.apart(new)
+            new = self.apart(new, self.paused)
             more, self.list = len(new) > len(self.list), new
             said = self.save()
             self.trouble = said if more else None
@@ -778,7 +778,7 @@ class Timers:
     def at_home(self, rows):
         """These lines by the clock of the time zone the PC is in now. What Windows has them under stays known until watch has asked it what it rang for."""
         now, was = time.time(), [self.listed.get(self.name(t), []) for t in rows]
-        out = self.apart([dict(t, at=when.here(t, now, old)) for t, old in zip(rows, was)])
+        out = self.apart([dict(t, at=when.here(t, now, old)) for t, old in zip(rows, was)], self.paused)
         self.listed = {self.name(new): old or [[t["at"], t["on"]]] for t, new, old in zip(rows, out, was) if old or t.get("on") and new["at"] != t["at"]}     # a new one: one line can have moved to where another was
         return out
 
@@ -894,7 +894,7 @@ class Timers:
                 if new:
                     shown = self.bell.shown() if self.bell and any(now - last > self.AFTER for _, last, _ in new) else ()
                     rung = [dict(t, at=last, rang=now) for t, last, _ in new if not self.names(t, last) & set(shown)]        # otherwise Windows rang, while this program was closed or the PC asleep
-                    self.list = self.apart([t for t in self.list if t["at"] > now] + [dict(t, at=next_) for t, _, next_ in new if next_])
+                    self.list = self.apart([t for t in self.list if t["at"] > now] + [dict(t, at=next_) for t, _, next_ in new if next_], self.paused)
                     if self.waits:
                         same = lambda t: (t["what"], t.get("days"), t.get("every"), t.get("clock"))
                         self.ringing = [t for t in self.ringing if not when.often(t) or same(t) not in map(same, rung)] + rung
