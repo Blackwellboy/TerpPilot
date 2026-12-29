@@ -257,7 +257,7 @@ def spoken(text, whole=False):
     sub(r"\b([A-Za-z_]\w*)\(\)", r"\1")
     sub(r"(?<![\w-])--?(?=[A-Za-z][\w-]*)" if whole else r"(?<![\w-])--?(?=[A-Za-z][\w-]+)", "dash " if whole else "")
     sub(r"(?<!\w)_*[A-Za-z0-9]+(?:_+[A-Za-z0-9]+)+_*(?!\w)|(?<!\w)__\w+__(?!\w)|\b(?!mac[A-Z])[a-z]{2,}(?:[A-Z][a-z0-9]+)+\b", lambda m: name(m[0]))
-    sub(r"(?<![\w.,/$€£-])[$€£]?\d[\d.,]*%?(?: [-−–+*×x/÷] [$€£]?\d[\d.,]*%?)+(?= = [-−]?[$€£]?\d)", lambda m: re.sub(r" ([-−–+*×x/÷]) ", lambda s: dict(zip("+*×x/÷", (" plus ", *[" times "] * 3, *[" divided by "] * 2))).get(s[1], " minus "), m[0]))        # a sum: "10 - 7 = 3" is not "10, 7 equals 3"
+    sub(r"(?<![\w.,/$€£-])[-−]?[$€£]?\d[\d.,]*%?(?: [-−–+*×x/÷] [$€£]?\d[\d.,]*%?)+(?= = [-−]?[$€£]?\d)", lambda m: re.sub(r" ([-−–+*×x/÷]) ", lambda s: dict(zip("+*×x/÷", (" plus ", *[" times "] * 3, *[" divided by "] * 2))).get(s[1], " minus "), m[0]))        # a sum: "10 - 7 = 3" is not "10, 7 equals 3"
     # money, dates, times
     euro = r"(?:\d{1,3}(?:[. ]\d{3})+|\d+),\d\d"       # 1.234,56 € or 1 234,56 €: the last two digits are cents
     sub(rf"€ ?({euro})(?!\d)|(?<![\d.,])({euro}) ?€(?!\d)", lambda m: "€" + (m[1] or m[2]).translate(str.maketrans(". ,", ",,.")))
