@@ -21,6 +21,17 @@ class ReflexAppsTest {
             read("play One More Time by Daft Punk"))
     }
 
+    @Test fun quotedSearchInside() {
+        assertEquals(Step("do" to "go", "url" to "https://open.spotify.com/search/Don%E2%80%99t%20Stop"),
+            read("search inside Spotify for ‘Don’t Stop’"))
+        assertEquals(Step("do" to "go", "url" to "https://www.youtube.com/results?search_query=Tea++and+Coffee"),
+            read("search inside YouTube for 'Tea  and Coffee'"))
+        for (bad in listOf("search inside Spotify for 'Jazz’", "search inside Spotify for ‘Jazz'",
+            "search inside Spotify for ‘Jazz’ then open Maps", "search inside YouTube for ‘   ’")) {
+            assertNull(bad, read(bad))
+        }
+    }
+
     @Test fun `keep each search on the requested destination and encode the query once`() {
         val urls = listOf(
             Triple("Search YouTube for C++", "YouTube", "https://www.youtube.com/results?search_query=C%2B%2B"),
