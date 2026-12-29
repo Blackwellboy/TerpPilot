@@ -476,6 +476,19 @@ class ReflexQuickTest {
         }
     }
 
+    @Test fun simpleFractionOperands() {
+        for ((phrase, answer) in listOf(
+            "what is 2/3 plus 1/3?" to "1", "1/7 * 7" to "1", "5/6 - 1/3" to "0.5",
+            "3/4 × 2/3" to "0.5", "2/3 ÷ 4/9" to "1.5", "1/3 - 1/3" to "0",
+            "1/2 - -1/4" to "0.75", "−1/2 + 1/2" to "0", "1/6 + 1/6" to "About 0.33333333",
+            "99999/99999 times 99999/99999" to "1", "3/4" to "0.75"
+        )) assertEquals(phrase, answer, (Reflexes.read(phrase, null, emptyList()) as? Move.Tell)?.words)
+        for (phrase in listOf("1/0 + 1", "1 + 1/0", "3/4 ÷ 0/5", "1/2 + 1/3 + 1/4",
+            "1/2/3", "12/07/2026", "1/3 + 1/3 then call", "3/4 cup in ml")) {
+            assertNull(phrase, sumAnswer(phrase))
+        }
+    }
+
     @Test fun invalidOrIncomplete() {
         for (s in listOf("1.25 Mm to metres", "convert 7 km to Mm", "2 ML to L", "how much is 6 litres in Ml", "split 10 by zero", "split 100 by -2", "split 40 by two with -10% tip", "1/0 cup in ml", "10 ml in grams", "70 miles in km then text Mia",
             "wake me up in 0 minutes", "wake me in 25 hours", "wake me in five minutes and send it", "mute for 60 minutes and open maps", "calculate")) {
