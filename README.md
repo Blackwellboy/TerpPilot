@@ -46,6 +46,8 @@ irm https://raw.githubusercontent.com/OnlyTerp/TerpPilot/main/get.ps1 | iex
 
 **Or without it**, for example when [your antivirus stops that line](docs/PROBLEMS.md#setting-it-up). Get the TerpPilot ZIP of the [newest release](https://github.com/OnlyTerp/TerpPilot/releases/latest), extract it to a folder that can stay, and double-click `install.cmd` in it.
 
+**Only [github.com/OnlyTerp/TerpPilot](https://github.com/OnlyTerp/TerpPilot) and its [releases](https://github.com/OnlyTerp/TerpPilot/releases) are official.** Windows downloads are called `TerpPilot-<version>.zip`, Mac ones `TerpPilot-Mac-<version>.dmg`. We never offer a `.7z` or an `.exe`. Did you run something else under this name? [What to do now](SECURITY.md#downloaded-it-somewhere-else).
+
 Setup looks at what this PC has already, such as a sign-in or a model server, and asks what you want to run on and how you want to talk. It gets what TerpPilot needs, asks before it installs any other program, and ends with a health check. If something is missing, it names the one thing to do next. Everything goes into that one folder, except the speech models, an icon and a few programs it asks you about.
 
 - **With a plan** there is nothing to prepare. If Claude Code or Codex is missing, setup offers to install it. You sign in after the start, with the **Sign in** button on the bar.
