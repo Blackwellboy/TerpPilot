@@ -153,6 +153,12 @@ class ReflexTest(private val phrase: String, private val expected: Any?) {
             expect(alarm("23:45"), "alarm at quarter to midnight")
             expect(alarm("12:15"), "alarm at quarter past noon")
             expect(alarm("19:05"), "alarm at seven oh five pm", "alarm for 19:05", "alarm at five past seven in the evening")
+            expect(alarm("23:05"), "alarm at twenty three oh five", "alarm at twenty-three oh five", "alarm at 23:05")
+            expect(alarm("21:30"), "set an alarm for twenty one thirty")
+            expect(alarm("22:59"), "wake me at twenty two fifty nine")
+            expect(alarm("20:15"), "alarm at twenty fifteen")
+            expect(null, "alarm at twenty four oh five", "alarm at twenty three sixty", "alarm at twenty one oh ten",
+                "alarm at twenty two thirty pm", "alarm at twenty one thirty then call Sam")
             expect(alarm("19:05"), "alarm clock for 19:05", "set an alarm clock at seven oh five pm")
             expect(alarm("23:45"), "alarm at quarter to twelve am", "alarm for 11:45 pm")
             expect(alarm("13:15"), "set an alarm for a quarter past one in the afternoon", "alarm 13:15")
