@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ShortRequestBoundariesTest {
+    @Test fun commasStayWithTheUnitInCompactTimers() {
+        assertEquals(5400, step("timer for 1h, 30m").int("seconds"))
+        assertEquals(5415, step("timer for 1hr, 30min, and 15sec").int("seconds"))
+        assertEquals(5400, step("timer for 1h30m").int("seconds"))
+        assertEquals(5400, step("timer for 1h 30m").int("seconds"))
+        for (phrase in listOf("1m, 30m", "1m, 2h", "1h, 30m and open Maps")) {
+            assertNull(phrase, read("timer for $phrase"))
+        }
+    }
+
     @Test fun timeOfDayRequiresAnExplicitLabel() {
         for (period in listOf("morning", "afternoon", "evening", "night")) {
             assertNull(read("set a timer for ten minutes for $period"))
