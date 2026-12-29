@@ -145,6 +145,9 @@ def on_rows():
     on = rows([("A", "Follow us on X", 0, 0, "#"), ("A", "Xbox Series X", 90, 0, "#"), ("B", "Xbox Series X \u00d7", 0, 30), ("B", "Blue \u2715", 90, 30)]); check("the letter X is no cross", [x for _, x in sift.chips(on)] == ["xbox series x", "blue"], sift.chips(on))
     check("clear all over a list of mail is not touched", sift.clearer(none) is None)
     check("the way prices go", sift.runs([5, 9, 9, 12, 1299, 14, 20, 22]) is False and sift.runs([90, 70, 65, 20, 5]) is True and sift.runs([5, 90, 7, 60, 8]) is None and sift.runs([5, 6]) is None)
+    for unit in ("$0.12/tab", "$0.30/50g", "$0.40 / 250ml", "$0.30/oz "):
+        pair = rows([("T", "$12.50", 0, 0), ("T", unit, 0, 18)])
+        check(f"{unit} is a unit price, not what the package costs", sift.prices(pair) == [12.5], sift.prices(pair))
     was = rows([("T", "£20.50", 0, 0), ("T", "£14.99", 50, 0), ("T", "1.299,99 €", 300, 0), ("T", "from $1,299.99", 600, 0), ("T", "$5 off today", 0, 50)]); PER = rows([(k, x, 300 * n, y) for n, (p, q) in enumerate((("$20.00", "$0.12/oz"), ("€3.19", "€0.32 / each"), ("£5.50", "£11.00/litre"))) for k, x, y in (("T", p, 0), ("T", q, 20))]); check("what an ounce costs is no price of the list", sift.prices(PER) == [20, 3.19, 5.5], sift.prices(PER)); check("of two prices beside each other the lower one counts", sift.prices(was) == [14.99, 1299.99, 1299.99], sift.prices(was))
 
 

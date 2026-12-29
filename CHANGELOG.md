@@ -17,6 +17,7 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 - Try this: "What is 8-negative 3?" It now subtracts a negative number and gets 11.
 - Try this: "Find me an hour tomorrow from ten to eleven." A reminder with no duration no longer splits the hour unless you ask for time around it.
 - Try this: "Which is cheapest?" A price written as $1 299.99 with a narrow space is no longer read as one dollar.
+- Try this: "Sort by price, lowest first." The check uses the price of the pack even beside a price per tablet or per 50 grams.
 - Select a subtraction that starts with a negative percentage and say "Read this aloud." You hear the minus before each negative number and the subtraction between them.
 - Try this: "Read this article." Closing quotes and brackets stay with the sentence they finish.
 - Try this: "Show me four stars and up." An exact four-star filter no longer counts as four and up.
