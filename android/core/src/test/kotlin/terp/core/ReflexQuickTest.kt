@@ -268,6 +268,30 @@ class ReflexQuickTest {
         assertEquals("It is 20:00 in New York, Wednesday.", time("new york", "2026-07-02T00:00Z"))
         assertEquals("It is 17:45 in Nepal.", time("nepal", "2026-07-02T12:00Z"))
         assertEquals("It is 07:00 in New York.", time("new york", "2026-01-02T12:00Z"))
+        val july = "2026-07-02T12:00Z"
+        val jan = "2026-01-02T12:00Z"
+        for ((place, inJuly, inJan) in listOf(
+            Triple("gold coast", "It is 22:00 in Gold Coast.", "It is 22:00 in Gold Coast."),
+            Triple("cairns", "It is 22:00 in Cairns.", "It is 22:00 in Cairns."),
+            Triple("wollongong", "It is 22:00 in Wollongong.", "It is 23:00 in Wollongong."),
+            Triple("geelong", "It is 22:00 in Geelong.", "It is 23:00 in Geelong."),
+            Triple("broken hill", "It is 21:30 in Broken Hill.", "It is 22:30 in Broken Hill."),
+            Triple("alice springs", "It is 21:30 in Alice Springs.", "It is 21:30 in Alice Springs."),
+            Triple("fremantle", "It is 20:00 in Fremantle.", "It is 20:00 in Fremantle."),
+            Triple("brisbane", "It is 22:00 in Brisbane.", "It is 22:00 in Brisbane."),
+            Triple("hobart", "It is 22:00 in Hobart.", "It is 23:00 in Hobart."),
+            Triple("darwin", "It is 21:30 in Darwin.", "It is 21:30 in Darwin.")
+        )) {
+            assertEquals(place, inJuly, time(place, july))
+            assertEquals(place, inJan, time(place, jan))
+        }
+        assertEquals("It is 22:00 in Gold Coast.", ReflexWorldTime.read("gold coast time", ZonedDateTime.parse(jan))?.words)
+        assertEquals("It is 23:30 in Gold Coast.", time("gold coast", "2026-01-02T13:30Z"))
+        assertEquals("It is 00:30 in Wollongong, Saturday.", time("wollongong", "2026-01-02T13:30Z"))
+        assertEquals("It is 00:00 in Broken Hill, Saturday.", time("broken hill", "2026-01-02T13:30Z"))
+        assertEquals("Which city or region do you mean?", time("australia", july))
+        assertEquals("Which city or region do you mean?", time("australia", jan))
+        for (other in listOf("newcastle", "n.s.w.", "w.a.", "gold coast tomorrow")) assertNull(other, time(other, jan))
         assertNull(time("unknown", "2026-01-02T12:00Z"))
     }
 
