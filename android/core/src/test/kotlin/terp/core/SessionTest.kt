@@ -361,7 +361,25 @@ class SessionTest {
         assertFalse("Install" in end.words)
         assertTrue(end.words.isNotBlank())
         // It is told below the answer, even if the voice only fails once the answer stands there.
-        assertEquals(1, view.value.outcome!!.say.lines().count { it == "Install a voice." })
+        val told = view.value.outcome!!
+        assertEquals(1, told.say.lines().count { it == "Install a voice." })
+        assertEquals("Install a voice.", told.notes)
+        assertEquals(end.words, told.answer)
+    }
+
+    @Test fun displayNotesDoNotSplitAnAnswerThatAlreadyHasSeveralLines() {
+        val reply = "First line\nSecond line"
+        val plain = Outcome(Status.ANSWER, reply)
+        assertEquals(reply, plain.answer)
+        assertEquals("", plain.notes)
+        val withNote = plain.copy(say = "$reply\nInstall a voice.")
+        assertEquals(reply, withNote.answer)
+        assertEquals("Install a voice.", withNote.notes)
+        for (other in listOf("", "First", "Something else")) {
+            val different = plain.copy(words = other)
+            assertEquals(reply, different.answer)
+            assertEquals("", different.notes)
+        }
     }
 
     @Test fun `speech begun before the question cannot approve it`() = checkSession(true) {
