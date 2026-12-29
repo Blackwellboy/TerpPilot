@@ -120,6 +120,8 @@ def real_talk():
 
 
 def files():
+    r = Room(shopping="## Friday\r\n1. [x] milk\r\n2) [X] tea\r\n3. [ ] bread\r\n-  [x] eggs\r\n#2 pencils\r\n")
+    check("numbered items already ticked off and subheadings stay out", r.k.items("shopping") == ["bread", "#2 pencils"], r.k.items("shopping"))
     r = Room(notes="Version 2.3\nVersion 2.2 notes\n")
     check("version 2.2 means both twos", r.k.hits("notes", "version 2.2") == ["Version 2.2 notes"])
     r = Room(); f = r.file("shopping"); check("the first thing starts the list, and he hears what was understood", r.says("Add milk, 2 eggs and bread to my shopping list") == "Added milk, 2 eggs and bread to your shopping list." and f.read_bytes() == b"milk\r\n2 eggs\r\nbread\r\n" and r.r["steps"][0]["aloud"] and r.r["calls"] == 0, (r.r, f.exists() and f.read_bytes()))
