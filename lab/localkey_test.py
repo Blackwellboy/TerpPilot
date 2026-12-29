@@ -1,7 +1,7 @@
 """A first setup with a model server of his own that wants a key, or that cannot be used yet for another reason. The servers are pretend ones on this PC that lock the same
 doors as the real ones: an older llama.cpp shows its models to everybody (one of December 2026 does not), Basalt says who it is, vLLM and LM Studio say nothing. No model, no window, nothing of his.
 
-    python lab/localkey_test.py [part ...]      parts: setup sentences leaks elsewhere health messages
+    python lab/localkey_test.py [part ...]      parts: setup sentences leaks elsewhere brains health page messages
 """
 import builtins, http.server, io, json, os, sys, tempfile, threading, tomllib, types
 from contextlib import redirect_stdout
@@ -159,6 +159,30 @@ def elsewhere():
     check("  at another one they do not", "key" not in parts.read(said=tomllib.loads(text + 'address = "http://tower:8080/v1"\n'))["thinker"]); s.shutdown(); other.shutdown()
 
 
+def brains():
+    """A model of his own is one of his own with a key as well."""
+    import brain
+    make = lambda at, use="local", **more: brain.made(parts.mind(dict(use=use, model="tiny-1b", address=at, **more), 0, parts.FILE), "You plan.", False)
+    s = serve("llama.cpp", KEY)
+    with patch.dict(os.environ, MY_BOX=KEY):
+        plain, locked, paid = make(s.at), make(s.at, key="MY_BOX"), make("https://models.example.com/v1", "api", key="MY_BOX")
+        traits = lambda b: (b.slow, b.careful, b.near, b.most, b.client.timeout.read, b.warmed, b.home)
+        check("with a key it gets the same help, and the same five minutes", traits(plain) == traits(locked) == (True, True, True, 300, 300, s.at, True), (traits(plain), traits(locked)))
+        check("  a service does not", traits(paid) == (False, False, False, 1200, 180, None, False), traits(paid))
+        check("  and nor is its conversation cut like one at home", [brain.holds(parts.mind(dict(use=u, model="m", address=s.at, key="MY_BOX"), 0, parts.FILE))[1] for u in ("local", "api")] == [True, False])
+        got = locked.ask("Which word?")
+        check("a question reaches it with the key", got["final"] == "MANGO" and s.got[-1][1] == "Bearer " + KEY, s.got[-1:])
+        with patch.dict(os.environ, MY_BOX=WRONG):
+            try: make(s.at, key="MY_BOX").ask("x"); why = ""
+            except brain.Down as e: why = str(e)
+        check("  a wrong one: which variable to put right", "did not accept the key" in why and "MY_BOX" in why and WRONG not in why, why)
+        try: make(s.at).ask("x"); why = ""
+        except brain.Down as e: why = str(e)
+        check("  none: how to name one", "-Brain local and -Key" in why, why)
+        [b.close() for b in (plain, locked, paid)]
+    s.shutdown()
+
+
 def health():
     """doctor.py, for the same servers."""
     import doctor
@@ -178,6 +202,30 @@ def health():
     check("too slow: what to do, in one sentence", ". " not in text and "smaller model" in text and "Claude or ChatGPT plan" in text, text)
 
 
+def page():
+    """The settings page, where a server with a key looked as if it was off."""
+    import choices
+    s = serve("Basalt", KEY); llama = serve("llama.cpp", KEY)
+    with patch.dict(os.environ, MY_BOX=KEY, BAD=WRONG):
+        got = [choices.own_models(x.at, k) for x in (s, llama) for k in ("MY_BOX", "BAD", "")]
+        check("with the right key its models, otherwise it is locked and not off", [(list(g), isinstance(g, configure.Locked)) for g in got] == [(["tiny-1b"], False), ([], True), ([], True), (["tiny-1b"], False), (["tiny-1b"], True), (["tiny-1b"], True)], got)
+        check("  one that is off is off", choices.own_models("http://127.0.0.1:9/v1", "MY_BOX") is None)
+        here = dict(use="local", model="tiny-1b", address=s.at, key="MY_BOX")
+        one = types.SimpleNamespace(found=dict(places={s.at: "Basalt"}, claude="in", chatgpt="in"), known={}, lists={}, model=lambda *a: dict(brain="tiny-1b", thinker="tiny-1b"))
+        def row(have, **m):
+            one.found[s.at] = have
+            with patch.object(choices, "providers", return_value={}): return next(r for r in choices.Choices.rows(one, parts.read(said=dict(brain=dict(here, **m)))) if r["id"] == "at " + s.at)
+        far = "https://models.example.com/v1"; one.found = dict(places={far: ""}, claude="in", chatgpt="in", **{far: ["m"]})
+        with patch.object(choices, "providers", return_value={}): about = next(r for r in choices.Choices.rows(one, parts.read(said=dict(brain=dict(use="local", model="m", address=far)))) if r["id"] == "at " + far)["about"]
+        check("  one on the internet is not called his PC", "models.example.com, on the internet" in about and "yours" not in about, about)
+        one.found = dict(places={s.at: "Basalt"}, claude="in", chatgpt="in")
+        check("  its row says what is missing", [row(["tiny-1b"])["fix"], row(configure.Locked(), key="BAD")["fix"], row(configure.Locked(), key="NOT_SET")["fix"], row(None)["fix"]] == ["", "It does not accept the key in BAD", "No key in NOT_SET", "Not running"], row(configure.Locked(), key="BAD"))
+        table = lambda known, id="at " + s.at: choices.Choices.table(types.SimpleNamespace(known=known, said=lambda: {}), "brain", id, "tiny-1b", dict(brain=dict(use="claude")))
+        check("back from another brain: the server has its variable again", table({"at " + s.at: here}).get("key") == "MY_BOX", table({"at " + s.at: here}))
+        check("  but never one that was for another address", "key" not in table({"at " + s.at: dict(here, address=llama.at)}))
+    s.shutdown(); llama.shutdown()
+
+
 def messages():
     """Free and at home is told by where it is, never by whether there is a key."""
     at = lambda address, **m: parts.read(said=dict(brain=dict(use="local", model="m", address=address, **m), voice=dict(use="none"), addons=dict(use=[])))
@@ -190,7 +238,7 @@ def messages():
 
 
 if __name__ == "__main__":
-    for part in [globals()[n] for n in sys.argv[1:] if n in globals()] or (setup, sentences, leaks, elsewhere, health, messages):
+    for part in [globals()[n] for n in sys.argv[1:] if n in globals()] or (setup, sentences, leaks, elsewhere, brains, health, page, messages):
         try: part()
         except Exception as e: check(f"{part.__name__} got to its end", False, f"{type(e).__name__}: {e}")
     print(f"{sum(good)}/{len(good)}"); sys.stdout.flush(); os._exit(not all(good))

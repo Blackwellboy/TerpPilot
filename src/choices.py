@@ -255,15 +255,29 @@ def models(address, key="", wait=2, *, explicit=False):
     """The chat models a service has, or None if nothing answers."""
     try:
         u = urlsplit(address)
-        if not line.reaches(u.hostname, u.port or (443 if u.scheme == "https" else 80), .7 if not key else 4):        # Windows itself waits two seconds for a port where nobody is
+        if not line.reaches(u.hostname, u.port or (443 if u.scheme == "https" else 80), .7 if not key or parts.near(address) else 4):        # Windows itself waits two seconds for a port where nobody is
             return None
         return chats(get(address + "/models", wait=wait, key=key))
     except urllib.error.HTTPError as e:
         if explicit:
-            raise No(configure.model_problem(e.code)) from None
+            raise No(configure.model_problem(e.code, home=parts.near(address))) from None
         return None
     except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError):
         return None
+
+
+def own_models(address, key=""):
+    """The same for a server of his own: configure.Locked if it wants a key, or another one. An older llama.cpp shows its models to everybody and turns questions away all the same, see configure.wants_key."""
+    have = models(address, key)
+    if not parts.near(address):
+        return have
+    configure.keyed(address, key)
+    if have is None:
+        u = urlsplit(address)
+        shut = line.reaches(u.hostname, u.port or (443 if u.scheme == "https" else 80), .7) and configure.wants_key(address, False)
+    else:
+        shut = have and configure.wants_key(address)
+    return configure.Locked(have or []) if shut else have
 
 
 def chats(said):
@@ -403,12 +417,13 @@ def copy_of(model):
 def fitted(m, plans=True, halt=None, detected=None):
     """What this local model needs to plan well, or to think about hard questions. Ollama gives a model 4,000 tokens on most cards and silently cuts off the rest, so there it gets a
     second name with enough room: the same files, no more space. And a few models plan better with less thinking first."""
+    more = dict(key=m["key"]) if m.get("key") else {}
     def ask(url, body=None, wait=2):
         if halt is None:
-            return get(url, body, wait=wait)
+            return get(url, body, wait=wait, **more)
         # Only the one request in flight may outlive Stop. The worker cannot issue the next one.
         stopped(halt)
-        return given(lambda: get(url, body, wait=wait), None, halt, wait + 1)
+        return given(lambda: get(url, body, wait=wait, **more), None, halt, wait + 1)
 
     root, m = m["address"].removesuffix("/v1"), dict(m)
     def vision(model):
@@ -798,6 +813,11 @@ def signed(who):
     return accounts.state(who) if not parts.stays() else "unknown" if accounts.program(who) else "missing"
 
 
+def server_key(address, *tables):
+    """The variable with the key for this server of his own, by the first table that names that very address. "" if it needs none."""
+    return next((m["key"] for m in tables if m.get("use") == "local" and m.get("address") == address and m.get("key")), "")
+
+
 def speech_key(m, address):
     """Only his setup can say which variable, and only for the address beside it. Never take either half of that pair from the page."""
     return m.get("key", "") if m.get("address") == address else ""
@@ -898,7 +918,7 @@ class Choices:
             asks.update((a, "") for a in theirs if a not in (s["ears"].get("address"), s["voice"].get("address")))
             heard = threading.Thread(target=lambda: self.offers.update(together(**{f"{key} {a}": lambda a=a, key=key: nearby.offers(a, key) for a, key in asks})), daemon=True)
             heard.start()
-            got = together(claude=lambda: signed("claude"), chatgpt=lambda: signed("chatgpt"), **{a: lambda a=a: models(a) for a in places if a not in new})
+            got = together(claude=lambda: signed("claude"), chatgpt=lambda: signed("chatgpt"), **{a: lambda a=a: own_models(a, server_key(a, s["brain"], s["thinker"], *self.known.values())) for a in places if a not in new})
             heard.join(25)
             self.found = dict({k: had[k] for k in ("ears", "voices") if had.get(k)}, **got, **new, places=places, card=card())
             if "ears" not in self.found or "voices" not in self.found:         # those do not change while it runs, and the first time they take seconds
@@ -938,11 +958,12 @@ class Choices:
             have, id, u = f[address], "at " + address, urlsplit(address)
             if have is None and id not in self.known and id not in (source(s["brain"]), source(s["thinker"])):
                 continue                        # not there, and never was
-            mine = self.model(s, id)
+            mine, key = self.model(s, id), server_key(address, s["brain"], s["thinker"], self.known.get(id, {}))
+            shut = isinstance(have, configure.Locked) and (f"It does not accept the key in {key}" if parts.has(key) else f"No key in {key}" if key else "It wants a key: run install.cmd with -Brain local and -Key with the name of the Windows variable that holds it")
             shown = [m for m in have or [] if not m.startswith(OWN)] or have or sorted({m for m in mine.values() if m})
             at = {r: next((m for m in shown if had in (m, copy_of(m), m + ":latest")), (shown or [""])[0]) for r, had in mine.items()}
-            out.append(dict(id=id, name=name or (f"Model server on port {(re.findall(r':([0-9]+)$', u.netloc) or [80])[0]}" if parts.at_home(dict(address=address)) else u.hostname), about=("Stays on this PC" + ", unless that program passes it on" * (not name) if parts.at_home(dict(address=address)) else "Goes to another PC of yours") + ". Models with cloud in their name run at Ollama" * any(parts.cloud(dict(use="local", model=m)) for m in shown), models=shown, model=at,
-                            fix="" if have else "Not running" if have is None else "Has no model yet"))
+            out.append(dict(id=id, name=name or (f"Model server on port {(re.findall(r':([0-9]+)$', u.netloc) or [80])[0]}" if parts.at_home(dict(address=address)) else u.hostname), about=("Stays on this PC" + ", unless that program passes it on" * (not name) if parts.at_home(dict(address=address)) else "Goes to another PC of yours" if parts.near(address) else f"Goes to {u.hostname}, on the internet") + ". Models with cloud in their name run at Ollama" * any(parts.cloud(dict(use="local", model=m)) for m in shown), models=shown, model=at,
+                            fix=shut or ("" if have else "Not running" if have is None else "Has no model yet")))
         available = {r: providers(s, r) for r in ("brain", "thinker")}
         for id, m in (available["brain"] | available["thinker"]).items():
             key = m["key"]
@@ -952,7 +973,7 @@ class Choices:
             there = parts.has(key)
             if there or m.get("model"):          # the others are named in one line below, see `keys`
                 name = configure.display_name(m) or key
-                out.append(dict(id=id, roles=[r for r in available if id in available[r]], name=name, about=f"Goes to {parts.goes(m)}. Costs per use. Key in {key}" + (id == ROUTED) * (". It gets pictures of your windows, too" if any(source(s[r]) == id and s[r].get("sees") for r in ("brain", "thinker")) else ". It gets no pictures of your windows, unless data/setup.toml says sees = true"), types=types,
+                out.append(dict(id=id, roles=[r for r in available if id in available[r]], name=name, about=f"Goes to {parts.goes(m)}. Costs per use{', if that server passes it on' if parts.near(configure.asked_at(m)) else ''}. Key in {key}" + (id == ROUTED) * (". It gets pictures of your windows, too" if any(source(s[r]) == id and s[r].get("sees") for r in ("brain", "thinker")) else ". It gets no pictures of your windows, unless data/setup.toml says sees = true"), types=types,
                                 models=self.lists.get((key, configure.asked_at(m)), []),
                                 fix="" if there else f"No key in {key}", **(dict(model=self.model(s, id)) if types else usual(id, "anthropic"))))
         return out
@@ -1129,7 +1150,7 @@ class Choices:
     def names(self):
         """The variables a key can be in: those of the known services, and those his setup names."""
         s = parts.shown()
-        return {*KEYS, scribe.KEY, *(m["key"] for m in (s["brain"], s["thinker"]) if m["use"] == "api")}
+        return {*KEYS, scribe.KEY, *(m["key"] for m in (s["brain"], s["thinker"]) if m["use"] == "api" or m["use"] == "local" and m.get("key"))}
 
     def new_keys(self):
         """A key that he has just put into Windows' variables, or corrected there, so that he need not start again. Gives whether there is one. Its value stays where all variables of this program are."""
@@ -1209,7 +1230,8 @@ class Choices:
             effort = current
         else:
             out = dict(self.known.get(id) or next((dict(t) for n, t in said.items() if n in ("brain", "thinker") and t.get("use") in parts.BRAINS and source(parts.mind(dict(t), 0, parts.FILE)) == id), {}))
-            out.pop("key", None)                # a remembered local server never gets a key
+            if not (kind == "at" and out.get("use") == "local" and out.get("address") == rest):
+                out.pop("key", None)            # a server gets no key but the one that his setup had for that very address
             if kind == "at":
                 # Planning and hard questions can share a server, even a model,
                 # without sharing how long they should think. Old files only
