@@ -50,7 +50,13 @@ internal object ReflexNumbers {
         "quatre-vingts/quatre-vingt/huitante|huitante et un/huitante et une/quatre-vingt-un|huitante-deux/quatre-vingt-deux|huitante-trois/quatre-vingt-trois|huitante-quatre/quatre-vingt-quatre|huitante-cinq/quatre-vingt-cinq|huitante-six/quatre-vingt-six|huitante-sept/quatre-vingt-sept|huitante-huit/quatre-vingt-huit|huitante-neuf/quatre-vingt-neuf",
         "quatre-vingt-dix/nonante|nonante et un/nonante et une/quatre-vingt-onze|nonante-deux/quatre-vingt-douze|nonante-trois/quatre-vingt-treize|nonante-quatre/quatre-vingt-quatorze|nonante-cinq/quatre-vingt-quinze|nonante-six/quatre-vingt-seize|nonante-sept/quatre-vingt-dix-sept|nonante-huit/quatre-vingt-dix-huit|nonante-neuf/quatre-vingt-dix-neuf",
         "cent",
-    )
+    ).let { base ->
+        buildMap {
+            putAll(base)
+            // 1990 French spelling joins compound numerals with hyphens, including "et".
+            for ((name, value) in base) if (" et " in name) put(name.replace(" et ", "-et-"), value)
+        }
+    }
 
     val portuguese = numbers(
         "zero|um/uma|dois/duas|três|quatro|cinco|seis|sete|oito|nove",
