@@ -283,6 +283,15 @@ class ReflexQuickTest {
         assertEquals(Move.Tell("About 0.0022 lb"), Reflexes.read("1 g to lb", null, emptyList()))
     }
 
+    @Test fun `an ordinary word is not a quantity followed by a unit`() {
+        for (text in listOf("am to km", "ac to f", "aft to cm", "onefoot in inches")) {
+            assertNull(text, Reflexes.read(text, null, emptyList()))
+        }
+        assertEquals(Move.Tell("2500 m"), Reflexes.read("2.5km to m", null, emptyList()))
+        assertEquals(Move.Tell("0.001 km"), Reflexes.read("a metre to km", null, emptyList()))
+        assertEquals(Move.Tell("32 °F"), Reflexes.read("zero°C in fahrenheit", null, emptyList()))
+    }
+
     @Test fun invalidOrIncomplete() {
         for (s in listOf("1.25 Mm to metres", "convert 7 km to Mm", "2 ML to L", "how much is 6 litres in Ml", "split 10 by zero", "split 100 by -2", "split 40 by two with -10% tip", "1/0 cup in ml", "10 ml in grams", "70 miles in km then text Mia",
             "wake me up in 0 minutes", "wake me in 25 hours", "wake me in five minutes and send it", "mute for 60 minutes and open maps", "calculate")) {
