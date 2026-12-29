@@ -167,6 +167,7 @@ internal object ReflexTimes {
 
     private val suffix = Regex(""" ?(a\.? ?m\.?|p\.? ?m\.?|in the morning|in the afternoon|in the evening)$""")
     private val digital = Regex("""(\d{1,2}):(\d{2})""")
+    private val lateHour = Regex("""twenty (?:one|two|three)(?= )""")
     private val past = Regex("(?:a )?(quarter|half|ten|twenty|five) (past|to) (.+)")
 
     private fun clock(text: String): String? {
@@ -206,8 +207,9 @@ internal object ReflexTimes {
                 hour = full
                 minute = 0
             } else {
-                hour = spokenInt(time.substringBefore(' ')) ?: return null
-                val rest = time.substringAfter(' ', "")
+                val prefix = lateHour.matchAt(time, 0)?.value ?: time.substringBefore(' ')
+                hour = spokenInt(prefix) ?: return null
+                val rest = time.drop(prefix.length + 1)
                 minute = spokenInt(rest.removePrefix("oh ")) ?: return null
                 if (rest.startsWith("oh ") && minute >= 10) return null
             }
