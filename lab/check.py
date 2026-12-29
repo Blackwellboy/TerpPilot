@@ -210,6 +210,7 @@ TESTS.append("formcheck_test.py"); TESTS.append("webstate_test.py")
 TESTS.append("webparts_test.py"); STRICT.add("webparts")          # who of them gets which sentence
 TESTS.append("saves_test.py")
 TESTS.append("refused_test.py")          # the file is busy, read-only or taken, the disk is full, he may not write there
+TESTS.append("save_retry_freshness_test.py")
 TESTS.append("handsfree_clash_test.py")
 TESTS.append("barsize_test.py")
 ELSEWHERE["retouch"] = ELSEWHERE["scrolls"] = ELSEWHERE["digits"] = "Chrome and a hidden desktop"; ELSEWHERE["windowing"] = "a hidden desktop"          # their windows: lab/hidden.py says which part of them that is

@@ -501,9 +501,11 @@ class Save:
         """Is all as it was when the program refused, and nothing saved meanwhile? Then the same press means the same. boxed: its message still stands there and is what will be pressed."""
         if self.file and stamp(self.file) != self.was:
             return False
+        if self.text is not None and not self.whole():
+            return False
         if boxed:
             return bool(native.u.IsWindow(self.box[0])) and native.message(self.box[0]) == (self.box[1], self.box[2])
-        if boxes(self.hwnd, self.top) or native.title(self.top) != self.title or self.text is not None and not self.whole():
+        if boxes(self.hwnd, self.top) or native.title(self.top) != self.title:
             return False
         if not self.box and not any(refusal(t) and flat(t) in flat(self.why) or flat(self.why) in flat(t) for t in proof.said(self.window) if t):
             return False                        # it says something else by now, and that can be "Saved"
