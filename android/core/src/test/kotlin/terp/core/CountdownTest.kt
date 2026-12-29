@@ -30,6 +30,16 @@ class CountdownTest {
         assertFalse(runs(arrayOf("9:57 PM"), arrayOf("9:56 PM")))
     }
 
+    @Test fun clockPeriodsAreNotTimerLabels() {
+        for (text in listOf("8:45am", "8:45PM", "8:45a.m.", "8:45p.m.", "8:45 AM", "8:45 p. m.", "PM 8:45")) {
+            assertEquals(text, emptySet<Int>(), Countdown.times(rows(text)))
+        }
+        assertFalse(runs(arrayOf("8:45am"), arrayOf("8:44am"), length = 530, since = 6000))
+        assertTrue(runs(arrayOf("Amaranth 4:59"), arrayOf("Amaranth 4:58"), length = 300))
+        assertTrue(runs(arrayOf("9:57, chamomile and amaretto"), arrayOf("9:56, chamomile and amaretto")))
+        assertTrue(runs(arrayOf("PMO standup 9:57"), arrayOf("PMO standup 9:56")))
+    }
+
     @Test fun `times that stand beside each other are none that goes down`() {
         val keys = arrayOf("0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "00:10")
         assertFalse(runs(keys, keys, length = 10, since = 1000))
