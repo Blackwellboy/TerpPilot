@@ -42,6 +42,18 @@ class CountdownTest {
         assertTrue(runs(arrayOf("PMO meeting 9:57"), arrayOf("PMO meeting 9:56")))
     }
 
+    @Test fun threeDigitMinuteDials() {
+        assertTrue(runs(arrayOf("105:00"), arrayOf("104:59"), length = 6300))
+        assertTrue(runs(arrayOf("100:00"), arrayOf("99:59"), length = 6000))
+        assertFalse(runs(arrayOf("105:00"), arrayOf("105:00"), length = 6300))
+        for (text in listOf("105:00", "105：00", "１０５∶００", "105:00, 105 minutes remaining")) {
+            assertEquals(text, setOf(6300), Countdown.times(rows(text)))
+        }
+        for (text in listOf("105", "105.00", "105:60", "1105:00", "105:00 pm", "1:105:00")) {
+            assertEquals(text, emptySet<Int>(), Countdown.times(rows(text)))
+        }
+    }
+
     @Test fun `what stands still is not running`() {
         assertFalse(runs(arrayOf("10:00", "Start"), arrayOf("10:00", "Start")))
         assertFalse(runs(arrayOf("9:57", "Resume"), arrayOf("9:57", "Resume")))
