@@ -139,7 +139,7 @@ internal object ReflexLanguages {
         val plain = Normalizer.normalize(text, Normalizer.Form.NFC).trimEnd()
         val phrase = plain.removeSuffix("。").removeSuffix("？").removeSuffix("！").removeSuffix("؟").removeSuffix("।").trimEnd()
         Answers.volume(phrase) { read(it, emptyList()) }?.let { return it }
-        var result = original(plain.replace(please, ""), apps)
+        var result = original(phrase.replace(please, ""), apps)
         for (words in phoneWords) {
             val move = words.read(phrase, apps) { now() } ?: continue
             // Shared spellings can have different meanings, e.g. Spanish and Danish "tres".
