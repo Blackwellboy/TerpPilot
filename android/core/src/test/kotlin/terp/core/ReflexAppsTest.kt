@@ -58,6 +58,16 @@ class ReflexAppsTest {
                 "cycle to Central Station and call home", "do not cycle home")) assertNull(request, read(request))
     }
 
+    @Test fun cycleCanMeanSwitchingControlsInsteadOfDirections() {
+        for (target in listOf("Settings", "display settings", "dark mode", "the home screen", "the previous tab",
+                "timers", "a five minute timer", "30 seconds", "ten minutes", "7 am", "Wi-Fi", "50% brightness"))
+            assertNull(target, read("cycle to $target"))
+        for ((phrase, place) in listOf("cycle to Settings Plaza" to "Settings Plaza", "cycle to Timers Cafe" to "Timers Cafe",
+                "cycle to “Dark Mode”" to "Dark Mode", "cycle to Settings using Maps" to "Settings"))
+            assertEquals(phrase, Step("do" to "navigate", "to" to place, "how" to "bike"), read(phrase))
+        assertEquals(Step("do" to "timer", "seconds" to 300, "for" to "cycling"), read("set a timer for 5 minutes for cycling"))
+    }
+
     @Test fun `camera and clock only open their screens`() {
         for ((phrase, kind) in listOf("take a photo" to "photo", "take a picture" to "photo",
                 "record a video" to "video", "take a video" to "video", "show my timers" to "timers",

@@ -36,6 +36,8 @@ internal object ReflexTimes {
         return null
     }
 
+    internal fun timeOrDuration(text: String) = clock(text) != null || seconds(text) != null
+
     private fun validTime(s: String) = clock(s) != null || spokenInt(s.removeSuffix(" o'clock")) in 1..12
 
     // Only for whole requests. A duration must keep running across midnight and clock changes.
