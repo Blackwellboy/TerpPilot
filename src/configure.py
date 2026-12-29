@@ -1160,7 +1160,7 @@ def ears(device, said, languages=False):
         names = []
     elif languages:
         names.append(dict(small="small", tiny="tiny").get(want) or ("large-v3-turbo" if device == "gpu" else "small"))
-    os.environ.update(HF_HUB_DISABLE_SYMLINKS_WARNING="1", HF_HUB_DISABLE_TELEMETRY="1", **parts.way_out("huggingface.co"))
+    os.environ.update(HF_HUB_DISABLE_SYMLINKS_WARNING="1", HF_HUB_DISABLE_TELEMETRY="1", HF_HUB_VERBOSITY="error", **parts.way_out("huggingface.co"))
     try:
         from faster_whisper import download_model
         for n in names:
@@ -1168,6 +1168,8 @@ def ears(device, said, languages=False):
             download_model(n)
             print("is here")
     except Exception as e:                      # a library, the network or the disk: he can do the same about all of them
+        if isinstance(e, (ImportError, FileNotFoundError)) and not Path(os.environ.get("SystemRoot", r"C:\Windows"), "System32/msvcp140_1.dll").is_file():          # nothing was even asked of the network
+            stop("Speech recognition needs Microsoft's Visual C++ runtime, and it is not on this PC. Install https://aka.ms/vs/17/release/vc_redist.x64.exe, then run install.cmd -Keep.")
         if why := parts.unsealed(e):
             stop(f"That did not work: {why}\n    Then run install.cmd -Keep. It goes on where it stopped.")
         stop(f"That did not work: {str(e).strip().splitlines()[0][:200] if str(e).strip() else type(e).__name__}\n    Check the internet connection and run install.cmd -Keep. It goes on where it stopped.")

@@ -280,6 +280,7 @@ def no_python():
     said, code, called = setup(root, *LOCAL, "-Yes", STAND_AWAY="py,python")
     exe = "https://www.python.org/ftp/python/3.11.9/python-3.11.9-amd64.exe"
     check("no Python, winget fails: for this user, for Intel and AMD, not through the Store", re.search(r"winget .*Python\.Python\.3\.11 --source winget --scope user --architecture x64", called) and code == 1, called)
+    check("  without the launcher, which goes in for everybody and would ask for an administrator", "--custom Include_launcher=0" in called, called)
     check("  then python.org itself. What is not signed by its makers is never started", f"web {exe}" in called and "not signed by" in said and "start " not in called and not list((HOME / "home/AppData/Local/Temp").rglob("python-*.exe")), said + called)
     signed = """function global:Get-AuthenticodeSignature { [pscustomobject]@{ Status = '%s'; SignerCertificate = [pscustomobject]@{ Subject = 'CN=%s, O=x' } } }
 function global:Start-Process { Log "start $args"; %s }"""
@@ -289,6 +290,8 @@ function global:Start-Process { Log "start $args"; %s }"""
     said, code, called = setup(root, *LOCAL, "-Yes", more=signed % ("Valid", "Python Software Foundation", "[pscustomobject]@{ ExitCode = 1603 }"), STAND_AWAY="py,python,winget")
     check("  the real one: for this user alone, without the part that wants an administrator", "InstallAllUsers=0 Include_launcher=0" in called and "PrependPath=0" in called and "1603" in said and code == 1, said + called)
     check("  out of a new folder of its own, which is gone afterwards", re.search(r"start .*[\\/]terppilot-[0-9a-f]{32}[\\/]python-3\.11\.9-amd64\.exe ", called) and not list((HOME / "home/AppData/Local/Temp").glob("terppilot-*")), called)
+    said, code, called = setup(root, *LOCAL, "-Yes", more=signed % ("Valid", "Python Software Foundation", "[pscustomobject]@{ ExitCode = 1625 }"), STAND_AWAY="py,python,winget")
+    check("  a rule forbids it: says who can help, and not to click Install Now, which ends the same way", code == 1 and "Ask whoever manages this PC" in said and "Install Now" not in said, said)
     said, code, called = setup(root, *LOCAL, "-Yes", more=signed % ("Valid", "Python Software Foundation", "throw (New-Object ComponentModel.Win32Exception 225).Message"), STAND_AWAY="py,python,winget")
     check("  security software stops it: said, and no other way is shown", code == 1 and "security software on this PC stopped" in said and "python-3119" not in said, said)
     for number, want in (-1978335174, "Whoever manages this PC"), (-1978335187, "security software on this PC stopped"):
@@ -1165,6 +1168,13 @@ def choosing():
     sys.modules["faster_whisper"].download_model = nothing
     s = go("--ears", "cpu")
     check("no way to the speech models: in plain words, no traceback", isinstance(s, SystemExit) and any("install.cmd -Keep" in x for x in said), said)
+
+    def unloaded(name):
+        raise FileNotFoundError("Could not find module 'ctranslate2.dll' (or one of its dependencies)")
+    sys.modules["faster_whisper"].download_model = unloaded
+    with patch.dict(os.environ, SystemRoot=str(HOME)):          # a new Windows, without the runtime
+        s = go("--ears", "cpu")
+    check("  Microsoft's runtime is missing: says so, and not that the internet is", isinstance(s, SystemExit) and any("vc_redist" in x for x in said) and not any("internet" in x for x in said), said)
 
 
 def the_health_check():

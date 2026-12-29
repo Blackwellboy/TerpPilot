@@ -21,6 +21,11 @@ param(
     [switch]$Yes, [switch]$Shortcut, [switch]$Keep
 )
 $ErrorActionPreference = 'Continue'
+if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {        # "Windows PowerShell (x86)" from the Start menu: it does not see the 64-bit programs of this PC, such as the Visual C++ runtime and nvidia-smi
+    $given = @(foreach ($p in $PSBoundParameters.GetEnumerator()) { if ($p.Value -isnot [switch]) { "-$($p.Key)"; $p.Value } elseif ($p.Value) { "-$($p.Key)" } })
+    & "$env:SystemRoot\Sysnative\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath @given
+    exit $LASTEXITCODE
+}
 $ProgressPreference = 'SilentlyContinue'        # its progress bar makes a download many times slower
 $Root = Split-Path -Parent $PSScriptRoot
 $Venv = Join-Path $Root '.venv'
@@ -251,7 +256,8 @@ function Get-Python {       # one question for both ways. For this user only, so
     $easy = [bool](Get-Command winget -ErrorAction SilentlyContinue)
     if (-not (Ask-Yes "Python 3.11 is missing. Install it for you alone, $(if ($easy) { 'with winget, or if that fails ' })from python.org (about 25 MB)?")) { return }
     if ($easy) {
-        winget install -e --id Python.Python.3.11 --source winget --scope user --architecture x64 --accept-source-agreements --accept-package-agreements | Out-Host
+        # without the py launcher: that one goes in for everybody on this PC, so Windows would ask for an administrator
+        winget install -e --id Python.Python.3.11 --source winget --scope user --architecture x64 --custom Include_launcher=0 --accept-source-agreements --accept-package-agreements | Out-Host
         $code = $LASTEXITCODE
         Update-Path
         $exe = Find-Python
@@ -275,6 +281,7 @@ function Start-Python($file) {          # from python.org, and only if its maker
         Note 'Signed by the Python Software Foundation. Its installer shows how far it is'
         try {           # nothing for other programs: no py launcher, which would want an administrator, no .py files opened with it, no icons
             $done = Start-Process $file "/passive InstallAllUsers=0 Include_launcher=0 AssociateFiles=0 Shortcuts=0 PrependPath=0 Include_test=0 Include_doc=0 TargetDir=`"$env:LOCALAPPDATA\Programs\Python\Python311`"" -Wait -PassThru -ErrorAction Stop
+            if ($done.ExitCode -eq 1625) { Stop-Here 'A rule on this PC does not allow Python to be installed without an administrator. Windows Server has it from the start, and some companies set it. Ask whoever manages this PC for Python 3.11 (64-bit), then run this again.' }
             if ($done.ExitCode -notin 0, 3010) { Warn "Python's installer did not finish. Its number for the reason: $($done.ExitCode)" }
         }
         catch {
