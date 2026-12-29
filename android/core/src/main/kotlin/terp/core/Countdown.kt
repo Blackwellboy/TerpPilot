@@ -6,6 +6,7 @@ import kotlin.math.abs
 object Countdown {
     private val number = Regex("""\p{Nd}+""")
     private val dial = Regex("""(?<!\p{Nd})\p{Nd}{1,2}(?:[:.：∶]\p{Nd}{2}){1,2}(?!\p{Nd})""")
+    private val hundredths = Regex("""\p{Nd}{1,2}[:：∶]\p{Nd}{2}\.\p{Nd}{2}""")
     private val clock = Regex("""\b(?:[ap]m|[ap]\.\s?m\.)""", RegexOption.IGNORE_CASE)
 
     /** Every time that is written there, in seconds: "9:57", "9 minutes 57 seconds", or 09 and 57 in boxes of their own. */
@@ -19,7 +20,9 @@ object Countdown {
             if (texts.isEmpty() || texts.all { it == ":" }) continue
             for (text in texts) if (text.length <= 90 && !clock.containsMatchIn(text)) {
                 // Clock's own row reads "9:57, 9 minutes 57 seconds remaining".
-                val dials = dial.findAll(text).map { it.value }.toList().ifEmpty { listOf(text) }
+                val dials = dial.findAll(text).map {
+                    if (hundredths.matches(it.value)) it.value.substringBefore('.') else it.value
+                }.toList().ifEmpty { listOf(text) }
                 for (one in dials) numbers(one)?.let(::seconds)?.let(found::add)
             }
             val single = texts.singleOrNull()?.takeIf { it.length <= 2 && it.all(Char::isDigit) }?.let(::numbers)?.single()
