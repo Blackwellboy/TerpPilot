@@ -32,6 +32,7 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 - Try this: "Which is cheapest?" A price written as $1 299.99 with a narrow space is no longer read as one dollar.
 - Try this: "Sort by price, lowest first." The check uses the price of the pack even beside a price per tablet or per 50 grams.
 - Select "Buy a $5 t-shirt." and say "Read this aloud." The price is five dollars.
+- Try this: "Am I free after one day?" TerpPilot no longer answers for today after one in the afternoon.
 - Select a subtraction that starts with a negative percentage and say "Read this aloud." You hear the minus before each negative number and the subtraction between them.
 - Try this: "Read this article." Closing quotes and brackets stay with the sentence they finish.
 - When asked "Napkins, I heard one four or six. Which number is it?", say "the first one" for fourteen or "the second one" for six.

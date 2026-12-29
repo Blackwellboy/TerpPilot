@@ -399,6 +399,11 @@ def spoken_dates():
     got = asked("What do I have the whole coming week?", SUN)
     check("the whole of the coming week is still the whole week", got == "2026-12-28 00:00 > 01-04 00:00", got)
     whole = lambda d: f"{d} 00:00 > {datetime.fromisoformat(d) + timedelta(1):%m-%d} 00:00"
+    for text in ("Am I free after 1 day?", "Am I free after one day?", "What do I have before one day?", "Am I free until 1 day?"):
+        got = asked(text, WED)
+        check("a day count is not a clock time: " + text, got is None, got)
+    check("one day from now is still tomorrow", asked("Am I free in 1 day?", WED) == asked("Am I free tomorrow?", WED) is not None)
+    check("a plain hour still works", asked("Am I free after one?", WED) == asked("Am I free after 1 pm?", WED) is not None)
     for now, text, want in (
         (WED, "What do I have on Friday, December 25th?", whole("2026-12-25")), (WED, "Am I free Friday the 1st?", whole("2027-01-01")), (WED, "Is Friday the 25th still free?", whole("2026-12-25")), (WED, "Uh, am I free on, um, Tuesday the fifth of January?", whole("2027-01-05")),
         (WED, "Do I have anything on Jan 5, 2027?", whole("2027-01-05")), (WED, "Am I free on the fifth of next month?", whole("2027-01-05")), (WED, "Am I free on Thursday this week?", whole("2026-12-24")), (WED, "what do I have next week on Thursday", whole("2026-12-31")),
