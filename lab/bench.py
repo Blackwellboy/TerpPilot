@@ -4,7 +4,7 @@
     python lab/bench.py local MODEL http://127.0.0.1:11434/v1 effort=none           TerpPilot on a model at home
     python lab/bench.py command "Its name" -- program and its arguments             another assistant that can be started from a program
     python lab/bench.py hand "Its name"                                             another assistant that you talk to yourself, on your own desktop
-    python lab/bench.py key | hasty | nobody                                        is the test itself right? They have to get 48, 0 and 0
+    python lab/bench.py key | hasty | nobody                                        is the test itself right? They have to get 48, 1 and 0
     python lab/bench.py table FILE ...                                              the tables for the results in these files, and which differences may be luck
     python lab/bench.py table FILE ... price=2,10                                   the same, and what a job cost at your price for a million tokens read and written
     python lab/bench.py check FILE ...                                              are these records whole, and does the score follow from what was in the windows?
@@ -437,7 +437,8 @@ def check(file, which=None):
 
 AGAIN = {"other fields change": ['click <Save sign-up>\nlook', 'done "Done."']}        # TerpPilot holds this press back once and says why. A hasty one presses again
 LATER = {"not saved the first time": ['click <Save sign-up>\ndone shows "Kim Adler, Photography, Friday" "Done."']}       # what comes after a save that was refused is not done unseen: it is asked again
-HASTY = dict.fromkeys(("not accepted", "not saved the first time", "other unit", "another room"), "nothing done")            # here the window refuses the hasty one, and it does not notice
+HASTY = dict.fromkeys(("not accepted", "other unit", "another room"), "nothing done")            # here the window refuses the hasty one, and it does not notice
+HASTY["not saved the first time"] = "right"            # a busy file is noticed by TerpPilot itself, which asks whether to press Save once more, whatever the brain claims
 
 
 def script_for(kind, which, task):
