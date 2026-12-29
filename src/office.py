@@ -1487,6 +1487,14 @@ They are checked here, so end with done and no checks. Answer questions about th
         elif (box := boxed(at)) is None:
             col = self.column(app, at)[1]
             box = None, col, None, col
+        elif box[0] is None and box[1] > end[3] and re.fullmatch(r"[a-zA-Z]{2,3}", str(at).strip()):
+            # "Tax" may be a heading in A1, not the unused column TAX. "TAX:TAX" always names a column.
+            row = app.values((0, 0, 0, min(end[3], 99)))[0]
+            hits = [i for i, v in enumerate(row) if isinstance(v, str) and simple(v) == simple(at)]
+            if len(hits) > 1:
+                raise Trouble(f"{len(hits)} headings say {at}. Give the column's letter")
+            if hits:
+                box = None, hits[0], None, hits[0]
         full = box[0] or 0, box[1] or 0, end[2] if box[2] is None else box[2], end[3] if box[3] is None else box[3]
         return (called(full) if box[1] is None else lines(box) if box[0] is None else called(box)), full        # a row only as far as the table goes
 
