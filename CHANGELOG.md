@@ -27,6 +27,9 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 - Setup with your own model says in one sentence what to do when no server runs, when it has no model, when it wants a key or another one, and when it gives the model too little room.
 - If Ollama has no model yet, setup shows up to three measured models that fit your card, with their sizes. It downloads one only after you choose it.
 - A model that you set up as your own but that lies on the internet is no longer called "another PC of yours" where TerpPilot says what leaves your PC.
+- An update that was cut off by a file in use can no longer leave files of two versions behind unnoticed. `update.cmd` and `install.cmd` find them and put them right.
+- Setup installs Python without asking for an administrator, works from the 32-bit PowerShell window, and no longer blames the internet when Microsoft's Visual C++ runtime is missing.
+- Removing TerpPilot also takes Cua Driver's folder off your path.
 
 ### Known gaps
 
