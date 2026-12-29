@@ -38,6 +38,8 @@ class ReflexLanguagesTest(private val phrase: String, private val expected: Any?
             fun alarm(time: String) = move("alarm", "time" to time, "for" to "")
 
             expect(Time, "Wie spät ist es?", "¿Qué hora es?", "Quelle heure est-il ?", "Que horas são?", "Che ore sono?")
+            expect(Move.Tell("25"), "Was ist einhundert geteilt durch vier?", "Was ist hundert geteilt durch vier?")
+            expect(Move.Tell("5"), "einhundert minus fünfundneunzig")
             expect(Move.Tell("42"), "Was ist vierzig plus zwei?", "¿Cuánto es seis por siete?", "Combien font quarante-deux fois un ?",
                 "Quanto é oitenta e quatro dividido por dois?", "Quanto fa cinquanta meno otto?", "dreiundvierzig minus eins",
                 "veintidós más veinte", "quatre-vingt-quatre divisé par deux", "seis vezes sete", "ventuno più ventuno")
