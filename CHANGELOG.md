@@ -17,6 +17,7 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 - Select "Compare 2.1/2 and 1/2." and say "Read this aloud." Only the second fraction is read as one half.
 - Select "Width: <5 mm. Height: >5 mm." and say "Read this aloud." You hear less than and more than.
 - Try this: "What is 8-negative 3?" It now subtracts a negative number and gets 11.
+- Try this: "Convert .5 hours to minutes." You get 30 minutes.
 - Try this: "Find me an hour tomorrow from ten to eleven." A reminder with no duration no longer splits the hour unless you ask for time around it.
 - Pause a timer and set another for the same finish time. The two timers keep separate entries in the panel.
 - Try this: "Which is cheapest?" A price written as $1 299.99 with a narrow space is no longer read as one dollar.
