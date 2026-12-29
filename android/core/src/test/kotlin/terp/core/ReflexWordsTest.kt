@@ -19,6 +19,14 @@ class ReflexWordsTest {
         step("alarm", "time" to "07:30", "for" to ""), step("open", "app" to "Maps"), Move.Tell("42")
     )
 
+    @Test fun `the longest matching courtesy phrase belongs to the request`() {
+        val back = step("key", "keys" to "back")
+        for (s in listOf("Vær så snill og gå tilbake", "Vær så snill gå tilbake", "请你返回", "请返回")) {
+            assertEquals(s, back, Reflexes.read(s, null, apps))
+        }
+        assertEquals(null, Reflexes.read("请你返回然后打开Maps", null, apps))
+    }
+
     @Test fun `each sentence has one meaning across all the languages`() {
         assertEquals(phoneWords.map { it.language }.toSet(), commands.keys)
         val errors = mutableListOf<String>()
