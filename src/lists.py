@@ -226,7 +226,9 @@ def without(item):
 def clean(item, shop=False):
     item = re.sub(r"^(?:[-*•#]+ |\[[ xX]?\] )+", "", one(item)).strip(" ,;:").rstrip(".!")
     if shop:
-        item = re.sub(rf"(?i)^another (?:({_NUM})|(?={UNIT}\b))(?= ?\w)", lambda m: f"{m[1] or 'one'} more" + " " * (not m[1]), item)       # "another 2 eggs" are 2 more
+        # Only a whole quantity counts: the "ten" in "tent" is part of the item.
+        item = re.sub(rf"(?i)^another (?:({_NUM}){SIZE} |(\d+(?:[.,]\d+)?)(?=(?:kg|g|l|ml|oz|lbs?) \w)|(?={UNIT} ))(?=\w)",
+                      lambda m: f"{m[1] or m[2] or 'one'} more ", item)
         item = re.sub(r"(?i)^(?:some more|some|the|buy|get)\s+(?=\w)", "", item)
         if not AMOUNT.fullmatch(item) and not re.match(r"(?i)a (?:lot|few|couple|dozen|half)\b", item):
             item = re.sub(r"(?i)^an?\s+(?!and\b)(?=\w)", "", item)
