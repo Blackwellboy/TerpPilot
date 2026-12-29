@@ -86,6 +86,22 @@ class ReflexWordsTest {
     }
 
     /** A short word that starts a longer one must not leave the rest of it in the time or the number. */
+    @Test fun hourBeforeAlarmPeriod() {
+        fun alarm(time: String) = step("alarm", "time" to time, "for" to "")
+        for (s in listOf("Разбуди меня в семь часов утра", "Розбуди мене о сьомій годині ранку",
+            "Đặt báo thức lúc bảy giờ sáng", "Разбуди меня в семь утра")) {
+            assertEquals(s, alarm("07:00"), Reflexes.read(s, null, emptyList()))
+        }
+        for (s in listOf("Разбуди меня в три часа дня", "Розбуди мене о третій годині після обіду",
+            "Đặt báo thức lúc ba giờ chiều")) {
+            assertEquals(s, alarm("15:00"), Reflexes.read(s, null, emptyList()))
+        }
+        for (s in listOf("Разбуди меня в 12 часов утра", "Đặt báo thức lúc bảy giờ",
+            "Розбуди мене о сьомій годині ранку і відкрий Maps")) {
+            assertEquals(s, null, Reflexes.read(s, null, emptyList()))
+        }
+    }
+
     @Test fun `the longer form of a word is read whole`() {
         fun read(text: String) = Reflexes.read(text, null, apps)
         assertNotNull(read("المنبه الساعة 7:30 في الصباح"))
