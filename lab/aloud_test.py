@@ -19,6 +19,7 @@ def check(name, ok, seen=""):
 # ---- one piece, the way it is said
 aloud.month_first = lambda: True
 for text, want in {
+    "Width: <5 mm. Height: >5 mm.": "Width: less than 5 millimeters. Height: more than 5 millimeters.",
     "The meeting is at 14:30 on 2026-12-23.": "The meeting is at 2 30 P M on December 23, 2026.",
     "From 9:05 a.m. to 3:00 PM": "From 9 oh 5 A M to 3 P M", "He left at 4 p.m.": "He left at 4 P M.", "On 12/25/2026 or by 12/25": "On December 25, 2026 or by December 25",
     "It costs $1,250.50, down from $1.2M.": "It costs 1,250 dollars and 50 cents, down from 1.2 million dollars.", "$0.99, €3 and £3.01": "99 cents, 3 euros and 3 pounds and 1 penny",

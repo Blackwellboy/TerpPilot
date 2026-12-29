@@ -276,6 +276,7 @@ def spoken(text, whole=False):
     sub(r"^(\d{1,2})\. (?=\S)", r"\1, ")
     sub(r"(?<=\d) > (?=\d)", " is more than ")
     sub(r"(?<=\d) < (?=\d)", " is less than ")
+    sub(r"(?<!\S)([<>])\s?(?=\d)", lambda m: "less than " if m[1] == "<" else "more than ")
     sub(r"(?<!\w)(?:\+?1[ -])?\(?(\d{3})\)?[ -](\d{3})-(\d{4})\b", lambda m: ", ".join(map(spaced, m.groups())))
     sub(r"(?i)\b((?:order|invoice|ticket|account|tracking|reference|case|confirmation|booking|flight|code|pin|password|extension)(?: (?:number|no\.|id|is))?:?) ?#?(\d{4,})\b", lambda m: f"{m[1]} {spaced(m[2])}")
     sub(r"(?<![\w.,#])(?!\d+000\b)\d{7,}(?![\w.,]\d)\b", lambda m: ", ".join(spaced(m[0][i:i + 3]) for i in range(0, len(m[0]), 3)))

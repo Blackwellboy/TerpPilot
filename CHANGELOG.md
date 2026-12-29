@@ -2,6 +2,16 @@
 
 Every release, the newest first. To get it, say "update yourself", or close TerpPilot and run `update.cmd` (before 0.5.0 only that): your settings and history stay. `.venv\Scripts\python src\doctor.py --report` says which one you have.
 
+## 0.5.1
+
+### Fixed
+
+- Select "Width: <5 mm. Height: >5 mm." and say "Read this aloud." You hear less than and more than.
+
+### Known gaps
+
+- Most words on the bar and in Settings are still in English.
+
 ## 0.5.0
 
 The biggest step so far. It understands what you point at, speaks five more languages at once, works in Firefox and in your terminals, puts captions on whatever plays, and tells you more often what it saw instead of what it hoped. There are also scores for ten small local models under 7B in [docs/MODELS.md](docs/MODELS.md): none is ready to plan alone yet.
