@@ -36,7 +36,13 @@ internal object ReflexNumbers {
         "ochenta|ochenta y uno/ochenta y un|ochenta y dos|ochenta y tres|ochenta y cuatro|ochenta y cinco|ochenta y seis|ochenta y siete|ochenta y ocho|ochenta y nueve",
         "noventa|noventa y uno/noventa y un|noventa y dos|noventa y tres|noventa y cuatro|noventa y cinco|noventa y seis|noventa y siete|noventa y ocho|noventa y nueve",
         "cien",
-    )
+    ).let { base ->
+        buildMap {
+            putAll(base)
+            put("veintiuna", 21)
+            for ((name, value) in base) if (name.endsWith(" y uno")) put(name.dropLast(1) + "a", value)
+        }
+    }
 
     val french = numbers(
         "zéro|un/une|deux|trois|quatre|cinq|six|sept|huit|neuf",
