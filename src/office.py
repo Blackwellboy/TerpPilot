@@ -836,9 +836,11 @@ class Excel:
         self.set(at, k, value)
 
     def look(self, at, how):
-        # Check both colours before changing anything, including column widths.
+        # Check that the old formatting can be kept before changing anything.
         paints = {k: bgr(colour(v), "none") for k, v in how.items() if k in ("fill", "color")}
-        before = {k: self.before_paint(at, k, v) for k, v in paints.items()}
+        before = {k: self.before_paint(at, k, paints[k]) if k in paints else self.looked(at, k) for k in how if k != "width"}
+        if not all(before.values()):
+            raise Trouble("I cannot keep all the formatting for undo, so I left the cells as they were")
         for k, v in how.items():
             if k == "as":
                 self.shown_as(at, v)
@@ -848,7 +850,7 @@ class Excel:
                 self.apply(at, k, paints[k], before[k])
             else:
                 self.apply(at, k, bool(v) if k in ("bold", "italic", "wrap") else (2 if v else -4142) if k == "underline" else float(v) if k == "size" else
-                           dict(left=-4131, center=-4108, right=-4152)[v])
+                           dict(left=-4131, center=-4108, right=-4152)[v], before[k])
 
     def sort(self, box, col, down):
         area = self.cells(box)

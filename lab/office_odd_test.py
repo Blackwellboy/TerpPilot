@@ -294,7 +294,22 @@ def numbers():
             check(f"{want!r} read as {seen!r}, previously {old!r}", missed == ([] if ok else [(0, 0)]))
 
 
+def mixed_look():
+    for size, mixed, change in ((400, True, True), (401, False, True), (401, True, False)):
+        x = Excel([["Item", "Quantity"], ["Apples", 2]])
+        if mixed:
+            x.sheet.looks[2, 2] = dict(FontBold=True)
+        at = f"B2:B{size + 1}"
+        got = x.do(look=dict(italic=True, bold=True), at=at)
+        if change:
+            check(f"can format {size} cells when undo fits", got.startswith("Changed how") and x.sheet.looks[3, 2]["FontBold"], got)
+        else:
+            check("no partial change when undo will not fit", "undo" in got and x.sheet.looks == {(2, 2): dict(FontBold=True)}, got)
+        x.close()
+
+
 def total_bounds():
+    mixed_look()
     for text in ("USD 12.50", "12.50 usd", "EUR 1.234,56", "CHF 1'123.45", "CAD 15", "12.50 €", "US$12", "15 zł"):
         x = Excel([["Item", "Price"], ["A", 10], ["B", text], ["C", 20]])
         got = x.do(total="Price")
