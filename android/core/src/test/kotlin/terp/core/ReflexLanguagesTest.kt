@@ -89,6 +89,8 @@ class ReflexLanguagesTest(private val phrase: String, private val expected: Any?
             expect(alarm("07:00"), "Weck mich um sieben Uhr morgens", "Despiértame a las siete de la mañana", "Réveille-moi à sept heures du matin",
                 "Me acorde às sete da manhã", "Svegliami alle sette di mattina")
             expect(phone("battery"), "Wie hoch ist der Akkustand?", "¿Cuánta batería me queda?", "Niveau de batterie", "Quanta bateria resta?", "Quanta batteria rimane?")
+            expect(Move.Stop, "¡Basta!", "¡Páralo!", "¡Para, por favor!", "¡Detente!")
+            expect(null, "¡No pares!", "¡Basta y abre Maps!", "¡Basta! Luego sigue", "¡¡Basta!", "«¡Basta!»")
             expect(Move.Stop, "Stopp!", "Hör auf", "Detente", "Para", "Arrête tout", "Pare", "Cancele", "Fermati", "Basta")
 
             // 1990 French hyphenated compound numerals in spoken arithmetic.

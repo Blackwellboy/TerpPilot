@@ -136,7 +136,7 @@ internal object ReflexLanguages {
     )
 
     fun read(text: String, apps: List<AppInfo>): Move? {
-        val plain = Normalizer.normalize(text, Normalizer.Form.NFC).trimEnd()
+        val plain = Normalizer.normalize(text, Normalizer.Form.NFC).trimEnd().removePrefix("¡")
         val phrase = plain.removeSuffix("。").removeSuffix("？").removeSuffix("！").removeSuffix("؟").removeSuffix("।").trimEnd()
         Answers.volume(phrase) { read(it, emptyList()) }?.let { return it }
         var result = original(plain.replace(please, ""), apps)
