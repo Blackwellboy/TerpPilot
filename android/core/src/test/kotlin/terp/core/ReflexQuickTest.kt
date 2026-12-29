@@ -278,6 +278,21 @@ class ReflexQuickTest {
             assertTrue(s, move.line?.key in setOf(Line.Key.TIME_IN, Line.Key.TIME_IN_DAY))
         }
         assertNull(Reflexes.read("Wie spät ist es in Tokio und in Berlin?", null, emptyList()))
+        for ((s, city) in listOf(
+            "Wie spät ist es in Wien?" to "Wien", "Wie viel Uhr ist es in München?" to "München",
+            "Sag mir die Uhrzeit in Zürich" to "Zürich", "Wie spät ist es in Brüssel, bitte?" to "Brüssel",
+            "Wie spät ist es in Lissabon?" to "Lissabon", "Wie spät ist es in Athen?" to "Athen",
+            "Wie spät ist es in Moskau?" to "Moskau", "Wie spät ist es in Singapur?" to "Singapur",
+            "Wie spät ist es in Mu\u0308nchen?" to "München"
+        )) {
+            val move = Reflexes.read(s, null, emptyList()) as Move.Tell
+            assertTrue(s, move.line?.key in setOf(Line.Key.TIME_IN, Line.Key.TIME_IN_DAY))
+            assertEquals(s, city, move.line?.args?.get(1))
+        }
+        for (s in listOf("Wie spät ist es in Wien morgen?", "Wie spät ist es in München und in Zürich?",
+            "Wie spät ist es in Australien?", "Wie spät ist es in den USA?", "Wie spät ist es in Österreich?", "What time is it in Wien?")) {
+            assertNull(s, Reflexes.read(s, null, emptyList()))
+        }
         assertNull(Reflexes.read("¿Qué hora es en Tokio mañana?", null, emptyList()))
         assertEquals(Move.Tell("0.00001 km"), Reflexes.read("1 cm to km", null, emptyList()))
         assertEquals(Move.Tell("About 0.0022 lb"), Reflexes.read("1 g to lb", null, emptyList()))
