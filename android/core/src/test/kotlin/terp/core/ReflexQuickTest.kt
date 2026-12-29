@@ -362,6 +362,20 @@ class ReflexQuickTest {
         assertNull(ReflexDates.read("what day was yesterday and call sam", last))
     }
 
+    @Test fun isoCalendarQuestions() {
+        val today = LocalDate.of(2025, 12, 31)
+        for (s in listOf("what day is 2028-02-29", "what weekday is 2028-02-29", "what day does 2028-02-29 fall on")) {
+            assertEquals(s, "Tuesday, 29 February 2028", ReflexDates.read(s, today))
+        }
+        assertEquals("1 day until Thursday, 1 January 2026.", ReflexDates.read("days until 2026-01-01", today))
+        assertEquals("0 days until Wednesday, 31 December 2025.", ReflexDates.read("days till 2025-12-31", today))
+        for (s in listOf("what day is 2026-02-29", "what day is 2025-00-01", "what day is 2026-04-31",
+            "what day is 1582-12-31", "days until 2025-12-30", "what day is 02/03/2026",
+            "what day is 2026-01-01 at noon", "what day is 2026-01-01 and open maps")) {
+            assertNull(s, ReflexDates.read(s, today))
+        }
+    }
+
     @Test fun sameInstant() {
         fun time(place: String, now: String) = ReflexWorldTime.read("time in $place", ZonedDateTime.parse(now))?.words
         assertEquals("It is 16:00 in the United Arab Emirates.", time("the united arab emirates", "2026-07-01T12:00Z"))
