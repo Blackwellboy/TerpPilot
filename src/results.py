@@ -151,11 +151,18 @@ def one_line(a, b):
     return min(a[3], b[3]) - max(a[1], b[1]) > .4 * min(a[3] - a[1], b[3] - b[1])
 
 
+def card_words(text):
+    """Keep fixed thousands separators in prices distinct from spaces before a quantity."""
+    if "\u00a0" in text or "\u202f" in text:
+        text = MONEY.sub(lambda m: re.sub(r"(?<=\d)[\u00a0\u202f](?=\d{3}(?!\d))", "", m[0]), text)
+    return " ".join(text.split())
+
+
 def pieces(rows):
     """The words on a thing, each once: a control and the text in it say the same, and a price is often cut into "$", "64" and "99"."""
     out = []
     for n, r in enumerate(rows):
-        label = " ".join(str(r["label"]).split())
+        label = card_words(str(r["label"]))
         if not label or r["role"] in ("Edit", "ComboBox", "CheckBox", "RadioButton", "Slider", "Spinner"):
             continue
         if r["role"] != "Text":                 # a box around words that follow by themselves
@@ -416,7 +423,8 @@ def read_card(rows, title=None, edge=None):
     name, link = named(rows, title)
     # what its name says about money and hours is about something else: "Gift card $50", "24 h candle". Only if the rest says it too
     if link is not None and name == " ".join(link["label"].split()):
-        text = text.replace(name + "\n", " " * len(name) + "\n")
+        line = card_words(link["label"])
+        text = text.replace(line + "\n", " " * len(line) + "\n")
     found = prices(text, spots)
     price, old, clear = costs(found)
     stars, scale, votes = rated(text)
