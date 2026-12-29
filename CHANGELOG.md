@@ -13,6 +13,7 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 - Select "Extend it by 1/2 day" and say "Read this aloud." You hear one half day.
 - Select "Width: <5 mm. Height: >5 mm." and say "Read this aloud." You hear less than and more than.
 - Try this: "What is 8-negative 3?" It now subtracts a negative number and gets 11.
+- Try this: "Convert .5 hours to minutes." You get 30 minutes.
 - Try this: "Find me an hour tomorrow from ten to eleven." A reminder with no duration no longer splits the hour unless you ask for time around it.
 - Try this: "Which is cheapest?" A price written as $1 299.99 with a narrow space is no longer read as one dollar.
 - Select a subtraction that starts with a negative percentage and say "Read this aloud." You hear the minus before each negative number and the subtraction between them.

@@ -123,6 +123,14 @@ def answers():
         for text, want in table.items():
             got = sums.answer(text, NOW, "-US"); seen += want is not None
             check(f"{name}: {text}", got == want, got)
+    for text, want in (("convert .5 hours to minutes", "0.5 hours is 30 minutes."),
+                       ("How many minutes in .5 hours?", "0.5 hours is 30 minutes."),
+                       ("what time is it in .5 hours", "It will be 3:30 PM."),
+                       ("convert .25 hours to minutes", "0.25 hours is 15 minutes.")):
+        for request in (text, reflex.gist(text)):
+            got = sums.answer(request, NOW, "-US")
+            check(f"the decimal stays in {text}", got == want, (request, got))
+    check("a stray point before a word still joins the sentence", reflex.gist("right, cool .Um, go back") == "Um, go back")
     check("at least 150 answers", seen >= 150, seen); print(f"   {seen} answers")
 
 

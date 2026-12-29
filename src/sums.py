@@ -42,7 +42,7 @@ def digits(w):
         n, k = None, i
         if figure(w[i]) or w[i] in SMALL or w[i] == "a" and w[i + 1:i + 2] and w[i + 1] in {*SCALE, "dozen"}:
             if figure(w[i]) and not (w[i + 1:i + 2] and w[i + 1] in {*SCALE, "dozen"} or w[i + 1:i + 3] == ["and", "a"]):
-                out.append(w[i].replace(",", ""))           # as he wrote it: "05" is minutes
+                out.append(("0" if w[i].startswith(".") else "") + w[i].replace(",", ""))           # as he wrote it: "05" is minutes
                 i += 1
                 continue
             whole, now, last = 0, None, 10 ** 12
