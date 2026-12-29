@@ -268,7 +268,7 @@ def spoken(text, whole=False):
     sub(r"\$(?=[A-Z]{2,12}\b)", "")
     sub(r"\b((?:19|20)\d\d)-(\d\d)-(\d\d)(?:T(?=\d\d:\d\d))?", lambda m: (day(m[1], int(m[2]), int(m[3])) or m[0]) + (" at " if m[0].endswith("T") else ""))
     sub(r"(?<![\d/])(\d{1,2})/(\d{1,2})/(\d{4}|\d\d)(?![\d/])", slashed)
-    sub(r"(?i)(?<=\b(?:on|by) )(\d{1,2})/(\d{1,2})()(?![\d/])", slashed)
+    sub(r"(?i)(?<=\b(?:on|by) )(\d{1,2})/(\d{1,2})()(?![\d/]|\s+days?\b)", slashed)
     sub(r"(?<=\d)\s?[-–]\s?(?=\d{1,2}:\d\d)", " to ")
     sub(r"(?i)(?<![\d:.])([01]?\d|2[0-3]):([0-5]\d)(?!:?\d)(?:\s?([ap])\.?m\b\.?)?", clock)
     sub(r"(?i)(?<![\d:.])(1[0-2]|0?[1-9])()\s?([ap])\.?m\b\.?", lambda m: f"{int(m[1])} {m[3].upper()} M" + ("." if m[0].endswith(".") and not re.match(r"\s*[a-z,;:.]", m.string[m.end():]) else ""))

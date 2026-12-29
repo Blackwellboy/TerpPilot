@@ -36,6 +36,7 @@ for text, want in {
     "5 - 3 = 2, and 5 - 8 = -3.": "5 minus 3 equals 2, and 5 minus 8 equals minus 3.", "120 – 45.50 = 74.50": "120 minus 45.50 equals 74.50", "$10 - $7 = $3": "10 dollars minus 7 dollars equals 3 dollars", "3 × 4 = 12 and 100 / 4 = 25": "3 times 4 equals 12 and 100 divided by 4 equals 25",
     "Add 1 1/2 cups of flour and 1/2 cup of milk, then wait 2 3/4 hours": "Add 1 and one half cups of flour and one half cup of milk, then wait 2 and three quarters hours", "It ran 1h 1m, then 2h 30m": "It ran 1 hour and 1 minute, then 2 hours and 30 minutes",
     "1920 x 1080, 20 - 25 people, May 5 - May 7": "1920 by 1080, 20 to 25 people, May 5, May 7",
+    "Extend it by 1/2 day.": "Extend it by one half day.", "We met on 5/7 days.": "We met on 5 out of 7 days.",
     # and what must stay as it is
     "The answer is 42.": "The answer is 42.", "They won 3-2 and/or drew.": "They won 3-2 and/or drew.", "YouTube, iPhone and macOS": "YouTube, iPhone and macOS", "The U.S. team, Dr. Smith": "The U.S. team, Dr. Smith",
     "1,250 orders in 2026": "1,250 orders in 2026", "Priya Nair, 5 mats, urgent": "Priya Nair, 5 mats, urgent", "It is a well-known, two-way thing": "It is a well-known, two-way thing", "It cost 1500000": "It cost 1500000",
