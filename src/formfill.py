@@ -465,7 +465,11 @@ def chosen(said, names):
     if exact:
         return exact[:1]
     if (one := nth(said, names)) is not None:
-        return [one] if one else []
+        if one:
+            return [one]
+        if m := BY_NAME.fullmatch(said):
+            return [n for n in names if flat(n) == flat(m[1])][:1]       # a choice can be called "Option 0" itself
+        return []
     if (yes := words.verdict(said)) is not None and (hit := [n for n in names if flat(n) == ("yes" if yes else "no")]):
         return hit
     m = BY_NAME.fullmatch(said)
@@ -532,7 +536,11 @@ class Fields:
         when, hwnd, _, names = self.offered
         if names and time.time() - when < FRESH and window is not None and window.at["window_id"] == hwnd:
             if (one := nth(text, names)) is not None:
-                return act("choose", name=one) if one else act("choices")
+                if one:
+                    return act("choose", name=one)
+                m = BY_NAME.fullmatch(text)
+                hit = next((n for n in names if flat(n) == flat(m[1] if m else text)), None)
+                return act("choose", name=hit) if hit else act("choices")
             if (m := BY_NAME.fullmatch(text)) and any(flat(n) == flat(m[1]) for n in names):
                 return act("choose", name=next(n for n in names if flat(n) == flat(m[1])))
         return None

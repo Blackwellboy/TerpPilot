@@ -129,6 +129,7 @@ def names():
     for said in ("option 0", "choice zero", "pick option number zero", "select choice 0"):
         check(f"zero is outside the choices: {said}", formfill.chosen(said, some) == [])
     check("a real option zero label", formfill.chosen("option 0", ["Option 0", "Other"]) == ["Option 0"])
+    check("a real option zero label with a verb", formfill.chosen("choose option 0", ["Option 0", "Option 1", "Other"]) == ["Option 0"])
     check("option one is the first", formfill.chosen("option 1", some) == some[:1])
     for t, want in {"first class": ["First class"], "the third one": ["New Zealand"], "option two": ["Second class"], "the last one": ["No"], "new zealand please": ["New Zealand"], "class": ["First class", "Second class"], "yes please": ["Yes"], "nope": ["No"], "the tenth one": [], "Peru": []}.items(): check(f"which choice: {t}", formfill.chosen(t, some) == want, formfill.chosen(t, some))
     colours = ["Blue", "Red", "Not applicable"]
