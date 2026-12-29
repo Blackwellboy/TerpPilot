@@ -20,6 +20,7 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 - On Wednesday, ask "What is on this Wednesday?" You get today, just as you do for "this Wednesday".
 - Select "2023-02-29" and say "Read this aloud." The reader no longer announces a leap day in a year without one.
 - On Sunday ask "Am I free on Monday of the coming week?" The calendar shortcut no longer treats it as a request for the entire week.
+- Try this: "Add vitamin D and a lemon to my shopping list." You get two entries.
 - Select "Extend it by 1/2 day" and say "Read this aloud." You hear one half day.
 - Select "Compare 2.1/2 and 1/2." and say "Read this aloud." Only the second fraction is read as one half.
 - Select "Width: <5 mm. Height: >5 mm." and say "Read this aloud." You hear less than and more than.
