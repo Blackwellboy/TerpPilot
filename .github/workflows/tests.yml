@@ -9,7 +9,34 @@ concurrency:                  # a newer push makes the older run pointless
 permissions:
   contents: read
 jobs:
+  changed:                    # does a pull request only touch programs that share nothing with Windows? The same words stand in bench.yml, and lab/check_test.py tries them
+    if: github.event_name == 'pull_request'          # a push to main or next always runs everything
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      elsewhere: ${{ steps.look.outputs.elsewhere }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2      # the pull request merged into its branch, and both sides of that
+          persist-credentials: false
+      - id: look              # only the word yes leaves Windows out. An error here says nothing, so then everything runs
+        shell: python3 {0}
+        run: |
+          import os, re, subprocess
+          def git(*words): return subprocess.run(["git", *words], check=True, capture_output=True).stdout.decode("utf-8")
+          git("rev-parse", "--verify", "HEAD^2")          # not a merge: then the line below would only see the last commit
+          names = git("diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD").split("\0")[:-1]          # a file that moved is there twice, with its old name and its new one
+          def elsewhere(name):
+              if not re.fullmatch(r"(android|linux|mac)/[A-Za-z0-9_@+.,()= /-]{1,190}", name) or name.lower().endswith(".ps1"): return False          # only Windows can read a .ps1
+              return not any(re.match(r"(?i)(con|prn|aux|nul|com\d|lpt\d) *(\.|$)", part) or part[-1:] in (" ", ".") for part in name.split("/"))          # with such a name nobody gets the project onto a Windows PC
+          rest = [name for name in names if not elsewhere(name)]
+          print(len(names), "files changed, that Windows may need:", rest[:20])
+          if names and not rest:
+              with open(os.environ["GITHUB_OUTPUT"], "a") as out: out.write("elsewhere=yes\n")
   shares:                     # all of it is more than half an hour on one machine, so three share it: lab/check.py says which runs what
+    needs: changed
+    if: ${{ !cancelled() && needs.changed.outputs.elsewhere != 'yes' }}
     runs-on: windows-latest
     timeout-minutes: 45
     strategy:
@@ -29,10 +56,31 @@ jobs:
         if: ${{ always() && startsWith(matrix.share, '1/') }}
         timeout-minutes: 5
         run: python lab/explorer_test.py
-  tests:                      # one answer for all the shares
-    needs: shares
+  files:                      # what the shares would have read of the other programs: every file, and the links that the guides have to them
+    needs: changed
+    if: ${{ !cancelled() && needs.changed.outputs.elsewhere == 'yes' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: grep -hE '^(aiohttp|playwright|pyflakes)[<>=]' requirements.txt lab/requirements.txt > "$RUNNER_TEMP/reading.txt" && pip install -r "$RUNNER_TEMP/reading.txt"          # the others are for Windows
+      - run: python lab/check.py quick
+      - run: python lab/elsewhere.py lab/docs_test.py          # with a stand-in for Windows
+  tests:                      # one answer for all of it
+    needs: [changed, shares, files]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: test "${{ needs.shares.result }}" = success
+      - env:
+          ELSEWHERE: ${{ needs.changed.outputs.elsewhere }}
+          CAME: changed ${{ needs.changed.result }}, shares ${{ needs.shares.result }}, files ${{ needs.files.result }}
+        run: |
+          echo "$CAME"
+          if [ "$ELSEWHERE" = yes ]; then test "$CAME" = "changed success, shares skipped, files success"
+          else test "${{ needs.shares.result }}" = success; fi

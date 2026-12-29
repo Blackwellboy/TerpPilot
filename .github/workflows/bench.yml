@@ -16,7 +16,34 @@ env:
   CUA_TELEMETRY_ENABLED: 'false'
   CUA_DRIVER_RS_TELEMETRY_ENABLED: 'false'
 jobs:
+  changed:                    # does a pull request only touch programs that share nothing with Windows? The same words stand in tests.yml, and lab/check_test.py tries them
+    if: github.event_name == 'pull_request'          # a push to main or next always runs everything
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      elsewhere: ${{ steps.look.outputs.elsewhere }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2      # the pull request merged into its branch, and both sides of that
+          persist-credentials: false
+      - id: look              # only the word yes leaves Windows out. An error here says nothing, so then everything runs
+        shell: python3 {0}
+        run: |
+          import os, re, subprocess
+          def git(*words): return subprocess.run(["git", *words], check=True, capture_output=True).stdout.decode("utf-8")
+          git("rev-parse", "--verify", "HEAD^2")          # not a merge: then the line below would only see the last commit
+          names = git("diff", "--no-renames", "--name-only", "-z", "HEAD^1", "HEAD").split("\0")[:-1]          # a file that moved is there twice, with its old name and its new one
+          def elsewhere(name):
+              if not re.fullmatch(r"(android|linux|mac)/[A-Za-z0-9_@+.,()= /-]{1,190}", name) or name.lower().endswith(".ps1"): return False          # only Windows can read a .ps1
+              return not any(re.match(r"(?i)(con|prn|aux|nul|com\d|lpt\d) *(\.|$)", part) or part[-1:] in (" ", ".") for part in name.split("/"))          # with such a name nobody gets the project onto a Windows PC
+          rest = [name for name in names if not elsewhere(name)]
+          print(len(names), "files changed, that Windows may need:", rest[:20])
+          if names and not rest:
+              with open(os.environ["GITHUB_OUTPUT"], "a") as out: out.write("elsewhere=yes\n")
   controls:
+    needs: changed
+    if: ${{ !cancelled() && needs.changed.outputs.elsewhere != 'yes' }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
