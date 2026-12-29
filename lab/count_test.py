@@ -134,6 +134,12 @@ def rules():
     rows = stock(); rows[1][2] = "8"; c, s = counting(rows); tell(c, "Blue mugs six", "Red mugs eight", "No, napkins")
     check("a change of name after a number that was there already", col(c) == {"Blue mugs": "6", "Red mugs": "8", "Napkins": "8"}, col(c)); c.stop()
 
+    for row, reply, want in (("First aid", "the first one", "14"), ("Second chance", "the second one", "6"), ("Last resort", "the last one", "6")):
+        rows = [*stock(), [row, "10", ""]]; c, s = counting(rows)
+        tell(c, "Napkins 14, 6", "done"); said = tell(c, reply)
+        check(f"which number, beside a row called {row}", col(c) == {"Napkins": want}, (said, rows))
+        c.stop()
+
     boxes = count.Rows([(i, x, []) for i, x in enumerate(("Box 1", "Packing Tape", "Flour"))]); got = {t: [(" ".join(x.name).lower(), x.value) for x in count.heard_as(t, boxes)] for t in ("Box 1 0.75", "Flour 1 3/4")}
     check("the number of a box is no part of its count", got == {"Box 1 0.75": [("box 1", .75)], "Flour 1 3/4": [("flour", 1.75)]}, got)
     for reply, want in (("the first one", "14"), ("the second one", "6"), ("last", "6"), ("nine", "9"), ("the third one", "")):

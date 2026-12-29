@@ -1387,6 +1387,12 @@ class Count:
             hits = [c for c in d.fits if set(Rows.key(said)) & set(Rows.key(self.heads[c]))]
             hits = hits if len(hits) == 1 else picked
             return self.into(hits[0]) if hits else self.unclear(d)
+        if d.kind == "numbers" and d.row is not None and (m := re.fullmatch(r"(?:the )?(?P<which>first|second|third|fourth|last)(?: one)?", said)):
+            n = NTH[m["which"]]
+            if not d.value or n >= len(d.value):
+                return self.unclear(d)
+            v, agreed = d.value[n], ("twice", ("filled", getattr(d, "now", None)))
+            return self.answered(d, lambda: self.settle(d.name, [d.row], True, v, agreed=(*agreed, "big") if v == d.value else agreed))
         if SKIP.match(said) or words.DONE.match(said) or DONE.match(said):
             return self.answered(d)
         text = re.sub(r"(?i)\b(the (?:\w+ ){1,3})ones?\b", r"\1", text)           # "the blue one" is no number
@@ -1421,8 +1427,6 @@ class Count:
         go = lambda v: self.answered(d, lambda: self.settle(d.name, [d.row], True, v, agreed=(*agreed, "big") if v == d.value else agreed))          # another number than the one he was asked about may be far too big again
         if d.kind == "twice" and re.search(r"\b(?:both|together|add|sum|plus)\b", said) and all(isinstance(v, (int, float)) for v in (d.first, d.value)):
             return go(d.first + d.value)
-        if d.kind == "numbers" and nth is not None and re.fullmatch(r"(?:the )?(?:first|second|third|fourth|last)(?: one)?", said):
-            return go(d.value[nth]) if nth < len(d.value) else self.unclear(d)
         if d.kind == "twice" and nth in (0, 1, -1):
             return go((d.first, d.value)[nth])
         if x.value is not None and not isinstance(x.value, list):
