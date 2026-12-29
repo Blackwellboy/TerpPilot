@@ -17,6 +17,7 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 - Select "Extend it by 1/2 day" and say "Read this aloud." You hear one half day.
 - Select "Compare 2.1/2 and 1/2." and say "Read this aloud." Only the second fraction is read as one half.
 - Select "Width: <5 mm. Height: >5 mm." and say "Read this aloud." You hear less than and more than.
+- With live captions on, a word added just before a line wraps stays visible long enough to read.
 - Try this: "What is 8-negative 3?" It now subtracts a negative number and gets 11.
 - Try this: "Convert .5 hours to minutes." You get 30 minutes.
 - Try this: "Find me an hour tomorrow from ten to eleven." A reminder with no duration no longer splits the hour unless you ask for time around it.
