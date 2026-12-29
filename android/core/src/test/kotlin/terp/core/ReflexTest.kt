@@ -146,6 +146,11 @@ class ReflexTest(private val phrase: String, private val expected: Any?) {
             expect(Move.Tell("123"), "add one hundred and twenty to three", "Add 14 to a hundred and nine", "add fourteen and one hundred and nine",
                 "add a hundred and nine and fourteen", "add negative two to a hundred and twenty-five")
             expect(Move.Tell("309"), "add a hundred and two hundred and nine", "add two hundred and nine to a hundred")
+            expect(Move.Tell("-2"), "what is minus five plus three?", "calculate minus 5 + 3", "work out minus 5 minus minus 3")
+            expect(Move.Tell("8"), "what's 5 minus minus 3?", "how much is five minus minus three?", "compute 5 - minus 3")
+            expect(Move.Tell("-8"), "tell me what is minus 5 minus 3", "what is minus 4 times 2", "calculate 16 divided by minus 2")
+            expect(Move.Tell("2"), "what is 5 plus minus 3?", "calculate minus 10 divided by minus 5", "what is minus 25% of minus 8?", "5 − 3")
+            expect(Move.Tell("0.75"), "what is minus 1.5 plus 2.25?")
 
             expect(go("https://example.com/"), "go to example.com", "open example dot com", "please open HTTPS://Example.com")
             expect(go("https://example.org/Some/Path"), "go to example.org/Some/Path")
@@ -202,6 +207,9 @@ class ReflexTest(private val phrase: String, private val expected: Any?) {
                 "alarm for 25:00", "wake me up at 07:70", "set alarm for seven", "alarm for 13 pm", "alarm at 10 pm every other day", "wake me tomorrow at noon", "cancel all timers",
                 "what is 12 plus", "two plus three times four", "2 / 0", "add 5 to the total", "5% of this", "what's the square root of two", "3 plus 2 and send it",
                 "add two to three and four", "add 5 to 6 to 7", "add two and three and four", "add 14 to a hundred and nine and a half", "add 14 to a hundred and nine apples",
+                "minus five plus three", "minus 5 + 3", "5 plus minus 3", "5 minus minus 3", "minus 5 - 3", "add minus 2 to 5", "subtract minus 5 from 10",
+                "what is minus 5?", "what is minus 5 plus 3 times 2?", "what is 5 minus minus 3 minus 1?", "what is minus minus 5 plus 3?",
+                "what is 5 plus minus minus 3?", "what is minus -5 plus 3?", "what is minus negative 5 plus 3?", "what is minus −5 plus 3?", "what is 5 plus minus −3?",
                 "open javascript:alert(1)", "go to https://example.com@other.org", "go to example.com then press enter", "go to dot com", "go to example dot com later",
                 "search for cats and tell me what you find", "search for my messages", "search for the", "search for this", "search for maps on an unknown app",
                 "search WhatsApp for Tom", "search for cats in Messages", "look up the balance on my account", "search the web for ...", "search for", "search for cats then go back",

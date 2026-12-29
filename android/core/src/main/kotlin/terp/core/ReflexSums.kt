@@ -52,6 +52,7 @@ internal fun sumAnswer(s: String): String? {
     if (s.length > 160) return null
     val words = s.replaceFirst(question, "")
     if (words.isEmpty()) return null
+    val asked = words != s
     val (first, sign, second) = when {
         words.startsWith("add ") -> {
             val (a, b) = addends(words.removePrefix("add ")) ?: return null
@@ -74,8 +75,9 @@ internal fun sumAnswer(s: String): String? {
             Triple(words.take(m.range.first), m.value.trim(), words.drop(m.range.last + 1))
         }
     }
-    val a = amount(first) ?: return null
-    val b = amount(second) ?: return null
+    fun operand(part: String) = amount(if (asked && part.startsWith("minus ")) "negative " + part.removePrefix("minus ") else part)
+    val a = operand(first) ?: return null
+    val b = operand(second) ?: return null
     var approximate = false
     val result = when (sign) {
         "+", "plus" -> a + b
