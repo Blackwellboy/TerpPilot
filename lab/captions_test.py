@@ -143,6 +143,13 @@ def lines():
     b = captions.Board(wide=5); b.put(["first", "next"], 1, 1); b.tick(1); b.rows = 1; b.put(["third", "last"], 2, 2); b.tick(2)
     check("show both languages: one line each, with time to read each one", b.lines == ["third"] and len(b.queue) == 1, b.lines)
     b.rows = 2; b.tick(3); check("only the translation again: just the last two lines", b.lines == ["third", "last"] and len(b.kept) == 4, b.lines)
+    for rows in (1, 2):
+        b = captions.Board(rows=rows, wide=9)
+        b.put(["one"], 1, 1); b.tick(1)
+        b.put(["two", "three"] + (["another"] if rows == 2 else []), 2, 2); b.tick(2)
+        check(f"a late word gets reading time with {rows} lines", b.lines[0] == "one two" and len(b.queue) == 1, b.lines)
+        b.tick(2.5)
+        check("the waiting text follows once", not b.queue and b.lines[0] == "three" and b.kept[0] == [1, "one two"], b.kept)
     b = captions.Board(); b.put(("so " * 200).split(), 0, 0); t = 0
     while b.queue: t += .05; b.tick(t)
     check("however much comes at once, it can be read", 15 < t < 30, f"600 letters in {t:.0f} s"); check("Japanese is cut without spaces", captions.split("今日は、いい天気です。") == list("今日") + ["は、"] + list("いい天気で") + ["す。"])
