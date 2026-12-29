@@ -27,6 +27,7 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 - Select a subtraction that starts with a negative percentage and say "Read this aloud." You hear the minus before each negative number and the subtraction between them.
 - Try this: "Read this article." Closing quotes and brackets stay with the sentence they finish.
 - Try this: "Show me four stars and up." An exact four-star filter no longer counts as four and up.
+- If a tick box stops reporting its state after a change, TerpPilot says it could not confirm the change.
 - Try this: "Clear all filters." A colour and a brand both called Blue can now be cleared together.
 - Try this: "Choose option zero." In a numbered list starting at one, the last option is no longer chosen.
 - Try this: "Replace every draft with final." If there are more than 1,000 matches in Word, it asks for more words before changing anything.

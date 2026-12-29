@@ -130,7 +130,7 @@ def lacks(check, row=None):
         return f"{q(x['gone'])} is still there"
     if "address" in x:
         return "it is not the page I expected"
-    if name and "selected" in x:
+    if name and "selected" in x and row.get("selected") is not None:
         return f"{name} is still {'off' if x['selected'] else 'on'}"
     if name and "value" in x and row.get("value"):
         return f"{name} says {q(row['value'])} and not {q(x['value'])}"
