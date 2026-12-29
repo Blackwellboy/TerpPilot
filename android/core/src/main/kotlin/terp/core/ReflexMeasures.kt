@@ -28,7 +28,7 @@ internal object ReflexMeasures {
         add("temperature", "°F", "1", "f|fahrenheit")
     }
     private val question = Regex("^(?:what is|what's|how much is|convert) ")
-    private val conversion = Regex("""(.+?) ?(?:degrees? |° ?)?([a-z]+) (?:in|to) (?:degrees? |° ?)?([a-z]+)""")
+    private val conversion = Regex("""(.+?) ?(?:degrees? |° ?)?([a-z]+) (?:in|to|into) (?:degrees? |° ?)?([a-z]+)""")
     private val bill = Regex("""split (.+?)(?: (?:by|between|among) (.+?)(?: people)?| (.+?) ways)(?: with (?:a )?(.+?)(?: ?%| per ?cent) tip)?""")
     private val fraction = Regex("""(\d{1,5})/(\d{1,5})""")
 
