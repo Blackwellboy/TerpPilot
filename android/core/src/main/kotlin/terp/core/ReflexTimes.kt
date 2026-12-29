@@ -228,6 +228,7 @@ internal object ReflexTimes {
         if (minute > 59) return null
         if (period != null) {
             if (hour !in 1..12) return null
+            if (hour == 12 && period == "in the evening") return null  // never silently choose noon
             val morning = period.startsWith('a') || period == "in the morning"
             hour = hour % 12 + if (morning) 0 else 12
         } else if (hour !in 0..23 || (!named && digits == null && hour in 1..12)) {
