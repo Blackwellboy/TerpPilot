@@ -38,6 +38,7 @@ Every release, the newest first. To get it, say "update yourself", or close Terp
 - Select a subtraction that starts with a negative percentage and say "Read this aloud." You hear the minus before each negative number and the subtraction between them.
 - Try this: "Read this article." Closing quotes and brackets stay with the sentence they finish.
 - When asked "Napkins, I heard one four or six. Which number is it?", say "the first one" for fourteen or "the second one" for six.
+- With only a ten-minute pasta timer running, say "Cancel the 10 minute timer for rice." The shortcut leaves pasta running.
 - Try this: "Show me four stars and up." An exact four-star filter no longer counts as four and up.
 - If a tick box stops reporting its state after a change, TerpPilot says it could not confirm the change.
 - With "10,500 reviews" and no star rating on a result, ask "Which is rated highest?" The number of reviews no longer makes that item a ten out of ten.
