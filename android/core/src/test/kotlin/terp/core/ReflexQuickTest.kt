@@ -236,6 +236,39 @@ class ReflexQuickTest {
         }
     }
 
+    @Test fun conversionsInto() {
+        for (phrase in listOf("convert three miles into kilometres", "Can you convert three miles into kilometres?")) {
+            val move = Reflexes.read(phrase, null, emptyList()) as Move.Tell
+            assertEquals(phrase, "About 4.83 km", move.words)
+            assertEquals(phrase, Line.Key.ABOUT_NUMBER, move.line?.key)
+        }
+        for ((expected, phrase) in listOf(
+            "5 mi" to "convert 8.04672 kilometres into miles",
+            "6.35 cm" to "convert 2.5 inches into centimetres",
+            "45.72 cm" to "what is 1.5 feet into cm?",
+            "0.00125 m" to "what's 1.25 mm into metres?",
+            "1.25 kg" to "how much is 1250 grams into kg?",
+            "25.4 cm" to "10 in into cm",
+            "1.5 l" to "convert 1500 ml into litres"
+        )) {
+            val move = Reflexes.read(phrase, null, emptyList()) as Move.Tell
+            assertEquals(phrase, expected, move.words)
+            assertNull(phrase, move.line)
+        }
+        for (phrase in listOf(
+            "convert three miles into kilometres per hour", "convert three miles into kilometres and text Mia",
+            "convert three miles into kilometres then open Maps", "convert three miles into kilometres tomorrow",
+            "convert three miles into", "convert into kilometres", "convert miles into kilometres",
+            "tell me how to convert three miles into kilometres", "what is convert three miles into kilometres",
+            "convert 1.25 Mm into metres", "convert 2 ML into L",
+            "convert -5 miles into km", "convert 10 ml into grams", "convert 10 km into km",
+            "convert 2 cups of flour into grams"
+        )) {
+            assertNull(phrase, Reflexes.read(phrase, null, emptyList()))
+            assertEquals(phrase, listOf(phrase), Reflexes.split(phrase))
+        }
+    }
+
     @Test fun `alarms that repeat every week`() {
         val week = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
         fun check(phrase: String, time: String, days: List<String>, label: String = "") = assertEquals(phrase,
