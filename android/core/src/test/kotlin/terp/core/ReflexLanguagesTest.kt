@@ -24,7 +24,8 @@ class ReflexLanguagesTest(private val phrase: String, private val expected: Any?
 
     companion object {
         private val apps = listOf("Maps", "YouTube", "Notes", "Notes", "Maps und Mail", "Maps y Mail",
-            "Maps et Mail", "Maps e Mail").mapIndexed { i, name -> AppInfo(name, "example.app$i") }
+            "Maps et Mail", "Maps e Mail", "Cinéma", "Größe", "Diseño", "Estação", "Età", "Señal", "Señal",
+            "Cinéma et Musée", "Größe nicht", "Diseño y Señal", "Estação não", "Età non").mapIndexed { i, name -> AppInfo(name, "example.app$i") }
 
         @JvmStatic @Parameterized.Parameters(name = "{index} {0}")
         fun sentences(): List<Array<Any?>> = buildList {
@@ -44,6 +45,13 @@ class ReflexLanguagesTest(private val phrase: String, private val expected: Any?
             expect(Move.Tell("2.5"), "Wie viel ist 5 geteilt durch 2?", "diez entre cuatro", "calcule 2,2 + 0,3",
                 "quanto dá 5 dividido por 2", "calcola dieci diviso quattro")
             expect(Move.Tell("≈ 0.33333333"), "eins durch drei", "uno entre tres", "un divisé par trois", "um dividido por três", "uno diviso tre")
+            expect(move("open", "app" to "Cinéma"), "Ouvre Cinéma", "Ouvre Cine\u0301ma", "Ouvre l’appli Cinéma")
+            expect(move("open", "app" to "Größe"), "Öffne Größe", "Mach Größe auf")
+            expect(move("open", "app" to "Diseño"), "Abre Diseño", "Abre Disen\u0303o")
+            expect(move("open", "app" to "Estação"), "Abra Estação")
+            expect(move("open", "app" to "Età"), "Apri Età")
+            expect(null, "Abre Señal", "Ouvre Cinéma et Musée", "Öffne Größe nicht", "Abre Diseño y Señal",
+                "Abra Estação não", "Apri Età non")
             expect(move("open", "app" to "Maps"), "Öffne Maps", "Abre Maps", "Ouvre Maps", "Abra Maps", "Apri Maps")
             expect(move("open", "app" to "YouTube"), "Mach You Tube auf", "abre la aplicación YouTube", "ouvre l’appli YouTube",
                 "abra o aplicativo YouTube", "apri l'app YouTube")
