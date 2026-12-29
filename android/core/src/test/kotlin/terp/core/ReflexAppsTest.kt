@@ -40,6 +40,20 @@ class ReflexAppsTest {
         assertNull(ReflexApps.searchApp("https://www.youtube.com.example.org/results?search_query=test"))
     }
 
+    @Test fun walkingDirectionsHome() {
+        val home = Step("do" to "navigate", "to" to "home", "how" to "walk")
+        for (phrase in listOf("show me walking directions home", "walking directions home on Google Maps",
+            "Get me walking directions home using Maps", "give me walking directions home", "walk home")) {
+            assertEquals(phrase, home, read(phrase))
+        }
+        assertEquals(Step("do" to "navigate", "to" to "Home Park", "how" to "walk"),
+            read("Show me walking directions to Home Park"))
+        for (phrase in listOf("walking directions home tomorrow", "walking directions home and text Sam",
+            "walking directions home via the station", "walking directions home by tram")) {
+            assertNull(phrase, Reflexes.read(phrase, null, emptyList()))
+        }
+    }
+
     @Test fun `use the existing directions form without starting navigation`() {
         for ((words, how) in listOf("directions" to "drive", "navigate" to "drive", "walk" to "walk",
                 "cycling directions" to "bike", "show me transit directions" to "transit")) {

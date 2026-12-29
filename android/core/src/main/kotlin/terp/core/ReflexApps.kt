@@ -20,6 +20,7 @@ object ReflexApps {
     // Consume extra spaces in the command suffix without flattening a quoted place.
     private const val MAP_SUFFIX = " +(?:with|using|in|on) +(?:(?:a|the) +map|(?:google +)?maps)"
     private val place = pattern("(?:show(?: me)?|find|locate) (.+?)$MAP_SUFFIX")
+    private val walkHome = pattern("(?:(?:get(?: me)?|give me|show(?: me)?) )?walking directions home(?:$MAP_SUFFIX)?")
     private val route = pattern("(?:(?:get |give me |show me )?(?:(walking|driving|cycling|transit) )?directions|navigate|drive|walk|bike) to (.+?)(?:$MAP_SUFFIX)?")
     private val inside = pattern("^search inside ")
     private val browser = pattern("(?:search|look up)(?: (?:in|on))? (?:the |my )?browser for (.+)")
@@ -75,6 +76,7 @@ object ReflexApps {
             return app("play", "query" to query, "player" to player.lowercase().replace("you tube", "youtube"))
         }
         if (hidden.containsMatchIn(mapText)) return null
+        if (walkHome.matches(mapText)) return Step("do" to "navigate", "to" to "home", "how" to "walk")
         route.matchEntire(mapText)?.let {
             val (mode, raw) = it.destructured
             val name = destination(raw) ?: return null
