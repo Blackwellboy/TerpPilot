@@ -262,6 +262,20 @@ class ReflexQuickTest {
         assertNull(ReflexDates.read("what day is may the very first", today))
     }
 
+    @Test fun datesBesideToday() {
+        for (s in listOf("what was yesterday's date", "what day was yesterday", "what date was it yesterday", "what was the date yesterday")) {
+            assertEquals(s, "Thursday, 29 February 2024", ReflexDates.read(s, LocalDate.of(2024, 3, 1)))
+            assertEquals(s, "Wednesday, 31 December 2025", ReflexDates.read(s, LocalDate.of(2026, 1, 1)))
+        }
+        val last = LocalDate.of(2025, 12, 31)
+        for (s in listOf("what is tomorrow's date", "what's the date tomorrow", "what day is tomorrow", "what date will it be tomorrow")) {
+            assertEquals(s, "Thursday, 1 January 2026", ReflexDates.read(s, last))
+        }
+        assertEquals("Wednesday, 31 December 2025", ReflexDates.read("what date is it", last))
+        assertNull(ReflexDates.read("what's tomorrow's date in tokyo", last))
+        assertNull(ReflexDates.read("what day was yesterday and call sam", last))
+    }
+
     @Test fun sameInstant() {
         fun time(place: String, now: String) = ReflexWorldTime.read("time in $place", ZonedDateTime.parse(now))?.words
         assertEquals("It is 04:00 in Tokyo, Friday.", time("tokyo", "2026-12-31T19:00Z"))
