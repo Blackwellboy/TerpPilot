@@ -377,7 +377,7 @@ class Pointer:
         if not row:
             return ""
         name, role = name_of(row), PLAIN.get(row["role"])
-        state = (", ticked" if row.get("selected") else ", not ticked") if row["role"] == "CheckBox" else ""
+        state = (", ticked" if row.get("selected") else ", not ticked") if row["role"] == "CheckBox" and row.get("selected") is not None else ""
         off = ", which is greyed out" if row.get("enabled") is False else ""
         return (f"{role} {name}" if role and name else f"{role.replace('the ', 'a ', 1)} without a name" if role else name) + state + off
 

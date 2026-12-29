@@ -164,6 +164,14 @@ def the_presses():
              desktop=Fake(front=7, known=lambda n: {7: page_, 8: other}.get(n), front_of=lambda x: (front.append(x["window_id"]), {7: page_, 8: other}[x["window_id"]])[1]))
     P = pointer.Pointer(h, m); P.eye.sight = lambda s, first=False: found[0]
     kept = pointer.frame, digits.frame, digits.native.inside; pointer.frame = digits.frame = lambda hwnd: (0, 0, 1000, 1000) if hwnd == 7 else (1000, 0, 1900, 1000)
+    for state, suffix in ((True, ", ticked"), (False, ", not ticked"), (None, "")):
+        found = [Shop([row(1, "CheckBox", "All rows", (100, 100, 200, 130), selected=state)])]
+        said = P.describe(found[0], 150, 115)
+        check(f"the tick box state is {state}", said == "the tick box All rows" + suffix, said)
+    found[0].body[0].pop("selected")
+    found[0].body[0]["enabled"] = False
+    said = P.describe(found[0], 150, 115)
+    check("a missing tick state does not hide a disabled control", said == "the tick box All rows, which is greyed out", said)
     found = [page_]
     def sight(s, first=False):
         x = {7: page_, 8: other}[s.hwnd]; return Fake(rows=x.rows, body=x.body, url="", title="", options={}, his=lambda r: False, steady=lambda: x, recent=lambda: x)
