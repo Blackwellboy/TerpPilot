@@ -37,6 +37,8 @@ class ReflexLanguagesTest(private val phrase: String, private val expected: Any?
             fun timer(seconds: Int) = move("timer", "seconds" to seconds, "for" to "")
             fun alarm(time: String) = move("alarm", "time" to time, "for" to "")
 
+            expect(Time, "Quelle heure est-il, s’il vous plait ?", "S'il te plait, quelle heure est-il ?", "S'il vous plaît, quelle heure est-il ?")
+            expect(null, "Quelle heure est-il, s'il te plait, et ouvre Maps")
             expect(Time, "Wie spät ist es?", "¿Qué hora es?", "Quelle heure est-il ?", "Que horas são?", "Che ore sono?")
             expect(Move.Tell("42"), "Was ist vierzig plus zwei?", "¿Cuánto es seis por siete?", "Combien font quarante-deux fois un ?",
                 "Quanto é oitenta e quatro dividido por dois?", "Quanto fa cinquanta meno otto?", "dreiundvierzig minus eins",
