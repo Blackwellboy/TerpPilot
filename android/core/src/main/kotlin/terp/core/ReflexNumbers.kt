@@ -39,7 +39,7 @@ internal object ReflexNumbers {
     )
 
     val french = numbers(
-        "zéro|un/une|deux|trois|quatre|cinq|six|sept|huit|neuf",
+        "zéro/zero|un/une|deux|trois|quatre|cinq|six|sept|huit|neuf",
         "dix|onze|douze|treize|quatorze|quinze|seize|dix-sept|dix-huit|dix-neuf",
         "vingt|vingt et un/vingt et une|vingt-deux|vingt-trois|vingt-quatre|vingt-cinq|vingt-six|vingt-sept|vingt-huit|vingt-neuf",
         "trente|trente et un/trente et une|trente-deux|trente-trois|trente-quatre|trente-cinq|trente-six|trente-sept|trente-huit|trente-neuf",
@@ -47,7 +47,7 @@ internal object ReflexNumbers {
         "cinquante|cinquante et un/cinquante et une|cinquante-deux|cinquante-trois|cinquante-quatre|cinquante-cinq|cinquante-six|cinquante-sept|cinquante-huit|cinquante-neuf",
         "soixante|soixante et un/soixante et une|soixante-deux|soixante-trois|soixante-quatre|soixante-cinq|soixante-six|soixante-sept|soixante-huit|soixante-neuf",
         "soixante-dix/septante|soixante et onze/septante et un/septante et une|soixante-douze/septante-deux|soixante-treize/septante-trois|soixante-quatorze/septante-quatre|soixante-quinze/septante-cinq|soixante-seize/septante-six|soixante-dix-sept/septante-sept|soixante-dix-huit/septante-huit|soixante-dix-neuf/septante-neuf",
-        "quatre-vingts/quatre-vingt/huitante|huitante et un/huitante et une/quatre-vingt-un|huitante-deux/quatre-vingt-deux|huitante-trois/quatre-vingt-trois|huitante-quatre/quatre-vingt-quatre|huitante-cinq/quatre-vingt-cinq|huitante-six/quatre-vingt-six|huitante-sept/quatre-vingt-sept|huitante-huit/quatre-vingt-huit|huitante-neuf/quatre-vingt-neuf",
+        "quatre-vingts/quatre-vingt/huitante|huitante et un/huitante et une/quatre-vingt-un/quatre-vingt-une|huitante-deux/quatre-vingt-deux|huitante-trois/quatre-vingt-trois|huitante-quatre/quatre-vingt-quatre|huitante-cinq/quatre-vingt-cinq|huitante-six/quatre-vingt-six|huitante-sept/quatre-vingt-sept|huitante-huit/quatre-vingt-huit|huitante-neuf/quatre-vingt-neuf",
         "quatre-vingt-dix/nonante|nonante et un/nonante et une/quatre-vingt-onze|nonante-deux/quatre-vingt-douze|nonante-trois/quatre-vingt-treize|nonante-quatre/quatre-vingt-quatorze|nonante-cinq/quatre-vingt-quinze|nonante-six/quatre-vingt-seize|nonante-sept/quatre-vingt-dix-sept|nonante-huit/quatre-vingt-dix-huit|nonante-neuf/quatre-vingt-dix-neuf",
         "cent",
     )
