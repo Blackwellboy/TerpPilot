@@ -172,11 +172,14 @@ internal object ReflexTimes {
     private val digital = Regex("""(\d{1,2}):(\d{2})""")
     private val past = Regex("(?:a )?(quarter|half|ten|twenty|five) (past|to) (.+)")
 
+    private val fromNoonOrMidnight = Regex("([a-z0-9 -]+?) (minutes?) (past|to) (noon|midday|midnight)")
+
     private fun clock(text: String): String? {
         when (text) {
             "noon", "midday", "12 noon", "12 midday", "twelve noon", "twelve midday", "12:00 noon", "12:00 midday" -> return "12:00"
             "midnight", "12 midnight", "twelve midnight", "12:00 midnight" -> return "00:00"
         }
+        val counted = fromNoonOrMidnight.matchEntire(text)
         val period = suffix.find(text)?.groupValues?.get(1)
         val time = text.replace(suffix, "").removeSuffix(" o'clock")
         val digits = digital.matchEntire(time)
@@ -187,6 +190,13 @@ internal object ReflexTimes {
         if (digits != null) {
             hour = digits.groupValues[1].toInt()
             minute = digits.groupValues[2].toInt()
+        } else if (counted != null) {
+            val (quantity, unitName, direction, anchor) = counted.destructured
+            val count = spokenInt(quantity) ?: return null
+            if (count !in 1..59 || (unitName == "minute") != (count == 1)) return null
+            named = true
+            hour = if (anchor == "midnight") 0 else 12
+            minute = if (direction == "past") count else -count
         } else if (offset != null) {
             val hourName = offset.groupValues[3]
             val namedHour = when (hourName) {
