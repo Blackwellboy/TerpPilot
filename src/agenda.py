@@ -97,6 +97,8 @@ def span(said, now):
     cut = lambda m: " ".join((text[:m.start()] + " " + text[m.end():]).split())
     for kind, rule in TIMES:
         if m := rule.search(text):
+            if re.match(r" days?\b", text[m.end():]):       # "after one day" is not after one o'clock today
+                return None
             how, a, b, text = kind, m[1], m[2] if kind == "between" else None, cut(m)
             break
     if m := re.search(r"\b(?:in the |this |on the )?(morning|afternoon|evening|night)(?: of)?\b", text):
